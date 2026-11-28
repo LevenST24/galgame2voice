@@ -35,9 +35,15 @@ _NICKNAME_NON_NAME_STARTS = (
     "了", "过", "着", "你", "您", "他", "她", "它", "们", "大家", "的", "是", "不", "没", "一声", "一下",
     "起", "去", "来", "回", "吃", "喝", "做", "干", "帮", "给", "买", "拿", "看", "听", "睡",
     "什么", "啥", "谁", "怎么",
+    # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
+    "出来", "出去", "进来", "进去", "上来", "上去", "下来", "下去", "上楼", "下楼",
 )
-# Words people add after a name, any number of them: 叫我小明就行, 叫我小明就好啦, 你可以叫我小明了.
-_NICKNAME_ENDINGS = r'(?:就好了?|就行了?|就可以了?|即可|好了|吧|啊|呀|哦|喔|呢|嘛|啦|了)*'
+# Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
+# A capture made only of these words is not a name.
+_NICKNAME_ENDINGS = (
+    r'(?:就好了?|就行了?|就可以了?|即可|好了|吧|啊|呀|哦|喔|呢|嘛|啦|了'
+    r'|哈|吗|么|呗|噢|哟|喂|嘿)*'
+)
 # 有事你叫我就行, 你叫我好了: nothing but those words follows the trigger, so no name was said.
 _RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)')
 # 我最喜欢的是猫, 我喜欢的动漫是孤独摇滚: the fact is what follows 是.
@@ -77,7 +83,12 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
         return False
     if _RE_ONLY_NICKNAME_ENDINGS.fullmatch(text, match.start(1), match.end()):
         return False
-    return not value.startswith(_NICKNAME_NON_NAME_STARTS)
+    # 么 is an ending, so the capture of 叫我怎么了 is 怎. The blocked word is still
+    # there once the eaten endings are put back.
+    spoken = text[match.start(1):match.end()]
+    return not (
+        value.startswith(_NICKNAME_NON_NAME_STARTS) or spoken.startswith(_NICKNAME_NON_NAME_STARTS)
+    )
 
 
 # "你还记得我喜欢什么吗？" asks about a preference instead of stating one, and a sentence-final
