@@ -475,7 +475,7 @@ export function mountAdv(dom, deps) {
   }
   function syncControls() {
     if (!player.skip) temporarySkip = false;
-    textbox.setCanSend(!controller.busy);
+    textbox.setCanSend(player.acceptsTextOnlySend || !controller.busy);
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
     for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive);

@@ -54,7 +54,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, sessionId, settings, preset, voiceEnabled = true, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -153,6 +153,8 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   };
 
   const body = { prompt, session_id: sessionId, stream: true };
+  // Voice off still names the character, but this turn must not wait on synthesis.
+  if (voiceEnabled === false) body.skip_tts = true;
   if (settings) {
     if (settings.voiceProfileId) {
       body.voice_profile_id = settings.voiceProfileId;

@@ -87,7 +87,7 @@ def _parse(body: str) -> list[tuple[str, dict | None]]:
     return events
 
 
-async def _stream(tmp_path, stand_in, tts) -> list[tuple[str, dict | None]]:
+async def _stream(tmp_path, stand_in, tts, *, extra: dict | None = None) -> list[tuple[str, dict | None]]:
     database = tmp_path / "voice-tail.db"
     await init_db(database)
     service = ChatService(tts_service=tts, db_path=database)
@@ -100,6 +100,7 @@ async def _stream(tmp_path, stand_in, tts) -> list[tuple[str, dict | None]]:
                 "prompt": "说两句",
                 "session_id": "voice-tail",
                 "reply_format": "lines",
+                **(extra or {}),
             })
         assert response.status_code == 200, response.text
         return _parse(response.text)
@@ -128,6 +129,15 @@ async def test_voice_frame_follows_the_last_line_while_its_audio_is_still_pendin
     second_audio = _position(events, "line_audio", lambda data: data.get("line") == 1)
     assert second_audio > at, "the second line's audio must still be pending at the frame: " + repr(names)
     assert _position(events, "done") > at, names
+
+
+async def test_skip_tts_finishes_when_the_reply_text_is_ready(tmp_path):
+    tts = _SlowLastLineTts(tmp_path, delay=0)
+    events = await _stream(tmp_path, _TwoLines(), tts, extra={"skip_tts": True})
+    assert tts.calls == 0
+    done = next(data for name, data in events if name == "done")
+    assert "第一句" in done["chinese"] and "第二句" in done["chinese"]
+    assert not any(name == "audio_chunk" for name, _ in events)
 
 
 async def test_a_model_failure_sends_no_voice_frame(tmp_path):

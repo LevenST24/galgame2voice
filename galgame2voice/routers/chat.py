@@ -73,6 +73,7 @@ class ChatRequest(BaseModel):
     stream: bool | None = Field(default=True, description="Whether client requested streaming")
     character_name: str | None = Field(default=None, max_length=100, description="Character persona name override")
     voice_profile_id: int | None = Field(default=None, description="Active voice profile ID for character")
+    skip_tts: bool = Field(default=False, description="Skip speech synthesis and finish when the reply text is ready")
     provider_id: str | None = Field(default=None, max_length=64, description="LLM provider ID override")
     tts_options: dict[str, Any] | None = Field(default=None, description="Inference parameters (speed, top_k, etc.)")
     preset: str | None = Field(default=None, max_length=64, description="TTS Preset name (high_quality, balanced, low_latency)")
@@ -225,6 +226,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         session_id=req.session_id,
         character_name=req.character_name,
         voice_profile_id=req.voice_profile_id,
+        skip_tts=req.skip_tts,
         provider_id=req.provider_id,
         tts_options=tts_opts,
         cancel_event=cancel_event,

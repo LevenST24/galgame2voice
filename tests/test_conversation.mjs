@@ -220,7 +220,7 @@ test('canRetry is pure and matches retry eligibility, including partial failure'
 });
 
 test('normal turn emits in order, sends the same payload, and saves before unlocking', async () => {
-  const app = setup();
+  const app = setup({ voiceMode: true });
   const events = [];
   for (const type of ['turnstart', 'text', 'audio_chunk', 'done', 'error', 'cancelled']) {
     app.conversation.on(type, payload => events.push([type, payload]));

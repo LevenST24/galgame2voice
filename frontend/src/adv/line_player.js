@@ -434,16 +434,17 @@ export function createLinePlayer({
     }
   }
 
-  // Every line is shown and no more text is coming, but the reply is not settled
-  // because its last voice lines are still being made. Let the player write the next
-  // message now; settle() opens sending, and the draft stays as typed.
+  // Every line is shown and no more text is coming. While voice is still being
+  // made, the player can draft the next message and settle() opens sending.
+  // Voice off has nothing left to wait for, so sending opens with the text.
   function enterVoiceTail() {
     isPlayerEditing = true;
     render?.glyph?.(false);
     render?.thinking?.(false);
     changeState('input');
-    render?.enterInput?.({ canSend: false, voicePending: true });
-    emit('input', { canSend: false });
+    const canSend = settings.voiceEnabled === false;
+    render?.enterInput?.({ canSend, voicePending: !canSend });
+    emit('input', { canSend });
   }
 
   function textComplete(turnId) {
@@ -1027,6 +1028,11 @@ export function createLinePlayer({
     get hidden() { return hidden; },
     get settings() { return { ...settings }; },
     get canSend() { return turnSettled; },
+    // The reply text is finished and voice is off, so the next line can send
+    // before the stream's done event. Voice on still waits for synthesis.
+    get acceptsTextOnlySend() {
+      return settings.voiceEnabled === false && state === 'input' && textDone && !turnSettled;
+    },
 
     // Subscription
     on,

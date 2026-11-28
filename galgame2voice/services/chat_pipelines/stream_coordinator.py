@@ -178,6 +178,7 @@ class StreamCoordinator:
         t_start: float | None = None,
         reply_format: str = "lines",
         reasoning_effort: str | None = None,
+        skip_tts: bool = False,
         character_name: str | None = None,
         acting_menu: dict | None = None,
         on_turn_kept: Callable[[], None] | None = None,
@@ -209,6 +210,7 @@ class StreamCoordinator:
         self.frequency_penalty = frequency_penalty
         self.presence_penalty = presence_penalty
         self.t_start = t_start if t_start is not None else time.perf_counter()
+        self.skip_tts = bool(skip_tts)
         self.reasoning_effort = reasoning_effort
         if self.reasoning_effort is None:
             self.reasoning_effort = configured_reasoning_effort(self.adapter)
@@ -271,7 +273,11 @@ class StreamCoordinator:
     def _start_subtasks(self, run: _StreamRun) -> None:
         """Starts background producer, consumer, and cancel monitor tasks."""
         run.producer_task = asyncio.create_task(self._llm_producer(run))
-        run.worker_task = asyncio.create_task(self._tts_worker(run))
+        if self.skip_tts:
+            # The producer posts the other sentinel when the text is final.
+            run.event_queue.put_nowait(_SENTINEL)
+        else:
+            run.worker_task = asyncio.create_task(self._tts_worker(run))
         if run.cancel_event:
             run.cancel_monitor = asyncio.create_task(self._watch_cancel(run))
 
@@ -543,6 +549,13 @@ class StreamCoordinator:
         """Publish completed lines before queueing one synthesis job per line."""
         for line in run.parser.normalized_lines(start_index=len(run.lines)):
             index = line["index"]
+            if self.skip_tts:
+                state = self._line_audio_state(run, index)
+                state["pending"] = 0
+                state["sealed"] = True
+                await self._publish_line(run, line)
+                await self._try_emit_line_audio(run)
+                continue
             state = self._line_audio_state(run, index)
             # Reserve before publishing: the worker may finish a previous line
             # while the producer is waiting for event-queue space.
@@ -561,6 +574,8 @@ class StreamCoordinator:
 
     async def _queue_sentences(self, run: _StreamRun, chunks: list[str]) -> None:
         """Queue fallback sentence chunks for TTS when no structured lines are scanned."""
+        if self.skip_tts:
+            return
         for chunk in chunks:
             if not chunk:
                 continue
@@ -1113,7 +1128,8 @@ class StreamCoordinator:
                 return
 
             # Ensure both tasks are fully finished before touching shared state.
-            await asyncio.gather(run.producer_task, run.worker_task, return_exceptions=True)
+            pending_tasks = [task for task in (run.producer_task, run.worker_task) if task is not None]
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
 
             if run.cancel_event and run.cancel_event.is_set():
                 async for event in self._finalize_early_exit(run, error_seen=False):

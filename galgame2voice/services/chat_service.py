@@ -365,6 +365,7 @@ class ChatService:
         voice_profile_id: int | None = None,
         reply_format: str = "lines",
         outfit: str | None = None,
+        skip_tts: bool = False,
         _require_existing_session: bool = False,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
@@ -460,6 +461,7 @@ class ChatService:
                 t_start=t_start,
                 reasoning_effort=reasoning_effort if reasoning_effort is not None else configured_reasoning_effort(adapter),
                 reply_format="lines",
+                skip_tts=bool(skip_tts),
                 character_name=character_name or (active_prof.name if active_prof else None),
                 acting_menu=getattr(messages, "menu", None),
                 # Learn from the prompt only once its reply is kept; a withdrawn
