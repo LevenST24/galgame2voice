@@ -174,6 +174,24 @@ const SESSION_SETTING_DIAGNOSTIC_CODES = new Set([
   'MAX_TOKENS_TOO_LARGE',
 ]);
 
+/**
+ * 语音报错该打开的设置页。
+ * 权重不匹配同时写了「语音服务」和「角色与会话」，先去引擎目录。
+ * 写了「运行状态」的（例如显存不足）仍去运行状态。
+ * @param {unknown} text
+ * @returns {{ page: 'inference' | 'session' | 'dashboard', actionLabel: string }}
+ */
+export function voiceErrorGuidance(text) {
+  const message = typeof text === 'string' ? text : '';
+  if (message.includes('语音服务') && !message.includes('运行状态')) {
+    return { page: 'inference', actionLabel: '去语音服务' };
+  }
+  if (message.includes('角色与会话') && !message.includes('运行状态')) {
+    return { page: 'session', actionLabel: '去选择角色' };
+  }
+  return { page: 'dashboard', actionLabel: '检查运行状态' };
+}
+
 /** 失败是否需要去「角色与会话」调整会话级对话参数。只看错误码。 */
 export function needsSessionSettings(code = null) {
   const normalized = String(code ?? '').trim().toUpperCase();

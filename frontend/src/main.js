@@ -26,7 +26,7 @@ import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
 import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob } from './cache.js';
 import { streamAudioController } from './audio_player.js';
-import { renderSessionList, showToast, needsModelSettings, needsSessionSettings } from './ui.js';
+import { renderSessionList, showToast, needsModelSettings, needsSessionSettings, voiceErrorGuidance } from './ui.js';
 import { advActions, createTitleActions } from './adv/actions.js';
 import { showTitle } from './adv/title_hook.js';
 import { createPortraitCache } from './adv/portrait_cache.js';
@@ -497,12 +497,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           : null;
       showToast(error, 'error', toastAction);
     } else if (meta.audioError && !meta.cancelled && state.global.voiceMode) {
-      const needsCharacter = typeof meta.audioError === 'string'
-        && meta.audioError.includes('角色与会话')
-        && !meta.audioError.includes('运行状态');
-      showToast(meta.audioError, 'info', needsCharacter
-        ? { actionLabel: '去选择角色', onAction: () => openSessionSettings() }
-        : { actionLabel: '检查运行状态', onAction: () => openGlobalSettings('dashboard') });
+      const guidance = voiceErrorGuidance(meta.audioError);
+      const openPage = {
+        inference: () => openGlobalSettings('inference'),
+        session: () => openSessionSettings(),
+        dashboard: () => openGlobalSettings('dashboard'),
+      };
+      showToast(meta.audioError, 'info', { actionLabel: guidance.actionLabel, onAction: openPage[guidance.page] });
     }
     renderSidebar(); renderHeader();
   });
@@ -941,6 +942,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     renderSidebar,
     renderHeader,
     onOpenSessionSettings: openSessionSettings,
+    onOpenVoiceSettings: () => openGlobalSettings('inference'),
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
