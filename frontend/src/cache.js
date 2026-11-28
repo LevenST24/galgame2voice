@@ -402,22 +402,27 @@ export async function fetchAndCacheAudio(url, options = {}) {
   return null;
 }
 
+/** @param {Request} request @returns {string | null} */
+function cacheKeyFromRequest(request) {
+  try {
+    const url = new URL(request.url);
+    const prefix = '/audio_cache/';
+    if (url.origin !== 'https://gal2voice.local' || !url.pathname.startsWith(prefix)) return null;
+    return decodeURIComponent(url.pathname.slice(prefix.length));
+  } catch {
+    // Unknown/malformed legacy keys have no proven recoverable source.
+    return null;
+  }
+}
+
 /**
  * Keep microphone recordings and unknown legacy keys; they may be the only copy.
  * @param {Request} request
  * @returns {boolean}
  */
 function isGeneratedAudioRequest(request) {
-  try {
-    const url = new URL(request.url);
-    const prefix = '/audio_cache/';
-    if (url.origin !== 'https://gal2voice.local' || !url.pathname.startsWith(prefix)) return false;
-    const key = decodeURIComponent(url.pathname.slice(prefix.length));
-    return key.startsWith('audio/') || key.startsWith('msg_');
-  } catch {
-    // Unknown/malformed legacy keys have no proven recoverable source.
-    return false;
-  }
+  const key = cacheKeyFromRequest(request);
+  return key !== null && (key.startsWith('audio/') || key.startsWith('msg_'));
 }
 
 /**
@@ -453,6 +458,21 @@ export async function pruneAudioCacheStorage(maxEntries = 100) {
     }
   } catch (e) {
     console.debug('Failed to prune audio cache storage:', e);
+  }
+}
+
+/** @param {Set<string>} referencedKeys @returns {Promise<void>} */
+export async function pruneUnreferencedRecordings(referencedKeys) {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await (globalThis.caches || window.caches).open(AUDIO_CACHE_NAME);
+    const toDelete = (await cache.keys()).filter((req) => {
+      const key = cacheKeyFromRequest(req);
+      return key !== null && key.startsWith('user_') && !referencedKeys.has(key);
+    });
+    if (toDelete.length > 0) await Promise.all(toDelete.map((req) => cache.delete(req)));
+  } catch (e) {
+    console.debug('Failed to prune unreferenced recordings:', e);
   }
 }
 

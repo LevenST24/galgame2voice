@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, beforeEach, afterEach } from 'node:test';
 import { StreamAudioController } from '../frontend/src/audio_player.js';
 import { createEngineSettingsController } from '../frontend/src/controllers/engine_settings.js';
-import { clearMemAudioCache, getCachedAudioBlob, loadAudioBlob, putCachedAudioBlob, pruneAudioCacheStorage } from '../frontend/src/cache.js';
+import { clearMemAudioCache, getCachedAudioBlob, loadAudioBlob, putCachedAudioBlob, pruneAudioCacheStorage, pruneUnreferencedRecordings } from '../frontend/src/cache.js';
 
 const deferred = () => {
   let resolve, reject;
@@ -314,4 +314,15 @@ test('clearing TTS cache deletes generated audio entries while preserving user r
   assert.equal(await (await getCachedAudioBlob('legacy_unknown_key'))?.text(), 'unknown legacy audio');
   assert.equal(await getCachedAudioBlob('/audio/cache/synth_1.wav'), null);
   assert.equal(await getCachedAudioBlob('msg_generated_2'), null);
+});
+
+test('pruning unreferenced recordings deletes orphaned user_ keys while keeping referenced and generated audio', async () => {
+  await putCachedAudioBlob('user_a', audio('referenced recording'));
+  await putCachedAudioBlob('user_b', audio('orphaned recording'));
+  await putCachedAudioBlob('/audio/cache/generated.wav', audio('generated audio'));
+  await pruneUnreferencedRecordings(new Set(['user_a']));
+  clearMemAudioCache();
+  assert.equal(await getCachedAudioBlob('user_b'), null);
+  assert.equal(await (await getCachedAudioBlob('user_a'))?.text(), 'referenced recording');
+  assert.equal(await (await getCachedAudioBlob('/audio/cache/generated.wav'))?.text(), 'generated audio');
 });

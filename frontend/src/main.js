@@ -24,7 +24,7 @@ import { mountAdv } from './adv/adv_app.js';
 import { CONFIG_PANEL_FIELDS } from './adv/config_panel.js';
 import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
-import { fetchAndCacheAudio, putCachedAudioBlob } from './cache.js';
+import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob } from './cache.js';
 import { streamAudioController } from './audio_player.js';
 import { renderSessionList, showToast, needsModelSettings, needsSessionSettings } from './ui.js';
 import { advActions, createTitleActions } from './adv/actions.js';
@@ -986,6 +986,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   ensureSessionVoice(getActive());
   if (window.innerWidth > 820) /** @type {ReturnType<typeof mountAdv> | null} */ (advApp)?.textbox.inputElement?.focus();
 
+  let recordingsPruned = false;
   // 同步后端 SQLite 会话列表及历史消息（generation counter 防止过期结果覆盖用户新建会话）
   function syncSessionsFromBackend() {
     const gen = ++_syncSessionsGen;
@@ -1108,6 +1109,17 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         return false;
       }
       saveState();
+      if (!recordingsPruned) {
+        recordingsPruned = true;
+        if (!storageChangedByAnotherPage() && !getStorageStatus().damaged) {
+          /** @type {Set<string>} */
+          const referencedKeys = new Set();
+          for (const s of state.sessions) {
+            for (const m of /** @type {any[]} */ (s.messages || [])) if (m?.voiceKey) referencedKeys.add(m.voiceKey);
+          }
+          void pruneUnreferencedRecordings(referencedKeys);
+        }
+      }
       for (const session of storageChangedByAnotherPage() ? [] : unconfirmedLocalSessions) {
         const version = session.unconfirmedSettingsVersion;
         persistSession(session).then(() => {
