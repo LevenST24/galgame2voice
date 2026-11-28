@@ -72,6 +72,59 @@ function persistedMessageId(m) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+/**
+ * Microphone audio lives only in this browser. When a message copy is dropped,
+ * keep voiceKey/dur under the server message id so a later history read can put it back.
+ * @param {ChatSession | null | undefined} session
+ * @param {ChatMessage[] | null | undefined} messages
+ */
+export function rememberVoiceLinks(session, messages) {
+  if (!session || !Array.isArray(messages)) return;
+  /** @type {NonNullable<ChatSession['voiceLinks']>} */
+  const links = { ...(session.voiceLinks || {}) };
+  let changed = false;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (!message || message.role !== 'user' || typeof message.voiceKey !== 'string' || !message.voiceKey) continue;
+    let serverId = persistedMessageId(message);
+    if (serverId == null) {
+      const next = messages[i + 1];
+      const linked = next && next.role === 'assistant' ? next.serverUserMessageId : null;
+      if (Number.isSafeInteger(linked) && /** @type {number} */ (linked) > 0) serverId = /** @type {number} */ (linked);
+    }
+    if (serverId == null) continue;
+    const key = String(serverId);
+    const dur = typeof message.dur === 'number' && Number.isFinite(message.dur) && message.dur >= 0 ? message.dur : undefined;
+    const prev = links[key];
+    if (prev && prev.voiceKey === message.voiceKey && prev.dur === dur) continue;
+    links[key] = dur === undefined ? { voiceKey: message.voiceKey } : { voiceKey: message.voiceKey, dur };
+    changed = true;
+  }
+  if (changed) session.voiceLinks = links;
+}
+
+/**
+ * @param {ChatSession | null | undefined} session
+ * @param {ChatMessage[] | null | undefined} messages
+ */
+export function applyVoiceLinks(session, messages) {
+  const links = session?.voiceLinks;
+  if (!links || !Array.isArray(messages)) return;
+  for (const message of messages) {
+    const id = persistedMessageId(message);
+    if (id == null) continue;
+    const key = String(id);
+    const link = links[key];
+    if (!link?.voiceKey) continue;
+    if (!message.voiceKey) {
+      message.voiceKey = link.voiceKey;
+      if (link.dur !== undefined) message.dur = link.dur;
+    }
+    if (message.voiceKey === link.voiceKey) delete links[key];
+  }
+  if (Object.keys(links).length === 0) delete session.voiceLinks;
+}
+
 /** @type {SessionSettings} */
 export const DEFAULT_SESSION_SETTINGS = {
   systemPrompt: '',
@@ -210,11 +263,15 @@ function writeState({ allowDamaged = false } = {}) {
           .filter((s) => s && s.id !== state.activeId && Array.isArray(s.messages) && s.messages.length > 0 &&
             !s.messages.some((m) => m && m.role === 'user' && m.failed))
           .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
-        /** @type {Array<{ session: ChatSession, messages: ChatMessage[], lastLine: string | undefined, hasServerMessages: boolean | undefined }>} */
+        /** @type {Array<{ session: ChatSession, messages: ChatMessage[], lastLine: string | undefined, hasServerMessages: boolean | undefined, voiceLinks: ChatSession['voiceLinks'] }>} */
         const evicted = [];
         let saved = false;
+        /** @type {ChatSession | undefined} */
+        let active;
+        /** @type {ChatSession['voiceLinks']} */
+        let previousLinks;
         for (const s of inactive) {
-          evicted.push({ session: s, messages: s.messages, lastLine: s.lastLine, hasServerMessages: s.hasServerMessages });
+          evicted.push({ session: s, messages: s.messages, lastLine: s.lastLine, hasServerMessages: s.hasServerMessages, voiceLinks: s.voiceLinks });
           if (!s.lastLine) {
             const last = s.messages.at(-1);
             s.lastLine = last?.lines?.at(-1)?.zh || last?.lines?.at(-1)?.ja || last?.content || last?.japanese || '';
@@ -222,6 +279,7 @@ function writeState({ allowDamaged = false } = {}) {
           if (s.messages.some((m) => m && m.role === 'user')) {
             s.hasServerMessages = true;
           }
+          rememberVoiceLinks(s, s.messages);
           s.messages = [];
           next = JSON.stringify(snapshot());
           try {
@@ -233,7 +291,9 @@ function writeState({ allowDamaged = false } = {}) {
           }
         }
         if (!saved) {
-          const active = state.sessions.find((s) => s && s.id === state.activeId);
+          active = state.sessions.find((s) => s && s.id === state.activeId);
+          previousLinks = active?.voiceLinks;
+          if (active) rememberVoiceLinks(active, active.messages);
           const syncedIdx = active?.messages?.reduce((acc, m, i) => (persistedMessageId(m) !== null ? (acc.push(i), acc) : acc), /** @type {number[]} */ ([])) || [];
           for (let dropCount = 0; active && dropCount < syncedIdx.length;) {
             dropCount += Math.max(1, Math.ceil((syncedIdx.length - dropCount) / 2));
@@ -259,6 +319,12 @@ function writeState({ allowDamaged = false } = {}) {
             } else {
               item.session.hasServerMessages = item.hasServerMessages;
             }
+            if (item.voiceLinks === undefined) delete item.session.voiceLinks;
+            else item.session.voiceLinks = item.voiceLinks;
+          }
+          if (active) {
+            if (previousLinks === undefined) delete active.voiceLinks;
+            else active.voiceLinks = previousLinks;
           }
           throw retryError;
         }

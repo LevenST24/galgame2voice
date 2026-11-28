@@ -17,6 +17,8 @@ import {
   DEFAULT_SESSION_SETTINGS,
   GREETING,
   LEGACY_GREETINGS,
+  rememberVoiceLinks,
+  applyVoiceLinks,
 } from './store.js';
 import { createConversation } from './conversation.js';
 import { createLineAudioRecovery } from './controllers/line_audio_recovery.js';
@@ -523,6 +525,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       // wins. The session stays behind so the next open refetches.
       if (historyGen !== _syncSessionsGen || getSession(session.id) !== session || (session.messages ? session.messages.length : 0) !== initialCount) return;
       if (Array.isArray(data.messages) && data.messages.length > 0) {
+        rememberVoiceLinks(session, session.messages);
         const incoming = data.messages.map(mapBackendMessage);
         const serverTail = incoming[incoming.length - 1];
         /** @type {Map<any, any>} server message -> the local message it matched */
@@ -617,6 +620,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             }
           }
         }
+        applyVoiceLinks(session, /** @type {import('./session_data.js').ChatMessage[]} */ (incoming));
         // 服务端历史停在无回复提问且后面没有更新的本地提问时，去掉服务端身份并保留「重新发送」。
         if (incoming[incoming.length - 1] === serverTail && serverTail.role === 'user') {
           const matchedLocal = pairedServer.get(serverTail);
@@ -678,6 +682,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       const incoming = Array.isArray(data.messages) ? data.messages.map(mapBackendMessage) : [];
       const existingIds = new Set((session.messages || []).map((m) => m.id));
       const uniqueOlder = incoming.filter((m) => !existingIds.has(m.id));
+      applyVoiceLinks(session, /** @type {import('./session_data.js').ChatMessage[]} */ (uniqueOlder));
       if (uniqueOlder.length > 0) {
         session.messages = [...uniqueOlder, ...(session.messages || [])];
       }
@@ -1116,6 +1121,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           const referencedKeys = new Set();
           for (const s of state.sessions) {
             for (const m of /** @type {any[]} */ (s.messages || [])) if (m?.voiceKey) referencedKeys.add(m.voiceKey);
+            for (const link of Object.values(s.voiceLinks || {})) if (link?.voiceKey) referencedKeys.add(link.voiceKey);
           }
           void pruneUnreferencedRecordings(referencedKeys);
         }

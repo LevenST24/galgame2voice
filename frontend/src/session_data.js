@@ -34,6 +34,13 @@
  * @property {number} [serverMessageId]
  * @property {boolean} [turnConflict]
  * @property {string[]} [audioUrls]
+ * @property {string} [voiceKey]
+ * @property {number} [dur]
+ */
+
+/**
+ * Server message id → microphone recording kept after the message text was dropped.
+ * @typedef {Record<string, { voiceKey: string, dur?: number }>} VoiceLinks
  */
 
 /**
@@ -89,6 +96,7 @@
  * @property {boolean} [hasMoreHistory]
  * @property {number | null} [oldestMessageId]
  * @property {boolean} [loadingOlder]
+ * @property {VoiceLinks} [voiceLinks]
  */
 
 /**
@@ -259,6 +267,26 @@ export function wellFormedText(text) {
 }
 
 /**
+ * @param {any} value
+ * @returns {VoiceLinks | undefined}
+ */
+function normalizeVoiceLinks(value) {
+  if (!record(value)) return undefined;
+  /** @type {VoiceLinks} */
+  const links = {};
+  for (const [key, link] of Object.entries(value)) {
+    const id = Number(key);
+    if (!Number.isSafeInteger(id) || id <= 0 || !record(link)) continue;
+    if (typeof link.voiceKey !== 'string' || !link.voiceKey) continue;
+    /** @type {{ voiceKey: string, dur?: number }} */
+    const normalized = { voiceKey: link.voiceKey };
+    if (typeof link.dur === 'number' && Number.isFinite(link.dur) && link.dur >= 0) normalized.dur = link.dur;
+    links[String(id)] = normalized;
+  }
+  return Object.keys(links).length ? links : undefined;
+}
+
+/**
  * @param {any} data
  * @param {SessionSettings} sessionDefaults
  * @param {GlobalSettings} globalDefaults
@@ -321,6 +349,8 @@ export function normalizeSnapshot(data, sessionDefaults, globalDefaults) {
     if (typeof session.unconfirmedSettingsVersion === 'number' && session.unconfirmedSettingsVersion > 0) {
       normalizedSession.unconfirmedSettingsVersion = session.unconfirmedSettingsVersion;
     }
+    const voiceLinks = normalizeVoiceLinks(session.voiceLinks);
+    if (voiceLinks) normalizedSession.voiceLinks = voiceLinks;
     return normalizedSession;
   });
   return {
@@ -340,7 +370,7 @@ export function portableSnapshot(snapshot) {
     // Generated audio is a separate cache. Browser recording blobs cannot be
     // restored from JSON, and URLs from other installations may be stale.
     sessions: snapshot.sessions.map(session => {
-      const { unconfirmedSettingsVersion: _dropped, lastLine: _droppedLastLine, hasServerMessages: _droppedServerMessages, ...rest } = session;
+      const { unconfirmedSettingsVersion: _dropped, lastLine: _droppedLastLine, hasServerMessages: _droppedServerMessages, voiceLinks: _droppedVoiceLinks, ...rest } = session;
       return {
         ...rest,
         messages: session.messages.map(message => {

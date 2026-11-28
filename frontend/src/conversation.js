@@ -152,6 +152,10 @@ export function createConversation({
             if (current.serverUserMessageId === null && !current.turnConflict) {
               current.serverUserMessageId = payload.user_message_id;
               assistantMessage.serverUserMessageId = payload.user_message_id;
+              if (userMessage && userMessage.serverMessageId !== payload.user_message_id) {
+                userMessage.serverMessageId = payload.user_message_id;
+                saveState();
+              }
             } else if (current.serverUserMessageId !== null && current.serverUserMessageId !== payload.user_message_id) {
               current.turnConflict = true;
               assistantMessage.turnConflict = true;
