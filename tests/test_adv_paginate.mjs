@@ -102,6 +102,8 @@ test('paginate: a mark left over after a forced split never gets a page of its o
   assert.equal(pages.join(''), ja);
   assert.ok(pages.every(fits));
   assert.deepEqual(pages.filter(page => /^[、。，！？」\s]+$/u.test(page)), [], JSON.stringify(pages));
+  // A comma that does not fit stays with the character before it, not at the start of the next page.
+  assert.equal(pages[1].startsWith('う、'), true, JSON.stringify(pages));
   // A sentence that opens with a short clause still breaks after it.
   assert.deepEqual(paginate('嗯，今天天气真好。', candidate => countGraphemes(candidate) <= 4), ['嗯，', '今天天气', '真好。']);
   // A line that exactly fills the box keeps its closing marks with the word before them.
@@ -118,10 +120,35 @@ test('paginate: a comma that fits stays when the following ellipsis does not', (
   assert.equal(widePages.join(''), wide);
   assert.equal(widePages[0], `${clause}，`);
 
+  const narrowFits = candidate => countGraphemes(candidate) <= 4;
   const narrow = '我知道，……但是我做不到。';
-  const narrowPages = paginate(narrow, candidate => countGraphemes(candidate) <= 4);
+  const narrowPages = paginate(narrow, narrowFits);
   assert.equal(narrowPages.join(''), narrow);
   assert.equal(narrowPages[0], '我知道，');
+  assert.equal(paginate('我知道。……但是我做不到。', narrowFits)[0], '我知道。');
+  assert.equal(paginate('我知道！……但是我做不到。', narrowFits)[0], '我知道！');
+  assert.equal(paginate('我知道？……但是我做不到。', narrowFits)[0], '我知道？');
+  // The first ellipsis fits at width 5, but …… stays together and the period stays the break.
+  assert.equal(paginate('我知道。……但是我做不到。', candidate => countGraphemes(candidate) <= 5)[0], '我知道。');
+});
+
+test('paginate: a mark past the box stays with the character before it', () => {
+  const five = candidate => countGraphemes(candidate) <= 5;
+  const six = candidate => countGraphemes(candidate) <= 6;
+  const eight = candidate => countGraphemes(candidate) <= 8;
+
+  assert.deepEqual(paginate('今天天气真好～', six), ['今天天气真', '好～']);
+  assert.deepEqual(paginate('今天天气真好——', six), ['今天天气真', '好——']);
+  assert.deepEqual(paginate('今天天气好～」', six), ['今天天气', '好～」']);
+  assert.deepEqual(paginate('她只留下了一句话：', eight), ['她只留下了一句', '话：']);
+  assert.deepEqual(paginate('“我知道，”', five), ['“我知', '道，”']);
+  assert.deepEqual(paginate('“我知道，”他说。', five), ['“我知', '道，”', '他说。']);
+
+  const wide = `${'我'.repeat(32)}，但是我做不到。`;
+  const widePages = paginate(wide, candidate => countGraphemes(candidate) <= 32);
+  assert.equal(widePages.join(''), wide);
+  assert.equal(widePages[0], '我'.repeat(31));
+  assert.equal(widePages[1], '我，但是我做不到。');
 });
 
 test('pairToFit: every page fits the box when re-paired to more pages', () => {
