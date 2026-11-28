@@ -1947,6 +1947,54 @@ test('startup sync preserves failed local prompt at end when content matches ear
   assert.equal(app.conversation.canRetry(tailMsg), true, '末尾失败提问必须支持重试');
 });
 
+test('failed repeated line survives refresh when quota trim removed every server id', async t => {
+  const text = '你好';
+  const blobUrl = (key) => `https://gal2voice.local/audio_cache/${encodeURIComponent(key)}`;
+  const blobs = new Map(['user_u_old', 'user_u_failed'].map((key) => [blobUrl(key), key]));
+  const { app } = await bootActiveHistory(t, {
+    id: 's_unsent_dup', title: '未发出的重复句', updatedAt: 1_700_000_900_000,
+    messages: [
+      localMsg('u_old', 'user', text, { voiceKey: 'user_u_old', dur: 1.2, ts: 1 }),
+      localMsg('u_failed', 'user', text, {
+        failed: { error: '对话已中断，未收到回复', code: 'cancelled' },
+        voiceKey: 'user_u_failed', dur: 1.4, ts: 2,
+      }),
+    ],
+    updated_at: '2024-06-01 00:10:00', message_count: 2, last_message: '在的',
+    mode: 'window',
+    historyMessages: [srv(1, 'user', text), srv(2, 'assistant', '在的', '', '2024-06-01 00:00:01')],
+    beforeBoot() {
+      const cache = {
+        keys: async () => [...blobs.keys()].map((url) => ({ url })),
+        delete: async (request) => blobs.delete(request.url),
+      };
+      globalThis.caches = { open: async () => cache };
+      globalThis.window.caches = globalThis.caches;
+    },
+    onCleanup() { delete globalThis.caches; },
+  });
+  const live = storedActive();
+  const hello = live.messages.filter((m) => m.content === text).map((m) => ({
+    id: m.id, voice: m.voiceKey || '', failed: Boolean(m.failed),
+  }));
+  assert.deepEqual({
+    hello,
+    tailId: live.messages.at(-1).id,
+    canRetry: app.conversation.canRetry(live.messages.at(-1)),
+    oldBlob: blobs.has(blobUrl('user_u_old')),
+    newBlob: blobs.has(blobUrl('user_u_failed')),
+  }, {
+    hello: [
+      { id: 'm_1', voice: 'user_u_old', failed: false },
+      { id: 'u_failed', voice: 'user_u_failed', failed: true },
+    ],
+    tailId: 'u_failed',
+    canRetry: true,
+    oldBlob: true,
+    newBlob: true,
+  });
+});
+
 test('startup sync reconciles multiple unpersisted failed prompts correctly when only a subset was persisted on server', async t => {
   const { app } = await bootActiveHistory(t, {
     id: 's_multi_failed_prompts', title: '多条失败提问部分落库会话', updatedAt: 1_700_000_999_000,

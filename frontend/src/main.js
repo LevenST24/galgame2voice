@@ -571,6 +571,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           for (let i = session.messages.length - 1; i >= 0; i--) {
             const localMsg = session.messages[i];
             if (localMsg && localMsg.role === 'user' && extractServerId(localMsg) === null) {
+              // 配额裁剪会丢掉全部服务端编号，lastKnownId 变成 0，更早的同一句会被当成新行。
+              // 编号还在、且服务端行确实更新时，仍按原来的规则配对。
+              if (localMsg.failed && lastKnownId === 0 && session.messages.slice(0, i).some(
+                (earlier) => earlier && earlier.role === 'user' && earlier.content === localMsg.content,
+              )) continue;
               for (let j = incoming.length - 1; j >= 0; j--) {
                 if (usedIndices.has(j)) continue;
                 const serverMsg = incoming[j];
