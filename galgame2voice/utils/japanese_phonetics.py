@@ -146,6 +146,10 @@ VOCAL_CHAR_PATTERN = re.compile(
 _RE_HAS_CJK_OR_KANA = re.compile(r'[\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]')
 # Half-width katakana with its punctuation and sound marks (U+FF61-FF9F).
 _RE_HALFWIDTH_KATAKANA_RUN = re.compile(r'[\uff61-\uff9f]+')
+# Whole bracket only. Bare はは / くす stay readings (母, 楠); the ending is っ or っと, not bare と.
+_RE_BRACKET_LAUGH = re.compile(
+    r"^(?:(?:ふふ+|うふふ+|[あわ]はは+|ははは+|えへへ+|(?:くす){2,})(?:っと|っ)?|(?:はは|くす)(?:っと|っ))$"
+)
 
 
 def widen_halfwidth_katakana(text: str) -> str:
@@ -187,6 +191,16 @@ BRACKET_REGEX_PAIRS = [
 ]
 
 
+def _fold_katakana_to_hiragana(text: str) -> str:
+    """フフフ -> ふふふ. Anything outside full-width katakana stays as written."""
+    return "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in text)
+
+
+def _is_bracket_laugh(text: str) -> bool:
+    """True when the whole bracket is a laugh, after folding katakana to hiragana."""
+    return _RE_BRACKET_LAUGH.fullmatch(_fold_katakana_to_hiragana(text)) is not None
+
+
 def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     """
     Determines if bracketed content is actually spoken dialogue or character thought (which should be voiced)
@@ -208,8 +222,11 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     # Bare string without surrounding punctuation / ellipses / whitespace
     c_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', c).strip()
 
-    # Strip exact action cue nouns/phrases across Japanese and Chinese
+    # Strip exact action cue nouns/phrases across Japanese and Chinese.
+    # Longer laughs (わははっ, うふふっと, フフフ, うふふっ…) are cues too, in any position.
     if c in STAGE_CUE_EXACT_SET or c_bare in STAGE_CUE_EXACT_SET:
+        return False
+    if _is_bracket_laugh(c) or _is_bracket_laugh(c_bare):
         return False
     if c in CHINESE_STAGE_CUE_EXACT_SET or c_bare in CHINESE_STAGE_CUE_EXACT_SET:
         return False
@@ -529,8 +546,10 @@ def normalize_japanese_furigana(text: str) -> str:
     Substitutes inline furigana bracket patterns with the target kana pronunciation.
     e.g., "乃愛（のあ）" -> "のあ"
           "李空(りく)" -> "りく"
-    Preserves preceding kanji when the bracketed kana is a stage cue (e.g. 先生（ふふっ）)
-    or is shorter than the preceding kanji run (e.g. 生徒会長白雪（しらゆき）).
+    Preserves preceding kanji when the bracket is not spoken dialogue
+    (a stage cue or laugh such as 先生（ふふっ）, 先生（うふふっ）)
+    or the reading is shorter than the preceding kanji run
+    (e.g. 生徒会長白雪（しらゆき）).
     """
     if not text:
         return ""
@@ -538,7 +557,7 @@ def normalize_japanese_furigana(text: str) -> str:
     def _replace_furigana(match: re.Match) -> str:
         kanji = match.group(1)
         kana = match.group(2)
-        if kana in STAGE_CUE_EXACT_SET or not is_spoken_dialogue_inside_brackets(kana):
+        if not is_spoken_dialogue_inside_brackets(kana):
             return kanji
         if len(kanji) <= len(kana):
             return kana

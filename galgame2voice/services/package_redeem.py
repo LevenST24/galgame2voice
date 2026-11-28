@@ -37,7 +37,9 @@ _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 _BAD_CODE_DETAIL = "兑换码不完整或有误。请把收到的整段兑换码原样粘贴进来（以 G2V1. 开头）。"
 ParsedCode = namedtuple("ParsedCode", ("server_url", "code_secret"))
 _PROGRESS: dict[str, Any] = {"phase": "idle", "done": 0, "total": 0, "name": ""}
-_KEPT: dict[str, str] = {}
+# A checked zip kept after its download count was spent, with the code that fetched it
+# and the package dict (display name included). Another code must not see or reuse it.
+_KEPT: dict[str, tuple[ParsedCode, dict[str, Any]]] = {}
 # Package metadata for a partial download kept after the network dropped. The next
 # attempt resumes it with a Range request, which the server does not count as a download.
 _PARTIAL: dict[str, tuple[ParsedCode, dict[str, Any]]] = {}
@@ -181,8 +183,25 @@ async def redeem_list(code: str) -> dict[str, Any]:
                 if owner == parsed and (p := d / f"dl-{pid}.zip.part").is_file() and 0 < p.stat().st_size < m["size"]:
                     if (item := by_id.setdefault(pid, {**m, "remaining": 0}))["sha256"] == m["sha256"]:
                         item["resumable"] = True
+        # 次数用完后服务器不再返回该包；这张码本地还有对得上的压缩包时，列表里仍要留原来的名字。
+        for pid, (owner, m) in list(_KEPT.items()):
+            if pid in by_id or owner != parsed:
+                continue
+            with suppress(OSError):
+                kept = d / f"dl-{pid}.zip.part"
+                expect = str(m["sha256"]).lower()
+                if kept.is_file() and _sha256_file(kept) == expect:
+                    by_id[pid] = {**m, "remaining": 0}
         return list(by_id.values())
     return {"packages": await asyncio.to_thread(_merge)}
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def _resume_total(header: str, got: int, expect: int) -> int:
@@ -287,13 +306,12 @@ def _prepare_local(root: Path, part: Path, package_id: str, listed: dict[str, An
                 hasher.update(chunk)
                 size += len(chunk)
     digest = hasher.hexdigest() if present else ""
-    # 次数用完后分发列表不再包含该包，只能对照第一次校验通过时记下的 sha256。
-    expected = listed["sha256"] if listed is not None else _KEPT.get(package_id)
-    if digest and expected and digest == expected:
-        if listed is not None:
-            return "reuse", listed, None
-        meta = {"id": package_id, "name": package_id, "size": part.stat().st_size, "sha256": digest, "remaining": 0}
-        return "reuse", meta, None
+    # 次数用完后分发列表不再包含该包，只能对照这张兑换码第一次校验通过时记下的 sha256。
+    kept = entry[1] if (entry := _KEPT.get(package_id)) and entry[0] == parsed else None
+    if listed is None and kept is not None and digest and digest == str(kept["sha256"]).lower():
+        return "reuse", {**kept, "remaining": 0}, None
+    if listed is not None and digest and digest == str(listed["sha256"]).lower():
+        return "reuse", listed, None
     # A download the network dropped resumes from its partial file, even once the list no
     # longer shows the package because that download used its last count.
     partial = entry[1] if (entry := _PARTIAL.get(package_id)) and entry[0] == parsed else None
@@ -310,6 +328,9 @@ def _prepare_local(root: Path, part: Path, package_id: str, listed: dict[str, An
     if root.is_dir():
         for stale in root.glob("dl-*.zip.part"):
             stale_id = stale.name.removeprefix("dl-").removesuffix(".zip.part")
+            # 这次对不上的是当前包。别的包已校验过或还能续传，留着文件和记录。
+            if stale_id != package_id and (stale_id in _KEPT or stale_id in _PARTIAL):
+                continue
             _KEPT.pop(stale_id, None)
             _PARTIAL.pop(stale_id, None)
             stale.unlink(missing_ok=True)
@@ -347,7 +368,7 @@ async def redeem_download(
                 done = resume[1] if resume is not None else 0
                 _PROGRESS.update(phase="download", done=done, total=int(pkg["size"]), name=str(pkg["name"]))
                 await _save_package(parsed, host, pkg, part, resume)
-            _KEPT[package_id] = str(pkg["sha256"])
+            _KEPT[package_id] = (parsed, dict(pkg))
             keep = True
             logger.info("Redeem %s host=%s package_id=%s", action, host, package_id)
             _PROGRESS.update(phase="import", done=int(pkg["size"]), total=int(pkg["size"]), name=str(pkg["name"]))
@@ -367,12 +388,13 @@ async def redeem_download(
                     request, link, filename=f"{package_id}.zip", overwrite=overwrite, same_name=same_name
                 )
             except HTTPException as exc:
-                if exc.status_code in (400, 422):
+                # 400 是压缩包本身坏了。422（例如角色名冲突）仍是校验过的文件，确认覆盖不用再下。
+                if exc.status_code == 400:
                     keep = False
                 raise
             finally:
                 await asyncio.to_thread(link.unlink, missing_ok=True)
-            if getattr(result, "status_code", 200) in (200, 400, 422):
+            if getattr(result, "status_code", 200) in (200, 400):
                 keep = False
             return result
         finally:
