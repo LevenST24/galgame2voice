@@ -156,6 +156,34 @@ for (const malformed of [{ sessions: [null] }, { sessions: [{ ...saved().session
   assert.ok(exportSessionData().includes('Unsaved work in this tab')); passed++;
 }
 {
+  // deleteSession drops that chat from another page's record and keeps the chat that page added
+  const mine = makeSession('s_mine', '本页会话', {}, [
+    { id: 'm_mine', role: 'user', content: '本页的话', ts: 1 },
+  ], { updatedAt: 10 });
+  storage({ sessions: [mine], activeId: 's_mine', global: { voiceMode: true } });
+  loadState();
+  const other = makeSession('s_other', '另一页会话', { temperature: 1.1 }, [
+    { id: 'm_other', role: 'user', content: '另一页的话', ts: 2 },
+  ], { updatedAt: 30 });
+  localStorage.setItem(KEY, JSON.stringify({
+    sessions: [mine, other], activeId: 's_mine', global: { voiceMode: false, ttsPreset: 'other-page' },
+  }));
+  deleteSession('s_mine');
+  const stored = JSON.parse(localStorage.getItem(KEY));
+  assert.equal(stored.sessions.some((session) => session.id === 's_mine'), false);
+  assert.equal(stored.sessions.find((session) => session.id === 's_other').messages[0].content, '另一页的话');
+  assert.equal(stored.activeId, 's_other');
+  assert.equal(stored.global.ttsPreset, 'other-page');
+  assert.equal(saveState(), false);
+  assert.equal(JSON.parse(localStorage.getItem(KEY)).global.ttsPreset, 'other-page');
+  loadState();
+  assert.equal(state.sessions.some((session) => session.id === 's_mine'), false);
+  const kept = state.sessions.find((session) => session.id === 's_other');
+  assert.equal(kept.messages[0].content, '另一页的话');
+  assert.equal(kept.settings.temperature, 1.1);
+  passed++;
+}
+{
   storage(saved()); loadState();
   state.sessions[0].messages[0].audioUrls = ['https://untrusted.example/recording'];
   state.sessions[0].messages[0].apiKey = 'secret-extra';

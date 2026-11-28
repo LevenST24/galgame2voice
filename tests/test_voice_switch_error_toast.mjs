@@ -37,3 +37,35 @@ test('specific 502 error and REQUEST_TIMEOUT are preserved while generic 502 kee
   assert.equal(genericMsgs.length, 1);
   assert.match(genericMsgs[0], /^语音引擎还没准备好/);
 });
+
+test('weight-mismatch voice switch toast opens 语音服务 instead of character picking', async () => {
+  const doc = fakeDocument();
+  const toasts = doc.createElement('div');
+  toasts.id = 'toastRoot';
+  doc.body.appendChild(toasts);
+  globalThis.document = doc;
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  const opened = [];
+  const origErr = console.error;
+  console.error = () => {};
+  const mismatch = '角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用）。请在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。';
+  try {
+    initVoiceSettings({}, {
+      isVoiceEnabled: () => true,
+      onOpenVoiceSettings: () => opened.push('inference'),
+      onOpenSessionSettings: () => opened.push('session'),
+    });
+    globalThis.fetch = async url => (String(url).includes('/switch')
+      ? response({ detail: mismatch }, 502)
+      : response({ profiles: [{ id: 1, name: 'A' }], active_profile_id: null }));
+    await ensureSessionVoice({ settings: { voiceProfileId: 1 } });
+    assert.equal(toasts.children[0]?.dataset.msg, mismatch);
+    const button = toasts.children[0]?.children[1];
+    assert.equal(button?.textContent, '去语音服务');
+    button.click();
+    assert.deepEqual(opened, ['inference']);
+  } finally {
+    console.error = origErr;
+    for (const node of toasts.children) clearTimeout(node._timer);
+  }
+});

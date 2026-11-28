@@ -2079,6 +2079,61 @@ test('deleting the active session loads history for the newly active fallback se
   assert.equal(nextActive.messages[1].content, '第二个会话的历史回复');
 });
 
+test('sending while fallback history loads shows that history again on the next open', async t => {
+  const { root, toasts } = mountAdvDocument();
+  installChatStorage();
+  globalThis.location = { origin: 'http://home.test', search: '', hash: '' };
+  const seen = [];
+  let releaseSecond = null, onDelete = null;
+  const page = (sid, id, role, text) => Response.json({
+    session_id: sid, has_more: false, oldest_id: id,
+    messages: [{ id, role, content_chinese: text, created_at: '2024-01-01 00:00:01' }],
+  });
+  globalThis.window = { innerWidth: 1280, location: globalThis.location, sessionStorage: { getItem: () => '', setItem() {} },
+    fetch: async (url, options = {}) => {
+      const target = String(url), method = (options.method || 'GET').toUpperCase();
+      if (target.includes('/api/chat/stream')) return new Response('event: done\ndata: {"chinese":"好"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+      if (method === 'DELETE' && target.includes('/s_first')) return Response.json({ status: 'deleted' });
+      if (target.startsWith('/api/chat/history')) {
+        const sid = new URL(target, 'http://local').searchParams.get('session_id');
+        seen.push(sid);
+        const body = sid === 's_second'
+          ? page(sid, 11, 'assistant', '第二个会话的历史回复')
+          : page(sid, 1, 'user', '第一个会话的消息');
+        if (sid === 's_second' && !releaseSecond) return new Promise(resolve => { releaseSecond = () => resolve(body); });
+        return body;
+      }
+      if (target.includes('/api/chat/sessions')) return Response.json({ has_more: false, count: 2, sessions: [
+        { id: 's_first', title: '会话一', updated_at: '2024-01-01 00:00:03', message_count: 1, last_message: '第一个会话的消息', settings: {} },
+        { id: 's_second', title: '会话二', updated_at: '2024-01-01 00:00:02', message_count: 1, last_message: '第二个会话的历史回复', settings: {} },
+      ] });
+      return startupApiFallback(target, { providers: 'empty' });
+    } };
+  globalThis.fetch = (...args) => window.fetch(...args);
+  const app = initApp({
+    dom: { advRoot: root, sessionList: document.createElement('div') }, showTitle() {},
+    renderSessionList(_el, cbs) { onDelete = cbs.onDelete; },
+  });
+  t.after(() => {
+    try { releaseSecond?.(); app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  await app.ready;
+  const deleting = onDelete('s_first');
+  for (let i = 0; i < 30 && !releaseSecond; i++) await tick();
+  assert.equal(storedActive().messages.length, 0);
+  assert.equal(app.sendMessage('接着聊'), true);
+  releaseSecond();
+  await deleting;
+  for (let i = 0; i < 8; i++) await tick();
+  const before = seen.filter(id => id === 's_second').length;
+  assert.equal(storedActive().messages.some(message => message.content === '第二个会话的历史回复'), false);
+  await app.switchSession('s_second');
+  assert.ok(seen.filter(id => id === 's_second').length > before);
+  assert.ok(storedActive().messages.some(message => message.content === '第二个会话的历史回复'));
+});
+
 test('stale startup sync does not open the title screen over a session started by the user', async t => {
   const { root, toasts } = mountAdvDocument();
   installChatStorage();
@@ -2224,6 +2279,30 @@ test('audio error toast points to character settings when message instructs 角�
   assert.equal(toasts[0].opts.actionLabel, '检查运行状态');
   toasts[0].opts.onAction();
   assert.deepEqual(calls, [['global', 'dashboard']]);
+});
+
+test('weight-mismatch audio toast opens 语音服务 instead of character picking', async t => {
+  const toasts = [];
+  const calls = [];
+  const h = setup(t, {
+    callbacks: {
+      showToast: (msg, type, opts) => toasts.push({ msg, type, opts }),
+      openGlobalSettings: tab => calls.push(['global', tab]),
+      openSessionSettings: () => calls.push(['session']),
+    },
+  });
+  const mismatch = '角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用）。请在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。';
+  const turn = h.app.sendMessage('你好');
+  await tick();
+  const req = h.stream.requests.at(-1);
+  await req.event('audio_chunk_error', { error: mismatch });
+  await req.onEnd('你好。');
+  await turn;
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].msg, mismatch);
+  assert.equal(toasts[0].opts.actionLabel, '去语音服务');
+  toasts[0].opts.onAction();
+  assert.deepEqual(calls, [['global', 'inference']]);
 });
 
 test('title getStatus includes directory_configured from sovits-directory when engine is not ready', async t => {

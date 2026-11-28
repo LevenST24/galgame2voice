@@ -33,7 +33,7 @@ export function createConversation({
   state, getActive, getSession, addMessage, uid, saveState, persistSession,
   isSessionDeleting, audioStore, putCachedAudioBlob, fetchAndCacheAudio,
   audioPlayer, getCurrentVoice, stopCurrentVoice,
-  clearMicTimers, takePendingVoice, beforeSend, onBlocked,
+  clearMicTimers, takePendingVoice, deferMicSend, beforeSend, onBlocked,
   fetch: fetchRequest = (...args) => /** @type {any} */ (globalThis.fetch)(...args),
 }) {
   const listeners = new Map();
@@ -71,27 +71,46 @@ export function createConversation({
    * @param {{ retryOf?: Record<string, any> | null }} [options]
    */
   function send(rawText = '', voiceMeta, { retryOf = null } = {}) {
-    clearMicTimers?.();
     const text = rawText.trim();
+    // An empty or busy send must not drop a recording already claimed by the previous message.
     if (!text || busy) return false;
     if (audioPlayer.isPlaying || getCurrentVoice()) stopCurrentVoice();
     const session = getActive();
-    if (!session) return false;
+    if (!session) { clearMicTimers?.(); return false; }
     if (session.loadingOlder) {
+      clearMicTimers?.();
       onBlocked?.('正在加载更早的聊天记录，完成后即可发送。');
       return false;
     }
     if (isSessionDeleting(session.id)) {
+      clearMicTimers?.();
       onBlocked?.('正在删除这个对话，请稍候或切换到其他对话。');
       return false;
     }
     if (text.length > 4000) {
+      clearMicTimers?.();
       onBlocked?.('单次发送内容不能超过 4000 字，请删减后再发送。');
       return false;
     }
-    if (!retryOf && voiceMeta === undefined) {
-      voiceMeta = takePendingVoice?.();
+    /** @type {((meta: { url: string, dur: number, blob: Blob }) => void) | null} */
+    let deliverLateVoice = null;
+    if (!retryOf && voiceMeta === undefined && deferMicSend?.()) return false;
+    if (!retryOf && voiceMeta === undefined && takePendingVoice) {
+      voiceMeta = takePendingVoice((meta) => deliverLateVoice?.(meta));
+    } else {
+      clearMicTimers?.();
     }
+    const attachVoice = (message, meta) => {
+      if (!message || !meta) return;
+      audioStore.set(message.id, { url: meta.url, dur: meta.dur });
+      message.dur = meta.dur;
+      if (meta.blob) {
+        const voiceKey = `user_${message.id}`;
+        putCachedAudioBlob(voiceKey, meta.blob);
+        message.voiceKey = voiceKey;
+        saveState();
+      }
+    };
     const originId = session.id;
     beforeSend?.();
     /** @type {Record<string, any> | null} */
@@ -105,16 +124,9 @@ export function createConversation({
       userMessage = addMessage('user', text);
       // addMessage 已经写过本地。另一网页改过记录时，本页内存是旧的，不能提交整份会话。
       if (session.title !== prevTitle && !storageChangedByAnotherPage()) persistSession(session).catch(() => {});
-      if (voiceMeta && userMessage) {
-        audioStore.set(userMessage.id, { url: voiceMeta.url, dur: voiceMeta.dur });
-        userMessage.dur = voiceMeta.dur;
-        if (voiceMeta.blob) {
-          const voiceKey = `user_${userMessage.id}`;
-          putCachedAudioBlob(voiceKey, voiceMeta.blob);
-          userMessage.voiceKey = voiceKey;
-          saveState();
-        }
-      }
+      if (voiceMeta && userMessage) attachVoice(userMessage, voiceMeta);
+      const sentMessage = userMessage;
+      deliverLateVoice = (meta) => attachVoice(sentMessage, meta);
     }
     /** @type {Record<string, any>} */
     const assistantMessage = { id: uid('m_stream'), role: 'assistant', content: '', ts: Date.now() };

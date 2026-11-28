@@ -511,7 +511,16 @@ export function deleteSession(id) {
   state.sessions = state.sessions.filter((s) => s.id !== id);
   if (state.activeId === id) state.activeId = sessionsByRecent(state.sessions)[0]?.id ?? null;
   if (!state.sessions.length) makeStarterSession();
-  saveState();
+  if (saveState() || !storageChangedByAnotherPage()) return;
+  // 另一页的记录只去掉这次删除的会话。不更新 lastStoredRaw，本页之后仍不能用内存覆盖它。
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const record = JSON.parse(raw);
+    record.sessions = record.sessions.filter((session) => session.id !== id);
+    if (record.activeId === id) record.activeId = sessionsByRecent(record.sessions)[0]?.id ?? null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
+  } catch { /* 服务端已经删了，读不出或写不回就作罢 */ }
 }
 
 /** @returns {ChatSession | null} */

@@ -134,3 +134,26 @@ test('CONTEXT_LENGTH_EXCEEDED and MAX_TOKENS_TOO_LARGE open 角色与会话 from
     assert.deepEqual(calls, [['session']], `${code} toast action should open session settings`);
   }
 });
+
+test('partial reply keeps rate-limit next step instead of only saying continue', async t => {
+  const h = setup(t);
+  const cases = [
+    ['OPENAI_RATE_LIMIT', 'OpenAI 请求频率超限',
+      '请求过于频繁，超出了当前账户的频率或字数限额。请稍候重试，或在「角色与会话 → 对话高级参数」中调小「最大生成长度」。',
+      /请稍候重试[\s\S]*最大生成长度/],
+    ['ANTHROPIC_RATE_LIMIT', 'Anthropic Claude 速率超限或额度不足',
+      '已触发 Anthropic 账户的速率限制或账户余额耗尽，请检查控制台账单与请求限额。',
+      /账单[\s\S]*请求限额/],
+  ];
+  for (const [code, summary_zh, action_zh, keep] of cases) {
+    h.app.sendMessage(code);
+    const req = h.stream.requests.at(-1);
+    await req.event('line', { index: 0, zh: '半句', ja: '半', emotion: 'calm' });
+    await req.event('error', {
+      error_code: code, diagnostic_code: code, retryable: true, summary_zh, action_zh,
+    });
+    const note = h.dom.advRoot.querySelector('.adv-error-message')?.textContent || '';
+    assert.match(note, keep, note);
+    assert.doesNotMatch(note, /点「继续」即可回到对话继续输入/);
+  }
+});

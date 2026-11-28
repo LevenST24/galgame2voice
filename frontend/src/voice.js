@@ -29,7 +29,7 @@ function setAudioSession(type) {
  * 开始转写 + 并行录音（转写必需；录音不可用时仅转写）
  * @returns {{ok: true} | {ok: false, reason: string}}
  */
-export function startListening({ onInterim, onText, onRecorded, onError, onEnd }) {
+export function startListening({ onInterim, onText, onRecorded, onRecordingSkipped, onError, onEnd }) {
   if (listening) return { ok: true };
   const hasRecorder = recorderSupported();
   const hasRecognition = voiceSupported();
@@ -45,8 +45,11 @@ export function startListening({ onInterim, onText, onRecorded, onError, onEnd }
   const myGen = ++listenGen;
   let recogOk = false;
   let ended = false;
+  // `stopListening` clears `listening` immediately so the UI can leave the listening
+  // state. The recognizer still owes us `onend` (and often the final result) after
+  // `stop()`, so ending is this callback, not that flag.
   const finishRecognition = () => {
-    if (ended || !listening || myGen !== listenGen) return;
+    if (ended || myGen !== listenGen) return;
     ended = true;
     listening = false;
     setAudioSession('auto');
@@ -88,7 +91,9 @@ export function startListening({ onInterim, onText, onRecorded, onError, onEnd }
           if (recorder === myRecorder) {
             cleanupRecorder();
           }
-          if (blob && myGen === listenGen && typeof onRecorded === 'function') onRecorded(blob, dur);
+          if (myGen !== listenGen) return;
+          if (blob && typeof onRecorded === 'function') onRecorded(blob, dur);
+          else if (!blob && typeof onRecordingSkipped === 'function') onRecordingSkipped();
         };
         myRecorder.start();
       })
@@ -97,6 +102,9 @@ export function startListening({ onInterim, onText, onRecorded, onError, onEnd }
         if (!recogOk) {
           if (typeof onError === 'function') onError('无法访问麦克风，请在浏览器中允许麦克风权限');
           finishRecognition();
+        } else if (typeof onRecordingSkipped === 'function') {
+          // Transcription can continue after capture is denied. Tell the UI not to wait for a blob.
+          onRecordingSkipped();
         }
       });
   }
