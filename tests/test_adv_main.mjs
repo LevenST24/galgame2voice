@@ -2226,6 +2226,30 @@ test('audio error toast points to character settings when message instructs 角�
   assert.deepEqual(calls, [['global', 'dashboard']]);
 });
 
+test('weight-mismatch audio toast opens 语音服务 instead of character picking', async t => {
+  const toasts = [];
+  const calls = [];
+  const h = setup(t, {
+    callbacks: {
+      showToast: (msg, type, opts) => toasts.push({ msg, type, opts }),
+      openGlobalSettings: tab => calls.push(['global', tab]),
+      openSessionSettings: () => calls.push(['session']),
+    },
+  });
+  const mismatch = '角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用）。请在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。';
+  const turn = h.app.sendMessage('你好');
+  await tick();
+  const req = h.stream.requests.at(-1);
+  await req.event('audio_chunk_error', { error: mismatch });
+  await req.onEnd('你好。');
+  await turn;
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].msg, mismatch);
+  assert.equal(toasts[0].opts.actionLabel, '去语音服务');
+  toasts[0].opts.onAction();
+  assert.deepEqual(calls, [['global', 'inference']]);
+});
+
 test('title getStatus includes directory_configured from sovits-directory when engine is not ready', async t => {
   const h = setup(t, {
     fetch: async url => {

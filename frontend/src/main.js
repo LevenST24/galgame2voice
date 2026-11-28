@@ -496,12 +496,15 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           : null;
       showToast(error, 'error', toastAction);
     } else if (meta.audioError && !meta.cancelled && state.global.voiceMode) {
-      const needsCharacter = typeof meta.audioError === 'string'
-        && meta.audioError.includes('角色与会话')
-        && !meta.audioError.includes('运行状态');
-      showToast(meta.audioError, 'info', needsCharacter
-        ? { actionLabel: '去选择角色', onAction: () => openSessionSettings() }
-        : { actionLabel: '检查运行状态', onAction: () => openGlobalSettings('dashboard') });
+      // Weight mismatch names both 语音服务 and 角色与会话; the first step is the engine folder.
+      // Out-of-memory text also names 运行状态 and still restarts from the dashboard.
+      const text = typeof meta.audioError === 'string' ? meta.audioError : '';
+      const toastAction = text.includes('语音服务') && !text.includes('运行状态')
+        ? { actionLabel: '去语音服务', onAction: () => openGlobalSettings('inference') }
+        : text.includes('角色与会话') && !text.includes('运行状态')
+          ? { actionLabel: '去选择角色', onAction: () => openSessionSettings() }
+          : { actionLabel: '检查运行状态', onAction: () => openGlobalSettings('dashboard') };
+      showToast(meta.audioError, 'info', toastAction);
     }
     renderSidebar(); renderHeader();
   });
