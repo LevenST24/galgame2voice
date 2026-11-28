@@ -800,6 +800,30 @@ export function createLinePlayer({
 
   function pushLine(turnId, line) {
     if (turnId !== currentTurnId) return;
+    if (line.index === 0 && lines.length > 0) {
+      clearAllTimers();
+      currentVoiceToken = null;
+      if (voicePlaying) {
+        voicePlaying = false;
+        voice?.stop?.({ fadeMs: 40 });
+      }
+      currentIndex = null;
+      page = 0;
+      pages = [];
+      lines = [];
+      lineAudio.clear();
+      textDone = false;
+      voiceEnded = false;
+      pendingAdvance = false;
+      if (!isPlayerEditing) {
+        render?.glyph?.(false);
+        if (state === 'suspended') {
+          suspendedFrom = 'waiting_line';
+        } else {
+          changeState('waiting_line');
+        }
+      }
+    }
     lines[line.index] = line;
 
     if (isPlayerEditing) {

@@ -120,6 +120,7 @@ class _StreamRun:
         self.final_result: dict[str, Any] = {}
         self.audio_chunks: list[dict[str, Any]] = []
         self.lines: list[dict[str, Any]] = []
+        self.initial_pose: str | None = None
         self.current_pose: str | None = None
         self.announced_lines: list[dict[str, Any]] = []
         # reply_generation of the lines in self.lines. An unmatched </think> bumps the parser
@@ -351,13 +352,21 @@ class StreamCoordinator:
                 try:
                     if item is None:
                         break
-                    line_item = item if isinstance(item, dict) else None
-                    if line_item is not None and line_item.get("generation", 0) < run.obsolete_before:
+                    if isinstance(item, dict):
+                        line_item: dict[str, Any] | None = item
+                        sentence = item["ja"]
+                        item_gen = item.get("generation", 0)
+                    elif isinstance(item, tuple):
+                        line_item = None
+                        sentence, item_gen = item
+                    else:
+                        line_item = None
+                        sentence, item_gen = item, 0
+                    if item_gen < run.obsolete_before:
                         async with run.line_audio_lock:
                             self._settle_chunk(run, chunk_index)
                         chunk_index += 1
                         continue
-                    sentence = line_item["ja"] if line_item is not None else item
 
                     if not tts_pipe.is_vocal_sentence(sentence):
                         logger.debug("Skipping non-vocal sentence chunk: '%s'", sentence)
@@ -398,6 +407,11 @@ class StreamCoordinator:
                     await self._put_with_cancel(event_queue, {
                         "event": "voice_job", "data": {"index": chunk_index, "status": "finished"},
                     }, cancel_event, run.shutdown_event)
+                    if item_gen < run.obsolete_before:
+                        async with run.line_audio_lock:
+                            self._settle_chunk(run, chunk_index)
+                        chunk_index += 1
+                        continue
                     L = run.chunk_line_map.get(chunk_index)
                     if err_str:
                         await self._put_with_cancel(event_queue, {
@@ -408,6 +422,7 @@ class StreamCoordinator:
                                 "error": err_str,
                                 **({"line": L} if L is not None else {}),
                             },
+                            "_generation": item_gen,
                         }, cancel_event, run.shutdown_event)
                     elif chunk_data:
                         if run.tts_first_chunk_ms == 0.0:
@@ -416,6 +431,7 @@ class StreamCoordinator:
                             run.tts_cached_chunks += 1
                         else:
                             run.tts_generated_chunks += 1
+                        chunk_data["_generation"] = item_gen
                         run.audio_chunks.append(chunk_data)
                         emotion = line_item["emotion"] if line_item is not None else (
                             detect_emotion_cue(sentence) or chunk_opts.get("emotion") or text_pipe.current_emotion()
@@ -433,6 +449,7 @@ class StreamCoordinator:
                         await self._put_with_cancel(event_queue, {
                             "event": "audio_chunk",
                             "data": payload,
+                            "_generation": item_gen,
                         }, cancel_event, run.shutdown_event)
                     # Keep the chunk pending through event-queue backpressure:
                     # a producer must not enqueue line_audio ahead of audio_chunk.
@@ -500,6 +517,8 @@ class StreamCoordinator:
                 break
             if not state["emitted"]:
                 status, event = build_line_audio_event(idx, state)
+                if "generation" in state:
+                    event["_generation"] = state["generation"]
                 if not await self._put_with_cancel(
                     run.event_queue,
                     event,
@@ -523,12 +542,15 @@ class StreamCoordinator:
             if "pose" in line["act"]:
                 run.current_pose = line["act"]["pose"]
         run.lines.append(line)
-        event: dict[str, Any] = {"event": "line", "data": line}
+        event: dict[str, Any] = {
+            "event": "line",
+            "data": line,
+            "_generation": run.parser.reply_generation,
+        }
         # A non-lines fallback line is presentation-only. History keeps lines_json NULL.
         # The stamp survives an unmatched </think> resetting the scanner before the pump runs.
         if run.parser.line_scanner.format == "lines":
             event["_history"] = True
-            event["_generation"] = run.parser.reply_generation
         return await self._put_with_cancel(
             run.event_queue, event, run.cancel_event, run.shutdown_event,
         )
@@ -545,7 +567,10 @@ class StreamCoordinator:
         """Attach every whole-reply TTS chunk to presentation line 0."""
         async with run.line_audio_lock:
             state = self._line_audio_state(run, 0)
+            state["generation"] = run.parser.reply_generation
             for idx in range(run.chunk_counter):
+                if run.chunk_results[idx].get("generation", 0) < run.obsolete_before:
+                    continue
                 if run.chunk_line_map.get(idx) is not None:
                     continue
                 run.chunk_line_map[idx] = 0
@@ -554,19 +579,22 @@ class StreamCoordinator:
                 else:
                     state["pending"] += 1
 
-    def _adopt_reply_generation(self, run: _StreamRun) -> None:
-        """Drop lines published before an unmatched close tag once a real reply follows it."""
+    def _adopt_reply_generation(self, run: _StreamRun, *, has_reply: bool = False) -> None:
+        """Drop draft state from before an unmatched close tag once a real reply follows it."""
         generation = run.parser.reply_generation
         if generation == run.line_generation:
             return
-        if run.parser.line_scanner.lines and (run.lines or run.announced_lines):
-            run.obsolete_before = generation
-            for index in list(run.chunk_line_map):
-                run.chunk_line_map[index] = None
-            run.lines.clear()
-            run.announced_lines.clear()
-            run.line_audio_states.clear()
-            run.next_line_audio_index = 0
+        if not has_reply and not run.parser.line_scanner.lines:
+            return
+        run.obsolete_before = generation
+        for index in list(run.chunk_line_map):
+            run.chunk_line_map[index] = None
+        run.audio_chunks.clear()
+        run.lines.clear()
+        run.announced_lines.clear()
+        run.line_audio_states.clear()
+        run.next_line_audio_index = 0
+        run.current_pose = run.initial_pose
         run.line_generation = generation
 
     async def _queue_lines(self, run: _StreamRun) -> None:
@@ -577,12 +605,16 @@ class StreamCoordinator:
             state = self._line_audio_state(run, index)
             # Reserve before publishing: the worker may finish a previous line
             # while the producer is waiting for event-queue space.
+            state["generation"] = run.parser.reply_generation
             state["pending"] = 1
             state["sealed"] = True
             c_idx = run.chunk_counter
             run.chunk_counter += 1
             run.chunk_line_map[c_idx] = index
-            run.chunk_results[c_idx] = {"settled": False, "chunk": None, "error": None}
+            run.chunk_results[c_idx] = {
+                "settled": False, "chunk": None, "error": None,
+                "generation": run.parser.reply_generation,
+            }
             await self._publish_line(run, line)
             run.profiler.record_first_sentence()
             if not await self._put_with_cancel(run.tts_queue, {
@@ -600,8 +632,13 @@ class StreamCoordinator:
             c_idx = run.chunk_counter
             run.chunk_counter += 1
             run.chunk_line_map[c_idx] = None
-            run.chunk_results[c_idx] = {"settled": False, "chunk": None, "error": None}
-            if not await self._put_with_cancel(run.tts_queue, chunk, run.cancel_event, run.shutdown_event):
+            run.chunk_results[c_idx] = {
+                "settled": False, "chunk": None, "error": None,
+                "generation": run.parser.reply_generation,
+            }
+            if not await self._put_with_cancel(
+                run.tts_queue, (chunk, run.parser.reply_generation), run.cancel_event, run.shutdown_event,
+            ):
                 return
 
     def _note_reply_progress(self, run: _StreamRun, stage: str) -> None:
@@ -625,7 +662,10 @@ class StreamCoordinator:
         if run.cancel_event and run.cancel_event.is_set():
             return
         async with run.line_audio_lock:
-            waiting = any(not result["settled"] for result in run.chunk_results.values())
+            waiting = any(
+                not result["settled"] and result.get("generation", 0) >= run.obsolete_before
+                for result in run.chunk_results.values()
+            )
         if not waiting:
             return
         await self._put_with_cancel(
@@ -653,6 +693,7 @@ class StreamCoordinator:
                 if run.parser.is_thinking:
                     self._note_reply_progress(run, "thinking")
                 if delta_ch:
+                    self._adopt_reply_generation(run, has_reply=True)
                     profiler.record_llm_first_token()
                     if run.ttft_ms == 0.0:
                         run.ttft_ms = (time.perf_counter() - t_start) * 1000.0
@@ -669,21 +710,25 @@ class StreamCoordinator:
                 if run.parser.line_scanner.format == "lines":
                     await self._queue_lines(run)
                 elif completed_sentences:
+                    self._adopt_reply_generation(run, has_reply=True)
                     await self._queue_sentences(run, completed_sentences)
 
             full_ch, full_ja, rem_ch, rem_sentences, final_emo = text_pipe.finalize()
-            # The close tag cleared the parser, and nothing after it became a new line.
-            # The lines already shown and queued for voice are the reply.
-            if (
-                run.parser.reply_generation != run.line_generation
-                and run.lines
-                and not (full_ch or "").strip()
-                and not (full_ja or "").strip()
-            ):
+            if (full_ch or "").strip() or (full_ja or "").strip():
+                self._adopt_reply_generation(run, has_reply=True)
+            elif run.parser.reply_generation != run.line_generation and run.lines:
+                # The close tag cleared the parser, and nothing after it became a new reply.
+                # The lines already shown and queued for voice are the reply.
                 full_ch = "".join(line.get("zh") or "" for line in run.lines)
                 full_ja = "".join(line.get("ja") or "" for line in run.lines)
                 rem_ch = ""
                 rem_sentences = []
+                if not run.parser.emotion_extracted:
+                    for line in run.lines:
+                        if line.get("emotion"):
+                            run.parser.emotion_extracted = line["emotion"]
+                            break
+                final_emo = run.parser.emotion_extracted or final_emo
             run.final_result["chinese"] = full_ch
             run.final_result["japanese"] = full_ja
             if rem_ch and not (cancel_event and cancel_event.is_set()):
@@ -848,6 +893,23 @@ class StreamCoordinator:
             except Exception as prune_err:
                 logger.warning("Failed to prune orphaned user message %s: %s", self.user_msg.id, prune_err)
 
+    @staticmethod
+    def _effective_partial_text(run: _StreamRun) -> tuple[str, str]:
+        final_result = getattr(run, "final_result", None) or {}
+        parser = getattr(run, "parser", None)
+        partial_ch = final_result.get("chinese") or getattr(parser, "chinese_extracted", "")
+        partial_ja = final_result.get("japanese") or getattr(parser, "japanese_extracted", "")
+        if (
+            not (partial_ch or "").strip()
+            and not (partial_ja or "").strip()
+            and getattr(parser, "reply_generation", 0) != getattr(run, "line_generation", 0)
+        ):
+            kept = getattr(run, "announced_lines", None) or getattr(run, "lines", None) or ()
+            if kept:
+                partial_ch = "".join(line.get("zh") or "" for line in kept)
+                partial_ja = "".join(line.get("ja") or "" for line in kept)
+        return partial_ch, partial_ja
+
     async def _finalize_early_exit(
         self,
         run: _StreamRun,
@@ -865,11 +927,12 @@ class StreamCoordinator:
         # Request stop immediately; teardown reaps both tasks before persistence.
         self._request_pipeline_stop(run)
 
+        partial_ch, partial_ja = self._effective_partial_text(run)
         policy = decide_early_exit_policy(
             announced_lines=run.announced_lines,
             line_audio_states=run.line_audio_states,
-            partial_chinese=run.final_result.get("chinese") or run.parser.chinese_extracted,
-            partial_japanese=run.final_result.get("japanese") or run.parser.japanese_extracted,
+            partial_chinese=partial_ch,
+            partial_japanese=partial_ja,
             cancel_flagged=is_cancelled,
             is_truncation=getattr(run, "truncation_error", None) is not None,
             persisted_assistant=self.persisted_assistant,
@@ -885,11 +948,16 @@ class StreamCoordinator:
                     run.t_start,
                     lines=policy["persisted_lines"],
                 )
+            reply_format = (
+                "lines"
+                if run.parser.line_scanner.format == "lines" or policy["persisted_lines"]
+                else run.parser.line_scanner.format
+            )
             yield build_early_done_event(
                 partial_chinese=policy["content_chinese"],
                 partial_japanese=policy["content_japanese"],
                 snapshot_lines=policy["persisted_lines"],
-                reply_format=run.parser.line_scanner.format,
+                reply_format=reply_format,
                 message_id=self.persisted_message_id,
             )
 
@@ -1035,7 +1103,12 @@ class StreamCoordinator:
             lines=policy["persisted_lines"],
         )
 
-        clean_chunks = self._clean_audio_chunks(audio_chunks, include_line=parser.line_scanner.format == "lines")
+        reply_format = (
+            "lines"
+            if parser.line_scanner.format == "lines" or policy["persisted_lines"]
+            else parser.line_scanner.format
+        )
+        clean_chunks = self._clean_audio_chunks(audio_chunks, include_line=reply_format == "lines")
         if has_meaningful_content:
             affection_res, final_emotion = await self._update_turn_affection(full_chinese, final_emotion)
         else:
@@ -1049,7 +1122,7 @@ class StreamCoordinator:
             full_chinese=full_chinese,
             full_japanese=full_japanese,
             final_lines=policy["persisted_lines"],
-            reply_format=parser.line_scanner.format,
+            reply_format=reply_format,
             final_emotion=final_emotion,
             affection=affection_res,
             metrics=metric_record,
@@ -1101,10 +1174,7 @@ class StreamCoordinator:
 
         # If the stream exited abruptly (e.g. client disconnect / GeneratorExit)
         # without having persisted the assistant message:
-        final_result = getattr(run, "final_result", None) or {}
-        parser = getattr(run, "parser", None)
-        partial_ch = final_result.get("chinese") or getattr(parser, "chinese_extracted", "")
-        partial_ja = final_result.get("japanese") or getattr(parser, "japanese_extracted", "")
+        partial_ch, partial_ja = self._effective_partial_text(run)
         teardown_policy = decide_teardown_policy(
             announced_lines=getattr(run, "announced_lines", ()),
             line_audio_states=getattr(run, "line_audio_states", {}),
@@ -1150,7 +1220,8 @@ class StreamCoordinator:
                         "user_message_id": self.user_msg.id,
                     },
                 }
-            run.current_pose = await get_recent_pose(self.db_path, self.session_id)
+            run.initial_pose = await get_recent_pose(self.db_path, self.session_id)
+            run.current_pose = run.initial_pose
             self._start_subtasks(run)
 
             async for event in self._pump_events(run):

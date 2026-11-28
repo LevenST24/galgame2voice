@@ -73,6 +73,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   /** @type {string | null} */
   let errorCode = null;
   let receivedReply = false;
+  let seenLineZero = false;
   // Old servers cannot announce slow voice work. Keep a finite compatibility
   // window while retaining the original transport idle timeout per read.
   let progressPolicy = false;
@@ -309,7 +310,13 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
             if (json.japanese) {
               fullJapanese = json.japanese;
             }
-            if (Array.isArray(json.chunks) && json.chunks.length > audioUrls.length) {
+            if (Array.isArray(json.chunks)) {
+              const mismatch = json.chunks.length < audioUrls.length
+                || audioUrls.some((url, idx) => json.chunks[idx]?.audio_url !== url);
+              if (mismatch) {
+                audioUrls.length = 0;
+                audioChunks.length = 0;
+              }
               // The final list is ordered. Repeated sentences share cache URLs
               // but still occupy separate positions in the reply.
               for (const c of json.chunks.slice(audioUrls.length)) {
@@ -325,7 +332,8 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
                   audioChunks.push(chunkObj);
                 }
               }
-            } else if (audioUrls.length === 0) {
+            }
+            if (audioUrls.length === 0) {
               if (json.audio_url || json.total_audio_url) {
                 audioUrls.push(json.audio_url || json.total_audio_url);
               }
@@ -337,6 +345,25 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
             }
             finish(false, null);
             return;
+          } else if (currentEvent === 'line') {
+            if (json && json.index === 0) {
+              if (seenLineZero) {
+                const keptChunks = audioChunks.filter((c) => typeof c.line !== 'number');
+                audioChunks.length = 0;
+                audioChunks.push(...keptChunks);
+                audioUrls.length = 0;
+                audioUrls.push(...keptChunks.map((c) => c.url));
+                jaSentences.length = 0;
+                jaSentences.push(...keptChunks.map((c) => c.sentence).filter(Boolean));
+                audioError = null;
+                if (typeof json.zh === 'string') {
+                  acc = json.zh;
+                  onChunk?.(acc, '');
+                }
+              }
+              seenLineZero = true;
+            }
+            onEvent?.(currentEvent, json);
           } else {
             onEvent?.(currentEvent, json);
           }

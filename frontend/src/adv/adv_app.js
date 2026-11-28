@@ -970,13 +970,20 @@ export function mountAdv(dom, deps) {
   disposers.push(controller.on('text', () => { /* Legacy streaming text remains in controller/history. */ }));
   disposers.push(controller.on('line', event => {
     if (event.messageId === turnId && deps.getSession()?.id === sessionId) {
+      let replacedDraft = false;
       if (liveMessage) {
+        if (event.line.index === 0 && liveMessage.lines.length > 0) {
+          liveMessage.lines.length = 0;
+          currentLine = null;
+          replacedDraft = true;
+        }
         const index = liveMessage.lines.findIndex(l => l.index === event.line.index);
         if (index < 0) liveMessage.lines.push(event.line);
         else liveMessage.lines[index] = event.line;
         liveMessage.lines.sort((a, b) => a.index - b.index);
       }
       player.pushLine(turnId, event.line);
+      if (replacedDraft && backlog) backlog.renderAll();
       preloadNextLine();
     }
   }));

@@ -303,6 +303,7 @@ class LineScanner:
     """
 
     def __init__(self) -> None:
+        self.orphan_resets: int = 0
         self._reset_state()
 
     def _reset_state(self) -> None:
@@ -456,6 +457,7 @@ class LineScanner:
                 # AFTER_ROOT: Paired <think>...</think> blocks are ignored; an unmatched closing
                 # reasoning tag means everything before it was thinking.
                 if self._feed_think_tag_outside_string(c):
+                    self.orphan_resets += 1
                     self._reset_state()
                     emitted_lines.clear()
                     continue
@@ -512,6 +514,7 @@ class LineScanner:
                             self._tag_pending = ""
                             continue
                         if _RE_THINK_CLOSE_MATCH.match(self._tag_pending):
+                            self.orphan_resets += 1
                             self._reset_state()
                             emitted_lines.clear()
                             continue
@@ -631,6 +634,7 @@ class LineScanner:
             else:
                 had_tag_pending = bool(self._orphan_close_pending)
                 if self._feed_think_tag_outside_string(c):
+                    self.orphan_resets += 1
                     self._reset_state()
                     emitted_lines.clear()
                     continue
