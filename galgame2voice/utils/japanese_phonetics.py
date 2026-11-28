@@ -524,6 +524,44 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
 ]
 
 
+# Laughs already listed in STAGE_CUE_EXACT_SET. Compared as the whole bracket only.
+_FURIGANA_LAUGH_CUES = ("ふふっ", "ふふ", "ふふふ", "うふふ", "あはは", "ははは", "くすっ", "えへへ")
+
+
+def _fold_katakana_to_hiragana(text: str) -> str:
+    """フフフ -> ふふふ. Anything outside full-width katakana stays as written."""
+    return "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in text)
+
+
+def _laugh_bracket_forms(cue: str) -> set[str]:
+    """Cue, plus a trailing っ/と, one extra repeated mora, or the わはは shape of あはは.
+
+    ははは also accepts ははっ. Bare はは is not produced, so 母（はは） stays a reading.
+    """
+    forms = {cue}
+    if cue.endswith("っ"):
+        forms.add(f"{cue}と")
+    else:
+        forms.add(f"{cue}っ")
+        forms.add(f"{cue}と")
+    start = 0
+    while start < len(cue):
+        end = start + 1
+        while end < len(cue) and cue[end] == cue[start]:
+            end += 1
+        if end - start >= 2:
+            forms.add(f"{cue[:end]}{cue[start]}{cue[end:]}")
+        start = end
+    if len(cue) >= 3 and cue == cue[0] * len(cue):
+        forms.add(f"{cue[:-1]}っ")
+    if cue.startswith("あ"):
+        forms.add(f"わ{cue[1:]}")
+    return forms
+
+
+_FURIGANA_LAUGH_FORMS = set().union(*(_laugh_bracket_forms(cue) for cue in _FURIGANA_LAUGH_CUES))
+
+
 def normalize_japanese_furigana(text: str) -> str:
     """
     Substitutes inline furigana bracket patterns with the target kana pronunciation.
@@ -531,6 +569,8 @@ def normalize_japanese_furigana(text: str) -> str:
           "李空(りく)" -> "りく"
     Preserves preceding kanji when the bracketed kana is a stage cue (e.g. 先生（ふふっ）)
     or is shorter than the preceding kanji run (e.g. 生徒会長白雪（しらゆき）).
+    A laugh one mora longer, with a trailing っ or と, or written in katakana
+    (先生（うふふっ）, 先生（フフフ）) is the same kind of cue.
     """
     if not text:
         return ""
@@ -538,7 +578,8 @@ def normalize_japanese_furigana(text: str) -> str:
     def _replace_furigana(match: re.Match) -> str:
         kanji = match.group(1)
         kana = match.group(2)
-        if kana in STAGE_CUE_EXACT_SET or not is_spoken_dialogue_inside_brackets(kana):
+        folded = _fold_katakana_to_hiragana(kana)
+        if folded in _FURIGANA_LAUGH_FORMS or not is_spoken_dialogue_inside_brackets(kana):
             return kanji
         if len(kanji) <= len(kana):
             return kana
