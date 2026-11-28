@@ -122,6 +122,10 @@ class _StreamRun:
         self.lines: list[dict[str, Any]] = []
         self.current_pose: str | None = None
         self.announced_lines: list[dict[str, Any]] = []
+        # reply_generation of the lines in self.lines. An unmatched </think> bumps the parser
+        # ahead of this; a later real reply then replaces these lines.
+        self.line_generation: int = 0
+        self.obsolete_before: int = 0
         self.line_audio_states: dict[int, dict[str, Any]] = {}
         self.line_audio_lock = asyncio.Lock()
         self.next_line_audio_index: int = 0
@@ -348,6 +352,11 @@ class StreamCoordinator:
                     if item is None:
                         break
                     line_item = item if isinstance(item, dict) else None
+                    if line_item is not None and line_item.get("generation", 0) < run.obsolete_before:
+                        async with run.line_audio_lock:
+                            self._settle_chunk(run, chunk_index)
+                        chunk_index += 1
+                        continue
                     sentence = line_item["ja"] if line_item is not None else item
 
                     if not tts_pipe.is_vocal_sentence(sentence):
@@ -514,8 +523,14 @@ class StreamCoordinator:
             if "pose" in line["act"]:
                 run.current_pose = line["act"]["pose"]
         run.lines.append(line)
+        event: dict[str, Any] = {"event": "line", "data": line}
+        # A non-lines fallback line is presentation-only. History keeps lines_json NULL.
+        # The stamp survives an unmatched </think> resetting the scanner before the pump runs.
+        if run.parser.line_scanner.format == "lines":
+            event["_history"] = True
+            event["_generation"] = run.parser.reply_generation
         return await self._put_with_cancel(
-            run.event_queue, {"event": "line", "data": line}, run.cancel_event, run.shutdown_event,
+            run.event_queue, event, run.cancel_event, run.shutdown_event,
         )
 
     async def _publish_fallback_line(
@@ -539,8 +554,24 @@ class StreamCoordinator:
                 else:
                     state["pending"] += 1
 
+    def _adopt_reply_generation(self, run: _StreamRun) -> None:
+        """Drop lines published before an unmatched close tag once a real reply follows it."""
+        generation = run.parser.reply_generation
+        if generation == run.line_generation:
+            return
+        if run.parser.line_scanner.lines and (run.lines or run.announced_lines):
+            run.obsolete_before = generation
+            for index in list(run.chunk_line_map):
+                run.chunk_line_map[index] = None
+            run.lines.clear()
+            run.announced_lines.clear()
+            run.line_audio_states.clear()
+            run.next_line_audio_index = 0
+        run.line_generation = generation
+
     async def _queue_lines(self, run: _StreamRun) -> None:
         """Publish completed lines before queueing one synthesis job per line."""
+        self._adopt_reply_generation(run)
         for line in run.parser.normalized_lines(start_index=len(run.lines)):
             index = line["index"]
             state = self._line_audio_state(run, index)
@@ -556,6 +587,7 @@ class StreamCoordinator:
             run.profiler.record_first_sentence()
             if not await self._put_with_cancel(run.tts_queue, {
                 "line": index, "ja": line["ja"], "emotion": line["emotion"],
+                "generation": run.parser.reply_generation,
             }, run.cancel_event, run.shutdown_event):
                 return
 
@@ -629,7 +661,8 @@ class StreamCoordinator:
                         "data": {
                             "delta_chinese": delta_ch,
                             "emotion": current_emo,
-                        }
+                        },
+                        "_generation": run.parser.reply_generation,
                     }, cancel_event, run.shutdown_event)
                     if not ok:
                         break
@@ -639,6 +672,18 @@ class StreamCoordinator:
                     await self._queue_sentences(run, completed_sentences)
 
             full_ch, full_ja, rem_ch, rem_sentences, final_emo = text_pipe.finalize()
+            # The close tag cleared the parser, and nothing after it became a new line.
+            # The lines already shown and queued for voice are the reply.
+            if (
+                run.parser.reply_generation != run.line_generation
+                and run.lines
+                and not (full_ch or "").strip()
+                and not (full_ja or "").strip()
+            ):
+                full_ch = "".join(line.get("zh") or "" for line in run.lines)
+                full_ja = "".join(line.get("ja") or "" for line in run.lines)
+                rem_ch = ""
+                rem_sentences = []
             run.final_result["chinese"] = full_ch
             run.final_result["japanese"] = full_ja
             if rem_ch and not (cancel_event and cancel_event.is_set()):
@@ -650,7 +695,8 @@ class StreamCoordinator:
                     "data": {
                         "delta_chinese": rem_ch,
                         "emotion": final_emo,
-                    }
+                    },
+                    "_generation": run.parser.reply_generation,
                 }, cancel_event, run.shutdown_event)
             if not (cancel_event and cancel_event.is_set()):
                 if run.parser.line_scanner.format == "lines":
@@ -745,6 +791,14 @@ class StreamCoordinator:
             if event is _SENTINEL:
                 sentinels_received += 1
                 continue
+
+            if isinstance(event, dict) and ("_generation" in event or "_history" in event):
+                generation = event.pop("_generation", None)
+                history = event.pop("_history", False)
+                if generation is not None and generation < run.obsolete_before:
+                    continue
+                if history and event.get("event") == "line":
+                    run.announced_lines.append(event["data"])
 
             yield event
             if event.get("event") == "error":
@@ -1102,9 +1156,6 @@ class StreamCoordinator:
             async for event in self._pump_events(run):
                 if run.cancel_event and run.cancel_event.is_set():
                     break
-                # A non-lines fallback line is presentation-only. History keeps lines_json NULL.
-                if event.get("event") == "line" and run.parser.line_scanner.format == "lines":
-                    run.announced_lines.append(event["data"])
                 yield event
 
             if run.error_seen or (run.cancel_event and run.cancel_event.is_set()):

@@ -651,3 +651,37 @@ async def test_each_line_is_voiced_with_its_own_emotion_prosody(coordinator_fact
         assert options[sentence]["emotion"] == emotion
         for key in ("speed", "top_k", "fragment_interval"):
             assert options[sentence][key] == pytest.approx(expected[key]), (sentence, key)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("chunks", "zh", "ja"), [
+    (
+        ('{"lines":[{"zh":"你好呀","ja":"こんにちは","emotion":"happy"}]}', "</think>"),
+        "你好呀", "こんにちは",
+    ),
+    (
+        (
+            '{"lines":[{"zh":"草稿句","ja":"下書きです","emotion":"neutral"}]}',
+            "\n</think>\n",
+            '{"lines":[{"zh":"你好呀","ja":"こんにちは","emotion":"happy"}]}',
+        ),
+        "你好呀", "こんにちは",
+    ),
+])
+async def test_unmatched_close_keeps_shown_line_or_replaces_draft(coordinator_factory, chunks, zh, ja):
+    """Template already opened <think>. JSON before a lone </think> stays saved; a later line replaces the draft."""
+
+    async def tokens(*_args, **_kwargs):
+        for chunk in chunks:
+            yield chunk
+
+    coordinator, tts, database = coordinator_factory(tokens=tokens)
+    events = [event async for event in coordinator]
+    assert [event["data"]["zh"] for event in events if event["event"] == "line"] == [zh]
+    assert [call.args[0] for call in tts.synthesize_to_file.await_args_list] == [ja]
+    assert events[-1]["event"] == "done" and events[-1]["data"]["chinese"] == zh
+    async with get_db(database) as conn:
+        history = await crud.get_recent_messages(conn, "lines")
+    assert [msg.role for msg in history] == ["user", "assistant"]
+    assert history[-1].content_chinese == zh
+    assert [(line["zh"], line["ja"]) for line in history[-1].lines] == [(zh, ja)]

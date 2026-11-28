@@ -282,6 +282,8 @@ class StreamingBilingualParser:
         # Hold back non-JSON text until a closing reasoning tag or finalize(), because local
         # inference servers often pre-fill <think> in the prompt template and stream only </think>.
         self._orphan_close_count: int = 0
+        # Bumps when an unmatched close tag throws away text the scanner already treated as the reply.
+        self.reply_generation: int = 0
         self._started_with_open_think: bool | None = None
         self._scanner_deferred: bool = False
         self._needs_effective_replay: bool = False
@@ -528,6 +530,7 @@ class StreamingBilingualParser:
 
     def _reset_after_orphan_close(self) -> None:
         """Discards any buffered state accumulated before an unmatched closing reasoning tag."""
+        self.reply_generation += 1
         self._scanner_deferred = False
         self._needs_effective_replay = True
         self._think_frozen = None
