@@ -809,6 +809,82 @@ test('clicking mic while busy explains why without interrupting playback or misr
   h.session.loadingOlder = false; deleting = true; h.mic.click();
   assert.equal(h.recognizers.length, 0); assert.equal(h.toasts().at(-1), '正在删除这个对话，请稍候或切换到其他对话。');
 });
+async function armMic(h) {
+  h.mic.click();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+test('Enter while the mic is open sends the final line and its recording once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = setupRealAppWithRecorder(t);
+  await armMic(h);
+  h.result(h.recognizers[0], '今天天气真', false);
+  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  assert.equal(h.stream.requests.length, 0);
+  h.result(h.recognizers[0], '今天天气真不错', true);
+  t.mock.timers.tick(20);
+  const user = h.session.messages[0];
+  assert.equal(h.stream.requests[0]?.prompt, '今天天气真不错');
+  assert.equal(user.voiceKey, `user_${user.id}`);
+  t.mock.timers.tick(2000);
+  assert.equal(h.stream.requests.length, 1);
+});
+
+test('Enter after the final text and before the blob still keeps that recording', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = setupRealAppWithRecorder(t);
+  await armMic(h);
+  h.mic.click();
+  h.result(h.recognizers[0], '完整的一句', true);
+  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  const user = h.session.messages[0];
+  assert.equal(h.stream.requests[0]?.prompt, '完整的一句');
+  assert.equal(user.voiceKey, undefined);
+  t.mock.timers.tick(2020);
+  assert.equal(user.voiceKey, `user_${user.id}`);
+  assert.equal(h.stream.requests.length, 1);
+});
+
+test('a correction is kept when a later recognition result arrives', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = setupRealAppWithRecorder(t);
+  await armMic(h);
+  h.result(h.recognizers[0], '识别原文', false);
+  h.input.value = '改过的文字';
+  h.input.dispatchEvent({ type: 'input' });
+  h.result(h.recognizers[0], '识别原文加上后半', false);
+  assert.equal(h.input.value, '改过的文字');
+  h.mic.click();
+  h.input.value = '改过的文字';
+  h.input.dispatchEvent({ type: 'input' });
+  h.result(h.recognizers[0], '识别原文完整版', true);
+  t.mock.timers.tick(2020);
+  assert.equal(h.input.value, '改过的文字');
+  assert.equal(h.stream.requests.length, 0);
+  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  const user = h.session.messages[0];
+  assert.equal(user.content, '改过的文字');
+  assert.equal(user.voiceKey, `user_${user.id}`);
+});
+
+test('a final after the 1.4s give-up keeps its recording and is not unrecognized', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = setupRealAppWithRecorder(t);
+  await armMic(h);
+  h.mic.click();
+  t.mock.timers.tick(1420);
+  assert.equal(h.toasts().some((msg) => msg.includes('没有识别到')), false);
+  assert.equal(h.revokedUrls.length, 0);
+  h.result(h.recognizers[0], '迟来的一句', true);
+  t.mock.timers.tick(2000);
+  assert.equal(h.stream.requests.length, 0);
+  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  const user = h.session.messages[0];
+  assert.equal(h.stream.requests[0]?.prompt, '迟来的一句');
+  assert.equal(user.voiceKey, `user_${user.id}`);
+});
+
 test('a mic refused on a LAN http address says why instead of asking for permission', t => {
   const h = setup(t, { syncEndOnStop: false });
   const errors = [];
