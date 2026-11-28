@@ -22,8 +22,9 @@ function formatChatErrorPayload(data, fallback, receivedReply = false) {
   const action = pickText(data.action_zh);
   if (summary && action) {
     if (!receivedReply) return `${summary}：${action}`;
-    // Received reply text is saved with the turn, so the stage only offers「继续」instead of「重新发送」.
-    const nextStep = data.retryable === true || /重新发送/.test(action)
+    // Saved lines are not resent from the stage. Rewrite only a step that says
+    // 「重新发送」. A retryable rate limit or billing note must keep its own next step.
+    const nextStep = /重新发送/.test(action)
       ? '点「继续」即可回到对话继续输入。'
       : action;
     return `${summary}。${KEPT_LINES}${nextStep}`;

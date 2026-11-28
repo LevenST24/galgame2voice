@@ -324,5 +324,47 @@ assert.equal(dom.sVoiceRedeemList.children[0].children[1].textContent, '继续�
   globalThis.clearInterval = realClearInterval;
 }
 
+// Changing the code while a lookup is open must keep the new code. The result
+// belongs to the code that was sent, so it must not fill the list or be downloaded.
+{
+  let releaseQuery = null;
+  let held = false;
+  const downloaded = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const target = String(url);
+    if (target.includes('/redeem/list')) {
+      if (!held) {
+        held = true;
+        await new Promise((resolve) => { releaseQuery = resolve; });
+      }
+      return ok({ packages: [{ id: 'stale', name: '旧码角色', size: 2048, remaining: 2 }] });
+    }
+    if (target.includes('/redeem/download')) {
+      downloaded.push(JSON.parse(opts.body).code);
+      return ok({ status: 'ok', imported: [{ name: '旧码角色', profile_id: 8 }] });
+    }
+    if (target.includes('/profiles')) return ok({ profiles: [{ id: 8, name: '旧码角色', system_prompt: '' }], active_profile_id: 8 });
+    if (target.includes('/redeem/progress')) return ok({ phase: 'idle' });
+    return ok({});
+  };
+  const sent = 'G2V1.original-code-value';
+  const typed = 'G2V1.replacement-code-value';
+  dom.sVoiceRedeemList.children = [];
+  dom.sVoiceRedeemCode.value = sent;
+  const pending = dom.sVoiceRedeemQuery.fire('click');
+  assert.equal(dom.sVoiceRedeemStatus.textContent, '正在查询兑换码…');
+  dom.sVoiceRedeemCode.value = typed;
+  releaseQuery();
+  await pending;
+  dom.sessionModal.hidden = true;
+  const row = dom.sVoiceRedeemList.children[0];
+  const listed = row?.children?.[0]?.textContent || '';
+  if (row?.children?.[1]) await row.children[1].fire('click');
+  assert.equal(dom.sVoiceRedeemCode.value, typed, `输入框=${JSON.stringify(dom.sVoiceRedeemCode.value)} 列表=${JSON.stringify(listed)} 下载=${JSON.stringify(downloaded)}`);
+  assert.equal(listed, '');
+  assert.deepEqual(downloaded, []);
+  assert.equal(dom.sVoiceRedeemStatus.textContent, '');
+}
+
 toastRoot.children.forEach((c) => clearTimeout(c._timer));
 console.log('package redeem frontend tests: passed');
