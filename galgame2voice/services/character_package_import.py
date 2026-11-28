@@ -777,8 +777,8 @@ async def import_character_archive_file(
             staged = await asyncio.to_thread(_target_installed_folders, staged, chars_dir)
             existing = [name for name, _ in staged if (chars_dir / name).exists()]
             occupants = await asyncio.to_thread(_display_name_occupants, staged, chars_dir)
-            # 同文件夹的更新走原来的名字；换文件夹的同名角色也要先问过再挪走旧文件夹。
-            blocked = existing or [folder for _display, folder in occupants]
+            # 同文件夹的更新和换文件夹的同名角色都要先列出来，确认后才挪走。
+            blocked = list(dict.fromkeys([*existing, *(folder for _display, folder in occupants)]))
             if blocked and not overwrite:
                 return JSONResponse(
                     status_code=status.HTTP_409_CONFLICT,
