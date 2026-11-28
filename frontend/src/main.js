@@ -519,9 +519,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     const historyGen = _syncSessionsGen;
     try {
       const data = await fetchSessionHistoryPage(session.id, { limit: 100 });
-      // That attempt, a reply typed while history was loading, or a deleted session
-      // wins. The session stays behind so the next open refetches.
-      if (historyGen !== _syncSessionsGen || getSession(session.id) !== session || (session.messages ? session.messages.length : 0) !== initialCount) return;
+      // A send during this load, or a session that was deleted, wins over this page.
+      // If the chat is still in the list, keep it behind so the next open refetches.
+      const loadedSession = getSession(session.id);
+      if (historyGen !== _syncSessionsGen || loadedSession !== session || (session.messages ? session.messages.length : 0) !== initialCount) {
+        if (loadedSession === session) sessionsBehindServer.add(session.id);
+        return;
+      }
       if (Array.isArray(data.messages) && data.messages.length > 0) {
         const incoming = data.messages.map(mapBackendMessage);
         const serverTail = incoming[incoming.length - 1];
@@ -650,7 +654,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       }
     } catch (e) {
       console.debug('Failed to load session history:', e);
-      if (historyGen !== _syncSessionsGen || getSession(session.id) !== session || getActive() !== session) return;
+      // Switching away or deleting the chat stays quiet. A send that bumped the
+      // generation still has to leave this chat behind, or the next click will not retry.
+      const loadedSession = getSession(session.id);
+      if (historyGen !== _syncSessionsGen || loadedSession !== session || getActive() !== session) {
+        if (historyGen !== _syncSessionsGen && loadedSession === session) sessionsBehindServer.add(session.id);
+        return;
+      }
       showToast(`历史记录暂时无法读取：${e.message} 恢复连接后点击当前对话可重试。`, 'error');
     }
   }
