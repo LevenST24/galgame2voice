@@ -26,7 +26,7 @@ import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
 import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob } from './cache.js';
 import { streamAudioController } from './audio_player.js';
-import { renderSessionList, showToast, needsModelSettings, needsSessionSettings } from './ui.js';
+import { renderSessionList, showToast, needsModelSettings, needsSessionSettings, voiceErrorGuidance } from './ui.js';
 import { advActions, createTitleActions } from './adv/actions.js';
 import { showTitle } from './adv/title_hook.js';
 import { createPortraitCache } from './adv/portrait_cache.js';
@@ -496,15 +496,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           : null;
       showToast(error, 'error', toastAction);
     } else if (meta.audioError && !meta.cancelled && state.global.voiceMode) {
-      // Weight mismatch names both 语音服务 and 角色与会话; the first step is the engine folder.
-      // Out-of-memory text also names 运行状态 and still restarts from the dashboard.
-      const text = typeof meta.audioError === 'string' ? meta.audioError : '';
-      const toastAction = text.includes('语音服务') && !text.includes('运行状态')
-        ? { actionLabel: '去语音服务', onAction: () => openGlobalSettings('inference') }
-        : text.includes('角色与会话') && !text.includes('运行状态')
-          ? { actionLabel: '去选择角色', onAction: () => openSessionSettings() }
-          : { actionLabel: '检查运行状态', onAction: () => openGlobalSettings('dashboard') };
-      showToast(meta.audioError, 'info', toastAction);
+      const guidance = voiceErrorGuidance(meta.audioError);
+      const openPage = {
+        inference: () => openGlobalSettings('inference'),
+        session: () => openSessionSettings(),
+        dashboard: () => openGlobalSettings('dashboard'),
+      };
+      showToast(meta.audioError, 'info', { actionLabel: guidance.actionLabel, onAction: openPage[guidance.page] });
     }
     renderSidebar(); renderHeader();
   });
@@ -933,6 +931,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     renderSidebar,
     renderHeader,
     onOpenSessionSettings: openSessionSettings,
+    onOpenVoiceSettings: () => openGlobalSettings('inference'),
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,

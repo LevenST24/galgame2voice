@@ -1,7 +1,7 @@
 // @ts-check
 // Voice Settings & Session Profile Controller
 import { state, saveState, storageChangedByAnotherPage, getActive, DEFAULT_SESSION_SETTINGS } from '../store.js';
-import { showToast } from '../ui.js';
+import { showToast, voiceErrorGuidance } from '../ui.js';
 import { requestJson } from '../api.js';
 import { getErrorMessage } from '../request.js';
 import { persistSession } from '../session_api.js';
@@ -436,10 +436,14 @@ async function applySessionVoice(session, { silent = false }, want, isCurrent) {
       showToast(e.message, 'error');
       return;
     }
-    if (e.message?.includes('角色与会话') && !e.message.includes('运行状态')) {
-      showToast(e.message, 'error', _callbacks.onOpenSessionSettings ? {
-        actionLabel: '去选择角色',
-        onAction: () => _callbacks.onOpenSessionSettings(),
+    // Same page split as the chat audio toast. Return even without a button so a
+    // weight mismatch is not offered as 「去选择角色」.
+    const guidance = voiceErrorGuidance(e.message);
+    if (guidance.page === 'inference' || guidance.page === 'session') {
+      const open = guidance.page === 'inference' ? _callbacks.onOpenVoiceSettings : _callbacks.onOpenSessionSettings;
+      showToast(e.message, 'error', typeof open === 'function' ? {
+        actionLabel: guidance.actionLabel,
+        onAction: () => open(),
       } : null);
       return;
     }
