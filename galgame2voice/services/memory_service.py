@@ -81,9 +81,41 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
 
 
 # "你还记得我喜欢什么吗？" asks about a preference instead of stating one, and a sentence-final
-# particle (我最喜欢狗了) is not part of the thing liked.
+# particle (我最喜欢狗了, 我喜欢猫吧) is not part of the thing liked.
 _PREFERENCE_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么")
 _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
+# 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
+# 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
+_BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
+_BA_PLACE = ("咖啡吧", "茶吧", "书吧", "水吧", "氧吧", "清吧", "迪吧", "冰吧")
+_BA_PLACE_BOUNDARY = "去到来在进的家个"
+# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
+# (我可能喜欢, 我才不喜欢) would store a like the player did not state.
+_PREFERENCE_ADVERB = r"(?:现在|还是|也)"
+_LIKE_TRIGGER = (
+    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢(?:上了)?"
+    r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
+)
+_DISLIKE_TRIGGER = (
+    r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
+    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌"
+    r"|我吃不了|我受不了)"
+)
+
+
+def _trailing_ba_is_the_word(value: str) -> bool:
+    """True when a final 吧 is part of the thing, not the particle after it."""
+    if value.endswith("酒吧"):
+        return len(value) < 3 or value[-3] not in _BA_DRINK_BEFORE_JIU
+    if value.endswith("网吧"):
+        return not value.endswith("上网吧")
+    if value.endswith("泡吧"):
+        return True
+    for word in _BA_PLACE:
+        if value.endswith(word):
+            head = value[:-len(word)]
+            return not head or head[-1] in _BA_PLACE_BOUNDARY
+    return False
 
 
 def _preference_value(value: str) -> str | None:
@@ -95,6 +127,8 @@ def _preference_value(value: str) -> str | None:
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
+    if value.endswith("吧") and not _trailing_ba_is_the_word(value):
+        value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
     return value or None
 
 
@@ -126,14 +160,14 @@ class MemoryService:
         {
             "category": "preference",
             "key_prefix": "like_",
-            "regex": re.compile(r'(?:我喜欢|我超爱|我的爱好是|我平时喜欢|我最喜欢)' + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3. Dislikes / Taboos
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(r'(?:我不喜欢|我讨厌|我吃不了|我受不了|我最讨厌)' + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
@@ -234,8 +268,10 @@ class MemoryService:
         if "key" in pat:
             key = pat["key"]
         else:
-            # Sanitize key name: alphanumeric and CJK only, <= 10 chars
-            sanitized_key_suffix = _RE_KEY_SUFFIX_CHARS.sub("", sanitized_val)[:10]
+            # Word characters only, not clipped at 10. A fact of at most 10 of them
+            # keeps the old key, so a row already stored under it still replaces.
+            # A longer fact keeps the rest, so it no longer overwrites a different one.
+            sanitized_key_suffix = _RE_KEY_SUFFIX_CHARS.sub("", sanitized_val)
             if not sanitized_key_suffix:
                 sanitized_key_suffix = "item"
             key = f"{pat.get('key_prefix', 'fact_')}{sanitized_key_suffix}"
