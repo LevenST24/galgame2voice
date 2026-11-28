@@ -221,6 +221,16 @@ def test_credit_balance_and_arrearage_400_report_chinese_quota_guidance():
     assert "充值或检查账单" in qwen["action_zh"]
 
 
+def test_siliconflow_balance_is_insufficient_guides_user_to_top_up():
+    raw = (
+        'API returned status 403: {"code":30001,"message":"Sorry, your account balance is insufficient","data":null}'
+    )
+    payload = format_provider_error("siliconflow", 403, raw, api_key_configured=True)
+    assert payload["diagnostic_code"] == "QUOTA_EXCEEDED"
+    assert "充值" in payload["action_zh"]
+    assert "地区" not in payload["action_zh"]
+
+
 _STATUS_PAREN_RE = re.compile(r"[（(]\d{3}(?:/\d{3})?[）)]")
 
 
