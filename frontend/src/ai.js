@@ -310,13 +310,13 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
             if (json.japanese) {
               fullJapanese = json.japanese;
             }
-            if (Array.isArray(json.chunks)) {
-              const mismatch = json.chunks.length < audioUrls.length
-                || audioUrls.some((url, idx) => json.chunks[idx]?.audio_url !== url);
-              if (mismatch) {
-                audioUrls.length = 0;
-                audioChunks.length = 0;
-              }
+            // Voice spoken before an unmatched </think> is not in the final list.
+            if (Array.isArray(json.chunks) && (json.chunks.length < audioUrls.length
+              || audioUrls.some((url, idx) => json.chunks[idx]?.audio_url !== url))) {
+              audioUrls.length = 0;
+              audioChunks.length = 0;
+            }
+            if (Array.isArray(json.chunks) && json.chunks.length > audioUrls.length) {
               // The final list is ordered. Repeated sentences share cache URLs
               // but still occupy separate positions in the reply.
               for (const c of json.chunks.slice(audioUrls.length)) {
@@ -332,8 +332,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
                   audioChunks.push(chunkObj);
                 }
               }
-            }
-            if (audioUrls.length === 0) {
+            } else if (audioUrls.length === 0) {
               if (json.audio_url || json.total_audio_url) {
                 audioUrls.push(json.audio_url || json.total_audio_url);
               }

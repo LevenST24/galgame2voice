@@ -356,12 +356,9 @@ class StreamCoordinator:
                         line_item: dict[str, Any] | None = item
                         sentence = item["ja"]
                         item_gen = item.get("generation", 0)
-                    elif isinstance(item, tuple):
-                        line_item = None
-                        sentence, item_gen = item
                     else:
                         line_item = None
-                        sentence, item_gen = item, 0
+                        sentence, item_gen = item
                     if item_gen < run.obsolete_before:
                         async with run.line_audio_lock:
                             self._settle_chunk(run, chunk_index)
@@ -431,7 +428,6 @@ class StreamCoordinator:
                             run.tts_cached_chunks += 1
                         else:
                             run.tts_generated_chunks += 1
-                        chunk_data["_generation"] = item_gen
                         run.audio_chunks.append(chunk_data)
                         emotion = line_item["emotion"] if line_item is not None else (
                             detect_emotion_cue(sentence) or chunk_opts.get("emotion") or text_pipe.current_emotion()
@@ -579,27 +575,30 @@ class StreamCoordinator:
                 else:
                     state["pending"] += 1
 
-    def _adopt_reply_generation(self, run: _StreamRun, *, has_reply: bool = False) -> None:
+    async def _adopt_reply_generation(self, run: _StreamRun, *, has_reply: bool = False) -> None:
         """Drop draft state from before an unmatched close tag once a real reply follows it."""
         generation = run.parser.reply_generation
         if generation == run.line_generation:
             return
         if not has_reply and not run.parser.line_scanner.lines:
             return
-        run.obsolete_before = generation
-        for index in list(run.chunk_line_map):
-            run.chunk_line_map[index] = None
-        run.audio_chunks.clear()
-        run.lines.clear()
-        run.announced_lines.clear()
-        run.line_audio_states.clear()
-        run.next_line_audio_index = 0
-        run.current_pose = run.initial_pose
-        run.line_generation = generation
+        # The worker may be inside _emit_line_audio_locked; resetting its cursor without
+        # the lock would let it step past the new line 0.
+        async with run.line_audio_lock:
+            run.obsolete_before = generation
+            for index in list(run.chunk_line_map):
+                run.chunk_line_map[index] = None
+            run.audio_chunks.clear()
+            run.lines.clear()
+            run.announced_lines.clear()
+            run.line_audio_states.clear()
+            run.next_line_audio_index = 0
+            run.current_pose = run.initial_pose
+            run.line_generation = generation
 
     async def _queue_lines(self, run: _StreamRun) -> None:
         """Publish completed lines before queueing one synthesis job per line."""
-        self._adopt_reply_generation(run)
+        await self._adopt_reply_generation(run)
         for line in run.parser.normalized_lines(start_index=len(run.lines)):
             index = line["index"]
             state = self._line_audio_state(run, index)
@@ -693,7 +692,7 @@ class StreamCoordinator:
                 if run.parser.is_thinking:
                     self._note_reply_progress(run, "thinking")
                 if delta_ch:
-                    self._adopt_reply_generation(run, has_reply=True)
+                    await self._adopt_reply_generation(run, has_reply=True)
                     profiler.record_llm_first_token()
                     if run.ttft_ms == 0.0:
                         run.ttft_ms = (time.perf_counter() - t_start) * 1000.0
@@ -710,12 +709,12 @@ class StreamCoordinator:
                 if run.parser.line_scanner.format == "lines":
                     await self._queue_lines(run)
                 elif completed_sentences:
-                    self._adopt_reply_generation(run, has_reply=True)
+                    await self._adopt_reply_generation(run, has_reply=True)
                     await self._queue_sentences(run, completed_sentences)
 
             full_ch, full_ja, rem_ch, rem_sentences, final_emo = text_pipe.finalize()
             if (full_ch or "").strip() or (full_ja or "").strip():
-                self._adopt_reply_generation(run, has_reply=True)
+                await self._adopt_reply_generation(run, has_reply=True)
             elif run.parser.reply_generation != run.line_generation and run.lines:
                 # The close tag cleared the parser, and nothing after it became a new reply.
                 # The lines already shown and queued for voice are the reply.
