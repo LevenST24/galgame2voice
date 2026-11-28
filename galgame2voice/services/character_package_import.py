@@ -482,6 +482,27 @@ async def _stream_request_to_file(request: Request, archive_path: Path, max_byte
         raise HTTPException(400, "未收到角色包数据，请选择 .zip 压缩包或角色包文件夹。")
 
 
+def _backup_installed_folder(
+    folder_name: str,
+    chars_dir: Path,
+    backup_root: Path,
+    backups: list[tuple[Path, Path]],
+    ts: str,
+) -> None:
+    target = chars_dir / folder_name
+    if not target.exists():
+        return
+    backup_root.mkdir(parents=True, exist_ok=True)
+    # One backup per package: repeated overwrites of multi-GB packages would otherwise fill the disk unseen.
+    older = re.compile(rf"{re.escape(folder_name)}-\d{{8}}-\d{{6}}")
+    for old in backup_root.iterdir():
+        if old.is_dir() and older.fullmatch(old.name):
+            _rmtree_force(old)
+    backup = backup_root / f"{folder_name}-{ts}"
+    _move_folder(target, backup)
+    backups.append((target, backup))
+
+
 def _place_packages(
     staged: list[tuple[str, Path]],
     chars_dir: Path,
@@ -491,19 +512,68 @@ def _place_packages(
 ) -> None:
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     for folder_name, src_dir in staged:
+        _backup_installed_folder(folder_name, chars_dir, backup_root, backups, ts)
         target = chars_dir / folder_name
-        if target.exists():
-            backup_root.mkdir(parents=True, exist_ok=True)
-            # One backup per package: repeated overwrites of multi-GB packages would otherwise fill the disk unseen.
-            older = re.compile(rf"{re.escape(folder_name)}-\d{{8}}-\d{{6}}")
-            for old in backup_root.iterdir():
-                if old.is_dir() and older.fullmatch(old.name):
-                    _rmtree_force(old)
-            backup = backup_root / f"{folder_name}-{ts}"
-            _move_folder(target, backup)
-            backups.append((target, backup))
         _move_folder(src_dir, target)
         placed.append(target)
+
+
+def _retire_other_folders(
+    folder_names: list[str], chars_dir: Path, backup_root: Path, backups: list[tuple[Path, Path]]
+) -> None:
+    """Move aside folders that already use a staged package's display name."""
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for folder_name in folder_names:
+        _backup_installed_folder(folder_name, chars_dir, backup_root, backups, ts)
+
+
+def _manifest_display_name(pkg_dir: Path) -> str:
+    try:
+        raw = json.loads(read_manifest_text(pkg_dir / "manifest.json"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return ""
+    name = raw.get("name") if isinstance(raw, dict) else None
+    return name.strip() if isinstance(name, str) else ""
+
+
+def _display_name_occupants(staged: list[tuple[str, Path]], chars_dir: Path) -> list[tuple[str, str]]:
+    """(display name, installed folder) when another folder on disk already has that name."""
+    installed: dict[str, str] = {}
+    try:
+        entries = [item for item in chars_dir.iterdir() if item.is_dir()]
+    except OSError:
+        entries = []
+    for item in entries:
+        if key := identity_key(name := _manifest_display_name(item)):
+            installed.setdefault(key, item.name)
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for folder_name, src_dir in staged:
+        name = _manifest_display_name(src_dir)
+        taken = installed.get(identity_key(name), "") if name else ""
+        if taken and taken != folder_name and taken not in seen:
+            seen.add(taken)
+            found.append((name, taken))
+    return found
+
+
+def _missing_character_audio(path: str) -> bool:
+    """A reference that lived under characters/ and is no longer there."""
+    raw = path.strip().strip("\"'")
+    if not raw:
+        return False
+    settings = get_settings()
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = settings.project_root / candidate
+    try:
+        resolved = candidate.resolve()
+        root = settings.characters_dir.resolve()
+    except OSError:
+        return False
+    if resolved != root and not resolved.is_relative_to(root):
+        return False
+    return not resolved.is_file()
 
 
 def _manifest_id_key(pkg_dir: Path) -> str | None:
@@ -706,15 +776,19 @@ async def import_character_archive_file(
             await asyncio.to_thread(chars_dir.mkdir, parents=True, exist_ok=True)
             staged = await asyncio.to_thread(_target_installed_folders, staged, chars_dir)
             existing = [name for name, _ in staged if (chars_dir / name).exists()]
-            if existing and not overwrite:
+            occupants = await asyncio.to_thread(_display_name_occupants, staged, chars_dir)
+            # 同文件夹的更新和换文件夹的同名角色都要先列出来，确认后才挪走。
+            blocked = list(dict.fromkeys([*existing, *(folder for _display, folder in occupants)]))
+            if blocked and not overwrite:
                 return JSONResponse(
                     status_code=status.HTTP_409_CONFLICT,
                     content={
                         "code": "package_exists",
-                        "names": existing,
-                        "detail": f"已有同名角色包：{'、'.join(existing)}",
+                        "names": blocked,
+                        "detail": f"已有同名角色包：{'、'.join(blocked)}",
                     },
                 )
+            retired_names = {display for display, _folder in occupants}
 
             # A voice the user made under the same name would silently get the package's persona and files.
             clashes = await _own_voice_clashes(staged, char_mgr)
@@ -743,9 +817,12 @@ async def import_character_archive_file(
                     snapshots.extend(c["snap"] for c in clashes)
                     if same_name == "keep_both":
                         await _rename_own_voices(clashes)
-                await asyncio.to_thread(
-                    _place_packages, staged, chars_dir, settings.data_dir / "replaced_characters", placed, backups
-                )
+                backup_root = settings.data_dir / "replaced_characters"
+                if occupants:
+                    await asyncio.to_thread(
+                        _retire_other_folders, [folder for _display, folder in occupants], chars_dir, backup_root, backups
+                    )
+                await asyncio.to_thread(_place_packages, staged, chars_dir, backup_root, placed, backups)
             except BaseException as exc:
                 await await_protected(_undo())
                 if not isinstance(exc, Exception):
@@ -782,6 +859,16 @@ async def import_character_archive_file(
                                     ref_audio_path=d["ref_audio_str"], prompt_text=d["prompt_text"],
                                     prompt_lang=d["prompt_lang"], text_lang=d["prompt_lang"],
                                     system_prompt=d["system_prompt"],
+                                ),
+                            )
+                        elif pkg.name in retired_names and _missing_character_audio(prof.ref_audio_path or ""):
+                            # 旧文件夹已经备份走了，原来的参考音还指着那边。换成新包里的。
+                            d = await asyncio.to_thread(CharacterManager._resolve_package_profile_defaults, pkg)
+                            await update_voice_profile(
+                                conn, prof.id, VoiceProfileUpdate(
+                                    ref_audio_path=d["ref_audio_str"],
+                                    prompt_text=d["prompt_text"],
+                                    prompt_lang=d["prompt_lang"],
                                 ),
                             )
                         imported_items.append(
