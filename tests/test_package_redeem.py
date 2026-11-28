@@ -21,6 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from galgame2voice.config import get_settings
 from galgame2voice.database.session import init_db
 from galgame2voice.main import create_app
+from galgame2voice.services import package_redeem
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.package_redeem import (
     ParsedCode,
@@ -30,6 +31,7 @@ from galgame2voice.services.package_redeem import (
     parse_redeem_code,
 )
 from scripts.g2v_dist.g2v_dist import DistRequestHandler, create_server, encode_code, parse_code
+from tests.test_character_package_import import _make_package_bytes
 
 
 def _package(path: Path, folder: str, name: str) -> None:
@@ -429,3 +431,84 @@ async def test_drop_before_first_byte_does_not_keep_zero_byte_partial(api: Async
     _drop_package_reads(monkeypatch, {"drop": True, "ranges": [], "take": 0})
     assert (await api.post("/api/characters/redeem/download", json={"code": code, "package_id": "zero", "overwrite": False})).status_code == 502
     _no_parts()
+
+
+async def test_same_display_name_keeps_zip_and_overwrite_replaces_other_folder(api: AsyncClient, monkeypatch) -> None:
+    """A second pack named like an installed character keeps the checked zip, then replaces that folder."""
+    package_redeem._KEPT.clear()
+    package_redeem._PARTIAL.clear()
+    old = _make_package_bytes("zip", "alice-old", "爱丽丝", prefix="alice-old/", system_prompt="旧人设")
+    new = _make_package_bytes("zip", "alice-new", "爱丽丝", prefix="alice-new/", system_prompt="新人设")
+    digest = hashlib.sha256(new).hexdigest()
+    calls = {"n": 0}
+
+    async def packages(_parsed):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [{"id": "alice-new", "name": "爱丽丝", "size": len(new), "sha256": digest, "remaining": 0}]
+        return []
+
+    async def save(_parsed, _host, _pkg, part, _resume):
+        part.write_bytes(new)
+
+    monkeypatch.setattr(package_redeem, "_packages", packages)
+    monkeypatch.setattr(package_redeem, "_save_package", save)
+    code = encode_code("http://127.0.0.1:9/_g2v", secrets.token_bytes(32))
+    body = {"code": code, "package_id": "alice-new", "overwrite": False}
+    part = get_settings().data_dir / "character_import" / "dl-alice-new.zip.part"
+    chars = get_settings().characters_dir
+    try:
+        assert (await api.post("/api/characters/import", params={"filename": "alice-old.zip"}, content=old)).status_code == 200
+        clash = await api.post("/api/characters/redeem/download", json=body)
+        assert clash.status_code == 409 and clash.json()["names"] == ["alice-old"] and clash.json()["code"] == "package_exists"
+        assert part.is_file() and part.read_bytes() == new and (chars / "alice-old" / "manifest.json").is_file()
+        listed = (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"]
+        assert any(item["id"] == "alice-new" and item["sha256"] == digest for item in listed)
+        done = await api.post("/api/characters/redeem/download", json={**body, "overwrite": True})
+        assert done.status_code == 200 and done.json()["imported"][0]["folder"] == "alice-new", done.text
+        assert not (chars / "alice-old").exists()
+        backup = next((get_settings().data_dir / "replaced_characters").glob("alice-old-*"))
+        assert json.loads((backup / "manifest.json").read_text(encoding="utf-8"))["system_prompt"] == "旧人设"
+        voice = next(p for p in (await api.get("/api/voice/profiles")).json()["profiles"] if p["name"] == "爱丽丝")
+        assert voice["system_prompt"] == "新人设" and "alice-new/" in voice["ref_audio_path"].replace("\\", "/")
+    finally:
+        package_redeem._KEPT.clear()
+        package_redeem._PARTIAL.clear()
+
+
+async def test_next_download_keeps_verified_and_partial_archives(api: AsyncClient, monkeypatch) -> None:
+    """Downloading one pack must leave another's checked zip and resume file in place."""
+    package_redeem._KEPT.clear()
+    package_redeem._PARTIAL.clear()
+    bob = _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/")
+    root = get_settings().data_dir / "character_import"
+    root.mkdir(parents=True, exist_ok=True)
+    kept, partial = root / "dl-alice.zip.part", root / "dl-carol.zip.part"
+    kept.write_bytes(b"verified-alice")
+    partial.write_bytes(b"partial-carol")
+    package_redeem._KEPT["alice"] = hashlib.sha256(b"verified-alice").hexdigest()
+    package_redeem._PARTIAL["carol"] = (
+        ParsedCode("http://127.0.0.1:9/_g2v", "secret"),
+        {"id": "carol", "name": "卡罗尔", "size": 10_000_000, "sha256": "a" * 64, "remaining": 0},
+    )
+    info = {"id": "bob", "name": "鲍勃", "size": len(bob), "sha256": hashlib.sha256(bob).hexdigest(), "remaining": 1}
+
+    async def packages(_parsed):
+        return [info]
+
+    async def save(_parsed, _host, _pkg, part, _resume):
+        part.write_bytes(bob)
+
+    monkeypatch.setattr(package_redeem, "_packages", packages)
+    monkeypatch.setattr(package_redeem, "_save_package", save)
+    code = encode_code("http://127.0.0.1:9/_g2v", secrets.token_bytes(32))
+    try:
+        saved = await api.post(
+            "/api/characters/redeem/download", json={"code": code, "package_id": "bob", "overwrite": False}
+        )
+        assert saved.status_code == 200, saved.text
+        assert kept.read_bytes() == b"verified-alice" and partial.read_bytes() == b"partial-carol"
+        assert "alice" in package_redeem._KEPT and "carol" in package_redeem._PARTIAL
+    finally:
+        package_redeem._KEPT.clear()
+        package_redeem._PARTIAL.clear()

@@ -181,8 +181,27 @@ async def redeem_list(code: str) -> dict[str, Any]:
                 if owner == parsed and (p := d / f"dl-{pid}.zip.part").is_file() and 0 < p.stat().st_size < m["size"]:
                     if (item := by_id.setdefault(pid, {**m, "remaining": 0}))["sha256"] == m["sha256"]:
                         item["resumable"] = True
+        # 次数用完后服务器不再返回该包；本地还有对得上的压缩包时，列表里仍要留按钮。
+        for pid, digest in list(_KEPT.items()):
+            if pid in by_id:
+                continue
+            with suppress(OSError):
+                kept = d / f"dl-{pid}.zip.part"
+                expect = digest.lower()
+                if kept.is_file() and _sha256_file(kept) == expect:
+                    by_id[pid] = {
+                        "id": pid, "name": pid, "size": kept.stat().st_size, "sha256": expect, "remaining": 0,
+                    }
         return list(by_id.values())
     return {"packages": await asyncio.to_thread(_merge)}
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def _resume_total(header: str, got: int, expect: int) -> int:
@@ -310,6 +329,9 @@ def _prepare_local(root: Path, part: Path, package_id: str, listed: dict[str, An
     if root.is_dir():
         for stale in root.glob("dl-*.zip.part"):
             stale_id = stale.name.removeprefix("dl-").removesuffix(".zip.part")
+            # 这次对不上的是当前包。别的包已校验过或还能续传，留着文件和记录。
+            if stale_id != package_id and (stale_id in _KEPT or stale_id in _PARTIAL):
+                continue
             _KEPT.pop(stale_id, None)
             _PARTIAL.pop(stale_id, None)
             stale.unlink(missing_ok=True)
@@ -367,12 +389,13 @@ async def redeem_download(
                     request, link, filename=f"{package_id}.zip", overwrite=overwrite, same_name=same_name
                 )
             except HTTPException as exc:
-                if exc.status_code in (400, 422):
+                # 400 是压缩包本身坏了。422（例如角色名冲突）仍是校验过的文件，确认覆盖不用再下。
+                if exc.status_code == 400:
                     keep = False
                 raise
             finally:
                 await asyncio.to_thread(link.unlink, missing_ok=True)
-            if getattr(result, "status_code", 200) in (200, 400, 422):
+            if getattr(result, "status_code", 200) in (200, 400):
                 keep = False
             return result
         finally:
