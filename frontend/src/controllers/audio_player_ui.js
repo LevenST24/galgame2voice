@@ -40,21 +40,27 @@ let micDiscardRecording = false;
 let micAutoSendDisarmed = false;
 let micAwaitingRecording = false;
 let micFlushOnReady = false;
-let micSuppressInput = false;
-/** @type {((meta: { url: string, dur: number, blob: Blob }) => void) | null} */
-let lateVoiceHandler = null;
-// True only while send() is emitting turnstart for a message whose blob has not arrived.
-let preserveMicRecording = false;
+// stopMic has asked SpeechRecognition to stop. `listening` is already false, but onend has not run.
+let micManualStop = false;
+// onend already reported no final text, and this round never accepted an interim.
+// The clip stays until the 1.4s give-up or the user starts a new typed line, so a
+// following listen can still revoke it, and a typed send does not inherit it.
+let micEmptySettled = false;
+let micGiveUpElapsed = false;
+// An interim was shown in the box. That draft still owns the clip after onend.
+let micSawInterim = false;
+/** A recording already claimed by a sent message, still waiting for MediaRecorder. */
+/** @type {{ revision: number, onLate: (meta: { url: string, dur: number, blob: Blob }) => void, timer: ReturnType<typeof setTimeout> } | null} */
+let lateVoice = null;
 
 export function cancelMic() {
-  // The message was just created and is still waiting for this blob. Dropping the
-  // revision here would discard the recording the send is about to attach.
-  if (preserveMicRecording) return;
   const wasListening = isListening() || micTimer !== null;
   ++micRevision;
-  lateVoiceHandler = null;
-  micSuppressInput = false;
   micAwaitingRecording = false;
+  micManualStop = false;
+  micEmptySettled = false;
+  micGiveUpElapsed = false;
+  micSawInterim = false;
   clearInterval(micTimer); micTimer = null;
   clearMicTimers();
   micAutoSendDisarmed = false;
@@ -90,7 +96,6 @@ export function clearMicTimers() {
   micAutoEnded = false;
   micDiscardRecording = true;
   micFlushOnReady = false;
-  lateVoiceHandler = null;
 }
 
 export function disarmMicAutoSend() {
@@ -99,6 +104,8 @@ export function disarmMicAutoSend() {
   micAutoEnded = false;
   micAutoSendDisarmed = true;
   micFlushOnReady = false;
+  // Recognition already ended with no text and no interim. Typing is a new line.
+  if (micEmptySettled) releaseSettledSilence();
 }
 
 function releaseListeningUi() {
@@ -107,6 +114,54 @@ function releaseListeningUi() {
   stopListening();
   updateMicUI(false);
   if (inputDom()) inputDom().placeholder = DEFAULT_INPUT_PLACEHOLDER;
+}
+
+function clearLateVoice() {
+  if (!lateVoice) return;
+  clearTimeout(lateVoice.timer);
+  lateVoice = null;
+}
+
+// Drop a clip that must not attach to whatever the user types next.
+function releasePendingRecording({ keepFlush = false } = {}) {
+  micFinalizeTimers.forEach((t) => clearTimeout(t));
+  micFinalizeTimers = [];
+  micAutoEnded = false;
+  micDiscardRecording = true;
+  micAwaitingRecording = false;
+  if (!keepFlush) micFlushOnReady = false;
+  if (pendingVoice.audio) {
+    try { URL.revokeObjectURL(pendingVoice.audio); } catch { /* already revoked */ }
+  }
+  pendingVoice = { text: null, audio: null, dur: 0, blob: null };
+}
+
+// onend already said this round has no transcript. Drop the clip and say so.
+function releaseSettledSilence() {
+  const hadClip = Boolean(pendingVoice.audio) || micAwaitingRecording;
+  micEmptySettled = false;
+  releasePendingRecording();
+  if (hadClip) showToast('没有识别到语音内容，请靠近麦克风再试', 'error');
+}
+
+// SpeechRecognition has fired onend after a manual stop, and no final transcript arrived.
+function settleStoppedMic() {
+  if (pendingVoice.text != null) return;
+  const draft = micFlushOnReady ? (inputDom()?.value?.trim() || '') : '';
+  micFlushOnReady = false;
+  if (draft) {
+    _callbacks.sendMessage?.(draft);
+    return;
+  }
+  if (micDiscardRecording || micSawInterim) return;
+  if (micAutoSendDisarmed) {
+    releaseSettledSilence();
+    return;
+  }
+  // Leave the clip in place until the existing 1.4s give-up. Releasing it here
+  // would revoke a URL the next listen is still expected to find pending.
+  micEmptySettled = true;
+  if (micGiveUpElapsed) finalizeVoice();
 }
 
 // Enter while still listening, and the user has not edited the draft: stop this
@@ -123,45 +178,37 @@ export function deferMicSend() {
  */
 export function takePendingVoice(onLate) {
   const wasListening = isListening() || micTimer !== null;
-  const waitForBlob = Boolean(micAwaitingRecording && !pendingVoice.audio && typeof onLate === 'function');
-  if (!waitForBlob) {
-    lateVoiceHandler = null;
-    micSuppressInput = false;
-    micAwaitingRecording = false;
-    ++micRevision;
-    clearInterval(micTimer);
-    micTimer = null;
-    clearMicTimers();
-    micAutoSendDisarmed = false;
-    const { audio, dur, blob } = pendingVoice;
-    pendingVoice = { text: null, audio: null, dur: 0, blob: null };
-    if (wasListening) releaseListeningUi();
-    return audio ? { url: audio, dur, blob } : undefined;
-  }
-  // The blob is still inside MediaRecorder. Keep this revision so onRecorded can
-  // attach it, and don't let a later result write over the line just sent.
+  const dropSettledEmpty = micEmptySettled;
+  let waitForBlob = Boolean(!dropSettledEmpty && micAwaitingRecording && !pendingVoice.audio && typeof onLate === 'function');
+  const claimed = micRevision;
+  micAwaitingRecording = false;
+  ++micRevision;
   clearInterval(micTimer);
   micTimer = null;
   micFinalizeTimers.forEach((t) => clearTimeout(t));
   micFinalizeTimers = [];
   micAutoEnded = false;
   micFlushOnReady = false;
-  micDiscardRecording = false;
-  micSuppressInput = true;
+  micAutoSendDisarmed = false;
+  micDiscardRecording = true;
+  micEmptySettled = false;
+  let { audio, dur, blob } = pendingVoice;
+  pendingVoice = { text: null, audio: null, dur: 0, blob: null };
+  if (dropSettledEmpty && audio) {
+    try { URL.revokeObjectURL(audio); } catch { /* already revoked */ }
+    audio = null;
+    blob = null;
+  }
+  if (waitForBlob && typeof onLate === 'function') {
+    if (lateVoice) clearTimeout(lateVoice.timer);
+    const timer = setTimeout(() => {
+      if (lateVoice?.revision !== claimed) return;
+      lateVoice = null;
+    }, 1400);
+    lateVoice = { revision: claimed, onLate, timer };
+  }
   if (wasListening) releaseListeningUi();
-  const revision = micRevision;
-  lateVoiceHandler = onLate ?? null;
-  preserveMicRecording = true;
-  queueMicrotask(() => { preserveMicRecording = false; });
-  micFinalizeTimers.push(setTimeout(() => {
-    if (revision !== micRevision || lateVoiceHandler !== onLate) return;
-    lateVoiceHandler = null;
-    micAwaitingRecording = false;
-    micDiscardRecording = true;
-    micSuppressInput = false;
-    ++micRevision;
-  }, 1400));
-  return undefined;
+  return !waitForBlob && audio ? { url: audio, dur, blob } : undefined;
 }
 
 export function stopCurrentVoice() {
@@ -366,13 +413,12 @@ function updateMicUI(listening) {
 }
 
 export function finalizeVoice() {
-  lateVoiceHandler = null;
-  micSuppressInput = false;
   micAwaitingRecording = false;
   clearMicTimers();
   const { text, audio, dur, blob } = pendingVoice;
   pendingVoice = { text: null, audio: null, dur: 0, blob: null };
   if (!text && !audio) return;
+  micEmptySettled = false;
   if (!text && audio) {
     // 有录音但未识别出文字 → 不会发送，释放 Blob URL 避免泄漏
     try {
@@ -396,22 +442,38 @@ export function stopMic({ flushWhenReady = false } = {}) {
   micTimer = null;
   clearMicTimers();
   micDiscardRecording = false;
+  micManualStop = true;
+  micEmptySettled = false;
+  micGiveUpElapsed = false;
   updateMicUI(false);
   if (inputDom()) inputDom().placeholder = DEFAULT_INPUT_PLACEHOLDER;
-  stopListening();
-  if (micAutoSendDisarmed) return;
+  if (micAutoSendDisarmed) {
+    stopListening();
+    return;
+  }
   micFlushOnReady = flushWhenReady;
+  stopListening();
+  // A synchronous onend already settled an empty result inside stopListening.
+  if (micDiscardRecording && pendingVoice.text == null) return;
+  const recordingReady = () => Boolean(pendingVoice.audio) || !micAwaitingRecording;
   micFinalizeTimers.push(
     setTimeout(() => {
-      if (!isListening() && pendingVoice.text !== null && (!micFlushOnReady || pendingVoice.audio)) finalizeVoice();
+      if (!isListening() && pendingVoice.text !== null && (!micFlushOnReady || recordingReady())) finalizeVoice();
     }, 600)
   );
   micFinalizeTimers.push(
     setTimeout(() => {
-      // Same rule as 600ms: a recording alone is not a failed recognition.
-      // The final text often arrives after this, and the blob has to stay with it.
+      // No final text yet. A recording alone is not a failed recognition until onend
+      // says so. An Enter pressed while listening still has to send its draft.
+      micGiveUpElapsed = true;
       if (pendingVoice.text !== null) finalizeVoice();
-      else micFlushOnReady = false;
+      else if (micFlushOnReady) {
+        const draft = inputDom()?.value?.trim() || '';
+        micFlushOnReady = false;
+        if (draft) _callbacks.sendMessage?.(draft);
+      } else if (micEmptySettled && !micAutoSendDisarmed && pendingVoice.audio) {
+        finalizeVoice();
+      }
     }, 1400)
   );
 }
@@ -432,16 +494,21 @@ export function toggleMic() {
     showToast(msg, 'info');
     return false;
   }
+  // A new listenGen drops any recorder callback the previous message was still waiting on.
+  clearLateVoice();
   const revision = ++micRevision;
   micAutoEnded = false;
   micDiscardRecording = false;
   micAutoSendDisarmed = false;
   micFlushOnReady = false;
-  micSuppressInput = false;
-  lateVoiceHandler = null;
+  micManualStop = false;
+  micEmptySettled = false;
+  micGiveUpElapsed = false;
+  micSawInterim = false;
   const handle = startListening({
     onInterim: (t) => {
-      if (revision !== micRevision || micAutoSendDisarmed || micSuppressInput) return;
+      if (revision !== micRevision || micAutoSendDisarmed) return;
+      micSawInterim = true;
       if (inputDom()) {
         inputDom().value = `${micBase}${micBase ? ' ' : ''}${t}`;
       }
@@ -450,19 +517,28 @@ export function toggleMic() {
     onText: (finalText) => {
       if (revision !== micRevision) return;
       const text = `${micBase ? micBase + ' ' : ''}${finalText}`.trim();
-      if (micAutoSendDisarmed || micSuppressInput) {
-        if (!micSuppressInput) pendingVoice.text = text;
+      if (micAutoSendDisarmed) {
+        pendingVoice.text = text;
+        micEmptySettled = false;
         return;
       }
       pendingVoice.text = text;
+      micEmptySettled = false;
       if (inputDom()) inputDom().value = pendingVoice.text;
       if (_callbacks.autoGrow) _callbacks.autoGrow();
-      if (micFlushOnReady && pendingVoice.audio) {
+      if (micFlushOnReady && (pendingVoice.audio || !micAwaitingRecording)) {
         micFlushOnReady = false;
         finalizeVoice();
       }
     },
     onRecorded: (blob, dur) => {
+      if (lateVoice && lateVoice.revision === revision) {
+        const voice = lateVoice;
+        lateVoice = null;
+        clearTimeout(voice.timer);
+        voice.onLate({ url: URL.createObjectURL(blob), dur, blob });
+        return;
+      }
       if (revision !== micRevision || micDiscardRecording) return;
       if (pendingVoice.audio) {
         try {
@@ -473,19 +549,8 @@ export function toggleMic() {
       pendingVoice.dur = dur;
       pendingVoice.blob = blob;
       micAwaitingRecording = false;
-      if (lateVoiceHandler) {
-        const handler = lateVoiceHandler;
-        lateVoiceHandler = null;
-        const meta = { url: pendingVoice.audio, dur, blob };
-        pendingVoice = { text: null, audio: null, dur: 0, blob: null };
-        micSuppressInput = false;
-        micFlushOnReady = false;
-        micFinalizeTimers.forEach((timer) => clearTimeout(timer));
-        micFinalizeTimers = [];
-        micAutoEnded = false;
-        micDiscardRecording = true;
-        ++micRevision;
-        handler(meta);
+      if (micEmptySettled && micGiveUpElapsed && pendingVoice.text == null && !micAutoSendDisarmed && !micFlushOnReady) {
+        finalizeVoice();
         return;
       }
       if (micFlushOnReady && pendingVoice.text) {
@@ -499,12 +564,28 @@ export function toggleMic() {
         finalizeVoice();
       }
     },
+    onRecordingSkipped: () => {
+      if (revision !== micRevision) return;
+      micAwaitingRecording = false;
+      if (micFlushOnReady && pendingVoice.text != null) {
+        micFlushOnReady = false;
+        finalizeVoice();
+      }
+    },
     onError: (msg) => {
       if (revision !== micRevision) return;
-      showToast(msg, 'error');
+      if (msg) showToast(msg, 'error');
+      // The error toast already explains the failure. Drop the clip so onend does not
+      // also say「没有识别到」, and so it cannot attach to the next typed line.
+      if (!micManualStop || micAutoSendDisarmed) return;
+      releasePendingRecording({ keepFlush: true });
     },
     onEnd: () => {
       if (revision !== micRevision) return;
+      if (micManualStop) {
+        settleStoppedMic();
+        return;
+      }
       clearInterval(micTimer);
       micTimer = null;
       clearMicTimers();
@@ -513,7 +594,6 @@ export function toggleMic() {
       if (!pendingVoice.text) {
         micDiscardRecording = true;
         micAwaitingRecording = false;
-        lateVoiceHandler = null;
         if (pendingVoice.audio) {
           try {
             URL.revokeObjectURL(pendingVoice.audio);

@@ -72,7 +72,8 @@ export function createConversation({
    */
   function send(rawText = '', voiceMeta, { retryOf = null } = {}) {
     const text = rawText.trim();
-    if (!text || busy) { clearMicTimers?.(); return false; }
+    // An empty or busy send must not drop a recording already claimed by the previous message.
+    if (!text || busy) return false;
     if (audioPlayer.isPlaying || getCurrentVoice()) stopCurrentVoice();
     const session = getActive();
     if (!session) { clearMicTimers?.(); return false; }
