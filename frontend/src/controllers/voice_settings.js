@@ -1096,6 +1096,12 @@ async function queryRedeemCode() {
   try {
     const packages = await fetchRedeemPackages(code);
     if (revision !== redeemQueryRevision || isImporting) return;
+    // The box changed while this lookup was open. Those packages belong to the
+    // code that was sent; applying them would clear the new code and download the old one.
+    if (String(input?.value || '').trim() !== code) {
+      if (_dom.sVoiceRedeemStatus) _dom.sVoiceRedeemStatus.textContent = '';
+      return;
+    }
     redeemCode = code;
     showRedeemPackages(packages);
     if (input) input.value = '';
