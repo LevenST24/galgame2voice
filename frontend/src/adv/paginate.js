@@ -11,6 +11,14 @@ import { splitGraphemes } from './graphemes.js';
 const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
 
 /**
+ * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——)
+ * when another word still follows that pause.
+ * A different mark that already fits stays a break before them.
+ * A run of …… or —— is not split, and a trailing pause is not its own page.
+ */
+const LEADING_PAUSE_PUNCT = /^[…—]/u;
+
+/**
  * Punctuation and whitespace characters that are valid break points.
  * Opening brackets and quotes are strictly excluded to avoid violating line-end prohibition (行末禁则).
  * Breaks occur after the punctuation/whitespace cluster.
@@ -54,16 +62,26 @@ export function paginate(text, fits) {
     let longestFitIndex = -1;
     let candidate = '';
     // A page of nothing but marks (the 「、」 left over after a forced split) is not a page.
+    // A break before …… or —— also needs a later word, so a trailing pause is not its own page.
     let hasWords = false;
+    const lastWordIndex = clusters.findLastIndex(c => !PUNCT_OR_SPACE_BREAK.test(c));
 
     for (let i = 0; i < clusters.length; i++) {
       candidate += clusters[i];
       if (fits(candidate)) {
         longestFitIndex = i;
+        const next = clusters[i + 1] ?? '';
         if (!PUNCT_OR_SPACE_BREAK.test(clusters[i])) {
           hasWords = true;
-        } else if (hasWords && !SENTENCE_PUNCT_BREAK.test(clusters[i + 1] ?? '')) {
+        } else if (
+          hasWords &&
+          i < lastWordIndex &&
+          (!SENTENCE_PUNCT_BREAK.test(next) ||
+            (LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(clusters[i])))
+        ) {
           // 好。」 breaks after its last mark, so the next page does not open with 」.
+          // A comma or period that already fits stays the break before …… or ——
+          // when another word still follows that pause.
           bestPunctIndex = i;
         }
       } else {
@@ -77,7 +95,8 @@ export function paginate(text, fits) {
       splitIndex = bestPunctIndex;
     } else if (longestFitIndex >= 0) {
       // Unbreakable run: force-split at the longest grapheme cluster sequence that fits,
-      // moved back so closing marks stay with the word before them (…真好。 → …真 | 好。).
+      // moved back so a mark that does not fit stays with the character before it
+      // (…真好。 → …真 | 好。, and a full line plus ， does not open the next page with ，).
       splitIndex = longestFitIndex;
       while (splitIndex > 0 && SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
     } else {
