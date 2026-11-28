@@ -191,7 +191,8 @@ async def _update_existing_provider(
         update_kwargs["reasoning_effort"] = provider_data["reasoning_effort"]
 
     new_url, new_key = update_kwargs.get("api_base_url"), str(update_kwargs.get("api_key") or "").strip()
-    if (provider_id != "custom" and existing.api_key and new_url and existing.api_base_url
+    # A blank key means "keep the saved one". Reusing it on a new host would send it there.
+    if (existing.api_key and new_url and existing.api_base_url
             and (not new_key or is_masked_key(new_key)) and not same_url_origin(new_url, existing.api_base_url)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="更换「接口地址」时，请在「API 密钥」处重新填入完整密钥，避免将已保存的原服务商密钥发往新地址。")

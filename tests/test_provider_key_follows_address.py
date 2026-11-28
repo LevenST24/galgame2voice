@@ -21,7 +21,7 @@ async def _stored(provider_id):
         return await crud.get_provider_raw(conn, provider_id)
 
 
-async def test_moving_custom_to_a_keyless_address_drops_the_old_key(app_client, monkeypatch):
+async def test_custom_key_is_not_carried_to_a_different_address(app_client, monkeypatch):
     await app_client.post("/api/config", json={"settings": {"allow_private_llm_endpoints": True}})
     saved = await app_client.post("/api/providers", json={
         "id": "custom", "api_base_url": "https://relay.example.com", "api_key": "sk-relay-secret-123456",
@@ -59,18 +59,40 @@ async def test_moving_custom_to_a_keyless_address_drops_the_old_key(app_client, 
     assert tested.json().get("diagnostic_code") != "CREDENTIAL_HOST_MISMATCH"
     assert sent and all("sk-relay-secret-123456" not in str(headers) for _, headers in sent)
 
-    # Saving the new address without a key does not carry the relay's key over.
+    # Saving a new address without a new key is refused, so the relay key stays on the old address.
     moved = await app_client.put("/api/providers/custom", json={"api_base_url": "http://127.0.0.1:11434/v1"})
-    assert moved.status_code == 200
-    assert (await _stored("custom")).api_key == ""
+    assert moved.status_code == 400
+    assert "重新填入完整密钥" in moved.json()["detail"]
+    kept = await _stored("custom")
+    assert (kept.api_key, kept.api_base_url) == ("sk-relay-secret-123456", "https://relay.example.com/v1")
 
-    # Changing port on the same host also drops the old key.
+    # A new key may move with the address. Changing only the port, without another key, is refused.
     await app_client.post("/api/providers", json={
         "id": "custom", "api_base_url": "http://127.0.0.1:11434/v1", "api_key": "sk-local-secret-999999",
     })
     re_port = await app_client.put("/api/providers/custom", json={"api_base_url": "http://127.0.0.1:8000/v1"})
-    assert re_port.status_code == 200
-    assert (await _stored("custom")).api_key == ""
+    assert re_port.status_code == 400
+    kept_local = await _stored("custom")
+    assert (kept_local.api_key, kept_local.api_base_url) == ("sk-local-secret-999999", "http://127.0.0.1:11434/v1")
+
+
+async def test_custom_host_change_without_a_new_key_is_refused(app_client):
+    """Settings omits a blank key. A new host must be rejected and the saved key kept."""
+    created = await app_client.post("/api/providers", json={
+        "id": "custom", "name": "自定义模型", "api_base_url": "https://one.example.com/v1",
+        "chat_model": "keep-key", "reasoning_effort": "high", "is_active": True,
+        "api_key": "sk-keep-this-key-5555",
+    })
+    assert created.status_code == 200
+
+    changed = await app_client.post("/api/providers", json={
+        "id": "custom", "name": "自定义模型", "api_base_url": "https://two.example.com/v1",
+        "chat_model": "keep-key", "reasoning_effort": "high", "is_active": True,
+    })
+    assert changed.status_code == 400
+    assert "重新填入完整密钥" in changed.json()["detail"]
+    stored = await _stored("custom")
+    assert (stored.api_key, stored.api_base_url) == ("sk-keep-this-key-5555", "https://one.example.com/v1")
 
 
 async def test_the_key_is_kept_when_the_address_stays_or_a_new_key_comes_with_it(app_client):
