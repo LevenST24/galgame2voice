@@ -11,6 +11,19 @@ import { splitGraphemes } from './graphemes.js';
 const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
 
 /**
+ * Clause marks that stay a break even when the next mark does not fit.
+ * A comma that already fits must not be dropped just because an ellipsis follows.
+ */
+const CLAUSE_PUNCT_BREAK = /^[，、；：]/u;
+
+/**
+ * Marks kept with the word before them on a forced split
+ * (…真好。 → …真 | 好。, and 好。」 stays together).
+ * Clause marks are not included: walking back over a comma splits the character before it.
+ */
+const CLOSING_MARK_BREAK = /^[。！？…」』）)】》〉”’!?]/u;
+
+/**
  * Punctuation and whitespace characters that are valid break points.
  * Opening brackets and quotes are strictly excluded to avoid violating line-end prohibition (行末禁则).
  * Breaks occur after the punctuation/whitespace cluster.
@@ -62,8 +75,9 @@ export function paginate(text, fits) {
         longestFitIndex = i;
         if (!PUNCT_OR_SPACE_BREAK.test(clusters[i])) {
           hasWords = true;
-        } else if (hasWords && !SENTENCE_PUNCT_BREAK.test(clusters[i + 1] ?? '')) {
+        } else if (hasWords && (CLAUSE_PUNCT_BREAK.test(clusters[i]) || !SENTENCE_PUNCT_BREAK.test(clusters[i + 1] ?? ''))) {
           // 好。」 breaks after its last mark, so the next page does not open with 」.
+          // ，、；： that already fit stay the break when a following ellipsis does not.
           bestPunctIndex = i;
         }
       } else {
@@ -79,7 +93,7 @@ export function paginate(text, fits) {
       // Unbreakable run: force-split at the longest grapheme cluster sequence that fits,
       // moved back so closing marks stay with the word before them (…真好。 → …真 | 好。).
       splitIndex = longestFitIndex;
-      while (splitIndex > 0 && SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
+      while (splitIndex > 0 && CLOSING_MARK_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
     } else {
       // Even a single grapheme cluster exceeded the predicate:
       // Force at least one grapheme cluster to make forward progress

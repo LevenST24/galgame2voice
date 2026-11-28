@@ -110,6 +110,20 @@ test('paginate: a mark left over after a forced split never gets a page of its o
   assert.deepEqual(paginate('今天天气好。」', six), ['今天天气', '好。」']);
 });
 
+test('paginate: a comma that fits stays when the following ellipsis does not', () => {
+  const fits32 = candidate => countGraphemes(candidate) <= 32;
+  const clause = '我'.repeat(31);
+  const wide = `${clause}，……但是我做不到。`;
+  const widePages = paginate(wide, fits32);
+  assert.equal(widePages.join(''), wide);
+  assert.equal(widePages[0], `${clause}，`);
+
+  const narrow = '我知道，……但是我做不到。';
+  const narrowPages = paginate(narrow, candidate => countGraphemes(candidate) <= 4);
+  assert.equal(narrowPages.join(''), narrow);
+  assert.equal(narrowPages[0], '我知道，');
+});
+
 test('pairToFit: every page fits the box when re-paired to more pages', () => {
   const ja = '昨日は駅前のあのカフェで午後ずっと座ってあなたが言ったあの言葉の意味を考えていたの。でも分からなくて、気づいたら暗くなってた。';
   const fits = candidate => countGraphemes(candidate) <= 38;
