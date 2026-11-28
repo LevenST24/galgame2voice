@@ -819,6 +819,7 @@ _OUT_OF_BALANCE_MARKERS = (
     "exceeded_current_quota",
     "exceeded your current quota",
     "insufficient balance",
+    "balance is insufficient",
     "insufficient_balance",
     "arrearage",
     "余额",
@@ -843,6 +844,7 @@ def _diagnose_insufficient_balance(
         status_code == 402
         or (status_code != 429 and any(kw in raw_lower for kw in (
             "insufficient balance",
+            "balance is insufficient",
             "insufficient_balance",
             "insufficient_quota",
             "credit balance is too low",

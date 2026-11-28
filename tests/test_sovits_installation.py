@@ -155,6 +155,17 @@ async def test_engine_subdirectory_points_to_parent_without_saving(tmp_path, mon
     assert installation.read_sovits_directory(root) == engine.resolve()
 
 
+def test_pretrained_model_folder_names_the_engine_folder(tmp_path):
+    engine = make_engine(tmp_path / "GPT-SoVITS")
+    chosen = engine / "GPT_SoVITS" / "pretrained_models" / "chinese-hubert-base"
+    with pytest.raises(ValueError) as caught:
+        installation.save_sovits_directory(tmp_path, str(chosen))
+    assert not (tmp_path / "data" / "sovits_dir.txt").exists()
+    assert str(caught.value) == (
+        f"你选的是引擎里面的“chinese-hubert-base”，请改选引擎文件夹“{engine.resolve()}”。"
+    )
+
+
 def test_valid_directory_message_names_the_tab_that_starts_the_engine(tmp_path):
     # The tab was renamed from 状态诊断 to 运行状态; this message kept the old name.
     make_engine(tmp_path / "engine")

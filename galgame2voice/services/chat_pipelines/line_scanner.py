@@ -850,6 +850,10 @@ class LineScanner:
             if c == ":":
                 self._waiting_colon = False
                 self._waiting_value = True
+            elif c == "}":
+                # 彼は"おはよう"と言った。: the quote ends the string early, so } arrives
+                # while the remainder is still a key waiting for a colon.
+                self._phase = 3
         elif self._waiting_value:
             if c.isspace():
                 return

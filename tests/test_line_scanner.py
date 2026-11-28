@@ -610,6 +610,42 @@ def test_a_flat_line_that_does_not_parse_keeps_it_or_the_lines_after() -> None:
     _, after_broken = _feed_by_step('{"zh": "嗯。", "ja": "うん。",}\n' + last, 1)
     assert [line.zh for line in after_broken.lines] == ["再见。"]
 
+
+def test_quotes_in_the_last_japanese_field_keep_that_line_and_the_next() -> None:
+    # The last field's quote ends the string early, so } never closed the object. This line
+    # and every line after it disappeared; a reply that is only this line was empty and truncated.
+    first = '{"zh": "你好。", "ja": "こんにちは。"}'
+    quoted = '{"zh": "早上好。", "ja": "彼は"おはよう"と言った。"}'
+    last = '{"zh": "再见。", "ja": "またね。"}'
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(first + "\n" + quoted + "\n" + last, step)
+        assert [line.zh for line in result.lines] == ["你好。", "早上好。", "再见。"]
+        assert result.lines[1].ja == '彼は"おはよう"と言った。'
+        assert result.truncated is False
+
+    from galgame2voice.services.chat_pipelines.stream_persist_policy import decide_completion_policy
+    from galgame2voice.services.streaming_parser import StreamingBilingualParser
+
+    parser = StreamingBilingualParser()
+    parser.feed_chunk(quoted)
+    chinese, japanese, _remaining = parser.finalize()
+    policy = decide_completion_policy(
+        announced_lines=[],
+        line_audio_states={},
+        final_chinese=chinese,
+        final_japanese=japanese,
+        lines_truncated=parser.lines_truncated,
+        cancel_flagged=False,
+    )
+    assert (chinese, japanese, parser.lines_truncated, policy["db_action"], policy["empty_error_text"]) == (
+        "早上好。",
+        '彼は"おはよう"と言った。',
+        False,
+        "persist_full",
+        None,
+    )
+
+
 def test_bracketed_emotion_plain_text_and_legacy_format_unchanged() -> None:
     from galgame2voice.services.streaming_parser import StreamingBilingualParser
 
