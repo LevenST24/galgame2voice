@@ -248,13 +248,24 @@ def test_furigana_preserves_kanji_on_stage_cues_and_long_compounds():
 
 
 def test_longer_bracket_laugh_keeps_the_word_before_it():
-    """先生（うふふっ） / 先生（フフフ） stay 先生. 母（はは） is still read as furigana."""
+    """Combined laughs stay silent after kanji, at the start, after kana, and with an ellipsis.
+
+    母（はは） is still read as furigana.
+    """
+    from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
+
     for laugh in (
         "うふふっ", "ふふふっ", "くすっと", "ははっ", "はははは",
         "えへへっ", "わはは", "あははっ", "フフフ", "ウフフ",
+        "わははっ", "ははははっ", "うふふっと", "うふふふっ",
     ):
         assert normalize_japanese_for_tts(f"先生（{laugh}）、今日もよろしくね。") == "先生、今日もよろしくね。"
     assert normalize_japanese_for_tts("母（はは）は優しい") == "ははは優しい"
+    assert normalize_japanese_for_tts("（うふふっ）どうしたの？") == "どうしたの？"
+    assert normalize_japanese_for_tts("（フフフ）どうしたの？") == "どうしたの？"
+    assert normalize_japanese_for_tts("お兄ちゃん（フフフ）、今日もよろしくね。") == "お兄ちゃん、今日もよろしくね。"
+    assert normalize_japanese_for_tts("先生（うふふっ…）、今日もよろしくね。") == "先生、今日もよろしくね。"
+    assert not TtsStreamPipeline.is_vocal_sentence("（うふふっ）")
 
 
 def test_halfwidth_katakana_line_is_voiced_as_fullwidth_kana():
