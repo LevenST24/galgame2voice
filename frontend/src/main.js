@@ -177,6 +177,30 @@ function isUnpersistedLocalReply(msg) {
   );
 }
 
+/**
+ * Chat the server never stored. A reply that already has a server id means that
+ * turn was saved; a later deletion must not bring the whole session back.
+ * A user line with no such reply, or a reply that never received an id, stays.
+ * @param {Array<Record<string, any>> | null | undefined} messages
+ * @returns {boolean}
+ */
+function hasUnsyncedChat(messages) {
+  const list = messages || [];
+  for (let index = 0; index < list.length; index += 1) {
+    const msg = list[index];
+    if (!msg || isLocalStarterGreeting(msg) || extractServerId(msg) !== null) continue;
+    if (msg.role !== 'user') return true;
+    let storedReply = false;
+    for (let nextIndex = index + 1; nextIndex < list.length; nextIndex += 1) {
+      const next = list[nextIndex];
+      if (!next || next.role === 'user') break;
+      if (next.role === 'assistant' && extractServerId(next) !== null) storedReply = true;
+    }
+    if (!storedReply) return true;
+  }
+  return false;
+}
+
 // 可注入存储、流和渲染器，测试无需启动鉴权或麦克风。
 /** @param {Record<string, any>} [options] */
 export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = {}) {
@@ -1086,7 +1110,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         for (const [_, rem] of existingMap) {
           markInterruptedPrompt(rem);
           if (rem.unconfirmedSettingsVersion) unconfirmedLocalSessions.push(rem);
-          if (rem.unconfirmedSettingsVersion || (rem.messages && rem.messages.some((m) => m.role === 'user')) || (startupSessionSwitched && rem.id === state.activeId)) {
+          // Another page may still hold this chat after a delete. Keep it only
+          // when something here never reached the server.
+          if (rem.unconfirmedSettingsVersion || hasUnsyncedChat(rem.messages) || (startupSessionSwitched && rem.id === state.activeId)) {
             merged.push(rem);
           }
         }

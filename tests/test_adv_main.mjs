@@ -1433,6 +1433,38 @@ test('startup sync marks unanswered user prompt as failed when pruned by server 
   assert.equal(app2.conversation.canRetry(finalLastMsg), true, '历史更新后末尾失败提问仍可重试');
 });
 
+test('startup sync drops a deleted chat another page left locally and keeps the other chat', async (t) => {
+  const aki = localChatSession({
+    id: 's_aki', title: '不该回来的秋', updatedAt: 1_700_000_200_001,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1, temperature: 0.2 },
+    messages: [
+      { id: 'm_greet', role: 'assistant', content: GREETING, noVoice: true, ts: 1 },
+      { id: 'm_aki_user', role: 'user', content: '秋的原话', ts: 2 },
+      { id: 'm_aki_reply', role: 'assistant', content: '秋的回复', serverMessageId: 11, serverUserMessageId: 10, ts: 3 },
+    ],
+  });
+  const fuyu = localChatSession({
+    id: 's_fuyu', title: '留下的冬', updatedAt: 1_700_000_300_000,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 2, temperature: 1.1 },
+    messages: [
+      { id: 'm_fuyu_user', serverMessageId: 21, role: 'user', content: '冬的原话', ts: 4 },
+      { id: 'm_fuyu_reply', serverMessageId: 22, role: 'assistant', content: '冬的回复', ts: 5 },
+    ],
+  });
+  const { storage } = await bootSyncedChat(t, {
+    sessions: [aki, fuyu], activeId: 's_fuyu', mode: 'window', fallback: { providers: 'empty' },
+    serverSessions: [chatServer(fuyu, {
+      voice_profile_id: 2, updated_at: '2024-06-01 00:00:09', message_count: 2, last_message: '冬的回复',
+    })],
+  });
+  assert.equal(storedState.sessions.some((session) => session.id === 's_aki'), false);
+  const winter = storedState.sessions.find((session) => session.id === 's_fuyu');
+  assert.deepEqual(winter.messages.map((message) => message.content), ['冬的原话', '冬的回复']);
+  assert.equal(winter.settings.voiceProfileId, 2);
+  assert.equal(winter.settings.temperature, 1.1);
+  assert.equal(JSON.parse(storage.get('gal2voice.chat.v1')).sessions.some((session) => session.id === 's_aki'), false);
+});
+
 test('startup sync does not mark user prompt failed when server count covers local messages', async t => {
   // server.message_count >= local.messages.length (1 >= 1)
   await bootActiveHistory(t, {
