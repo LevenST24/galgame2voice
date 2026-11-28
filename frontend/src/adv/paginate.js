@@ -11,9 +11,10 @@ import { splitGraphemes } from './graphemes.js';
 const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
 
 /**
- * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——).
+ * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——)
+ * when another word still follows that pause.
  * A different mark that already fits stays a break before them.
- * A run of …… or —— is not split in the middle.
+ * A run of …… or —— is not split, and a trailing pause is not its own page.
  */
 const LEADING_PAUSE_PUNCT = /^[…—]/u;
 
@@ -61,7 +62,9 @@ export function paginate(text, fits) {
     let longestFitIndex = -1;
     let candidate = '';
     // A page of nothing but marks (the 「、」 left over after a forced split) is not a page.
+    // A break before …… or —— also needs a later word, so a trailing pause is not its own page.
     let hasWords = false;
+    const lastWordIndex = clusters.findLastIndex(c => !PUNCT_OR_SPACE_BREAK.test(c));
 
     for (let i = 0; i < clusters.length; i++) {
       candidate += clusters[i];
@@ -72,11 +75,13 @@ export function paginate(text, fits) {
           hasWords = true;
         } else if (
           hasWords &&
+          i < lastWordIndex &&
           (!SENTENCE_PUNCT_BREAK.test(next) ||
             (LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(clusters[i])))
         ) {
           // 好。」 breaks after its last mark, so the next page does not open with 」.
-          // A comma or period that already fits stays the break before …… or ——.
+          // A comma or period that already fits stays the break before …… or ——
+          // when another word still follows that pause.
           bestPunctIndex = i;
         }
       } else {

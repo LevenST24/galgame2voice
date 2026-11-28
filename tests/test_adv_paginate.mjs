@@ -143,6 +143,12 @@ test('paginate: a mark past the box stays with the character before it', () => {
   assert.deepEqual(paginate('她只留下了一句话：', eight), ['她只留下了一句', '话：']);
   assert.deepEqual(paginate('“我知道，”', five), ['“我知', '道，”']);
   assert.deepEqual(paginate('“我知道，”他说。', five), ['“我知', '道，”', '他说。']);
+  // A pause that ends the line stays with the character before it, not on a page of its own.
+  assert.deepEqual(paginate('今天天气真好。……', candidate => countGraphemes(candidate) <= 7), ['今天天气真', '好。……']);
+  assert.deepEqual(paginate('「今天天气真好。……」', eight), ['「今天天气真', '好。……」']);
+  assert.deepEqual(paginate('他说：“我知道，……”', eight), ['他说：', '“我知道，……”']);
+  assert.deepEqual(paginate('“我知道，……”', five), ['“我知', '道，……”']);
+  assert.deepEqual(paginate(`昨天放学后，${'我'.repeat(25)}，……`, candidate => countGraphemes(candidate) <= 32), ['昨天放学后，', `${'我'.repeat(25)}，……`]);
 
   const wide = `${'我'.repeat(32)}，但是我做不到。`;
   const widePages = paginate(wide, candidate => countGraphemes(candidate) <= 32);
