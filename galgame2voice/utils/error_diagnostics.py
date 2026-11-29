@@ -867,6 +867,15 @@ def _diagnose_gemini(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    if any(kw in raw_lower for kw in ("permission_denied", "has not been used in project", "api is disabled")):
+        return DiagnosticResult(
+            error_code="GEMINI_PERMISSION_DENIED",
+            message="Google Cloud API 权限未开通",
+            guidance="当前 Google 账户未启用 Generative Language API 权限，请登录 Google Cloud 控制台开通相应服务权限并绑定结算账号。",
+            status_code=403,
+            raw_error=sanitized_raw,
+        )
+
     if (
         status_code == 403
         or "location is not supported" in raw_lower
@@ -901,15 +910,6 @@ def _diagnose_gemini(
             message="Google Gemini API Key 无效或格式错误",
             guidance="Gemini 密钥验证失败。建议前往 Google AI Studio (https://aistudio.google.com/) 重新申领有效的 API Key（通常以 AIzaSy 开头）。",
             status_code=status_code or 400,
-            raw_error=sanitized_raw,
-        )
-
-    if status_code == 403 or "permission_denied" in raw_lower:
-        return DiagnosticResult(
-            error_code="GEMINI_PERMISSION_DENIED",
-            message="Google Cloud API 权限未开通",
-            guidance="当前 Google 账户未启用 Generative Language API 权限，请登录 Google Cloud 控制台开通相应服务权限并绑定结算账号。",
-            status_code=403,
             raw_error=sanitized_raw,
         )
     return None

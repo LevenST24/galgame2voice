@@ -241,6 +241,12 @@ export class ProviderSettingsController {
     }
   }
 
+  /** Closing the settings center drops unsaved model edits; the next loadProviders() renders the saved ones. */
+  discardDraft() {
+    this.providerDirty = false;
+    this.dirtyProviderFields.clear();
+  }
+
   presetCapabilities(providerId) {
     return resolvePresetCapabilities({
       legacyPreset: this.cachedPresets.find((p) => p.id === providerId) || null,
