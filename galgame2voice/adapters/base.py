@@ -102,8 +102,15 @@ def extract_stream_token(chunk: dict[str, Any]) -> str | None:
     # Explicit provider error payload (must check truthiness: ignore {"error": null} or {"error": false})
     if chunk.get("error"):
         err = chunk["error"]
-        msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-        raise RuntimeError(f"Streaming error from provider: {msg}")
+        if isinstance(err, dict):
+            meta = " ".join(
+                f"{k}={err[k]}" for k in ("code", "status", "type") if err.get(k) not in (None, "")
+            )
+            msg = err.get("message") or str(err)
+            detail = f"{meta}: {msg}" if meta else msg
+        else:
+            detail = str(err)
+        raise RuntimeError(f"Streaming error from provider: {detail}")
 
     # OpenAI-compatible format: choices[0].delta.content
     choices = chunk.get("choices")
