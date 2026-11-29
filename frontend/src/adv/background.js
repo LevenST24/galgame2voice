@@ -85,7 +85,7 @@ export function normalizeBackgroundSelection(value) {
  * @param {any} [options.ImageClass]
  * @param {Document} [options.documentObj]
  * @param {() => void} [options.onLoadFailed] called when an artwork image fails to load
- * @returns {{ setList: (list: any[]) => void, setSelection: (s: { id?: string, time?: string }) => void, destroy: () => void }}
+ * @returns {{ setList: (list: any[]) => void, setSelection: (s: { id?: string, time?: string }, options?: { keepOnError?: boolean }) => void, destroy: () => void }}
  */
 export function createBackgroundView({
   layer,
@@ -122,6 +122,8 @@ export function createBackgroundView({
   let shownUrl = null;
   /** @type {string | null} */
   let pendingUrl = null;
+  // A failed decode keeps the shown artwork, unless it belongs to another session.
+  let keepOnError = true;
   let request = 0;
   let timer = null;
   let destroyed = false;
@@ -198,6 +200,7 @@ export function createBackgroundView({
       pendingUrl = null;
       if (!ok) {
         release(incoming);
+        if (!keepOnError) showSky();
         onLoadFailed?.();
         return;
       }
@@ -213,6 +216,7 @@ export function createBackgroundView({
       }
       front = backIndex;
       shownUrl = url;
+      keepOnError = true;
     };
     try {
       if (typeof incoming.decode === 'function') incoming.decode().then(() => settle(true), () => settle(false));
@@ -264,8 +268,9 @@ export function createBackgroundView({
       backgrounds = next;
       render();
     },
-    setSelection(value) {
+    setSelection(value, { keepOnError: keep = true } = {}) {
       selection = normalizeBackgroundSelection(value);
+      if (!keep) keepOnError = false;
       schedule();
       render();
     },
