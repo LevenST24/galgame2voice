@@ -173,6 +173,9 @@ try {
   assert.match(xhrs[2].url, /overwrite=1/);
   xhrs[2].upload.onprogress({ lengthComputable: true, loaded: 50, total: 100 });
   assert.equal(dom.sVoiceImport.textContent, '正在导入…50%');
+  // Upload done but the server is still extracting/checking: say so instead of freezing on 100%.
+  xhrs[2].upload.onprogress({ lengthComputable: true, loaded: 100, total: 100 });
+  assert.equal(dom.sVoiceImport.textContent, '正在解压和检查角色包…');
   profiles = [{ id: 8, name: '爱丽丝', system_prompt: '你是爱丽丝' }];
   xhrs[2].status = 200;
   xhrs[2].responseText = JSON.stringify({ status: 'ok', imported: [{ name: '爱丽丝', profile_id: 8 }] });
