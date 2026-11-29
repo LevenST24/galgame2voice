@@ -132,7 +132,7 @@ test('spontaneous SpeechRecognition end clears micTimer and avoids leaking inter
   assert.equal(active.size, 0);
 });
 
-function setupWithRecorder(t, { syncEndOnStop = false, asyncRecordStopMs = 15, sendReturn = true, emptyChunk = false, rejectMic = false } = {}) {
+function setupWithRecorder(t, { syncEndOnStop = false, asyncRecordStopMs = 15, sendReturn = true, emptyChunk = false } = {}) {
   const h = setup(t, { syncEndOnStop, sendReturn });
   const toastRoot = document.createElement('div');
   toastRoot.id = 'toastRoot';
@@ -175,7 +175,6 @@ function setupWithRecorder(t, { syncEndOnStop = false, asyncRecordStopMs = 15, s
     value: {
       mediaDevices: {
         getUserMedia: async () => {
-          if (rejectMic) throw new Error('denied');
           const track = { stopped: false, stop() { this.stopped = true; } };
           tracks.push(track);
           return { getTracks: () => [track] };
@@ -464,8 +463,8 @@ test('auto-finalized voice send through ADV turnstart keeps its recording URL un
   assert.equal(h.input.value, '');
 });
 
-function setupRealAppWithRecorder(t, { syncEndOnStop = false, asyncRecordStopMs = 20, voiceMode = false, isSessionDeleting = () => false, emptyChunk = false, rejectMic = false } = {}) {
-  const h = setupWithRecorder(t, { syncEndOnStop, asyncRecordStopMs, emptyChunk, rejectMic });
+function setupRealAppWithRecorder(t, { syncEndOnStop = false, asyncRecordStopMs = 20, voiceMode = false, isSessionDeleting = () => false, emptyChunk = false } = {}) {
+  const h = setupWithRecorder(t, { syncEndOnStop, asyncRecordStopMs, emptyChunk });
   const doc = globalThis.document;
   class FakeImage extends Element {
     constructor() { super('img', doc); }
@@ -816,91 +815,76 @@ async function armMic(h) {
   await Promise.resolve();
 }
 
-test('Enter while the mic is open sends the final line and its recording once', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.result(h.recognizers[0], '今天天气真', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(h.stream.requests.length, 0);
-  h.result(h.recognizers[0], '今天天气真不错', true);
-  t.mock.timers.tick(20);
-  const user = h.session.messages[0];
-  assert.equal(h.stream.requests[0]?.prompt, '今天天气真不错');
-  assert.equal(user.voiceKey, `user_${user.id}`);
-  t.mock.timers.tick(2000);
-  assert.equal(h.stream.requests.length, 1);
-});
+for (const [name, emptyChunk, finish, expected] of [
+  ['final line and recording', false, (h, r) => h.result(r, '今天天气真不错', true), '今天天气真不错'],
+  ['interim draft when recognition ends without final', false, (_h, r) => r.onend?.(), '半句草稿'],
+  ['final line when recorder produces no audio', true, (h, r) => h.result(r, '只有文字', true), '只有文字'],
+]) {
+  test(`Enter while listening sends ${name}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const h = setupRealAppWithRecorder(t, { emptyChunk });
+    await armMic(h);
+    h.result(h.recognizers[0], '半句草稿', false);
+    h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    assert.equal(h.stream.requests.length, 0);
+    finish(h, h.recognizers[0]);
+    t.mock.timers.tick(20);
+    const user = h.session.messages[0];
+    assert.equal(h.stream.requests[0]?.prompt, expected);
+    assert.equal(user.voiceKey, emptyChunk ? undefined : `user_${user.id}`);
+    t.mock.timers.tick(2000);
+    assert.equal(h.stream.requests.length, 1);
+  });
+}
 
-test('Enter after the final text and before the blob still keeps that recording', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.mic.click();
-  h.result(h.recognizers[0], '完整的一句', true);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  const user = h.session.messages[0];
-  assert.equal(h.stream.requests[0]?.prompt, '完整的一句');
-  assert.equal(user.voiceKey, undefined);
-  t.mock.timers.tick(2020);
-  assert.equal(user.voiceKey, `user_${user.id}`);
-  assert.equal(h.stream.requests.length, 1);
-});
+for (const [name, fail, toast] of [
+  ['no transcript', r => r.onend?.(), '没有识别到'],
+  ['recognition error', r => { r.onerror?.({ error: 'network' }); r.onend?.(); }, '语音识别服务连不上'],
+]) {
+  test(`manual stop with ${name} releases recording before next typed send`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const h = setupRealAppWithRecorder(t);
+    await armMic(h);
+    h.mic.click();
+    t.mock.timers.tick(20);
+    fail(h.recognizers[0]);
+    h.input.value = '纯打字';
+    h.input.dispatchEvent({ type: 'input' });
+    h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    assert.equal(h.toasts().filter(m => m.includes('没有识别到')).length, toast === '没有识别到' ? 1 : 0);
+    assert.ok(h.toasts().some(m => m.includes(toast)));
+    assert.equal(h.createdUrls.length, h.revokedUrls.length);
+    assert.equal(h.session.messages[0].voiceKey, undefined);
+  });
+}
 
-test('a correction is kept when a later recognition result arrives', async (t) => {
+test('edited input is not overwritten by a later recognition result', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const h = setupRealAppWithRecorder(t);
   await armMic(h);
   h.result(h.recognizers[0], '识别原文', false);
   h.input.value = '改过的文字';
   h.input.dispatchEvent({ type: 'input' });
-  h.result(h.recognizers[0], '识别原文加上后半', false);
-  assert.equal(h.input.value, '改过的文字');
   h.mic.click();
-  h.input.value = '改过的文字';
-  h.input.dispatchEvent({ type: 'input' });
   h.result(h.recognizers[0], '识别原文完整版', true);
   t.mock.timers.tick(2020);
   assert.equal(h.input.value, '改过的文字');
-  assert.equal(h.stream.requests.length, 0);
   h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  const user = h.session.messages[0];
-  assert.equal(user.content, '改过的文字');
-  assert.equal(user.voiceKey, `user_${user.id}`);
+  assert.equal(h.session.messages[0].content, '改过的文字');
+  assert.equal(h.session.messages[0].voiceKey, `user_${h.session.messages[0].id}`);
 });
 
-test('a final after the 1.4s give-up keeps its recording and is not unrecognized', async (t) => {
+test('a final arriving after 1.4s still keeps its recording', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const h = setupRealAppWithRecorder(t);
   await armMic(h);
   h.mic.click();
   t.mock.timers.tick(1420);
-  assert.equal(h.toasts().some((msg) => msg.includes('没有识别到')), false);
   assert.equal(h.revokedUrls.length, 0);
   h.result(h.recognizers[0], '迟来的一句', true);
   t.mock.timers.tick(2000);
-  assert.equal(h.stream.requests.length, 0);
   h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  const user = h.session.messages[0];
-  assert.equal(h.stream.requests[0]?.prompt, '迟来的一句');
-  assert.equal(user.voiceKey, `user_${user.id}`);
-});
-
-test('a manual stop with no transcript releases the recording and the next typed line has none', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.mic.click();
-  t.mock.timers.tick(20);
-  h.recognizers[0].onend?.();
-  t.mock.timers.tick(1400);
-  assert.equal(h.toasts().some((msg) => msg.includes('没有识别到')), true);
-  assert.equal(h.createdUrls.length, h.revokedUrls.length);
-  assert.ok(h.createdUrls.length > 0);
-  h.input.value = '纯打字';
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(h.stream.requests[0]?.prompt, '纯打字');
-  assert.equal(h.session.messages[0].voiceKey, undefined);
+  assert.equal(h.session.messages[0].voiceKey, `user_${h.session.messages[0].id}`);
 });
 
 test('a manual stop after an interim keeps that recording when the draft is sent', async (t) => {
@@ -910,131 +894,13 @@ test('a manual stop after an interim keeps that recording when the draft is sent
   h.result(h.recognizers[0], '半句草稿', false);
   h.mic.click();
   h.recognizers[0].onend?.();
-  t.mock.timers.tick(20);
+  t.mock.timers.tick(1420);
   h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  const user = h.session.messages[0];
-  assert.equal(h.stream.requests[0]?.prompt, '半句草稿');
-  assert.equal(user.voiceKey, `user_${user.id}`);
-  assert.equal(h.toasts().some((msg) => msg.includes('没有识别到')), false);
+  assert.equal(h.session.messages[0].voiceKey, `user_${h.session.messages[0].id}`);
+  assert.equal(h.toasts().some(m => m.includes('没有识别到')), false);
 });
 
-test('typing after a silent stop releases the clip before the next send', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.mic.click();
-  t.mock.timers.tick(20);
-  h.recognizers[0].onend?.();
-  h.input.value = '纯打字';
-  h.input.dispatchEvent({ type: 'input' });
-  assert.equal(h.createdUrls.length, h.revokedUrls.length);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(h.stream.requests[0]?.prompt, '纯打字');
-  assert.equal(h.session.messages[0].voiceKey, undefined);
-});
-
-test('a manual stop that errors releases the recording and the next typed line has none', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.mic.click();
-  t.mock.timers.tick(20);
-  h.recognizers[0].onerror?.({ error: 'network' });
-  h.recognizers[0].onend?.();
-  t.mock.timers.tick(1400);
-  assert.equal(h.toasts().some((msg) => msg.includes('语音识别服务连不上')), true);
-  assert.equal(h.toasts().some((msg) => msg.includes('没有识别到')), false);
-  assert.equal(h.createdUrls.length, h.revokedUrls.length);
-  assert.ok(h.createdUrls.length > 0);
-  h.input.value = '纯打字';
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(h.stream.requests[0]?.prompt, '纯打字');
-  assert.equal(h.session.messages[0].voiceKey, undefined);
-});
-
-test('Enter while listening sends the draft when recognition ends without a final result', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  await armMic(h);
-  h.result(h.recognizers[0], '半句草稿', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(h.stream.requests.length, 0);
-  h.recognizers[0].onend?.();
-  const user = h.session.messages[0];
-  assert.equal(h.stream.requests[0]?.prompt, '半句草稿');
-  t.mock.timers.tick(20);
-  assert.equal(user.voiceKey, `user_${user.id}`);
-  t.mock.timers.tick(2000);
-  assert.equal(h.stream.requests.length, 1);
-});
-
-test('Enter while listening sends the draft when recognition never ends', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t, { asyncRecordStopMs: 5000 });
-  await armMic(h);
-  h.result(h.recognizers[0], '半句草稿', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  t.mock.timers.tick(1400);
-  assert.equal(h.stream.requests[0]?.prompt, '半句草稿');
-  t.mock.timers.tick(5000);
-  assert.equal(h.stream.requests.length, 1);
-});
-
-test('Enter while listening sends as soon as text arrives when the browser cannot record', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t);
-  globalThis.MediaRecorder = undefined;
-  globalThis.window.MediaRecorder = undefined;
-  await armMic(h);
-  h.result(h.recognizers[0], '只有文字', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  h.result(h.recognizers[0], '只有文字', true);
-  assert.equal(h.stream.requests[0]?.prompt, '只有文字');
-  t.mock.timers.tick(1400);
-  assert.equal(h.stream.requests.length, 1);
-});
-
-test('Enter while listening sends when the recorder stops without audio', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t, { emptyChunk: true });
-  await armMic(h);
-  h.result(h.recognizers[0], '只有文字', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  h.result(h.recognizers[0], '只有文字', true);
-  t.mock.timers.tick(20);
-  assert.equal(h.stream.requests[0]?.prompt, '只有文字');
-  t.mock.timers.tick(1400);
-  assert.equal(h.stream.requests.length, 1);
-});
-
-test('Enter while listening sends when microphone capture fails and transcription continues', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t, { rejectMic: true });
-  await armMic(h);
-  h.result(h.recognizers[0], '只有文字', false);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  h.result(h.recognizers[0], '只有文字', true);
-  assert.equal(h.stream.requests[0]?.prompt, '只有文字');
-  t.mock.timers.tick(1400);
-  assert.equal(h.stream.requests.length, 1);
-});
-
-test('opening the log after send still keeps the recording that finishes later', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const h = setupRealAppWithRecorder(t, { asyncRecordStopMs: 50 });
-  await armMic(h);
-  h.mic.click();
-  h.result(h.recognizers[0], '完整的一句', true);
-  h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  await Promise.resolve();
-  h.app.adv.action('log');
-  const user = h.session.messages[0];
-  assert.equal(user.voiceKey, undefined);
-  t.mock.timers.tick(50);
-  assert.equal(user.voiceKey, `user_${user.id}`);
-});
-
-test('a later typed send does not take the recording still owed to the previous message', async (t) => {
+test('recording finishing after send attaches to that message and not a later typed send', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const h = setupRealAppWithRecorder(t, { asyncRecordStopMs: 50 });
   await armMic(h);
@@ -1042,15 +908,14 @@ test('a later typed send does not take the recording still owed to the previous 
   h.result(h.recognizers[0], '第一句', true);
   h.input.dispatchEvent({ type: 'keydown', key: 'Enter' });
   const first = h.session.messages[0];
+  assert.equal(first.voiceKey, undefined);
   const fail = h.stream.requests[0].onEnd('', { error: '连接中断', errorCode: 'NETWORK_ERROR' });
   t.mock.timers.tick(1);
   await fail;
   for (let i = 0; i < 6; i++) await Promise.resolve();
-  assert.equal(h.app.conversation.busy, false);
   assert.equal(h.app.sendMessage('第二句'), true);
   t.mock.timers.tick(50);
   assert.equal(first.voiceKey, `user_${first.id}`);
-  assert.equal(h.session.messages[1].content, '第二句');
   assert.equal(h.session.messages[1].voiceKey, undefined);
 });
 

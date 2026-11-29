@@ -161,9 +161,7 @@ def test_pretrained_model_folder_names_the_engine_folder(tmp_path):
     with pytest.raises(ValueError) as caught:
         installation.save_sovits_directory(tmp_path, str(chosen))
     assert not (tmp_path / "data" / "sovits_dir.txt").exists()
-    assert str(caught.value) == (
-        f"你选的是引擎里面的“chinese-hubert-base”，请改选引擎文件夹“{engine.resolve()}”。"
-    )
+    assert str(caught.value) == f"你选的是引擎里面的“chinese-hubert-base”，请改选引擎文件夹“{engine.resolve()}”。"
 
 
 def test_valid_directory_message_names_the_tab_that_starts_the_engine(tmp_path):

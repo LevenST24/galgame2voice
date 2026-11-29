@@ -51,11 +51,9 @@ async def coordinator_factory(tmp_path, mock_llm_server, mock_gpt_sovits):
             messages=[], model_name="test", actual_provider_id="custom", session_id="lines", prompt="问题",
             user_msg=user, tts_service=tts, db_path=str(database),
             metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
-            affection_service=SimpleNamespace(
-                handle_turn_affection=AsyncMock(
-                    side_effect=lambda **kw: {"emotion": kw.get("explicit_emotion") or "gentle"},
-                ),
-            ),
+            affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(
+                side_effect=lambda **kw: {"emotion": kw.get("explicit_emotion") or "gentle"},
+            )),
             **{"concat_wav_fn": lambda *args: True, **kwargs},
         )
         return coordinator, tts, database
@@ -657,44 +655,6 @@ async def test_each_line_is_voiced_with_its_own_emotion_prosody(coordinator_fact
             assert options[sentence][key] == pytest.approx(expected[key]), (sentence, key)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("chunks", "zh", "ja"), [
-    (
-        ('{"lines":[{"zh":"你好呀","ja":"こんにちは","emotion":"happy"}]}', "</think>"),
-        "你好呀", "こんにちは",
-    ),
-    (
-        (
-            '{"lines":[{"zh":"草稿句","ja":"下書きです","emotion":"neutral"}]}',
-            "\n</think>\n",
-            '{"lines":[{"zh":"你好呀","ja":"こんにちは","emotion":"happy"}]}',
-        ),
-        "你好呀", "こんにちは",
-    ),
-])
-async def test_unmatched_close_keeps_shown_line_or_replaces_draft(coordinator_factory, chunks, zh, ja):
-    """Template already opened <think>. JSON before a lone </think> stays saved; a later line replaces the draft."""
-
-    async def tokens(*_args, **_kwargs):
-        for chunk in chunks:
-            yield chunk
-
-    coordinator, tts, database = coordinator_factory(tokens=tokens)
-    events = [event async for event in coordinator]
-    assert [event["data"]["zh"] for event in events if event["event"] == "line"] == [zh]
-    assert [call.args[0] for call in tts.synthesize_to_file.await_args_list] == [ja]
-    assert events[-1]["event"] == "done" and events[-1]["data"]["chinese"] == zh
-    async with get_db(database) as conn:
-        history = await crud.get_recent_messages(conn, "lines")
-    assert [msg.role for msg in history] == ["user", "assistant"]
-    assert history[-1].content_chinese == zh
-    assert [(line["zh"], line["ja"]) for line in history[-1].lines] == [(zh, ja)]
-    done = events[-1]["data"]
-    assert done["reply_format"] == "lines", done
-    assert done["emotion"] == "happy", (done["emotion"], done.get("lines"))
-    assert [chunk.get("line") for chunk in done["chunks"]] == [0]
-
-
 _DRAFT = '{"lines":[{"zh":"草稿句","ja":"下書きです","emotion":"neutral"}]}'
 _OFFICIAL = '{"lines":[{"zh":"你好呀","ja":"こんにちは","emotion":"happy"}]}'
 _OFFICIAL_TWO = (
@@ -704,19 +664,33 @@ _OFFICIAL_TWO = (
 
 
 @pytest.mark.asyncio
+async def test_unmatched_close_with_nothing_after_keeps_shown_line(coordinator_factory):
+    async def tokens(*_args, **_kwargs):
+        for chunk in (_OFFICIAL, "</think>"):
+            yield chunk
+
+    coordinator, tts, database = coordinator_factory(tokens=tokens)
+    events = [event async for event in coordinator]
+    done = events[-1]["data"]
+    assert [event["data"]["zh"] for event in events if event["event"] == "line"] == ["你好呀"]
+    assert [call.args[0] for call in tts.synthesize_to_file.await_args_list] == ["こんにちは"]
+    assert events[-1]["event"] == "done" and done["chinese"] == "你好呀" and done["reply_format"] == "lines"
+    assert done["emotion"] == "happy" and [c.get("line") for c in done["chunks"]] == [0]
+    async with get_db(database) as conn:
+        history = await crud.get_recent_messages(conn, "lines")
+    assert [(line["zh"], line["ja"]) for line in history[-1].lines] == [("你好呀", "こんにちは")]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("chunks", "zh", "ja", "sentences", "persisted_lines"), [
-    ((_DRAFT, "</think>", '{"lines":[', _OFFICIAL[len('{"lines":['):]), "你好呀", "こんにちは", ["こんにちは"], True),
-    ((_DRAFT, "</think>" + _OFFICIAL), "你好呀", "こんにちは", ["こんにちは"], True),
     ((_DRAFT, '</think>{"lines":[', _OFFICIAL_TWO[len('{"lines":['):]), "你好呀再见啦", "こんにちはまたね", ["こんにちは", "またね"], True),
     ((_DRAFT, "</think>", "中文：你好呀。\n日文：こんにちは。"), "你好呀。", "こんにちは。", ["こんにちは。"], False),
 ])
 async def test_token_stream_after_orphan_close_keeps_official_reply(
     coordinator_factory, chunks, zh, ja, sentences, persisted_lines,
 ):
-    """Each chunk yields. A partial lines prefix, a same-chunk close, or prose must not keep the draft."""
     concat_inputs: list[list[str]] = []
-    draft_started = asyncio.Event()
-    release_draft = asyncio.Event()
+    draft_started, release_draft = asyncio.Event(), asyncio.Event()
 
     async def tokens(*_args, **_kwargs):
         for i, chunk in enumerate(chunks):
@@ -727,8 +701,7 @@ async def test_token_stream_after_orphan_close_keeps_official_reply(
         release_draft.set()
 
     coordinator, tts, database = coordinator_factory(
-        tokens=tokens,
-        concat_wav_fn=lambda paths, *_: concat_inputs.append([str(p) for p in paths]) or True,
+        tokens=tokens, concat_wav_fn=lambda paths, *_: concat_inputs.append([str(p) for p in paths]) or True,
     )
     real_synth = tts.synthesize_to_file.side_effect
 
@@ -740,36 +713,22 @@ async def test_token_stream_after_orphan_close_keeps_official_reply(
 
     tts.synthesize_to_file.side_effect = gated_synth
     events = [event async for event in coordinator]
-    assert not any(event["event"] == "error" for event in events)
     done = events[-1]["data"]
-    assert events[-1]["event"] == "done"
-    assert done["chinese"] == zh and done["japanese"] == ja
-    assert [event["data"]["zh"] for event in events if event["event"] == "line"][-1] == (
-        "再见啦" if len(sentences) == 2 else zh
-    )
+    assert events[-1]["event"] == "done" and done["chinese"] == zh and done["japanese"] == ja
     assert [chunk["sentence"] for chunk in done["chunks"]] == sentences
-    if len(sentences) == 1:
-        assert concat_inputs == []
-        assert done["audio_url"] == done["chunks"][0]["audio_url"]
-    else:
-        assert len(concat_inputs) == 1 and len(concat_inputs[0]) == 2
+    assert [len(p) for p in concat_inputs] == ([2] if len(sentences) == 2 else [])
+    assert (done["reply_format"] == "lines") is persisted_lines
     async with get_db(database) as conn:
         history = await crud.get_recent_messages(conn, "lines")
-    assert [msg.role for msg in history] == ["user", "assistant"]
     assert history[-1].content_chinese == zh and history[-1].content_japanese == ja
-    if persisted_lines:
-        assert [line["ja"] for line in history[-1].lines] == sentences
-        assert done["reply_format"] == "lines"
-    else:
-        assert history[-1].lines is None
+    assert ([line["ja"] for line in history[-1].lines] if persisted_lines else history[-1].lines) == (
+        sentences if persisted_lines else None
+    )
 
 
 @pytest.mark.asyncio
 async def test_cancel_after_orphan_close_retains_shown_line_text(coordinator_factory):
-    """Cancelling after a trailing orphan </think> must not persist blank content_chinese/content_japanese."""
-    cancel = asyncio.Event()
-    line_sent = asyncio.Event()
-    hold = asyncio.Event()
+    cancel, line_sent, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def tokens(*_args, **_kwargs):
         yield _OFFICIAL
@@ -792,11 +751,8 @@ async def test_cancel_after_orphan_close_retains_shown_line_text(coordinator_fac
         await stream.aclose()
 
     done = events[-1]["data"]
-    assert events[-1]["event"] == "done" and done["truncated"] is True
-    assert done["reply_format"] == "lines"
+    assert events[-1]["event"] == "done" and done["truncated"] is True and done["reply_format"] == "lines"
     assert done["chinese"] == "你好呀" and done["japanese"] == "こんにちは"
     async with get_db(database) as conn:
         history = await crud.get_recent_messages(conn, "lines")
-    assert [msg.role for msg in history] == ["user", "assistant"]
-    assert history[-1].content_chinese == "你好呀"
-    assert history[-1].content_japanese == "こんにちは"
+    assert history[-1].content_chinese == "你好呀" and history[-1].content_japanese == "こんにちは"

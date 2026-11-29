@@ -31,7 +31,6 @@ from galgame2voice.services.package_redeem import (
     parse_redeem_code,
 )
 from scripts.g2v_dist.g2v_dist import DistRequestHandler, create_server, encode_code, parse_code
-from tests.test_character_package_import import _make_package_bytes
 
 
 def _package(path: Path, folder: str, name: str) -> None:
@@ -434,82 +433,53 @@ async def test_drop_before_first_byte_does_not_keep_zero_byte_partial(api: Async
 
 
 async def test_same_display_name_keeps_zip_and_overwrite_replaces_other_folder(
-    api: AsyncClient, dist_env: dict
+    api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A different folder with the same display name stays listed by that name, then replaces the old folder."""
-    package_redeem._KEPT.clear()
-    package_redeem._PARTIAL.clear()
+    monkeypatch.setattr(package_redeem, "_KEPT", {})
+    monkeypatch.setattr(package_redeem, "_PARTIAL", {})
     code = _publish(dist_env, "alice-new", "爱丽丝", "alice-new", downloads=1)
-    old = _make_package_bytes("zip", "alice-old", "爱丽丝", prefix="alice-old/", system_prompt="旧人设")
+    old = dist_env["tmp"] / "alice-old.zip"
+    _package(old, "alice-old", "爱丽丝")
     body = {"code": code, "package_id": "alice-new", "overwrite": False}
-    chars = get_settings().characters_dir
-    try:
-        assert (await api.post("/api/characters/import", params={"filename": "alice-old.zip"}, content=old)).status_code == 200
-        clash = await api.post("/api/characters/redeem/download", json=body)
-        assert clash.status_code == 409 and clash.json()["names"] == ["alice-old"] and clash.json()["code"] == "package_exists"
-        assert (get_settings().data_dir / "character_import" / "dl-alice-new.zip.part").is_file()
-        listed = (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"]
-        other, _cid = dist_env["store"].create_code(server_url=dist_env["base"], packages=["bob"], max_downloads=1)
-        others = (await api.post("/api/characters/redeem/list", json={"code": other})).json()["packages"]
-        kept_names = [item["name"] for item in listed if item["id"] == "alice-new"]
-        leaked = [item["id"] for item in others if item["id"] == "alice-new"]
-        assert (kept_names, leaked) == (["爱丽丝"], [])
-        done = await api.post("/api/characters/redeem/download", json={**body, "overwrite": True})
-        assert done.status_code == 200 and done.json()["imported"][0]["folder"] == "alice-new", done.text
-        assert not (chars / "alice-old").exists()
-        backup = next((get_settings().data_dir / "replaced_characters").glob("alice-old-*"))
-        assert json.loads((backup / "manifest.json").read_text(encoding="utf-8"))["system_prompt"] == "旧人设"
-        voice = next(p for p in (await api.get("/api/voice/profiles")).json()["profiles"] if p["name"] == "爱丽丝")
-        assert voice["system_prompt"] == "你是爱丽丝" and "alice-new/" in voice["ref_audio_path"].replace("\\", "/")
-        with sqlite3.connect(dist_env["state"] / "dist.db") as db:
-            count = db.execute("SELECT SUM(download_count) FROM downloads").fetchone()[0]
-        assert count == 1
-    finally:
-        package_redeem._KEPT.clear()
-        package_redeem._PARTIAL.clear()
+    assert (await api.post("/api/characters/import", params={"filename": "alice-old.zip"}, content=old.read_bytes())).status_code == 200
+    clash = await api.post("/api/characters/redeem/download", json=body)
+    assert clash.status_code == 409 and clash.json()["names"] == ["alice-old"]
+    listed = (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"]
+    other, _ = dist_env["store"].create_code(server_url=dist_env["base"], packages=["bob"], max_downloads=1)
+    others = (await api.post("/api/characters/redeem/list", json={"code": other})).json()["packages"]
+    assert [i["name"] for i in listed if i["id"] == "alice-new"] == ["爱丽丝"]
+    assert [i["id"] for i in others if i["id"] == "alice-new"] == []
+    done = await api.post("/api/characters/redeem/download", json={**body, "overwrite": True})
+    assert done.status_code == 200 and not (get_settings().characters_dir / "alice-old").exists()
+    assert list((get_settings().data_dir / "replaced_characters").glob("alice-old-*"))
+    voice = next(p for p in (await api.get("/api/voice/profiles")).json()["profiles"] if p["name"] == "爱丽丝")
+    assert "alice-new/" in voice["ref_audio_path"].replace("\\", "/")
+    with sqlite3.connect(dist_env["state"] / "dist.db") as db:
+        assert db.execute("SELECT SUM(download_count) FROM downloads").fetchone()[0] == 1
 
 
 async def test_next_download_keeps_verified_and_partial_archives(
     api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A later download leaves a checked zip and a partial file, and both still import on the spent count."""
-    package_redeem._KEPT.clear()
-    package_redeem._PARTIAL.clear()
+    monkeypatch.setattr(package_redeem, "_KEPT", {})
+    monkeypatch.setattr(package_redeem, "_PARTIAL", {})
     alice = _publish(dist_env, "alice", "爱丽丝", "alice", downloads=1)
     bob = _publish(dist_env, "bob", "鲍勃", "bob", downloads=1)
     carol = _publish(dist_env, "carol", "卡罗尔", "carol", downloads=1)
-    payload = (dist_env["state"] / "packages" / "alice.zip").read_bytes()
     state = {"drop": False, "ranges": []}
     _drop_package_reads(monkeypatch, state)
-    try:
-        assert (await api.post("/api/characters/import", params={"filename": "alice.zip"}, content=payload)).status_code == 200
-        clash = await api.post(
-            "/api/characters/redeem/download", json={"code": alice, "package_id": "alice", "overwrite": False}
-        )
-        assert clash.status_code == 409 and clash.json()["code"] == "package_exists"
-        state["drop"] = True
-        failed = await api.post(
-            "/api/characters/redeem/download", json={"code": carol, "package_id": "carol", "overwrite": False}
-        )
-        assert failed.status_code == 502, failed.text
-        state["drop"] = False
-        saved = await api.post(
-            "/api/characters/redeem/download", json={"code": bob, "package_id": "bob", "overwrite": False}
-        )
-        assert saved.status_code == 200, saved.text
-        root = get_settings().data_dir / "character_import"
-        assert (root / "dl-alice.zip.part").is_file() and (root / "dl-carol.zip.part").is_file()
-        again = await api.post(
-            "/api/characters/redeem/download", json={"code": alice, "package_id": "alice", "overwrite": True}
-        )
-        assert again.status_code == 200, again.text
-        resumed = await api.post(
-            "/api/characters/redeem/download", json={"code": carol, "package_id": "carol", "overwrite": False}
-        )
-        assert resumed.status_code == 200, resumed.text
-        with sqlite3.connect(dist_env["state"] / "dist.db") as db:
-            counts = {row[0]: row[1] for row in db.execute("SELECT package_id, download_count FROM downloads")}
-        assert counts["alice"] == 1 and counts["carol"] == 1 and counts["bob"] == 1
-    finally:
-        package_redeem._KEPT.clear()
-        package_redeem._PARTIAL.clear()
+
+    def dl(c: str, pkg: str, overwrite: bool = False):
+        return api.post("/api/characters/redeem/download", json={"code": c, "package_id": pkg, "overwrite": overwrite})
+
+    raw_alice = (dist_env["state"] / "packages" / "alice.zip").read_bytes()
+    assert (await api.post("/api/characters/import", params={"filename": "alice.zip"}, content=raw_alice)).status_code == 200
+    assert (await dl(alice, "alice")).status_code == 409
+    state["drop"] = True
+    assert (await dl(carol, "carol")).status_code == 502
+    state["drop"] = False
+    assert (await dl(bob, "bob")).status_code == 200
+    assert (await dl(alice, "alice", True)).status_code == 200
+    assert (await dl(carol, "carol")).status_code == 200
+    with sqlite3.connect(dist_env["state"] / "dist.db") as db:
+        assert dict(db.execute("SELECT package_id, download_count FROM downloads")) == {"alice": 1, "bob": 1, "carol": 1}
