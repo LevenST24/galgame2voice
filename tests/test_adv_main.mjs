@@ -10,6 +10,7 @@ import { initVoiceSettings, ensureSessionVoice, getVoiceProfiles, fetchVoiceProf
 import { audioStore } from '../frontend/src/voice.js';
 import { createTitleScreen } from '../frontend/src/adv/title.js';
 import { initApp } from '../frontend/src/main.js';
+import { handleRestartSovits } from '../frontend/src/controllers/global_settings.js';
 import { getErrorMessage } from '../frontend/src/request.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
@@ -2366,6 +2367,34 @@ test('entering a session from home with voice turned off still loads its charact
   await h.app.actions.loadSession('home_3');
   for (let i = 0; i < 20 && !switches.length; i += 1) await tick();
   assert.deepEqual(switches, [3]);
+});
+
+test('a character that failed to load while the engine was off loads once the started engine is ready', async t => {
+  const session = localChatSession({ id: 's_engine_late', title: '后启动引擎', updatedAt: 1, messages: [],
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 7 } });
+  const switches = [];
+  let engineUp = false;
+  const { doc } = await bootSyncedChat(t, { sessions: [session], activeId: session.id,
+    serverSessions: [chatServer(session, { voice_profile_id: 7 })],
+    routes: (target, options) => {
+      if (target.includes('/api/voice/profiles')) return Response.json({ profiles: [{ id: 7, name: '甲' }], active_profile_id: 7 });
+      if (target.includes('/api/voice/switch')) {
+        switches.push(JSON.parse(options.body).profile_id);
+        return engineUp ? Response.json({ profile: '甲' }) : Response.json({ detail: '语音引擎未启动' }, { status: 502 });
+      }
+      if (target.includes('/restart_sovits')) { engineUp = true; return Response.json({ status: 'starting' }); }
+      if (target.includes('/engine-status')) return Response.json(engineUp
+        ? { state: 'ready', ready: true, message: '语音引擎已就绪。' } : { state: 'unavailable', ready: false, message: '未启动' });
+    } });
+  const failed = switches.length;
+  assert.ok(failed > 0);
+  assert.equal(getActiveProfileId(), null);
+  const chip = doc.body.appendChild(Object.assign(doc.createElement('span'), { id: 'gDiagVoice' }));
+  await handleRestartSovits();
+  for (let i = 0; i < 10; i++) await tick();
+  assert.deepEqual(switches.slice(failed), [7], 'the engine coming up retries the failed character once');
+  assert.equal(getActiveProfileId(), 7);
+  assert.equal(chip.textContent, '甲', 'the settings 「音色」 chip no longer says 未加载');
 });
 
 const EXP_OVERRIDES = {
