@@ -976,4 +976,24 @@ test('leaving 角色与会话 before character list arrives and switching back p
     'unbound session dropdown must also populate all characters when switching back',
   );
   assert.equal(dom.sVoice.value, '', 'unbound session keeps empty selection');
+
+  // 3. The empty custom-voice lists say to pick the engine folder; after saving it on
+  //    「语音服务」, returning to 角色与会话 must scan again.
+  dom.sVoice.value = '__custom__';
+  dom.sVoice.dispatchEvent({ type: 'change' });
+  await flush();
+  assert.match(dom.sCvGpt.options[0]?.textContent || '', /未扫描到 \.ckpt/);
+  const baseFetch = globalThis.fetch;
+  const ckpt = 'D:/GPT-SoVITS/角色A.ckpt';
+  globalThis.fetch = async (url, options) => (String(url) === '/api/voice/scan-models'
+    ? okJson({ gpt_weights: [{ name: '角色A.ckpt', path: ckpt }], sovits_weights: [], audio_files: [] })
+    : baseFetch(url, options));
+  dom.gTabs.querySelector('[data-gtab="inference"]').click();
+  dom.gSovitsDirectory.value = 'D:/GPT-SoVITS';
+  dom.gSaveSovitsDirectory.click();
+  await flush();
+  dom.gTabs.querySelector('[data-gtab="session"]').click();
+  await flush();
+  assert.equal(dom.sVoice.value, '__custom__');
+  assert.ok(dom.sCvGpt.options.some(o => o.value === ckpt), 'saved engine folder models must appear');
 });
