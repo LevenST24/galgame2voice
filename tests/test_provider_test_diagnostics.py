@@ -727,6 +727,36 @@ async def test_provider_non_ascii_api_key_rejected_and_diagnosed(app_client, bad
 
 
 @pytest.mark.asyncio
+async def test_custom_provider_without_key_401_reports_missing_key(
+    app_client, isolate_test_database, mock_gpt_sovits, tmp_path, monkeypatch
+):
+    from galgame2voice.services.chat_service import ChatService
+    from galgame2voice.services.gpt_sovits_client import GptSovitsClient
+    from galgame2voice.services.tts_service import TtsService
+
+    auth_headers: list[str | None] = []
+    url = "https://relay.example.com/v1"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth_headers.append(request.headers.get("authorization"))
+        return httpx.Response(401, json={"error": {"message": "Incorrect API key provided: custom"}})
+
+    monkeypatch.setattr(
+        "galgame2voice.adapters.llm.openai_adapter.create_async_client",
+        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False),
+    )
+    test_data = (await _post_provider_test(app_client, "custom", "", url)).json()
+    assert (test_data["error_code"], test_data["diagnostic_code"]) == ("API_KEY_MISSING", "MISSING_API_KEY")
+    assert "密钥不被接受" not in test_data["error_title"]
+    await app_client.post("/api/providers", json={"id": "custom", "api_base_url": url, "is_active": True})
+    tts = TtsService(client=GptSovitsClient(server=mock_gpt_sovits), audio_dir=tmp_path)
+    chat = ChatService(tts_service=tts, db_path=isolate_test_database)
+    errors = [e["data"] async for e in chat.stream_chat(prompt="你好", session_id="c401") if e["event"] == "error"]
+    assert len(errors) == 1 and errors[0]["error_code"] == "API_KEY_MISSING"
+    assert "密钥不被接受" not in errors[0]["error"] and auth_headers == ["Bearer custom", "Bearer custom"]
+
+
+@pytest.mark.asyncio
 async def test_anthropic_provider_test_default_effort_and_fast_probe_timeout(app_client, monkeypatch):
     seen: list[tuple[dict, float | None]] = []
 
