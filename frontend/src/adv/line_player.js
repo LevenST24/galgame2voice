@@ -59,6 +59,7 @@ export function createLinePlayer({
   let textDone = false;
   let voicePlaying = false;
   let voiceEnded = false;
+  /** @type {false | 'manual' | 'auto'} who asked to advance once the voice ends */
   let pendingAdvance = false;
   let suspendedFrom = null;
   const pauseReasons = new Set();
@@ -393,7 +394,7 @@ export function createLinePlayer({
 
     autoTimerId = clock.setTimeout(() => {
       autoTimerId = null;
-      advance();
+      advance(true);
     }, D);
   }
 
@@ -456,7 +457,7 @@ export function createLinePlayer({
     if (!lines[currentIndex + 1]) enterVoiceTail();
   }
 
-  function advance() {
+  function advance(fromAuto = false) {
     if (state === 'error' || state === 'input' || state === 'idle' || state === 'suspended') {
       return;
     }
@@ -503,7 +504,7 @@ export function createLinePlayer({
           voicePlaying = false;
           voice?.stop?.({ fadeMs: 40 });
         } else {
-          pendingAdvance = true;
+          pendingAdvance = pendingAdvance === 'manual' || !fromAuto ? 'manual' : 'auto';
           return;
         }
       }
@@ -528,6 +529,7 @@ export function createLinePlayer({
         clock.clearTimeout(autoTimerId);
         autoTimerId = null;
       }
+      if (pendingAdvance === 'auto') pendingAdvance = false;
     }
   }
 
