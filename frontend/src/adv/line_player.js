@@ -59,7 +59,8 @@ export function createLinePlayer({
   let textDone = false;
   let voicePlaying = false;
   let voiceEnded = false;
-  let pendingAdvance = false; // false | 'manual' | 'auto': who asked to advance once the voice ends
+  /** @type {false | 'manual' | 'auto'} who asked to advance once the voice ends */
+  let pendingAdvance = false;
   let suspendedFrom = null;
   const pauseReasons = new Set();
   // The stage is voicing a replay of the current line itself (see replay()).
