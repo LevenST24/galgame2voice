@@ -546,7 +546,7 @@ async def test_provider(req: ProviderTestRequest):
                     provider_id=provider_id,
                     status_code=result.status_code,
                     raw_error=result.error or result.message,
-                    api_key_configured=bool(str(getattr(adapter, "api_key", "") or "").strip()),
+                    api_key_configured=getattr(adapter, "api_key_configured", bool(clean_api_key(getattr(adapter, "api_key", "")))),
                 )
             error_code = result.error_code or diag_info.get("error_code")
             error_title = (result.error if result.error_code else None) or diag_info.get("error") or "连通性测试未通过"
@@ -580,7 +580,7 @@ async def test_provider(req: ProviderTestRequest):
             provider_id=provider_id,
             status_code=getattr(exc, "status_code", None),
             raw_error=exc,
-            api_key_configured=bool(str(getattr(adapter, "api_key", "") or "").strip()),
+            api_key_configured=getattr(adapter, "api_key_configured", bool(clean_api_key(getattr(adapter, "api_key", "")))),
         )
         return ProviderTestResponse(
             success=False,
