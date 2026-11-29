@@ -17,6 +17,7 @@ from galgame2voice.adapters.base import (
     TestResult,
     TRANSIENT_STATUS_CODES,
     TRANSIENT_NETWORK_EXCEPTIONS,
+    configured_reasoning_effort,
     parse_retry_after,
     calculate_backoff_delay,
     parse_sse_lines,
@@ -241,7 +242,7 @@ class AnthropicAdapter(BaseLLMAdapter):
             messages, model=model, temperature=temperature, stream=False, **kwargs
         )
         headers = self._get_headers()
-        timeout_s = float(self.extra_config.get("timeout_s", kwargs.get("timeout_s", 60.0)))
+        timeout_s = float(kwargs.get("timeout_s", self.extra_config.get("timeout_s", 60.0)))
 
         max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
         client_override = kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
@@ -474,7 +475,9 @@ class AnthropicAdapter(BaseLLMAdapter):
                 messages=[ChatMessage(role="user", content="Hi")],
                 model=tested_model,
                 max_tokens=64,
-                reasoning_effort="none",
+                reasoning_effort="none" if configured_reasoning_effort(self) else None,
+                timeout_s=10.0,
+                max_retries=0,
             )
             latency = (time.time() - t0) * 1000
             # The list is a fixed sample, but the reply just came from the tested model, so it exists.
