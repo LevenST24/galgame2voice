@@ -11,6 +11,7 @@ import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
 from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
 from galgame2voice.adapters.llm.xai_adapter import XAILLMAdapter
 from galgame2voice.database.session import init_db
@@ -723,3 +724,37 @@ async def test_provider_non_ascii_api_key_rejected_and_diagnosed(app_client, bad
     assert diag.error_code == "AUTH_INVALID_KEY"
     assert "中文或无效字符" in diag.message
     assert "设置中心 → 对话模型" in diag.guidance
+
+
+@pytest.mark.asyncio
+async def test_anthropic_provider_test_default_effort_and_fast_probe_timeout(app_client, monkeypatch):
+    seen: list[tuple[dict, float | None]] = []
+
+    async def strict_upstream(method: str, url: str, kwargs: dict):
+        body = kwargs.get("json") or {}
+        seen.append((body, kwargs.get("timeout")))
+        if "thinking" in body or "output_config" in body:
+            msg = "thinking.type: invalid" if "thinking" in body else "output_config: Extra inputs are not permitted"
+            return httpx.Response(400, json={"error": {"type": "invalid_request_error", "message": msg}}, request=httpx.Request(method, url))
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "Hi"}], "stop_reason": "end_turn"}, request=httpx.Request(method, url))
+
+    _patch_upstream(monkeypatch, strict_upstream)
+    req = {"id": "anthropic", "api_key": "sk-ant-test-12345", "api_base_url": "https://api.deepseek.com/anthropic"}
+    ok = (await app_client.post("/api/providers/test", json={**req, "chat_model": "claude-sonnet-5-5", "reasoning_effort": None})).json()
+    assert ok["success"] is True and seen == [({"model": "claude-sonnet-5-5", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 64, "stream": False}, 10.0)]
+
+    for extra in ({"chat_model": "deepseek-chat", "reasoning_effort": "low"}, {"chat_model": "claude-sonnet-5-5", "reasoning_effort": "none"}):
+        err = (await app_client.post("/api/providers/test", json={**req, **extra})).json()
+        assert (err["success"], err["diagnostic_code"]) == (False, "PARAMETER_NOT_SUPPORTED") and "思考强度" in err["action_zh"]
+
+    timeouts: list[float | None] = []
+
+    async def timeout_upstream(method: str, url: str, kwargs: dict):
+        timeouts.append(kwargs.get("timeout"))
+        raise httpx.ConnectTimeout("timed out", request=httpx.Request(method, url))
+
+    _patch_upstream(monkeypatch, timeout_upstream)
+    to_data = (await app_client.post("/api/providers/test", json={**req, "reasoning_effort": None})).json()
+    assert (to_data["diagnostic_code"], timeouts) == ("NETWORK_TIMEOUT", [10.0]) and "代理" in to_data["action_zh"]
+    await AnthropicAdapter(api_key="sk-ant-test-12345", timeout_s=60.0).test_connection()
+    assert timeouts == [10.0, 10.0]

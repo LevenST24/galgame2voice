@@ -453,6 +453,7 @@ def _diagnose_unsupported_parameter(
         return None
     is_reasoning_parameter = any(kw in raw_lower for kw in (
         "reasoning_effort", "thinking level", "thinkingconfig", "thinking_config",
+        "output_config", '"thinking"', "'thinking'", "thinking.", "thinking:",
     ))
     is_rejected = any(kw in raw_lower for kw in (
         "not supported", "unsupported", "invalid", "unknown", "unrecognized", "not allowed", "not permitted",
