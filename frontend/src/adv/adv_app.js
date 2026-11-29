@@ -721,11 +721,11 @@ export function mountAdv(dom, deps) {
         if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
-          player.suspend('replay');
-          voice.play(line.index, line.audio.chunks).then(() => {
+          player.replay();
+          voice.play(line.index, line.audio.chunks).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
-              player.resume('replay');
+              player.resume('replay', { ended: result === 'ended' });
               syncControls();
             }
           });

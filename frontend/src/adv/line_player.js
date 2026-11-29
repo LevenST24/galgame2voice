@@ -62,6 +62,8 @@ export function createLinePlayer({
   let pendingAdvance = false;
   let suspendedFrom = null;
   const pauseReasons = new Set();
+  // The stage is voicing a replay of the current line itself (see replay()).
+  let replaying = false;
 
   // Track play calls with unique token to avoid stale voice promise resolutions
   let playSequence = 0;
@@ -190,14 +192,15 @@ export function createLinePlayer({
   function followVoice() {
     clearFollowTimer();
     if (skip || hidden || page >= pages.length - 1) return;
-    if (!voiceEnded && (!voicePlaying || typeof voice?.progress !== 'function')) return;
+    if (!voiceEnded && (!(voicePlaying || replaying) || typeof voice?.progress !== 'function')) return;
     followTimerId = clock.setTimeout(() => {
       followTimerId = null;
-      if (skip || hidden || page >= pages.length - 1 || (!voicePlaying && !voiceEnded)) return;
+      if (skip || hidden || page >= pages.length - 1 || (!voicePlaying && !replaying && !voiceEnded)) return;
       const heard = voiceEnded ? 1 : voice.progress();
       const before = countGraphemes(pages.slice(0, page + 1).join(''));
-      if (state === 'waiting_advance' && typeof heard === 'number'
-        && heard * countGraphemes(pages.join('')) >= before) advance();
+      const reached = typeof heard === 'number' && heard * countGraphemes(pages.join('')) >= before;
+      if (reached && replaying) showPage(page + 1);
+      else if (reached && state === 'waiting_advance') advance();
       if (page >= pages.length - 1) voiceEnded = false;
       followVoice();
     }, FOLLOW_POLL_MS);
@@ -590,7 +593,7 @@ export function createLinePlayer({
   function unhide() {
     if (!hidden) return;
     hidden = false;
-    if (voicePlaying && !skip && page < pages.length - 1) {
+    if ((voicePlaying || replaying) && !skip && page < pages.length - 1) {
       followVoice();
     }
     if (state === 'waiting_line' && !hidden) {
@@ -642,7 +645,29 @@ export function createLinePlayer({
     changeState('suspended');
   }
 
-  function resume(reason = 'default') {
+  // The stage replays the current line's voice itself while the player stays suspended.
+  // The line starts again from its first page and its pages follow that voice like the
+  // first play; resume('replay') ends it.
+  function replay() {
+    suspend('replay');
+    replaying = true;
+    showPage(0);
+    followVoice();
+  }
+
+  function showPage(pageIndex) {
+    if (pageIndex === page) return;
+    page = pageIndex;
+    render?.reveal?.(pages[page] ?? '', { durationMs: 0, pageIndex: page, pageCount: pages.length });
+  }
+
+  function resume(reason = 'default', { ended = false } = {}) {
+    if (reason === 'replay' && replaying) {
+      replaying = false;
+      clearFollowTimer();
+      // A replay heard to its end leaves the last page on screen, as the first play does.
+      if (ended) showPage(pages.length - 1);
+    }
     pauseReasons.delete(reason);
     if (pauseReasons.size) return;
     if (state !== 'suspended') return;
@@ -745,6 +770,7 @@ export function createLinePlayer({
 
   function reset() {
     pauseReasons.clear();
+    replaying = false;
     currentTurnId = null;
     currentVoiceToken = null;
     clearAllTimers();
@@ -774,6 +800,7 @@ export function createLinePlayer({
 
   function startTurn(turnId) {
     pauseReasons.clear();
+    replaying = false;
     clearAllTimers();
     currentVoiceToken = null;
     if (voicePlaying) {
@@ -1033,6 +1060,7 @@ export function createLinePlayer({
     unhide,
     suspend,
     resume,
+    replay,
     beginPlayerEdit,
     dismissError,
     reset,
