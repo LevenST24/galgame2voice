@@ -430,6 +430,10 @@ class BaseLLMAdapter(ABC):
         self.reasoning_effort: str | None = kwargs.get("reasoning_effort")
         self.last_finish_reason: str | None = None
 
+    @property
+    def api_key_configured(self) -> bool:
+        return bool(self.api_key)
+
     @abstractmethod
     def stream_chat(
         self,

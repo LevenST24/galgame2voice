@@ -771,7 +771,9 @@ class StreamCoordinator:
             payload = chat_error_payload(
                 exc,
                 provider_id=self.actual_provider_id,
-                api_key_configured=bool(str(getattr(self.adapter, "api_key", "") or "").strip()),
+                api_key_configured=getattr(
+                    self.adapter, "api_key_configured", bool(str(getattr(self.adapter, "api_key", "") or "").strip())
+                ),
             )
             await self._put_with_cancel(event_queue, {"event": "error", "data": payload}, cancel_event, run.shutdown_event)
         finally:
