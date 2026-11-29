@@ -103,6 +103,32 @@ async def test_provider_test_402_insufficient_balance(app_client, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("upstream_error", "expected_code"),
+    [
+        (
+            {"code": 403, "status": "PERMISSION_DENIED", "message": (
+                "Generative Language API has not been used in project 123 before or it is disabled."
+            )},
+            "GEMINI_PERMISSION_DENIED",
+        ),
+        ({"code": 403, "message": "User location is not supported for the API use."}, "GEMINI_REGION_RESTRICTED"),
+    ],
+)
+async def test_provider_test_gemini_403_permission_denied_vs_region(
+    app_client, monkeypatch, upstream_error, expected_code
+):
+    _patch_upstream_response(monkeypatch, 403, json={"error": upstream_error})
+
+    resp = await _post_provider_test(
+        app_client, "gemini", "AIzaSy-gemini-test-key-12345", "https://generativelanguage.googleapis.com/v1beta/openai"
+    )
+    data = resp.json()
+    assert data["success"] is False
+    assert data["error_code"] == expected_code
+
+
+@pytest.mark.asyncio
 async def test_provider_test_429_rate_limit_not_misclassified_by_28401(app_client, monkeypatch):
     _patch_upstream_response(
         monkeypatch,
