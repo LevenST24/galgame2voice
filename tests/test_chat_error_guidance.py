@@ -529,3 +529,37 @@ def test_body_reason_wins_over_a_bare_500():
     # Local servers and relays also answer a full context with HTTP 500; the user must still be told to trim it.
     result = diagnose_llm_error("This model's maximum context length is 8192 tokens.", status_code=500)
     assert result.error_code == "CONTEXT_LENGTH_EXCEEDED"
+
+
+@pytest.mark.asyncio
+async def test_gemini_reverse_proxy_passes_connectivity_and_strips_chat_penalties(
+    monkeypatch, isolate_test_database, configured_voice, mock_gpt_sovits,
+):
+    import json
+    from galgame2voice.adapters.llm import openai_adapter
+
+    proxy_url = "https://gemini-proxy.example.com/v1beta/openai"
+
+    def upstream(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "models/gemini-3.8-flash"}]})
+        body = json.loads(req.content)
+        if openai_adapter._GEMINI_UNSUPPORTED_PARAMS & body.keys():
+            err = {"error": {"code": 400, "message": "Unknown name frequency_penalty", "status": "INVALID_ARGUMENT"}}
+            return httpx.Response(400, json=err)
+        sse = 'data: {"choices":[{"delta":{"content":"{\\"lines\\":[{\\"zh\\":\\"你好\\",\\"ja\\":\\"こんにちは\\"}]}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        openai_adapter, "create_async_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(upstream), trust_env=False),
+    )
+    voice_manager = VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=isolate_test_database)
+    set_chat_service(ChatService(tts_service=voice_manager.tts_service, db_path=isolate_test_database))
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
+        probe = await c.post("/api/providers/test", json={"id": "gemini", "api_key": "AIzaSyTestKey12345", "base_url": proxy_url})
+        assert probe.status_code == 200 and probe.json()["success"] is True
+        save = await c.post("/api/providers", json={"id": "gemini", "api_key": "AIzaSyTestKey12345", "api_base_url": proxy_url, "is_active": True})
+        assert save.status_code == 200
+        chat = await c.post("/api/chat/stream", json={"session_id": "gm_proxy", "prompt": "你好", "frequency_penalty": 0, "presence_penalty": 0})
+        assert chat.status_code == 200 and "event: done" in chat.text and "event: error" not in chat.text
