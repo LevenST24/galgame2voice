@@ -50,7 +50,7 @@ import {
   ensureSessionVoice,
   getVoiceProfiles,
   getActiveProfileId,
-  invalidateScannedModels,
+  invalidateEngineDirectoryScan,
   retryFailedSessionVoice,
 } from './controllers/voice_settings.js';
 import {
@@ -953,7 +953,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
     onOpenSessionSettings: openSessionSettings,
     onOpenReadingSettings: () => advApp?.action('reading_settings'),
-    onSovitsDirectorySaved: invalidateScannedModels,
+    onSovitsDirectorySaved: invalidateEngineDirectoryScan,
     openModal: settingsOpen,
     closeModal: settingsClose,
     loadSystemVersionInfo,

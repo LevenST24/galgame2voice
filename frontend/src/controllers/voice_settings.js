@@ -57,6 +57,12 @@ export function invalidateScannedModels() {
   scanRevision += 1;
 }
 
+/** 引擎目录换了：「角色与会话」下次显示时重新读取音色与模型下拉框。 */
+export function invalidateEngineDirectoryScan() {
+  invalidateScannedModels();
+  voiceSelectLoadedFor = null;
+}
+
 export function initVoiceSettings(dom, callbacks = {}) {
   cleanupDragListeners?.();
   cleanupDragListeners = null;
@@ -828,7 +834,10 @@ function sendImportArchiveXhr(blob, filename, { overwrite = false, sameName = ''
     if (token && isUsableConsoleToken(token)) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     if (xhr.upload) xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && ev.total > 0 && _dom.sVoiceImport) {
-        _dom.sVoiceImport.textContent = `正在导入…${Math.min(100, Math.max(0, Math.round((ev.loaded / ev.total) * 100)))}%`;
+        // Upload finished, but the response only comes after the server extracts and checks the package.
+        _dom.sVoiceImport.textContent = ev.loaded >= ev.total
+          ? '正在解压和检查角色包…'
+          : `正在导入…${Math.min(100, Math.max(0, Math.round((ev.loaded / ev.total) * 100)))}%`;
       }
     };
     xhr.onload = async () => {

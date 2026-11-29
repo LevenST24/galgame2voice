@@ -16,6 +16,8 @@ class TelemetrySettingsController {
     this.telemetryController = null;
     this.engineStatusRevision = 0;
     this.lastEngineState = null;
+    /** @type {any} */
+    this.startError = null;
     this.lockedForLoading = false;
     this.unsubscribeVisibility = null;
     this.disposed = false;
@@ -119,6 +121,7 @@ class TelemetrySettingsController {
     if (this.disposed) return;
     this.engineStatusRevision += 1;
     this._applyEngineStatus(status);
+    this.startError = status.state === 'failed' || status.state === 'checking' ? status : null;
   }
 
   _applyEngineStatus(status = {}) {
@@ -276,6 +279,12 @@ class TelemetrySettingsController {
       };
 
       const options = { signal: controller.signal };
+      // An engine that was never launched reads as a generic 'unavailable'; keep the reason the
+      // last start failed or was refused until the user starts again or the engine state changes.
+      const shown = (data) => {
+        if (data.state !== 'unavailable') this.startError = null;
+        return this.startError || data;
+      };
       const statusRead = requestJson('/api/system/status', options, { timeoutMs: 15000 }).catch(() => null).then((data) => {
         statusRes = data;
         renderStatus(data);
@@ -289,7 +298,7 @@ class TelemetrySettingsController {
         engineRes = data;
         const isRestarting = this.coordinator.isRestarting ? this.coordinator.isRestarting() : false;
         if (current() && data?.state && !isRestarting) {
-          this._applyEngineStatus(data);
+          this._applyEngineStatus(shown(data));
         }
       });
 
@@ -298,10 +307,10 @@ class TelemetrySettingsController {
       if (current() && !isRestarting) {
         if (engineRes?.state) {
           const fallbackUrl = statusRes?.gpt_sovits ? (statusRes.gpt_sovits.base_url || 'http://127.0.0.1:9880') : undefined;
-          this._applyEngineStatus({
+          this._applyEngineStatus(shown({
             ...engineRes,
             base_url: engineRes.base_url || fallbackUrl,
-          });
+          }));
         } else if (statusRes?.gpt_sovits && this.dom.gDashSovitsStatus) {
           const isOnline = statusRes.gpt_sovits.status === 'reachable';
           if (isOnline || !['starting', 'loading_slow', 'checking', 'failed'].includes(this.lastEngineState)) {
