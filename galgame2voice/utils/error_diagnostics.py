@@ -843,17 +843,13 @@ def _diagnose_insufficient_balance(
 ) -> DiagnosticResult | None:
     is_insufficient_balance = (
         status_code == 402
-        or (status_code != 429 and any(kw in raw_lower for kw in (
-            "insufficient balance",
-            "balance is insufficient",
-            "insufficient_balance",
-            "insufficient_quota",
-            "credit balance is too low",
-            "out of credits",
-            "arrearage",
-            "余额不足",
-            "payment required",
-        )))
+        or (
+            status_code != 429
+            and (
+                is_out_of_balance(raw_lower)
+                or any(kw in raw_lower for kw in ("credit balance is too low", "out of credits", "payment required"))
+            )
+        )
     )
     if is_insufficient_balance:
         return DiagnosticResult(
@@ -1086,8 +1082,11 @@ def _diagnose_generic_http(
             raw_error=sanitized_raw,
         )
 
-    if status_code == 429:
-        if "quota" in raw_lower or "balance" in raw_lower or is_out_of_balance(raw_lower):
+    if status_code == 429 or (
+        status_code is None
+        and any(kw in raw_lower for kw in ("rate_limit", "rate limit", "too many requests", "too_many_requests"))
+    ):
+        if status_code == 429 and ("quota" in raw_lower or "balance" in raw_lower or is_out_of_balance(raw_lower)):
             return DiagnosticResult(
                 error_code="QUOTA_EXCEEDED",
                 message="账户额度已耗尽",
