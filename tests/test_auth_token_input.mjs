@@ -14,8 +14,9 @@ globalThis.window = {
   prompt: () => null,
   alert: () => {},
   fetch: async (_input, init = {}) => {
-    sent.push(init.headers?.get?.('Authorization') ?? null);
-    const status = nextStatus();
+    const auth = init.headers?.get?.('Authorization') ?? null;
+    sent.push(auth);
+    const status = nextStatus(auth);
     return { status, ok: status < 400 };
   },
 };
@@ -81,4 +82,15 @@ test('same-origin /audio/ requests attach the stored token while cross-origin /a
   await window.fetch('/audio/cache/x.wav');
   await window.fetch('https://other.example/audio/x.wav');
   assert.deepEqual(sent, ['Bearer audio-tok-1', null]);
+});
+
+test('a 401 from /api/providers/test asks for the console token and retries', async () => {
+  stored.clear();
+  sent.length = 0;
+  window.prompt = () => 'valid-tok';
+  nextStatus = (auth) => (auth === 'Bearer valid-tok' ? 200 : 401);
+  try {
+    const res = await window.fetch('/api/providers/test', { method: 'POST' });
+    assert.deepEqual([res.status, sent, getConsoleToken()], [200, [null, 'Bearer valid-tok'], 'valid-tok']);
+  } finally { nextStatus = () => 200; window.prompt = () => null; }
 });

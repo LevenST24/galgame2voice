@@ -191,7 +191,7 @@ export function initAuthInterceptor() {
     let res = await nativeFetch(input, modifiedInit);
 
     // 捕获 401 Unauthorized：带着令牌仍被拒时先清空它并说明原因，再提示输入 Token；点取消立即结束
-    while (res.status === 401 && !url.includes('/api/providers/test')) {
+    while (res.status === 401) {
       let reason = '';
       if (sentToken) {
         if (getConsoleToken() === sentToken) setConsoleToken('');
