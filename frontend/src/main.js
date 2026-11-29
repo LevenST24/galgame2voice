@@ -51,6 +51,7 @@ import {
   getVoiceProfiles,
   getActiveProfileId,
   invalidateScannedModels,
+  retryFailedSessionVoice,
 } from './controllers/voice_settings.js';
 import {
   initGlobalSettings,
@@ -960,6 +961,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     getVoiceProfiles,
     getActiveProfileId,
     getActiveSession: getActive,
+    onEngineReady: retryFailedSessionVoice,
     updateBadge: () => {
       updateBadge();
       onModelStatus?.(sampleModel());

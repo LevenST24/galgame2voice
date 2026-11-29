@@ -123,8 +123,10 @@ class TelemetrySettingsController {
 
   _applyEngineStatus(status = {}) {
     if (this.disposed) return;
+    const wasDown = this.lastEngineState != null && this.lastEngineState !== 'ready';
     this.lastEngineState = status.state || null;
     const ready = status.state === 'ready' && status.ready === true;
+    if (ready && wasDown) this.coordinator.onEngineReady?.();
     const loading = status.state === 'starting' || status.state === 'loading_slow';
     const checking = status.state === 'checking';
     if (this.dom.gDashSovitsBadge) {

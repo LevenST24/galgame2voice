@@ -358,6 +358,13 @@ export function ensureSessionVoice(session, options = {}) {
   return task;
 }
 
+// The engine just came up: load the session's character that failed to load while it was down.
+export function retryFailedSessionVoice() {
+  const s = getActive();
+  if (!lastSwitchFailed || Number(s?.settings?.voiceProfileId) !== failedSwitchProfileId) return;
+  return ensureSessionVoice(s, { silent: true });
+}
+
 async function applySessionVoice(session, { silent = false }, want, isCurrent) {
   if (activeProfileId === null || !want) {
     try {
@@ -391,7 +398,7 @@ async function applySessionVoice(session, { silent = false }, want, isCurrent) {
       const clean = (_dom.sSystem.value || '').trim() === _promptBaseline.trim();
       if (clean && String(_dom.sVoice?.value) === String(want)) applyProfilePromptToField(want);
     }
-    if (_callbacks.renderHeader) _callbacks.renderHeader();
+    refreshActiveLoadedBadges();
     if (!silent && !_callbacks.isHomeOpen?.()) showToast(`已切换音色：${data.profile || want}`, 'success');
   } catch (e) {
     if (!isCurrent()) return;
