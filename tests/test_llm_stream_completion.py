@@ -371,3 +371,29 @@ async def test_stream_chat_webpage_response_points_at_base_url(coordinator_facto
     errors = [e["data"] for e in events if e.get("event") == "error"]
     assert [(e["error_code"], e["action_zh"]) for e in errors] == [("INVALID_BASE_URL", WEBPAGE_ENDPOINT_ACTION_ZH)]
     assert "无需修改配置" not in errors[0]["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sse_body", "expected_code", "expected_retryable"), [
+    (
+        'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"半句"}}]}\n\n'
+        'data: {"error":{"message":"Upstream rejected request","type":"rate_limit_error"}}\n\n',
+        "RATE_LIMIT", True,
+    ),
+    ('data: {"error":{"message":"Upstream rejected request","code":429}}\n\n', "RATE_LIMIT", True),
+    ('data: {"error":{"message":"Upstream rejected request","type":"insufficient_quota"}}\n\n', "QUOTA_EXCEEDED", False),
+    (
+        'data: {"error":{"message":"You exceeded your current quota, please check your plan and billing details."}}\n\n',
+        "QUOTA_EXCEEDED", False,
+    ),
+])
+async def test_openai_stream_sse_error_frame_preserves_rate_limit_and_quota_diagnosis(
+    coordinator_factory, monkeypatch, sse_body, expected_code, expected_retryable,
+):
+    _, _, _, errors, _ = await _run_openai_stream(coordinator_factory, monkeypatch, sse_body=sse_body)
+    assert len(errors) == 1
+    data = errors[0]["data"]
+    assert (data["error_code"], data["diagnostic_code"], data["retryable"]) == (
+        expected_code, expected_code, expected_retryable,
+    )
+    assert "检查「接口地址」「API 密钥」与「模型名称」" not in data["error"]
