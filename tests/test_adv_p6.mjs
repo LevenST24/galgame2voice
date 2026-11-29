@@ -943,6 +943,18 @@ test('adv wiring: switching sessions closes the panel and re-applies per session
   assert.equal(h.doc.body.querySelector('.adv-bg-overlay'), null);
 });
 
+test('adv wiring: a failed background after a session switch hides the previous session artwork', async t => {
+  const h = setupApp(t, { settings: { advBackground: 'cafe/stella', advBgTime: 'day' } });
+  await microtasks();
+  await flush(h.loads);
+  assert.equal(h.shown()[0].src, '/bg/cafe/day.png');
+  h.sessions[1].settings = { ...h.sessions[1].settings, advBackground: 'cafe/beach' };
+  h.switchSession(1);
+  assert.equal(h.loads.at(-1).url, '/bg/beach/day.png');
+  await flush(h.loads, 'reject');
+  assert.equal(h.shown().length, 0, 'session 0 artwork must not stay on session 1 stage');
+});
+
 // r67: background URLs are signed for ~12 h and must be read again once they expire.
 function signedList(exp, round) {
   const sign = url => `${url}?exp=${exp}&sig=r${round}`;

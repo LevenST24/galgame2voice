@@ -141,6 +141,31 @@ test('a line too wide for one row turns its pages as the voice reaches them', t 
   assert.equal(h.app.player.currentIndex, 0, 'the last page still waits for the reader');
 });
 
+test('replaying a multi-page line starts again from its first page and turns pages with the voice', async t => {
+  const h = setup(t);
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  let heard = 1;
+  h.audio.lineProgress = () => heard;
+  const primary = h.app.stage.stage.querySelector('.adv-primary-text');
+  h.start(); h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' }); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.page, 1);
+  heard = 0; h.app.action('replay_voice');
+  assert.equal(h.app.player.page, 0, 'the replay starts from the first page');
+  assert.doesNotMatch(primary.textContent, /散步/);
+  heard = 0.5; h.clock.tick(200);
+  assert.equal(h.app.player.page, 1, 'the replay turns the page when the voice reaches it');
+  assert.match(primary.textContent, /散步/);
+  heard = null; h.app.action('replay_voice');
+  assert.equal(h.app.player.page, 0);
+  h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.page, 1, 'a replay heard to its end leaves the last page on screen');
+  assert.equal(h.app.player.state, 'waiting_advance');
+});
+
 test('a multi-page voiced line turns to its final page when playback ends between progress polls or during reveal', async t => {
   const h = setup(t, { settings: { advAutoMode: 'voice-priority', advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {

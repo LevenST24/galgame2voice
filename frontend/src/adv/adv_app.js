@@ -343,11 +343,11 @@ export function mountAdv(dom, deps) {
   const backgroundKey = (stored, work = deps.getCharacter?.()?.work || null) =>
     effectiveBackgroundKey(stored, { list: backgrounds, works, work });
   const shownBackground = selection => ({ ...selection, id: backgroundKey(selection.id) });
-  function syncBackground() {
+  function syncBackground(options) {
     const next = shownBackground(storedBackground());
     if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
     appliedBackground = next;
-    background.setSelection(next);
+    background.setSelection(next, options);
   }
   const bgPanel = createBgPanel(stage.overlay, {
     getList: () => backgrounds,
@@ -721,11 +721,11 @@ export function mountAdv(dom, deps) {
         if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
-          player.suspend('replay');
-          voice.play(line.index, line.audio.chunks).then(() => {
+          player.replay();
+          voice.play(line.index, line.audio.chunks).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
-              player.resume('replay');
+              player.resume('replay', { ended: result === 'ended' });
               syncControls();
             }
           });
@@ -890,7 +890,8 @@ export function mountAdv(dom, deps) {
     sessionId = session?.id; characterKey = character?.id; boundProfileId = nextSettings.voiceProfileId; outfit = settings.advOutfit;
     player.setSettings(playerSettings());
     sprite.setAnimationOptions(animationOptions(settings));
-    syncBackground();
+    // Another session's artwork must not outlive a failed load of this session's.
+    syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
       pendingOutfit = null;
       // A character imported after the list loaded can bring its own work's backgrounds.
