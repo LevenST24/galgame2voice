@@ -24,6 +24,10 @@ class GeminiLLMAdapter(OpenAICompatibleLLMAdapter):
             **kwargs,
         )
 
+    @property
+    def _is_gemini(self) -> bool:
+        return True
+
     def _reasoning_fields(self, effort: str | None, model: str) -> dict[str, Any]:
         if effort == "none":
             return {"reasoning_effort": "minimal"}

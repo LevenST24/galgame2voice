@@ -435,7 +435,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             provider_id,
             chat_resp.status_code,
             WebpageEndpointError(chat_url) if webpage else chat_text,
-            api_key_configured=bool(self.api_key),
+            api_key_configured=self.api_key_configured,
         )
         return TestResult(
             success=False,
@@ -528,7 +528,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                         provider_id,
                         resp.status_code,
                         resp_text,
-                        api_key_configured=bool(self.api_key),
+                        api_key_configured=self.api_key_configured,
                     )
                     return TestResult(
                         success=False,
@@ -547,7 +547,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     provider_id,
                     getattr(exc, "status_code", None),
                     exc,
-                    api_key_configured=bool(self.api_key),
+                    api_key_configured=self.api_key_configured,
                 )
                 return TestResult(
                     success=False,
