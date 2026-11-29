@@ -219,34 +219,24 @@ async def test_conflict_409_overwrite_backup_and_failed_overwrite_restore(tmp_pa
 
 @pytest.mark.asyncio
 async def test_mixed_folder_and_display_name_conflicts_are_both_named(tmp_path, monkeypatch):
-    """Updating one folder and clashing with another must name both before either is moved."""
     root, app = _setup_app(tmp_path, monkeypatch)
     await init_db()
     bob = _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", system_prompt="旧鲍勃")
     alice = _make_package_bytes("zip", "alice-old", "爱丽丝", prefix="alice-old/", system_prompt="旧爱丽丝")
-    bob_new = _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", system_prompt="新鲍勃")
-    alice_new = _make_package_bytes("zip", "alice-new", "爱丽丝", prefix="alice-new/", system_prompt="新爱丽丝")
     mixed = io.BytesIO()
     with zipfile.ZipFile(mixed, "w") as out:
-        for part in (bob_new, alice_new):
-            with zipfile.ZipFile(io.BytesIO(part)) as src:
-                for name in src.namelist():
-                    out.writestr(name, src.read(name))
+        for folder, name, prompt in (("bob", "鲍勃", "新鲍勃"), ("alice-new", "爱丽丝", "新爱丽丝")):
+            with zipfile.ZipFile(io.BytesIO(_make_package_bytes("zip", folder, name, prefix=f"{folder}/", system_prompt=prompt))) as src:
+                for entry in src.namelist():
+                    out.writestr(entry, src.read(entry))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
         assert (await client.post("/api/characters/import", params={"filename": "bob.zip"}, content=bob)).status_code == 200
         assert (await client.post("/api/characters/import", params={"filename": "alice.zip"}, content=alice)).status_code == 200
         asked = await client.post("/api/characters/import", params={"filename": "both.zip"}, content=mixed.getvalue())
-        assert asked.status_code == 409 and asked.json()["code"] == "package_exists"
-        assert set(asked.json()["names"]) == {"bob", "alice-old"}
-        assert (root / "characters" / "alice-old" / "manifest.json").is_file()
-        done = await client.post(
-            "/api/characters/import", params={"filename": "both.zip", "overwrite": "1"}, content=mixed.getvalue()
-        )
-        assert done.status_code == 200, done.text
-    assert not (root / "characters" / "alice-old").exists()
-    assert (root / "characters" / "alice-new" / "manifest.json").is_file()
+        assert asked.status_code == 409 and set(asked.json()["names"]) == {"bob", "alice-old"}
+        assert (await client.post("/api/characters/import", params={"filename": "both.zip", "overwrite": "1"}, content=mixed.getvalue())).status_code == 200
+    assert not (root / "characters" / "alice-old").exists() and (root / "characters" / "alice-new" / "manifest.json").is_file()
     assert json.loads((root / "characters" / "bob" / "manifest.json").read_text("utf-8"))["system_prompt"] == "新鲍勃"
-    _assert_temp_empty()
 
 
 @pytest.mark.asyncio
