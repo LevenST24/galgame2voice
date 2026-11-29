@@ -95,6 +95,25 @@ class MaskingFilter(logging.Filter):
             re.compile(r"((?:[a-zA-Z0-9+.-]+)://[^:@/\s]+:)([^@/\s]+)(@)"),
             r"\1****\3",
         ),
+        # 14. xAI (Grok) API keys (xai-...)
+        (
+            re.compile(r"\b(xai-[a-zA-Z0-9_\-]{8,})\b"),
+            r"xai-****[MASKED]",
+        ),
+        # 15. Zhipu GLM API keys (<32-hex>.<secret>)
+        (
+            re.compile(r"\b[0-9a-fA-F]{32}\.[a-zA-Z0-9_\-]{8,}\b"),
+            r"****[MASKED]",
+        ),
+        # 16. Auth error messages echoing keys (e.g. "Incorrect API key provided: xxx")
+        (
+            re.compile(
+                r'((?:incorrect|invalid)\s+(?:x-)?api[_ -]?key(?:\s+provided)?\s*[:=]\s*(?:\\?["\'])?)'
+                r'([^\s,"\'}{\]\[)(;\\]{3,}[^\s,"\'}{\]\[)(;\\.])',
+                re.IGNORECASE,
+            ),
+            r"\1****",
+        ),
     ]
 
     @classmethod

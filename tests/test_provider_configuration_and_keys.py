@@ -11,6 +11,7 @@ Covers:
 """
 
 import json
+import logging
 from unittest.mock import patch
 
 import httpx
@@ -24,6 +25,7 @@ from galgame2voice.database.session import get_db, init_db
 from galgame2voice.main import create_app
 from galgame2voice.security import url_guard
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.utils.logger import setup_logger
 
 
 # ============================================================================
@@ -274,6 +276,39 @@ class TestApiKeyMaskingAndZeroLeakage:
         })
         assert resp.status_code == 400
         assert raw_secret not in resp.text
+
+    @pytest.mark.asyncio
+    async def test_provider_test_echoed_keys_masked_in_logs_and_plain_logs_preserved(self, app_client, tmp_path, capsys):
+        """Echoed xAI, Zhipu GLM, and 'Incorrect API key provided:' keys are masked in logs while plain text stays intact."""
+        xai_key, relay_key = "xai-live-secret-key-9876543210abcdef", "relay_custom_secret_998877"
+        glm_id, glm_sec = "a1b2c3d4e5f60123456789abcdef0123", "GlmSecret987654"
+        plain_log = "Invalid API key for grok-4.7; Incorrect API key provided. Model check complete."
+        root = logging.getLogger()
+        saved_level, saved_handlers, logs_dir = root.level, root.handlers[:], tmp_path / "logs"
+        p_get, p_post = mock_external_http_responses({
+            "api.x.ai": httpx.Response(400, json={"code": "invalid-argument", "error": f"Rejected {xai_key}"}, request=httpx.Request("GET", "https://api.x.ai/v1/models")),
+            "open.bigmodel.cn": httpx.Response(401, json={"error": {"message": f"Unauthorized {glm_id}.{glm_sec}"}}, request=httpx.Request("GET", "https://open.bigmodel.cn/api/paas/v4/models")),
+            "relay.example.com": httpx.Response(401, json={"error": {"message": f"Incorrect API key provided: {relay_key}. Check account."}}, request=httpx.Request("GET", "https://relay.example.com/v1/models")),
+        })
+        try:
+            setup_logger(log_level="INFO", logs_dir=logs_dir, log_to_file=True).info(plain_log)
+            with p_get, p_post:
+                await app_client.post("/api/providers/test", json={"id": "xai", "api_key": xai_key})
+                await app_client.post("/api/providers/test", json={"id": "glm", "api_key": f"{glm_id}.{glm_sec}"})
+                await app_client.post("/api/providers/test", json={"id": "custom", "api_key": relay_key, "base_url": "https://relay.example.com/v1"})
+        finally:
+            for h in root.handlers[:]:
+                root.removeHandler(h)
+                if h not in saved_handlers:
+                    h.close()
+            for h in saved_handlers:
+                root.addHandler(h)
+            root.setLevel(saved_level)
+        for output in (capsys.readouterr().out, (logs_dir / "galgame2voice.log").read_text(encoding="utf-8")):
+            for expected in (plain_log, "Rejected xai-****[MASKED]", "Unauthorized ****[MASKED]", "Incorrect API key provided: ****. Check account."):
+                assert expected in output
+            for secret in (xai_key, "9876543210abcdef", glm_id, glm_sec, relay_key):
+                assert secret not in output
 
 
 # ============================================================================
