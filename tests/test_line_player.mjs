@@ -335,6 +335,36 @@ test('interruptVoice: false waits for voice and collapses multiple advances', as
   assert.equal(player.currentIndex, 1);
 });
 
+test('turning AUTO off cancels a reading-speed advance queued behind the voice', async () => {
+  const { player, clock, voice } = setup({ settings: { autoMode: 'normal', interruptVoice: false, revealMsPerGrapheme: 0 } });
+  player.startTurn('turn-1');
+  player.setLineAudio('turn-1', 0, { status: 'ready', chunks: [{ audio_url: '/a.wav' }] });
+  player.pushLine('turn-1', sampleLine0);
+  player.pushLine('turn-1', sampleLine1);
+  player.setAuto(true);
+  clock.tick(6000); // reading timer fires while the voice is still playing
+  assert.equal(player.currentIndex, 0);
+
+  player.setAuto(false);
+  voice.resolveLast('ended');
+  await flushMicrotasks();
+  assert.equal(player.currentIndex, 0, 'AUTO off: stay on the line until the user clicks');
+});
+
+test('turning AUTO off keeps a click queued behind the voice', async () => {
+  const { player, voice } = setup({ settings: { autoMode: 'normal', interruptVoice: false, revealMsPerGrapheme: 0 } });
+  player.startTurn('turn-1');
+  player.setLineAudio('turn-1', 0, { status: 'ready', chunks: [{ audio_url: '/a.wav' }] });
+  player.pushLine('turn-1', sampleLine0);
+  player.pushLine('turn-1', sampleLine1);
+  player.setAuto(true);
+  player.advance();
+  player.setAuto(false);
+  voice.resolveLast('ended');
+  await flushMicrotasks();
+  assert.equal(player.currentIndex, 1);
+});
+
 test('disabling voice completes a pending advance exactly once', async () => {
   const { player, voice } = setup({ settings: { interruptVoice: false, revealMsPerGrapheme: 0 } });
   player.startTurn('turn-1');
