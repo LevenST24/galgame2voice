@@ -682,6 +682,26 @@ test('footer saveGlobalConfig saves only voice service page when user inspected 
   assert.equal(dom.gProvider.value, 'openai', 'unactivated provider draft must remain in dropdown');
 });
 
+test('closing the settings center drops unsaved model edits', async t => {
+  const { dom } = await setupVoiceFooterSaveFixture(t, { secondProvider: secondOpenAiProvider('sk-****5678') });
+  const reopen = async () => {
+    dom.globalModal.querySelector('[data-close]').click();
+    openGlobalSettings('models');
+    await loadProviders();
+  };
+  dom.gChatModel.value = 'deepseek-v4-pro';
+  dom.gChatModel.dispatchEvent({ type: 'input' });
+  dom.gApiKey.value = 'sk-unsaved-draft-key';
+  dom.gApiKey.dispatchEvent({ type: 'input' });
+  await reopen();
+  assert.deepEqual([dom.gProvider.value, dom.gChatModel.value, dom.gApiKey.value], ['deepseek', 'deepseek-flash', '']);
+
+  dom.gProvider.value = 'openai';
+  dom.gProvider.dispatchEvent({ type: 'change' });
+  await reopen();
+  assert.deepEqual([dom.gProvider.value, dom.gChatModel.value], ['deepseek', 'deepseek-flash']);
+});
+
 function bindHtmlSelect(doc, sel) {
   if (!sel || sel.tagName !== 'SELECT') return;
   let selectedIndex = sel.children.length > 0 ? 0 : -1;

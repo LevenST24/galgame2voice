@@ -18,7 +18,7 @@ import {
 import {
   createMemorySettingsController,
 } from './memory_settings.js';
-import { initSettingsTabs } from '../settings_ui.js';
+import { initSettingsTabs, onModalChange } from '../settings_ui.js';
 import { createSettingsDraftStore } from './settings_draft_store.js';
 
 const $ = (id) => (typeof document !== 'undefined' ? document.getElementById?.(id) : null);
@@ -324,6 +324,10 @@ export function initGlobalSettings(dom, callbacks = {}) {
       });
     });
   }
+  // Like the other settings pages, closing the settings center drops unsaved model edits.
+  coordinatorCleanups.push(onModalChange(() => {
+    if (!settingsVisible()) providerController?.discardDraft();
+  }));
 }
 
 /** @param {string | null} [tabName] */

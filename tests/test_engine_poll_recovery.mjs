@@ -146,6 +146,27 @@ for (const status of [401, 403]) test(`a rejected status read with HTTP ${status
   t.after(tick);
 });
 
+for (const [status, detail] of [
+  [409, '端口 9880 已被别的程序占用，那里运行的不是语音引擎。请关闭占用这个端口的程序，或在「设置中心 → 语音服务」把「语音服务地址」改为其他未占用的本机地址（如 http://127.0.0.1:9881），点击「保存全局配置」后再启动。'],
+  [400, '所选引擎缺少自己的运行环境。请使用包含 runtime 的完整集成包，重新选择文件夹后启动。'],
+]) test(`a start rejected with HTTP ${status} keeps its reason through the next background poll`, async t => {
+  globalThis.document = { getElementById: () => null };
+  const dom = { gBtnRestartSovits: element(), gDashSovitsBadge: element(), gDashSovitsStatus: element() };
+  initGlobalSettings(dom);
+  let engine = { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。请在「语音服务」选择引擎目录后启动，或检查已配置的远端引擎地址。文字聊天可继续使用。' };
+  globalThis.fetch = async url => url.endsWith('/restart_sovits') ? response({ detail }, status)
+    : url.endsWith('/engine-status') ? response(engine) : response({});
+  await handleRestartSovits(); await tick();
+  const badge = dom.gDashSovitsBadge.textContent;
+  await fetchSystemTelemetry();
+  assert.equal(dom.gDashSovitsStatus.textContent, detail);
+  assert.equal(dom.gDashSovitsBadge.textContent, badge);
+  engine = ready;
+  await fetchSystemTelemetry();
+  assert.equal(dom.gDashSovitsBadge.textContent, '在线', 'a really ready engine replaces the old reason');
+  t.after(tick);
+});
+
 test('the status card displays the address attached to its engine result', async () => {
   globalThis.document = { getElementById: () => null };
   const dom = { gDashSovitsBadge: element(), gDashSovitsStatus: element(), gDashSovitsUrl: element() };
