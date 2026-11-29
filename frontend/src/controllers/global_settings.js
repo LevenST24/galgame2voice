@@ -195,6 +195,8 @@ export function initGlobalSettings(dom, callbacks = {}) {
     onTelemetryHidden: () => {
       providerController?.invalidateActiveProviderTest();
     },
+    // Once a retried character load settles, refresh the 「音色」 chip.
+    onEngineReady: () => { _callbacks.onEngineReady?.()?.then(loadGlobalConfig); },
   });
 
   engineController = createEngineSettingsController(_dom, {
