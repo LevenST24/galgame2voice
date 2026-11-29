@@ -269,6 +269,17 @@ test('final stream metadata retains repeated sentence URLs in order', async () =
   assert.deepEqual(result.audioUrls, ['/repeat.wav', '/repeat.wav']);
   assert.equal(result.chunks.length, 2);
 });
+test('voice spoken before an unmatched think close is not kept for replay', async () => {
+  const events = 'event: audio_chunk\ndata: {"audio_url":"/draft.wav","sentence":"考え中"}\n\n'
+    + 'event: line\ndata: {"index":0,"zh":"你好。","ja":"こんにちは。"}\n\n'
+    + 'event: audio_chunk\ndata: {"audio_url":"/reply.wav","sentence":"こんにちは。","line":0}\n\n'
+    + 'event: done\ndata: {"chinese":"你好。","chunks":[{"audio_url":"/reply.wav","sentence":"こんにちは。","line":0}]}\n\n';
+  globalThis.fetch = async () => new Response(events);
+  const result = await new Promise(resolve => streamChat({ prompt: 'test', onChunk() {},
+    onEnd: (_text, meta) => resolve(meta) }));
+  assert.deepEqual(result.audioUrls, ['/reply.wav']);
+  assert.deepEqual(result.chunks.map(c => c.url), ['/reply.wav']);
+});
 test('the saved reply replaces streamed text the server did not keep', async () => {
   const events = 'event: text\ndata: {"delta_chinese":"好的，我会按照格式回复：\\n"}\n\n'
     + 'event: text\ndata: {"delta_chinese":"你好呀"}\n\n'

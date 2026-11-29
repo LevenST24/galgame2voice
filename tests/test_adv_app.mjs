@@ -1690,3 +1690,46 @@ test('stage voice_mode button reflects current voice on/off state in visible tex
   assert.equal(btn.textContent, '语音：开');
   assert.equal(btn.getAttribute('aria-pressed'), 'true');
 });
+
+test('a new line 0 after an unmatched close tag replaces draft stage text, voice, and extra draft lines', async t => {
+  const stream = fakeChatStream();
+  const { app, audio, controller, session } = mountConversationAdv(t, {
+    holdAudio: true, settings: { advTextIntervalMs: 0 }, fetch: stream.fetch,
+  });
+  assert.equal(controller.send('你好'), true);
+  await tick();
+  const reply = stream.requests[0];
+  const draftChunk = { index: 0, line: 0, audio_url: '/audio/draft0.wav', sentence: '下書き1。' };
+  await reply.event('text', { delta_chinese: '草稿第一句草稿第二句' });
+  await reply.event('line', { index: 0, zh: '草稿第一句', ja: '下書き1。', emotion: 'gentle', act: {} });
+  await reply.event('audio_chunk', draftChunk);
+  await reply.event('line_audio', { line: 0, status: 'ready', chunks: [draftChunk] });
+  await reply.event('line', { index: 1, zh: '草稿第二句', ja: '下書き2。', emotion: 'gentle', act: {} });
+  assert.equal(app.stage.stage.querySelector('.adv-primary-text').textContent, '「草稿第一句」');
+  assert.deepEqual(audio.played.map(item => item.urls), [['/audio/draft0.wav']]);
+
+  const officialChunk = { index: 1, line: 0, audio_url: '/audio/official0.wav', sentence: 'こんにちは。' };
+  await reply.event('text', { delta_chinese: '你好呀' });
+  await reply.event('line', { index: 0, zh: '你好呀', ja: 'こんにちは。', emotion: 'happy', act: {} });
+  await reply.event('audio_chunk', officialChunk);
+  await reply.event('line_audio', { line: 0, status: 'ready', chunks: [officialChunk] });
+  await reply.onEnd('你好呀', {
+    japanese: 'こんにちは。',
+    reply_format: 'lines',
+    chunks: [officialChunk],
+    lines: [{ index: 0, zh: '你好呀', ja: 'こんにちは。', emotion: 'happy', act: {}, audio: { status: 'ready', chunks: [officialChunk] } }],
+  });
+  for (let i = 0; i < 10 && controller.busy; i++) await tick();
+
+  assert.ok(audio.stopped.length >= 1, 'draft voice must be stopped when official line 0 arrives');
+  assert.deepEqual(audio.played.at(-1).urls, ['/audio/official0.wav']);
+  assert.equal(app.stage.stage.querySelector('.adv-primary-text').textContent, '「你好呀」');
+  const saved = session.messages.find(m => m.role === 'assistant');
+  assert.equal(saved.content, '你好呀');
+  assert.deepEqual(saved.audioUrls, ['/audio/official0.wav']);
+  assert.deepEqual(saved.audioChunks.map(c => c.url), ['/audio/official0.wav']);
+  assert.deepEqual(saved.lines.map(l => l.zh), ['你好呀']);
+
+  app.action('advance');
+  assert.equal(app.player.state, 'input', 'draft line 1 must not play after official line 0');
+});

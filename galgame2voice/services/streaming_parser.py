@@ -282,6 +282,8 @@ class StreamingBilingualParser:
         # Hold back non-JSON text until a closing reasoning tag or finalize(), because local
         # inference servers often pre-fill <think> in the prompt template and stream only </think>.
         self._orphan_close_count: int = 0
+        # Bumps when an unmatched close tag throws away text the scanner already treated as the reply.
+        self.reply_generation: int = 0
         self._started_with_open_think: bool | None = None
         self._scanner_deferred: bool = False
         self._needs_effective_replay: bool = False
@@ -528,6 +530,7 @@ class StreamingBilingualParser:
 
     def _reset_after_orphan_close(self) -> None:
         """Discards any buffered state accumulated before an unmatched closing reasoning tag."""
+        self.reply_generation += 1
         self._scanner_deferred = False
         self._needs_effective_replay = True
         self._think_frozen = None
@@ -557,13 +560,15 @@ class StreamingBilingualParser:
         if self._started_with_open_think is None:
             self._started_with_open_think = _check_leading_think_open(self.buffer.lstrip())
 
+        orphan_reset = False
         if self._lines_started and self.line_scanner.format == "lines":
+            resets_before = self.line_scanner.orphan_resets
             completed_lines = self.line_scanner.feed(chunk)
-            if self.line_scanner.format == "lines":
+            if self.line_scanner.orphan_resets == resets_before and self.line_scanner.format == "lines":
                 self.is_thinking = False
                 return self._consume_completed_lines(completed_lines)
             # An orphan closing reasoning tag reset line_scanner after draft lines.
-            self._reset_after_orphan_close()
+            orphan_reset = True
 
         if ">" in chunk and "</" in self.buffer:
             without_closed = _strip_closed_think_blocks(self.buffer)
@@ -572,7 +577,10 @@ class StreamingBilingualParser:
             new_orphan_count = len(_RE_THINK_TAG_ORPHAN_CLOSE.findall(prefix_before_unclosed))
             if new_orphan_count > self._orphan_close_count:
                 self._orphan_close_count = new_orphan_count
-                self._reset_after_orphan_close()
+                orphan_reset = True
+
+        if orphan_reset:
+            self._reset_after_orphan_close()
 
         # Fast path while holding back potential un-prefixed thinking before a closing reasoning tag.
         if self._scanner_deferred and ">" not in chunk:

@@ -172,6 +172,12 @@ export function createConversation({
           emit('turn_started', payload);
         } else if (type === 'line') {
           if (!Number.isInteger(payload?.index) || payload.index < 0) return;
+          if (payload.index === 0 && current.linesByLineIndex.size > 0) {
+            current.bufferedChunksByLine.clear();
+            current.linesByLineIndex.clear();
+            current.announcedLineAudio.clear();
+            assistantMessage.lines = [];
+          }
           current.hasReceivedLineEvents = true;
           if (!assistantMessage.lines) assistantMessage.lines = [];
           const earlyChunks = current.bufferedChunksByLine.get(payload.index) || [];
