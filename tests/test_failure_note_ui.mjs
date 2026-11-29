@@ -149,3 +149,24 @@ test('partial reply keeps rate-limit next step instead of only saying continue',
   assert.match(note, /请稍候重试[\s\S]*最大生成长度/);
   assert.doesNotMatch(note, /点「继续」即可回到对话继续输入/);
 });
+
+test('NETWORK_TIMEOUT and NETWORK_CONNECTION_FAILED 去设置 buttons open 对话模型 from stage and LOG', async t => {
+  const calls = [];
+  const h = setup(t, { callbacks: {
+    openGlobalSettings: tab => calls.push(['global', tab]),
+    openSessionSettings: () => calls.push(['session']),
+  } });
+  for (const [code, summary_zh, action_zh] of [
+    ['NETWORK_TIMEOUT', '网络连接超时', '连接提供商服务器超时。请在「设置中心 → 对话模型」将「接口地址」改为支持该服务的中转反向代理地址。'],
+    ['NETWORK_CONNECTION_FAILED', '网络连接失败', '无法与模型服务建立连接。请在「设置中心 → 对话模型」核对「接口地址」。'],
+  ]) {
+    calls.length = 0;
+    h.app.sendMessage(`提问-${code}`);
+    await h.stream.requests.at(-1).event('error', { error_code: code, diagnostic_code: code, retryable: true, summary_zh, action_zh });
+    assert.match(h.dom.advRoot.querySelector('.adv-error-message')?.textContent || '', /设置中心 → 对话模型/);
+    h.dom.advRoot.querySelectorAll('.adv-error-btn').find(b => b.textContent === '去设置').click();
+    h.app.adv.action('log');
+    h.app.adv.backlog.element.querySelectorAll('.adv-error-btn').findLast(b => b.textContent === '去设置').click();
+    assert.deepEqual(calls, [['global', 'models'], ['global', 'models']], code);
+  }
+});

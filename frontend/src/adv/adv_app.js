@@ -195,9 +195,13 @@ export function mountAdv(dom, deps) {
     stop(options) { ++voiceSequence; audio.stopLine(destroyed ? { fadeMs: 0 } : options); textbox.setVoice({ active: false }); sprite.stopLipSync(); },
     progress: () => audio.lineProgress?.() ?? null,
   };
-  // 去设置 on a failed reply, in the textbox and in LOG: the same choice as the error toasts.
-  const openErrorSettings = error => (needsModelSettings(error?.message, error?.code)
-    ? (deps.onModelSettings || deps.onSettings) : deps.onSettings)?.();
+  // 去设置 on a failed reply, in the textbox and in LOG: model errors and endpoint connection failures open 对话模型.
+  const openErrorSettings = error => {
+    const code = String(error?.code ?? '').trim().toUpperCase();
+    const toModels = needsModelSettings(error?.message, error?.code)
+      || code === 'NETWORK_TIMEOUT' || code === 'NETWORK_CONNECTION_FAILED';
+    (toModels ? (deps.onModelSettings || deps.onSettings) : deps.onSettings)?.();
+  };
   const staging = createStaging({ random: deps.random });
   const render = {
     ...textbox,
