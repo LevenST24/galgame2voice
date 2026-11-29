@@ -57,6 +57,12 @@ export function invalidateScannedModels() {
   scanRevision += 1;
 }
 
+/** 引擎目录换了：「角色与会话」下次显示时重新读取音色与模型下拉框。 */
+export function invalidateEngineDirectoryScan() {
+  invalidateScannedModels();
+  voiceSelectLoadedFor = null;
+}
+
 export function initVoiceSettings(dom, callbacks = {}) {
   cleanupDragListeners?.();
   cleanupDragListeners = null;
