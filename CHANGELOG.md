@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.2.15] - 2026-11-30
 ### Fixed
 - 修复切换音色或加载语音模型被 GPT-SoVITS 拒绝时（显存不足、模型权重与引擎版本不匹配、参考音频不在 3–10 秒、文件缺失），界面只提示「语音引擎还没准备好」的问题；现在会直接说明具体原因和该去哪里修改，切换音色等待超时也会单独提示。
 - 修复对话合成或单句重新生成语音被 GPT-SoVITS 拒绝时（显存不足、参考音频不在 3–10 秒、参考音频丢失、语音服务地址返回的不是音频），只显示泛化错误的问题；现在会直接提示具体原因和修改位置。
@@ -467,7 +469,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.14...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.15...HEAD
+[3.2.15]: https://github.com/LevenST24/galgame2voice/compare/v3.2.14...v3.2.15
 [3.2.14]: https://github.com/LevenST24/galgame2voice/compare/v3.2.13...v3.2.14
 [3.2.13]: https://github.com/LevenST24/galgame2voice/compare/v3.2.12...v3.2.13
 [3.2.12]: https://github.com/LevenST24/galgame2voice/compare/v3.2.11...v3.2.12
