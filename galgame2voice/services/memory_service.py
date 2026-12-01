@@ -37,7 +37,13 @@ _NICKNAME_NON_NAME_STARTS = (
     "什么", "啥", "谁", "怎么",
     # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
     "出来", "出去", "进来", "进去", "上来", "上去", "下来", "下去", "上楼", "下楼",
+    # 我叫醒你了, 我叫个车, 叫我早点睡, 叫我明天去学校. Time words are whole words, so
+    # 早苗 and 明日香 are still names.
+    "醒", "个", "早点", "晚点", "早上", "晚上", "中午", "下午", "今天", "明天", "后天",
+    "待会", "等会", "一会",
 )
+# 我叫外卖了, 我叫车了: things one calls for, said on their own.
+_NICKNAME_NOT_NAMES = ("外卖", "车", "出租车", "快递", "救护车")
 # Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
 # A capture made only of these words is not a name.
 _NICKNAME_ENDINGS = (
@@ -86,6 +92,8 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
     # 么 is an ending, so the capture of 叫我怎么了 is 怎. The blocked word is still
     # there once the eaten endings are put back.
     spoken = text[match.start(1):match.end()]
+    if value in _NICKNAME_NOT_NAMES:
+        return False
     return not (
         value.startswith(_NICKNAME_NON_NAME_STARTS) or spoken.startswith(_NICKNAME_NON_NAME_STARTS)
     )
