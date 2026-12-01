@@ -344,3 +344,16 @@ def test_a_chinese_manner_direction_in_a_japanese_line_is_not_voiced(text, spoke
 @pytest.mark.parametrize("text", ["（意地悪）", "（地図）", "（人々）"])
 def test_a_japanese_word_with_di_in_brackets_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（そっぽを向く）ふん", "ふん"), ("（抱きしめる）大好き", "大好き"), ("（ドアを開ける）ただいま", "ただいま"),
+    ("（涙を拭う）ありがとう", "ありがとう"), ("（身を乗り出す）本当？", "本当？"),
+])
+def test_an_action_on_a_thing_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（抱きしめたい…）", "（ドアの向こうに誰かいる？）", "（窓、開けておいてね）", "（体が熱い）"])
+def test_a_thought_about_a_thing_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]

@@ -51,7 +51,7 @@ STAGE_CUE_ACTION_PATTERN = re.compile(
 # manner word, then a verb that ends the bracket. Spoken brackets either start otherwise
 # （待って） （行かないで） or carry a comma or a sentence end （少しだけでいいから、そばにいて）.
 _RE_JA_DIRECTION_START = re.compile(
-    r'^(?:頬|頭|耳|肩|胸|髪|唇|指|腕|背中|そっと|少し|小さく|ぎゅっと|優しく|静かに|軽く|[^、。！？!?…]{1,6}そうに)'
+    r'^(?:頬|頭|耳|肩|胸|髪|唇|指|腕|背中|額|鼻|瞼|まぶた|涙|袖|身を|体を|そっぽ|ドア|扉|窓|抱き|そっと|少し|小さく|ぎゅっと|優しく|静かに|軽く|[^、。！？!?…]{1,6}そうに)'
 )
 _RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|ながら)$')
 _RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
