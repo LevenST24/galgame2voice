@@ -56,6 +56,14 @@ _RE_JA_DIRECTION_START = re.compile(
 )
 _RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|ながら)$')
 _RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
+# A short look on the face: （真顔） （ドヤ顔） （困り顔） （涙目） （遠い目） （ふくれっ面）.
+_RE_JA_FACE_LOOK = re.compile(r'^[^、。！？!?…]{0,4}(?:顔|っ面|[い白半涙]目)$')
+# Looks and tones said with げ / and short net-speak marks: （得意げ） （ドヤ） （てへぺろ） （棒読み）.
+_JA_LOOK_CUES = frozenset({
+    "得意げ", "不満げ", "自慢げ", "満足げ", "不安げ", "寂しげ", "悲しげ", "楽しげ", "嬉しげ",
+    "ドヤ", "どや", "ドヤァ", "てへぺろ", "テヘペロ", "てへっ", "テヘッ", "てへ", "テヘ",
+    "半泣き", "号泣", "泣き笑い", "意味深", "棒読み", "うるうる", "ウルウル",
+})
 # A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
 _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
 # A Chinese manner adverb in a bracket with no kana: （轻轻地笑了） （慢慢地伸出手） （小声地说）.
@@ -244,6 +252,8 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
 
     # One kanji alone in brackets is a mood mark like （照） （焦） （驚）, never a spoken line.
     if _RE_ONE_KANJI.fullmatch(c_bare):
+        return False
+    if c_bare in _JA_LOOK_CUES or _RE_JA_FACE_LOOK.fullmatch(c_bare):
         return False
 
     # Strip exact action cue nouns/phrases across Japanese and Chinese.
