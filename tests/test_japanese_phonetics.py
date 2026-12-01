@@ -337,6 +337,14 @@ def test_a_bracket_that_is_only_a_manner_word_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("（モノローグ）", ""), ("（回想）", ""), ("（内心）好き", "好き"), ("（心の中で）好き", "好き"),
+    ("（翌朝）おはよう", "おはよう"), ("（数分後）お待たせ", "お待たせ"), ("（電話越しに）もしもし", "もしもし"),
+])
+def test_a_bracketed_scene_or_voice_label_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
 @pytest.mark.parametrize("text", ["（ちょっと）", "（きっと）", "（ずっと）", "（やっと）", "（もっと）", "（はっ）"])
 def test_a_spoken_adverb_or_gasp_in_brackets_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
