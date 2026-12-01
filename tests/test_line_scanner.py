@@ -651,3 +651,12 @@ def test_bracketed_emotion_plain_text_and_legacy_format_unchanged() -> None:
         assert legacy_res.tts == {"speed": 1.0, "temp": 0.95, "emotion": "gentle"}
         assert legacy_res.truncated is False
 
+
+
+def test_markdown_bold_is_not_shown_in_a_line():
+    line, _ = validate_line({"zh": "这是**重点**，**真的**！", "ja": "**本当**に大事なの！", "emotion": "happy"})
+    assert line.zh == "这是重点，真的！"
+    assert line.ja == "本当に大事なの！"
+    # Not Markdown: 2**3 stays as written.
+    line, _ = validate_line({"zh": "2**3**4 等于多少？", "ja": "x", "emotion": "happy"})
+    assert line.zh == "2**3**4 等于多少？"

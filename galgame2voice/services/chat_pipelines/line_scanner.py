@@ -67,6 +67,10 @@ class ScanResult:
     trailing_text: str
 
 
+# Markdown bold (**真的**) is not part of a line: the textbox and the LOG would show the asterisks.
+_RE_MARKDOWN_BOLD = re.compile(r"(?<![A-Za-z0-9*])\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*(?![A-Za-z0-9*])")
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -84,7 +88,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = raw_zh.strip()
+        zh = _RE_MARKDOWN_BOLD.sub(r"\1", raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -97,7 +101,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = raw_ja.strip()
+        ja = _RE_MARKDOWN_BOLD.sub(r"\1", raw_ja).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""
