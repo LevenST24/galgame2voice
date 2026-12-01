@@ -213,7 +213,9 @@ class MemoryService:
             "key_prefix": "promise_",
             # 我们约定好了周末去看海 / 我们约定了下周去游乐园: the promise follows 好了 or 了.
             # 这周末一起去看电影: when and with whom are part of the promise, so they stay in it.
-            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|答应我|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            # 我们约好了明天见面 / 说好了明天一起去看海 promise the same way. 说好 needs 了,
+            # so 你说好不好 asks instead.
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|(?:我们)?说好了|答应我|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation

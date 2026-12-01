@@ -232,6 +232,10 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     ("这周末一起去酒吧", "这周末一起去酒吧"),
     ("这周末一起去看电影吧！", "这周末一起去看电影"),
     ("答应我好好吃饭", "好好吃饭"),
+    ("我们约好了明天见面", "明天见面"),
+    ("我们约好周六去游乐园", "周六去游乐园"),
+    ("说好了明天一起去看海", "明天一起去看海"),
+    ("我们说好了下周一起吃饭哦", "下周一起吃饭"),
 ])
 def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
     facts = memory_service.extract_facts_heuristic(text)
@@ -240,7 +244,7 @@ def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
 
 @pytest.mark.parametrize("text", [
     "我们约定好了。", "我们约定过的", "你答应我的事呢", "答应我好不好", "答应我啦", "以后一起吗？", "以后一起做什么呢", "答应我一件事。", "答应我一个要求",
-    "以后一起吧",
+    "以后一起吧", "我们约好了。", "说好了哦", "说好的事呢",
 ])
 def test_words_that_promise_nothing_are_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
