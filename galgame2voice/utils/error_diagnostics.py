@@ -773,6 +773,41 @@ def _diagnose_max_tokens_exceeded(
     return None
 
 
+# Phrases with which providers refuse a request their content review blocked (DeepSeek
+# "Content Exists Risk", Moonshot "considered high risk", Zhipu 1301 不安全或敏感内容,
+# Qwen DataInspectionFailed, OpenAI content_policy_violation, Azure ResponsibleAIPolicyViolation).
+# The key, address and model are fine, so pointing the player at them sends them the wrong way.
+_CONTENT_REJECTED_MARKERS = (
+    "content exists risk",
+    "considered high risk",
+    "content_policy_violation",
+    "rejected as a result of our safety system",
+    "responsibleaipolicyviolation",
+    "datainspectionfailed",
+    "data_inspection_failed",
+    "inappropriate content",
+    "不安全或敏感内容",
+    "敏感内容",
+    "内容安全",
+)
+
+
+def _diagnose_content_rejected(
+    raw_lower: str,
+    status_code: int | None,
+    sanitized_raw: str,
+) -> DiagnosticResult | None:
+    if any(marker in raw_lower for marker in _CONTENT_REJECTED_MARKERS):
+        return DiagnosticResult(
+            error_code="CONTENT_FILTERED",
+            message="消息被服务商的内容安全审核拦下",
+            guidance="这条消息或之前的对话触发了模型服务商的内容审核，与密钥、地址和模型设置无关。可以换个说法重新发送，或切换其他模型。",
+            status_code=status_code,
+            raw_error=sanitized_raw,
+        )
+    return None
+
+
 def _diagnose_context_length_exceeded(
     raw_lower: str,
     status_code: int | None,
@@ -1201,6 +1236,7 @@ def diagnose_llm_error(
         or _diagnose_endpoint_not_found(raw_lower, status_code, sanitized_raw)
         or _diagnose_max_tokens_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_context_length_exceeded(raw_lower, status_code, sanitized_raw)
+        or _diagnose_content_rejected(raw_lower, status_code, sanitized_raw)
         or _diagnose_insufficient_balance(raw_lower, status_code, sanitized_raw)
         or _diagnose_provider_specific(p_id, raw_lower, status_code, sanitized_raw)
         or _diagnose_generic_http(raw_lower, status_code, sanitized_raw)
