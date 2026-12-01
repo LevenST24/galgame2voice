@@ -298,3 +298,15 @@ def test_web_novel_ruby_is_read_once(text, spoken):
 def test_ruby_shorter_than_its_kanji_run_keeps_the_kanji():
     # Without ｜ the base is the whole kanji run, so a short reading only drops the ruby.
     assert normalize_japanese_for_tts("生徒会長白雪《しらゆき》") == "生徒会長白雪"
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("待って（まって）", "まって"), ("行こう（いこう）", "いこう"), ("好き（すき）……だよ", "すき……だよ"), ("可愛い（かわいい）ね", "かわいいね"),
+])
+def test_furigana_over_a_word_with_okurigana_is_read_once(text, spoken):
+    assert normalize_japanese_furigana(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["大好き（すき）", "私は待って（ずっと）いた"])
+def test_a_bracket_that_does_not_cover_the_okurigana_is_left_alone(text):
+    assert normalize_japanese_furigana(text) == text
