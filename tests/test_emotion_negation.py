@@ -170,3 +170,18 @@ def test_bakari_and_dotou_are_not_a_feeling(ja, emotion):
 
 def test_a_shy_baka_is_still_shy():
     assert classify_emotion("", "ばか！見ないでよ。") == "shy"
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("あなたが何よりも大切なの。", "tsundere"), ("ふんわりしたパンだね。", "cool"),
+    ("宿題やったの？", "happy"), ("前にやったことあるよ。", "happy"), ("もうやったよ。", "happy"),
+])
+def test_everyday_words_that_contain_a_cue_are_not_that_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("何よ、その顔。", "tsundere"), ("やった！", "happy"), ("よし、やったね！", "happy"), ("ふんだ！", "cool"),
+])
+def test_the_cue_itself_still_counts(ja, emotion):
+    assert classify_emotion("", ja) == emotion

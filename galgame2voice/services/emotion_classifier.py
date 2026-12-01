@@ -55,7 +55,6 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
 # Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
 _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     "哼": ("哼", "着", "歌", "唱", "了一首"),
-    "ふん": ("ふん", "ふー", "♪"),
     # 辛いもの / 辛いカレー is spicy food, not a hard time.
     "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
     # 笑わせないで / 笑わせるな scoffs: "don't make me laugh".
@@ -63,9 +62,19 @@ _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     # ばかり means "only" or "just now" (来たばかり), and ばかばかしい "absurd"; 怒涛 is a surge.
     "ばか": ("り", "しい", "ばかしい"),
     "怒": ("涛",),
+    # 何より is "above all"; ふんわり is "fluffy" and ふんばる "hang on".
+    "何よ": ("り",),
+    "ふん": ("ふん", "ふー", "♪", "わり", "ばる", "ばっ", "ばれ"),
+    # やったことある / やったら: the verb "did", not the cheer.
+    "やった": ("こと", "ら"),
 }
 # 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
 # 我最讨厌虫子了 dislikes something and is not shy.
+# やった is a cheer only when it opens a clause (やった！ / よし、やった); 宿題やった？ / もうやったよ
+# use the verb "did".
+_CLAUSE_START_KEYWORDS: dict[str, str] = {
+    "やった": "、。！？!?…~〜「『（( \n　,，ー♪",
+}
 _STANDALONE_KEYWORDS: dict[str, str] = {
     "讨厌": "啦啊呀嘛呢哦喔~～，,。！!？?…、 \n死",
 }
@@ -262,6 +271,7 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
     excluded = _KEYWORD_EXCLUDED_PREFIXES.get(keyword, ())
     excluded_after = _KEYWORD_EXCLUDED_SUFFIXES.get(keyword, ())
     standalone_after = _STANDALONE_KEYWORDS.get(keyword)
+    clause_start_before = _CLAUSE_START_KEYWORDS.get(keyword)
     start = text.find(keyword)
     while start != -1:
         before = text[max(0, start - 6):start]
@@ -272,6 +282,8 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
         if excluded_after and before.endswith(excluded_after):
             flipped = True
         if standalone_after is not None and after and after[0] not in standalone_after:
+            flipped = True
+        if clause_start_before is not None and before and before[-1] not in clause_start_before:
             flipped = True
         if not negated and not flipped:
             return True
