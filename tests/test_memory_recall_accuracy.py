@@ -214,6 +214,16 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
+@pytest.mark.parametrize("text", ["我讨厌你啦", "我讨厌你！", "我喜欢你", "我最喜欢您了"])
+def test_feelings_about_the_character_are_not_saved_as_a_preference(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+def test_a_like_about_something_of_the_character_is_still_saved(memory_service):
+    facts = memory_service.extract_facts_heuristic("我喜欢你的笑容")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_你的笑容", "你的笑容")]
+
+
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
     await memory_service.process_user_message("u1", 1, "我最喜欢狗了")
     await memory_service.process_user_message("u1", 1, "你还记得我喜欢什么吗？")
