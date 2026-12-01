@@ -149,3 +149,12 @@ def test_dont_make_me_laugh_is_not_happy(ja):
 
 def test_a_laugh_is_still_happy():
     assert classify_emotion("", "笑って笑って！") == "happy"
+
+
+@pytest.mark.parametrize("ja", ["今日は特別に教えてあげるね。", "特別にあんたにだけ見せてあげる。", "格別においしいね。"])
+def test_tokubetsu_ni_is_not_cool(ja):
+    assert classify_emotion("", ja) not in ("cool", "tsundere")
+
+
+def test_a_cold_betsuni_is_still_cool():
+    assert classify_emotion("", "別に、どうでもいいけど。") == "cool"

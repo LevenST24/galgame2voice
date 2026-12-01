@@ -40,6 +40,7 @@ _JA_NEGATION_SUFFIXES = (
 )
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
+_NOT_BETSUNI = ("特", "格", "個", "区", "性", "差", "選", "判", "識", "分")
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见", "玩"),
     "怒": ("愤", "恼"),
@@ -47,6 +48,9 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "一个人": ("每", "第", "另", "同", "哪", "任何"),
     # 甘辛い is a sweet and salty taste.
     "辛い": ("甘",),
+    # 別に is a cold "whatever", but 特別に / 格別に / 個別に just say "specially" or "separately".
+    "別に": _NOT_BETSUNI,
+    "別にあんた": _NOT_BETSUNI,
 }
 # Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
 _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
