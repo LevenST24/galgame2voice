@@ -161,7 +161,7 @@ _RE_URL = re.compile(r'https?://[^\s<>()（）\[\]【】「」『』、。，！
 _RE_MARKDOWN_DECORATION = re.compile(r'\*\*|__|'+r'`+')
 _RE_JAPANESE_LAUGH_W = re.compile(
     r'(?:(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005\u3007。！？!?…～〜~、，,」』])|(?<=^))'
-    r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,})'
+    r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,}|(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005])[wｗ])'
     r'(?![A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a.])'
     r'(?=[ \t]*(?:[。！？!?、，,…～〜~」』"\'）\)】\]]|$)|[ \t]+)'
 )
@@ -177,7 +177,7 @@ def has_vocal_text(text: str | None) -> bool:
 
 
 def _strip_japanese_laugh_w(text: str) -> str:
-    """Drops net laughter (www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
+    """Drops net laughter (w, www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
     cleaned = text
     while True:
         updated = _RE_JAPANESE_LAUGH_W.sub('', cleaned)
