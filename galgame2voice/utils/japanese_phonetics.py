@@ -32,8 +32,13 @@ ENGLISH_STAGE_CUES = re.compile(
     r'clears?\s+throat|'
     r'leaves|enters|'
     r'gasp|gasps|gasping|'
+    r'looks?|looking|glances?|glancing|tilts?|tilting|turns?|turning|grins?|grinning|smirks?|smirking|'
+    r'beams?|beaming|hums?|humming|yawns?|yawning|sniffles?|sniffling|frowns?|frowning|'
+    r'mutters?|muttering|mumbles?|mumbling|hugs?|hugging|'
+    r'softly|quietly|happily|sadly|shyly|nervously|playfully|teasingly|excitedly|angrily|'
     r'happy|sad|angry|surprised|confused|gentle|tsundere|cool|neutral|excited|shy'
-    r')(?::\s*.*)?$',
+    # A few words may follow the cue: (laughs softly) (looks away) (blushing slightly) (nods, smiling).
+    r")(?:[\s,]+[a-z']+){0,5}(?::\s*.*)?$",
     re.IGNORECASE
 )
 
