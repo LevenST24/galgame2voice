@@ -358,3 +358,19 @@ test('shortcuts DOM: clicks on letterbox, quick menu, and editor never advance; 
   shortcuts.destroy();
 });
 
+
+test('shortcuts decide: a held toggle key acts once per press', () => {
+  const ctx = { stageFocused: true };
+  for (const key of ['a', 'f', 'h', 'x', 'F6', 'F7', 'F9']) {
+    assert.notEqual(decide({ type: 'keydown', key }, ctx), null, key);
+    let prevented = false;
+    const repeat = { type: 'keydown', key, repeat: true, preventDefault: () => { prevented = true; } };
+    assert.equal(decide(repeat, ctx), null, `${key} repeat`);
+    assert.equal(prevented, true, `${key} repeat still swallowed`);
+  }
+  assert.equal(decide({ type: 'keydown', key: 'h', repeat: true }, { hidden: true }), null);
+  // Holding Esc to close the LOG must not then stop the reply.
+  assert.equal(decide({ type: 'keydown', key: 'Escape', repeat: true }, {}), null);
+  // Holding Enter still reads ahead line by line.
+  assert.equal(decide({ type: 'keydown', key: 'Enter', repeat: true }, {}), 'advance');
+});
