@@ -35,6 +35,11 @@ ENGLISH_STAGE_CUES = re.compile(
     r'looks?|looking|glances?|glancing|tilts?|tilting|turns?|turning|grins?|grinning|smirks?|smirking|'
     r'beams?|beaming|hums?|humming|yawns?|yawning|sniffles?|sniffling|frowns?|frowning|'
     r'mutters?|muttering|mumbles?|mumbling|hugs?|hugging|'
+    r'leans?|leaning|holds?|holding|sits?|sitting|stands?|standing|takes?|taking|reaches?|reaching|'
+    r'steps?|stepping|pats?|patting|pokes?|poking|squeezes?|squeezing|grabs?|grabbing|covers?|covering|'
+    r'hides?|hiding|walks?|walking|runs?|running|jumps?|jumping|stares?|staring|blinks?|blinking|'
+    r'bows?|bowing|claps?|clapping|stomps?|stomping|whimpers?|whimpering|squeals?|squealing|cries|'
+    r'puffs?|puffing|points?|pointing|'
     r'softly|quietly|happily|sadly|shyly|nervously|playfully|teasingly|excitedly|angrily|'
     r'happy|sad|angry|surprised|confused|gentle|tsundere|cool|neutral|excited|shy'
     # A few words may follow the cue: (laughs softly) (looks away) (blushing slightly) (nods, smiling).
