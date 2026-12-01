@@ -75,6 +75,9 @@ _RE_JA_MANNER_ADVERB = re.compile(
     r'|こっそり|ゆっくり|きっぱり|しみじみ|おずおず|もごもご)と?'
     r'|穏やかに|淡々と|ぶっきらぼうに)'
 )
+# A short bracket that ends in a manner phrase: （からかうように） （呆れたように） （いたずらっぽく）
+# （真剣な表情で） （甘えた声で）. 会えますように (a wish) and 忘れないように (a reminder) stay voiced.
+_RE_JA_MANNER_PHRASE_END = re.compile(r'(?:[たうるく]ように|っぽく|(?:表情|顔|声|目|口調|笑顔|様子)で)$')
 # A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
 _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
 # A Chinese manner adverb in a bracket with no kana: （轻轻地笑了） （慢慢地伸出手） （小声地说）.
@@ -279,7 +282,7 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
         len(c_bare) <= 12
         and "、" not in c
         and not _RE_TERMINAL_PUNCT_CHECK.search(c)
-        and _RE_JA_SMILE_ACTION_END.search(c_bare)
+        and (_RE_JA_SMILE_ACTION_END.search(c_bare) or _RE_JA_MANNER_PHRASE_END.search(c_bare))
     ):
         return False
     if c in CHINESE_STAGE_CUE_EXACT_SET or c_bare in CHINESE_STAGE_CUE_EXACT_SET:
