@@ -222,3 +222,23 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     async with get_db(isolate_test_database) as conn:
         keys = {m.fact_key for m in await crud.list_memories(conn, user_id="u1", character_id=1)}
     assert keys == {"dislike_狗"}
+
+
+@pytest.mark.parametrize("text,value", [
+    ("我们约定好了周末去看海", "周末去看海"),
+    ("我们约定了下周去游乐园", "下周去游乐园"),
+    ("以后一起吃饭吧", "吃饭"),
+    ("下次一定要来哦", "来"),
+    ("这周末一起去酒吧", "去酒吧"),
+    ("答应我好好吃饭", "好好吃饭"),
+])
+def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(f"promise_{value}", value)]
+
+
+@pytest.mark.parametrize("text", [
+    "我们约定好了。", "我们约定过的", "你答应我的事呢", "答应我好不好", "答应我啦", "以后一起吗？", "以后一起做什么呢",
+])
+def test_words_that_promise_nothing_are_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []

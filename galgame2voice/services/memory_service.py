@@ -143,6 +143,27 @@ def _preference_value(value: str) -> str | None:
     return value or None
 
 
+# 答应我好不好 / 以后一起吗 / 以后一起做什么呢 ask instead of promising.
+_PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "什么")
+_PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "哦喔"
+
+
+def _promise_value(value: str) -> str | None:
+    """What was promised, or None when the words after the trigger promise nothing."""
+    # 你答应我的事呢 talks about a promise without saying it.
+    if value.startswith("的"):
+        return None
+    if value.endswith(("吗", "么")) or any(word in value for word in _PROMISE_QUESTION_WORDS):
+        return None
+    value = value.rstrip(_PROMISE_TRAILING_PARTICLES)
+    if value.endswith("吧") and not _trailing_ba_is_the_word(value):
+        value = value[:-1].rstrip(_PROMISE_TRAILING_PARTICLES)
+    # 我们约定好了。 / 我们约定过的: the promise is not in this clause.
+    if not value.strip("好了过的"):
+        return None
+    return value
+
+
 def _opposite_preference_key(fact_key: str) -> str | None:
     """like_猫 <-> dislike_猫: the newer statement replaces the one it contradicts."""
     if fact_key.startswith("dislike_"):
@@ -185,7 +206,8 @@ class MemoryService:
         {
             "category": "promise",
             "key_prefix": "promise_",
-            "regex": re.compile(r'(?:我们约定|答应我|这周末一起|下次一定要|以后一起)\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            # 我们约定好了周末去看海 / 我们约定了下周去游乐园: the promise follows 好了 or 了.
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|答应我|这周末一起|下次一定要|以后一起)\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
@@ -273,6 +295,10 @@ class MemoryService:
             return None
         if pat["category"] in ("preference", "taboo"):
             sanitized_val = _preference_value(sanitized_val)
+            if not sanitized_val:
+                return None
+        if pat["category"] == "promise":
+            sanitized_val = _promise_value(sanitized_val)
             if not sanitized_val:
                 return None
 
