@@ -143,6 +143,8 @@ def _preference_value(value: str) -> str | None:
     return value or None
 
 
+_PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下次一定要", "以后一起")
+_PROMISE_KEPT_TRIGGERS = "|".join(_PROMISE_KEPT_TRIGGER_WORDS)
 # 答应我好不好 / 以后一起吗 / 以后一起做什么呢 ask instead of promising.
 _PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "什么")
 _PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "哦喔"
@@ -159,7 +161,7 @@ def _promise_value(value: str) -> str | None:
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PROMISE_TRAILING_PARTICLES)
     # 我们约定好了。 / 我们约定过的: the promise is not in this clause.
-    if not value.strip("好了过的"):
+    if not value.strip("好了过的") or value in _PROMISE_KEPT_TRIGGER_WORDS:
         return None
     return value
 
@@ -207,7 +209,8 @@ class MemoryService:
             "category": "promise",
             "key_prefix": "promise_",
             # 我们约定好了周末去看海 / 我们约定了下周去游乐园: the promise follows 好了 or 了.
-            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|答应我|这周末一起|下次一定要|以后一起)\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            # 这周末一起去看电影: when and with whom are part of the promise, so they stay in it.
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|答应我|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
