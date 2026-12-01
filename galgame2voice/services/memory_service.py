@@ -192,8 +192,9 @@ class MemoryService:
         {
             "category": "identity",
             "key": "occupation",
-            # The word ends the statement: 我是医生的女儿, 我是学生会主席 and 我是老师吗 say no occupation.
-            "regex": re.compile(r'(?:我是(?:一名)?)\s*(程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生)(?=[了啦哦喔噢呀啊呢嘛哈]*(?:[\s,，。！!~、；;]|$))', re.IGNORECASE),
+            # 我是一名/一个/一位/个/名 学生. The word ends the statement: 我是医生的女儿, 我是学生会主席
+            # and 我是老师吗 say no occupation.
+            "regex": re.compile(r'(?:我是(?:一名|一个|一位|个|名)?)\s*(程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生)(?=[了啦哦喔噢呀啊呢嘛哈]*(?:[\s,，。！!~、；;]|$))', re.IGNORECASE),
             "confidence": 1.0,
         },
     ]
