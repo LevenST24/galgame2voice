@@ -225,7 +225,7 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
 
 
 @pytest.mark.parametrize("text,key,value", [
-    ("我好喜欢你", "like_你", "你"), ("我非常喜欢猫", "like_猫", "猫"), ("我真的很喜欢布丁", "like_布丁", "布丁"),
+    ("我好喜欢草莓", "like_草莓", "草莓"), ("我非常喜欢猫", "like_猫", "猫"), ("我真的很喜欢布丁", "like_布丁", "布丁"),
     ("我超喜欢下雨天", "like_下雨天", "下雨天"), ("我特别讨厌香菜", "dislike_香菜", "香菜"),
     ("我真的不喜欢苦瓜", "dislike_苦瓜", "苦瓜"), ("我也很喜欢猫", "like_猫", "猫"),
 ])
