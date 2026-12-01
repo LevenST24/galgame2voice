@@ -212,6 +212,10 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     assert pairs("我平时喜欢上他") == [("like_他", "他")]
     assert pairs("我喜欢上海") == [("like_上海", "上海")]
     assert pairs("我喜欢上网") == [("like_上网", "上网")]
+    assert pairs("我讨厌死你了") == [("dislike_你", "你")]
+    assert pairs("我喜欢死你了") == [("like_你", "你")]
+    assert pairs("我讨厌死了") == []
+    assert pairs("我讨厌死亡") == [("dislike_死亡", "死亡")]
     assert pairs("我喜欢去学校旁边那家面馆吃面，我喜欢去学校旁边那家面馆吃粉") == [
         ("like_去学校旁边那家面馆吃面", "去学校旁边那家面馆吃面"),
         ("like_去学校旁边那家面馆吃粉", "去学校旁边那家面馆吃粉"),

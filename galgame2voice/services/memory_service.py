@@ -103,17 +103,17 @@ _BA_PLACE_BOUNDARY = "去到来在进的家个"
 # 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
 # (我可能喜欢, 我才不喜欢) would store a like the player did not state.
 _PREFERENCE_ADVERB = r"(?:现在|还是|也)"
-# 我喜欢上了布丁 / 我喜欢上你了: 上 belongs to the verb. Without 了 it does only before a
-# pronoun, so 我喜欢上海 and 我喜欢上网 keep theirs.
-_LIKE_SHANG = r"(?:上了|上(?=[你您他她它]))?"
+# 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了: 上 and 死 belong to the verb.
+# They do only before 了 or a pronoun, so 我喜欢上海, 我喜欢上网 and 我讨厌死亡 keep theirs.
+_VERB_COMPLEMENT = r"(?:上了|上(?=[你您他她它])|死(?=[你您他她它了]))?"
 _LIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _LIKE_SHANG
-    + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_SHANG + r")"
+    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _VERB_COMPLEMENT
+    + r"|我超爱|我的爱好是|我平时喜欢" + _VERB_COMPLEMENT + r")"
 )
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌"
-    r"|我吃不了|我受不了)"
+    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌" + _VERB_COMPLEMENT
+    + r"|我吃不了|我受不了)"
 )
 
 
