@@ -285,3 +285,20 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
     assert clean_japanese_parentheses("（ﾄﾞｷﾄﾞｷ）") == ""
     assert not TtsStreamPipeline.is_vocal_sentence("（ﾄﾞｷﾄﾞｷ）")
     assert not TtsStreamPipeline.is_vocal_sentence("｡www")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("よろしくね(・∀・)ノ", "よろしくね"),
+        ("おはようヽ(✿ﾟ▽ﾟ)ノ", "おはよう"),
+        ("ありがと(*ﾉωﾉ)", "ありがと"),
+        ("了解(｀・ω・´)ゞ", "了解"),
+        ("やったーヾ(≧▽≦*)o", "やったー"),
+        ("わーい＼(^o^)／", "わーい"),
+        ("(・∀・)ノートを見て", "ノートを見て"),
+    ],
+)
+def test_kaomoji_arms_are_not_read_aloud(text, expected):
+    # ノ / ゞ / ヾ around a kaomoji are its arms, not words for the engine to read.
+    assert normalize_japanese_for_tts(text) == expected

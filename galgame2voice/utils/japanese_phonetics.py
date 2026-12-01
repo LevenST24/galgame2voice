@@ -298,6 +298,25 @@ def strip_reasoning_tags(text: str) -> str:
     return cleaned
 
 
+# A kaomoji's arms sit outside its brackets: ヾ(≧▽≦*)o, (・∀・)ノ, ＼(^o^)／, (｀・ω・´)ゞ,
+# and ノ can be its hands inside them: (*ﾉωﾉ). Left behind, the engine reads ノ as "no".
+_KAOMOJI_KANA = "ノヽヾゝゞ"
+_RE_KAOMOJI_WITH_ARMS = re.compile(
+    r"[ヾヽ＼\\٩ლ]*[（(]([^（）()]{1,24})[）)](?:[ゞ／/وงლ]|o(?![A-Za-z])|ノ(?![\u30a1-\u30fa\u30fc]))*"
+)
+
+
+def _strip_kaomoji_with_arms(text: str) -> str:
+    """Drops bracketed kaomoji together with the arms around them; other brackets stay."""
+    def _replace(m: re.Match) -> str:
+        face = m.group(1).translate(str.maketrans("", "", _KAOMOJI_KANA))
+        if not face.strip() or _RE_HAS_CJK_OR_KANA.search(face) or _RE_LATIN_WORD_OR_NUM.search(face):
+            return m.group(0)
+        return ""
+
+    return _RE_KAOMOJI_WITH_ARMS.sub(_replace, text)
+
+
 def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     """
     Strips stage cues and action directions enclosed in fullwidth （...）, ASCII (...),
@@ -330,6 +349,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
         return ""
 
     cleaned = _RE_ACTION_ASTERISK.sub(_replace_asterisk, cleaned)
+    cleaned = _strip_kaomoji_with_arms(cleaned)
 
     # 2. Clean parenthetical brackets (preserve inner-voice monologues before stage-cue heuristics)
     for _ in range(max_passes):
