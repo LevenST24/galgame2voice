@@ -115,9 +115,12 @@ _LIKE_TRIGGER = (
     r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?爱" + _LOVE_TO +
     r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
 )
+# 我不太喜欢猫 / 我不是很喜欢香菜 / 我一点也不喜欢: a softer or stronger 不, still a dislike.
+# 我不是不喜欢 says the opposite and matches none of these.
+_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不)"
 _DISLIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?不爱" + _LOVE_TO +
+    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"喜欢"
+    r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"爱" + _LOVE_TO +
     r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?讨厌"
     r"|我吃不了|我受不了)"
 )

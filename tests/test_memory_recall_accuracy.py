@@ -257,3 +257,16 @@ def test_ai_chi_and_an_allergy_are_stored(memory_service, text, key, value):
 ])
 def test_a_love_or_allergy_line_that_names_nothing_is_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("我不太喜欢猫", "dislike_猫", "猫"), ("我不是很喜欢香菜", "dislike_香菜", "香菜"), ("我一点也不喜欢下雨天", "dislike_下雨天", "下雨天"),
+    ("我也不太喜欢吃辣", "dislike_吃辣", "吃辣"), ("我不太爱吃青椒", "dislike_吃青椒", "吃青椒"),
+])
+def test_a_softened_dislike_is_stored(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
+def test_a_double_negative_is_not_a_dislike(memory_service):
+    assert memory_service.extract_facts_heuristic("我不是不喜欢猫") == []
