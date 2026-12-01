@@ -41,6 +41,8 @@ _NICKNAME_NON_NAME_STARTS = (
     # 早苗 and 明日香 are still names.
     "醒", "个", "早点", "晚点", "早上", "晚上", "中午", "下午", "今天", "明天", "后天",
     "待会", "等会", "一会",
+    # 你叫我有事吗: asks why the player was called. Whole words, so 有希 is still a name.
+    "有事", "有什么",
     # 叫我名字就好 / 叫我全名: how to address the player, not the name itself.
     "名字", "全名", "大名",
 )
