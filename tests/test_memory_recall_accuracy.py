@@ -214,6 +214,19 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
+@pytest.mark.parametrize("text", ["我是老师的学生", "我是医生的女儿", "我是学生会长", "我是前辈的后辈", "我是店长推荐的"])
+def test_an_occupation_word_inside_a_longer_phrase_is_not_the_players_job(memory_service, text):
+    assert [f for f in memory_service.extract_facts_heuristic(text) if f["fact_key"] == "occupation"] == []
+
+
+@pytest.mark.parametrize("text,job", [
+    ("我是老师啦", "老师"), ("我是一名老师。", "老师"), ("我是学生，你呢", "学生"), ("我是大学生", "大学生"),
+])
+def test_an_occupation_that_ends_the_clause_is_saved(memory_service, text, job):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("occupation", job)]
+
+
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
     await memory_service.process_user_message("u1", 1, "我最喜欢狗了")
     await memory_service.process_user_message("u1", 1, "你还记得我喜欢什么吗？")

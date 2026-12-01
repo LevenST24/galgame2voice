@@ -152,6 +152,10 @@ def _opposite_preference_key(fact_key: str) -> str | None:
     return None
 
 
+# 我是学生 / 我是老师啦, but not 我是老师的学生 or 我是学生会长: the word must end the clause.
+_OCCUPATION_END = r"(?=[\s,，。！!？?~～〜…、；：啊呀哦呢嘛啦了哈哟喔噢吧]|$)"
+
+
 class MemoryService:
     """
     Manages long-term conversational fact extraction, SQLite persistence,
@@ -192,7 +196,7 @@ class MemoryService:
         {
             "category": "identity",
             "key": "occupation",
-            "regex": re.compile(r'(?:我是(?:一名)?)\s*(程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我是(?:一名)?)\s*(程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生)' + _OCCUPATION_END, re.IGNORECASE),
             "confidence": 1.0,
         },
     ]
