@@ -64,6 +64,16 @@ _JA_LOOK_CUES = frozenset({
     "ドヤ", "どや", "ドヤァ", "てへぺろ", "テヘペロ", "てへっ", "テヘッ", "てへ", "テヘ",
     "半泣き", "号泣", "泣き笑い", "意味深", "棒読み", "うるうる", "ウルウル",
 })
+# A bracket that is only a manner adverb: （ぼそっと） （ぽつりと） （にっこり） （そっと） （ボソリ）.
+# Short mimetic words need their と, since （はっ） and （ほっ） are voiced gasps; ちょっと, きっと,
+# ずっと and やっと are spoken words and are not listed.
+_RE_JA_MANNER_ADVERB = re.compile(
+    r'(?:(?:ぼそっ|ぽつっ|にこっ|にやっ|くすっ|ちらっ|じっ|じーっ|そっ|さらっ|しれっ|ぎゅっ|きゅっ|ぷいっ|むすっ'
+    r'|はっ|ほっ|すっ|ぱっ|ふっ|くるっ|ぺこっ|こくっ|びくっ|ぴくっ|ふわっ)と'
+    r'|(?:ぼそり|ぼそぼそ|ぽつり|ぽつりぽつり|にこり|にっこり|にやり|くすり|ちらり|くるり|ぺこり|こくり|びくり'
+    r'|こっそり|ゆっくり|きっぱり|しみじみ|おずおず|もごもご)と?'
+    r'|穏やかに|淡々と|ぶっきらぼうに)'
+)
 # A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
 _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
 # A Chinese manner adverb in a bracket with no kana: （轻轻地笑了） （慢慢地伸出手） （小声地说）.
@@ -254,6 +264,8 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     if _RE_ONE_KANJI.fullmatch(c_bare):
         return False
     if c_bare in _JA_LOOK_CUES or _RE_JA_FACE_LOOK.fullmatch(c_bare):
+        return False
+    if _RE_JA_MANNER_ADVERB.fullmatch(_fold_katakana_to_hiragana(c_bare)):
         return False
 
     # Strip exact action cue nouns/phrases across Japanese and Chinese.
