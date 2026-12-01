@@ -571,6 +571,8 @@ async def test_gemini_reverse_proxy_passes_connectivity_and_strips_chat_penaltie
     ("zhipu", '{"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语。"}}'),
     ("qwen", '{"code":"DataInspectionFailed","message":"Input data may contain inappropriate content."}'),
     ("openai", '{"error":{"message":"Your request was rejected as a result of our safety system.","code":"content_policy_violation"}}'),
+    ("openai", '{"error":{"message":"Invalid prompt: your prompt was flagged as potentially violating our usage policy.",'
+               '"type":"invalid_request_error","code":"invalid_prompt"}}'),
 ])
 def test_a_request_blocked_by_content_review_does_not_blame_the_key_or_address(provider_id, body):
     diag = diagnose_llm_error(body, provider_id=provider_id, status_code=400, raw_body=body)

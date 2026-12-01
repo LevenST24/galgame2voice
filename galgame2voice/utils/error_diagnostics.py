@@ -782,6 +782,7 @@ _CONTENT_REJECTED_MARKERS = (
     "considered high risk",
     "content_policy_violation",
     "rejected as a result of our safety system",
+    "violating our usage policy",
     "responsibleaipolicyviolation",
     "datainspectionfailed",
     "data_inspection_failed",
