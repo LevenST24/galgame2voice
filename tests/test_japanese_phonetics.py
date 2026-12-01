@@ -285,3 +285,16 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
     assert clean_japanese_parentheses("（ﾄﾞｷﾄﾞｷ）") == ""
     assert not TtsStreamPipeline.is_vocal_sentence("（ﾄﾞｷﾄﾞｷ）")
     assert not TtsStreamPipeline.is_vocal_sentence("｡www")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("乃愛《のあ》だよ", "のあだよ"), ("｜乃愛《のあ》", "のあ"), ("|乃愛《のあ》だよ", "のあだよ"),
+    ("本気《マジ》で？", "マジで？"), ("生徒会長｜白雪《しらゆき》さん", "生徒会長しらゆきさん"), ("「今日《きょう》は」", "「きょうは」"),
+])
+def test_web_novel_ruby_is_read_once(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+def test_ruby_shorter_than_its_kanji_run_keeps_the_kanji():
+    # Without ｜ the base is the whole kanji run, so a short reading only drops the ruby.
+    assert normalize_japanese_for_tts("生徒会長白雪《しらゆき》") == "生徒会長白雪"

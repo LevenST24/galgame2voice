@@ -399,6 +399,9 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 INLINE_FURIGANA_PATTERN = re.compile(
     r'([一-龥々]+)[（\(]([ぁ-んァ-ヶー]+)[）\)]'
 )
+# Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
+# base is the kanji run before 《.
+INLINE_RUBY_PATTERN = re.compile(r'[|｜]([^|｜《》\s]{1,20})《([ぁ-んァ-ヶー]+)》|([一-龥々]+)《([ぁ-んァ-ヶー]+)》')
 
 # Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
 # (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)
@@ -546,6 +549,7 @@ def normalize_japanese_furigana(text: str) -> str:
     Substitutes inline furigana bracket patterns with the target kana pronunciation.
     e.g., "乃愛（のあ）" -> "のあ"
           "李空(りく)" -> "りく"
+          "乃愛《のあ》" / "｜本気《マジ》" -> "のあ" / "マジ"
     Preserves preceding kanji when the bracket is not spoken dialogue
     (a stage cue or laugh such as 先生（ふふっ）, 先生（うふふっ）)
     or the reading is shorter than the preceding kanji run
@@ -563,6 +567,14 @@ def normalize_japanese_furigana(text: str) -> str:
             return kana
         return kanji
 
+    def _replace_ruby(match: re.Match) -> str:
+        # The base is read as its ruby, so keep only one of them: 乃愛《のあ》 is のあ, not のあのあ.
+        if match.group(1) is not None:
+            return match.group(2)
+        kanji, kana = match.group(3), match.group(4)
+        return kana if len(kanji) <= len(kana) else kanji
+
+    text = INLINE_RUBY_PATTERN.sub(_replace_ruby, text)
     return INLINE_FURIGANA_PATTERN.sub(_replace_furigana, text)
 
 
