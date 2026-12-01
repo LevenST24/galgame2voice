@@ -103,13 +103,15 @@ _BA_PLACE_BOUNDARY = "去到来在进的家个"
 # 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
 # (我可能喜欢, 我才不喜欢) would store a like the player did not state.
 _PREFERENCE_ADVERB = r"(?:现在|还是|也)"
+# 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜: how much, not whether.
+_PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真)"
 _LIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢(?:上了)?"
+    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?喜欢(?:上了)?"
     r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
 )
 _DISLIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌"
+    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?不喜欢"
+    r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?讨厌"
     r"|我吃不了|我受不了)"
 )
 
