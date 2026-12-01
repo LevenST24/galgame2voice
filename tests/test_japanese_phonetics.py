@@ -303,3 +303,16 @@ def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
 ])
 def test_a_bracketed_smile_or_glance_sound_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（なでなで）いい子", "いい子"), ("（こくり）うん", "うん"), ("（うとうと）", ""), ("（キリッ）任せて", "任せて"),
+    ("（しゅん）ごめん", "ごめん"),
+])
+def test_a_bracketed_word_for_a_gesture_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（ちゅっ）", "（てへっ）", "なでなでして"])
+def test_a_sound_the_character_makes_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text.strip("（）")
