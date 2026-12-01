@@ -190,6 +190,56 @@ _RE_BROKEN_NEXT_FIELD = re.compile(
 )
 
 
+def _drop_trailing_commas(raw_json: str) -> str:
+    """Removes a comma that is followed only by whitespace and } or ], outside strings."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    pending_comma = -1
+    for ch in raw_json:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            pending_comma = -1
+        elif ch == ",":
+            pending_comma = len(out)
+        elif ch in "}]":
+            if pending_comma >= 0:
+                del out[pending_comma]
+            pending_comma = -1
+        elif not ch.isspace():
+            pending_comma = -1
+        out.append(ch)
+    return "".join(out)
+
+
+def loads_line_json(raw_json: str) -> Any:
+    """Parses one object of the reply, forgiving what models often get wrong.
+
+    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}) and
+    unescaped quotes in zh/ja (他说"早上好") are accepted. Raises ValueError otherwise.
+    """
+    try:
+        return json.loads(raw_json, strict=False)
+    except ValueError as first_error:
+        candidates = [_drop_trailing_commas(raw_json)]
+        candidates.append(repair_line_quotes(candidates[0]))
+        for candidate in candidates:
+            if candidate == raw_json:
+                continue
+            try:
+                return json.loads(candidate, strict=False)
+            except ValueError:
+                continue
+        raise first_error
+
+
 def _escape_inner_quotes(inner: str) -> str:
     out: list[str] = []
     escaped = False
@@ -420,17 +470,14 @@ class LineScanner:
             return
         raw_json = "".join(raw_chars)
         try:
-            obj = json.loads(raw_json)
+            # 他说"早上好"就走了。: the same repair a lines element gets.
+            obj = loads_line_json(raw_json)
         except Exception as e:
-            try:
-                # 他说"早上好"就走了。: the same repair a lines element gets.
-                obj = json.loads(repair_line_quotes(raw_json))
-            except Exception:
-                # The lines after one that does not parse are still read.
-                self._after_flat_line_root = True
-                self.issues.append(f"JSON decode error in line {self._line_ordinal}: {e}")
-                self._line_ordinal += 1
-                return
+            # The lines after one that does not parse are still read.
+            self._after_flat_line_root = True
+            self.issues.append(f"JSON decode error in line {self._line_ordinal}: {e}")
+            self._line_ordinal += 1
+            return
         if not isinstance(obj, dict) or "lines" in obj:
             return
         self._after_flat_line_root = True
@@ -678,19 +725,11 @@ class LineScanner:
                         self._elem_chars = []
                         parsed_ok = False
                         try:
-                            obj = json.loads(raw_json)
+                            obj = loads_line_json(raw_json)
                             parsed_ok = True
                         except Exception as e:
-                            repaired = repair_line_quotes(raw_json)
-                            if repaired != raw_json:
-                                try:
-                                    obj = json.loads(repaired)
-                                    parsed_ok = True
-                                except Exception:
-                                    pass
-                            if not parsed_ok:
-                                line = None
-                                line_issues = [f"JSON decode error in line {self._line_ordinal}: {e}"]
+                            line = None
+                            line_issues = [f"JSON decode error in line {self._line_ordinal}: {e}"]
 
                         if parsed_ok:
                             line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
@@ -788,7 +827,7 @@ class LineScanner:
                     self._in_tts = False
                     self._tts_chars = []
                     try:
-                        obj = json.loads(raw_json)
+                        obj = loads_line_json(raw_json)
                         if isinstance(obj, dict):
                             self.tts = obj
                         else:
