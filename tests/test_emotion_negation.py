@@ -122,3 +122,12 @@ def test_humming_is_not_tsundere(zh, emotion):
 
 def test_a_huff_is_still_tsundere():
     assert classify_emotion("哼，才不是为了你。", "") == "tsundere"
+
+
+@pytest.mark.parametrize("ja", ["ふんふん♪", "ふんふーん、いい天気。", "ふん♪"])
+def test_japanese_humming_is_not_cool(ja):
+    assert classify_emotion("", ja) != "cool"
+
+
+def test_a_japanese_huff_is_still_cool():
+    assert classify_emotion("", "ふん、くだらないわね。") == "cool"

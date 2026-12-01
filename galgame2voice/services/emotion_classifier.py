@@ -46,9 +46,10 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     # 一个人 is "alone"; 每一个人 / 第一个人 / 另一个人 / 同一个人 are not.
     "一个人": ("每", "第", "另", "同", "哪", "任何"),
 }
-# Words that read wrong when something follows: 哼哼~ / 哼着歌 hum, not huff.
+# Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
 _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     "哼": ("哼", "着", "歌", "唱", "了一首"),
+    "ふん": ("ふん", "ふー", "♪"),
 }
 # 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
 # 我最讨厌虫子了 dislikes something and is not shy.
