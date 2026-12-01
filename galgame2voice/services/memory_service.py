@@ -29,7 +29,7 @@ _RE_KEY_PREFIX = re.compile(r"^(?:dislike_|like_|promise_)")
 _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
 # A fact ends where the sentence does, and also at the marks people add after it in chat:
 # 叫我小明～, 我叫小明……, 叫我小明♪, 我叫小明(笑).
-_FACT_STOPS = r"\s,，。！!？?~～…；、♪♡♥☆★（("
+_FACT_STOPS = r"\s,，。！!？?~～〜…；、♪♡♥☆★（("
 _FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
 _FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
 # 我喜欢「孤独摇滚」 / 我叫小明」: quote marks around a fact are not part of it.
