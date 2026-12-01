@@ -158,3 +158,15 @@ def test_tokubetsu_ni_is_not_cool(ja):
 
 def test_a_cold_betsuni_is_still_cool():
     assert classify_emotion("", "別に、どうでもいいけど。") == "cool"
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("さっき来たばかりだよ。", "shy"), ("ゲームばかりしてないで。", "shy"), ("ばかばかしい。", "shy"),
+    ("怒涛の展開だね。", "angry"),
+])
+def test_bakari_and_dotou_are_not_a_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+def test_a_shy_baka_is_still_shy():
+    assert classify_emotion("", "ばか！見ないでよ。") == "shy"

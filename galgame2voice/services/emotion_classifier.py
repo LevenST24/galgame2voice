@@ -60,6 +60,9 @@ _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
     # 笑わせないで / 笑わせるな scoffs: "don't make me laugh".
     "笑": ("わせないで", "わせるな"),
+    # ばかり means "only" or "just now" (来たばかり), and ばかばかしい "absurd"; 怒涛 is a surge.
+    "ばか": ("り", "しい", "ばかしい"),
+    "怒": ("涛",),
 }
 # 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
 # 我最讨厌虫子了 dislikes something and is not shy.
