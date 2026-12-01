@@ -95,10 +95,11 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
 # particle (我最喜欢狗了, 我喜欢猫吧) is not part of the thing liked.
 _PREFERENCE_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么")
 _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
-# 我喜欢这样 / 我讨厌那个: the thing is only pointed at, and means nothing in a later chat.
-# 我喜欢这个游戏 names it and is kept.
+# 我喜欢这样 / 我讨厌那个 / 我喜欢他 / 我吃不了这么多: the thing is only pointed at, and
+# means nothing in a later chat. 我喜欢这个游戏 names it and is kept.
 _PREFERENCE_POINTING_WORDS = (
     "这", "那", "这样", "那样", "这个", "那个", "这些", "那些", "这种", "那种", "这样子", "那样子",
+    "这么多", "那么多", "他", "她", "它", "他们", "她们", "它们", "自己", "大家",
 )
 # 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
 # 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
