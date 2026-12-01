@@ -131,3 +131,21 @@ def test_japanese_humming_is_not_cool(ja):
 
 def test_a_japanese_huff_is_still_cool():
     assert classify_emotion("", "ふん、くだらないわね。") == "cool"
+
+
+@pytest.mark.parametrize("ja", ["辛いものが好きなの。", "辛いカレーは苦手かも。", "甘辛いタレがいいね。"])
+def test_spicy_food_is_not_sad(ja):
+    assert classify_emotion("", ja) != "sad"
+
+
+def test_a_hard_time_is_still_sad():
+    assert classify_emotion("", "辛いね、ずっと一人で頑張ってたんだ。") == "sad"
+
+
+@pytest.mark.parametrize("ja", ["笑わせないで。", "笑わせるなよ。"])
+def test_dont_make_me_laugh_is_not_happy(ja):
+    assert classify_emotion("", ja) != "happy"
+
+
+def test_a_laugh_is_still_happy():
+    assert classify_emotion("", "笑って笑って！") == "happy"
