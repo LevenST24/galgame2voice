@@ -222,3 +222,13 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     async with get_db(isolate_test_database) as conn:
         keys = {m.fact_key for m in await crud.list_memories(conn, user_id="u1", character_id=1)}
     assert keys == {"dislike_狗"}
+
+
+@pytest.mark.parametrize("text", ["我喜欢这样", "我讨厌那样子", "我喜欢这个！", "我不喜欢那种"])
+def test_a_like_that_only_points_at_something_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+def test_a_like_that_names_what_it_points_at_is_stored(memory_service):
+    facts = memory_service.extract_facts_heuristic("我喜欢这个游戏")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_这个游戏", "这个游戏")]
