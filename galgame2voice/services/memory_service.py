@@ -141,6 +141,13 @@ def _trailing_ba_is_the_word(value: str) -> bool:
     return False
 
 
+# 我喜欢你 / 我讨厌你 / 我喜欢这个: a person or a pointing word, with nothing a later chat can recall.
+_PREFERENCE_POINTING_WORDS = frozenset({
+    "你", "你们", "他", "她", "它", "他们", "她们", "它们", "人家", "大家", "自己",
+    "这", "那", "这个", "那个", "这些", "那些", "这样", "那样", "这种", "那种", "这里", "那里", "这儿", "那儿",
+})
+
+
 def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     """The liked or disliked thing in a statement, or None when the clause is a question.
 
@@ -162,7 +169,7 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
     # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
-    if value in _LOVE_TO_VERBS:
+    if value in _LOVE_TO_VERBS or value in _PREFERENCE_POINTING_WORDS:
         return None
     if closes_with_de and len(value) > 1 and value.endswith("的"):
         value = value[:-1]

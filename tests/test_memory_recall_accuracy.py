@@ -270,3 +270,15 @@ def test_a_softened_dislike_is_stored(memory_service, text, key, value):
 
 def test_a_double_negative_is_not_a_dislike(memory_service):
     assert memory_service.extract_facts_heuristic("我不是不喜欢猫") == []
+
+
+@pytest.mark.parametrize("text", ["我喜欢你", "我最喜欢你了", "我讨厌你！", "我喜欢这个", "我讨厌这样", "我喜欢它", "我讨厌他"])
+def test_a_like_of_you_or_this_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key", [
+    ("我喜欢你的声音", "like_你的声音"), ("我喜欢这家店", "like_这家店"), ("我讨厌这种感觉", "dislike_这种感觉"),
+])
+def test_a_thing_named_with_you_or_this_is_still_stored(memory_service, text, key):
+    assert [f["fact_key"] for f in memory_service.extract_facts_heuristic(text)] == [key]
