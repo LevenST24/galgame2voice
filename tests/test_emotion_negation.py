@@ -113,3 +113,13 @@ def test_telling_someone_not_to_feel_it_is_not_that_feeling(zh):
 )
 def test_the_feeling_itself_still_counts_next_to_a_comfort_word(zh, expected):
     assert classify_emotion(zh, "") == expected
+
+
+@pytest.mark.parametrize("ja", ["泣くなよ。", "泣くなって！", "笑うな！", "怒るなよ。"])
+def test_telling_someone_not_to_in_japanese_is_not_that_feeling(ja):
+    assert classify_emotion("", ja) not in {"sad", "happy", "angry"}
+
+
+@pytest.mark.parametrize("ja, expected", [("泣くなあ……", "sad"), ("寂しいな。", "sad"), ("嬉しいなあ！", "happy")])
+def test_a_sentence_final_na_is_not_a_prohibition(ja, expected):
+    assert classify_emotion("", ja) == expected

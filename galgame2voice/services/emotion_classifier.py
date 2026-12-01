@@ -41,6 +41,10 @@ _JA_NEGATION_SUFFIXES = (
     "しくない", "しくなかった", "しくなく", "しくありません",
     "まない", "らない", "わない", "ってない", "っていない",
 )
+# A verb said with the prohibitive な tells the other person not to: 泣くな / 笑うなよ / 怒るなって.
+# Only dictionary-form verbs take it, so 寂しいな / 嬉しいなあ stay as they are.
+_JA_PROHIBITIVE_VERBS = {"泣く": "", "怒る": "", "怒": "る", "喜ぶ": "", "笑": "う"}
+_RE_JA_PROHIBITIVE = re.compile(r"^な(?:よ|って|$|[、。！!？?…〜~ 　」』）)\n])")
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
@@ -243,6 +247,9 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
         before = text[max(0, start - 6):start]
         after = text[start + len(keyword):]
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
+        stem_end = _JA_PROHIBITIVE_VERBS.get(keyword)
+        if stem_end is not None and after.startswith(stem_end) and _RE_JA_PROHIBITIVE.match(after[len(stem_end):]):
+            negated = True
         if not negated and not (excluded and before.endswith(excluded)):
             return True
         start = text.find(keyword, start + 1)
