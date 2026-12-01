@@ -95,6 +95,7 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
 # particle (我最喜欢狗了, 我喜欢猫吧) is not part of the thing liked.
 _PREFERENCE_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么")
 _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
+_PROMISE_FILLERS = frozenset({"好", "好不好", "行", "行不行", "可以", "可不可以", "说好"})
 # 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
 # 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
@@ -274,6 +275,12 @@ class MemoryService:
         if pat["category"] in ("preference", "taboo"):
             sanitized_val = _preference_value(sanitized_val)
             if not sanitized_val:
+                return None
+        elif pat["category"] == "promise":
+            # 答应我好吗 / 我们约定好了 / 你答应我的事呢 name no plan, and 这周末一起去看电影吧
+            # is the same plan as 这周末一起去看电影.
+            sanitized_val = _preference_value(sanitized_val)
+            if not sanitized_val or sanitized_val in _PROMISE_FILLERS:
                 return None
 
         if "key" in pat:

@@ -214,6 +214,22 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
+@pytest.mark.parametrize("text", ["答应我好吗", "我们约定好了", "你答应我的事呢", "这周末一起吗？", "答应我好不好"])
+def test_words_after_a_promise_trigger_that_name_no_plan_are_not_saved(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("这周末一起去看电影吧", "promise_去看电影", "去看电影"),
+    ("下次一定要一起去海边哦", "promise_一起去海边", "一起去海边"),
+    ("我们约定明天见面", "promise_明天见面", "明天见面"),
+    ("这周末一起去酒吧", "promise_去酒吧", "去酒吧"),
+])
+def test_a_promise_keeps_the_plan_without_the_particle(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
     await memory_service.process_user_message("u1", 1, "我最喜欢狗了")
     await memory_service.process_user_message("u1", 1, "你还记得我喜欢什么吗？")
