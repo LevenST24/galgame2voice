@@ -82,6 +82,11 @@ class TestAffectionLevelAndScoring:
             "我不是那么喜欢你",
             "你不那么可爱",
             "你不够温柔",
+            "你可爱个鬼",
+            "你哪里可爱了",
+            "可爱什么啊",
+            "你以为你很可爱吗",
+            "别以为你很可爱",
         ],
     )
     def test_negated_compliments_and_preferences_earn_only_the_base_point(self, affection_service, text):
@@ -89,7 +94,8 @@ class TestAffectionLevelAndScoring:
 
     @pytest.mark.parametrize(
         "text",
-        ["你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "虽然今天心情不好，但夏目真可爱", "你今天特别可爱", "我特别喜欢你"],
+        ["你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "虽然今天心情不好，但夏目真可爱", "你今天特别可爱", "我特别喜欢你",
+         "谢谢你什么都帮我", "我还以为你会生气，你真温柔"],
     )
     def test_double_negatives_and_positive_clauses_still_count_as_compliments(self, affection_service, text):
         points, reasons = affection_service.calculate_turn_points(user_text=text)

@@ -25,8 +25,12 @@ _NEGATED_PREFIX_RE = re.compile(
     r"(?:(?<!不)(?<!并非)(?<!不是)(?<!不得)(?<!不能)"
     r"(?:不(?:是|太)?(?:那么|这么)|不|没|没有|(?<!特)别|莫|勿|未|甭)"
     r"(?:是|算|(?:觉得|认为)[你您她他]?|喜欢|爱|太|很|真|挺|怎么|会|能|想|肯|配|要|许|准|特别|再|够){0,3}"
-    r"|算不上|谈不上|称不上|谁说(?:你|她|他|我)?|讨厌|最烦|恨透(?:了)?)$"
+    r"|算不上|谈不上|称不上|谁说(?:你|她|他|我)?|讨厌|最烦|恨透(?:了)?"
+    # Teasing asks it back: "你哪里可爱了", "别以为你很可爱".
+    r"|哪里|哪儿|以为(?:你|您|她|他|自己)?(?:很|真|挺|有多|多)?)$"
 )
+# ...or says it right after the word: "你可爱个鬼", "可爱什么啊". "谢谢你什么都帮我" still thanks.
+_MOCKING_SUFFIX_RE = re.compile(r"(?:个(?:鬼|屁|头|毛)|什么(?![都也]))")
 
 
 def _has_unnegated_keyword(text: str, keywords: list[str]) -> bool:
@@ -36,7 +40,10 @@ def _has_unnegated_keyword(text: str, keywords: list[str]) -> bool:
             keyword = keyword.lower()
             pos = clause.find(keyword)
             while pos != -1:
-                if not _NEGATED_PREFIX_RE.search(clause[max(0, pos - 10) : pos]):
+                negated = _NEGATED_PREFIX_RE.search(clause[max(0, pos - 10) : pos]) or _MOCKING_SUFFIX_RE.match(
+                    clause, pos + len(keyword)
+                )
+                if not negated:
                     return True
                 pos = clause.find(keyword, pos + len(keyword))
     return False
