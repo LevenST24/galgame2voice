@@ -239,7 +239,7 @@ def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
 
 
 @pytest.mark.parametrize("text", [
-    "我们约定好了。", "我们约定过的", "你答应我的事呢", "答应我好不好", "答应我啦", "以后一起吗？", "以后一起做什么呢",
+    "我们约定好了。", "我们约定过的", "你答应我的事呢", "答应我好不好", "答应我啦", "以后一起吗？", "以后一起做什么呢", "答应我一件事。", "答应我一个要求",
     "以后一起吧",
 ])
 def test_words_that_promise_nothing_are_not_stored(memory_service, text):

@@ -163,6 +163,9 @@ def _promise_value(value: str) -> str | None:
     # 我们约定好了。 / 我们约定过的: the promise is not in this clause.
     if not value.strip("好了过的") or value in _PROMISE_KEPT_TRIGGER_WORDS:
         return None
+    # 答应我一件事: the promise itself comes in the next sentence.
+    if value in ("一件事", "件事", "一个要求", "一个请求"):
+        return None
     return value
 
 
