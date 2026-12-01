@@ -792,6 +792,10 @@ def _diagnose_context_length_exceeded(
         "exceeds maximum number of tokens",
         "token count exceeds",
         "token limit exceeded",
+        "exceeded model token limit",  # Moonshot (Kimi)
+        "range of input length",  # Qwen (DashScope)
+        "max_seq_len",  # SiliconFlow
+        "prompt 超长",  # Zhipu (GLM) code 1261
     )
     is_context_exceeded = (
         any(kw in raw_lower for kw in context_keywords)
