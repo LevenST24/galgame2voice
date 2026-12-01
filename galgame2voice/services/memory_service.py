@@ -37,7 +37,11 @@ _NICKNAME_NON_NAME_STARTS = (
     "什么", "啥", "谁", "怎么",
     # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
     "出来", "出去", "进来", "进去", "上来", "上去", "下来", "下去", "上楼", "下楼",
+    # 我叫醒你了 / 我叫外卖了 / 叫我名字就好 / 叫我全名.
+    "醒", "外卖", "名字", "全名", "大名",
 )
+# 我叫车了 / 叫我小名就行: only as the whole capture, since 车 and 小名 can start a real name.
+_NICKNAME_NON_NAMES = frozenset({"车", "小名", "昵称"})
 # Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
 # A capture made only of these words is not a name.
 _NICKNAME_ENDINGS = (
@@ -88,6 +92,7 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
     spoken = text[match.start(1):match.end()]
     return not (
         value.startswith(_NICKNAME_NON_NAME_STARTS) or spoken.startswith(_NICKNAME_NON_NAME_STARTS)
+        or value in _NICKNAME_NON_NAMES
     )
 
 
