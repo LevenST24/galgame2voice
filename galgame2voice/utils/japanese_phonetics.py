@@ -54,6 +54,7 @@ _RE_JA_DIRECTION_START = re.compile(
     r'^(?:頬|頭|耳|肩|胸|髪|唇|指|腕|背中|そっと|少し|小さく|ぎゅっと|優しく|静かに|軽く|[^、。！？!?…]{1,6}そうに)'
 )
 _RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|ながら)$')
+_RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
 STAGE_CUE_EXACT_SET = {
@@ -229,6 +230,10 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
 
     # Bare string without surrounding punctuation / ellipses / whitespace
     c_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', c).strip()
+
+    # One kanji alone in brackets is a mood mark like （照） （焦） （驚）, never a spoken line.
+    if _RE_ONE_KANJI.fullmatch(c_bare):
+        return False
 
     # Strip exact action cue nouns/phrases across Japanese and Chinese.
     # Longer laughs (わははっ, うふふっと, フフフ, うふふっ…) are cues too, in any position.

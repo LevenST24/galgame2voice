@@ -303,3 +303,18 @@ def test_a_bracketed_stage_direction_is_not_voiced(text, spoken):
 ])
 def test_a_bracketed_line_that_is_speech_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("ふふっ（照）", "ふふっ"), ("えっ（焦）", "えっ"), ("うぅ（恥）", "うぅ"),
+    ("（驚）本当？", "本当？"), ("ありがとう（嬉）", "ありがとう"), ("そっか（悲…）", "そっか"),
+])
+def test_a_one_kanji_mood_mark_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("乃愛（のあ）", "のあ"), ("（はい）", "はい"), ("（嫌だ）", "嫌だ"),
+])
+def test_a_bracket_with_more_than_one_kanji_still_follows_the_usual_rules(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
