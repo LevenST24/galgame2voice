@@ -33,11 +33,11 @@ _RE_NEGATED_TAIL = re.compile(
     r"(?:(?:不|不要|没|没有|(?<!特)别再?|并不)(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?|(?<!是)并?不是)$"
 )
 # Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない,
-# and the tsundere 嬉しくなんかない / 嬉しくもない.
+# the tsundere 嬉しくなんかない / 嬉しくもない, and 泣くもんか ("I won't cry").
 _JA_NEGATION_SUFFIXES = (
     "くない", "くなかった", "くなく", "くありません", "くなんか", "くなんて", "くもない",
     "しくない", "しくなかった", "しくなく", "しくありません", "しくなんか", "しくなんて", "しくもない",
-    "まない", "らない", "わない", "ってない", "っていない",
+    "まない", "らない", "わない", "ってない", "っていない", "もんか", "ものか",
 )
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
@@ -52,6 +52,8 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     # 別に is a cold "whatever", but 特別に / 格別に / 個別に just say "specially" or "separately".
     "別に": _NOT_BETSUNI,
     "別にあんた": _NOT_BETSUNI,
+    # ふふん is a smug "heh", not a cold huff.
+    "ふん": ("ふ",),
 }
 # Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
 _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
