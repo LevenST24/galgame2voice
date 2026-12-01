@@ -651,3 +651,16 @@ def test_bracketed_emotion_plain_text_and_legacy_format_unchanged() -> None:
         assert legacy_res.tts == {"speed": 1.0, "temp": 0.95, "emotion": "gentle"}
         assert legacy_res.truncated is False
 
+
+
+def test_a_line_with_the_long_field_names_is_kept() -> None:
+    text = '{"lines":[{"chinese":"你好呀","japanese":"こんにちは","emotion":"happy"},{"zh":"嗯","ja":"うん"}]}'
+    scanner = LineScanner()
+    for i in range(0, len(text), 3):
+        scanner.feed(text[i:i + 3])
+    result = scanner.finish()
+
+    assert [(line.zh, line.ja, line.emotion) for line in result.lines] == [
+        ("你好呀", "こんにちは", "happy"),
+        ("嗯", "うん", None),
+    ]

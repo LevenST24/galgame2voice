@@ -77,8 +77,9 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
         issues.append(f"non-object element at ordinal {ordinal} skipped: {type(obj).__name__}")
         return None, issues
 
-    raw_zh = obj.get("zh")
-    raw_ja = obj.get("ja")
+    # Some models keep the legacy field names inside a line; read them rather than drop the line.
+    raw_zh = obj.get("zh") if obj.get("zh") is not None else obj.get("chinese")
+    raw_ja = obj.get("ja") if obj.get("ja") is not None else obj.get("japanese")
 
     # Validate zh
     if raw_zh is None:
