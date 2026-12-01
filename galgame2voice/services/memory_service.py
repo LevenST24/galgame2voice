@@ -38,6 +38,9 @@ _NICKNAME_NON_NAME_STARTS = (
     # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
     "出来", "出去", "进来", "进去", "上来", "上去", "下来", "下去", "上楼", "下楼",
 )
+# What ends a name or a liked thing. A Chinese keyboard types ～ and …, not ~ and ...,
+# so 我叫小雪～ is 小雪 and 我喜欢猫… is 猫.
+_FACT_BREAKS = r"\s,，。！!？?~～〜…、；："
 # Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
 # A capture made only of these words is not a name.
 _NICKNAME_ENDINGS = (
@@ -45,7 +48,7 @@ _NICKNAME_ENDINGS = (
     r'|哈|吗|么|呗|噢|哟|喂|嘿)*'
 )
 # 有事你叫我就行, 你叫我好了: nothing but those words follows the trigger, so no name was said.
-_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)')
+_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r'(?:[' + _FACT_BREAKS + r']|$)')
 # 我最喜欢的是猫, 我喜欢的动漫是孤独摇滚: the fact is what follows 是.
 _WHAT_I_MEAN_IS = r'(?!的[^\s,，。！!？?~是不]{0,6}不[^\s,，。！!？?~是]{0,5}是)(?:的[^\s,，。！!？?~是]{0,6}是)?'
 
@@ -164,28 +167,28 @@ class MemoryService:
         {
             "category": "nickname",
             "key": "player_name",
-            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的名字是|叫我)\s*([^\s,，。！!？?~]+?)' + _NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的名字是|叫我)\s*([^' + _FACT_BREAKS + r']+?)' + _NICKNAME_ENDINGS + r'(?:[' + _FACT_BREAKS + r']|$)', re.IGNORECASE),
             "confidence": 1.0,
         },
         # 2. Preferences (Likes)
         {
             "category": "preference",
             "key_prefix": "like_",
-            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _FACT_BREAKS + r']+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3. Dislikes / Taboos
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _FACT_BREAKS + r']+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
         {
             "category": "promise",
             "key_prefix": "promise_",
-            "regex": re.compile(r'(?:我们约定|答应我|这周末一起|下次一定要|以后一起)\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我们约定|答应我|这周末一起|下次一定要|以后一起)\s*([^' + _FACT_BREAKS + r']+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation

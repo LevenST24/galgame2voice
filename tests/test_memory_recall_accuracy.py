@@ -214,6 +214,22 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
+@pytest.mark.parametrize("text,name", [
+    ("你好呀，我叫小雪～", "小雪"), ("叫我阿明～～", "阿明"), ("我叫小明〜", "小明"), ("我叫小明…", "小明"),
+    ("我叫小明、是学生", "小明"), ("我叫小明；你呢", "小明"), ("我叫小明,你呢", "小明"),
+])
+def test_a_name_ends_at_full_width_punctuation(memory_service, text, name):
+    assert _learned_name(memory_service, text) == name
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("我喜欢猫～", "like_猫", "猫"), ("我喜欢猫…", "like_猫", "猫"), ("我讨厌香菜；", "dislike_香菜", "香菜"),
+])
+def test_a_preference_ends_at_full_width_punctuation(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
     await memory_service.process_user_message("u1", 1, "我最喜欢狗了")
     await memory_service.process_user_message("u1", 1, "你还记得我喜欢什么吗？")
