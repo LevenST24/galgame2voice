@@ -214,6 +214,17 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
+@pytest.mark.parametrize("text,key,value", [
+    ("我很喜欢猫", "like_猫", "猫"), ("我超喜欢拉面！", "like_拉面", "拉面"),
+    ("我也非常喜欢看动漫", "like_看动漫", "看动漫"), ("我真的很喜欢下雨天", "like_下雨天", "下雨天"),
+    ("我好喜欢草莓蛋糕呀", "like_草莓蛋糕", "草莓蛋糕"), ("我特别讨厌香菜", "dislike_香菜", "香菜"),
+    ("我很不喜欢早起", "dislike_早起", "早起"),
+])
+def test_a_degree_word_before_a_like_still_saves_it(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
     await memory_service.process_user_message("u1", 1, "我最喜欢狗了")
     await memory_service.process_user_message("u1", 1, "你还记得我喜欢什么吗？")
