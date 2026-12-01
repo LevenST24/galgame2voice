@@ -232,6 +232,22 @@ def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     assert normalize_japanese_for_tts("www123") == "www123"
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("おはよ…zzz", "おはよ…"),
+    ("むにゃ…ZZZ。", "むにゃ…。"),
+    ("すやすや zzZ", "すやすや"),
+    ("ｚｚｚ…おやすみ", "…おやすみ"),
+    ("Zzz…", "…"),
+])
+def test_sleeping_zzz_is_not_spelled_out(text, expected):
+    assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize("text", ["jazzが好き", "buzzz", "zzz123"])
+def test_a_latin_word_with_zz_is_kept(text):
+    assert normalize_japanese_for_tts(text) == text
+
+
 def test_fullwidth_alphanumeric_and_ideographic_zero_inside_brackets_are_preserved():
     assert normalize_japanese_for_tts("（ＯＫ！）") == "ＯＫ！"
     assert normalize_japanese_for_tts("（１２３！）") == "１２３！"
