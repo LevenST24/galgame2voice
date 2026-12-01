@@ -100,6 +100,7 @@ _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
 _PREFERENCE_POINTING_WORDS = (
     "这", "那", "这样", "那样", "这个", "那个", "这些", "那些", "这种", "那种", "这样子", "那样子",
     "这么多", "那么多", "他", "她", "它", "他们", "她们", "它们", "自己", "大家",
+    "这里", "那里", "这儿", "那儿", "现在", "一切", "这一切", "这些东西", "那些东西",
 )
 # 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
 # 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
