@@ -225,3 +225,15 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     async with get_db(isolate_test_database) as conn:
         keys = {m.fact_key for m in await crud.list_memories(conn, user_id="u1", character_id=1)}
     assert keys == {"dislike_狗"}
+
+
+@pytest.mark.parametrize("text,name", [
+    ("我的名字叫小明", "小明"), ("我名字叫小明", "小明"), ("我的名字叫做林晓。", "林晓"), ("我名字是阿杰", "阿杰"),
+])
+def test_my_name_is_said_with_jiao(memory_service, text, name):
+    assert _learned_name(memory_service, text) == name
+
+
+@pytest.mark.parametrize("text", ["你知道我的名字叫什么吗", "我的名字叫什么来着"])
+def test_asking_what_my_name_is_learns_no_name(memory_service, text):
+    assert _learned_name(memory_service, text) is None

@@ -176,7 +176,7 @@ class MemoryService:
         {
             "category": "nickname",
             "key": "player_name",
-            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的名字是|叫我)\s*([^\s,，。！!？?~]+?)' + _NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的?名字(?:是|叫(?:做|作)?)|叫我)\s*([^\s,，。！!？?~]+?)' + _NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)', re.IGNORECASE),
             "confidence": 1.0,
         },
         # 2. Preferences (Likes)
