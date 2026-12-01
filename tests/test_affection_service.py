@@ -74,6 +74,14 @@ class TestAffectionLevelAndScoring:
             "你并不是很可爱",
             "我不太喜欢女仆装",
             "不是特别喜欢咖啡加糖",
+            "我才不觉得你可爱",
+            "我从来没觉得你好看",
+            "我不认为你漂亮",
+            "我不会再喜欢你了",
+            "你不再可爱了",
+            "我不是那么喜欢你",
+            "你不那么可爱",
+            "你不够温柔",
         ],
     )
     def test_negated_compliments_and_preferences_earn_only_the_base_point(self, affection_service, text):
