@@ -43,6 +43,8 @@ _JA_NEGATION_SUFFIXES = (
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见"),
     "怒": ("愤", "恼"),
+    # 一个人 is "alone"; 每一个人 / 第一个人 / 另一个人 / 同一个人 are not.
+    "一个人": ("每", "第", "另", "同", "哪", "任何"),
 }
 
 EMOTION_NAME_MAP: dict[str, str] = {

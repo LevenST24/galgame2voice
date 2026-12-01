@@ -28,6 +28,15 @@ def test_bitter_or_cold_smile_is_not_happy(zh):
     assert classify_emotion(zh, "") != "happy"
 
 
+@pytest.mark.parametrize("zh", ["每一个人都会来的。", "你是第一个人这么说。", "那是另一个人啦。", "原来是同一个人。"])
+def test_every_or_another_person_is_not_lonely(zh):
+    assert classify_emotion(zh, "") != "sad"
+
+
+def test_being_alone_is_still_sad():
+    assert classify_emotion("又只剩我一个人了。", "") == "sad"
+
+
 def test_cold_smile_reads_as_cool():
     assert classify_emotion("他冷笑着说。", "") == "cool"
 
