@@ -33,6 +33,7 @@ def _learned_name(service, text):
     "谁叫我是你哥呢", "你不可以叫我笨蛋", "以后别再叫我小鬼了", "再叫我一声哥哥", "叫我去买东西",
     "有事你叫我就行", "到了叫我就好。", "你叫我好了", "你叫我什么", "叫我怎么了",
     "我叫外卖了", "我叫个车", "我叫车了", "我叫醒你了", "叫我早点睡", "叫我明天去学校", "叫我晚上去接你",
+    "叫我名字就好", "叫我全名", "叫我小名就行",
 ])
 def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     assert _learned_name(memory_service, text) is None

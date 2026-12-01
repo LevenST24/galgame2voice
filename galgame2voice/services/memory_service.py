@@ -41,9 +41,11 @@ _NICKNAME_NON_NAME_STARTS = (
     # 早苗 and 明日香 are still names.
     "醒", "个", "早点", "晚点", "早上", "晚上", "中午", "下午", "今天", "明天", "后天",
     "待会", "等会", "一会",
+    # 叫我名字就好 / 叫我全名: how to address the player, not the name itself.
+    "名字", "全名", "大名",
 )
-# 我叫外卖了, 我叫车了: things one calls for, said on their own.
-_NICKNAME_NOT_NAMES = ("外卖", "车", "出租车", "快递", "救护车")
+# 我叫外卖了, 我叫车了, 叫我小名就行: things one calls for, or a kind of name, said on their own.
+_NICKNAME_NOT_NAMES = ("外卖", "车", "出租车", "快递", "救护车", "小名", "昵称")
 # Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
 # A capture made only of these words is not a name.
 _NICKNAME_ENDINGS = (
