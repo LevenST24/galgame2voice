@@ -103,3 +103,22 @@ def test_double_negated_unhappy_is_not_sad():
 
 def test_negated_fennu_is_not_angry():
     assert classify_emotion("我不愤怒。", "") != "angry"
+
+
+@pytest.mark.parametrize("zh", ["我最讨厌虫子了！", "讨厌下雨天。"])
+def test_disliking_something_is_not_shy(zh):
+    assert classify_emotion(zh, "") != "shy"
+
+
+@pytest.mark.parametrize("zh", ["讨厌啦~", "讨厌，别看我。", "讨厌死了！", "真讨厌！"])
+def test_a_standalone_taoyan_is_still_shy(zh):
+    assert classify_emotion(zh, "") == "shy"
+
+
+@pytest.mark.parametrize("zh,emotion", [("哼哼~今天也很开心。", "happy"), ("她哼着歌走了。", "gentle")])
+def test_humming_is_not_tsundere(zh, emotion):
+    assert classify_emotion(zh, "") == emotion
+
+
+def test_a_huff_is_still_tsundere():
+    assert classify_emotion("哼，才不是为了你。", "") == "tsundere"

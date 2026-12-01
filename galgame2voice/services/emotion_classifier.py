@@ -46,6 +46,15 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     # 一个人 is "alone"; 每一个人 / 第一个人 / 另一个人 / 同一个人 are not.
     "一个人": ("每", "第", "另", "同", "哪", "任何"),
 }
+# Words that read wrong when something follows: 哼哼~ / 哼着歌 hum, not huff.
+_KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "哼": ("哼", "着", "歌", "唱", "了一首"),
+}
+# 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
+# 我最讨厌虫子了 dislikes something and is not shy.
+_STANDALONE_KEYWORDS: dict[str, str] = {
+    "讨厌": "啦啊呀嘛呢哦喔~～，,。！!？?…、 \n死",
+}
 
 EMOTION_NAME_MAP: dict[str, str] = {
     # Tsundere
@@ -237,12 +246,20 @@ def detect_emotion_cue(chinese: str = "", japanese: str = "") -> str | None:
 def _has_affirmed_keyword(text: str, keyword: str) -> bool:
     """True when keyword occurs at least once without a negator or a prefix that flips it."""
     excluded = _KEYWORD_EXCLUDED_PREFIXES.get(keyword, ())
+    excluded_after = _KEYWORD_EXCLUDED_SUFFIXES.get(keyword, ())
+    standalone_after = _STANDALONE_KEYWORDS.get(keyword)
     start = text.find(keyword)
     while start != -1:
         before = text[max(0, start - 6):start]
         after = text[start + len(keyword):]
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
-        if not negated and not (excluded and before.endswith(excluded)):
+        flipped = (excluded and before.endswith(excluded)) or (excluded_after and after.startswith(excluded_after))
+        # A repeated keyword (哼哼) is flipped by its own next copy, and also not affirmed by it.
+        if excluded_after and before.endswith(excluded_after):
+            flipped = True
+        if standalone_after is not None and after and after[0] not in standalone_after:
+            flipped = True
+        if not negated and not flipped:
             return True
         start = text.find(keyword, start + 1)
     return False
