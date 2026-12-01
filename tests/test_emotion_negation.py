@@ -94,3 +94,20 @@ def test_double_negated_unhappy_is_not_sad():
 
 def test_negated_fennu_is_not_angry():
     assert classify_emotion("我不愤怒。", "") != "angry"
+
+
+@pytest.mark.parametrize("text, emotion", [
+    ("（不开心）你走吧。", "happy"), ("（一点也不害羞）怎样？", "shy"), ("【不生气】好吧。", "angry"),
+    ("（不再难过）谢谢你。", "sad"), ("（没有生气）嗯。", "angry"),
+    ("(not happy) Fine.", "happy"), ("(unhappy) Fine.", "happy"), ("(no longer sad) Thanks.", "sad"),
+])
+def test_a_negated_tag_is_not_that_feeling(text, emotion):
+    assert detect_emotion_cue(text, "") != emotion
+
+
+@pytest.mark.parametrize("text, emotion", [
+    ("（开心）耶！", "happy"), ("（特别开心）太好了！", "happy"), ("【害羞】那个……", "shy"),
+    ("(happy) Yes!", "happy"), ("(very happy) Yes!", "happy"),
+])
+def test_a_plain_tag_still_sets_the_feeling(text, emotion):
+    assert detect_emotion_cue(text, "") == emotion
