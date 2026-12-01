@@ -94,3 +94,22 @@ def test_double_negated_unhappy_is_not_sad():
 
 def test_negated_fennu_is_not_angry():
     assert classify_emotion("我不愤怒。", "") != "angry"
+
+
+@pytest.mark.parametrize(
+    "zh",
+    [
+        "不用难过啦。", "不必伤心。", "用不着生气嘛。", "不准难过哦。", "没必要难过。",
+        "何必难过呢。", "别说对不起。", "不用说什么抱歉。", "没什么好抱歉的。", "有什么好难过的。",
+    ],
+)
+def test_telling_someone_not_to_feel_it_is_not_that_feeling(zh):
+    assert classify_emotion(zh, "") not in {"sad", "angry"}
+
+
+@pytest.mark.parametrize(
+    "zh, expected",
+    [("我好难过。", "sad"), ("不用说，我很开心。", "happy"), ("别说开心了，我现在好难过。", "sad")],
+)
+def test_the_feeling_itself_still_counts_next_to_a_comfort_word(zh, expected):
+    assert classify_emotion(zh, "") == expected
