@@ -208,18 +208,28 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     assert pairs("我可能喜欢猫") == []
     assert pairs("我现在不喜欢猫了") == [("dislike_猫", "猫")]
     assert pairs("我喜欢上了布丁") == [("like_布丁", "布丁")]
-    assert pairs("我喜欢上你了") == [("like_你", "你")]
+    assert pairs("我喜欢上你了") == []
     assert pairs("我平时喜欢上他") == [("like_他", "他")]
     assert pairs("我喜欢上海") == [("like_上海", "上海")]
     assert pairs("我喜欢上网") == [("like_上网", "上网")]
-    assert pairs("我讨厌死你了") == [("dislike_你", "你")]
-    assert pairs("我喜欢死你了") == [("like_你", "你")]
+    assert pairs("我讨厌死你了") == []
+    assert pairs("我喜欢死你了") == []
     assert pairs("我讨厌死了") == []
     assert pairs("我讨厌死亡") == [("dislike_死亡", "死亡")]
     assert pairs("我喜欢去学校旁边那家面馆吃面，我喜欢去学校旁边那家面馆吃粉") == [
         ("like_去学校旁边那家面馆吃面", "去学校旁边那家面馆吃面"),
         ("like_去学校旁边那家面馆吃粉", "去学校旁边那家面馆吃粉"),
     ]
+
+
+@pytest.mark.parametrize("text", ["我讨厌你啦", "我讨厌你！", "我喜欢你", "我最喜欢您了"])
+def test_feelings_about_the_character_are_not_saved_as_a_preference(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+def test_a_like_about_something_of_the_character_is_still_saved(memory_service):
+    facts = memory_service.extract_facts_heuristic("我喜欢你的笑容")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_你的笑容", "你的笑容")]
 
 
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):

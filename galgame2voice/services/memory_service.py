@@ -95,6 +95,7 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
 # particle (我最喜欢狗了, 我喜欢猫吧) is not part of the thing liked.
 _PREFERENCE_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么")
 _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
+_PREFERENCE_ABOUT_THE_CHARACTER = frozenset({"你", "您"})
 # 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
 # 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
@@ -276,7 +277,9 @@ class MemoryService:
             return None
         if pat["category"] in ("preference", "taboo"):
             sanitized_val = _preference_value(sanitized_val)
-            if not sanitized_val:
+            # 我喜欢上你了 / 我讨厌死你了 is said to the character, often as teasing. Affection
+            # tracks it; saved as a dislike it would read as the player hating them for good.
+            if not sanitized_val or sanitized_val in _PREFERENCE_ABOUT_THE_CHARACTER:
                 return None
 
         if "key" in pat:
