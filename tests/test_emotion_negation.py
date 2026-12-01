@@ -185,3 +185,25 @@ def test_everyday_words_that_contain_a_cue_are_not_that_feeling(ja, emotion):
 ])
 def test_the_cue_itself_still_counts(ja, emotion):
     assert classify_emotion("", ja) == emotion
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("笑えない冗談はやめて。", "happy"),
+    ("嬉しくなんかないんだから！", "happy"), ("恥ずかしくなんかないもん。", "shy"), ("嬉しくもないよ。", "happy"),
+    ("今日の最高気温は35度だって。", "happy"), ("先生に怒られちゃった。", "angry"),
+])
+def test_not_okay_not_funny_and_got_scolded_are_not_that_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+def test_not_okay_is_no_gentle_cue():
+    # Without a cue the line keeps the reply's own feeling instead of the gentle smile.
+    assert detect_emotion_cue("", "全然大丈夫じゃないよ。") is None
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("心配しないで、大丈夫だよ。", "gentle"), ("最高！", "happy"), ("笑ってよ。", "happy"),
+    ("怒ってるの？", "angry"), ("嬉しい！", "happy"),
+])
+def test_okay_the_best_laugh_and_anger_still_count(ja, emotion):
+    assert classify_emotion("", ja) == emotion

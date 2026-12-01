@@ -32,10 +32,11 @@ VALID_EMOTIONS = {"gentle", "shy", "happy", "tsundere", "cool", "sad", "angry"}
 _RE_NEGATED_TAIL = re.compile(
     r"(?:(?:不|不要|没|没有|(?<!特)别再?|并不)(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?|(?<!是)并?不是)$"
 )
-# Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない.
+# Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない,
+# and the tsundere 嬉しくなんかない / 嬉しくもない.
 _JA_NEGATION_SUFFIXES = (
-    "くない", "くなかった", "くなく", "くありません",
-    "しくない", "しくなかった", "しくなく", "しくありません",
+    "くない", "くなかった", "くなく", "くありません", "くなんか", "くなんて", "くもない",
+    "しくない", "しくなかった", "しくなく", "しくありません", "しくなんか", "しくなんて", "しくもない",
     "まない", "らない", "わない", "ってない", "っていない",
 )
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
@@ -57,11 +58,15 @@ _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     "哼": ("哼", "着", "歌", "唱", "了一首"),
     # 辛いもの / 辛いカレー is spicy food, not a hard time.
     "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
-    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh".
-    "笑": ("わせないで", "わせるな"),
+    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh"; 笑えない is "not funny".
+    "笑": ("わせないで", "わせるな", "えない", "えなかった", "えません"),
     # ばかり means "only" or "just now" (来たばかり), and ばかばかしい "absurd"; 怒涛 is a surge.
     "ばか": ("り", "しい", "ばかしい"),
-    "怒": ("涛",),
+    # 怒られた is "I got scolded", not anger.
+    "怒": ("涛", "られ"),
+    # 大丈夫じゃない is "not okay"; 最高気温 / 最高裁 are just "highest".
+    "大丈夫": ("じゃない", "じゃなかった", "ではない", "ではなかった"),
+    "最高": ("気温", "裁", "値", "速"),
     # 何より is "above all"; ふんわり is "fluffy" and ふんばる "hang on".
     "何よ": ("り",),
     "ふん": ("ふん", "ふー", "♪", "わり", "ばる", "ばっ", "ばれ"),
