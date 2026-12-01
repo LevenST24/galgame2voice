@@ -357,3 +357,15 @@ def test_an_action_on_a_thing_in_brackets_is_not_voiced(text, spoken):
 @pytest.mark.parametrize("text", ["（抱きしめたい…）", "（ドアの向こうに誰かいる？）", "（窓、開けておいてね）", "（体が熱い）"])
 def test_a_thought_about_a_thing_in_brackets_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("こんにちは（你好）", "こんにちは"), ("ありがとう（中文：谢谢你）", "ありがとう"), ("（这是秘密）内緒だよ", "内緒だよ"),
+])
+def test_a_chinese_gloss_in_a_japanese_line_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（秘密）", "（大丈夫）", "（没頭）"])
+def test_a_kanji_word_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
