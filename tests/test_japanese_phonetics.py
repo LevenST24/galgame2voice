@@ -360,6 +360,19 @@ def test_a_thought_about_a_thing_in_brackets_is_still_voiced(text):
 
 
 @pytest.mark.parametrize("text,spoken", [
+    ("（くるっと回って）じゃあね", "じゃあね"), ("（ぷくっと頬を膨らませて）", ""), ("（ちらっとこちらを見て）", ""),
+    ("（ぺこりと頭を下げて）", ""), ("（ぽんと肩を叩いて）", ""), ("（すっと立ち上がる）", ""),
+])
+def test_a_mimetic_direction_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（ちょっと待って）", "（じっとしてて）", "（もっと撫でて）"])
+def test_a_spoken_request_with_a_mimetic_word_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text.strip("（）")
+
+
+@pytest.mark.parametrize("text,spoken", [
     ("こんにちは（你好）", "こんにちは"), ("ありがとう（中文：谢谢你）", "ありがとう"), ("（这是秘密）内緒だよ", "内緒だよ"),
 ])
 def test_a_chinese_gloss_in_a_japanese_line_is_not_voiced(text, spoken):
