@@ -332,3 +332,15 @@ def test_a_short_smiling_direction_in_brackets_is_not_voiced(text, spoken):
 ])
 def test_a_spoken_laugh_line_in_brackets_is_still_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（轻轻地笑了）ふふ", "ふふ"), ("（慢慢地伸出手）はい", "はい"), ("（小声地说）好き", "好き"), ("（悄悄地）", ""),
+])
+def test_a_chinese_manner_direction_in_a_japanese_line_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（意地悪）", "（地図）", "（人々）"])
+def test_a_japanese_word_with_di_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]

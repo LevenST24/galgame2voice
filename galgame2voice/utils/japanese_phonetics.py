@@ -57,6 +57,12 @@ _RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|な�
 _RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
 # A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
 _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
+# A Chinese manner adverb in a bracket with no kana: （轻轻地笑了） （慢慢地伸出手） （小声地说）.
+# Japanese words with 地 (意地悪, 地図) neither double the char before it nor go on to one of these verbs.
+_RE_ZH_MANNER_DIRECTION = re.compile(
+    r'(.)\1地|地(?:说|笑|看|点头|摇头|低下|抬起|走|转|望|叹|眨|伸|拉|握|抱|摸|靠|凑)'
+)
+_RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa]')
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
 STAGE_CUE_EXACT_SET = {
@@ -271,6 +277,9 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
         and _RE_JA_DIRECTION_START.search(c_bare)
         and _RE_JA_DIRECTION_END.search(c_bare)
     ):
+        return False
+
+    if len(c_bare) <= 15 and not _RE_KANA.search(c_bare) and _RE_ZH_MANNER_DIRECTION.search(c_bare):
         return False
 
     # If it matches common Chinese stage direction action verbs and modifier suffixes
