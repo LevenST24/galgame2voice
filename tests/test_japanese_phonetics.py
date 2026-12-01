@@ -295,3 +295,11 @@ def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     # A sound inside a longer spoken bracket is still read.
     assert normalize_japanese_for_tts("（ぎゅっとしてほしいな）") == "ぎゅっとしてほしいな"
     assert normalize_japanese_for_tts("（ハートの形だね）") == "ハートの形だね"
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（ニコッ）おはよう", "おはよう"), ("（にこにこ）", ""), ("（ニヤリ）まあね", "まあね"), ("（キョロキョロ）", ""),
+    ("（ぽかーん）", ""), ("（しょぼん）", ""),
+])
+def test_a_bracketed_smile_or_glance_sound_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
