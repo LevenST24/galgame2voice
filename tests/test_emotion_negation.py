@@ -192,6 +192,7 @@ def test_the_cue_itself_still_counts(ja, emotion):
     ("嬉しくなんかないんだから！", "happy"), ("恥ずかしくなんかないもん。", "shy"), ("嬉しくもないよ。", "happy"),
     ("今日の最高気温は35度だって。", "happy"), ("先生に怒られちゃった。", "angry"),
     ("あ、ごめん、勘違いしてた。", "tsundere"), ("私の勘違いだったみたい。", "tsundere"),
+    ("笑い事じゃないよ。", "happy"), ("みんなに笑われちゃう。", "happy"), ("ばかにしないで！", "shy"),
 ])
 def test_not_okay_not_funny_and_got_scolded_are_not_that_feeling(ja, emotion):
     assert classify_emotion("", ja) != emotion

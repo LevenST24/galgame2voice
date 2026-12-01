@@ -58,10 +58,12 @@ _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     "哼": ("哼", "着", "歌", "唱", "了一首"),
     # 辛いもの / 辛いカレー is spicy food, not a hard time.
     "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
-    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh"; 笑えない is "not funny".
-    "笑": ("わせないで", "わせるな", "えない", "えなかった", "えません"),
-    # ばかり means "only" or "just now" (来たばかり), and ばかばかしい "absurd"; 怒涛 is a surge.
-    "ばか": ("り", "しい", "ばかしい"),
+    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh"; 笑えない is "not funny",
+    # 笑い事じゃない "no laughing matter" and 笑われる "be laughed at".
+    "笑": ("わせないで", "わせるな", "えない", "えなかった", "えません", "い事", "いごと", "われ"),
+    # ばかり means "only" or "just now" (来たばかり), ばかばかしい "absurd" and ばかにする
+    # "make fun of"; 怒涛 is a surge.
+    "ばか": ("り", "しい", "ばかしい", "にし", "にする", "にされ"),
     # 怒られた is "I got scolded", not anger.
     "怒": ("涛", "られ"),
     # 大丈夫じゃない is "not okay"; 最高気温 / 最高裁 are just "highest".
