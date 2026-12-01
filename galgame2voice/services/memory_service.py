@@ -134,6 +134,14 @@ def _trailing_ba_is_the_word(value: str) -> bool:
     return False
 
 
+# 我喜欢猫很多年了 / 其实我喜欢你很久了: how long it has lasted, not part of the like.
+# Only with 了, so 我讨厌等很久 keeps what it says.
+_RE_PREFERENCE_DURATION_TAIL = re.compile(
+    r"(?:很久很久|好久好久|很久|好久|好多年|很多年|好几年|很长时间|好长时间|很长一段时间|这么久|这么多年)"
+    r"了[" + _PREFERENCE_TRAILING_PARTICLES + r"]*$"
+)
+
+
 def _preference_value(value: str) -> str | None:
     """The liked or disliked thing in a statement, or None when the clause is a question."""
     if value.startswith("的是"):
@@ -142,6 +150,7 @@ def _preference_value(value: str) -> str | None:
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
+    value = _RE_PREFERENCE_DURATION_TAIL.sub("", value)
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)

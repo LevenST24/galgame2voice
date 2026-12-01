@@ -226,7 +226,7 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     ]
 
 
-@pytest.mark.parametrize("text", ["我讨厌你啦", "我讨厌你！", "我喜欢你", "我最喜欢您了"])
+@pytest.mark.parametrize("text", ["我讨厌你啦", "我讨厌你！", "我喜欢你", "我最喜欢您了", "其实我喜欢你很久了", "我喜欢你好久了"])
 def test_feelings_about_the_character_are_not_saved_as_a_preference(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
 
@@ -234,6 +234,16 @@ def test_feelings_about_the_character_are_not_saved_as_a_preference(memory_servi
 def test_a_like_about_something_of_the_character_is_still_saved(memory_service):
     facts = memory_service.extract_facts_heuristic("我喜欢你的笑容")
     assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_你的笑容", "你的笑容")]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("我喜欢猫很多年了", [("like_猫", "猫")]),
+    ("我讨厌香菜好多年了", [("dislike_香菜", "香菜")]),
+    ("我喜欢这首歌很久了", [("like_这首歌", "这首歌")]),
+])
+def test_how_long_a_like_has_lasted_is_not_part_of_it(memory_service, text, expected):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == expected
 
 
 async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, isolate_test_database):
