@@ -285,3 +285,21 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
     assert clean_japanese_parentheses("（ﾄﾞｷﾄﾞｷ）") == ""
     assert not TtsStreamPipeline.is_vocal_sentence("（ﾄﾞｷﾄﾞｷ）")
     assert not TtsStreamPipeline.is_vocal_sentence("｡www")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（頬を赤らめて）ありがとう", "ありがとう"), ("（小さく笑って）うん", "うん"),
+    ("（そっと手を握る）大丈夫", "大丈夫"), ("（耳元で囁く）好き", "好き"),
+    ("（頭を撫でる）よしよし", "よしよし"), ("（恥ずかしそうに目を伏せて）", ""),
+    ("（ぎゅっと抱きしめる）", ""), ("（少し照れて）", ""),
+])
+def test_a_bracketed_stage_direction_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", [
+    "（待って）", "（行かないで）", "（少しだけでいいから、そばにいて）", "（頭が痛い）", "（優しくしてね）",
+    "（頭を撫でてくれる？）",
+])
+def test_a_bracketed_line_that_is_speech_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]

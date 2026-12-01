@@ -47,6 +47,14 @@ STAGE_CUE_ACTION_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# （頬を赤らめて） （そっと手を握る） （耳元で囁く） （恥ずかしそうに目を伏せて）: a body part or a
+# manner word, then a verb that ends the bracket. Spoken brackets either start otherwise
+# （待って） （行かないで） or carry a comma or a sentence end （少しだけでいいから、そばにいて）.
+_RE_JA_DIRECTION_START = re.compile(
+    r'^(?:頬|頭|耳|肩|胸|髪|唇|指|腕|背中|そっと|少し|小さく|ぎゅっと|優しく|静かに|軽く|[^、。！？!?…]{1,6}そうに)'
+)
+_RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|ながら)$')
+
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
 STAGE_CUE_EXACT_SET = {
     "汗", "苦笑", "照れ", "溜息", "ため息", "ためいき", "沈黙", "赤面", "困惑", "微笑", "微笑み", "笑顔", "爆笑", "失笑",
@@ -239,6 +247,15 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     # If it matches common Japanese stage direction action keywords or prefixes
     if (STAGE_CUE_ACTION_PATTERN.search(c) or STAGE_CUE_ACTION_PATTERN.search(c_bare)) and (
         len(c_bare) < 20 and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or "心の声" in c_bare or len(c_bare) <= 8)
+    ):
+        return False
+
+    if (
+        len(c_bare) < 20
+        and "、" not in c
+        and not _RE_TERMINAL_PUNCT_CHECK.search(c)
+        and _RE_JA_DIRECTION_START.search(c_bare)
+        and _RE_JA_DIRECTION_END.search(c_bare)
     ):
         return False
 
