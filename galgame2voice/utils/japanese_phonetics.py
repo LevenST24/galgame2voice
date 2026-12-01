@@ -57,13 +57,6 @@ _RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|な�
 _RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
 # A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
 _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
-# Gesture and mood mimetics, compared in hiragana so ニコッ and にこっ both match: （ニコッ）おはよう.
-# Sounds a character can voice, like むぅ or はっ, are not here.
-_JA_MIMETIC_CUES = frozenset({
-    "にこっ", "にこにこ", "にっこり", "にやっ", "にやり", "にやにや", "もじもじ", "そわそわ", "どきっ", "どきどき",
-    "きょとん", "きょろきょろ", "むすっ", "ぷいっ", "ぷくー", "じーっ", "じー", "ぎゅっ", "ぽっ", "ぺこり", "ぽかーん",
-    "しょぼん",
-})
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
 STAGE_CUE_EXACT_SET = {
@@ -249,8 +242,6 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     if c in STAGE_CUE_EXACT_SET or c_bare in STAGE_CUE_EXACT_SET:
         return False
     if _is_bracket_laugh(c) or _is_bracket_laugh(c_bare):
-        return False
-    if _fold_katakana_to_hiragana(c_bare) in _JA_MIMETIC_CUES:
         return False
     if (
         len(c_bare) <= 12

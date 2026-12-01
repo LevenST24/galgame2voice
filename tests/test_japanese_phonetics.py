@@ -322,15 +322,13 @@ def test_a_bracket_with_more_than_one_kanji_still_follows_the_usual_rules(text, 
 
 @pytest.mark.parametrize("text,spoken", [
     ("（くすっと笑う）ふふ", "ふふ"), ("（にこっと笑って）うん", "うん"), ("（小さく微笑みながら）またね", "またね"),
-    ("（ニコッ）おはよう", "おはよう"), ("（もじもじ）あの", "あの"), ("（ドキッ）", ""), ("（じーっ）", ""),
-    ("（ぷくー）", ""), ("（ギュッ）", ""),
 ])
-def test_a_smile_or_gesture_mimetic_in_brackets_is_not_voiced(text, spoken):
+def test_a_short_smiling_direction_in_brackets_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
 
 @pytest.mark.parametrize("text,spoken", [
-    ("（そんなに笑う？）", "そんなに笑う？"), ("（ふふ、笑っちゃう）", "ふふ、笑っちゃう"), ("（むぅ）", "むぅ"), ("（はっ）", "はっ"),
+    ("（そんなに笑う？）", "そんなに笑う？"), ("（ふふ、笑っちゃう）", "ふふ、笑っちゃう"),
 ])
-def test_a_spoken_laugh_line_or_sound_in_brackets_is_still_voiced(text, spoken):
+def test_a_spoken_laugh_line_in_brackets_is_still_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
