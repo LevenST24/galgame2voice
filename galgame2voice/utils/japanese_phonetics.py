@@ -579,6 +579,22 @@ def normalize_galgame_names_and_readings(text: str) -> str:
     return result
 
 
+# Marks with no reading (♪, ☆, ♡, the blush mark ///, emoji) reach the engine as unknown
+# tokens and can come out as a glitch. Between two words they become a short pause.
+_RE_UNSPOKEN_DECORATION = re.compile(r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?|\ufe0f)+')
+
+
+def _drop_unspoken_decoration(text: str) -> str:
+    def _replace(m: re.Match) -> str:
+        before = text[:m.start()].rstrip()
+        after = text[m.end():].lstrip()
+        if before and after and has_vocal_text(before[-1]) and has_vocal_text(after[0]):
+            return "、"
+        return ""
+
+    return _RE_UNSPOKEN_DECORATION.sub(_replace, text)
+
+
 def normalize_japanese_for_tts(text: str) -> str:
     """
     Complete pre-synthesis Japanese text normalization pipeline:
@@ -600,6 +616,8 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
+    # 5. Symbols nobody reads aloud
+    s = _drop_unspoken_decoration(s)
     return s.strip()
 
 

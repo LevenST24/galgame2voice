@@ -285,3 +285,16 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
     assert clean_japanese_parentheses("（ﾄﾞｷﾄﾞｷ）") == ""
     assert not TtsStreamPipeline.is_vocal_sentence("（ﾄﾞｷﾄﾞｷ）")
     assert not TtsStreamPipeline.is_vocal_sentence("｡www")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("ねぇ〜♪", "ねぇ〜"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
+    ("えへへ😊", "えへへ"), ("ハート❤️", "ハート"), ("えっと///その", "えっと、その"), ("大好き♪ずっと一緒だよ", "大好き、ずっと一緒だよ"),
+])
+def test_symbols_with_no_reading_are_not_sent_to_the_voice(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [("1/2", "1/2"), ("天使☆騒々", "てんしさわぎ"), ("さあ、行こう！", "さあ、行こう！")])
+def test_text_without_decoration_is_unchanged(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
