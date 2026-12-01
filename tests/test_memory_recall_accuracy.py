@@ -228,7 +228,15 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     ("我好喜欢草莓", "like_草莓", "草莓"), ("我非常喜欢猫", "like_猫", "猫"), ("我真的很喜欢布丁", "like_布丁", "布丁"),
     ("我超喜欢下雨天", "like_下雨天", "下雨天"), ("我特别讨厌香菜", "dislike_香菜", "香菜"),
     ("我真的不喜欢苦瓜", "dislike_苦瓜", "苦瓜"), ("我也很喜欢猫", "like_猫", "猫"),
+    ("我有点喜欢猫", "like_猫", "猫"), ("我其实一直很喜欢猫", "like_猫", "猫"), ("我有点讨厌香菜", "dislike_香菜", "香菜"),
+    ("我还挺喜欢猫的", "like_猫", "猫"), ("我蛮讨厌香菜的", "dislike_香菜", "香菜"), ("我挺喜欢吃辣的", "like_吃辣", "吃辣"),
 ])
 def test_a_like_said_with_how_much_is_stored(memory_service, text, key, value):
     facts = memory_service.extract_facts_heuristic(text)
     assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
+def test_a_final_de_stays_part_of_the_like_without_ting(memory_service):
+    # 我喜欢吃辣的: 的 makes "spicy food", only 挺/蛮 ... 的 is a closing frame.
+    facts = memory_service.extract_facts_heuristic("我喜欢吃辣的")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_吃辣的", "吃辣的")]

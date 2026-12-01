@@ -100,11 +100,11 @@ _PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
 _BA_PLACE = ("咖啡吧", "茶吧", "书吧", "水吧", "氧吧", "清吧", "迪吧", "冰吧")
 _BA_PLACE_BOUNDARY = "去到来在进的家个"
-# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
-# (我可能喜欢, 我才不喜欢) would store a like the player did not state.
-_PREFERENCE_ADVERB = r"(?:现在|还是|也)"
-# 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜: how much, not whether.
-_PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真)"
+# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫. Only these adverbs, at
+# most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
+_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|也|还){1,2})"
+# 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜 / 我有点喜欢猫: how much, not whether.
+_PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真|有点|有一点|有些)"
 _LIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?喜欢(?:上了)?"
     r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
@@ -131,8 +131,11 @@ def _trailing_ba_is_the_word(value: str) -> bool:
     return False
 
 
-def _preference_value(value: str) -> str | None:
-    """The liked or disliked thing in a statement, or None when the clause is a question."""
+def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
+    """The liked or disliked thing in a statement, or None when the clause is a question.
+
+    closes_with_de: the trigger said 挺 or 蛮, so a final 的 closes 我挺喜欢猫的 and is not the thing.
+    """
     if value.startswith("的是"):
         value = value[2:]
     elif value.startswith(("的", "是")):
@@ -142,6 +145,8 @@ def _preference_value(value: str) -> str | None:
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
+    if closes_with_de and len(value) > 1 and value.endswith("的"):
+        value = value[:-1]
     return value or None
 
 
@@ -274,7 +279,8 @@ class MemoryService:
         if pat["category"] == "nickname" and not _is_plausible_nickname(text, match, sanitized_val):
             return None
         if pat["category"] in ("preference", "taboo"):
-            sanitized_val = _preference_value(sanitized_val)
+            trigger = text[match.start():match.start(1)]
+            sanitized_val = _preference_value(sanitized_val, closes_with_de=("挺" in trigger or "蛮" in trigger))
             if not sanitized_val:
                 return None
 
