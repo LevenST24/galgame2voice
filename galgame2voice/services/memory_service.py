@@ -6,6 +6,7 @@ dynamic relevance scoring, anchor retrieval, and prompt injection.
 
 import logging
 import re
+import unicodedata
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -26,6 +27,24 @@ _RE_WHITESPACE_COLLAPSE = re.compile(r"\s+")
 _RE_KEY_SUFFIX_CHARS = re.compile(r"[^\w\u4e00-\u9fff]")
 _RE_KEY_PREFIX = re.compile(r"^(?:dislike_|like_|promise_)")
 _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
+# A fact ends where the sentence does, and also at the marks people add after it in chat:
+# 叫我小明～, 我叫小明……, 叫我小明♪, 我叫小明(笑).
+_FACT_STOPS = r"\s,，。！!？?~～…；、♪♡♥☆★（("
+_FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
+_FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
+# 我喜欢「孤独摇滚」 / 我叫小明」: quote marks around a fact are not part of it.
+_FACT_QUOTES = "「」『』"
+
+
+def _strip_fact_decoration(value: str) -> str:
+    """Drops quote marks and emoji around a fact: 我叫小明😊 is 小明. An emoji-only fact (我喜欢🍣) stays."""
+    value = value.strip(_FACT_QUOTES).strip()
+    bare = value
+    while bare and unicodedata.category(bare[-1]) in ("So", "Sk", "Mn", "Cf"):
+        bare = bare[:-1]
+    while bare and unicodedata.category(bare[0]) in ("So", "Sk", "Cf"):
+        bare = bare[1:]
+    return bare.strip() or value
 
 # "我叫" and "叫我" also start everyday phrases (我叫了个外卖, 我叫你别闹, 别叫我笨蛋,
 # 明天叫我起床). A negation or question just before the trigger, or a capture that opens
@@ -45,7 +64,7 @@ _NICKNAME_ENDINGS = (
     r'|哈|吗|么|呗|噢|哟|喂|嘿)*'
 )
 # 有事你叫我就行, 你叫我好了: nothing but those words follows the trigger, so no name was said.
-_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)')
+_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + _FACT_END)
 # 我最喜欢的是猫, 我喜欢的动漫是孤独摇滚: the fact is what follows 是.
 _WHAT_I_MEAN_IS = r'(?!的[^\s,，。！!？?~是不]{0,6}不[^\s,，。！!？?~是]{0,5}是)(?:的[^\s,，。！!？?~是]{0,6}是)?'
 
@@ -164,28 +183,28 @@ class MemoryService:
         {
             "category": "nickname",
             "key": "player_name",
-            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的名字是|叫我)\s*([^\s,，。！!？?~]+?)' + _NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的名字是|叫我)\s*(' + _FACT_CHARS + r'+?)' + _NICKNAME_ENDINGS + _FACT_END, re.IGNORECASE),
             "confidence": 1.0,
         },
         # 2. Preferences (Likes)
         {
             "category": "preference",
             "key_prefix": "like_",
-            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3. Dislikes / Taboos
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
         {
             "category": "promise",
             "key_prefix": "promise_",
-            "regex": re.compile(r'(?:我们约定|答应我|这周末一起|下次一定要|以后一起)\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我们约定|答应我|这周末一起|下次一定要|以后一起)\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
@@ -267,6 +286,8 @@ class MemoryService:
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50
         sanitized_val = self.sanitize_fact_value(raw_val, max_len=max_len)
+        if sanitized_val:
+            sanitized_val = _strip_fact_decoration(sanitized_val)
         if not sanitized_val:
             return None
         if pat["category"] == "nickname" and not _is_plausible_nickname(text, match, sanitized_val):

@@ -222,3 +222,14 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     async with get_db(isolate_test_database) as conn:
         keys = {m.fact_key for m in await crud.list_memories(conn, user_id="u1", character_id=1)}
     assert keys == {"dislike_狗"}
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("叫我小明～", "player_name", "小明"), ("我叫小明……", "player_name", "小明"), ("叫我小明♪", "player_name", "小明"),
+    ("我叫小明😊", "player_name", "小明"), ("我叫小明(笑)", "player_name", "小明"), ("叫我小明就好～", "player_name", "小明"),
+    ("我叫「小明」", "player_name", "小明"), ("我喜欢猫～", "like_猫", "猫"), ("我讨厌香菜…", "dislike_香菜", "香菜"),
+    ("我喜欢「孤独摇滚」", "like_孤独摇滚", "孤独摇滚"),
+])
+def test_marks_added_after_a_fact_in_chat_are_not_part_of_it(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
