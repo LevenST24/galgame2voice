@@ -227,12 +227,14 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
 @pytest.mark.parametrize("text,value", [
     ("我是一名程序员，每天都在写代码。", "程序员"), ("我是学生哦", "学生"), ("我是大学生了！", "大学生"), ("我是老师", "老师"),
     ("我是一个学生", "学生"), ("我是个程序员", "程序员"), ("我是一位老师", "老师"), ("我是名医生", "医生"),
+    ("我是高中生", "高中生"), ("我是初中生啦", "初中生"), ("我是研究生", "研究生"), ("我是一名护士", "护士"),
+    ("我是上班族", "上班族"), ("我是公务员", "公务员"), ("我是一个厨师", "厨师"),
 ])
 def test_an_occupation_said_on_its_own_is_stored(memory_service, text, value):
     facts = memory_service.extract_facts_heuristic(text)
     assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("occupation", value)]
 
 
-@pytest.mark.parametrize("text", ["我是医生的女儿", "我是学生会主席", "你以为我是老师吗", "我是老师？", "我是一个学生会主席"])
+@pytest.mark.parametrize("text", ["我是医生的女儿", "我是学生会主席", "你以为我是老师吗", "我是老师？", "我是一个学生会主席", "我是护士长的朋友"])
 def test_an_occupation_word_inside_other_words_is_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
