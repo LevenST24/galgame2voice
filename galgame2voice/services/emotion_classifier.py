@@ -38,10 +38,10 @@ _JA_NEGATION_SUFFIXES = (
     "しくない", "しくなかった", "しくなく", "しくありません",
     "まない", "らない", "わない", "ってない", "っていない",
 )
-# 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 do not, and 微笑 belongs to gentle.
+# 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
-    "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微"),
+    "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见"),
     "怒": ("愤", "恼"),
 }
 

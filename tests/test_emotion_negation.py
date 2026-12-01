@@ -23,7 +23,7 @@ def test_negated_happy_is_not_happy(zh, ja):
     assert classify_emotion(zh, ja) != "happy"
 
 
-@pytest.mark.parametrize("zh", ["她苦笑了一下。", "他冷笑着说：滚。", "别嘲笑我。"])
+@pytest.mark.parametrize("zh", ["她苦笑了一下。", "他冷笑着说：滚。", "别嘲笑我。", "真可笑。", "你又在取笑我。", "你在说笑吧？"])
 def test_bitter_or_cold_smile_is_not_happy(zh):
     assert classify_emotion(zh, "") != "happy"
 
