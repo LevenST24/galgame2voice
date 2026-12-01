@@ -105,12 +105,19 @@ _BA_PLACE_BOUNDARY = "去到来在进的家个"
 _PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|也|还){1,2})"
 # 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜 / 我有点喜欢猫: how much, not whether.
 _PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真|有点|有一点|有些)"
+# 我爱吃草莓 / 我不爱喝咖啡: 爱 before what one does with the thing. 爱 alone stays out,
+# so 我爱你 is not stored as a like.
+_LOVE_TO_VERBS = "吃喝玩看听唱逛画"
+_LOVE_TO = r"(?=[" + _LOVE_TO_VERBS + r"])"
+_RE_VERB_DE_IS_NOT = re.compile(r"^[" + _LOVE_TO_VERBS + r"]的[^是]{0,3}不[^是]{0,2}是")
 _LIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?喜欢(?:上了)?"
+    r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?爱" + _LOVE_TO +
     r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
 )
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?不喜欢"
+    r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?不爱" + _LOVE_TO +
     r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?讨厌"
     r"|我吃不了|我受不了)"
 )
@@ -138,6 +145,12 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     """
     if value.startswith("的是"):
         value = value[2:]
+    elif len(value) > 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
+        # 我喜欢吃的是草莓: the thing is 吃草莓.
+        value = value[0] + value[3:]
+    elif _RE_VERB_DE_IS_NOT.match(value):
+        # 我喜欢吃的不是草莓 / 我爱吃的才不是草莓 says what the player does not like.
+        return None
     elif value.startswith(("的", "是")):
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
@@ -145,6 +158,9 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
+    # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
+    if value in _LOVE_TO_VERBS:
+        return None
     if closes_with_de and len(value) > 1 and value.endswith("的"):
         value = value[:-1]
     return value or None
@@ -186,6 +202,14 @@ class MemoryService:
             "category": "taboo",
             "key_prefix": "dislike_",
             "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "confidence": 0.95,
+        },
+        # 3b. Allergies: 我对猫毛过敏 / 我对花粉有点过敏. Stored with the dislikes, which the
+        # prompt already labels 忌口.
+        {
+            "category": "taboo",
+            "key_prefix": "dislike_",
+            "regex": re.compile(r'我对\s*([^\s,，。！!？?~对不没]+?)(?:有点|有些|很|特别|严重)?过敏'),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments

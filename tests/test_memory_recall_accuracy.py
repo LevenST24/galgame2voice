@@ -240,3 +240,20 @@ def test_a_final_de_stays_part_of_the_like_without_ting(memory_service):
     # 我喜欢吃辣的: 的 makes "spicy food", only 挺/蛮 ... 的 is a closing frame.
     facts = memory_service.extract_facts_heuristic("我喜欢吃辣的")
     assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_吃辣的", "吃辣的")]
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("我爱吃草莓", "like_吃草莓", "吃草莓"), ("我最爱吃草莓了", "like_吃草莓", "吃草莓"), ("我爱看动漫", "like_看动漫", "看动漫"),
+    ("我不爱吃青椒", "dislike_吃青椒", "吃青椒"), ("我喜欢吃的是草莓", "like_吃草莓", "吃草莓"),
+    ("我对猫过敏", "dislike_猫", "猫"), ("我对猫毛有点过敏", "dislike_猫毛", "猫毛"), ("我对花粉过敏哦", "dislike_花粉", "花粉"),
+])
+def test_ai_chi_and_an_allergy_are_stored(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
+@pytest.mark.parametrize("text", [
+    "我爱你", "我爱猫", "我喜欢吃", "我不爱喝", "我爱吃什么", "我喜欢吃的不是草莓", "我爱吃的才不是草莓", "我对这个不太过敏",
+])
+def test_a_love_or_allergy_line_that_names_nothing_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
