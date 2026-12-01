@@ -297,6 +297,11 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
         ("やったーヾ(≧▽≦*)o", "やったー"),
         ("わーい＼(^o^)／", "わーい"),
         ("(・∀・)ノートを見て", "ノートを見て"),
+        ("Σ(ﾟДﾟ)えっ", "えっ"),
+        ("∑(ﾟДﾟ)", ""),
+        ("えっ(゜ロ゜)", "えっ"),
+        ("Σ(゜ロ゜;)マジで", "マジで"),
+        ("(ロボ)が来た", "ロボが来た"),
     ],
 )
 def test_kaomoji_arms_are_not_read_aloud(text, expected):

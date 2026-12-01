@@ -299,10 +299,11 @@ def strip_reasoning_tags(text: str) -> str:
 
 
 # A kaomoji's arms sit outside its brackets: ヾ(≧▽≦*)o, (・∀・)ノ, ＼(^o^)／, (｀・ω・´)ゞ,
-# and ノ can be its hands inside them: (*ﾉωﾉ). Left behind, the engine reads ノ as "no".
-_KAOMOJI_KANA = "ノヽヾゝゞ"
+# Σ(ﾟДﾟ) is its start of surprise, ノ can be its hands inside them: (*ﾉωﾉ), and ロ its mouth: (゜ロ゜).
+# Left behind, the engine reads ノ as "no" and Σ as "sigma".
+_KAOMOJI_KANA = "ノヽヾゝゞロ"
 _RE_KAOMOJI_WITH_ARMS = re.compile(
-    r"[ヾヽ＼\\٩ლ]*[（(]([^（）()]{1,24})[）)](?:[ゞ／/وงლ]|o(?![A-Za-z])|ノ(?![\u30a1-\u30fa\u30fc]))*"
+    r"[ヾヽ＼\\٩ლΣ∑]*[（(]([^（）()]{1,24})[）)](?:[ゞ／/وงლ]|o(?![A-Za-z])|ノ(?![\u30a1-\u30fa\u30fc]))*"
 )
 
 
