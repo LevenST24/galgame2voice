@@ -362,6 +362,7 @@ def test_a_thought_about_a_thing_in_brackets_is_still_voiced(text):
 @pytest.mark.parametrize("text,spoken", [
     ("（くるっと回って）じゃあね", "じゃあね"), ("（ぷくっと頬を膨らませて）", ""), ("（ちらっとこちらを見て）", ""),
     ("（ぺこりと頭を下げて）", ""), ("（ぽんと肩を叩いて）", ""), ("（すっと立ち上がる）", ""),
+    ("（上目遣いで）だめ？", "だめ？"), ("（立ち止まって）", ""), ("（駆け寄って）先輩！", "先輩！"),
 ])
 def test_a_mimetic_direction_in_brackets_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
