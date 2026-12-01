@@ -191,6 +191,7 @@ def test_the_cue_itself_still_counts(ja, emotion):
     ("笑えない冗談はやめて。", "happy"),
     ("嬉しくなんかないんだから！", "happy"), ("恥ずかしくなんかないもん。", "shy"), ("嬉しくもないよ。", "happy"),
     ("今日の最高気温は35度だって。", "happy"), ("先生に怒られちゃった。", "angry"),
+    ("あ、ごめん、勘違いしてた。", "tsundere"), ("私の勘違いだったみたい。", "tsundere"),
 ])
 def test_not_okay_not_funny_and_got_scolded_are_not_that_feeling(ja, emotion):
     assert classify_emotion("", ja) != emotion
@@ -203,7 +204,7 @@ def test_not_okay_is_no_gentle_cue():
 
 @pytest.mark.parametrize("ja,emotion", [
     ("心配しないで、大丈夫だよ。", "gentle"), ("最高！", "happy"), ("笑ってよ。", "happy"),
-    ("怒ってるの？", "angry"), ("嬉しい！", "happy"),
+    ("怒ってるの？", "angry"), ("嬉しい！", "happy"), ("勘違いしないでよね！", "tsundere"),
 ])
 def test_okay_the_best_laugh_and_anger_still_count(ja, emotion):
     assert classify_emotion("", ja) == emotion
