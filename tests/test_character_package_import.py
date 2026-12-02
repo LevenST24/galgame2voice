@@ -32,6 +32,7 @@ def _make_package_bytes(
     include_weights: bool = True,
     extra_entries: dict[str, bytes] | None = None,
     ref_text: str | None = None,
+    weights: tuple[str, str] = ("gpt.ckpt", "sovits.pth"),
 ) -> bytes:
     wav_buf = io.BytesIO()
     with wave.open(wav_buf, "wb") as audio:
@@ -43,8 +44,8 @@ def _make_package_bytes(
     if valid:
         manifest.update(
             {
-                "gpt_weights": "gpt.ckpt",
-                "sovits_weights": "sovits.pth",
+                "gpt_weights": weights[0],
+                "sovits_weights": weights[1],
                 "emotions": {"gentle": {"audio": "refs/gentle.wav", "text": ref_text or f"{name}の優しい声。", "lang": "ja"}},
             }
         )
@@ -52,8 +53,8 @@ def _make_package_bytes(
     if valid:
         asset_entries[f"{prefix}refs/gentle.wav"] = wav_buf.getvalue()
         if include_weights:
-            asset_entries[f"{prefix}gpt.ckpt"] = b"x" * 1024
-            asset_entries[f"{prefix}sovits.pth"] = b"y" * 1024
+            asset_entries[f"{prefix}{weights[0]}"] = b"x" * 1024
+            asset_entries[f"{prefix}{weights[1]}"] = b"y" * 1024
     entries: dict[str, bytes] = {
         f"{prefix}manifest.json": json.dumps(manifest, ensure_ascii=False).encode("utf-8"),
         **asset_entries,
@@ -412,6 +413,97 @@ async def test_import_without_voice_weights_succeeds_and_marks_them_missing(tmp_
     assert ready_res.json()["imported"][0]["missing_voice_weights"] is False
     assert half_res.json()["imported"][0]["missing_voice_weights"] is True
     assert [p["name"] for p in profiles] == ["缺权重小灯", "星野爱丽丝", "只有一半"]
+    _assert_temp_empty()
+
+
+@pytest.mark.asyncio
+async def test_update_without_weights_keeps_the_installed_weights(tmp_path, monkeypatch):
+    """An update that leaves out the large model files keeps the ones already installed."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    pkg_dir = root / "characters" / "爱丽丝"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        r = await client.post(
+            "/api/characters/import", params={"filename": "爱丽丝.zip"}, content=_make_package_bytes("zip", "alice", "爱丽丝")
+        )
+        assert r.status_code == 200 and r.json()["imported"][0]["missing_voice_weights"] is False
+        upd = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="新版人设", include_weights=False)
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=upd)
+        prof = (await client.get("/api/voice/profiles")).json()["profiles"][0]
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"][0]["missing_voice_weights"] is False
+    assert (prof["gpt_weights_path"], prof["sovits_weights_path"]) == (
+        "characters/爱丽丝/gpt.ckpt", "characters/爱丽丝/sovits.pth"
+    )
+    assert prof["system_prompt"] == "新版人设"
+    assert (pkg_dir / "gpt.ckpt").read_bytes() == b"x" * 1024
+    # The backup stays whole, so the next rollback or a manual restore still has everything.
+    (backup,) = (get_settings().data_dir / "replaced_characters").iterdir()
+    assert (backup / "gpt.ckpt").is_file() and (backup / "sovits.pth").is_file()
+
+
+async def _custom_voice_from(client: AsyncClient, root: Path, gpt: str, sovits: str) -> int:
+    """新建自定义音色 offers the files under characters/, so a voice can use a package's model."""
+    own_ref = root / "audio" / "mine.wav"
+    own_ref.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(own_ref), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x03\x00" * 8000 * 4)
+    made = await client.post(
+        "/api/voice/profiles",
+        json={
+            "name": "爱丽丝 撒娇版",
+            "gpt_weights_path": str(root / "characters" / "爱丽丝" / gpt),
+            "sovits_weights_path": str(root / "characters" / "爱丽丝" / sovits),
+            "ref_audio_path": str(own_ref),
+            "prompt_text": "甘えた声。",
+        },
+    )
+    assert made.status_code in (200, 201), made.text
+    return made.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_update_with_renamed_weights_keeps_a_custom_voice_built_from_the_old_ones(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "alice", "爱丽丝", weights=("alice-e10.ckpt", "alice_e10_s200.pth"))
+    v2 = _make_package_bytes("zip", "alice", "爱丽丝", weights=("alice-e15.ckpt", "alice_e15_s300.pth"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        own_id = await _custom_voice_from(client, root, "alice-e10.ckpt", "alice_e10_s200.pth")
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=v2)
+        assert r.status_code == 200, r.text
+        own = (await client.get(f"/api/voice/profiles/{own_id}")).json()["profile"]
+        pkg = next(p for p in (await client.get("/api/voice/profiles")).json()["profiles"] if p["name"] == "爱丽丝")
+    for key in ("gpt_weights_path", "sovits_weights_path"):
+        assert (root / own[key]).is_file(), own[key]
+    assert own["gpt_weights_path"].endswith("alice-e10.ckpt")
+    # The character itself moves to the new model.
+    assert (pkg["gpt_weights_path"], pkg["sovits_weights_path"]) == (
+        "characters/爱丽丝/alice-e15.ckpt", "characters/爱丽丝/alice_e15_s300.pth"
+    )
+    (backup,) = (get_settings().data_dir / "replaced_characters").iterdir()
+    assert (backup / "alice-e10.ckpt").is_file() and (backup / "alice_e10_s200.pth").is_file()
+
+
+@pytest.mark.asyncio
+async def test_failed_update_restores_the_old_folder_after_keeping_a_custom_voices_files(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    pkg_dir = root / "characters" / "爱丽丝"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        v1 = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="第一版人设")
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        await _custom_voice_from(client, root, "gpt.ckpt", "sovits.pth")
+        before = {p.relative_to(pkg_dir).as_posix(): p.read_bytes() for p in pkg_dir.rglob("*") if p.is_file()}
+        bad = _make_package_bytes("zip", "alice", "爱丽丝", valid=False)
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=bad)
+    assert r.status_code == 422, r.text
+    assert {p.relative_to(pkg_dir).as_posix(): p.read_bytes() for p in pkg_dir.rglob("*") if p.is_file()} == before
+    assert json.loads((pkg_dir / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
     _assert_temp_empty()
 
 
