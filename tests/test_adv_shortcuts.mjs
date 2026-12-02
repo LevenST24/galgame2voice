@@ -199,6 +199,12 @@ test('shortcuts decide: Control key repeat returns null', () => {
   assert.equal(decide({ type: 'keydown', key: 'Control', repeat: false }, { inInput: false }), 'skip-hold-start');
 });
 
+test('shortcuts decide: Ctrl does not start skipping behind an open LOG or panel', () => {
+  // Ctrl+C copies a line from the LOG; the dialogue behind it must not fast-forward.
+  assert.equal(decide({ type: 'keydown', key: 'Control' }, { overlayOpen: true }), null);
+  assert.equal(decide({ type: 'keyup', key: 'Control' }, { overlayOpen: true }), 'skip-hold-end');
+});
+
 test('shortcuts decide: blur clears temporary skip', () => {
   assert.equal(decide({ type: 'blur' }, { inInput: false }), 'skip-hold-end');
 });
