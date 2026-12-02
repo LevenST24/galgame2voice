@@ -22,6 +22,7 @@ from galgame2voice.adapters.base import (
     aclose_stream_context,
     validate_stream_completion,
     is_html_response,
+    is_json_response,
 )
 from galgame2voice.utils.error_diagnostics import WebpageEndpointError, is_out_of_balance
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -338,6 +339,36 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 await aclose_stream_context(stream_ctx)
                 raise WebpageEndpointError(url)
 
+            lines = response.aiter_lines()
+            if is_json_response(response):
+                # Some relays ignore stream:true and send one JSON body: an error, or the whole reply.
+                try:
+                    body = (await response.aread()).decode("utf-8", errors="ignore")
+                finally:
+                    await aclose_stream_context(stream_ctx)
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                if isinstance(data, dict):
+                    choices = None if data.get("error") else data.get("choices")
+                    first = choices[0] if isinstance(choices, list) and choices else None
+                    message = first.get("message") if isinstance(first, dict) else None
+                    if not isinstance(message, dict):
+                        raise RuntimeError(f"API returned status {response.status_code}: {body}")
+                    self._record_finish_reason(data)
+                    content = message.get("content") or ""
+                    if content:
+                        yield content
+                    validate_stream_completion(
+                        yielded_any=bool(content),
+                        saw_terminal=True,
+                        finish_reason=first.get("finish_reason"),
+                    )
+                    return
+                # Not one JSON object: SSE sent under the wrong content type.
+                lines = _mock_lines_iter(body)
+
             yielded_any = False
             saw_done = False
             local_finish_reason: str | None = None
@@ -353,7 +384,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 if isinstance(choices, list) and choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
                     local_finish_reason = choices[0]["finish_reason"]
             try:
-                async for token in parse_sse_lines(response.aiter_lines(), _on_chunk, _on_done):
+                async for token in parse_sse_lines(lines, _on_chunk, _on_done):
                     yielded_any = True
                     yield token
 

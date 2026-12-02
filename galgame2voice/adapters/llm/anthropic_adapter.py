@@ -24,6 +24,7 @@ from galgame2voice.adapters.base import (
     aclose_stream_context,
     validate_stream_completion,
     is_html_response,
+    is_json_response,
 )
 from galgame2voice.utils.error_diagnostics import WebpageEndpointError
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -421,9 +422,40 @@ class AnthropicAdapter(BaseLLMAdapter):
                 await aclose_stream_context(stream_ctx)
                 raise WebpageEndpointError(url)
 
+            lines: AsyncIterator[str] = response.aiter_lines()
+            if is_json_response(response):
+                # Some relays ignore stream:true and send one JSON body: an error, or the whole message.
+                try:
+                    body = (await response.aread()).decode("utf-8", errors="ignore")
+                finally:
+                    await aclose_stream_context(stream_ctx)
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                if isinstance(data, dict):
+                    if data.get("type") != "message" or data.get("error"):
+                        raise RuntimeError(f"Anthropic API error ({response.status_code}): {body}")
+                    content = _extract_content_text(data)
+                    if content:
+                        yield content
+                    validate_stream_completion(
+                        yielded_any=bool(content),
+                        saw_terminal=True,
+                        finish_reason=self._record_finish_reason(data),
+                    )
+                    return
+
+                # Not one JSON object: SSE sent under the wrong content type.
+                async def _body_lines(text: str = body) -> AsyncGenerator[str, None]:
+                    for line in text.split("\n"):
+                        yield line
+
+                lines = _body_lines()
+
             yielded_any = False
             try:
-                async for token in self._consume_sse_stream(response.aiter_lines()):
+                async for token in self._consume_sse_stream(lines):
                     yielded_any = True
                     yield token
                 return
