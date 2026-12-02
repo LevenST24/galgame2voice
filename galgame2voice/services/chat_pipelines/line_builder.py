@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.utils.text_splitter import split_japanese_sentences
 
@@ -119,8 +120,8 @@ def build_lines(
 ) -> list[dict[str, Any]]:
     """Build deterministic lines from legacy whole-paragraph text using 1:1 with tail merge."""
     default_emotion = emotion or classify_emotion(chinese, japanese)
-    z_sentences = split_chinese_sentences(chinese)
-    j_sentences = split_japanese_sentences(japanese)
+    z_sentences = split_chinese_sentences(show_asterisk_actions(chinese))
+    j_sentences = split_japanese_sentences(show_asterisk_actions(japanese))
     m = len(z_sentences)
     n = len(j_sentences)
 

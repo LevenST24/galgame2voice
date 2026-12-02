@@ -78,6 +78,11 @@ def _show_asterisk_span(match: re.Match) -> str:
     return inside if is_spoken_dialogue_inside_brackets(inside) else f"（{inside}）"
 
 
+def show_asterisk_actions(text: str) -> str:
+    """Shows *脸红* as （脸红） and *真的* as 真的."""
+    return _RE_ASTERISK_SPAN.sub(_show_asterisk_span, text)
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -95,7 +100,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = _RE_ASTERISK_SPAN.sub(_show_asterisk_span, raw_zh).strip()
+        zh = show_asterisk_actions(raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -108,7 +113,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = _RE_ASTERISK_SPAN.sub(_show_asterisk_span, raw_ja).strip()
+        ja = show_asterisk_actions(raw_ja).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""

@@ -41,6 +41,14 @@ def test_builder(zh, ja, pairs):
     assert lines == build_lines(zh, ja, "gentle")
 
 
+def test_builder_shows_an_action_in_asterisks_as_one_in_brackets():
+    lines = build_lines("*脸红*笨蛋！我*真的*生气了。", "*照れ*ばか！*本当*に怒ってるんだから。", "shy")
+    assert [(line["zh"], line["ja"]) for line in lines] == [
+        ("（脸红）笨蛋！", "（照れ）ばか！"),
+        ("我真的生气了。", "本当に怒ってるんだから。"),
+    ]
+
+
 def test_chinese_quotes_newlines_and_prosody():
     assert split_chinese_sentences("开头……——继续。\n「一！\n二？」结束！\n尾巴") == [
         "开头……——继续。", "「一！\n二？」结束！", "尾巴",
