@@ -314,9 +314,10 @@ class CharacterManager:
                 errors.append(f"安全错误：情感 '{emo_name}' 的音频路径包含路径穿越：{audio_rel}")
                 continue
 
-            resolved_audio = pkg_container.resolve_audio_path(audio_rel)
+            resolved_audio, case_ambiguous = pkg_container.find_audio_path(audio_rel)
             if not resolved_audio or not resolved_audio.is_file():
-                errors.append(emotion_audio_missing_error(emo_name, audio_rel))
+                error = emotion_audio_missing_error(emo_name, audio_rel)
+                errors.append(f"{error}；文件名大小写不一致（Linux 区分大小写）" if case_ambiguous else error)
                 continue
 
             # Check duplicate resolved physical path
