@@ -87,6 +87,7 @@ CONTENT_FILTER_FINISH_REASONS = (
     "PROHIBITED_CONTENT",
     "SPII",
     "refusal",
+    "sensitive",
 )
 EMPTY_REPLY_CONTENT_FILTERED = "模型输出触发了服务商内容安全过滤，未能生成回复。可以调整表达后重试或更换模型。"
 STREAM_TRUNCATED_CONTENT_FILTERED = "模型输出触发了服务商内容安全过滤，回复未能完整生成。可以调整表达后重试或更换模型。"

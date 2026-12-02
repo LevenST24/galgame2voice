@@ -332,7 +332,8 @@ def validate_stream_completion(
     """
     Validates that a streaming LLM response completed cleanly.
     Raises StreamTruncatedError if length limit or content filter was reached after yielding tokens.
-    Raises StreamIncompleteError if the stream ended abruptly without any terminal signal.
+    Raises StreamIncompleteError if the stream ended abruptly without any terminal signal,
+    or if the provider reported that inference was interrupted after yielding tokens.
     """
     if yielded_any and finish_reason in length_reasons:
         from galgame2voice.utils.error_diagnostics import (
@@ -354,7 +355,8 @@ def validate_stream_completion(
             STREAM_TRUNCATED_CONTENT_FILTERED,
             stopped_on_length=False,
         )
-    if not saw_terminal and not finish_reason:
+    interrupted = yielded_any and finish_reason in ("insufficient_system_resource", "network_error")
+    if interrupted or (not saw_terminal and not finish_reason):
         from galgame2voice.utils.error_diagnostics import StreamIncompleteError
 
         raise StreamIncompleteError("上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。")

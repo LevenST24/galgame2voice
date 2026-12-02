@@ -158,6 +158,7 @@ def test_normal_completion_persists_once_and_settles_affection_once():
     [
         ("SAFETY", False, EMPTY_REPLY_CONTENT_FILTERED, False),
         ("content_filter", True, EMPTY_REPLY_CONTENT_FILTERED, False),
+        ("sensitive", False, EMPTY_REPLY_CONTENT_FILTERED, False),
         ("length", False, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
         ("MAX_TOKENS", False, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
         ("stop", True, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
