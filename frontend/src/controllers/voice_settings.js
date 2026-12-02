@@ -802,7 +802,7 @@ export async function handleRescanCharacters() {
     }
   } catch (e) {
     console.error('扫描角色包失败:', e);
-    showToast('扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
+    showToast(serverMessage(e) || '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
   } finally {
     if (_dom.sVoiceRescan && !isImporting) _dom.sVoiceRescan.disabled = false;
   }
