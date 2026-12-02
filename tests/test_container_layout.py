@@ -65,6 +65,18 @@ def test_image_and_compose_provide_a_writable_characters_folder():
     assert "./characters:/app/characters" in compose
 
 
+def test_compose_mounts_the_backgrounds_library(monkeypatch):
+    # README and the importer send background packs to backgrounds/; in the container that is /app/backgrounds.
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", "/app")
+    get_settings.cache_clear()
+    try:
+        assert str(get_settings().backgrounds_dir) == "/app/backgrounds"
+    finally:
+        get_settings.cache_clear()
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "./backgrounds:/app/backgrounds" in compose
+
+
 def test_startup_continues_without_a_writable_characters_folder(tmp_path, monkeypatch, caplog):
     import galgame2voice.main as main
     from galgame2voice.services.character_manager import CharacterManager
