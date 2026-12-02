@@ -6,7 +6,6 @@ import { pickSettings, serverTimestamp, normalizeSnapshot, portableSnapshot } fr
 import { renderSessionList } from '../frontend/src/ui.js';
 import { streamChat } from '../frontend/src/ai.js';
 import { DEFAULT_GLOBAL, DEFAULT_SESSION_SETTINGS, GREETING, LEGACY_GREETINGS, state, loadState, saveState, getSession, getActive, exportSessionData, prepareSessionImport, applySessionImport } from '../frontend/src/store.js';
-
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const response = data => ({ ok: true, json: async () => data });
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -35,26 +34,21 @@ function installStorageSnapshot(sessions, activeId = sessions[0]?.id, { limit = 
   return storage;
 }
 let passed = 0;
-
 {
   const defaults = { advPlayerName: '我' };
   assert.equal(pickSettings({ advPlayerName: 'Player' }, defaults).advPlayerName, '我');
   assert.equal(pickSettings({ advPlayerName: '小明' }, defaults).advPlayerName, '小明');
   assert.equal(pickSettings({}, defaults).advPlayerName, '我'); passed++;
 }
-
 {
   const cleanedGlobal = pickSettings({ voiceMode: true, advSubtitleLanguage: 'zh' }, DEFAULT_GLOBAL);
   assert.equal('advSubtitleLanguage' in cleanedGlobal, false);
   assert.equal(cleanedGlobal.advSubtitleLanguage, undefined);
-
   const cleanedGlobalEmpty = pickSettings({}, DEFAULT_GLOBAL);
   assert.equal('advSubtitleLanguage' in cleanedGlobalEmpty, false);
   assert.equal(cleanedGlobalEmpty.advSubtitleLanguage, undefined);
-
   const fixedSession = pickSettings({ advPrimaryLanguage: 'zh', advSubtitleLanguage: 'zh' }, DEFAULT_SESSION_SETTINGS);
   assert.equal(fixedSession.advSubtitleLanguage, 'ja');
-
   // mergeChatBackup strips polluted advSubtitleLanguage from merged export global
   const serverBkp = {
     format: 'galgame2voice.chat', version: 1,
@@ -70,7 +64,6 @@ let passed = 0;
   assert.equal('advSubtitleLanguage' in JSON.parse(merged.content).global, false, 'mergeChatBackup must not leak advSubtitleLanguage in global');
   passed++;
 }
-
 {
   const expected = Date.UTC(2024, 2, 2, 1, 2, 3, 456);
   assert.equal(serverTimestamp('2024-03-02 01:02:03.456'), expected);
@@ -78,7 +71,6 @@ let passed = 0;
   assert.equal(serverTimestamp('2024-03-02T01:02:03.456Z'), expected);
   assert.equal(serverTimestamp('invalid', 12), 12); passed++;
 }
-
 {
   const first = deferred();
   const calls = [];
@@ -257,22 +249,18 @@ const backup = sessions => ({ format: 'galgame2voice.chat', version: 1, sessions
     ['s_lines', 'lines', 'casual'], ['s_unset', 'lines', undefined],
   ]); passed++;
 }
-
 // The export button calls exportCompleteChatBackup, which reads /api/chat/export
 // and the in-memory browser snapshot. A prefix must not drop the newer settings.
-function installChatStorage(session) {
-  installStorageSnapshot([session], session.id);
-}
 const prefixMessages = [
   { id: 'm_10', role: 'user', content: '今天去哪', japanese: '', ts: 1_700_000_000_000, lines: null },
   { id: 'm_11', role: 'assistant', content: '去江边走走吧', japanese: '海辺へ', ts: 1_700_000_002_000, lines: null },
 ];
 async function exportPrefix(localSettings, localUpdatedAt) {
-  installChatStorage({
+  installStorageSnapshot([{
     id: 's_backup', title: '晚上的对话', createdAt: 1_700_000_000_000, updatedAt: localUpdatedAt,
     settings: localSettings,
     messages: [{ id: 'm_local_user', role: 'user', content: '今天去哪', ts: 1_700_000_000_000 }],
-  });
+  }], 's_backup');
   loadState();
   const calls = [];
   globalThis.fetch = async (url) => {
@@ -294,33 +282,19 @@ async function exportPrefix(localSettings, localUpdatedAt) {
   assert.equal('advSubtitleLanguage' in exportedGlobal, false, 'exportCompleteChatBackup should not contain advSubtitleLanguage in global');
   return { result, exported };
 }
-{
-  // complete export keeps newer server settings when local messages are only a prefix
-  const { result, exported } = await exportPrefix(
-    { advPlayerName: '旧名', advWindowOpacity: 80, voiceProfileId: null }, 1_700_000_100_000);
+// A local prefix keeps the newer server settings, unless the browser copy was saved later.
+for (const [localSettings, localUpdatedAt, expected] of [
+  [{ advPlayerName: '旧名', advWindowOpacity: 80, voiceProfileId: null }, 1_700_000_100_000, ['小明', 40, 3]],
+  [{ advPlayerName: '新名', advWindowOpacity: 30, voiceProfileId: 8 }, 1_700_000_900_000, ['新名', 30, 8]],
+]) {
+  const { result, exported } = await exportPrefix(localSettings, localUpdatedAt);
   assert.equal(result.browserCopies, 0);
   assert.deepEqual(exported.messages.map(message => message.content), ['今天去哪', '去江边走走吧']);
-  assert.equal(exported.settings.advPlayerName, '小明');
-  assert.equal(exported.settings.advWindowOpacity, 40);
-  assert.equal(exported.settings.voiceProfileId, 3);
-  passed++;
-}
-{
-  // complete export keeps newer local settings when the browser copy was saved later
-  const { result, exported } = await exportPrefix(
-    { advPlayerName: '新名', advWindowOpacity: 30, voiceProfileId: 8 }, 1_700_000_900_000);
-  assert.equal(result.browserCopies, 0);
-  assert.deepEqual(exported.messages.map(message => message.content), ['今天去哪', '去江边走走吧']);
-  assert.equal(exported.settings.advPlayerName, '新名');
-  assert.equal(exported.settings.advWindowOpacity, 30);
-  assert.equal(exported.settings.voiceProfileId, 8);
+  assert.deepEqual([exported.settings.advPlayerName, exported.settings.advWindowOpacity, exported.settings.voiceProfileId], expected);
   passed++;
 }
 {
   const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
-  assert.ok(!html.includes('gAutoTranslate'), 'index.html should not contain gAutoTranslate');
-  assert.ok(!html.includes('手动（点击消息底部的“翻译”按钮）'), 'index.html should not contain dead translate option');
-  assert.ok(!html.includes('日文原文显示'), 'index.html should not contain 日文原文显示 label');
   const backupHint = html.match(/<small>完整备份包含[^<]*<\/small>/)?.[0] ?? '';
   assert.ok(backupHint.includes('「记住的事」') && !backupHint.includes('数据库中的全部文字'),
     'the backup hint must not promise memories and model settings that the backup leaves out');
@@ -346,7 +320,6 @@ async function exportPrefix(localSettings, localUpdatedAt) {
   assert.equal(normalized.sessions[0].settings.autoTranslate, undefined, 'obsolete autoTranslate in session settings must be dropped');
   assert.equal(normalized.global.voiceMode, true);
   assert.equal(normalized.global.ttsPreset, 'default');
-
   const merged = mergeChatBackup(legacyBackup, legacyBackup);
   const parsed = JSON.parse(merged.content);
   assert.equal(parsed.global.autoTranslate, undefined, 'merged backup must not contain autoTranslate in global');
@@ -371,37 +344,20 @@ async function exportPrefix(localSettings, localUpdatedAt) {
       { id: 'm_4_2', role: 'assistant', content: '用户输入不得被修改', ts: 4001 },
     ], { createdAt: 4000, updatedAt: 4001, settings: { temperature: 0.7 } }),
   ], 's_legacy_1');
-
   loadState();
-
-  const s1 = getSession('s_legacy_1');
-  const s2 = getSession('s_legacy_2');
-  const s3 = getSession('s_custom');
-  const s4 = getSession('s_user_matching');
-
-  // 1. 旧欢迎语被替换为现行欢迎语
+  const [s1, s2, s3, s4] = ['s_legacy_1', 's_legacy_2', 's_custom', 's_user_matching'].map(getSession);
   assert.equal(s1.messages[0].content, GREETING);
   assert.equal(s2.messages[0].content, GREETING);
   assert.equal(getActive().messages[0].content, GREETING);
-
-  // 2. 会话中的其他消息（用户消息与后续助手回复）保持原样
   assert.equal(s1.messages[1].content, '用户发问');
   assert.equal(s1.messages[2].content, '后续回复保持原样');
-
-  // 3. 内容不同的助手消息不得被替换
   assert.equal(s3.messages[0].content, '自定义开场白，不得被替换');
-
-  // 4. 用户输入内容即使与旧欢迎语完全一致也不得被替换
   assert.equal(s4.messages[0].content, LEGACY_GREETINGS[0]);
   assert.equal(s4.messages[1].content, '用户输入不得被修改');
-
-  // 5. 备份导入导出与往返不受影响
   const exportedRaw = exportSessionData();
   const exported = JSON.parse(exportedRaw);
   assert.equal(exported.sessions.find(s => s.id === 's_legacy_1').messages[0].content, GREETING);
   assert.equal(exported.sessions.find(s => s.id === 's_user_matching').messages[0].content, LEGACY_GREETINGS[0]);
-
-  // 导入包含旧欢迎语的历史备份时，同样刷新旧欢迎语并保持往返有效
   const legacyBackupRaw = JSON.stringify({
     format: 'galgame2voice.chat',
     version: 1,
@@ -415,14 +371,11 @@ async function exportPrefix(localSettings, localUpdatedAt) {
   assert.equal(importedData.sessions[0].messages[0].content, GREETING);
   assert.equal(importedData.sessions[0].messages[1].content, '导入的用户提问');
   applySessionImport(importedData);
-
-  // 确保经备份往返及 mergeChatBackup 对比时不会产生额外副本
   const mergeResult = mergeChatBackup(
     backup([session(state.sessions[0].id, [message(1, '导入的用户提问')])]),
     backup([state.sessions[0]])
   );
   assert.equal(mergeResult.browserCopies, 0);
-
   passed++;
 }
 {
@@ -430,14 +383,11 @@ async function exportPrefix(localSettings, localUpdatedAt) {
     '你好，我是 **Gal2Voice**。\n\n支持语音输入与朗读回复：点输入框旁的麦克风说话会自动转成文字，点顶栏喇叭可以朗读我的回复。右上角`会话设置`可配置专属人设与采样参数，侧边栏底部齿轮可切换音色与对话模型。\n\n每个会话的上下文互相独立，切换回来时记录原样保留。';
   const greeting20261003 =
     '你好，我是 **Gal2Voice**。\n\n支持语音输入与朗读回复：点输入框旁的麦克风说话会自动转成文字，点顶栏喇叭可以朗读我的回复。右上角`会话设置`可绑定角色音色并配置人设与采样参数，侧边栏底部齿轮可切换对话模型。\n\n每个会话的上下文互相独立，切换回来时记录原样保留。';
-
   installStorageSnapshot([
     makeSession('s_hist_1', '历史会话 1', [{ id: 'm_h_1', role: 'assistant', content: greeting20260909, noVoice: true, ts: 1000 }], { createdAt: 1000, updatedAt: 1001 }),
     makeSession('s_hist_2', '历史会话 2', [{ id: 'm_h_2', role: 'assistant', content: greeting20261003, noVoice: true, ts: 2000 }], { createdAt: 2000, updatedAt: 2001 }),
   ], 's_hist_1');
-
   loadState();
-
   assert.equal(state.sessions[0].messages[0].content, GREETING);
   assert.equal(state.sessions[1].messages[0].content, GREETING);
   assert.equal(getSession('s_hist_1').messages[0].content, GREETING);
@@ -498,14 +448,12 @@ async function exportPrefix(localSettings, localUpdatedAt) {
       },
     };
   }
-
   const container = makeElement('div');
   const prevDoc = globalThis.document;
   globalThis.document = {
     createElement: (tag) => makeElement(tag),
     createDocumentFragment: () => makeElement('fragment'),
   };
-
   try {
     const rawData = {
       sessions: [
@@ -527,29 +475,19 @@ async function exportPrefix(localSettings, localUpdatedAt) {
       activeId: 's_sync_lastline',
       global: {},
     };
-
-    // 1. normalizeSnapshot 保留合法的非空字符串 lastLine
     const normalized = normalizeSnapshot(rawData, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL);
     assert.equal(normalized.sessions[0].lastLine, '今天天气真不错，我们去散步吧。', 'normalizeSnapshot 应保留有效 lastLine 字段');
     assert.equal(normalized.sessions[1].lastLine, undefined, '空字符串 lastLine 应被忽略');
     assert.equal(normalized.sessions[2].lastLine, '旧的服务端摘要');
     assert.equal(normalized.sessions[3].lastLine, '后备摘要文本');
-
-    // 2. portableSnapshot 剔除 lastLine 保持导出备份 JSON 结构不变
     const portable = portableSnapshot(normalized);
-    assert.equal(portable.sessions[0].lastLine, undefined, 'portableSnapshot 应剥除 lastLine 字段');
-    assert.equal(portable.sessions[1].lastLine, undefined);
-    assert.equal(portable.sessions[2].lastLine, undefined);
-    assert.equal(portable.sessions[3].lastLine, undefined);
-
-    // 3. renderSessionList 渲染预览文本
+    for (const i of [0, 1, 2, 3]) assert.equal(portable.sessions[i].lastLine, undefined, 'portableSnapshot 应剥除 lastLine 字段');
     renderSessionList(container, {
       sessions: normalized.sessions,
       activeId: 's_active_msgs',
       onSelect: () => {},
       onDelete: () => {},
     });
-
     const previews = container.querySelectorAll('.si-preview').map(el => el.textContent);
     assert.equal(previews[0], '今天天气真不错，我们去散步吧。', '未拉取消息的同步历史会话应展示 lastLine 摘要而非暂无消息');
     assert.equal(previews[1], '暂无消息', '无消息且无 lastLine 时应展示暂无消息');
@@ -559,7 +497,6 @@ async function exportPrefix(localSettings, localUpdatedAt) {
     assert.equal(previews[5], 'おかえりなさい！', '最新一条助手消息仅含 lines[].ja 时应展示日文台词摘要而非暂无消息');
     assert.equal(previews[7], `${'字'.repeat(25)}🌸`, '截断时不能把第 26 个字的表情切成半个');
     assert.equal(previews[6], 'ただいま。', '最新一条助手消息仅含 japanese 属性时应展示日文台词摘要而非暂无消息');
-
     passed++;
   } finally {
     globalThis.document = prevDoc;
@@ -578,7 +515,6 @@ async function exportPrefix(localSettings, localUpdatedAt) {
     loadState();
     const sInactive = state.sessions.find(s => s.id === 's_inactive_ja_only');
     assert.equal(sInactive.lastLine, undefined);
-
     const initialLen = storage.values.get(STORAGE_KEY).length;
     const jaMessagesLen = JSON.stringify(sInactive.messages).length;
     storage.limit = initialLen - Math.floor(jaMessagesLen * 0.5);

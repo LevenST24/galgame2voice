@@ -7,7 +7,6 @@ import { renderSessionList } from '../frontend/src/ui.js';
 import { createTitleActions } from '../frontend/src/adv/actions.js';
 import { createTitleScreen } from '../frontend/src/adv/title.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
-
 const storage = new Map();
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
 globalThis.document = { getElementById: () => null, createElement: () => element() };
@@ -157,7 +156,6 @@ try {
     passed++;
   }
 } finally { globalThis.setTimeout = originalTimeout; }
-
 const profiles = [
   { id: 1, name: 'A', system_prompt: 'A original' },
   { id: 2, name: 'B', system_prompt: 'B original' },
@@ -350,13 +348,11 @@ const models = {
   dom.sCvGpt.value = 'b.ckpt'; dom.sCvSovits.value = 'b.pth'; dom.sCvRef.value = 'b.wav';
   await populateScanOptions();
   assert.deepEqual([dom.sCvGpt.value, dom.sCvSovits.value, dom.sCvRef.value], ['b.ckpt', 'b.pth', 'b.wav']); passed++;
-
   invalidateScannedModels();
   globalThis.fetch = async () => response({ ...models, gpt_weights: [models.gpt_weights[0]] });
   await populateScanOptions(); await populateScanOptions();
   assert.equal(dom.sCvGpt.value, '', 'a missing selected file must require an explicit replacement');
   assert.equal(dom.sCvSovits.value, 'b.pth'); passed++;
-
   invalidateScannedModels();
   globalThis.fetch = async () => response({ detail: 'scan unavailable' }, 503);
   await populateScanOptions();
@@ -511,44 +507,38 @@ await withToastEnv(async ({ toastRoot }) => {
   assert.deepEqual(toastRoot.children.map(toast => [toast.className, toast.dataset.msg]), [['toast toast-error', warning]]);
   passed++;
 });
-await withToastEnv(async ({ toastRoot, errors }) => {
-  globalThis.fetch = async () => response({ detail: 'Internal engine error 500' }, 500);
+// Internal 500 details are logged, not shown; a full user-facing 400 message is shown as-is.
+const diskFull = '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。';
+const failCreate = detail => async () => {
+  globalThis.fetch = async () => response({ detail }, detail === diskFull ? 400 : 500);
   await createCustomVoice();
-  assert.equal(toastRoot.children.length, 1);
-  const toast = toastRoot.children[0];
-  assert.equal(toast.dataset.msg, '音色创建失败：当前输入已保留，请检查参考音频与模型文件后重试');
-  assert.doesNotMatch(toast.dataset.msg, /Internal engine error|500/);
-  assert.ok(errors.length > 0);
-  passed++;
-}, { captureError: true });
-await withToastEnv(async ({ toastRoot }) => {
-  const full = '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。';
-  globalThis.fetch = async () => response({ detail: full }, 400);
-  await createCustomVoice();
-  assert.equal(toastRoot.children.length, 1);
-  assert.equal(toastRoot.children[0].dataset.msg, full);
-  passed++;
-}, { captureError: true });
-await withToastEnv(async ({ toastRoot, errors }) => {
-  globalThis.fetch = async () => response({ detail: 'Filesystem permission denied' }, 500);
+};
+const failRescan = detail => async () => {
+  globalThis.fetch = async () => response({ detail }, 500);
   await handleRescanCharacters();
-  assert.equal(toastRoot.children.length, 1);
-  const toast = toastRoot.children[0];
-  assert.equal(toast.dataset.msg, '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试');
-  assert.doesNotMatch(toast.dataset.msg, /permission denied|Filesystem/);
-  assert.ok(errors.length > 0);
-  passed++;
-}, { captureError: true });
-await withToastEnv(async ({ dom, toastRoot, errors }) => {
-  await prepareDeleteProfileError(dom, 'SQLite disk I/O error');
+};
+const failDelete = detail => async dom => {
+  await prepareDeleteProfileError(dom, detail);
   await deleteVoiceProfile();
-  assert.equal(toastRoot.children.length, 1);
-  const toast = toastRoot.children[0];
-  assert.equal(toast.dataset.msg, '音色删除失败：该音色已被保留，请稍后重试；若仍失败，请打开「运行状态」检查服务');
-  assert.doesNotMatch(toast.dataset.msg, /disk I\/O|SQLite/);
-  assert.ok(errors.length > 0);
-  passed++;
-}, { captureError: true });
+};
+for (const [act, detail, expected, hidden] of [
+  [failCreate, 'Internal engine error 500', '音色创建失败：当前输入已保留，请检查参考音频与模型文件后重试', /Internal engine error|500/],
+  [failCreate, diskFull, diskFull, null],
+  [failRescan, 'Filesystem permission denied', '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', /permission denied|Filesystem/],
+  [failDelete, 'SQLite disk I/O error', '音色删除失败：该音色已被保留，请稍后重试；若仍失败，请打开「运行状态」检查服务', /disk I\/O|SQLite/],
+  [failDelete, diskFull, diskFull, null],
+]) {
+  await withToastEnv(async ({ dom, toastRoot, errors }) => {
+    await act(detail)(dom);
+    assert.equal(toastRoot.children.length, 1);
+    assert.equal(toastRoot.children[0].dataset.msg, expected);
+    if (hidden) {
+      assert.doesNotMatch(toastRoot.children[0].dataset.msg, hidden);
+      assert.ok(errors.length > 0);
+    }
+    passed++;
+  }, { captureError: true });
+}
 await withToastEnv(async ({ dom, toastRoot }) => {
   await prepareDeleteProfileError(dom, '');
   dom.sCustomVoiceBox = element(); dom.sCvGpt = modelSelect(); let scans = 0;
@@ -567,14 +557,6 @@ await withToastEnv(async ({ dom, toastRoot }) => {
   assert.match(msg, /角色包文件夹已移到「data\/deleted_characters\/b-20261124-120000」/);
   assert.match(msg, /再在「设置中心 → 角色与会话」里点「扫描」/);
   assert.equal(scans, 2); assert.equal(dom.sCvGpt.value, '');
-  passed++;
-}, { captureError: true });
-await withToastEnv(async ({ dom, toastRoot }) => {
-  const full = '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。';
-  await prepareDeleteProfileError(dom, full);
-  await deleteVoiceProfile();
-  assert.equal(toastRoot.children.length, 1);
-  assert.equal(toastRoot.children[0].dataset.msg, full);
   passed++;
 }, { captureError: true });
 await withToastEnv(async ({ first, second, dom, toastRoot }) => {
@@ -601,25 +583,16 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   passed++;
 });
 await withToastEnv(async ({ first, second, dom, toastRoot }) => {
-  // 1. Initial catalog load to populate voiceProfiles cache
   globalThis.fetch = async () => response({ profiles: cnProfiles, active_profile_id: 1 });
   await loadSessionVoiceSelect(first);
-
-  // Set second session with voiceProfileId: 2, leaving dom.sVoice with previous value ('1')
   first.settings.voiceProfileId = 1;
   second.settings.voiceProfileId = 2;
   state.activeId = second.id;
   dom.sVoice.value = '1';
-
   const promptWrites = [];
   const resolveProfilesFetch = deferProfilesFetch(cnProfiles, body => promptWrites.push(body));
-
-  // Open session settings for second session while GET /api/voice/profiles is pending
   const openPromise = openSessionSettings();
-
-  // Verify: instantly upon opening, dom.sVoice.value must synchronously be '2'
   assert.equal(dom.sVoice.value, '2', 'sVoice.value should be synchronously initialized to 2');
-
   // Case 1: Modify session parameters and save before voice profiles fetch finishes
   second.title = '更新后的会话2';
   dom.sTemp.value = '0.85';
@@ -628,28 +601,21 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   assert.equal(second.settings.temperature, 0.85, 'temperature should be saved');
   assert.ok(!toastRoot.children.some(t => (t.dataset?.msg || '').includes('人设草稿与当前角色不一致')),
     'should not falsely report persona draft mismatch');
-
-  // Case 2: Modify character persona in #sSystem while loadSessionVoiceSelect is in flight, then resolve fetch
   dom.sSystem.value = '修改后的角色2人设';
   resolveProfilesFetch();
   await openPromise;
   await tick();
-
   assert.equal(dom.sVoice.value, '2', 'sVoice.value should remain 2 after profiles list resolves with edited persona');
   await dom.sSave.click();
   assert.equal(second.settings.voiceProfileId, 2, 'voiceProfileId should remain 2 after saving edited persona');
   assert.equal(promptWrites.length, 1, 'edited prompt should be written to backend');
   assert.equal(promptWrites[0].system_prompt, '修改后的角色2人设');
-  // Case 3: Session with deleted/missing role (id 99 not in profiles catalog)
-  // Synchronously initializes #sVoice to '99' and immediate save preserves voiceProfileId: 99
-  // without triggering a false "persona draft mismatch" error toast.
+  // Case 3: a missing role (99) is kept on an immediate save without a false draft-mismatch toast.
   second.settings.voiceProfileId = 99;
   dom.sVoice.value = '1';
   const resolveMissingFetch = deferProfilesFetch(cnProfiles);
-
   const openPromiseMissing = openSessionSettings();
   assert.equal(dom.sVoice.value, '99', 'sVoice.value should be synchronously initialized to 99 for missing role');
-
   second.title = '缺少角色包的会话';
   dom.sTemp.value = '0.9';
   await dom.sSave.click();
@@ -657,85 +623,63 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   assert.equal(second.settings.temperature, 0.9, 'temperature should be saved');
   assert.ok(!toastRoot.children.some(t => (t.dataset?.msg || '').includes('人设草稿与当前角色不一致')),
     'should not report persona draft mismatch for missing profile on immediate save');
-
   resolveMissingFetch();
   await openPromiseMissing;
   await tick();
-
   passed++;
 });
 {
   const { first, second, dom } = setup();
   globalThis.fetch = async () => response({ profiles: cnProfiles, active_profile_id: 1 });
   await loadSessionVoiceSelect(first);
-
-  // Test A: Session without character binding resets leftover selection to empty string
   second.settings.voiceProfileId = null;
   state.activeId = second.id;
   dom.sVoice.value = '2'; // leftover selection from prior session
   dom.sVoice.children = []; // simulate empty select without "" option
-
   const resolveProfilesFetch = deferProfilesFetch(cnProfiles);
-
   const openPromise = openSessionSettings();
   assert.equal(dom.sVoice.value, '', 'sVoice.value should synchronously reset to empty string for unbound session');
-
   resolveProfilesFetch();
   await openPromise;
   await tick();
-
-  // Test B: First time opening for session with voiceProfileId: 2 when select has no options
   first.settings.voiceProfileId = 2;
   state.activeId = first.id;
   dom.sVoice.value = '';
   dom.sVoice.children = [];
-
   const resolveProfilesFetchB = deferProfilesFetch(cnProfiles);
-
   const openPromiseB = openSessionSettings();
   assert.equal(dom.sVoice.value, '2', 'sVoice.value should be 2 on first open even with empty select element');
   const placeholderOpt = (dom.sVoice.options || dom.sVoice.children).find(o => String(o.value) === '2');
   assert.ok(placeholderOpt, 'placeholder option for character 2 should be inserted');
   assert.equal(placeholderOpt.textContent, '角色2');
-
   resolveProfilesFetchB();
   await openPromiseB;
   await tick();
   passed++;
 }
 await withToastEnv(async ({ first, dom, toastRoot }) => {
-  // Cold start: empty voiceProfiles cache in memory
   globalThis.fetch = async () => response({ profiles: [], active_profile_id: null });
   await fetchVoiceProfiles();
-
-  // Session has voiceProfileId: 2, but voiceProfiles is empty
   first.settings.voiceProfileId = 2;
   first.title = '冷启动会话';
   state.activeId = first.id;
   dom.sVoice.value = '';
   dom.sVoice.children = [];
-
   const resolveColdFetch = deferProfilesFetch(cnProfiles);
-
   const openPromise = openSessionSettings();
-  // Synchronously before catalog arrives:
   assert.equal(dom.sVoice.value, '2', 'sVoice.value should be synchronously 2 even on cold catalog');
   const placeholder = (dom.sVoice.options || dom.sVoice.children).find(o => String(o.value) === '2');
   assert.ok(placeholder, 'placeholder option should exist before catalog loads');
   assert.equal(placeholder.textContent, '#2', 'placeholder shows the voice id before the catalog loads');
-
-  // Immediate save before catalog resolves:
   dom.sTemp.value = '0.65';
   await dom.sSave.click();
   assert.equal(first.settings.voiceProfileId, 2, 'voiceProfileId should remain 2 after immediate cold save');
   assert.equal(first.settings.temperature, 0.65, 'temperature should be saved');
   assert.ok(!toastRoot.children.some(t => (t.dataset?.msg || '').includes('人设草稿与当前角色不一致')),
     'should not falsely report persona draft mismatch on cold save');
-
   resolveColdFetch();
   await openPromise;
   await tick();
-
   assert.equal(dom.sVoice.value, '2', 'sVoice.value should remain 2 after cold catalog resolves');
   passed++;
 });
@@ -747,7 +691,6 @@ await withToastEnv(async ({ first, dom, toastRoot }) => {
   dom.sVoiceDelete = element();
   initVoiceSettings(dom);
   globalThis.window = { confirm: () => true };
-
   const deletedIds = [];
   let catalog = [
     { id: 1, name: '损坏音色', system_prompt: '' },
@@ -770,7 +713,6 @@ await withToastEnv(async ({ first, dom, toastRoot }) => {
     }
     return response({});
   };
-
   first.settings.voiceProfileId = 1;
   await ensureSessionVoice(first, { silent: true });
   await openSessionSettings(); await tick();
@@ -783,7 +725,6 @@ await withToastEnv(async ({ first, dom, toastRoot }) => {
   dom.sVoice.value = '1';
   await dom.sVoiceDelete.click();
   assert.deepEqual(deletedIds, [1], 'failed profile must be deletable when engine is offline');
-
   // Now only profile 2 remains in the catalog; fresh init simulates normal state with a single voice.
   initVoiceSettings(dom);
   first.settings.voiceProfileId = 2;
@@ -822,14 +763,12 @@ async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], acti
   let closed = 0;
   const { first, dom, saves } = await setupDraftSaveSession({ onClose: () => { closed++; } });
   assert.equal(dom.sVoice.value, '__custom__', 'first-use without voices should auto-select __custom__');
-
   // 1. Without drafting custom voice (clean empty strings), user modifies temperature and saves:
   dom.sCvName.value = '';
   dom.sCvPromptText.value = '';
   dom.sSystem.value = '';
   dom.sTemp.value = '0.35';
   await dom.sSave.click();
-
   assert.equal(first.settings.temperature, 0.35, 'temperature should be updated');
   assert.equal(first.settings.voiceProfileId, null, 'voiceProfileId should remain null');
   assert.equal(saves.length, 1, 'session should be persisted to server');
@@ -837,51 +776,27 @@ async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], acti
   assert.equal(saves[0].voice_profile_id, null);
   assert.equal(closed, 1, 'settings modal should close after successful save');
   assert.equal(dom.sSave.disabled, false);
-
   // 1b. Whitespace-only custom voice fields are also treated as untouched:
   dom.sCvName.value = '   ';
   dom.sCvPromptText.value = '  ';
   dom.sSystem.value = ' ';
   dom.sTemp.value = '0.4';
   await dom.sSave.click();
-
   assert.equal(first.settings.temperature, 0.4, 'temperature should be updated with whitespace inputs');
   assert.equal(first.settings.voiceProfileId, null);
   assert.equal(saves.length, 2);
   assert.equal(saves[1].settings.temperature, 0.4);
   assert.equal(closed, 2);
-
-  // 2. If user drafted sCvName, save must be intercepted:
-  dom.sCvName.value = 'My New Voice Draft';
-  dom.sCvPromptText.value = '';
-  dom.sSystem.value = '';
-  dom.sTemp.value = '0.9';
-  await dom.sSave.click();
-  assert.equal(first.settings.temperature, 0.4, 'temperature must not update when sCvName is present');
-  assert.equal(saves.length, 2, 'no additional server persistence should occur');
-  assert.equal(closed, 2, 'modal should not close');
-  assert.equal(dom.sCvName.value, 'My New Voice Draft', 'sCvName must be preserved');
-
-  // 3. If user drafted sCvPromptText, save must be intercepted:
-  dom.sCvName.value = '';
-  dom.sCvPromptText.value = 'Sample speech reference text';
-  dom.sTemp.value = '0.9';
-  await dom.sSave.click();
-  assert.equal(first.settings.temperature, 0.4, 'temperature must not update when sCvPromptText is present');
-  assert.equal(saves.length, 2);
-  assert.equal(closed, 2);
-  assert.equal(dom.sCvPromptText.value, 'Sample speech reference text');
-
-  // 4. If user drafted sSystem persona, save must be intercepted:
-  dom.sCvPromptText.value = '';
-  dom.sSystem.value = 'You are a friendly assistant.';
-  dom.sTemp.value = '0.9';
-  await dom.sSave.click();
-  assert.equal(first.settings.temperature, 0.4, 'temperature must not update when sSystem persona is present');
-  assert.equal(saves.length, 2);
-  assert.equal(closed, 2);
-  assert.equal(dom.sSystem.value, 'You are a friendly assistant.');
-
+  // 2-4. Any drafted custom voice field intercepts the save and is preserved.
+  for (const [field, draft] of [['sCvName', 'My New Voice Draft'], ['sCvPromptText', 'Sample speech reference text'], ['sSystem', 'You are a friendly assistant.']]) {
+    for (const key of ['sCvName', 'sCvPromptText', 'sSystem']) dom[key].value = key === field ? draft : '';
+    dom.sTemp.value = '0.9';
+    await dom.sSave.click();
+    assert.equal(first.settings.temperature, 0.4, `temperature must not update when ${field} is present`);
+    assert.equal(saves.length, 2, 'no additional server persistence should occur');
+    assert.equal(closed, 2, 'modal should not close');
+    assert.equal(dom[field].value, draft, `${field} must be preserved`);
+  }
   // 5. When drafts are cleared back to empty, save unblocks and succeeds:
   dom.sSystem.value = '';
   dom.sTemp.value = '0.85';
@@ -890,7 +805,6 @@ async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], acti
   assert.equal(saves.length, 3);
   assert.equal(saves[2].settings.temperature, 0.85);
   assert.equal(closed, 3);
-
   passed++;
 }
 {
@@ -906,12 +820,10 @@ async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], acti
   dom.sVoice.value = '__custom__';
   dom.sTemp.value = '0.45';
   await dom.sSave.click();
-
   assert.equal(first.settings.temperature, 0.7, 'save must be blocked when voices exist and __custom__ is manually chosen');
   assert.equal(saves.length, 0);
   assert.equal(closed, 0);
   assert.equal(dom.sSave.disabled, false);
-
   passed++;
 }
 {
@@ -926,13 +838,11 @@ async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], acti
   dom.sVoice.value = '__custom__';
   dom.sTemp.value = '0.55';
   await dom.sSave.click();
-
   assert.equal(first.settings.temperature, 0.7, 'save must be blocked when session has voiceProfileId and __custom__ is chosen');
   assert.equal(first.settings.voiceProfileId, 99, 'existing binding must not be wiped');
   assert.equal(saves.length, 0);
   assert.equal(closed, 0);
   assert.equal(dom.sSave.disabled, false);
-
   passed++;
 }
 // Unbound session deduplicates repeated catalog_warning during turnstart background sync
@@ -947,11 +857,9 @@ await withToastEnv(async ({ first, toastRoot }) => {
     for (const toast of toastRoot.children) clearTimeout(toast._timer);
     toastRoot.children = [];
   };
-
   const warningA = '角色目录警告：包 A 缺失 weights';
   const warningB = '角色目录警告：包 B 损坏';
   let currentWarning = warningA;
-
   globalThis.fetch = async (url) => {
     if (url === '/api/characters/rescan') {
       return response({ status: 'ok', discovered_count: 0, catalog_warning: currentWarning });
@@ -965,68 +873,54 @@ await withToastEnv(async ({ first, toastRoot }) => {
     }
     return response({});
   };
-
   assert.equal(first.settings.voiceProfileId, null);
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 1, 'First silent turn should display catalog warning');
   assert.equal(poppedToasts[0].dataset.msg, warningA);
-
   expireToasts();
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 1, 'Second silent turn with same catalog warning must not pop a new toast');
-
   currentWarning = warningB;
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 2, 'Silent turn with changed catalog warning should pop new toast');
   assert.equal(poppedToasts[1].dataset.msg, warningB);
-
   expireToasts();
   await loadSessionVoiceSelect(first);
   assert.equal(poppedToasts.length, 3, 'User active loadSessionVoiceSelect should pop toast even with same warning');
   assert.equal(poppedToasts[2].dataset.msg, warningB);
-
   expireToasts();
   await fetchVoiceProfiles();
   assert.equal(poppedToasts.length, 4, 'User active fetchVoiceProfiles should pop toast');
   assert.equal(poppedToasts[3].dataset.msg, warningB);
-
   expireToasts();
   await handleRescanCharacters();
   assert.equal(poppedToasts.length, 5, 'User active handleRescanCharacters should pop toast with catalog warning');
   assert.equal(poppedToasts[4].dataset.msg, warningB);
-
   expireToasts();
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 5, 'Silent turn following user-initiated warning must not duplicate toast');
-
   expireToasts();
   currentWarning = null;
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 5, 'Silent turn when catalog warning is null should not pop toast');
-
   currentWarning = warningB;
   await ensureSessionVoice(first, { silent: true });
   assert.equal(poppedToasts.length, 6, 'Silent turn when warning returns after clear should pop toast again');
   assert.equal(poppedToasts[5].dataset.msg, warningB);
-
   passed++;
 });
-{
-  // Regression test for X3:
-  // Switching from A (id=1) to B (id=2) fails -> delete failed voice B.
-  // getActiveProfileId() should recover to 1, and dropdown should display A (当前加载).
+// X3: a failed switch to B leaves no loaded voice; once B is gone (deleted here, or removed
+// from the catalog elsewhere), A is shown as loaded again and the stage header is redrawn.
+for (const deleteHere of [true, false]) {
   let headerRendered = 0;
   const { first, dom } = setup({ renderHeader: () => { headerRendered++; } });
   dom.sVoiceActive = element();
-  dom.sVoiceDelete = element();
+  if (deleteHere) dom.sVoiceDelete = element();
   initVoiceSettings(dom, { renderHeader: () => { headerRendered++; } });
   globalThis.window = { confirm: () => true };
-
   const deletedIds = [];
-  let catalog = [
-    { id: 1, name: '音色A', system_prompt: '人设A' },
-    { id: 2, name: '音色B', system_prompt: '人设B' },
-  ];
+  const [promptA, promptB] = deleteHere ? ['人设A', '人设B'] : ['', ''];
+  let catalog = [{ id: 1, name: '音色A', system_prompt: promptA }, { id: 2, name: '音色B', system_prompt: promptB }];
   let serverActiveId = 1;
   globalThis.fetch = async (url, options = {}) => {
     if (url === '/api/voice/profiles' && (!options.method || options.method === 'GET')) {
@@ -1034,9 +928,7 @@ await withToastEnv(async ({ first, toastRoot }) => {
     }
     if (url === '/api/voice/switch' && options.method === 'POST') {
       const body = JSON.parse(options.body);
-      if (body.profile_id === 2) {
-        return response({ detail: '无法连接 GPT-SoVITS 语音引擎' }, 502);
-      }
+      if (body.profile_id === 2 || !deleteHere) return response({ detail: '无法连接 GPT-SoVITS 语音引擎' }, 502);
       serverActiveId = body.profile_id;
       return response({ profile_id: body.profile_id, profile: catalog.find(c => c.id === body.profile_id)?.name });
     }
@@ -1048,78 +940,32 @@ await withToastEnv(async ({ first, toastRoot }) => {
     }
     return response({});
   };
-
-  // 1. Initial state: server active is A (1)
   await fetchVoiceProfiles();
   assert.equal(getActiveProfileId(), 1, 'initially active profile is A (1)');
-
-  // 2. Switch to B (2) fails
   first.settings.voiceProfileId = 2;
   await ensureSessionVoice(first, { silent: true });
   assert.equal(getActiveProfileId(), null, 'activeProfileId becomes null after switch failure');
-
-  // 3. Delete failed voice B (2)
-  await openSessionSettings(); await tick();
-  dom.sVoice.value = '2';
-  headerRendered = 0;
-  await dom.sVoiceDelete.click();
-  assert.deepEqual(deletedIds, [2], 'failed voice B was deleted');
-
-  // 4. Verification after deletion: activeProfileId restores to A (1), and dropdown shows (当前加载)
-  assert.equal(getActiveProfileId(), 1, 'activeProfileId must restore to 1 after deleting failed switch target');
-  assert.ok(headerRendered > 0, 'renderHeader must be invoked to update stage character upon deletion recovery');
+  if (deleteHere) {
+    await openSessionSettings(); await tick();
+    dom.sVoice.value = '2';
+    headerRendered = 0;
+    await dom.sVoiceDelete.click();
+    assert.deepEqual(deletedIds, [2], 'failed voice B was deleted');
+  } else {
+    catalog = [{ id: 1, name: '音色A', system_prompt: '' }];
+    headerRendered = 0;
+    await fetchVoiceProfiles();
+  }
+  assert.equal(getActiveProfileId(), 1, 'activeProfileId must restore to 1 once the failed switch target is gone');
+  assert.ok(headerRendered > 0, 'renderHeader must be invoked to update the stage character on recovery');
   assert.equal(dom.sVoiceActive.textContent, '当前加载：音色A', 'sVoiceActive shows loaded voice A');
-  const optionA = dom.sVoice.children.find(opt => opt.value === 1);
-  assert.ok(optionA, 'option for voice A exists in dropdown');
-  assert.equal(optionA.textContent, '音色A（当前加载）', 'voice A displays （当前加载） in dropdown');
-
-  // 5. Subsequent fetchVoiceProfiles() preserves activeProfileId as 1
-  await fetchVoiceProfiles();
-  assert.equal(getActiveProfileId(), 1, 'subsequent fetchVoiceProfiles retains recovered activeProfileId 1');
-
-  passed++;
-}
-{
-  // Test external removal / rescan recovery:
-  // When failed switch target is deleted externally (not in current voiceProfiles catalog),
-  // fetchVoiceProfiles() restores activeProfileId to server active voice and calls renderHeader.
-  let headerRendered = 0;
-  const { first, dom } = setup({ renderHeader: () => { headerRendered++; } });
-  dom.sVoiceActive = element();
-  initVoiceSettings(dom, { renderHeader: () => { headerRendered++; } });
-
-  let catalog = [
-    { id: 1, name: '音色A', system_prompt: '' },
-    { id: 2, name: '音色B', system_prompt: '' },
-  ];
-  let serverActiveId = 1;
-  globalThis.fetch = async (url, options = {}) => {
-    if (url === '/api/voice/profiles') {
-      return response({ profiles: catalog, active_profile_id: serverActiveId });
-    }
-    if (url === '/api/voice/switch') {
-      return response({ detail: '无法连接 GPT-SoVITS 语音引擎' }, 502);
-    }
-    return response({});
-  };
-
-  await fetchVoiceProfiles();
-  assert.equal(getActiveProfileId(), 1);
-
-  // Switch to voice 2 fails
-  first.settings.voiceProfileId = 2;
-  await ensureSessionVoice(first, { silent: true });
-  assert.equal(getActiveProfileId(), null);
-
-  // Catalog update simulates external deletion (e.g., rescan or another tab)
-  catalog = [{ id: 1, name: '音色A', system_prompt: '' }];
-  headerRendered = 0;
-  await fetchVoiceProfiles();
-
-  assert.equal(getActiveProfileId(), 1, 'activeProfileId restores to 1 when failed target is removed from catalog');
-  assert.ok(headerRendered > 0, 'renderHeader called on catalog-driven recovery');
-  assert.equal(dom.sVoiceActive.textContent, '当前加载：音色A');
-
+  if (deleteHere) {
+    const optionA = dom.sVoice.children.find(opt => opt.value === 1);
+    assert.ok(optionA, 'option for voice A exists in dropdown');
+    assert.equal(optionA.textContent, '音色A（当前加载）', 'voice A displays （当前加载） in dropdown');
+    await fetchVoiceProfiles();
+    assert.equal(getActiveProfileId(), 1, 'subsequent fetchVoiceProfiles retains recovered activeProfileId 1');
+  }
   passed++;
 }
 // With voice off (「暂时只用文字」), a switch that fails because the engine is down stays quiet;
@@ -1137,28 +983,22 @@ for (const voiceOn of [false, true]) {
   }, { captureError: true, callbacks: { isVoiceEnabled: () => voiceOn } });
 }
 // Free memory or VRAM too low to load the model: say so instead of blaming the engine.
-await withToastEnv(async ({ first, toastRoot }) => {
-  const lowMemory = '系统空闲内存不足（0.62 GB < 1.50 GB），加载新模型权重可能导致语音引擎崩溃。请关闭占内存的程序后重试。';
-  globalThis.fetch = async url => (String(url).includes('/switch')
-    ? response({ detail: lowMemory }, 503)
-    : response({ profiles: [{ id: 1, name: 'A' }], active_profile_id: null }));
-  first.settings.voiceProfileId = 1;
-  await ensureSessionVoice(first);
-  const messages = toastRoot.children.map(toast => String(toast.dataset.msg));
-  assert.deepEqual(messages, [lowMemory]);
-  passed++;
-}, { captureError: true, callbacks: { isVoiceEnabled: () => true } });
-await withToastEnv(async ({ first, toastRoot }) => {
-  const missingChar = '找不到角色「夏目」的语音文件：程序文件夹里的 characters 文件夹中没有它了。如果是从旧版升级，请把旧文件夹里的 characters 文件夹复制过来；也可以到「设置中心 → 角色与会话」重新选择角色。';
-  globalThis.fetch = async url => (String(url).includes('/switch')
-    ? response({ detail: missingChar }, 502)
-    : response({ profiles: [{ id: 1, name: '夏目' }], active_profile_id: null }));
-  first.settings.voiceProfileId = 1;
-  await ensureSessionVoice(first);
-  assert.deepEqual(toastRoot.children.map(toast => String(toast.dataset.msg)), [missingChar]);
-  assert.equal(toastRoot.children[0].children[1]?.textContent, '去选择角色');
-  passed++;
-}, { captureError: true, callbacks: { isVoiceEnabled: () => true, onOpenSessionSettings: () => {} } });
+// A missing character also offers a button to pick another one.
+for (const [detail, status, name, button] of [
+  ['系统空闲内存不足（0.62 GB < 1.50 GB），加载新模型权重可能导致语音引擎崩溃。请关闭占内存的程序后重试。', 503, 'A', undefined],
+  ['找不到角色「夏目」的语音文件：程序文件夹里的 characters 文件夹中没有它了。如果是从旧版升级，请把旧文件夹里的 characters 文件夹复制过来；也可以到「设置中心 → 角色与会话」重新选择角色。', 502, '夏目', '去选择角色'],
+]) {
+  await withToastEnv(async ({ first, toastRoot }) => {
+    globalThis.fetch = async url => (String(url).includes('/switch')
+      ? response({ detail }, status)
+      : response({ profiles: [{ id: 1, name }], active_profile_id: null }));
+    first.settings.voiceProfileId = 1;
+    await ensureSessionVoice(first);
+    assert.deepEqual(toastRoot.children.map(toast => String(toast.dataset.msg)), [detail]);
+    if (button) assert.equal(toastRoot.children[0].children[1]?.textContent, button);
+    passed++;
+  }, { captureError: true, callbacks: { isVoiceEnabled: () => true, ...(button ? { onOpenSessionSettings: () => {} } : {}) } });
+}
 {
   // Auto adaptive voice mode disables the four manual TTS sliders and explains why;
   // switching to fixed mode enables them, and clicking reset disables them again.
@@ -1166,53 +1006,29 @@ await withToastEnv(async ({ first, toastRoot }) => {
   dom.sAiAdaptiveVoiceHint = element();
   initVoiceSettings(dom, {});
   globalThis.fetch = async () => response({ profiles: [], active_profile_id: null });
-
+  const autoHint = '当前为自动模式，下方参数不生效；想手动调语速，请把上面的模式改成「固定参数模式」。';
+  const expectMode = (auto, hint, when) => {
+    assert.equal(dom.sAiAdaptiveVoice.value, String(auto));
+    for (const key of ['sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) assert.equal(dom[key].disabled, auto, `${key} ${when}`);
+    assert.equal(dom.sAiAdaptiveVoiceHint.textContent, hint);
+  };
   await openSessionSettings();
-  assert.equal(dom.sAiAdaptiveVoice.value, 'true');
-  for (const key of ['sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
-    assert.equal(dom[key].disabled, true, `${key} should be disabled in auto mode`);
-  }
-  assert.equal(
-    dom.sAiAdaptiveVoiceHint.textContent,
-    '当前为自动模式，下方参数不生效；想手动调语速，请把上面的模式改成「固定参数模式」。',
-  );
-
+  expectMode(true, autoHint, 'should be disabled in auto mode');
   dom.sAiAdaptiveVoice.value = 'false';
   await dom.sAiAdaptiveVoice.fire('change');
-  for (const key of ['sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
-    assert.equal(dom[key].disabled, false, `${key} should be enabled in fixed mode`);
-  }
-  assert.equal(
-    dom.sAiAdaptiveVoiceHint.textContent,
-    '当前为固定参数模式，合成时使用下方参数。',
-  );
-
+  expectMode(false, '当前为固定参数模式，合成时使用下方参数。', 'should be enabled in fixed mode');
   await dom.sReset.click();
-  assert.equal(dom.sAiAdaptiveVoice.value, 'true');
-  for (const key of ['sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
-    assert.equal(dom[key].disabled, true, `${key} should be disabled again after reset`);
-  }
-  assert.equal(
-    dom.sAiAdaptiveVoiceHint.textContent,
-    '当前为自动模式，下方参数不生效；想手动调语速，请把上面的模式改成「固定参数模式」。',
-  );
+  expectMode(true, autoHint, 'should be disabled again after reset');
   passed++;
 }
 {
-  // Session rename in 「角色与会话」:
-  // 1. index.html places #sTitle ("会话名称") at the top of #sessionModal, and main.js wires it.
-  // 2. Opening the panel fills #sTitle with the current session title; saving trims whitespace,
-  //    updates session.title, #smTitle, sidebar list, home cards, and POST /api/chat/sessions.
-  // 3. Clearing #sTitle to empty/whitespace keeps the previous title.
-  // 4. Editing #sTitle while a save is in-flight keeps the modal open and preserves the newer draft.
-  // 5. Sending user messages afterwards does not overwrite a user-chosen title (even on an empty session).
+  // Session rename in 「角色与会话」: trims, ignores blanks, keeps mid-save drafts, survives new messages.
   const indexHtml = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
   const modalBodyIdx = indexHtml.indexOf('id="sessionModal"');
   const sTitleIdx = indexHtml.indexOf('id="sTitle"');
   const sSystemIdx = indexHtml.indexOf('id="sSystem"');
   assert.ok(modalBodyIdx > 0 && sTitleIdx > modalBodyIdx && sTitleIdx < sSystemIdx,
     '#sTitle must appear at the top of #sessionModal before #sSystem');
-
   let closed = 0;
   const sidebarTitles = [];
   let modalOpen = false;
@@ -1248,7 +1064,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
     if (child?.isFrag) sidebarList.children.push(...child.children);
     else sidebarList.children.push(child);
   };
-
   const { first, second, dom } = setup({
     openModal() {
       modalOpen = true;
@@ -1277,7 +1092,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
   dom.sTitle = element();
   dom.smTitle = element();
   dom.sessionModal = element();
-
   const actions = createTitleActions({
     getSessions: () => state.sessions,
     getProfiles: () => [],
@@ -1293,7 +1107,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
   home.open();
   await tick();
   home.element.querySelector('.home-all').click();
-
   first.title = '早上好';
   first.messages = [{ id: 'm1', role: 'user', content: '早上好', ts: 1 }];
   const saves = [];
@@ -1308,18 +1121,14 @@ await withToastEnv(async ({ first, toastRoot }) => {
     }
     return response({});
   };
-
   try {
     await openSessionSettings();
     await tick();
     assert.equal(dom.sTitle.value, '早上好', 'opening session settings must fill current session title');
     assert.equal(dom.smTitle.textContent, '· 早上好');
-
-    // Rename with surrounding spaces and save
     dom.sTitle.value = '  放学后的天台  ';
     await dom.sSave.click();
     await tick();
-
     assert.equal(first.title, '放学后的天台', 'session title must be trimmed and updated');
     assert.equal(saves.at(-1)?.title, '放学后的天台', 'POST /api/chat/sessions must receive new title');
     assert.equal(dom.smTitle.textContent, '· 放学后的天台', 'modal header subtitle must show new title');
@@ -1327,8 +1136,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
     assert.equal(home.element.querySelector('.adv-title-slot-meta')?.children[0]?.textContent, '放学后的天台', 'home all-sessions card must show new title');
     assert.equal(closed, 1);
     assert.equal(modalOpen, false);
-
-    // Clearing input keeps previous title
     await openSessionSettings();
     await tick();
     assert.equal(dom.sTitle.value, '放学后的天台');
@@ -1338,8 +1145,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
     assert.equal(first.title, '放学后的天台', 'blank input must keep previous title');
     assert.equal(saves.at(-1)?.title, '放学后的天台');
     assert.equal(closed, 2);
-
-    // Editing #sTitle during an in-flight save preserves the newer draft (EDITOR_FIELDS)
     await openSessionSettings();
     await tick();
     dom.sTitle.value = '第一次改名';
@@ -1358,8 +1163,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
     assert.equal(first.title, '保存途中再改名');
     assert.equal(saves.at(-1)?.title, '保存途中再改名');
     assert.equal(closed, 3);
-
-    // Renaming a brand-new session ("新对话") before any message, then sending messages keeps the custom title
     second.title = '新对话';
     second.messages = [];
     state.activeId = second.id;
@@ -1370,7 +1173,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
     await dom.sSave.click();
     assert.equal(second.title, '雨天的约定');
     assert.equal(saves.at(-1)?.title, '雨天的约定');
-
     addMessage('user', '早上好，今天下雨了呢', second.id);
     assert.equal(second.title, '雨天的约定', 'sending messages afterwards must not overwrite custom session title');
   } finally {
@@ -1378,7 +1180,6 @@ await withToastEnv(async ({ first, toastRoot }) => {
   }
   passed++;
 }
-
 async function testSaveUnlocksWhileVoiceSwitchPending() {
   let modalOpen = false;
   let closed = 0;
@@ -1392,7 +1193,6 @@ async function testSaveUnlocksWhileVoiceSwitchPending() {
       add: cls => { if (cls === 'hidden') hiddenClass = true; },
       remove: cls => { if (cls === 'hidden') hiddenClass = false; },
     };
-
     first.settings.voiceProfileId = 1;
     const saves = [];
     const switches = [];
@@ -1415,19 +1215,15 @@ async function testSaveUnlocksWhileVoiceSwitchPending() {
       }
       return response({});
     };
-
     let pendingSave = null;
     try {
       await openSessionSettings();
       await tick();
       assert.equal(modalOpen, true);
-
       dom.sVoice.value = '2';
       await dom.sVoice.fire('change');
-
       pendingSave = dom.sSave.click();
       for (let i = 0; i < 5; i++) await tick();
-
       assert.equal(saves.length, 1);
       assert.equal(saves[0].voice_profile_id, 2);
       assert.deepEqual(switches, [2]);
@@ -1439,18 +1235,15 @@ async function testSaveUnlocksWhileVoiceSwitchPending() {
         [['toast toast-success', '已换上「角色2」。']],
         'save toast must appear immediately without waiting for /api/voice/switch',
       );
-
       // Reopen panel while /api/voice/switch is still pending, adjust settings / switch back to 角色1, and save
       await openSessionSettings();
       await tick();
       assert.equal(modalOpen, true);
       assert.equal(dom.sSave.disabled, false, 'reopened panel must have an enabled Save button');
-
       dom.sTemp.value = '0.9';
       dom.sVoice.value = '1';
       await dom.sVoice.fire('change');
       await dom.sSave.click();
-
       assert.equal(saves.length, 2, 'saving from reopened panel must succeed while previous switch is pending');
       assert.equal(first.settings.temperature, 0.9);
       assert.equal(first.settings.voiceProfileId, 1);
@@ -1488,9 +1281,7 @@ async function testSaveUnlocksWhileVoiceSwitchPending() {
     },
   });
 }
-
 await testSaveUnlocksWhileVoiceSwitchPending();
-
 {
   const tag = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8').match(/<input\b[^>]*id="sTtsSpeed"[^>]*>/)?.[0] || '';
   const [min, max, step] = ['min', 'max', 'step'].map(k => Number(tag.match(new RegExp(`\\b${k}="([^"]+)"`))?.[1]));
@@ -1519,5 +1310,4 @@ await testSaveUnlocksWhileVoiceSwitchPending();
   assert.equal(first.settings.ttsSpeed, DEFAULT_SESSION_SETTINGS.ttsSpeed);
   passed++;
 }
-
 console.log(`Voice settings recovery: ${passed} scenarios passed`);
