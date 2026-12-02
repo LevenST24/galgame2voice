@@ -65,6 +65,8 @@ export function startListening({ onInterim, onText, onRecorded, onRecordingSkipp
       .then((stream) => {
         if (!listening || myGen !== listenGen) {
           stream.getTracks().forEach((t) => t.stop());
+          // Stopped before capture began: nothing will be recorded for this round.
+          if (myGen === listenGen && typeof onRecordingSkipped === 'function') onRecordingSkipped();
           return;
         }
         if (recStream && recStream !== stream) {

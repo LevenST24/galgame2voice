@@ -858,6 +858,28 @@ for (const [name, fail, toast] of [
   });
 }
 
+test('a double-click on the mic before the microphone opens raises no toast on later typing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = setupRealAppWithRecorder(t);
+  // A slow headset: getUserMedia resolves only after the round was already stopped.
+  globalThis.navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => setTimeout(() => {
+    const track = { stopped: false, stop() { this.stopped = true; } };
+    h.tracks.push(track);
+    resolve({ getTracks: () => [track] });
+  }, 50));
+  h.mic.click();
+  h.mic.click();
+  h.recognizers[0].onend?.();
+  t.mock.timers.tick(50);
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+  assert.ok(h.tracks[0].stopped);
+  assert.equal(h.recorders.length, 0);
+  t.mock.timers.tick(1500);
+  h.input.value = '你';
+  h.input.dispatchEvent({ type: 'input' });
+  assert.deepEqual(h.toasts(), []);
+});
+
 test('edited input is not overwritten by a later recognition result', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const h = setupRealAppWithRecorder(t);
