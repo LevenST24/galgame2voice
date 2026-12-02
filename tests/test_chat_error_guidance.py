@@ -531,6 +531,20 @@ def test_body_reason_wins_over_a_bare_500():
     assert result.error_code == "CONTEXT_LENGTH_EXCEEDED"
 
 
+@pytest.mark.parametrize(("provider_id", "body"), [
+    ("moonshot", '{"error":{"message":"Invalid request: Your request exceeded model token limit: 8192",'
+                 '"type":"invalid_request_error"}}'),
+    ("qwen", '{"code":"InvalidParameter","message":"Range of input length should be [1, 30720]"}'),
+    ("siliconflow", '{"code":20015,"message":"length of prompt_tokens (40000) must be less than max_seq_len (32768).",'
+                    '"data":null}'),
+    ("glm", '{"error":{"code":"1261","message":"Prompt 超长"}}'),
+])
+def test_a_long_chat_is_reported_as_too_long_for_the_model(provider_id, body):
+    # Each provider words a full context its own way; all of them need the player to trim the history.
+    result = diagnose_llm_error(body, provider_id=provider_id, status_code=400, raw_body=body)
+    assert result.error_code == "CONTEXT_LENGTH_EXCEEDED"
+
+
 @pytest.mark.asyncio
 async def test_gemini_reverse_proxy_passes_connectivity_and_strips_chat_penalties(
     monkeypatch, isolate_test_database, configured_voice, mock_gpt_sovits,
