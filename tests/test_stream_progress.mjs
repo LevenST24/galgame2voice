@@ -3,7 +3,7 @@ import test from 'node:test';
 import { streamChat } from '../frontend/src/ai.js';
 import { fakeClock, microtasks } from './helpers/adv_dom.mjs';
 
-async function setup(t, { policy = true, voiceBudget = 1000 } = {}) {
+async function setup(t, { policy = true, voiceBudget = 1000, idleTimeoutMs = 100 } = {}) {
   const clock = fakeClock(), ends = [], chunks = [];
   t.mock.method(globalThis, 'setTimeout', clock.setTimeout);
   t.mock.method(globalThis, 'clearTimeout', clock.clearTimeout);
@@ -14,7 +14,7 @@ async function setup(t, { policy = true, voiceBudget = 1000 } = {}) {
     async cancel() { cancelled++; pending?.({ done: true }); pending = null; },
     releaseLock() { released++; },
   };
-  const stop = streamChat({ prompt: 'synthetic', idleTimeoutMs: 100,
+  const stop = streamChat({ prompt: 'synthetic', idleTimeoutMs,
     fetch: async (_url, options) => { signal = options.signal; return { ok: true,
       headers: new Headers(policy ? { 'X-G2V-Progress-Policy': '1', 'X-G2V-Voice-Job-Timeout-Ms': String(voiceBudget) } : {}),
       body: { getReader: () => reader } }; },
@@ -31,6 +31,16 @@ async function setup(t, { policy = true, voiceBudget = 1000 } = {}) {
   return { clock, ends, chunks, stop, raw,
     event: (name, value) => raw(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`),
     tick: async ms => { clock.tick(ms); await microtasks(); },
+    // The PC sleeps: no timer runs, then on wake the clock has jumped and every
+    // overdue timer fires at once (Chrome/Edge on Windows keep counting in sleep).
+    sleep: async ms => {
+      const overdue = [...clock.timers].filter(([, timer]) => timer.due <= clock.now() + ms)
+        .sort((a, b) => a[1].due - b[1].due);
+      for (const [id] of overdue) clock.timers.delete(id);
+      clock.tick(ms);
+      for (const [, timer] of overdue) timer.fn();
+      await microtasks();
+    },
     get signal() { return signal; }, get cancelled() { return cancelled; }, get released() { return released; },
   };
 }
@@ -153,6 +163,47 @@ test('a network stall still ends a voice wait even when its job lease has time l
   await h.event('voice_job', { index: 0, status: 'started' });
   await h.tick(100);
   assert.equal(h.ends.length, 1);
+  assert.equal(h.signal.aborted, true);
+});
+
+test('a 4-minute sleep while the last line is being voiced does not end the reply', async t => {
+  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+  await h.event('line', { index: 0, zh: '你好', ja: 'こんにちは', emotion: 'gentle' });
+  await h.event('voice_job', { index: 0, status: 'started' });
+  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
+  // Lid closed for 4 minutes; the backend and GPT-SoVITS slept too.
+  await h.sleep(240000);
+  assert.equal(h.ends.length, 0, h.ends[0]?.error);
+  await h.tick(1000); await h.raw(': keep-alive\n\n');
+  await h.event('voice_job', { index: 0, status: 'finished' });
+  await h.event('audio_chunk', { line: 0, index: 0, audio_url: '/audio/cache/a.wav' });
+  await h.event('done', { chinese: '你好' });
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].error, null);
+  assert.equal(h.ends[0].audioUrls.length, 1);
+});
+
+test('a sleep while the model is still thinking gives the reply a fresh window after wake', async t => {
+  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
+  await h.sleep(240000);
+  await h.tick(1000); await h.raw(': keep-alive\n\n');
+  await h.tick(1000); await h.event('text', { delta_chinese: '醒了' });
+  await h.event('done', { chinese: '醒了' });
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].error, null);
+});
+
+test('a connection that died during the sleep still ends one idle window after wake', async t => {
+  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+  await h.event('voice_job', { index: 0, status: 'started' });
+  await h.sleep(240000);
+  assert.equal(h.ends.length, 0);
+  await h.tick(119999);
+  assert.equal(h.ends.length, 0);
+  await h.tick(1);
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
   assert.equal(h.signal.aborted, true);
 });
 

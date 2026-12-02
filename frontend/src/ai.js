@@ -4,6 +4,10 @@
 import { getErrorMessage, connectionMessage } from './request.js';
 
 const MAX_VOICE_WAIT_MS = 600000;
+// Chrome/Edge on Windows keep timers counting while the PC sleeps, so on wake a
+// pending timer fires long overdue. Hidden-tab throttling delays one by at most
+// a minute; a timer later than this means the machine was asleep.
+const SLEEP_GAP_MS = 60000;
 const KEPT_LINES = '已收到的台词保留在「对话记录」里。';
 
 const pickText = value => (typeof value === 'string' ? value.trim() : '');
@@ -117,10 +121,23 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
     });
     try {
       return await Promise.race([operation(), cancelled, new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(idleTimeoutError());
-          controller.abort();
-        }, remaining);
+        const arm = () => {
+          const armedAt = performance.now();
+          timer = setTimeout(() => {
+            const elapsed = performance.now() - armedAt;
+            if (elapsed - remaining > SLEEP_GAP_MS) {
+              // Slept, not stalled: the backend slept too. Move the deadlines past
+              // the gap and give the stream the same window again after wake.
+              progressDeadline += elapsed;
+              for (const [index, due] of voiceJobs) voiceJobs.set(index, due + elapsed);
+              arm();
+              return;
+            }
+            reject(idleTimeoutError());
+            controller.abort();
+          }, remaining);
+        };
+        arm();
       })]);
     } finally {
       clearTimeout(timer);
