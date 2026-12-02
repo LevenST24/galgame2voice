@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP
+from galgame2voice.utils.japanese_phonetics import is_spoken_dialogue_inside_brackets
 
 EMOTIONS = ("gentle", "happy", "shy", "tsundere", "cool", "sad", "angry")
 MOTIONS = ("nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back")
@@ -67,6 +68,16 @@ class ScanResult:
     trailing_text: str
 
 
+# *脸红* or *照れ*: an action in Markdown asterisks, which the textbox would show as typed.
+_RE_ASTERISK_SPAN = re.compile(r"(?<![*A-Za-z0-9])\*([^*\s](?:[^*\n]{0,28}[^*\s])?)\*(?![*A-Za-z0-9])")
+
+
+def _show_asterisk_span(match: re.Match) -> str:
+    """An action the voice leaves out is shown in brackets; emphasis like *真的* keeps only its words."""
+    inside = match.group(1)
+    return inside if is_spoken_dialogue_inside_brackets(inside) else f"（{inside}）"
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -84,7 +95,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = raw_zh.strip()
+        zh = _RE_ASTERISK_SPAN.sub(_show_asterisk_span, raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -97,7 +108,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = raw_ja.strip()
+        ja = _RE_ASTERISK_SPAN.sub(_show_asterisk_span, raw_ja).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""

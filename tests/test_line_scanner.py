@@ -392,6 +392,19 @@ def test_early_emission() -> None:
     assert result.truncated is False
 
 
+@pytest.mark.parametrize(("zh", "ja", "shown_zh", "shown_ja"), [
+    ("*脸红*笨、笨蛋！", "*照れ*ば、ばか！", "（脸红）笨、笨蛋！", "（照れ）ば、ばか！"),
+    ("*叹气* 真拿你没办法。", "*ため息* しょうがないなぁ。", "（叹气） 真拿你没办法。", "（ため息） しょうがないなぁ。"),
+    ("我*真的*很开心！", "*本当*に嬉しい！", "我真的很开心！", "本当に嬉しい！"),
+    ("2*3*4 等于 24。", "2*3*4は24だよ。", "2*3*4 等于 24。", "2*3*4は24だよ。"),
+])
+def test_validate_line_shows_an_action_in_asterisks_as_one_in_brackets(zh, ja, shown_zh, shown_ja) -> None:
+    # The textbox showed the Markdown asterisks; an action reads as （脸红）, emphasis as its words.
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "shy"})
+    assert line is not None
+    assert (line.zh, line.ja) == (shown_zh, shown_ja)
+
+
 def test_validate_line_normalizes_emotion_case_and_spacing() -> None:
     line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": " Happy "})
     assert line is not None
