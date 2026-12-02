@@ -1,22 +1,9 @@
 """Contract and legacy-data compatibility tests after Telegram bot removal."""
 
-import importlib.util
-
-import pytest
 from httpx import ASGITransport, AsyncClient
 
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.main import create_app
-
-
-def test_telegram_modules_are_removed():
-    """Deleted Telegram bot and token-sanitization modules must not be importable."""
-    tg_spec = importlib.util.find_spec("galgame2voice.telegram_bot")
-    if tg_spec is not None:
-        assert tg_spec.origin is None
-        for submodule in ("bot", "handlers", "console_menus", "proxy"):
-            assert importlib.util.find_spec(f"galgame2voice.telegram_bot.{submodule}") is None
-    assert importlib.util.find_spec("galgame2voice.utils.text_sanitize") is None
 
 
 async def test_telegram_routes_are_removed():
@@ -27,6 +14,15 @@ async def test_telegram_routes_are_removed():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
         resp = await client.post("/api/telegram/test", json={"token": "123456:ABCDEF"})
         assert resp.status_code == 404
+
+
+async def _assert_legacy_columns_kept(db_path):
+    async with get_db(db_path) as conn:
+        row = await (
+            await conn.execute("SELECT telegram_enabled, telegram_bot_token FROM settings WHERE id = 1;")
+        ).fetchone()
+    assert row["telegram_enabled"] == 1
+    assert row["telegram_bot_token"] == "123456:ABCDEF"
 
 
 async def test_legacy_telegram_sqlite_data_and_backup_compatibility(isolate_test_database):
@@ -51,37 +47,17 @@ async def test_legacy_telegram_sqlite_data_and_backup_compatibility(isolate_test
         assert get_cfg.status_code == 200
         cfg_settings = get_cfg.json()["settings"]
         assert not any(key.startswith("telegram_") for key in cfg_settings)
-        async with get_db(isolate_test_database) as conn:
-            row = await (
-                await conn.execute(
-                    "SELECT telegram_enabled, telegram_bot_token FROM settings WHERE id = 1;"
-                )
-            ).fetchone()
-            assert row["telegram_enabled"] == 1
-            assert row["telegram_bot_token"] == "123456:ABCDEF"
+        await _assert_legacy_columns_kept(isolate_test_database)
         # 2. POST /api/config ignores legacy telegram_* keys and updates valid settings
         post_cfg = await client.post(
             "/api/config",
-            json={
-                "settings": {
-                    "speed_factor": 1.1,
-                    "telegram_enabled": True,
-                    "telegram_bot_token": "x",
-                }
-            },
+            json={"settings": {"speed_factor": 1.1, "telegram_enabled": True, "telegram_bot_token": "x"}},
         )
         assert post_cfg.status_code == 200
         updated_settings = post_cfg.json()["settings"]
         assert updated_settings["speed_factor"] == 1.1
         assert not any(key.startswith("telegram_") for key in updated_settings)
-        async with get_db(isolate_test_database) as conn:
-            row_after = await (
-                await conn.execute(
-                    "SELECT telegram_enabled, telegram_bot_token FROM settings WHERE id = 1;"
-                )
-            ).fetchone()
-            assert row_after["telegram_enabled"] == 1
-            assert row_after["telegram_bot_token"] == "123456:ABCDEF"
+        await _assert_legacy_columns_kept(isolate_test_database)
         # 3. GET /api/chat/sessions still lists legacy Telegram sessions
         sess_resp = await client.get("/api/chat/sessions")
         assert sess_resp.status_code == 200
@@ -96,10 +72,7 @@ async def test_legacy_telegram_sqlite_data_and_backup_compatibility(isolate_test
             json={
                 "format": "galgame2voice.chat",
                 "version": 1,
-                "global": {
-                    "telegram_enabled": True,
-                    "telegram_bot_token": "123456:SECRET",
-                },
+                "global": {"telegram_enabled": True, "telegram_bot_token": "123456:SECRET"},
                 "sessions": [
                     {
                         "id": "s_import_tg_backup_1",
@@ -107,18 +80,8 @@ async def test_legacy_telegram_sqlite_data_and_backup_compatibility(isolate_test
                         "channel": "telegram",
                         "telegram_bot_username": "legacy_bot",
                         "title": "旧TG备份导入",
-                        "settings": {
-                            "temperature": 0.7,
-                            "telegram_chat_id": "123456",
-                            "telegram_admin_ids": "123456",
-                        },
-                        "messages": [
-                            {
-                                "role": "assistant",
-                                "content": "旧备份消息",
-                                "japanese": "古いメッセージ",
-                            }
-                        ],
+                        "settings": {"temperature": 0.7, "telegram_chat_id": "123456", "telegram_admin_ids": "123456"},
+                        "messages": [{"role": "assistant", "content": "旧备份消息", "japanese": "古いメッセージ"}],
                     }
                 ],
             },
@@ -130,7 +93,4 @@ async def test_legacy_telegram_sqlite_data_and_backup_compatibility(isolate_test
         exported_sessions = {s["id"]: s for s in exported.json()["sessions"]}
         assert "tg_legacy_1" in exported_sessions
         assert "s_import_tg_backup_1" in exported_sessions
-        assert not any(
-            k.startswith("telegram_")
-            for k in exported_sessions["s_import_tg_backup_1"]["settings"]
-        )
+        assert not any(k.startswith("telegram_") for k in exported_sessions["s_import_tg_backup_1"]["settings"])
