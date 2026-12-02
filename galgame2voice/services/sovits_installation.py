@@ -31,12 +31,19 @@ def read_sovits_directory(project_root: Path, hint_file: Path | None = None) -> 
     return directory.resolve()
 
 
+SOURCE_ENGINE_HINT = (
+    "请在 GPT-SoVITS 自己的环境里运行 `python api_v2.py -a 127.0.0.1 -p 9880`，再在「语音服务」填写语音服务地址。"
+)
+
+
 def find_engine_python(directory: Path) -> Path | None:
     candidates = (
         (directory / "runtime" / "python.exe", directory / "runtime" / "python",
          directory / "runtime" / "python" / "bin" / "python3")
         if sys.platform == "win32"
-        else (directory / "runtime" / "python" / "bin" / "python3", directory / "runtime" / "python")
+        else (directory / "runtime" / "python" / "bin" / "python3", directory / "runtime" / "python",
+              # A GPT-SoVITS cloned from git usually brings its own virtualenv instead of runtime/.
+              directory / ".venv" / "bin" / "python", directory / "venv" / "bin" / "python")
     )
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
@@ -76,6 +83,8 @@ def inspect_sovits_directory(project_root: Path) -> dict:
         if missing:
             valid = False
             message = _incomplete_message(missing)
+        elif valid and not runtime and sys.platform != "win32":
+            message = f"目录有效，但未找到引擎自己的 Python 环境（.venv 或 venv）。{SOURCE_ENGINE_HINT}"
         elif valid and not runtime:
             message = "目录有效，但未找到引擎自带的 Python；便携版需使用包含 runtime 的完整集成包。"
         return {"directory": str(directory), "valid": valid, "runtime_available": runtime, "message": message}

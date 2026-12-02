@@ -367,3 +367,21 @@ async def test_answers_like_sovits_reads_the_control_endpoint(monkeypatch, statu
     assert await health._answers_like_sovits("http://127.0.0.1:8080/") is expected
     assert seen == ["/control"]
 
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows players are pointed at the runtime package")
+def test_source_engine_on_host_python_is_not_told_to_get_the_windows_package(engine, monkeypatch):
+    # GPT-SoVITS cloned from git with its own conda/venv outside the folder, started from the settings page.
+    from galgame2voice.services import engine_supervisor
+    root, directory = engine
+    (directory / "api_v2.py").write_text("import g2v_missing_engine_dependency\n")
+    for module in (run_server, engine_supervisor):
+        for name in ("_SPAWNED_SOVITS_PROC", "_SPAWNED_SOVITS_STARTED_AT", "_SPAWNED_SOVITS_LAUNCH"):
+            monkeypatch.setattr(module, name, None, raising=False)
+    proc, _ = engine_supervisor._launch_sovits_process(directory, "127.0.0.1", 19881, False, device="cpu", project_root=root)
+    proc.wait(timeout=60)
+    log = root / "logs" / "gpt_sovits.log"
+    assert "g2v_missing_engine_dependency" in log.read_text(encoding="utf-8")
+    message = engine_failure_message(log)
+    assert "runtime" not in message and "集成包" not in message, message
+    assert "python api_v2.py -a 127.0.0.1 -p 9880" in message and "语音服务地址" in message

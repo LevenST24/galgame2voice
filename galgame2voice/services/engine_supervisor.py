@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 from fastapi import Request
 
-from galgame2voice.services.engine_recovery import ENGINE_LOG_START
+from galgame2voice.services.engine_recovery import ENGINE_LOG_START, ENGINE_ON_HOST_PYTHON
 from galgame2voice.services.engine_runtime import EngineLaunch, prepare_engine_entrypoint, write_engine_guard
 from galgame2voice.services.sovits_endpoint import SovitsEndpoint, parse_sovits_endpoint
 from galgame2voice.services.sovits_installation import find_engine_python
@@ -377,6 +377,7 @@ def _launch_sovits_process(
     host_sys = getattr(runtime_host, "sys", sys)
     root = _resolve_project_root(project_root)
     python_exe = getattr(runtime_host, "find_engine_python", find_engine_python)(sovits_dir)
+    on_host_python = python_exe is None and host_sys.platform != "win32"
     if python_exe is None:
         if getattr(host_sys, "frozen", False):
             raise RuntimeError(
@@ -435,6 +436,8 @@ def _launch_sovits_process(
         env = build_env_fn(sovits_dir, is_half=is_half)
     log_fp = open(log_file, "a", encoding="utf-8")
     log_fp.write(f"\n{ENGINE_LOG_START}\n")
+    if on_host_python:
+        log_fp.write(f"{ENGINE_ON_HOST_PYTHON}: {python_exe}\n")
     log_fp.flush()
     extra_popen_kwargs: dict[str, Any] = {}
     if host_sys.platform != "win32":
