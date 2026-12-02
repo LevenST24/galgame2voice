@@ -1716,6 +1716,27 @@ test('stage voice_mode button reflects current voice on/off state in visible tex
   assert.equal(btn.getAttribute('aria-pressed'), 'true');
 });
 
+test('重播 and F9 stay silent and disabled while voice is off, like LOG and home', async t => {
+  const h = setup(t);
+  const replayBtn = h.app.stage.stage.querySelector('.adv-qm-btn-voice');
+  h.start(); h.line(); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.audio.played.length, 1);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, true, 'stage 语音：关 disables 重播');
+  h.app.action('replay_voice'); await microtasks();
+  assert.equal(h.audio.played.length, 1, 'no replay while voice is off');
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, false);
+  h.voiceMode(false);
+  assert.equal(replayBtn.disabled, true, 'the global voice switch disables 重播 too');
+  h.voiceMode(true);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('replay_voice'); await microtasks();
+  assert.equal(h.audio.played.length, 2, 'voice back on replays the line');
+});
+
 test('new line 0 after unmatched close replaces draft stage text, voice, and extra lines', async t => {
   const stream = fakeChatStream();
   const { app, audio, controller, session } = mountConversationAdv(t, {

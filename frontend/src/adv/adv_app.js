@@ -482,9 +482,9 @@ export function mountAdv(dom, deps) {
     textbox.setCanSend(!controller.busy);
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive);
-    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     const voiceOn = Boolean(deps.voiceEnabled?.());
+    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || voiceOn));
+    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     voiceModeButton.setAttribute('aria-pressed', String(voiceOn));
     voiceModeButton.textContent = voiceOn ? '语音：开' : '语音：关';
     voiceModeButton.setAttribute('aria-label', voiceOn ? '语音已开启，点击关闭' : '语音已关闭，点击开启');
@@ -718,7 +718,7 @@ export function mountAdv(dom, deps) {
       case 'replay_voice': {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-        if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
+        if (line?.audio?.chunks?.length && deps.voiceEnabled?.() && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
