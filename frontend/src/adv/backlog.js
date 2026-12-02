@@ -205,6 +205,11 @@ export function createBacklog(container, deps = {}) {
       btn.title = '语音已过期或不可用';
       btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('aria-label', btn.title);
+    } else if (!hasPlayableChunks && status === 'pending') {
+      btn.disabled = true;
+      btn.title = '语音生成中';
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('aria-label', '语音生成中');
     } else if (!hasPlayableChunks) {
       btn.disabled = true;
       btn.title = '无语音';
@@ -244,7 +249,9 @@ export function createBacklog(container, deps = {}) {
     function refreshRepairButton(storedMessages) {
       const generating = activeRegeneration?.key === lineKey;
       const isExplicitEmpty = Array.isArray(msg.lines) && msg.lines.length === 0;
-      const needsRepair = !isExplicitEmpty && (replayBtn.disabled || getStatus() === 'failed') && isVoiceEnabled();
+      const status = getStatus();
+      const needsRepair = !isExplicitEmpty && status !== 'pending'
+        && (replayBtn.disabled || status === 'failed') && isVoiceEnabled();
       regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair);
       const voice = deps.getRecoveryVoice?.();
       regenerateBtn.textContent = generating ? '取消生成' : voice ? '用当前音色重新生成' : '选择音色';
