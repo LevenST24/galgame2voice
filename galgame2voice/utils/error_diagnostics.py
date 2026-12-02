@@ -20,6 +20,7 @@ RETRYABLE_DIAGNOSTIC_CODES = frozenset({
     "RATE_LIMIT",
     "OPENAI_RATE_LIMIT",
     "ANTHROPIC_RATE_LIMIT",
+    "GEMINI_RATE_LIMIT",
     "STREAM_INCOMPLETE",
     "EMPTY_REPLY",
 })
@@ -907,6 +908,25 @@ def _diagnose_gemini(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    # Gemini words its per-minute and per-day request limits as "You exceeded your current quota";
+    # the money is fine, and the quotaId says which limit it was.
+    if status_code == 429 and "quota exceeded for metric" in raw_lower:
+        if "perday" in raw_lower:
+            return DiagnosticResult(
+                error_code="GEMINI_DAILY_LIMIT",
+                message="Gemini 今天的请求次数已用完",
+                guidance="Google 给这个密钥的每日请求次数已用完（免费密钥通常每天几十到几百次），北京时间下午 3~4 点重置。可以等重置后再试，或在「设置中心 → 对话模型」换用其他模型（每个模型的次数分开计算）。",
+                status_code=429,
+                raw_error=sanitized_raw,
+            )
+        return DiagnosticResult(
+            error_code="GEMINI_RATE_LIMIT",
+            message="Gemini 请求太频繁",
+            guidance="Google 限制了这个密钥每分钟的请求次数和字数，免费密钥的上限较低。请等一分钟左右再试；如果一直出现，可能是今天的请求次数也已用完。",
+            status_code=429,
+            raw_error=sanitized_raw,
+        )
+
     if any(kw in raw_lower for kw in ("permission_denied", "has not been used in project", "api is disabled")):
         return DiagnosticResult(
             error_code="GEMINI_PERMISSION_DENIED",
