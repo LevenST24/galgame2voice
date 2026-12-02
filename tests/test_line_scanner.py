@@ -700,3 +700,24 @@ def test_a_line_with_the_long_field_names_is_kept() -> None:
         ("你好呀", "こんにちは", "happy"),
         ("嗯", "うん", None),
     ]
+
+
+def test_unescaped_quotes_in_long_field_names_are_repaired() -> None:
+    wrapped = (
+        '{"lines":[{"chinese":"他说"早上好"就走了。",'
+        '"japanese":"彼は「おはよう」と言って行った。","emotion":"happy"}]}'
+    )
+    _, res_cn = _feed_by_step(wrapped, 3)
+    assert [(line.zh, line.ja, line.emotion) for line in res_cn.lines] == [
+        ('他说"早上好"就走了。', "彼は「おはよう」と言って行った。", "happy")
+    ]
+
+    top_array = '[{"chinese":"他说早上好。","japanese":"彼は"おはよう"と言って行った。","act":{"face":"smile"}}]'
+    _, res_ja = _feed_by_step(top_array, 3)
+    assert [(line.zh, line.ja, line.act) for line in res_ja.lines] == [
+        ("他说早上好。", '彼は"おはよう"と言って行った。', {"face": "smile"})
+    ]
+
+    _, broken = _feed_by_step('{"lines":[{"chinese":"他说"早上好"就走了。","japanese" "「おはよう」"}]}', None)
+    assert broken.lines == []
+    assert any("JSON decode error in line 0" in issue for issue in broken.issues)
