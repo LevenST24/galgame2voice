@@ -128,6 +128,13 @@ test('shortcuts decide: wheel up opens LOG outside input and overlay', () => {
   assert.equal(decide({ type: 'wheel', deltaY: 100 }, { inInput: false, overlayOpen: false }), null);
 });
 
+test('shortcuts decide: Ctrl+wheel and a touchpad pinch zoom the page instead of opening LOG', () => {
+  const ctx = { inInput: false, overlayOpen: false };
+  assert.equal(decide({ type: 'wheel', deltaY: -100, ctrlKey: true }, ctx), null);
+  assert.equal(decide({ type: 'wheel', deltaY: -3.5, ctrlKey: true }, ctx), null);
+  assert.equal(decide({ type: 'wheel', deltaY: -100, metaKey: true }, ctx), null);
+});
+
 test('shortcuts decide: click returns null when overlayOpen', () => {
   assert.equal(decide({ type: 'click', button: 0 }, { inInput: false, hidden: false, overlayOpen: true }), null);
 });

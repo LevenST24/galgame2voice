@@ -5,7 +5,7 @@
  * Implements §3.4 shortcuts table and interaction gestures:
  * - Enter, Space, left click -> advance (or unhide if hidden)
  * - Right click -> toggle hide (except inside editor)
- * - Wheel up -> LOG (except over input/overlay)
+ * - Wheel up -> LOG (except over input/overlay, or with Ctrl held to zoom)
  * - Esc -> close overlay, unhide, or stop generation
  * - Ctrl+K -> new session
  * - Hold Ctrl -> skip-hold-start / skip-hold-end
@@ -185,6 +185,8 @@ export function decide(event, context = {}) {
 
   // Wheel up -> LOG
   if (event.type === 'wheel') {
+    // Ctrl+wheel and a touchpad pinch (sent as a wheel with ctrlKey) zoom the page.
+    if (event.ctrlKey || event.metaKey) return null;
     if (event.deltaY < 0) {
       // Scrolled up
       if (context.inInput || overlayOpen) {
