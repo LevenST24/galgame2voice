@@ -32,7 +32,7 @@ _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
 # with a particle, pronoun or verb, is not a name.
 _NICKNAME_NEGATIONS = ("别", "不", "没", "谁", "什么", "啥", "干嘛", "怎么")
 _NICKNAME_NON_NAME_STARTS = (
-    "了", "过", "着", "你", "您", "他", "她", "它", "们", "大家", "的", "是", "不", "没", "一声", "一下",
+    "了", "过", "着", "我", "你", "您", "他", "她", "它", "们", "大家", "的", "是", "不", "没", "一声", "一下",
     "起", "去", "来", "回", "吃", "喝", "做", "干", "帮", "给", "买", "拿", "看", "听", "睡",
     "什么", "啥", "谁", "怎么",
     # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
@@ -43,11 +43,11 @@ _NICKNAME_NON_NAME_STARTS = (
     "待会", "等会", "一会",
     # 你叫我有事吗: asks why the player was called. Whole words, so 有希 is still a name.
     "有事", "有什么",
-    # 叫我名字就好 / 叫我全名: how to address the player, not the name itself.
-    "名字", "全名", "大名",
+    # 叫我名字就好 / 叫我小名可以吗 / 我叫外卖去了: how to address the player, or things one calls for.
+    "名字", "全名", "大名", "小名", "昵称", "外卖", "出租车", "快递", "救护车",
 )
-# 我叫外卖了, 我叫车了, 叫我小名就行: things one calls for, or a kind of name, said on their own.
-_NICKNAME_NOT_NAMES = ("外卖", "车", "出租车", "快递", "救护车", "小名", "昵称")
+# 我叫车了: calling a cab on its own, while 车晓 is still a surname.
+_NICKNAME_NOT_NAMES = ("车",)
 # Words people add after a name, any number of them: 叫我小明就行, 你可以叫我小明了吗, 有事你叫我哈.
 # A capture made only of these words is not a name.
 _NICKNAME_ENDINGS = (
