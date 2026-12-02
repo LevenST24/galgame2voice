@@ -139,11 +139,11 @@ test('final reply: listeners cannot start another request before final presentat
   assert.equal(app.conversation.busy, false);
 });
 
-function setup({ voiceMode = false } = {}) {
+function setup({ voiceMode = false, takePendingVoice } = {}) {
   const session = { id: 's', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
   const state = { activeId: 's', global: { voiceMode, ttsPreset: 'balanced' } };
   const stream = fakeChatStream(); let deleting = false;
-  const saves = [], persisted = [], cached = [], recordings = [], blocked = [], audio = [];
+  const saves = [], persisted = [], cached = [], recordings = [], blocked = [], audio = [], audioStore = new Map();
   let sequence = 0, currentVoice = null, control = null;
   const audioPlayer = {
     isPlaying: false, currentMsgId: null, paused: false,
@@ -159,14 +159,14 @@ function setup({ voiceMode = false } = {}) {
       session.messages.push(message); session.title = content; saveState(); return message;
     },
     persistSession: async s => persisted.push(s.id), isSessionDeleting: () => deleting,
-    audioStore: new Map(), putCachedAudioBlob: (...args) => recordings.push(args),
+    audioStore, putCachedAudioBlob: (...args) => recordings.push(args), takePendingVoice,
     fetchAndCacheAudio: async url => cached.push(url), audioPlayer,
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
     fetch: stream.fetch,
   });
-  return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer,
+  return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer, audioStore,
     get voice() { return currentVoice; }, set control(value) { control = value; }, setDeleting: value => { deleting = value; } };
 }
 
@@ -360,11 +360,7 @@ test('stopping before first reply cleans serverMessageId, marks failure and allo
   assert.equal(userMsg.serverMessageId, undefined, 'serverMessageId pruned by backend must be cleaned on cancel');
   assert.deepEqual(userMsg.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
   assert.equal(app.conversation.canRetry(userMsg), true);
-
-  // Calling retry (retryFailedMessage) resends the user message
-  const retryFailedMessage = msg => app.conversation.retry(msg);
-  const retried = retryFailedMessage(userMsg);
-  assert.equal(retried, true);
+  assert.equal(app.conversation.retry(userMsg), true);
   assert.equal(userMsg.failed, undefined);
   assert.equal(app.stream.requests.length, 2);
   assert.equal(app.stream.requests[1].prompt, '等待模型首字');
@@ -470,21 +466,20 @@ test('removed turn error code reports the deleted or cleared conversation after 
   assert.equal(events.some(event => event.type === 'done'), false);
 });
 
+const TOO_LONG = '单次发送内容不能超过 4000 字，请删减后再发送。';
+
 test('send: text exceeding 4000 characters is rejected with onBlocked message and clean state', () => {
   const h = setup();
-  const longPrompt = '测'.repeat(4001);
-  const result = h.conversation.send(longPrompt);
-  assert.equal(result, false);
+  assert.equal(h.conversation.send('测'.repeat(4001)), false);
   assert.equal(h.stream.requests.length, 0);
   assert.equal(h.session.messages.length, 0);
-  assert.deepEqual(h.blocked, ['单次发送内容不能超过 4000 字，请删减后再发送。']);
+  assert.deepEqual(h.blocked, [TOO_LONG]);
 });
 
 test('send: text at exact 4000 characters boundary is accepted and transmitted', () => {
   const h = setup();
   const exactPrompt = '测'.repeat(4000);
-  const result = h.conversation.send(exactPrompt);
-  assert.equal(result, true);
+  assert.equal(h.conversation.send(exactPrompt), true);
   assert.equal(h.stream.requests.length, 1);
   assert.equal(h.session.messages.length, 1);
   assert.equal(h.session.messages[0].content, exactPrompt);
@@ -494,52 +489,18 @@ test('send: text at exact 4000 characters boundary is accepted and transmitted',
 
 test('send: whitespace-padded text respects trimmed length against 4000 limit', () => {
   const h1 = setup();
-  const acceptedText = `  ${'a'.repeat(4000)}  \n`;
-  const result1 = h1.conversation.send(acceptedText);
-  assert.equal(result1, true);
+  assert.equal(h1.conversation.send(`  ${'a'.repeat(4000)}  \n`), true);
   h1.conversation.stop();
-
   const h2 = setup();
-  const rejectedText = `  ${'b'.repeat(4001)}  \n`;
-  const result2 = h2.conversation.send(rejectedText);
-  assert.equal(result2, false);
-  assert.deepEqual(h2.blocked, ['单次发送内容不能超过 4000 字，请删减后再发送。']);
+  assert.equal(h2.conversation.send(`  ${'b'.repeat(4001)}  \n`), false);
+  assert.deepEqual(h2.blocked, [TOO_LONG]);
 });
 
 test('send: takes pendingVoice only after validation passes and skips it for retry or explicit voiceMeta', async () => {
-  const session = { id: 's_pv', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
-  const stream = fakeChatStream();
-  const audioStore = new Map();
-  const recordings = [];
-  let seq = 0;
   let pending = { url: 'blob:pending-1', dur: 4, blob: new Blob(['mic-1']) };
   let takeCalls = 0;
-  const conversation = createConversation({
-    state: { activeId: 's_pv', global: { voiceMode: false, ttsPreset: '' } },
-    getActive: () => session,
-    getSession: (id) => (id === session.id ? session : null),
-    uid: (prefix) => `${prefix}_${++seq}`,
-    saveState: () => {},
-    addMessage(role, content) {
-      const msg = { id: `m_${++seq}`, role, content, ts: Date.now() };
-      session.messages.push(msg);
-      return msg;
-    },
-    persistSession: async () => {},
-    isSessionDeleting: () => false,
-    audioStore,
-    putCachedAudioBlob: (...args) => recordings.push(args),
-    fetchAndCacheAudio: async () => {},
-    audioPlayer: { isPlaying: false, interrupt() {} },
-    getCurrentVoice: () => null,
-    stopCurrentVoice: () => {},
-    takePendingVoice: () => {
-      takeCalls += 1;
-      const out = pending;
-      pending = undefined;
-      return out;
-    },
-    fetch: stream.fetch,
+  const { conversation, session, stream, audioStore, recordings } = setup({
+    takePendingVoice: () => { takeCalls += 1; const out = pending; pending = undefined; return out; },
   });
 
   // Rejected sends (empty or >4000 chars) must not consume pendingVoice
@@ -547,7 +508,6 @@ test('send: takes pendingVoice only after validation passes and skips it for ret
   assert.equal(conversation.send('超'.repeat(4001)), false);
   assert.equal(takeCalls, 0);
 
-  // Accepted manual send consumes pendingVoice and attaches it
   assert.equal(conversation.send('改短后发送'), true);
   assert.equal(takeCalls, 1);
   const firstUser = session.messages[0];
@@ -565,8 +525,7 @@ test('send: takes pendingVoice only after validation passes and skips it for ret
   await stream.requests[1].onEnd('恢复回复');
 
   // Explicit voiceMeta (object or null) must not call takePendingVoice
-  const explicitBlob = new Blob(['explicit']);
-  assert.equal(conversation.send('显式带音', { url: 'blob:explicit', dur: 8, blob: explicitBlob }), true);
+  assert.equal(conversation.send('显式带音', { url: 'blob:explicit', dur: 8, blob: new Blob(['explicit']) }), true);
   assert.equal(takeCalls, 1);
   const explicitUser = session.messages.at(-1);
   assert.deepEqual(audioStore.get(explicitUser.id), { url: 'blob:explicit', dur: 8 });
