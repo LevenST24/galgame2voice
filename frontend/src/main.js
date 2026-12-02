@@ -349,6 +349,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     audioPlayer: streamAudioController, getCurrentVoice, stopCurrentVoice,
     clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => { ++_syncSessionsGen; },
     onBlocked: (message) => showToast(message, 'info'),
+    fetchHistory: (sessionId, opts) => fetchSessionHistoryPage(sessionId, opts),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
   });
 

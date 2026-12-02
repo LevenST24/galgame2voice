@@ -14,6 +14,7 @@
  */
 import { streamChat } from './ai.js';
 import { normalizeLines } from './session_data.js';
+import { fetchSessionHistoryPage } from './session_api.js';
 import { storageChangedByAnotherPage } from './store.js';
 
 // A whole-reply response has no server-side line identity. Expose one line to
@@ -35,6 +36,7 @@ export function createConversation({
   audioPlayer, getCurrentVoice, stopCurrentVoice,
   clearMicTimers, takePendingVoice, deferMicSend, beforeSend, onBlocked,
   fetch: fetchRequest = (...args) => /** @type {any} */ (globalThis.fetch)(...args),
+  fetchHistory = fetchSessionHistoryPage,
 }) {
   const listeners = new Map();
   let busy = false;
@@ -148,7 +150,7 @@ export function createConversation({
     emit('turnstart', { userMessage, assistantMessage, originId, retryOf });
     // A listener may stop the turn before the request starts.
     if (!busy || turn !== current) return true;
-    const cancel = streamChat({
+    const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
       preset: state.global.ttsPreset || '', fetch: fetchRequest,
       onChunk: (full, delta) => {
@@ -250,6 +252,32 @@ export function createConversation({
       },
       onEnd: (finalText, meta = {}) => finish(finalText, meta),
     });
+    // The server may have saved a reply to this question after the connection
+    // dropped. Adopt that reply instead of asking the question a second time.
+    const askedId = retryOf?.serverQuestionId;
+    if (Number.isSafeInteger(askedId) && askedId > 0) {
+      const reading = new AbortController();
+      cancelStream = () => { reading.abort(); finish('', { cancelled: true }); };
+      fetchHistory(session.id, { limit: 100, signal: reading.signal }).then((data) => {
+        if (turn !== current || current.settled) return;
+        const saved = (Array.isArray(data?.messages) ? data.messages : [])
+          .find(m => m?.role === 'assistant' && m.reply_to_message_id === askedId);
+        if (saved) {
+          finish(saved.content_chinese || '', {
+            japanese: saved.content_japanese || '', audioUrls: saved.audio_url ? [saved.audio_url] : [],
+            lines: Array.isArray(saved.lines) ? saved.lines : null, messageId: saved.id,
+          });
+          return;
+        }
+        const cancel = startStream();
+        if (busy && turn === current) cancelStream = cancel;
+      }, (error) => {
+        if (turn !== current || current.settled) return;
+        finish('', { error: error?.message || '连接中断，请检查服务与网络后再试。' });
+      });
+      return true;
+    }
+    const cancel = startStream();
     if (busy && turn === current) cancelStream = cancel;
     return true;
 
@@ -304,6 +332,8 @@ export function createConversation({
       let failedInline = Boolean(error && !stored && origin?.messages.includes(userMessage));
       if (failedInline) {
         /** @type {Record<string, any>} */ (userMessage).failed = { error, code: errorCode };
+        // The server's id for this question. Retry checks it for a saved reply before asking again.
+        if (current.serverUserMessageId) /** @type {Record<string, any>} */ (userMessage).serverQuestionId = current.serverUserMessageId;
       } else if (cancelled && !stored && origin?.messages.includes(userMessage)) {
         delete /** @type {Record<string, any>} */ (userMessage).serverMessageId;
         /** @type {Record<string, any>} */ (userMessage).failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
