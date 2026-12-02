@@ -412,6 +412,8 @@ def test_validate_line_normalizes_emotion_case_and_spacing() -> None:
     ({"motion": ["nod"]}, {"motion": "nod"}),
     ({"move": ["approach"]}, {"move": "approach"}),
     ({"fx": []}, {"fx": None}),
+    ({"blush": "true"}, {"blush": True}),
+    ({"blush": "False"}, {"blush": False}),
 ])
 def test_validate_line_reads_act_words_in_other_spellings(act, expected) -> None:
     line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": "happy", "act": act})

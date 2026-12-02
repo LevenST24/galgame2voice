@@ -170,6 +170,8 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
                     else:
                         issues.append(f"invalid act move: {v!r}")
                 elif k == "blush":
+                    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                        v = v.strip().lower() == "true"
                     if isinstance(v, bool):
                         act["blush"] = v
                     else:
