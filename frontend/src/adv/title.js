@@ -215,8 +215,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       if (notice) pane.appendChild(el('p', 'home-notice', notice));
       pane.appendChild(el('p', 'home-label', '继续这一页'));
       const meta = el('p', 'home-meta');
-      add(meta, el('b', '', session?.characterName || session?.title || '新对话'),
-        el('span', 'home-time', session ? ` · ${formatHomeTime(session.updatedAt, now())}` : ''));
+      add(meta, el('b', '', session?.characterName || session?.title || '新对话'));
+      if (chatTitle(session)) meta.appendChild(el('span', 'home-chat-title', ` · ${chatTitle(session)}`));
+      meta.appendChild(el('span', 'home-time', session ? ` · ${formatHomeTime(session.updatedAt, now())}` : ''));
       pane.appendChild(meta);
       const excerpt = (session?.excerpt?.zh || session?.excerpt?.ja) ? session.excerpt : { zh: '从这一刻，开始你们的故事。' };
       if (excerpt.user) pane.appendChild(el('p', 'home-you', `你：${excerpt.user}`));
@@ -348,6 +349,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     add(row, btn('home-primary home-start', '开始新对话', () => { const settings = { ...draft }; close(); actions.startNewWith?.(settings); }),
       btn('home-link home-cancel', '取消', returnHome)); pane.appendChild(row);
   }
+  // With a character bound the name says who, and the title says which of their chats.
+  // A new chat's placeholder title 新对话 tells the chats apart no better than nothing.
+  const chatTitle = session => (session?.characterName && session.title !== '新对话' && session.title) || '';
   // The first whole character: slice(0, 1) cut an emoji title such as 🌸花火大会 in half.
   const avatarInitial = session => splitGraphemes(session.characterName || session.title)[0] || '';
   function clearImages(container) {
@@ -372,11 +376,13 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     recents.appendChild(el('p', 'home-recent-label', '最近还聊过'));
     for (const session of others.slice(0, 3)) {
       const button = btn('home-recent', '', () => preview(session.id));
-      button.setAttribute('aria-label', `切换到${session.characterName || session.title}`);
+      button.setAttribute('aria-label', `切换到${session.characterName || session.title}${chatTitle(session) ? `：${chatTitle(session)}` : ''}`);
       button.dataset.session = session.id;
       const avatar = el('span', 'home-avatar', avatarInitial(session));
       const text = el('span', 'home-recent-text');
-      add(text, el('b', '', session.characterName || session.title), el('span', '', formatHomeTime(session.updatedAt, now())));
+      add(text, el('b', '', session.characterName || session.title));
+      if (chatTitle(session)) text.appendChild(el('span', 'home-recent-title', chatTitle(session)));
+      text.appendChild(el('span', '', formatHomeTime(session.updatedAt, now())));
       button.replaceChildren(avatar, text); recents.appendChild(button);
       updateAvatar(avatar, session);
     }
