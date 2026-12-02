@@ -1082,6 +1082,8 @@ def ensure_gpt_sovits_running(
             print(f"      [推理精度] 使用已验证的校准结果: {prec_str} (来源: data/precision.json)")
         elif precision_source == "yaml":
             print(f"      [推理精度] 使用现有引擎配置文件: {prec_str} (来源: tts_infer.yaml)")
+        elif device == "cpu":
+            print("      [推理精度] 未检测到 NVIDIA 显卡，语音引擎使用 CPU 模式（较慢）。")
         else:
             print("      [推理精度] 未指定固定精度，进入自动校准模式 (初始 FP16，就绪后验证发声)。")
     try:
