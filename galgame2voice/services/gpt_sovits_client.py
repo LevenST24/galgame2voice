@@ -23,7 +23,7 @@ from galgame2voice.config import get_settings
 from galgame2voice.services.audio_identity import SourceFile, VoicePreparation, bind_audio_options, database_scope
 from galgame2voice.services.voice_resources import VoiceResourceGuard
 from galgame2voice.services.engine_supervisor import get_managed_launch_for_url, mark_engine_launch_ready
-from galgame2voice.utils.path_guard import resolve_existing_audio_path
+from galgame2voice.utils.path_guard import find_moved_engine_file, resolve_existing_audio_path
 
 from galgame2voice.utils.audio_spec import (
     PCM_32KHZ_16BIT_MONO_BYTE_RATE,
@@ -720,10 +720,8 @@ class GptSovitsClient:
                 return ""
             try:
                 p = Path(raw)
-                if p.is_absolute():
-                    if p.is_file():
-                        return str(_safe_resolve_path(p))
-                    return raw
+                if p.is_absolute() and p.is_file():
+                    return str(_safe_resolve_path(p))
 
                 settings = get_settings()
                 char_dir = getattr(settings, "characters_dir", None)
@@ -738,6 +736,9 @@ class GptSovitsClient:
                     cand = base / p
                     if cand.is_file():
                         return str(_safe_resolve_path(cand))
+                moved = find_moved_engine_file(raw)
+                if moved is not None:
+                    return str(_safe_resolve_path(moved))
             except (OSError, ValueError):
                 pass
             return raw
