@@ -100,6 +100,24 @@ def test_japanese_labeled_first_does_not_voice_the_chinese(chunk_size):
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "中文：早上好！\n日文：おはよう！\n中文：今天去哪？\n日文：今日はどこ行く？",
+        "日文：おはよう！\n中文：早上好！\n日文：今日はどこ行く？\n中文：今天去哪？",
+        "**中文**：早上好！\n\n**日文**：おはよう！\n\n**中文**：今天去哪？\n\n**日文**：今日はどこ行く？",
+    ],
+)
+def test_labels_repeated_line_by_line_keep_every_line(reply, chunk_size):
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert "早上好！" in chinese and "今天去哪？" in chinese
+    assert "中文" not in chinese and "日文" not in chinese
+    assert shown == chinese
+    assert voiced == ["おはよう！", "今日はどこ行く？"]
+    assert japanese.split() == voiced
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_chinese_ending_like_a_label_is_still_shown(chunk_size):
     reply = "中文：我们约好下个星期日"
     shown, chinese, _, _ = _stream(reply, chunk_size)

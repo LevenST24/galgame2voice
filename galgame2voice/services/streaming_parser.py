@@ -41,13 +41,10 @@ CLAUSE_PUNCT_WITH_CLOSING = re.compile(r'[、，,][」』"\'”’\)）\]】]*$'
 TRAILING_PUNCT_AND_CLOSING = re.compile(r'[、，,\s…\.〜~ー\-」』"\'”’\)）\]】]+$')
 
 _RE_CHINESE_FIELD = re.compile(r'"chinese"\s*:\s*"((?:[^"\\]|\\.)*)')
-_RE_CHINESE_FALLBACK = re.compile(r'(?:中文|Chinese)[:：]\s*(.*?)(?:(?:日文|日语|日本語|日本语|Japanese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE)
 _RE_JAPANESE_FIELD = re.compile(r'"japanese"\s*:\s*"((?:[^"\\]|\\.)*)')
 _RE_JAPANESE_CLOSED = re.compile(r'"japanese"\s*:\s*"(?:[^"\\]|\\.)*"')
-# The Japanese may also come first, with the 中文： part after it.
-_RE_JAPANESE_FALLBACK = re.compile(
-    r'(?:日文|日语|日本語|日本语|Japanese)[:：]\s*(.*?)(?:(?:中文|Chinese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE
-)
+# Every 中文：/日文： label of a plain reply, in either order and as often as the model repeats them.
+_RE_FALLBACK_LABEL = re.compile(r'(中文|Chinese|日文|日语|日本語|日本语|Japanese)[:：]\s*', flags=re.IGNORECASE)
 _RE_JSON_BLOCK = re.compile(r'\{.*\}', flags=re.DOTALL)
 _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
@@ -271,6 +268,29 @@ def _normalize_valid_emotion(val: Any) -> str | None:
     raw_e = str(val).lower()
     norm = EMOTION_NAME_MAP.get(raw_e, raw_e)
     return norm if norm in VALID_EMOTIONS else None
+
+
+def _fallback_sections(labelled: str, chinese: bool) -> tuple[str, bool] | None:
+    """
+    All the 中文： parts (or all the 日文： parts) of a labelled plain reply, in order.
+    A model that alternates 中文：/日文： line by line keeps every line, not just the first pair.
+    Returns the joined text and whether its last part still runs to the end of the buffer,
+    or None when there is no such label.
+    """
+    labels = list(_RE_FALLBACK_LABEL.finditer(labelled))
+    joined = ""
+    found = still_open = False
+    for i, label in enumerate(labels):
+        if (label.group(1).lower() in ("中文", "chinese")) != chinese:
+            continue
+        end = labels[i + 1].start() if i + 1 < len(labels) else len(labelled)
+        part = labelled[label.end():end]
+        if joined and part and not joined[-1].isspace():
+            joined += "\n"
+        joined += part
+        found = True
+        still_open = i + 1 == len(labels)
+    return (joined, still_open) if found else None
 
 
 def _trim_partial_japanese_label(text: str) -> str:
@@ -680,12 +700,12 @@ class StreamingBilingualParser:
             new_chinese_delta = self._advance_chinese(current_ch)
         else:
             # Fallback check: If the stream contains structured Chinese: / 中文:
-            ch_fallback = _RE_CHINESE_FALLBACK.search(labelled)
+            ch_fallback = _fallback_sections(labelled, chinese=True)
             if ch_fallback:
                 self._leave_unlabeled_text_mode()
                 self.is_plain_text_fallback = True
-                current_ch = ch_fallback.group(1)
-                if ch_fallback.end() == ch_fallback.end(1):
+                current_ch, still_open = ch_fallback
+                if still_open:
                     # No 日文： label yet, and its first characters must not be shown as Chinese.
                     current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*-•·#")
                 current_ch = _visible_fallback_chinese(current_ch)
@@ -732,9 +752,9 @@ class StreamingBilingualParser:
             )
             new_sentences = self._extract_new_ja_sentences(current_ja, is_closed=is_ja_closed)
         elif self.is_plain_text_fallback:
-            ja_fallback = _RE_JAPANESE_FALLBACK.search(labelled)
+            ja_fallback = _fallback_sections(labelled, chinese=False)
             if ja_fallback:
-                current_ja = ja_fallback.group(1).strip()
+                current_ja = ja_fallback[0].lstrip()
                 self.japanese_extracted = current_ja
                 new_sentences = self._extract_new_ja_sentences(current_ja, is_closed=False)
 
@@ -836,12 +856,12 @@ class StreamingBilingualParser:
 
         # Fallback for structured text without valid JSON
         labelled = _normalize_fallback_labels(sanitized)
-        ch_fallback = _RE_CHINESE_FALLBACK.search(labelled)
-        ja_fallback = _RE_JAPANESE_FALLBACK.search(labelled)
+        ch_fallback = _fallback_sections(labelled, chinese=True)
+        ja_fallback = _fallback_sections(labelled, chinese=False)
         if ch_fallback:
-            self.chinese_extracted = ch_fallback.group(1).strip()
+            self.chinese_extracted = ch_fallback[0].strip()
         if ja_fallback:
-            self.japanese_extracted = ja_fallback.group(1).strip()
+            self.japanese_extracted = ja_fallback[0].strip()
         if not self.chinese_extracted or self._unlabeled_text_mode:
             # Streaming plain text stops at a brace or an open 【; the reply is the whole buffer.
             self.chinese_extracted = sanitized
