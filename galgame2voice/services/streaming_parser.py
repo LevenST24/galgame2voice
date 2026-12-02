@@ -876,6 +876,10 @@ class StreamingBilingualParser:
             self._apply_parsed_json_dict(parsed)
         else:
             self._apply_fallback_buffer_parsing(sanitized)
+            from galgame2voice.services.chat_pipelines.line_scanner import strip_bold_markers
+
+            # A plain-text reply often marks words in bold; the dialogue box shows the stars as written.
+            self.chinese_extracted = strip_bold_markers(self.chinese_extracted)
 
         self._extract_trailing_bracketed_emotion()
         self.emotion_extracted = classify_emotion(self.chinese_extracted, self.japanese_extracted, self.emotion_extracted)

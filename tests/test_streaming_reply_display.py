@@ -89,6 +89,20 @@ def test_chinese_ending_like_a_label_is_still_shown(chunk_size):
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "**你好呀**，今天过得怎么样？我**真的**好想你。",
+        "中文：**你好呀**，今天过得怎么样？我**真的**好想你。\n日文：こんにちは。",
+    ],
+)
+def test_plain_text_reply_keeps_no_bold_markers(reply, chunk_size):
+    # The finished reply replaces the streamed text in the dialogue box.
+    _, chinese, _, _ = _stream(reply, chunk_size)
+    assert chinese == "你好呀，今天过得怎么样？我真的好想你。"
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_bracketed_japanese_in_plain_text_is_voiced_not_shown(chunk_size):
     reply = "你好呀，今天天气真好【こんにちは、いい天気ですね。】我们出去玩吧，好不好呀？"
     shown, chinese, japanese, _ = _stream(reply, chunk_size)

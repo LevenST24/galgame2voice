@@ -19,6 +19,13 @@ FX = ("sweat", "anger", "heart", "sparkle", "question", "exclamation")
 
 # **bold** in a line: the dialogue box shows plain text, so the stars would show as written.
 _RE_BOLD_SPAN = re.compile(r"\*\*([^*\n]+?)\*\*")
+
+
+def strip_bold_markers(text: str) -> str:
+    """**你好呀** -> 你好呀; a lone * stays."""
+    return _RE_BOLD_SPAN.sub(r"\1", text)
+
+
 _RE_THINK_OPEN_MATCH = re.compile(r"^<\s*(think(?:ing)?|thought|reasoning)\b", re.IGNORECASE)
 _RE_THINK_CLOSE_PREFIX = re.compile(r"^</\s*(think(?:ing)?|thought|reasoning)\b", re.IGNORECASE)
 _RE_THINK_CLOSE_MATCH = re.compile(r"^</\s*(think(?:ing)?|thought|reasoning)\b[^>]*>", re.IGNORECASE)
@@ -86,7 +93,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = _RE_BOLD_SPAN.sub(r"\1", raw_zh).strip()
+        zh = strip_bold_markers(raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
