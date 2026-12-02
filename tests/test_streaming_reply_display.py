@@ -118,6 +118,26 @@ def test_labels_repeated_line_by_line_keep_every_line(reply, chunk_size):
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "中文翻译：早上好呀，今天也要加油哦！\n日文原文：おはよう、今日も頑張ろうね！",
+        "日语：おはよう、今日も頑張ろうね！\n中文翻译：早上好呀，今天也要加油哦！",
+        "中文：早上好呀，今天也要加油哦！\n日文（Japanese）：おはよう、今日も頑張ろうね！",
+        "（中文）早上好呀，今天也要加油哦！\n（日文）おはよう、今日も頑張ろうね！",
+        "早上好呀，今天也要加油哦！\n日文：おはよう、今日も頑張ろうね！",
+        "早上好呀，今天也要加油哦！\n\n**日语**：おはよう、今日も頑張ろうね！",
+    ],
+)
+def test_other_ways_to_label_the_two_parts(reply, chunk_size):
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert chinese == "早上好呀，今天也要加油哦！"
+    assert shown == chinese
+    assert japanese == "おはよう、今日も頑張ろうね！"
+    assert "".join(voiced) == japanese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_chinese_ending_like_a_label_is_still_shown(chunk_size):
     reply = "中文：我们约好下个星期日"
     shown, chinese, _, _ = _stream(reply, chunk_size)
