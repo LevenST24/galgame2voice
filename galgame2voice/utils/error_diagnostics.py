@@ -6,6 +6,7 @@ translating them into user-friendly Chinese diagnostic recommendations.
 
 from dataclasses import dataclass
 import html
+import math
 import re
 from typing import Any
 from galgame2voice.utils.logger import MaskingFilter
@@ -873,7 +874,20 @@ _OUT_OF_BALANCE_MARKERS = (
 def is_out_of_balance(raw: str) -> bool:
     """Whether an error body says the account is out of money or quota."""
     lowered = raw.lower()
+    # Gemini words its free tier's per-minute limit like an empty account, but it clears by itself.
+    if "free_tier" in lowered or "resource_exhausted" in lowered:
+        return False
     return any(marker in lowered for marker in _OUT_OF_BALANCE_MARKERS)
+
+
+_RETRY_IN_RE = re.compile(r"please retry in (\d+(?:\.\d+)?)s", re.IGNORECASE)
+_RETRY_DELAY_RE = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', re.IGNORECASE)
+
+
+def retry_delay_from_body(raw: str) -> float | None:
+    """Seconds a Google API 429 body asks to wait ("Please retry in 41.29s." or RetryInfo retryDelay)."""
+    match = _RETRY_IN_RE.search(raw) or _RETRY_DELAY_RE.search(raw)
+    return float(match.group(1)) if match else None
 
 
 def _diagnose_insufficient_balance(
@@ -907,6 +921,18 @@ def _diagnose_gemini(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    if status_code == 429 or "resource_exhausted" in raw_lower:
+        wait_s = retry_delay_from_body(raw_lower)
+        wait = f"请约 {math.ceil(wait_s)} 秒后重试" if wait_s else "请稍候重试"
+        tier = "免费层的" if "free_tier" in raw_lower else ""
+        return DiagnosticResult(
+            error_code="RATE_LIMIT",
+            message=f"Gemini {tier}请求次数已到上限",
+            guidance=f"{wait}；如需更高的上限，可在 Google AI Studio 为项目开启结算（billing）。",
+            status_code=429,
+            raw_error=sanitized_raw,
+        )
+
     if any(kw in raw_lower for kw in ("permission_denied", "has not been used in project", "api is disabled")):
         return DiagnosticResult(
             error_code="GEMINI_PERMISSION_DENIED",
