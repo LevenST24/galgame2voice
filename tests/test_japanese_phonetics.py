@@ -386,7 +386,9 @@ def test_a_bracketed_look_or_tone_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
 
-@pytest.mark.parametrize("text", ["（駄目）", "（三回目）", "（あなたの顔、見たい）", "（逃げて）"])
+@pytest.mark.parametrize("text", [
+    "（駄目）", "（三回目）", "（あなたの顔、見たい）", "（逃げて）", "（誰の顔？）", "（赤い目！）",
+])
 def test_a_spoken_bracket_ending_in_face_or_eye_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
 
@@ -497,3 +499,32 @@ def test_a_chinese_gloss_in_a_japanese_line_is_not_voiced(text, spoken):
 @pytest.mark.parametrize("text", ["（秘密）", "（大丈夫）", "（没頭）"])
 def test_a_kanji_word_in_brackets_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（誰？）", "誰？"),
+    ("（嘘！）", "嘘！"),
+    ("*私*が行くよ", "私が行くよ"),
+    ("*嘘*でしょ！？", "嘘でしょ！？"),
+])
+def test_punctuated_or_emphasized_single_kanji_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（ゆっくり！）", "ゆっくり！"),
+    ("コーヒー（ホット）", "コーヒーホット"),
+    ("秘薬（くすり）を飲んで", "くすりを飲んで"),
+    ("*ゆっくり*休んでね", "ゆっくり休んでね"),
+])
+def test_manner_word_preserves_punctuated_speech_loanwords_furigana_and_emphasis(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（乃爱？）", "のあ？"),
+    ("*乃爱*、おはよう", "のあ、おはよう"),
+])
+def test_simplified_galgame_name_in_brackets_or_asterisks_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
