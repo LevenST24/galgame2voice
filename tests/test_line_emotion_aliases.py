@@ -32,3 +32,15 @@ def test_unknown_emotion_is_still_rejected():
     assert line is not None
     assert line.emotion is None
     assert any("emotion" in issue for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("excited", "happy"), ("Embarrassed", "shy"), ("worried", "sad"), ("annoyed", "angry"),
+        ("jealous", "tsundere"), ("calm", "gentle"), ("担心", "sad"), ("紧张", "shy"), ("吃醋", "tsundere"),
+    ],
+)
+def test_common_labels_outside_the_seven_keep_their_feeling(label, expected):
+    line, _ = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": label})
+    assert line.emotion == expected

@@ -45,6 +45,8 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "怒": ("愤", "恼"),
 }
 
+# Besides the seven names, the labels models often write on a line instead
+# (excited, embarrassed, 担心), so the line keeps its feeling rather than falling back.
 EMOTION_NAME_MAP: dict[str, str] = {
     # Tsundere
     "傲娇": "tsundere",
@@ -52,6 +54,10 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "ツン": "tsundere",
     "娇蛮": "tsundere",
     "不服": "tsundere",
+    "吃醋": "tsundere",
+    "jealous": "tsundere",
+    "smug": "tsundere",
+    "pouty": "tsundere",
     "tsundere": "tsundere",
     # Shy
     "害羞": "shy",
@@ -61,6 +67,11 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "照れ": "shy",
     "恥ずかしい": "shy",
     "てれ": "shy",
+    "紧张": "shy",
+    "慌张": "shy",
+    "撒娇": "shy",
+    "embarrassed": "shy",
+    "nervous": "shy",
     "shy": "shy",
     # Happy
     "开心": "happy",
@@ -71,6 +82,13 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "得意": "happy",
     "うれしい": "happy",
     "楽しい": "happy",
+    "期待": "happy",
+    "满足": "happy",
+    "调皮": "happy",
+    "excited": "happy",
+    "cheerful": "happy",
+    "joyful": "happy",
+    "playful": "happy",
     "happy": "happy",
     # Cool
     "高冷": "cool",
@@ -78,6 +96,7 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "冷静": "cool",
     "冷漠": "cool",
     "平静": "cool",
+    "indifferent": "cool",
     "cool": "cool",
     # Sad
     "难过": "sad",
@@ -87,6 +106,12 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "哭泣": "sad",
     "悲しい": "sad",
     "寂しい": "sad",
+    "担心": "sad",
+    "委屈": "sad",
+    "失落": "sad",
+    "寂寞": "sad",
+    "lonely": "sad",
+    "worried": "sad",
     "sad": "sad",
     # Angry
     "生气": "angry",
@@ -97,6 +122,8 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "怒り": "angry",
     "おこ": "angry",
     "暴怒": "angry",
+    "annoyed": "angry",
+    "irritated": "angry",
     "angry": "angry",
     # Gentle
     "温柔": "gentle",
@@ -106,6 +133,13 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "微笑": "gentle",
     "安心": "gentle",
     "優しい": "gentle",
+    "calm": "gentle",
+    "tender": "gentle",
+    "loving": "gentle",
+    "affectionate": "gentle",
+    "caring": "gentle",
+    "neutral": "gentle",
+    "normal": "gentle",
     "gentle": "gentle",
 }
 
