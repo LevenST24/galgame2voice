@@ -270,6 +270,12 @@ def _resolve_safe_extract_path(member_name: str, extract_root: Path) -> Path | N
             continue
         if part == ".." or part.endswith((" ", ".")) or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
             raise HTTPException(400, f"压缩包内包含不安全路径「{part}」，已拒绝导入。")
+        if _ILLEGAL_FOLDER_CHARS_RE.search(part):
+            raise HTTPException(
+                400,
+                f"压缩包内包含不安全路径「{part}」，已拒绝导入。文件名含有 Windows 不允许的字符"
+                '（\\ / : * ? " < > |），请在打包前改掉这些字符后重新打包。',
+            )
         parts.append(part)
     if not parts:
         return None

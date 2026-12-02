@@ -11,6 +11,7 @@ import tarfile
 import wave
 import zipfile
 
+from fastapi import HTTPException
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -146,6 +147,24 @@ async def test_import_rejects_traversal_absolute_and_symlinks(tmp_path, monkeypa
     assert not (root / "characters").exists() or list((root / "characters").iterdir()) == []
     assert not (root / "escaped.txt").exists()
     _assert_temp_empty()
+
+
+def test_extract_rejects_names_windows_cannot_create(tmp_path):
+    """A pack zipped on macOS may hold refs/x?.wav; Windows can't create that name, so say which file to rename."""
+    archive = tmp_path / "a.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a/manifest.json", "{}")
+        zf.writestr("a/refs/x?.wav", b"RIFF")
+    with pytest.raises(HTTPException) as caught:
+        cpi.extract_archive_safely(archive, "zip", tmp_path / "out")
+    assert caught.value.status_code == 400
+    assert "「x?.wav」" in caught.value.detail and "Windows 不允许的字符" in caught.value.detail
+    # Names that are fine on Windows still extract.
+    ok = tmp_path / "ok.zip"
+    with zipfile.ZipFile(ok, "w") as zf:
+        zf.writestr("a/refs/温柔 (1)？ボイス.wav", b"RIFF")
+    cpi.extract_archive_safely(ok, "zip", tmp_path / "ok_out")
+    assert (tmp_path / "ok_out" / "a" / "refs" / "温柔 (1)？ボイス.wav").is_file()
 
 
 @pytest.mark.asyncio
