@@ -33,6 +33,7 @@ from galgame2voice.database.session import _run_uncancellable, get_db, immediate
 from galgame2voice.services.character_identity import (
     AmbiguousProfileName,
     DuplicateCharacterId,
+    identity_key,
     owned_package_for_profile,
     resolve_profile_for_query,
 )
@@ -132,13 +133,32 @@ def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     )
 
 
+def _duplicate_name_error(name: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"已有名为「{name.strip()}」的音色，请换一个名称。",
+    )
+
+
 def _raise_if_duplicate_name(exc: sqlite3.IntegrityError, name: str | None) -> None:
     """Voice names are unique; say so instead of passing SQLite's English text on."""
     if name is not None and "voice_profiles.name" in str(exc):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"已有名为「{name.strip()}」的音色，请换一个名称。",
-        ) from exc
+        raise _duplicate_name_error(name) from exc
+
+
+async def _raise_if_name_identity_taken(
+    conn: aiosqlite.Connection,
+    name: str | None,
+    *,
+    exclude_id: int | None = None,
+) -> None:
+    """Names are matched by identity_key everywhere else, so "alice" is "Alice"'s name too."""
+    key = identity_key(name) if name is not None else ""
+    if not key:
+        return
+    for existing in await crud.list_voice_profiles(conn):
+        if existing.id != exclude_id and identity_key(existing.name) == key:
+            raise _duplicate_name_error(existing.name)
 
 
 class VoiceProfileBusyError(RuntimeError):
@@ -423,6 +443,7 @@ class CharacterVoiceCatalog:
 
         open_db = self._resolve_db_factory(db_factory)
         async with open_db() as conn:
+            await _raise_if_name_identity_taken(conn, profile.name)
             try:
                 return await crud.create_voice_profile(conn, profile)
             except sqlite3.IntegrityError as exc:
@@ -474,6 +495,7 @@ class CharacterVoiceCatalog:
 
         open_db = self._resolve_db_factory(db_factory)
         async with open_db() as conn:
+            await _raise_if_name_identity_taken(conn, updates.name, exclude_id=profile_id)
             try:
                 return await crud.update_voice_profile(conn, profile_id, updates)
             except sqlite3.IntegrityError as exc:
