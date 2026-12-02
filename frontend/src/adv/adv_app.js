@@ -1089,6 +1089,18 @@ export function mountAdv(dom, deps) {
       return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
     },
     listBackgrounds: () => backgrounds.map(({ key, name, work }) => ({ key, name, work })),
+    /**
+     * A pack changed on disk (ids, or null when unknown): show its new art, outfits and backgrounds.
+     * @param {Array<number|string> | null} [ids]
+     */
+    reloadCharacters(ids = null) {
+      if (destroyed) return;
+      loadBackgrounds({ keepOnError: true });
+      if (characterKey && (!ids || ids.some(id => Number(id) === Number(characterKey)))) {
+        refreshAttempted = false;
+        loadPortrait();
+      }
+    },
     get backlog() { return backlog; },
     unmount() {
       if (destroyed) return;

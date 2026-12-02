@@ -2436,6 +2436,88 @@ for (const c of [
   });
 }
 
+// Updating the on-stage character's pack (同名覆盖 import, or 扫描角色包) shows the new
+// outfits, art and backgrounds without reloading the page.
+async function bootPackUpdate(t) {
+  const { doc, root, toasts } = mountAdvDocument();
+  const session = localChatSession({ id: 's_pack', title: '对话', updatedAt: 2,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101 }, messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (version, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/api/media/portrait/101/${id}/gentle.png?v=${version}` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  let pack = portrait('old', ['uniform']);
+  const reads = { portrait: 0, backgrounds: 0 };
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') return Response.json({ status: 'ok' });
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/characters/rescan')) {
+      pack = portrait('new', ['uniform', 'summer']);
+      return Response.json({ discovered_count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A' }], active_profile_id: 101 });
+    if (target.includes('/api/characters/101/portrait')) { reads.portrait++; return Response.json(pack); }
+    if (target.includes('/api/backgrounds')) { reads.backgrounds++; return Response.json({ backgrounds: [] }); }
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  globalThis.window.confirm = () => true;
+  // The server answers 409 package_exists, then 200 once the player confirms the overwrite.
+  globalThis.XMLHttpRequest = class {
+    open(method, url) { this.url = url; }
+    setRequestHeader() {}
+    send() {
+      const overwrite = this.url.includes('overwrite=1');
+      this.status = overwrite ? 200 : 409;
+      this.responseText = JSON.stringify(overwrite
+        ? { status: 'ok', imported: [{ name: '丛雨', profile_id: 101, missing_voice_weights: false }], active_profile_id: 101 }
+        : { code: 'package_exists', names: ['丛雨'] });
+      if (overwrite) pack = portrait('new', ['uniform', 'summer']);
+      queueMicrotask(() => this.onload());
+    }
+  };
+  const dom = { advRoot: root, sVoiceImportZipInput: doc.createElement('input'), sVoiceImport: doc.createElement('button'),
+    sVoiceRescan: doc.createElement('button'), sVoice: doc.createElement('select') };
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location', 'XMLHttpRequest']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.faceUrl); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 10; i++) await tick();
+  return { app, dom, reads, painted };
+}
+
+for (const [label, update] of [
+  ['an overwrite import', async dom => {
+    dom.sVoiceImportZipInput.files = [Object.assign(new Blob(['zip'], { type: 'application/zip' }), { name: 'murasame.zip' })];
+    dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  }],
+  ['扫描角色包', async dom => dom.sVoiceRescan.click()],
+]) {
+  test(`${label} of the on-stage character's pack reloads its portrait, outfits and backgrounds`, async t => {
+    const { app, dom, reads, painted } = await bootPackUpdate(t);
+    assert.deepEqual(app.adv.sprite.getModel().costumes.map(c => c.id), ['uniform']);
+    const before = { ...reads };
+    await update(dom);
+    for (let i = 0; i < 40; i++) await tick();
+    assert.ok(reads.portrait > before.portrait, 'the cached portrait is read again');
+    assert.equal(reads.backgrounds, before.backgrounds + 1, 'the background list is read again');
+    assert.deepEqual(app.adv.sprite.getModel().costumes.map(c => c.id), ['uniform', 'summer'], '设置 → 服装 offers the new outfit');
+    assert.equal(painted.at(-1), '/api/media/portrait/101/uniform/gentle.png?v=new');
+  });
+}
+
 // r67 recovery 1: the turn died with the process (启动窗口被关掉). The server kept the
 // question, but no reply; after reopening, the question must still offer 「重新发送」.
 const priorReply = { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前的回复', ts: 1_700_000_000_000 };

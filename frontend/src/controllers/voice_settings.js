@@ -789,6 +789,8 @@ export async function handleRescanCharacters() {
   try {
     const res = await requestJson('/api/characters/rescan', { method: 'POST' }, { timeoutMs: 30000 });
     invalidateScannedModels();
+    // Which packs were edited is unknown: refresh every cached portrait.
+    _callbacks.onCharactersChanged?.(null);
     await loadSessionVoiceSelect(getActive(), { preserveDraft: true });
     if (_dom.sVoice?.value === '__custom__') {
       await populateScanOptions();
@@ -936,6 +938,8 @@ function keptOwnVoicesNote(data) {
 async function finishCharacterImport(data, filename) {
   invalidateScannedModels();
   const imported = Array.isArray(data?.imported) ? data.imported : [];
+  // An overwrite keeps the profile id, so the stage would keep the old pack's art.
+  _callbacks.onCharactersChanged?.(imported.map((item) => item.profile_id).filter((id) => id != null));
   const label = imported.length ? imported.map((item) => `「${item.name}」`).join('、') : `「${filename || '角色包'}」`;
   const keptNote = keptOwnVoicesNote(data);
   if (!isSessionModalOpen()) {

@@ -38,5 +38,13 @@ export function createPortraitCache(load, now = () => Date.now()) {
     const sprite = /** @type {NonNullable<typeof model>} */ (model).sprites?.[frame.state.outfit]?.[frame.state.face];
     return { rect: costume.faceRect, layers: [{ file: frame.faceUrl, width: sprite?.width, height: sprite?.height }] };
   }
-  return { get, avatar };
+  /**
+   * Drop cached manifests after a pack changed on disk: the given ids, or all of them.
+   * @param {Array<number|string> | null} [ids]
+   */
+  function forget(ids = null) {
+    if (!ids) cache.clear();
+    else for (const id of ids) cache.delete(id);
+  }
+  return { get, avatar, forget };
 }
