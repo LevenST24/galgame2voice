@@ -42,3 +42,9 @@ async def test_switch_error_surfaces_actionable_chinese_guidance(tmp_path, fail_
 def test_unrelated_errno_is_not_reported_as_missing_file():
     body = json.dumps({"message": "set refer audio failed", "Exception": "[Errno 28] No space left on device"})
     assert describe_sovits_api_error(body) is None
+
+
+def test_empty_or_broken_weight_file_is_not_reported_as_engine_stopped():
+    body = '{"message":"change sovits weight failed","Exception":"Ran out of input"}'
+    message = describe_sovits_api_error(body)
+    assert message is not None and "损坏" in message and "启动语音引擎" not in message

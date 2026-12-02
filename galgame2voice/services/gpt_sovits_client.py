@@ -124,6 +124,9 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
         return "参考音频时长不在 3–10 秒范围内，语音引擎已拒绝。请在「设置中心 → 角色与会话」更换 3–10 秒的参考音频或切换其他音色。"
     if any(k in text for k in ("no such file or directory", "filenotfounderror", "error opening", "cannot find the path")):
         return "语音引擎找不到所选音色的模型或参考音频文件（可能被移动、改名或删除）。请在「设置中心 → 角色与会话」重新选择音色、重新导入角色包，或重新创建自定义音色。"
+    # torch.load on an empty or truncated .pth/.ckpt (interrupted copy or extract)
+    if any(k in text for k in ("ran out of input", "invalid load key", "failed finding central directory", "pytorchstreamreader")):
+        return "模型文件不完整或已损坏（可能没复制完或解压失败），语音引擎无法读取。请重新导入该角色包，或在「设置中心 → 角色与会话」切换其他音色。"
     return None
 
 

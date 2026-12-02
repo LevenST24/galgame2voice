@@ -277,6 +277,15 @@ def test_invalid_package_does_not_poison_valid_package_identity(project):
     assert manager.get_character("PortraitOnly").id == "portrait_only"
 
 
+def test_empty_weight_file_marks_the_package_broken(project):
+    """A 0-byte .pth left by an interrupted copy must not pass the scan."""
+    folder = install(project, "ann", "Ann")
+    (folder / "sovits.pth").write_bytes(b"")
+    manager = catalog(project)
+    assert not manager.get_character("ann").is_valid
+    assert "0 字节" in manager.catalog_warning
+
+
 def test_runtime_audio_search_prioritizes_package_id_over_alias(project, monkeypatch):
     from galgame2voice.utils.path_guard import resolve_existing_audio_path
 

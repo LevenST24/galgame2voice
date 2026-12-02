@@ -252,8 +252,10 @@ class CharacterManager:
                 if wval:
                     if contains_traversal_payload(str(wval)):
                         errors.append(f"安全错误：「{wf}」包含路径穿越：{wval}")
-                    elif not pkg_container.resolve_weight_path(wf):
+                    elif not (weight_path := pkg_container.resolve_weight_path(wf)):
                         errors.append(f"安全错误：「{wf}」路径超出允许目录：{wval}")
+                    elif self._is_empty_file(weight_path):
+                        errors.append(f"「{wf}」模型文件是空的（0 字节），可能没复制完或解压失败，请重新复制或导入该角色包")
 
             self._validate_package_emotions(pkg_container, manifest, errors)
 
@@ -263,6 +265,17 @@ class CharacterManager:
             system_prompt=system_prompt,
             validation_errors=errors,
         )
+
+    @staticmethod
+    def _is_empty_file(path_str: str) -> bool:
+        """An interrupted copy or extract leaves a 0-byte weight file that the engine cannot load."""
+        path = Path(path_str)
+        if not path.is_absolute():
+            path = get_settings().project_root / path
+        try:
+            return path.is_file() and path.stat().st_size == 0
+        except OSError:
+            return False
 
     @staticmethod
     def _probe_audio_file(
