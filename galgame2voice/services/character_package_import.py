@@ -857,7 +857,7 @@ async def import_character_archive_file(
                                     name=pkg.name, description=pkg.manifest.description,
                                     gpt_weights_path=d["gpt_weights"], sovits_weights_path=d["sovits_weights"],
                                     ref_audio_path=d["ref_audio_str"], prompt_text=d["prompt_text"],
-                                    prompt_lang=d["prompt_lang"], text_lang=d["prompt_lang"],
+                                    prompt_lang=d["prompt_lang"], text_lang="ja",
                                     system_prompt=d["system_prompt"],
                                 ),
                             )
