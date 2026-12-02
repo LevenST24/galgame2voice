@@ -411,6 +411,9 @@ class LineScanner:
         self._elem_chars: list[str] = []
         self._elem_obj_depth: int = 0
 
+        # a // note a model wrote between two lines, skipped up to its line break
+        self._in_gap_comment: bool = False
+
         # non-object element in lines buffering
         self._in_non_obj_elem: bool = False
         self._non_obj_chars: list[str] = []
@@ -787,7 +790,14 @@ class LineScanner:
                     self._non_obj_chars.append(c)
         else:
             # Inside lines array, waiting for next element or ']'
+            if self._in_gap_comment:
+                self._in_gap_comment = c not in "\r\n"
+                return
             if c.isspace() or c == ",":
+                return
+            if c == "/":
+                # {...}, // 打招呼 — a note after a line, not a line of its own.
+                self._in_gap_comment = True
                 return
             if c == "{":
                 self._in_line_elem = True

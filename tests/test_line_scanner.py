@@ -672,3 +672,18 @@ def test_lines_with_a_trailing_comma_or_raw_newline_are_kept(raw):
     assert [line.emotion for line in result.lines] == ["happy"]
     assert result.lines[0].zh.replace("\n", "") == "嗯，好。"
     assert result.lines[0].ja.replace("\n", "") == "うん、いいよ。"
+
+
+def test_a_note_after_a_line_does_not_swallow_the_next_line() -> None:
+    text = (
+        '{"lines":[\n'
+        '  {"zh": "你好", "ja": "こんにちは", "emotion": "happy"}, // 打招呼\n'
+        '  {"zh": "嗯", "ja": "うん"} // 点头\n'
+        ']}'
+    )
+    scanner = LineScanner()
+    for i in range(0, len(text), 3):
+        scanner.feed(text[i:i + 3])
+    result = scanner.finish()
+
+    assert [(line.zh, line.ja) for line in result.lines] == [("你好", "こんにちは"), ("嗯", "うん")]
