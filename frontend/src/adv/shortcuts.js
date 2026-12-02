@@ -119,6 +119,11 @@ function decideAction(event, context) {
       return 'stop';
     }
 
+    if (event.key === 'F5' && event.repeat && stageFocused) {
+      event.preventDefault?.();
+      return null;
+    }
+
     if (overlayOpen) return null;
 
     // Enter & Space: advance dialogue outside input; restore window if hidden
