@@ -97,7 +97,7 @@ test('a chat deleted on another device is dropped, a chat only this browser has 
   assert.deepEqual(JSON.parse(storage.get(KEY)).sessions.map(s => s.id).sort(), ['s_kept', 's_only_here']);
 });
 
-test('sending into a chat another tab deleted says so and leaves no unanswered question', async (t) => {
+test('sending into a chat another tab deleted says so, leaves no unanswered question and keeps the typed text', async (t) => {
   const chat = localSession('s_x', '和芳乃的旧对话', 1);
   const other = localSession('s_y', '另一段对话', 3);
   const { app, streams, toastText } = await boot(t, {
@@ -116,4 +116,5 @@ test('sending into a chat another tab deleted says so and leaves no unanswered q
   assert.deepEqual(toastText(), [DELETED_MESSAGE]);
   const session = state.sessions.find(s => s.id === 's_x');
   assert.deepEqual(session.messages.map(m => m.content), before, 'the refused question stayed as a failed message to resend');
+  assert.equal(app.adv.textbox.draft, '我叫什么？', 'what the player typed was lost');
 });

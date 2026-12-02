@@ -10,7 +10,7 @@
  * - audio_chunk: (chunk) — 逐句音频切片事件
  * - done: ({ message, error, kind, originId, failedInline, meta })
  * - cancelled: ({ message, error, kind, originId, failedInline, meta })
- * - error: ({ message, error, kind, originId, failedInline, meta })
+ * - error: ({ message, error, kind, originId, failedInline, meta, withdrawnText })
  */
 import { streamChat } from './ai.js';
 import { normalizeLines } from './session_data.js';
@@ -302,8 +302,11 @@ export function createConversation({
         origin.updatedAt = Date.now();
       }
       // Deleted on another device or tab: this question can never be answered here, so take it back.
+      /** @type {string | null} The player's question, to put back in the input box. */
+      let withdrawnText = null;
       if (errorCode === 'session_deleted' && !stored && origin?.messages.includes(userMessage)) {
         origin.messages.splice(origin.messages.indexOf(userMessage), 1);
+        withdrawnText = text;
       }
       let failedInline = Boolean(error && !stored && origin?.messages.includes(userMessage));
       if (failedInline) {
@@ -336,7 +339,7 @@ export function createConversation({
       busy = false;
       emit(error ? 'error' : cancelled ? 'cancelled' : 'done', {
         message: stored ? message : null, error, kind: errorCode,
-        originId, failedInline, meta,
+        originId, failedInline, meta, withdrawnText,
       });
     }
   }

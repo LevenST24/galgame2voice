@@ -489,7 +489,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     }
   });
   for (const kind of ['done', 'error', 'cancelled']) conversation.on(kind, event => {
-    const { error, kind: code, failedInline, originId, meta = {} } = event;
+    const { error, kind: code, failedInline, originId, meta = {}, withdrawnText } = event;
+    // The chat was deleted elsewhere: give back what the player typed unless they already typed more.
+    if (withdrawnText && advApp && !advApp.textbox.draft) advApp.textbox.setDraft(withdrawnText);
     if (error && !(failedInline && originId === state.activeId)) {
       const toastAction = needsModelSettings(error, code)
         ? { actionLabel: '配置对话模型', onAction: () => openGlobalSettings('models') }
