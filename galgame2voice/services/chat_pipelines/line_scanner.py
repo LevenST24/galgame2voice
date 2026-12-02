@@ -182,6 +182,8 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
+# Where the next reply line starts inside an element that never closed.
+_RE_NEXT_LINE_START = re.compile(r',\s*(?=\{\s*"(?:zh|ja)"\s*:)')
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
 _RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
@@ -238,6 +240,14 @@ def loads_line_json(raw_json: str) -> Any:
             except ValueError:
                 continue
         raise first_error
+
+
+def _parses_as_line(raw_json: str) -> bool:
+    try:
+        loads_line_json(raw_json)
+    except ValueError:
+        return False
+    return True
 
 
 def _escape_inner_quotes(inner: str) -> str:
@@ -724,6 +734,10 @@ class LineScanner:
                     self._elem_obj_depth -= 1
                     if self._elem_obj_depth == 0:
                         raw_json = "".join(self._elem_chars)
+                        if _RE_NEXT_LINE_START.search(raw_json) and not _parses_as_line(raw_json):
+                            # A } went missing, so this "element" swallowed the lines after it
+                            # and the lines' own ]}. finish() splits it back into lines.
+                            return
                         self._in_line_elem = False
                         self._elem_chars = []
                         parsed_ok = False
@@ -963,10 +977,47 @@ class LineScanner:
             elif c == "}":
                 self._phase = 3
 
+    def _recover_open_line_elem(self) -> bool:
+        """Salvages the lines inside an element whose quotes or braces never balanced.
+
+        One line like {"zh": "他说“明天见"就走了。"} leaves the quotes unpaired for the rest of
+        the reply, so every later line lands in the same open element. Splitting it where the
+        next line starts keeps those lines. Only a reply that visibly ended (]} last) is
+        salvaged: one that was cut off keeps just the lines that closed. Returns True if salvaged.
+        """
+        raw = "".join(self._elem_chars).strip()
+        tail = raw.rstrip("`").rstrip()
+        if not (tail.endswith("]") or re.search(r"\]\s*\}$", tail)):
+            return False
+        self._in_line_elem = False
+        self._elem_chars = []
+        for piece in _RE_NEXT_LINE_START.split(raw):
+            piece = piece.strip().rstrip("`").rstrip().rstrip("]}").rstrip()
+            obj = None
+            for closing in ("}", "}}"):
+                try:
+                    obj = loads_line_json(piece + closing)
+                    break
+                except ValueError:
+                    continue
+            if obj is None:
+                self.issues.append(f"JSON decode error in line {self._line_ordinal}: element never closed")
+                self._line_ordinal += 1
+                continue
+            line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
+            self._line_ordinal += 1
+            if line is not None:
+                self.lines.append(line)
+            self.issues.extend(line_issues)
+        return True
+
     def finish(self) -> ScanResult:
         """
         Completes the scan and returns a ScanResult.
         """
+        if self._phase != 3 and self._in_lines and self._in_line_elem and self.format == "lines":
+            if self._recover_open_line_elem():
+                self._phase = 3
         if self._phase == 3:
             truncated = False
         elif self._phase == 0:

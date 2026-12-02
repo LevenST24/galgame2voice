@@ -614,6 +614,26 @@ def test_a_flat_line_that_does_not_parse_keeps_it_or_the_lines_after() -> None:
     assert [line.zh for line in trailing_comma.lines] == ["嗯。", "再见。"]
 
 
+def test_one_line_with_an_unpaired_quote_or_brace_keeps_the_lines_after_it() -> None:
+    # 他说“明天见"就走了。 mixes a full-width and an ASCII quote, so the quotes never pair up
+    # again; a missing } after act leaves the element open. Neither should drop the rest.
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    odd_quote = '{"zh": "他说“明天见"就走了。", "ja": "彼は帰った。", "emotion": "gentle"}'
+    open_act = '{"zh": "嗯。", "ja": "うん。", "emotion": "shy", "act": {"face": "smile"}'
+    last = '{"zh": "我们也走吧。", "ja": "私たちも行こう。", "emotion": "gentle"}'
+    for middle, zh in ((odd_quote, "他说“明天见\"就走了。"), (open_act, "嗯。")):
+        raw = '{"tts": {"emotion": "happy"}, "lines": [' + ", ".join((first, middle, last)) + "]}"
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [line.zh for line in result.lines] == ["早上好。", zh, "我们也走吧。"]
+            assert result.lines[2].ja == "私たちも行こう。"
+            assert result.truncated is False
+    # A reply that was cut off still reads as truncated and keeps only the lines that closed.
+    cut = '{"lines": [' + first + ", " + odd_quote + ', {"zh": "我们也走吧。", "ja": "私たちも行こう。"}'
+    _, result = _feed_by_step(cut, 1)
+    assert result.truncated is True
+    assert [line.zh for line in result.lines] == ["早上好。"]
+
 def test_quotes_in_the_last_japanese_field_keep_that_line_and_the_next() -> None:
     first = '{"zh": "你好。", "ja": "こんにちは。"}'
     quoted = '{"zh": "早上好。", "ja": "彼は"おはよう"と言った。"}'
