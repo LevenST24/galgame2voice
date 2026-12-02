@@ -123,6 +123,27 @@ def _starts_like_audio(head: bytes) -> bool:
     return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0 and (head[1] & 0x06) != 0
 
 
+def _refuse_if_not_audio(found: Path) -> None:
+    """A video or m4a renamed to .wav cannot be measured; say what it is instead of saving it."""
+    suffix = found.suffix.lower()
+    if suffix not in _PICKABLE_AUDIO_SUFFIXES:
+        return
+    try:
+        with found.open("rb") as audio:
+            head = audio.read(12)
+    except OSError:
+        return
+    if _starts_like_audio(head) or probe_audio_duration_seconds(str(found)) is not None:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=(
+            f"这个文件不是真正的 {suffix} 音频（可能是改了扩展名的视频或其他格式），"
+            "请先转换成 wav/ogg/mp3/flac 再选择。"
+        ),
+    )
+
+
 def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     """GPT-SoVITS refuses reference audio outside 3~10 s on every line; say so when saving.
 
@@ -134,25 +155,9 @@ def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     found = Path(resolve_reference_audio_path(ref_audio_path.strip()))
     if not found.is_file():
         return
+    _refuse_if_not_audio(found)
     duration = probe_audio_duration_seconds(str(found))
-    if duration is None:
-        suffix = found.suffix.lower()
-        if suffix in _PICKABLE_AUDIO_SUFFIXES:
-            try:
-                with found.open("rb") as audio:
-                    head = audio.read(12)
-            except OSError:
-                return
-            if not _starts_like_audio(head):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=(
-                        f"这个文件不是真正的 {suffix} 音频（可能是改了扩展名的视频或其他格式），"
-                        "请先转换成 wav/ogg/mp3/flac 再选择。"
-                    ),
-                )
-        return
-    if REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
+    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
