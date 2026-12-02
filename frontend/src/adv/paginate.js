@@ -146,6 +146,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
   const totalClusters = clusters.length;
 
   if (totalClusters <= count) {
+    if (typeof fits === 'function' && fits(subtitle)) return [subtitle, ...Array(count - 1).fill('')];
     const pages = [];
     for (let i = 0; i < count; i++) {
       pages.push(clusters[i] ?? '');
@@ -155,11 +156,14 @@ export function pairSubtitle(subtitle, pageCount, fits) {
 
   const cutIndices = [];
   let prevCut = 0;
+  // A cut after the last word would leave a page of nothing but marks (「バカ」 | 「。」).
+  const lastWordIndex = clusters.findLastIndex(c => !PUNCT_OR_SPACE_BREAK.test(c));
 
   for (let p = 1; p < count; p++) {
     const idealTarget = Math.round((totalClusters * p) / count);
     const minCut = prevCut + 1;
-    let maxCut = totalClusters - (count - p);
+    let maxCut = Math.min(totalClusters - (count - p), lastWordIndex);
+    if (minCut > maxCut) break;
     if (typeof fits === 'function') {
       let fitEnd = minCut;
       while (fitEnd < maxCut && fits(clusters.slice(prevCut, fitEnd + 1).join(''))) fitEnd++;
@@ -209,6 +213,8 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     }
 
     if (bestCut === -1) {
+      // No break point: a rest that fits stays whole on this page (「バカ。」, not 「バ」 | 「カ。」).
+      if (typeof fits === 'function' && fits(clusters.slice(prevCut).join(''))) break;
       bestCut = Math.max(minCut, Math.min(maxCut, idealTarget));
     }
 
@@ -223,6 +229,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     start = cut;
   }
   pages.push(clusters.slice(start).join(''));
+  while (pages.length < count) pages.push('');
 
   return pages;
 }

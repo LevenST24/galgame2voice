@@ -136,3 +136,10 @@ test('pairSubtitle: a fits check caps each cut at the box width', () => {
   assert.ok(countGraphemes(pages[0]) <= 12, pages[0]);
   assert.ok(countGraphemes(pages[1]) <= 12, pages[1]);
 });
+
+test('pairSubtitle: a short line that fits is never split down to a lone mark', () => {
+  const fits = candidate => countGraphemes(candidate) <= 36;
+  assert.deepEqual(pairSubtitle('バカ。', 2, fits), ['バカ。', '']);
+  assert.deepEqual(pairSubtitle('はい。', 3, fits), ['はい。', '', '']);
+  assert.deepEqual(pairSubtitle('笨蛋。', 2, fits), ['笨蛋。', '']);
+});

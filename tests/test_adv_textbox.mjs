@@ -651,3 +651,36 @@ test('textbox: re-paired subtitle pages still fit the box', () => {
   assert.equal(shown.join(''), line.ja);
   for (const page of shown) assert.ok(fitsSubtitle(page), `subtitle page too long: ${page}`);
 });
+
+test('textbox: a short line paired with a two-page line never shows a page of only a mark', () => {
+  const loneMark = /^「[。！？、，…]+」$/u;
+  const show = (line) => {
+    const container = new FakeElement();
+    const tb = createTextbox(container, {
+      getSettings: () => ({ primary: 'zh', subtitle: 'ja' }),
+      fits: (text) => [...text].length <= 31,
+      fitsSubtitle: (text) => [...text].length <= 36,
+    });
+    tb.setSpeaker({ name: '菲莉', mode: 'character' });
+    const pages = tb.paginate(line, line.zh);
+    tb.activate(line);
+    const primaryEl = container.querySelector('.adv-primary-text');
+    const subEl = container.querySelector('.adv-subtitle-text');
+    return pages.map((page, pageIndex) => {
+      tb.reveal(page, { durationMs: 0, pageIndex, pageCount: pages.length });
+      return { primary: primaryEl.textContent, sub: subEl.classList.contains('is-hidden') ? '' : subEl.textContent };
+    });
+  };
+
+  const zh = '（她把脸埋进围巾里，耳朵红得像要滴血一样，过了好一会儿才小声开口）笨蛋。';
+  for (const ja of ['うん。', 'バカ。', 'ふん！']) {
+    const rows = show({ index: 0, zh, ja });
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map(row => row.sub), [`「${ja}」`, ''], JSON.stringify(rows));
+  }
+
+  const rows = show({ index: 0, zh: '笨蛋。', ja: '（マフラーに顔をうずめて、耳まで真っ赤にしながら、しばらくしてから小さな声で）……バカ。' });
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.doesNotMatch(row.primary, loneMark, JSON.stringify(rows));
+  assert.equal(rows[0].primary, '「笨蛋。」');
+});
