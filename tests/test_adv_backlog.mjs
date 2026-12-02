@@ -1053,6 +1053,71 @@ test('LOG disables the current replay button if a load fails across done reconci
   assert.equal(button.getAttribute('aria-label'), '语音已过期或不可用');
 });
 
+test('LOG: a line replayed while the reply streams keeps its playing mark once the reply is saved', async t => {
+  const doc = fakeDocument(); globalThis.document = doc;
+  t.after(() => { delete globalThis.document; });
+  const clock = fakeClock(), stream = fakeChatStream();
+  const session = { id: 's_live', title: '会话', hasMoreHistory: false,
+    settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true }, messages: [] };
+  let n = 0;
+  const controller = createConversation({
+    state: { activeId: session.id, global: { voiceMode: true, ttsPreset: '' } },
+    getActive: () => session, getSession: id => (id === session.id ? session : null),
+    uid: p => `${p}_${++n}`, saveState: () => true, persistSession: async () => {}, isSessionDeleting: () => false,
+    addMessage(role, content) { const msg = { id: `m_u${++n}`, role, content, ts: Date.now() }; session.messages.push(msg); return msg; },
+    audioStore: new Map(), putCachedAudioBlob() {}, fetchAndCacheAudio: async () => {},
+    audioPlayer: { isPlaying: false }, getCurrentVoice: () => null, stopCurrentVoice() {},
+    clearMicTimers() {}, beforeSend() {}, onBlocked() {}, fetch: stream.fetch,
+  });
+  const audio = { played: [], ends: [],
+    playLine(index, chunks, opts) { this.played.push({ index, opts }); return new Promise(r => this.ends.push(r)); },
+    stopLine() { for (const end of this.ends.splice(0)) end('interrupted'); } };
+  const dom = Object.fromEntries(['root', 'sidebar', 'messages', 'input', 'micBtn']
+    .map(k => [k, doc.createElement(k === 'input' ? 'textarea' : 'div')]));
+  for (const el of Object.values(dom)) doc.body.appendChild(el);
+  const app = mountAdv(dom, {
+    controller, audio, clock, getSession: () => session, voiceEnabled: () => true,
+    getCharacter: () => ({ id: 1, name: '角色A' }), raf: () => 1, cancelRaf() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    viewport: doc.createElement('div'), saveSettings: p => Object.assign(session.settings, p),
+    stopOtherVoice() {}, wallNow: () => Date.now(), subscribe: () => () => {},
+  });
+  t.after(() => { controller.stop(); app.unmount(); });
+  const line = i => ({ index: i, zh: `第${i}句。`, ja: `${i}つ目。`, emotion: 'gentle', act: {} });
+  const chunks = i => [{ index: i, line: i, audio_url: `/audio/a${i}.wav` }];
+  const lineZeroButton = () => [...app.backlog.listElement.querySelectorAll('.adv-log-entry.is-assistant')]
+    .find(el => el.dataset.lineIndex === '0').querySelector('.adv-log-replay-btn');
+
+  controller.send('你好');
+  const req = stream.requests[0];
+  for (const i of [0, 1]) {
+    await req.event('line', line(i));
+    await req.event('line_audio', { line: i, status: 'ready', chunks: chunks(i) });
+  }
+  await microtasks();
+  app.action('log');
+  lineZeroButton().click();
+  await microtasks();
+  assert.equal(audio.ends.length, 1, 'line 0 is replaying');
+
+  await req.onEnd('x', { lines: [0, 1].map(i => ({ ...line(i), audio: { status: 'ready', chunks: chunks(i) } })), message_id: 2 });
+  await microtasks();
+  assert.equal(audio.ends.length, 1, 'saving the reply does not stop the replay');
+  const rebuilt = lineZeroButton();
+  assert.equal(rebuilt.closest('.adv-log-entry').dataset.msgId, session.messages.at(-1).id, 'the entry now belongs to the saved reply');
+  assert.ok(rebuilt.classList.contains('is-playing'), 'the rebuilt 语音 button still shows the line is playing');
+
+  const played = audio.played.length;
+  rebuilt.click();
+  await microtasks();
+  assert.equal(audio.played.length, played + 1, 'pressing it again replays the line as for any playing line');
+  assert.ok(lineZeroButton().classList.contains('is-playing'));
+
+  audio.ends.shift()('ended');
+  await microtasks();
+  assert.equal(lineZeroButton().classList.contains('is-playing'), false, 'the mark clears when the voice ends');
+});
+
 test('LOG re-render during line regeneration keeps cancel and shows the result on the rebuilt entry', async t => {
   const session = {
     id: 's_regen',

@@ -90,6 +90,8 @@ export function createBacklog(container, deps = {}) {
   let replaySequence = 0;
   let activeReplayKey = null;
   let activeReplayButton = null;
+  // Line index of a replay started on the streaming reply, whose saved copy gets a new id.
+  let activeReplayLiveIndex = null;
   let activeRegeneration = null;
   const regenerationFeedback = new Map();
   const regenerationKey = (messageId, lineIndex) => `${messageId}:${lineIndex}`;
@@ -158,6 +160,7 @@ export function createBacklog(container, deps = {}) {
     activeReplayButton?.classList.remove('is-playing');
     activeReplayButton = null;
     activeReplayKey = null;
+    activeReplayLiveIndex = null;
     deps.stopOtherVoice?.();
     deps.audio?.stopLine?.({ fadeMs: 0 });
   }
@@ -390,6 +393,7 @@ export function createBacklog(container, deps = {}) {
       const thisReplay = replaySequence;
       activeReplayKey = lineKey;
       activeReplayButton = replayBtn;
+      activeReplayLiveIndex = msg === deps.getLiveMessage?.() ? line.index : null;
 
       replayBtn.classList.add('is-playing');
       let result;
@@ -413,6 +417,7 @@ export function createBacklog(container, deps = {}) {
         currentBtn.classList.remove('is-playing');
         activeReplayButton = null;
         activeReplayKey = null;
+        activeReplayLiveIndex = null;
         if (result === 'failed') {
           failedAudio.add(key);
           loadNotes.delete(key);
@@ -951,6 +956,11 @@ export function createBacklog(container, deps = {}) {
           const prevScrollHeight = listEl.scrollHeight;
           const prevScrollTop = listEl.scrollTop;
           const wasAtBottom = prevScrollHeight - prevScrollTop - listEl.clientHeight <= 20;
+          // The saved reply replaces the streaming one under a new id; keep its replay marked.
+          if (activeReplayLiveIndex !== null && event.message?.id != null) {
+            activeReplayKey = regenerationKey(event.message.id, activeReplayLiveIndex);
+          }
+          activeReplayLiveIndex = null;
 
           renderAll();
 
