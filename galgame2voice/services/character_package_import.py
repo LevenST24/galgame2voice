@@ -173,7 +173,7 @@ def _raw_zip_member_name(info: zipfile.ZipInfo) -> bytes | None:
 
 
 def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
-    """Every string in a manifest.json member, with forward slashes."""
+    """Every string in a manifest.json or expressions.json member, with forward slashes."""
     if info.file_size > _MAX_MANIFEST_PROBE_BYTES:
         return set()
     try:
@@ -201,8 +201,9 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
     """Pick the one code page for the archive's unflagged names.
 
     UTF-8 wins when every name is valid UTF-8. Otherwise the candidate under
-    which most names match the paths its manifest.json refers to is used,
-    falling back to GBK, which decodes almost any byte string.
+    which most names match the paths its manifest.json and portrait
+    expressions.json files refer to is used, falling back to GBK, which
+    decodes almost any byte string.
     """
     raw_names = [(info, raw) for info in zf.infolist() if (raw := _raw_zip_member_name(info)) is not None]
     if not any(any(b >= 0x80 for b in raw) for _, raw in raw_names):
@@ -218,7 +219,7 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
     references: set[str] = set()
     probed = 0
     for info in zf.infolist():
-        if info.filename.replace("\\", "/").rsplit("/", 1)[-1] == "manifest.json":
+        if info.filename.replace("\\", "/").rsplit("/", 1)[-1] in ("manifest.json", "expressions.json"):
             if probed >= _MAX_MANIFEST_PROBE_COUNT:
                 break
             probed += 1
