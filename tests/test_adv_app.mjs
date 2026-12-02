@@ -1031,6 +1031,35 @@ test('stage pointerdown ignores overlay elements and select controls without foc
   assert.notEqual(h.doc.activeElement, h.app.stage.stage);
 });
 
+test('clicking the black letterbox keeps keyboard shortcuts working without advancing', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  const { shell, stage, textbox } = h.app.stage;
+  // A browser moves focus to <body> on a mousedown over the non-focusable letterbox unless it is prevented.
+  const press = el => {
+    const down = { type: 'mousedown', button: 0 }; el.dispatchEvent(down);
+    if (!down.defaultPrevented && !stage.contains(el)) h.doc.activeElement = h.doc.body;
+    el.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse' });
+    el.dispatchEvent({ type: 'click', button: 0 });
+    return down;
+  };
+  h.app.textbox.inputElement.focus();
+  press(shell);
+  assert.ok(h.doc.activeElement === h.app.textbox.inputElement, 'typing focus survives a letterbox click');
+
+  h.start(); h.line(0); h.line(1);
+  stage.focus();
+  press(shell);
+  assert.ok(h.doc.activeElement === stage, 'the stage keeps focus');
+  assert.equal(h.app.player.currentIndex, 0, 'a letterbox click does not advance');
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: ' ' });
+  assert.equal(h.app.player.currentIndex, 1);
+
+  h.doc.activeElement = h.doc.body;
+  press(shell);
+  assert.ok(h.doc.activeElement === stage, 'a letterbox click brings lost focus back to the stage');
+  assert.equal(press(textbox).defaultPrevented, undefined, 'presses inside the stage keep their default');
+});
+
 test('changing character after a voice selection failure retains explicit retry without sending', t => {
   const h = setup(t); h.start();
   h.controller.busy = false;
