@@ -10,6 +10,7 @@ const QUOTE_PAIRS = /** @type {Record<string, string>} */ ({ '「': '」', '『'
 const CLOSING_TO_OPEN = /** @type {Record<string, string>} */ ({ '」': '「', '』': '『', '”': '“', '"': '"' });
 /** End marks that may follow a closing quote without making it an inner quotation. */
 const TRAILING_MARKS = /^[。．.！!？?…～〜~、，,]+$/u;
+const STAGE_DIRECTION_ONLY = /^(?:[（(][^（）()]+[）)]\s*)+$/u;
 
 /**
  * How a line's own quote marks sit around it:
@@ -65,6 +66,8 @@ export function formatDisplayQuote(text, mode) {
   if (!text) return '';
   if (mode !== 'character') return text;
   const trimmed = text.trim();
+  // A line that is only a stage direction, （转过身去） or （笑）, is not something said aloud.
+  if (STAGE_DIRECTION_ONLY.test(trimmed)) return text;
   switch (outerQuoteShape(trimmed)) {
     case 'whole': return text;
     case 'open': return `${text}${QUOTE_PAIRS[trimmed[0]]}`;
