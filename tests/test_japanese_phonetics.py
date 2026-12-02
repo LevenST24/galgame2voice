@@ -253,12 +253,15 @@ def test_a_latin_word_with_zz_is_kept(text):
     ("そうなんだｗ", "そうなんだ"),
     ("それなw。", "それな。"),
     ("ほんとw!?", "ほんと!?"),
+    ("マジ？ｗ", "マジ？"),
+    ("本当！w", "本当！"),
+    ("えっ！？w。", "えっ！？。"),
 ])
 def test_a_single_laughing_w_is_not_spelled_out(text, expected):
     assert normalize_japanese_for_tts(text) == expected
 
 
-@pytest.mark.parametrize("text", ["新しいwebサイト", "これはwifi", "こんにちはworld", "Aw", "3w"])
+@pytest.mark.parametrize("text", ["新しいwebサイト", "これはwifi", "こんにちはworld", "Aw", "3w", "OK!w"])
 def test_a_w_that_starts_or_ends_a_latin_word_is_kept(text):
     assert normalize_japanese_for_tts(text) == text
 
