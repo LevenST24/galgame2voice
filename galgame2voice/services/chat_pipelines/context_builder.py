@@ -179,8 +179,7 @@ async def build_chat_context(
     char_name = character_name or (active_profile.name if active_profile else "Character")
 
     menu = _build_acting_menu(char_name, outfit)
-    # Fill in the persona before the reply contract joins it: rendering
-    # {character_name} also turns }} into }, which broke the contract's JSON example.
+    # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
     system_prompt = f"{system_prompt.rstrip()}\n\n{contract}" if system_prompt.strip() else contract
