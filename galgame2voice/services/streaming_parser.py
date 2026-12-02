@@ -57,7 +57,7 @@ _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
 _JAPANESE_FALLBACK_LABELS = tuple(
     form.format(name)
     for name in ("日文", "日语", "日本語", "日本语", "japanese")
-    for form in ("{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：")
+    for form in ("{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：", "# {}\n", "## {}\n", "### {}\n")
 )
 _PLAIN_TEXT_MIN_CHARS = 15
 
@@ -100,12 +100,13 @@ _RE_LEADING_THINK_OPEN = re.compile(
 _RE_MD_FENCE_PREFIX = re.compile(r"^`{1,3}(?:j(?:s(?:o(?:n)?)?)?)?$", flags=re.IGNORECASE)
 _RE_LEADING_MD_FENCE = re.compile(r"^```(?:json)?\s*", flags=re.IGNORECASE)
 _RE_LEADING_CHINESE_LABEL = re.compile(
-    r"^(?:\*{1,2}\s*)?(?:中文|Chinese)\s*\*{0,2}\s*[:：]|^【\s*(?:中文|Chinese)\s*】", flags=re.IGNORECASE
+    r"^(?:\*{1,2}\s*)?(?:中文|Chinese)\s*\*{0,2}\s*[:：]|^【\s*(?:中文|Chinese)\s*】|^#{1,6}[ \t]*(?:中文|Chinese)[ \t]*$",
+    flags=re.IGNORECASE | re.MULTILINE
 )
 _CHINESE_FALLBACK_LABELS = tuple(
     form.format(name)
     for name in ("中文", "chinese")
-    for form in ("{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：", "【{}】")
+    for form in ("{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：", "【{}】", "# {}\n", "## {}\n", "### {}\n")
 )
 # Models dress their own labels up as **中文：** or 【日文】; read those as the plain 中文：/日文： labels.
 _LABEL_NAMES = r"中文|Chinese|日文|日语|日本語|日本语|Japanese"
@@ -113,6 +114,10 @@ _RE_BOLD_FALLBACK_LABEL = re.compile(
     rf"\*{{1,2}}[ \t]*({_LABEL_NAMES})[ \t]*\*{{0,2}}[ \t]*([:：])[ \t]*\*{{0,2}}", flags=re.IGNORECASE
 )
 _RE_BRACKET_FALLBACK_LABEL = re.compile(rf"【[ \t]*({_LABEL_NAMES})[ \t]*】[ \t]*", flags=re.IGNORECASE)
+# "### 中文" on a line of its own, as a Markdown heading.
+_RE_HEADING_FALLBACK_LABEL = re.compile(
+    rf"^[ \t]*#{{1,6}}[ \t]*({_LABEL_NAMES})[ \t]*[:：]?[ \t]*(?:\n|$)", flags=re.IGNORECASE | re.MULTILINE
+)
 # "- 中文：…" / "1. 中文：…": a list marker in front of a label is not part of the reply.
 _RE_LISTED_FALLBACK_LABEL = re.compile(
     rf"^[ \t]*(?:[-*•·]|\d{{1,2}}[.、)）])[ \t]+(?=(?:\*{{1,2}}|【)?[ \t]*(?:{_LABEL_NAMES}))",
@@ -122,6 +127,7 @@ _RE_LISTED_FALLBACK_LABEL = re.compile(
 
 def _normalize_fallback_labels(text: str) -> str:
     """Turns **中文：** and 【中文】 headers into the plain 中文： labels the fallback reads."""
+    text = _RE_HEADING_FALLBACK_LABEL.sub(r"\1：", text)
     text = _RE_LISTED_FALLBACK_LABEL.sub("", text)
     text = _RE_BOLD_FALLBACK_LABEL.sub(r"\1\2", text)
     return _RE_BRACKET_FALLBACK_LABEL.sub(r"\1：", text)
@@ -681,7 +687,7 @@ class StreamingBilingualParser:
                 current_ch = ch_fallback.group(1)
                 if ch_fallback.end() == ch_fallback.end(1):
                     # No 日文： label yet, and its first characters must not be shown as Chinese.
-                    current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*-•·")
+                    current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*-•·#")
                 current_ch = _visible_fallback_chinese(current_ch)
                 if current_ch and current_ch != self.chinese_extracted:
                     new_chinese_delta = self._advance_chinese(current_ch)
