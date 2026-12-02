@@ -38,6 +38,19 @@ class DuplicateCharacterId(ValueError):
     """A scan contains packages with the same normalized ID."""
 
 
+# Appended to the user's own voice when a character package with the same name is kept beside it.
+OWN_VOICE_SUFFIX = "（自建）"
+
+
+def own_voice_name(name: str, taken: set[str]) -> str:
+    """A free name for the user's own voice that moves out of a package's way; reserves it in taken."""
+    new_name, n = f"{name}{OWN_VOICE_SUFFIX}", 2
+    while identity_key(new_name) in taken:
+        new_name, n = f"{name}（自建{n}）", n + 1
+    taken.add(identity_key(new_name))
+    return new_name
+
+
 def _profile_name(row: Any) -> str:
     if isinstance(row, dict):
         return str(row.get("name", ""))

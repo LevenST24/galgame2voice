@@ -46,6 +46,7 @@ from galgame2voice.services.character_identity import (
     CharacterIndex,
     DuplicateCharacterId,
     identity_key,
+    own_voice_name,
     select_profile,
 )
 
@@ -583,6 +584,46 @@ class CharacterManager:
         ]
         return by_package[0] if len(by_package) == 1 else None
 
+    @staticmethod
+    def _is_own_voice(row: Any, pkg: CharacterPackage, other_pkgs: list[CharacterPackage]) -> bool:
+        """A voice the player made under the package's name: no package behind it, no clip or model from it.
+
+        A row from before package_id existed still uses the package's clip or models, so it is adopted.
+        """
+        from galgame2voice.services.reference_origin import ReferenceOrigin, classify_reference_origin
+        from galgame2voice.utils.path_guard import resolve_weight_file_path
+
+        if "package_id" in row.keys() and row["package_id"]:
+            return False
+        origin = classify_reference_origin(row["ref_audio_path"], pkg, known_other_packages=other_pkgs)
+        if origin in (ReferenceOrigin.EMPTY, ReferenceOrigin.PACKAGE_OWNED):
+            return False
+        folder = pkg.folder.resolve()
+        for column in ("gpt_weights_path", "sovits_weights_path"):
+            if not row[column]:
+                continue
+            path = Path(resolve_weight_file_path(row[column]))
+            if not path.is_absolute():
+                path = get_settings().project_root / path
+            try:
+                if path.resolve().is_relative_to(folder):
+                    return False
+            except (OSError, ValueError):
+                continue
+        return True
+
+    @staticmethod
+    async def _rename_own_voice(conn: aiosqlite.Connection, row: Any, valid_pkgs: list[CharacterPackage]) -> None:
+        """Keep both, as an import does: the player's voice moves to a new name, the package gets its own row."""
+        cursor = await conn.execute("SELECT name FROM voice_profiles;")
+        taken = {identity_key(other["name"]) for other in await cursor.fetchall()}
+        taken.update(identity_key(pkg.name) for pkg in valid_pkgs)
+        new_name = own_voice_name(row["name"], taken)
+        await conn.execute(
+            "UPDATE voice_profiles SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;", (new_name, row["id"])
+        )
+        logger.info("角色包与自建音色同名，自建音色改名为「%s」：%s", new_name, row["name"])
+
     @classmethod
     def _resolve_package_profile_defaults(cls, pkg: CharacterPackage) -> dict[str, Any]:
         """Resolves default reference audio, weights, and prompt settings for a package."""
@@ -843,17 +884,23 @@ class CharacterManager:
                 if index.resolve(char_name) is not pkg:
                     logger.warning("角色名称存在冲突，保留现有配置并跳过同步：%s (%s)", char_name, pkg.id)
                     continue
+                other_pkgs = [p for p in valid_pkgs if p is not pkg]
                 try:
-                    existing_row = await self._find_existing_profile_row(
-                        conn, char_name, [pkg.id, *manifest.aliases], package=pkg, index=index,
-                    )
+                    while True:
+                        existing_row = await self._find_existing_profile_row(
+                            conn, char_name, [pkg.id, *manifest.aliases], package=pkg, index=index,
+                        )
+                        if existing_row is None or not await asyncio.to_thread(
+                            self._is_own_voice, existing_row, pkg, other_pkgs
+                        ):
+                            break
+                        await self._rename_own_voice(conn, existing_row, valid_pkgs)
                 except AmbiguousProfileName as exc:
                     logger.warning("%s", exc)
                     continue
                 defaults = await asyncio.to_thread(self._resolve_package_profile_defaults, pkg)
 
                 if existing_row:
-                    other_pkgs = [p for p in valid_pkgs if p is not pkg]
                     if await self._update_existing_profile(conn, existing_row, pkg, defaults, known_other_packages=other_pkgs):
                         synced_count += 1
                 else:

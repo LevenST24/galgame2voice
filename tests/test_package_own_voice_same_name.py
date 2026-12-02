@@ -2,6 +2,7 @@
 
 import io
 import json
+import zipfile
 import wave
 from pathlib import Path
 
@@ -138,3 +139,25 @@ async def test_reimporting_an_installed_package_does_not_ask(tmp_path, monkeypat
         assert (await _import(client)).status_code == 200
         res = await _import(client, overwrite="1")
         assert res.status_code == 200, res.text
+
+
+@pytest.mark.asyncio
+async def test_rescan_of_a_hand_copied_package_keeps_the_own_voice(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        own_id = await _create_own_voice(client, tmp_path)
+        # The README also lets players unzip a package into characters/ and click 扫描.
+        pkg = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="角色包的人设")
+        with zipfile.ZipFile(io.BytesIO(pkg)) as zf:
+            zf.extractall(tmp_path / "characters" / "爱丽丝")
+        res = await client.post("/api/characters/rescan")
+        assert res.status_code == 200, res.text
+        profiles = await _profiles(client)
+        own = profiles[own_id]
+        assert own["name"] == "爱丽丝（自建）" and own["system_prompt"] == "我自己写的人设"
+        package_rows = [p for p in profiles.values() if p["name"] == "爱丽丝"]
+        assert len(package_rows) == 1 and package_rows[0]["id"] != own_id
+        assert package_rows[0]["system_prompt"] == "角色包的人设"
+        saved = await client.put(f"/api/characters/{own_id}/system-prompt", json={"system_prompt": "再改一次"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["manifest_path"] is None
