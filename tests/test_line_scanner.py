@@ -687,3 +687,41 @@ def test_a_note_after_a_line_does_not_swallow_the_next_line() -> None:
     result = scanner.finish()
 
     assert [(line.zh, line.ja) for line in result.lines] == [("你好", "こんにちは"), ("嗯", "うん")]
+
+
+@pytest.mark.parametrize("tag", ["恥ずかしい", "悲しい", "寂しい", "楽しい", "ツンデレ", "嬉しい", "喜び", "優しく"])
+def test_a_leading_emotion_tag_is_not_shown_or_voiced(tag) -> None:
+    from galgame2voice.utils.japanese_phonetics import normalize_japanese_for_tts
+
+    line, _ = validate_line({"zh": "【害羞】那、那个……", "ja": f"【{tag}】あ、あの……", "emotion": "shy"})
+    assert (line.zh, line.ja, line.emotion) == ("那、那个……", "あ、あの……", "shy")
+    assert tag not in normalize_japanese_for_tts(line.ja)
+
+    # Whole and chunked, as the reply streams in.
+    raw = '{"lines": [{"zh": "[shy] 那、那个……", "ja": "【%s】あ、あの……", "emotion": "shy"}]}' % tag
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(raw, step)
+        assert [(item.zh, item.ja) for item in result.lines] == [("那、那个……", "あ、あの……")]
+
+
+def test_a_leading_emotion_tag_fills_a_missing_emotion() -> None:
+    line, _ = validate_line({"zh": "【伤心】别走……", "ja": "【悲しい】行かないで……"})
+    assert (line.zh, line.ja, line.emotion) == ("别走……", "行かないで……", "sad")
+    # The line's own emotion wins over the tag.
+    line, _ = validate_line({"zh": "【开心】好耶！", "ja": "やった！", "emotion": "tsundere"})
+    assert (line.zh, line.emotion) == ("好耶！", "tsundere")
+
+
+@pytest.mark.parametrize(
+    ("zh", "ja"),
+    [
+        # An inner thought in （） is said, not a tag.
+        ("（好寂寞……）好想见你。", "（寂しい…）会いたいな。"),
+        # A name or a sound in 【】 is not a feeling.
+        ("【芳乃】早上好。", "【芳乃】おはよう。"),
+        ("【叮咚】有人来了。", "【ピンポーン】誰か来た。"),
+    ],
+)
+def test_brackets_that_are_not_an_emotion_tag_are_kept(zh, ja) -> None:
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "gentle"})
+    assert (line.zh, line.ja) == (zh, ja)

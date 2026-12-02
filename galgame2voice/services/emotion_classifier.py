@@ -70,6 +70,8 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "快乐": "happy",
     "得意": "happy",
     "うれしい": "happy",
+    "嬉しい": "happy",
+    "喜び": "happy",
     "楽しい": "happy",
     "happy": "happy",
     # Cool
@@ -106,6 +108,7 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "微笑": "gentle",
     "安心": "gentle",
     "優しい": "gentle",
+    "優しく": "gentle",
     "gentle": "gentle",
 }
 
@@ -190,6 +193,26 @@ def extract_bracketed_emotion(text: str) -> tuple[str | None, str]:
             return detected, cleaned
 
     return None, text
+
+
+def strip_leading_emotion_tag(text: str) -> tuple[str | None, str]:
+    """
+    Removes an emotion tag written in 【】 or [] before a line: 【恥ずかしい】あの…… -> ("shy", "あの……").
+    Brackets whose content is not a feeling (【芳乃】, 【ピンポーン】) stay, and so does （寂しい…）,
+    which is an inner thought the character says.
+    Returns (detected_emotion_or_none, text_without_the_tag).
+    """
+    m = _RE_LEADING_BRACKETED_EMOTION.match(text)
+    if not m or m.group(2) not in ("【", "["):
+        return None, text
+    detected = _match_emotion_candidate(_RE_EMOTION_PREFIX.sub('', m.group(3).strip()))
+    if detected not in VALID_EMOTIONS:
+        return None, text
+    quote_prefix = m.group(1).strip()
+    cleaned = text[m.end():].strip()
+    if quote_prefix and not cleaned.startswith(quote_prefix):
+        cleaned = f"{quote_prefix}{cleaned}"
+    return detected, cleaned
 
 
 def classify_emotion(

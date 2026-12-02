@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any
 
-from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP
+from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP, strip_leading_emotion_tag
 
 EMOTIONS = ("gentle", "happy", "shy", "tsundere", "cool", "sad", "angry")
 MOTIONS = ("nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back")
@@ -106,6 +106,11 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
         ja = ja[:2000]
         issues.append("ja exceeds 2000 characters and was capped")
 
+    # A tag like 【害羞】 / 【恥ずかしい】 before the line would be shown and voiced.
+    tag_emotion_zh, zh = strip_leading_emotion_tag(zh)
+    tag_emotion_ja, ja = strip_leading_emotion_tag(ja)
+    tag_emotion = tag_emotion_zh or tag_emotion_ja
+
     # At least one must be non-empty
     if not zh and not ja:
         issues.append("both zh and ja are empty")
@@ -120,7 +125,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if normalized_emotion in EMOTIONS:
         emotion = normalized_emotion
     else:
-        emotion = None
+        emotion = tag_emotion
         issues.append(f"invalid or missing emotion: {raw_emotion!r}")
 
     # Validate act
