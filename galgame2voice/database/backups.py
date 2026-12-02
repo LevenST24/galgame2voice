@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import sqlite3
 import time
 import uuid
@@ -12,8 +12,22 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def sqlite_readonly_uri(resolved: PurePath) -> str:
+    """A read-only SQLite URI for an already resolved path.
+
+    On Windows, resolve() turns a mapped network drive (Z:\\games) into its UNC
+    form (\\\\nas\\games), which pathlib writes as file://nas/games/... . SQLite
+    rejects any URI host but localhost, so move the server into the path
+    (file:////nas/games/...): SQLite then opens //nas/games/..., the same share.
+    """
+    uri = resolved.as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri.removeprefix("file://")
+    return uri + "?mode=ro"
+
+
 def _open_readonly(path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    return sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=2)
 
 
 def _snapshot(source: Path, destination: Path) -> None:
