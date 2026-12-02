@@ -99,7 +99,8 @@ def _parse_wav_chunks(
             if chunk_id == b"fmt ":
                 fmt = data[pos + 8 : pos + 8 + chunk_size]
             elif chunk_id == b"data":
-                data_len = chunk_size
+                # A streaming encoder leaves the size as 0xFFFFFFFF: count only what is there.
+                data_len = min(chunk_size, max(0, len(data) - pos - 8))
                 if include_data_bytes:
                     data_bytes = data[pos + 8 : pos + 8 + chunk_size]
                 break
@@ -174,6 +175,20 @@ def _spec_from_wave(w: Any) -> AudioSpec | None:
     return None
 
 
+def _spec_from_wave_within(w: Any, data_bytes: int) -> AudioSpec | None:
+    """Like _spec_from_wave, but counts only the frames the file holds after the data header.
+
+    ffmpeg writing to a pipe leaves the RIFF and data sizes as 0xFFFFFFFF; libsndfile then reads
+    to the end of the file, so do the same instead of reporting hours.
+    """
+    spec = _spec_from_wave(w)
+    block = w.getsampwidth() * w.getnchannels()
+    if spec is None or block <= 0 or w.getnframes() * block <= data_bytes:
+        return spec
+    frames = max(0, data_bytes) // block
+    return AudioSpec(duration_s=frames / spec.sample_rate, sample_rate=spec.sample_rate, channels=spec.channels)
+
+
 def _probe_soundfile(source: Any) -> AudioSpec | None:
     """Probes AudioSpec from path string or file-like buffer using soundfile."""
     try:
@@ -201,8 +216,9 @@ def _probe_from_bytes(data: bytes) -> AudioSpec | None:
 
     # 2. Try stdlib wave
     try:
-        with wave.open(io.BytesIO(data), "rb") as w:
-            spec = _spec_from_wave(w)
+        buf = io.BytesIO(data)
+        with wave.open(buf, "rb") as w:
+            spec = _spec_from_wave_within(w, len(data) - buf.tell())
             if spec is not None:
                 return spec
     except (wave.Error, EOFError, struct.error, OSError):
@@ -277,8 +293,8 @@ class AudioSpecCache:
         suffix = p.suffix.lower()
         if suffix == ".wav":
             try:
-                with wave.open(str(p), "rb") as w:
-                    spec = _spec_from_wave(w)
+                with p.open("rb") as f, wave.open(f, "rb") as w:
+                    spec = _spec_from_wave_within(w, p.stat().st_size - f.tell())
                     if spec is not None:
                         return spec
             except (wave.Error, EOFError, struct.error, OSError):
