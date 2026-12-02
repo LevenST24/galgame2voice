@@ -125,10 +125,15 @@ def check_python_environment() -> bool:
     return True
 
 
-if __name__ == "__main__" and not getattr(sys, "frozen", False) and not check_python_environment():
+if __name__ == "__main__" and not getattr(sys, "frozen", False) and (PROJECT_ROOT / "requirements.txt").is_file():
     # Config imports Pydantic below, before main() runs, so a plain Python
-    # without the runtime packages must get the automatic install here.
-    sys.exit(1)
+    # without it gets the automatic install here. If that cannot help, the
+    # import below still prints the recovery commands.
+    try:
+        import pydantic  # noqa: F401
+        import pydantic_settings  # noqa: F401
+    except ImportError:
+        check_python_environment()
 
 
 # E402: these imports must follow the sys.path bootstrap above, otherwise the

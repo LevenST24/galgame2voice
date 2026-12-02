@@ -148,7 +148,8 @@ def test_printed_powershell_recovery_command_runs_in_the_project_environment(tmp
 
 
 @pytest.mark.requires_piped_subprocess
-def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tmp_path):
+@pytest.mark.parametrize("install_works", [True, False])
+def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tmp_path, install_works):
     # 启动.bat runs scripts/run_server.py with the plain Python when there is no .venv, and the README
     # promises that missing dependencies are installed. Config imports pydantic-settings while the
     # launcher module loads, so the install has to happen before that import, not only in main().
@@ -170,13 +171,23 @@ def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tm
     (shim / "pip").mkdir()
     (shim / "pip" / "__init__.py").write_text("", encoding="utf-8")
     (shim / "pip" / "__main__.py").write_text(
-        f"import json, sys\nopen({str(installed)!r}, 'w').write(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+        f"import json, sys\nopen({str(installed)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+        + ("" if install_works else f"import os\nos.replace({str(installed)!r}, {str(installed)!r} + '.failed')\n"
+                                    "sys.exit(1)\n"),
+        encoding="utf-8",
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(shim), str(root)]), "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run([sys.executable, str(root / "scripts" / "run_server.py"), "--help"],
                             cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8",
                             errors="replace", timeout=120, check=False)
-    assert installed.is_file(), result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    if not install_works:
+        # A failed install still ends with the recovery commands the launcher printed before.
+        assert Path(f"{installed}.failed").is_file(), output
+        assert result.returncode == 1, output
+        assert "pydantic_settings" in output and "uv sync --frozen" in output and "Traceback" not in output
+        return
+    assert installed.is_file(), output
     assert json.loads(installed.read_text()) == ["install", "-r", str(root / "requirements.txt")]
     assert result.returncode == 0, result.stdout + result.stderr
     assert "自动安装成功" in result.stdout and "--check-only" in result.stdout  # reached main()'s --help
