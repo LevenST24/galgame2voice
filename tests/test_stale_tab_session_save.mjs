@@ -11,9 +11,7 @@ import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const KEY = 'gal2voice.chat.v1';
 
-function snapshot(session) {
-  return { sessions: [session], activeId: session.id, global: { ...DEFAULT_GLOBAL } };
-}
+const snapshot = session => ({ sessions: [session], activeId: session.id, global: { ...DEFAULT_GLOBAL } });
 
 function installBrowser(t, raw) {
   const doc = fakeDocument();
@@ -54,9 +52,7 @@ function installBrowser(t, raw) {
   };
 }
 
-function jsonResponse(body, status = 200) {
-  return Response.json(body, { status });
-}
+const jsonResponse = (body, status = 200) => Response.json(body, { status });
 
 const SESSION_CONTROLS = [
   'sSystem', 'sVoice', 'sTemp', 'sTopP', 'sFreq', 'sPres', 'sMaxTokens', 'sCtx',
@@ -145,9 +141,7 @@ function watchSessionPosts() {
   return posts;
 }
 
-function storedSettings(storage) {
-  return JSON.parse(storage.get(KEY)).sessions[0].settings;
-}
+const storedSettings = storage => JSON.parse(storage.get(KEY)).sessions[0].settings;
 
 // The primary record cannot grow. saveState evicts the backup and retries once;
 // both writes throw, which is the "storage full" refusal.
@@ -172,52 +166,52 @@ async function until(predicate) {
   for (let i = 0; i < 30 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 0));
 }
 
-test('a stale tab does not post old settings when the first message renames the chat', async (t) => {
-  const { session, server } = staleSession();
-  const { storage, app } = await boot(t, { session, server });
-  const live = () => state.sessions.find(item => item.id === session.id);
-  assert.equal(live().settings.advPlayerName, '旧名');
-  assert.equal(live().settings.advWindowOpacity, 80);
-  writeOtherPage(storage);
-  assert.equal(live().settings.advPlayerName, '旧名');
-  assert.equal(live().settings.advWindowOpacity, 80);
-  const posts = watchSessionPosts();
-  const started = app.conversation.send('你好');
-  await new Promise(resolve => setTimeout(resolve, 40));
-  app.conversation.stop();
-  const stored = storedSettings(storage);
-  assert.equal(started, true);
-  assert.equal(posts.length, 0, '另一网页已改过存储时，不应把本页内存里的会话提交到服务端');
-  assert.equal(stored.advPlayerName, '新名');
-  assert.equal(stored.advWindowOpacity, 30);
-});
-
-test('a stale tab does not post old settings when chat display settings are saved', async (t) => {
-  const { session, server } = staleSession();
-  const { storage, app } = await boot(t, { session, server });
-  writeOtherPage(storage);
-  const posts = watchSessionPosts();
-  app.adv.configPanel.open();
-  const saved = await app.adv.configPanel.save();
-  const stored = storedSettings(storage);
-  assert.equal(posts.length, 0, '保存显示设置时本地保存被拒绝，不应提交内存里的旧设置');
-  assert.equal(stored.advPlayerName, '新名');
-  assert.equal(stored.advWindowOpacity, 30);
-  assert.equal(saved, false);
-});
-
-test('a stale tab does not post a new chat after another page changed storage', async (t) => {
-  const { session, server } = staleSession();
-  const { storage, app } = await boot(t, { session, server });
-  writeOtherPage(storage);
-  const posts = watchSessionPosts();
-  app.actions.startNew();
-  await new Promise(resolve => setTimeout(resolve, 40));
-  const stored = storedSettings(storage);
-  assert.equal(posts.length, 0, '新建对话时本地保存被拒绝，不应把内存里的会话提交到服务端');
-  assert.equal(stored.advPlayerName, '新名');
-  assert.equal(stored.advWindowOpacity, 30);
-});
+const pause = () => new Promise(resolve => setTimeout(resolve, 40));
+for (const { name, act, message } of [
+  {
+    name: 'old settings when the first message renames the chat',
+    message: '另一网页已改过存储时，不应把本页内存里的会话提交到服务端',
+    async act(app) {
+      const started = app.conversation.send('你好');
+      await pause();
+      app.conversation.stop();
+      assert.equal(started, true);
+    },
+  },
+  {
+    name: 'old settings when chat display settings are saved',
+    message: '保存显示设置时本地保存被拒绝，不应提交内存里的旧设置',
+    async act(app) {
+      app.adv.configPanel.open();
+      assert.equal(await app.adv.configPanel.save(), false);
+    },
+  },
+  {
+    name: 'a new chat after another page changed storage',
+    message: '新建对话时本地保存被拒绝，不应把内存里的会话提交到服务端',
+    async act(app) {
+      app.actions.startNew();
+      await pause();
+    },
+  },
+]) {
+  test(`a stale tab does not post ${name}`, async (t) => {
+    const { session, server } = staleSession();
+    const { storage, app } = await boot(t, { session, server });
+    const live = () => state.sessions.find(item => item.id === session.id).settings;
+    assert.equal(live().advPlayerName, '旧名');
+    assert.equal(live().advWindowOpacity, 80);
+    writeOtherPage(storage);
+    assert.equal(live().advPlayerName, '旧名');
+    assert.equal(live().advWindowOpacity, 80);
+    const posts = watchSessionPosts();
+    await act(app);
+    const stored = storedSettings(storage);
+    assert.equal(posts.length, 0, message);
+    assert.equal(stored.advPlayerName, '新名');
+    assert.equal(stored.advWindowOpacity, 30);
+  });
+}
 
 test('a full browser storage still posts the session when the first message renames the chat', async (t) => {
   const { session, server } = staleSession();
@@ -225,7 +219,7 @@ test('a full browser storage still posts the session when the first message rena
   denyStorageWrites();
   const posts = watchSessionPosts();
   const started = app.conversation.send('你好');
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await pause();
   app.conversation.stop();
   const stored = storedSettings(storage);
   assert.equal(started, true);

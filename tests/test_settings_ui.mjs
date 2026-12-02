@@ -53,22 +53,13 @@ test('Escape key during IME composition (isComposing or keyCode 229) does not cl
   const d = dialog(); openModal(d.overlay);
   assert.equal(hasOpenModal(), true);
 
-  const eventComposing = key('Escape', false, { isComposing: true });
-  assert.equal(eventComposing.prevented, false);
-  assert.equal(eventComposing.stopped, false);
-  assert.equal(hasOpenModal(), true, 'Modal should remain open when isComposing is true');
-
-  const event229 = key('Escape', false, { keyCode: 229 });
-  assert.equal(event229.prevented, false);
-  assert.equal(event229.stopped, false);
-  assert.equal(hasOpenModal(), true, 'Modal should remain open when keyCode is 229');
-
-  const eventTabComposing = key('Tab', false, { isComposing: true });
-  assert.equal(eventTabComposing.prevented, false, 'Tab should not prevent default when isComposing is true');
-
-  const eventTab229 = key('Tab', false, { keyCode: 229 });
-  assert.equal(eventTab229.prevented, false, 'Tab should not prevent default when keyCode is 229');
-
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    const escape = key('Escape', false, ime);
+    assert.equal(escape.prevented, false);
+    assert.equal(escape.stopped, false);
+    assert.equal(hasOpenModal(), true, `Modal should remain open with ${JSON.stringify(ime)}`);
+    assert.equal(key('Tab', false, ime).prevented, false, `Tab should not prevent default with ${JSON.stringify(ime)}`);
+  }
   const eventNormal = key('Escape');
   assert.equal(eventNormal.prevented, true);
   assert.equal(eventNormal.stopped, true);
@@ -113,20 +104,13 @@ test('hidden and disabled controls are excluded from the focus loop', () => {
 
 test('auth token input ignores Enter and Escape during IME composition and preserves normal submit and cancel', async () => {
   const modal = new Node(), input = new Node(modal), saveBtn = new Node(modal);
-  modal.id = 'tokenModal';
-  input.id = 'consoleTokenInput';
-  saveBtn.id = 'tokenModalSave';
   input.value = 'test-token';
 
   const oldGetElementById = document.getElementById;
   const hadWindow = 'window' in globalThis;
   const oldWindow = globalThis.window;
-  document.getElementById = id => {
-    if (id === 'tokenModal') return modal;
-    if (id === 'consoleTokenInput') return input;
-    if (id === 'tokenModalSave') return saveBtn;
-    return oldGetElementById(id);
-  };
+  const byId = { tokenModal: modal, consoleTokenInput: input, tokenModalSave: saveBtn };
+  document.getElementById = id => byId[id] ?? oldGetElementById(id);
   globalThis.window = {
     sessionStorage: {
       _store: {},
@@ -142,47 +126,26 @@ test('auth token input ignores Enter and Escape during IME composition and prese
     let resolved = false;
     let p = promptConsoleToken().then(val => { resolved = true; return val; });
 
-    // 1. Escape with isComposing
-    const imeEscape1 = { key: 'Escape', isComposing: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(imeEscape1);
-    assert.equal(imeEscape1.defaultPrevented, false);
-    assert.equal(resolved, false);
-
-    // 2. Escape with keyCode 229
-    const imeEscape2 = { key: 'Escape', keyCode: 229, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(imeEscape2);
-    assert.equal(imeEscape2.defaultPrevented, false);
-    assert.equal(resolved, false);
-
-    // 3. Enter with isComposing
-    const imeEnter1 = { key: 'Enter', isComposing: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(imeEnter1);
-    assert.equal(imeEnter1.defaultPrevented, false);
-    assert.equal(resolved, false);
-
-    // 4. Enter with keyCode 229
-    const imeEnter2 = { key: 'Enter', keyCode: 229, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(imeEnter2);
-    assert.equal(imeEnter2.defaultPrevented, false);
-    assert.equal(resolved, false);
-
-    // 5. Normal Escape cancels
-    const normalEscape = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(normalEscape);
-    assert.equal(normalEscape.defaultPrevented, true);
-    const resultCancel = await p;
-    assert.equal(resultCancel, null);
+    const press = (key, extra = {}) => {
+      const event = { key, ...extra, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      input.handlers.keydown(event);
+      return event;
+    };
+    for (const key of ['Escape', 'Enter']) {
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        assert.equal(press(key, ime).defaultPrevented, false);
+        assert.equal(resolved, false);
+      }
+    }
+    assert.equal(press('Escape').defaultPrevented, true);
+    assert.equal(await p, null);
     assert.equal(resolved, true);
 
-    // 6. Next prompt: normal Enter submits token
     resolved = false;
     p = promptConsoleToken().then(val => { resolved = true; return val; });
     input.value = 'saved-token-123';
-    const normalEnter = { key: 'Enter', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    input.handlers.keydown(normalEnter);
-    assert.equal(normalEnter.defaultPrevented, true);
-    const resultSave = await p;
-    assert.equal(resultSave, 'saved-token-123');
+    assert.equal(press('Enter').defaultPrevented, true);
+    assert.equal(await p, 'saved-token-123');
     assert.equal(resolved, true);
   } finally {
     document.getElementById = oldGetElementById;
