@@ -25,27 +25,40 @@ _NEGATED_PREFIX_RE = re.compile(
     r"(?:(?<!不)(?<!并非)(?<!不是)(?<!不得)(?<!不能)"
     r"(?:不(?:是|太)?(?:那么|这么)|不|没|没有|(?<!特)别|莫|勿|未|甭)"
     r"(?:是|算|(?:觉得|认为)[你您她他]?|喜欢|爱|太|很|真|挺|怎么|会|能|想|肯|配|要|许|准|特别|再|够){0,3}"
-    r"|算不上|谈不上|称不上|谁说(?:你|她|他|我)?|讨厌|最烦|恨透(?:了)?"
-    # Teasing asks it back: "你哪里可爱了", "别以为你很可爱".
-    r"|哪里|哪儿|以为(?:你|您|她|他|自己)?(?:很|真|挺|有多|多)?)$"
+    r"|算不上|谈不上|称不上|谁说(?:你|她|他|我)?|讨厌|最烦|恨透(?:了)?)$"
 )
-# ...or says it right after the word: "你可爱个鬼", "可爱什么啊". "谢谢你什么都帮我" still thanks.
-_MOCKING_SUFFIX_RE = re.compile(r"(?:个(?:鬼|屁|头|毛)|什么(?![都也]))")
+# Teasing compliments ask it back ("你哪里可爱了", "别以为你很可爱") or mock right after ("你可爱个鬼",
+# "可爱什么啊"). Kept off preference topics so "你在哪里兼职" or "星光咖啡馆什么时候开门" still count, and
+# "什么" only mocks at the end or before a particle/slur so "谢谢你什么事都帮我" still thanks.
+_TEASING_PREFIX_RE = re.compile(r"(?:哪里|哪儿|以为(?:你|您|她|他|自己)?(?:很|真|挺|有多|多)?)$")
+_MOCKING_SUFFIX_RE = re.compile(r"(?:个(?:鬼|屁|头|毛)|什么(?:$|[啊呀嘛呢啦吧哦哈鬼屁]|玩意|东西))")
 
 
-def _has_unnegated_keyword(text: str, keywords: list[str]) -> bool:
+def _has_unnegated_keyword(text: str, keywords: list[str], *, check_teasing: bool = False) -> bool:
     """Whether a keyword appears in ``text`` without a negation right before it in the same clause."""
     for clause in _CLAUSE_SPLIT_RE.split(text):
+        blocked_spans: list[tuple[int, int]] = []
+        unnegated_spans: list[tuple[int, int]] = []
         for keyword in keywords:
             keyword = keyword.lower()
             pos = clause.find(keyword)
             while pos != -1:
-                negated = _NEGATED_PREFIX_RE.search(clause[max(0, pos - 10) : pos]) or _MOCKING_SUFFIX_RE.match(
-                    clause, pos + len(keyword)
+                end = pos + len(keyword)
+                prefix = clause[max(0, pos - 10) : pos]
+                negated = bool(_NEGATED_PREFIX_RE.search(prefix)) or (
+                    check_teasing
+                    and bool(_TEASING_PREFIX_RE.search(prefix) or _MOCKING_SUFFIX_RE.match(clause, end))
                 )
-                if not negated:
-                    return True
-                pos = clause.find(keyword, pos + len(keyword))
+                if negated:
+                    blocked_spans.append((pos, end))
+                else:
+                    unnegated_spans.append((pos, end))
+                pos = clause.find(keyword, end)
+        if any(
+            not any(pos < b_end and b_pos < end for b_pos, b_end in blocked_spans)
+            for pos, end in unnegated_spans
+        ):
+            return True
     return False
 
 
@@ -194,8 +207,8 @@ class AffectionService:
         uses_lore = _uses_character_lore(character_name)
 
         # Check compliments
-        has_compliment = _has_unnegated_keyword(combined, self.COMPLIMENT_KEYWORDS) or (
-            uses_lore and _has_unnegated_keyword(combined, self.CHARACTER_COMPLIMENT_KEYWORDS)
+        has_compliment = _has_unnegated_keyword(combined, self.COMPLIMENT_KEYWORDS, check_teasing=True) or (
+            uses_lore and _has_unnegated_keyword(combined, self.CHARACTER_COMPLIMENT_KEYWORDS, check_teasing=True)
         )
         if has_compliment:
             points += 2

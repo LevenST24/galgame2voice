@@ -87,6 +87,8 @@ class TestAffectionLevelAndScoring:
             "可爱什么啊",
             "你以为你很可爱吗",
             "别以为你很可爱",
+            "你真好看个鬼",
+            "真好看什么啊",
         ],
     )
     def test_negated_compliments_and_preferences_earn_only_the_base_point(self, affection_service, text):
@@ -95,16 +97,17 @@ class TestAffectionLevelAndScoring:
     @pytest.mark.parametrize(
         "text",
         ["你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "虽然今天心情不好，但夏目真可爱", "你今天特别可爱", "我特别喜欢你",
-         "谢谢你什么都帮我", "我还以为你会生气，你真温柔"],
+         "谢谢你什么都帮我", "谢谢你什么事都帮我", "我好开心什么烦恼都没了", "我还以为你会生气，你真温柔"],
     )
     def test_double_negatives_and_positive_clauses_still_count_as_compliments(self, affection_service, text):
         points, reasons = affection_service.calculate_turn_points(user_text=text)
         assert points == 1 + 2
         assert "compliment" in reasons
 
-    def test_intensifier_before_a_preference_keeps_its_bonus(self, affection_service):
-        # 「特别」 ends in 「别」 ("don't"), but here it means "especially".
-        points, reasons = affection_service.calculate_turn_points(user_text="我特别喜欢女仆装")
+    @pytest.mark.parametrize("text", ["我特别喜欢女仆装", "星光咖啡馆什么时候开门？", "你在哪里兼职呀？"])
+    def test_intensifier_and_questions_before_a_preference_keep_its_bonus(self, affection_service, text):
+        # 「特别」 ends in 「别」 ("don't"), and questions about a lore topic are not teasing compliments.
+        points, reasons = affection_service.calculate_turn_points(user_text=text, character_name="四季夏目")
         assert points == 1 + 3
         assert "character_preference" in reasons
 
