@@ -62,7 +62,7 @@ _RE_JA_FACE_LOOK = re.compile(r'^[^、。！？!?…]{0,4}(?:顔|っ面|[い白�
 # Looks and tones said with げ / and short net-speak marks: （得意げ） （ドヤ） （てへぺろ） （棒読み）.
 _JA_LOOK_CUES = frozenset({
     "得意げ", "不満げ", "自慢げ", "満足げ", "不安げ", "寂しげ", "悲しげ", "楽しげ", "嬉しげ",
-    "ドヤ", "どや", "ドヤァ", "てへぺろ", "テヘペロ", "てへっ", "テヘッ", "てへ", "テヘ",
+    "ドヤ", "どや", "ドヤァ", "てへぺろ", "テヘペロ",
     "半泣き", "号泣", "泣き笑い", "意味深", "棒読み", "うるうる", "ウルウル",
 })
 # A bracket that is only a manner adverb: （ぼそっと） （ぽつりと） （にっこり） （そっと） （ボソリ）.
@@ -207,7 +207,7 @@ _RE_URL = re.compile(r'https?://[^\s<>()（）\[\]【】「」『』、。，！
 _RE_MARKDOWN_DECORATION = re.compile(r'\*\*|__|'+r'`+')
 _RE_JAPANESE_LAUGH_W = re.compile(
     r'(?:(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005\u3007。！？!?…～〜~、，,」』])|(?<=^))'
-    r'[ \t]*[wｗ]{2,}'
+    r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,}|(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005])[wｗ])'
     r'(?![A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a.])'
     r'(?=[ \t]*(?:[。！？!?、，,…～〜~」』"\'）\)】\]]|$)|[ \t]+)'
 )
@@ -223,6 +223,7 @@ def has_vocal_text(text: str | None) -> bool:
 
 
 def _strip_japanese_laugh_w(text: str) -> str:
+    """Drops net laughter (w, www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
     cleaned = text
     while True:
         updated = _RE_JAPANESE_LAUGH_W.sub('', cleaned)
@@ -240,6 +241,26 @@ BRACKET_REGEX_PAIRS = [
 def _fold_katakana_to_hiragana(text: str) -> str:
     """フフフ -> ふふふ. Anything outside full-width katakana stays as written."""
     return "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in text)
+
+
+# A heart mark or a gesture sound alone in brackets, お兄ちゃん（はぁと） or （ぷいっ）知らない！,
+# is a cue, not a word; matched after folding katakana, so （プイッ） and （ジーッ） count too.
+_BRACKET_ONOMATOPOEIA_CUES = frozenset({
+    "はぁと", "はーと", "ぷいっ", "ぷい", "ぎゅっ", "ぎゅー", "じーっ", "じー", "もじもじ", "そわそわ",
+    "ぽっ", "どきっ", "どきどき", "ぷくー", "ぷんぷん", "むすー",
+    # （ニコッ）おはよう / （ニヤリ） / （キョロキョロ）: smiles and glances.
+    "にこっ", "にこにこ", "にやっ", "にやり", "にやにや", "きょろきょろ", "ぽかーん", "しょぼん",
+    # （なでなで） / （こくり） / （うとうと） / （キリッ）: words for what one does, never said.
+    "なでなで", "こくり", "こくこく", "こくん", "うとうと", "しゅん", "しゅーん", "きりっ",
+    # （ボソッ） / （ジトー） / （チラッ） / （しょんぼり） / （くるっ） / （すりすり） / （ぽんぽん） / （ビクッ）:
+    # how a line is said, a look, or a small movement.
+    "ぼそっ", "ぼそり", "ぼそぼそ", "じとー", "じとっ", "じとーっ", "ちらっ", "ちらり", "ちらちら", "しょんぼり",
+    "くるっ", "くるり", "すりすり", "ぽんぽん", "ぱちぱち", "びくっ", "びくり",
+})
+
+
+def _is_bracket_onomatopoeia_cue(text: str) -> bool:
+    return _fold_katakana_to_hiragana(text) in _BRACKET_ONOMATOPOEIA_CUES
 
 
 def _is_bracket_laugh(text: str) -> bool:
@@ -288,6 +309,8 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
         and not _RE_TERMINAL_PUNCT_CHECK.search(c)
         and (_RE_JA_SMILE_ACTION_END.search(c_bare) or _RE_JA_MANNER_PHRASE_END.search(c_bare))
     ):
+        return False
+    if _is_bracket_onomatopoeia_cue(c) or _is_bracket_onomatopoeia_cue(c_bare):
         return False
     if c in CHINESE_STAGE_CUE_EXACT_SET or c_bare in CHINESE_STAGE_CUE_EXACT_SET:
         return False
