@@ -44,12 +44,15 @@ _JA_NEGATION_SUFFIXES = (
 # A verb said with the prohibitive な tells the other person not to: 泣くな / 笑うなよ / 怒るなって.
 # Only dictionary-form verbs take it, so 寂しいな / 嬉しいなあ stay as they are.
 _JA_PROHIBITIVE_VERBS = {"泣く": "", "怒る": "", "怒": "る", "喜ぶ": "", "笑": "う"}
-_RE_JA_PROHIBITIVE = re.compile(r"^な(?:よ|って|$|[、。！!？?…〜~ 　」』）)\n])")
+_RE_JA_PROHIBITIVE = re.compile(r"^な(?:よ|って|っ?(?:$|[、。！!？?…〜~ 　」』）)\n]))")
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
+# 好开心 / 好棒 must not split 没什么好 / 有什么好 and bypass negation.
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微"),
     "怒": ("愤", "恼"),
+    "好开心": ("没什么", "有什么"),
+    "好棒": ("没什么", "有什么"),
 }
 
 EMOTION_NAME_MAP: dict[str, str] = {
@@ -244,7 +247,7 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
     excluded = _KEYWORD_EXCLUDED_PREFIXES.get(keyword, ())
     start = text.find(keyword)
     while start != -1:
-        before = text[max(0, start - 6):start]
+        before = text[max(0, start - 11):start]
         after = text[start + len(keyword):]
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
         stem_end = _JA_PROHIBITIVE_VERBS.get(keyword)

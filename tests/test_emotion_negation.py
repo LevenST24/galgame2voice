@@ -101,10 +101,11 @@ def test_negated_fennu_is_not_angry():
     [
         "不用难过啦。", "不必伤心。", "用不着生气嘛。", "不准难过哦。", "没必要难过。",
         "何必难过呢。", "别说对不起。", "不用说什么抱歉。", "没什么好抱歉的。", "有什么好难过的。",
+        "没什么好开心的。", "有什么好棒的？", "用不着再说什么对不起。", "没什么好说什么抱歉的。",
     ],
 )
 def test_telling_someone_not_to_feel_it_is_not_that_feeling(zh):
-    assert classify_emotion(zh, "") not in {"sad", "angry"}
+    assert classify_emotion(zh, "") not in {"sad", "angry", "happy"}
 
 
 @pytest.mark.parametrize(
@@ -115,7 +116,7 @@ def test_the_feeling_itself_still_counts_next_to_a_comfort_word(zh, expected):
     assert classify_emotion(zh, "") == expected
 
 
-@pytest.mark.parametrize("ja", ["泣くなよ。", "泣くなって！", "笑うな！", "怒るなよ。"])
+@pytest.mark.parametrize("ja", ["泣くなよ。", "泣くなって！", "笑うな！", "怒るなよ。", "泣くなっ！", "笑うなっ！"])
 def test_telling_someone_not_to_in_japanese_is_not_that_feeling(ja):
     assert classify_emotion("", ja) not in {"sad", "happy", "angry"}
 
