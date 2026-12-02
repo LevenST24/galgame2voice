@@ -8,10 +8,13 @@ import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js
 
 const QUOTE_PAIRS = /** @type {Record<string, string>} */ ({ '「': '」', '『': '』', '“': '”', '"': '"' });
 const CLOSING_TO_OPEN = /** @type {Record<string, string>} */ ({ '」': '「', '』': '『', '”': '“', '"': '"' });
+/** End marks that may follow a closing quote without making it an inner quotation. */
+const TRAILING_MARKS = /^[。．.！!？?…～〜~、，,]+$/u;
 
 /**
  * How a line's own quote marks sit around it:
- * 'whole' when one pair encloses the whole line, 'open' when the first opener is never closed,
+ * 'whole' when one pair encloses the whole line, perhaps followed by end marks or another whole quote,
+ * 'open' when the first opener is never closed,
  * 'close' when the line ends on a closer that has no opener, and 'none' otherwise.
  * An inner quotation at either end (「笨蛋」什么的 / 就是「笨蛋」) is 'none'.
  * @param {string} trimmed
@@ -29,7 +32,11 @@ function outerQuoteShape(trimmed) {
       for (let i = 0; i < trimmed.length; i++) {
         if (trimmed[i] === open) depth++;
         else if (trimmed[i] === close && --depth === 0) {
-          if (i === trimmed.length - 1) return 'whole';
+          // 「好啊」。 and 「等等！」「听我说！」 are already quoted as a whole.
+          const rest = trimmed.slice(i + 1).trimStart();
+          if (!rest || TRAILING_MARKS.test(rest) || (rest[0] in QUOTE_PAIRS && outerQuoteShape(rest) === 'whole')) {
+            return 'whole';
+          }
           break;
         }
       }
