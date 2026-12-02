@@ -41,16 +41,19 @@ CLAUSE_PUNCT_WITH_CLOSING = re.compile(r'[、，,][」』"\'”’\)）\]】]*$'
 TRAILING_PUNCT_AND_CLOSING = re.compile(r'[、，,\s…\.〜~ー\-」』"\'”’\)）\]】]+$')
 
 _RE_CHINESE_FIELD = re.compile(r'"chinese"\s*:\s*"((?:[^"\\]|\\.)*)')
-_RE_CHINESE_FALLBACK = re.compile(r'(?:中文|Chinese)[:：]\s*(.*?)(?:(?:日文|Japanese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE)
+_RE_CHINESE_FALLBACK = re.compile(r'(?:中文|Chinese)[:：]\s*(.*?)(?:(?:日文|日语|日本語|日本语|Japanese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE)
 _RE_JAPANESE_FIELD = re.compile(r'"japanese"\s*:\s*"((?:[^"\\]|\\.)*)')
 _RE_JAPANESE_CLOSED = re.compile(r'"japanese"\s*:\s*"(?:[^"\\]|\\.)*"')
-_RE_JAPANESE_FALLBACK = re.compile(r'(?:日文|Japanese)[:：]\s*(.*)$', flags=re.DOTALL | re.IGNORECASE)
+_RE_JAPANESE_FALLBACK = re.compile(r'(?:日文|日语|日本語|日本语|Japanese)[:：]\s*(.*)$', flags=re.DOTALL | re.IGNORECASE)
 _RE_JSON_BLOCK = re.compile(r'\{.*\}', flags=re.DOTALL)
 _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
 # A JSON object opening after a preamble ("好的～" + {"tts": ...), or a brace still waiting for its key.
 _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
-_JAPANESE_FALLBACK_LABELS = ("日文:", "日文：", "japanese:", "japanese：")
+# 日语 and 日本語 are as common as 日文 when a model labels the two parts itself.
+_JAPANESE_FALLBACK_LABELS = (
+    "日文:", "日文：", "日语:", "日语：", "日本語:", "日本語：", "日本语:", "日本语：", "japanese:", "japanese：",
+)
 _PLAIN_TEXT_MIN_CHARS = 15
 
 _RE_MD_CODE_BLOCK = re.compile(r'```(?:json)?\s*', flags=re.IGNORECASE)
