@@ -335,6 +335,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   let sessionListReadFailed = false;
   /** @type {{ gen: number, promise: Promise<boolean> } | null} */
   let sessionSyncInFlight = null;
+  // Set while the page re-reads the server after the player comes back to it.
+  /** @type {Promise<unknown> | null} */
+  let returnRefresh = null;
   const sessionsBehindServer = new Set();
   /** @type {ReturnType<typeof mountAdv> | null} */
   let advApp = null;
@@ -391,7 +394,18 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           const entry = (data?.characters || []).find(c => Number(c?.id) === Number(id));
           return entry?.affection?.affection_level ?? null;
         },
-        saveSettings: (patch, { confirm = false } = {}) => {
+        saveSettings: function saveSettings(patch, { confirm = false } = {}) {
+          // A save now would cancel the return refresh and post this page's old copy of the session.
+          if (returnRefresh) {
+            const later = returnRefresh.then(() => {
+              const result = saveSettings(patch, { confirm });
+              updateControls();
+              return result;
+            });
+            if (confirm) return later;
+            later.catch(error => showToast(error?.message || String(error), 'error'));
+            return;
+          }
           const session = getActive();
           if (!session) throw new Error('当前没有可保存的会话。');
           ++_syncSessionsGen;
@@ -948,6 +962,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
+    waitForSessionRefresh: () => returnRefresh,
   });
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
@@ -1182,6 +1197,28 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     }
   });
   app.ready = startTitleSync().finally(() => { homeStarting = false; });
+
+  // Another device (its own browser storage) may have changed this session while the page was
+  // away. Re-read the server on return, or the next save posts this page's old copy of every setting.
+  const RETURN_REFRESH_AFTER_MS = 5000;
+  let awaySince = 0;
+  const leavePage = () => { if (!awaySince) awaySince = Date.now(); };
+  const returnToPage = () => {
+    const away = awaySince ? Date.now() - awaySince : 0;
+    awaySince = 0;
+    if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
+    // A reply in progress, an open editor or another tab of this browser keeps its own handling.
+    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen || storageChangedByAnotherPage()) return;
+    const refresh = syncSessionsFromBackend().catch(() => false)
+      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
+    returnRefresh = refresh;
+  };
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') leavePage();
+    else returnToPage();
+  });
+  window.addEventListener?.('blur', leavePage);
+  window.addEventListener?.('focus', returnToPage);
 
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get('settings') === '1' || window.location.hash === '#settings') {

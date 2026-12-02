@@ -1361,6 +1361,8 @@ async function handleSaveSessionSettings() {
   const sameEditor = () => getActive() === s && editor === editorRevision;
   if (_dom.sSave) _dom.sSave.disabled = true;
   try {
+    // Saving now would cancel the page's re-read after the player came back and post its old copy.
+    await _callbacks.waitForSessionRefresh?.();
     if (_dom.sVoice.value === '__custom__') {
       const isFirstUseUntouchedCustom = !voiceProfiles.length
         && !s.settings?.voiceProfileId
