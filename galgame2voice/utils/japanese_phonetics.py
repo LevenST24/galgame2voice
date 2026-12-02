@@ -12,8 +12,9 @@ import unicodedata
 # ============================================================================
 
 ENGLISH_STAGE_CUES = re.compile(
+    r'^(?:'
     # Narration may name who does it: (she smiles) (he looks away). "I" is left out: (I love you) is a line.
-    r'^(?:(?:she|he|they)\s+)?(?:'
+    r'(?:(?:she|he|they)\s+)?(?:'
     r'giggle|giggles|giggling|'
     r'sigh|sighs|sighing|'
     r'nod|nods|nodding|'
@@ -33,19 +34,20 @@ ENGLISH_STAGE_CUES = re.compile(
     r'clears?\s+throat|'
     r'leaves|enters|'
     r'gasp|gasps|gasping|'
-    r'looks?|looking|glances?|glancing|tilts?|tilting|turns?|turning|grins?|grinning|smirks?|smirking|'
-    r'beams?|beaming|hums?|humming|yawns?|yawning|sniffles?|sniffling|frowns?|frowning|'
-    r'mutters?|muttering|mumbles?|mumbling|hugs?|hugging|'
-    r'leans?|leaning|holds?|holding|sits?|sitting|stands?|standing|takes?|taking|reaches?|reaching|'
-    r'steps?|stepping|pats?|patting|pokes?|poking|squeezes?|squeezing|grabs?|grabbing|covers?|covering|'
-    r'hides?|hiding|walks?|walking|runs?|running|jumps?|jumping|stares?|staring|blinks?|blinking|'
-    r'bows?|bowing|claps?|clapping|stomps?|stomping|whimpers?|whimpering|squeals?|squealing|cries|'
-    r'puffs?|puffing|points?|pointing|rubs?|rubbing|wipes?|wiping|scratches|scratching|'
-    r'stretches|stretching|closes?|closing|'
-    r'softly|quietly|happily|sadly|shyly|nervously|playfully|teasingly|excitedly|angrily|'
-    r'happy|sad|angry|surprised|confused|gentle|tsundere|cool|neutral|excited|shy'
+    r'looks|looking|glances|glancing|tilts|tilting|turns|turning|grins|grinning|smirks|smirking|'
+    r'beams|beaming|hums|humming|yawns|yawning|sniffles|sniffling|frowns|frowning|'
+    r'mutters|muttering|mumbles|mumbling|hugs|hugging|'
+    r'leans|leaning|holds|holding|sits|sitting|stands|standing|takes|taking|reaches|reaching|'
+    r'steps|stepping|pats|patting|pokes|poking|squeezes|squeezing|grabs|grabbing|covers|covering|'
+    r'hides|hiding|walks|walking|runs|running|jumps|jumping|stares|staring|blinks|blinking|'
+    r'bows|bowing|claps|clapping|stomps|stomping|whimpers|whimpering|squeals|squealing|cries|'
+    r'puffs|puffing|points|pointing|rubs|rubbing|wipes|wiping|scratches|scratching|'
+    r'stretches|stretching|closes|closing|'
+    r'softly|quietly|happily|sadly|shyly|nervously|playfully|teasingly|excitedly|angrily'
     # A few words may follow the cue: (laughs softly) (looks away) (blushing slightly) (nods, smiling).
-    r")(?:[\s,]+[a-z']+){0,5}(?::\s*.*)?$",
+    r")(?:[\s,]+[a-z']+){0,5}|"
+    r'happy|sad|angry|surprised|confused|gentle|tsundere|cool|neutral|excited|shy'
+    r')(?::\s*.*)?$',
     re.IGNORECASE
 )
 

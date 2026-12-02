@@ -30,6 +30,7 @@ from galgame2voice.utils.prosody import (
 from galgame2voice.utils.text_splitter import (
     split_japanese_sentences,
     ends_inside_number,
+    has_unclosed_cue_brackets,
     is_natural_clause_boundary,
     is_short_salutation,
 )
@@ -214,6 +215,7 @@ def _trim_unclosed_sentence(sentences: list[str], is_first: bool) -> list[str]:
             TERMINAL_PUNCT_WITH_CLOSING.search(last_sent)
             or (
                 CLAUSE_PUNCT_WITH_CLOSING.search(last_sent)
+                and not has_unclosed_cue_brackets(last_sent)
                 and (len(last_sent.strip()) >= 6 or is_short_salutation(clause))
                 and is_natural_clause_boundary(clause)
             )
