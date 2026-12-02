@@ -725,6 +725,8 @@ All paths are relative to the character's `portrait/` folder. Coordinate values 
 }
 ```
 
+The `layers` map above is abbreviated to one entry. A real pack must define every layer id that `body`, `blush`, `fx` and the face `layers` reference (here also `A/1301`, `A/1490`, `A/1600`, `A/1511`, `A/1402`, `A/1512`, `A/1531` and `A/1533`), or the app rejects the whole `layers.json` and falls back to whole-image mode.
+
 - **`canvases`:** source canvases. A pose draws on exactly one canvas, and a layer belongs to exactly one canvas. A look may only reference layers on its pose's canvas.
 - **`outfits`:** display data for every outfit id used by any look: a Chinese `name`, and an optional one-emoji `icon`.
 - **`poses`:** pose ids are short ASCII strings (`a`, `a2`, `b`). `name` is a short Chinese display name.
