@@ -573,7 +573,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           }
 
           // 2. 没有已知 ID 的本地用户消息才按正文配对，而且只配给没被 ID 占用的服务端用户消息，保持从后往前的顺序。
-          const lastKnownId = Math.max(0, ...session.messages.map(extractServerId).filter(Number.isInteger));
+          const lastKnownId = Math.max(0, ...session.messages.flatMap((m) => [extractServerId(m), m.serverUserMessageId]).filter(Number.isSafeInteger));
 
           for (let i = session.messages.length - 1; i >= 0; i--) {
             const localMsg = session.messages[i];
