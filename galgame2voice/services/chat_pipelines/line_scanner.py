@@ -469,6 +469,10 @@ class LineScanner:
     def _finish_flat_root_if_needed(self, emitted_lines: list[ScannedLine]) -> None:
         raw_chars = self._root_chars
         self._root_chars = []
+        if not self._saw_lines_key and not self._saw_flat_line_key and self.tts is not None:
+            # {"tts": {...}} on its own, with the lines as the next objects.
+            self._after_flat_line_root = True
+            return
         if self._saw_lines_key or not self._saw_flat_line_key:
             return
         raw_json = "".join(raw_chars)
