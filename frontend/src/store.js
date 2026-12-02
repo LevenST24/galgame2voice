@@ -210,27 +210,71 @@ function writeState({ allowDamaged = false } = {}) {
           .filter((s) => s && s.id !== state.activeId && Array.isArray(s.messages) && s.messages.length > 0 &&
             !s.messages.some((m) => m && m.role === 'user' && m.failed))
           .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
-        /** @type {Array<{ session: ChatSession, messages: ChatMessage[], lastLine: string | undefined, hasServerMessages: boolean | undefined }>} */
+        /** @typedef {{ session: ChatSession, messages: ChatMessage[], lastLine: string | undefined, hasServerMessages: boolean | undefined }} EvictedSession */
+        /** @type {EvictedSession[]} */
         const evicted = [];
-        let saved = false;
-        for (const s of inactive) {
-          evicted.push({ session: s, messages: s.messages, lastLine: s.lastLine, hasServerMessages: s.hasServerMessages });
-          if (!s.lastLine) {
-            const last = s.messages.at(-1);
-            s.lastLine = last?.lines?.at(-1)?.zh || last?.lines?.at(-1)?.ja || last?.content || last?.japanese || '';
+        /** @param {EvictedSession} item */
+        const restore = (item) => {
+          item.session.messages = item.messages;
+          if (item.lastLine === undefined) {
+            delete item.session.lastLine;
+          } else {
+            item.session.lastLine = item.lastLine;
           }
-          if (s.messages.some((m) => m && m.role === 'user')) {
-            s.hasServerMessages = true;
+          if (item.hasServerMessages === undefined) {
+            delete item.session.hasServerMessages;
+          } else {
+            item.session.hasServerMessages = item.hasServerMessages;
           }
-          s.messages = [];
-          next = JSON.stringify(snapshot());
+        };
+        // Leaves exactly the `count` oldest inactive sessions with their messages cleared.
+        /** @param {number} count */
+        const evictOldest = (count) => {
+          while (evicted.length > count) restore(/** @type {EvictedSession} */ (evicted.pop()));
+          while (evicted.length < count) {
+            const s = inactive[evicted.length];
+            evicted.push({ session: s, messages: s.messages, lastLine: s.lastLine, hasServerMessages: s.hasServerMessages });
+            if (!s.lastLine) {
+              const last = s.messages.at(-1);
+              s.lastLine = last?.lines?.at(-1)?.zh || last?.lines?.at(-1)?.ja || last?.content || last?.japanese || '';
+            }
+            if (s.messages.some((m) => m && m.role === 'user')) {
+              s.hasServerMessages = true;
+            }
+            s.messages = [];
+          }
+        };
+        /** @param {number} count */
+        const saveEvicting = (count) => {
+          evictOldest(count);
+          const raw = JSON.stringify(snapshot());
           try {
-            localStorage.setItem(STORAGE_KEY, next);
-            saved = true;
-            break;
+            localStorage.setItem(STORAGE_KEY, raw);
+            next = raw;
+            return true;
           } catch (evictError) {
             if (evictError.name !== 'QuotaExceededError') throw evictError;
+            return false;
           }
+        };
+        // Every try serializes and writes the whole copy (several MB after months of play), so
+        // find the fewest oldest sessions to clear by doubling and then halving, not one per try.
+        let saved = false;
+        let tooFew = 0;
+        for (let count = 1; count <= inactive.length; count = Math.min(count * 2, inactive.length)) {
+          if (saveEvicting(count)) { saved = true; break; }
+          tooFew = count;
+          if (count === inactive.length) break;
+        }
+        if (saved) {
+          let enough = evicted.length;
+          while (enough - tooFew > 1) {
+            const count = Math.floor((tooFew + enough) / 2);
+            if (saveEvicting(count)) enough = count;
+            else tooFew = count;
+          }
+          // The last successful write cleared `enough` sessions; match memory to it.
+          evictOldest(enough);
         }
         if (!saved) {
           const active = state.sessions.find((s) => s && s.id === state.activeId);
@@ -247,19 +291,7 @@ function writeState({ allowDamaged = false } = {}) {
           }
         }
         if (!saved) {
-          for (const item of evicted) {
-            item.session.messages = item.messages;
-            if (item.lastLine === undefined) {
-              delete item.session.lastLine;
-            } else {
-              item.session.lastLine = item.lastLine;
-            }
-            if (item.hasServerMessages === undefined) {
-              delete item.session.hasServerMessages;
-            } else {
-              item.session.hasServerMessages = item.hasServerMessages;
-            }
-          }
+          evicted.forEach(restore);
           throw retryError;
         }
       }
