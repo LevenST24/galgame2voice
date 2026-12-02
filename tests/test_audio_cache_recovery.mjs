@@ -11,6 +11,8 @@ const deferred = () => {
 };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const audio = text => new Blob([text], { type: 'audio/wav' });
+const cachedText = async key => (await getCachedAudioBlob(key))?.text();
+const putAll = async pairs => { for (const [key, text] of pairs) await putCachedAudioBlob(key, audio(text)); };
 const bad = () => new DOMException('synthetic invalid audio', 'EncodingError');
 class AudioContextMock {
   state = 'running'; currentTime = 0; destination = {}; sources = []; decoded = [];
@@ -87,8 +89,8 @@ for (const tier of ['memory', 'disk', 'provided-blob', 'legacy-disk']) {
     p.ctx.sources.forEach(source => source.finish());
     assert.equal(await pending, 'ended');
     await tick(); clearMemAudioCache();
-    assert.equal(await (await getCachedAudioBlob(url)).text(), 'valid fresh audio');
-    assert.equal(await (await getCachedAudioBlob('user_recording')).text(), 'original microphone recording');
+    assert.equal(await cachedText(url), 'valid fresh audio');
+    assert.equal(await cachedText('user_recording'), 'original microphone recording');
   });
 }
 
@@ -107,7 +109,7 @@ test('a second decode failure stops recovery and discards only the broken URL', 
   assert.equal(errors[0].code, 'AUDIO_DECODE_FAILED');
   assert.match(errors[0].message, /语音.*无法解码.*文字聊天/);
   assert.equal(await getCachedAudioBlob(url), null);
-  assert.equal(await (await getCachedAudioBlob('user_recording')).text(), 'keep recording');
+  assert.equal(await cachedText('user_recording'), 'keep recording');
 });
 
 test('stopping while the fresh download waits prevents late playback and recaching', async () => {
@@ -150,7 +152,7 @@ test('a late failed decode uses a newer valid copy without deleting or rewriting
   assert.equal(fetched.length, 0);
   p.ctx.sources[0].finish(); assert.equal(await pending, 'ended');
   await tick(); clearMemAudioCache();
-  assert.equal(await (await getCachedAudioBlob(url)).text(), 'valid newer audio');
+  assert.equal(await cachedText(url), 'valid newer audio');
 });
 
 test('a delayed invalid storage write cannot replace the repaired copy', async () => {
@@ -168,7 +170,7 @@ test('a delayed invalid storage write cannot replace the repaired copy', async (
   assert.equal(p.ctx.sources.length, 1, 'playback waited for the stalled cache writer');
   p.ctx.sources[0].finish(); assert.equal(await result, 'ended');
   releaseWrite.resolve(); await oldWrite; await tick(); clearMemAudioCache();
-  assert.equal(await (await getCachedAudioBlob(url)).text(), 'valid fresh audio');
+  assert.equal(await cachedText(url), 'valid fresh audio');
 });
 
 test('a late storage read cannot restore a copy replaced during its body read', async () => {
@@ -186,7 +188,7 @@ test('a late storage read cannot restore a copy replaced during its body read', 
   await putCachedAudioBlob(url, audio('valid new audio'));
   releaseRead.resolve();
   assert.equal(await (await old).text(), 'valid new audio');
-  assert.equal(await (await getCachedAudioBlob(url)).text(), 'valid new audio');
+  assert.equal(await cachedText(url), 'valid new audio');
 });
 
 test('a late prefetch response cannot overwrite audio repaired by a newer playback', async () => {
@@ -204,7 +206,7 @@ test('a late prefetch response cannot overwrite audio repaired by a newer playba
   p.ctx.sources[0].finish(); assert.equal(await result, 'ended');
   oldResponse.resolve(new Response(audio('broken prefetched audio')));
   await prefetch; await tick(); clearMemAudioCache();
-  assert.equal(await (await getCachedAudioBlob(url)).text(), 'valid fresh audio');
+  assert.equal(await cachedText(url), 'valid fresh audio');
   assert.equal(fetched.length, 2);
 });
 
@@ -216,7 +218,7 @@ test('cancelling before a decode failure arrives preserves the cached recording'
   const pending = p.playLine(0, [{ url: key, blob: original }]); await decoding.promise;
   p.stopLine({ fadeMs: 0 }); assert.equal(await pending, 'interrupted');
   outcome.reject(bad()); await tick();
-  assert.equal(await (await getCachedAudioBlob(key)).text(), 'original recording');
+  assert.equal(await cachedText(key), 'original recording');
   assert.equal(fetched.length, 0);
 });
 
@@ -246,23 +248,20 @@ test('a healthy burst persists every recording instead of silently dropping busy
   const keys = Array.from({ length: 40 }, (_, i) => `user_recording_${i}`);
   await Promise.all(keys.map(key => putCachedAudioBlob(key, audio(`recording ${key}`))));
   clearMemAudioCache();
-  for (const key of keys) assert.equal(await (await getCachedAudioBlob(key))?.text(), `recording ${key}`);
+  for (const key of keys) assert.equal(await cachedText(key), `recording ${key}`);
   assert.equal(fetched.length, 0);
 });
 
 test('automatic cache pruning preserves user recordings and unknown keys', async () => {
-  await putCachedAudioBlob('user_recording_old', audio('irreplaceable user recording'));
-  await putCachedAudioBlob('legacy_unknown_key', audio('unknown ownership'));
-  await putCachedAudioBlob('/audio/cache/old.wav', audio('old generated audio'));
-  await putCachedAudioBlob('msg_generated', audio('generated audio'));
-  await putCachedAudioBlob('/audio/cache/new.wav', audio('new generated audio'));
+  await putAll([['user_recording_old', 'irreplaceable user recording'], ['legacy_unknown_key', 'unknown ownership'],
+    ['/audio/cache/old.wav', 'old generated audio'], ['msg_generated', 'generated audio'], ['/audio/cache/new.wav', 'new generated audio']]);
   await pruneAudioCacheStorage(2);
   clearMemAudioCache();
-  assert.equal(await (await getCachedAudioBlob('user_recording_old'))?.text(), 'irreplaceable user recording');
-  assert.equal(await (await getCachedAudioBlob('legacy_unknown_key'))?.text(), 'unknown ownership');
+  assert.equal(await cachedText('user_recording_old'), 'irreplaceable user recording');
+  assert.equal(await cachedText('legacy_unknown_key'), 'unknown ownership');
   assert.equal(await getCachedAudioBlob('/audio/cache/old.wav'), null);
-  assert.equal(await (await getCachedAudioBlob('msg_generated'))?.text(), 'generated audio');
-  assert.equal(await (await getCachedAudioBlob('/audio/cache/new.wav'))?.text(), 'new generated audio');
+  assert.equal(await cachedText('msg_generated'), 'generated audio');
+  assert.equal(await cachedText('/audio/cache/new.wav'), 'new generated audio');
 });
 
 test('a valid cached playback does not fetch or rewrite storage', async () => {
@@ -277,52 +276,38 @@ test('a valid cached playback does not fetch or rewrite storage', async () => {
 });
 
 test('clearing TTS cache deletes generated audio entries while preserving user recordings', async () => {
-  await putCachedAudioBlob('user_recording_1', audio('irreplaceable user recording'));
-  await putCachedAudioBlob('legacy_unknown_key', audio('unknown legacy audio'));
-  await putCachedAudioBlob('/audio/cache/synth_1.wav', audio('generated tts 1'));
-  await putCachedAudioBlob('msg_generated_2', audio('generated tts 2'));
-
+  await putAll([['user_recording_1', 'irreplaceable user recording'], ['legacy_unknown_key', 'unknown legacy audio'],
+    ['/audio/cache/synth_1.wav', 'generated tts 1'], ['msg_generated_2', 'generated tts 2']]);
   const deletedBuckets = [];
-  globalThis.caches.delete = async (name) => {
-    deletedBuckets.push(name);
-    storage.entries.clear();
-    return true;
-  };
+  globalThis.caches.delete = async (name) => { deletedBuckets.push(name); storage.entries.clear(); return true; };
   const origConfirm = globalThis.confirm;
   globalThis.confirm = () => true;
   globalThis.fetch = async (url, options) => {
     fetched.push({ url, options });
-    return new Response(JSON.stringify({ deleted_files: 2, freed_mb: 1.5 }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return new Response(JSON.stringify({ deleted_files: 2, freed_mb: 1.5 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   try {
-    const controller = createEngineSettingsController(
-      { gBtnClearCache: { disabled: false } },
-      { showToast() {}, revokeAllCachedAudioUrls() {} },
-    );
-    await controller.handleClearCache();
+    await createEngineSettingsController({ gBtnClearCache: { disabled: false } },
+      { showToast() {}, revokeAllCachedAudioUrls() {} }).handleClearCache();
   } finally {
     if (origConfirm === undefined) delete globalThis.confirm;
     else globalThis.confirm = origConfirm;
   }
-
   clearMemAudioCache();
   assert.deepEqual(deletedBuckets, [], 'handleClearCache must not delete the whole gal2voice-audio-v1 bucket');
-  assert.equal(await (await getCachedAudioBlob('user_recording_1'))?.text(), 'irreplaceable user recording');
-  assert.equal(await (await getCachedAudioBlob('legacy_unknown_key'))?.text(), 'unknown legacy audio');
+  assert.equal(await cachedText('user_recording_1'), 'irreplaceable user recording');
+  assert.equal(await cachedText('legacy_unknown_key'), 'unknown legacy audio');
   assert.equal(await getCachedAudioBlob('/audio/cache/synth_1.wav'), null);
   assert.equal(await getCachedAudioBlob('msg_generated_2'), null);
 });
 
 test('pruning unreferenced recordings deletes orphaned user_ keys while keeping referenced and generated audio', async () => {
-  await putCachedAudioBlob('user_a', audio('referenced recording'));
-  await putCachedAudioBlob('user_b', audio('orphaned recording'));
-  await putCachedAudioBlob('/audio/cache/generated.wav', audio('generated audio'));
+  await putAll([['user_a', 'referenced recording'], ['user_b', 'orphaned recording'],
+    ['/audio/cache/generated.wav', 'generated audio']]);
   await pruneUnreferencedRecordings(new Set(['user_a']));
   clearMemAudioCache();
   assert.equal(await getCachedAudioBlob('user_b'), null);
-  assert.equal(await (await getCachedAudioBlob('user_a'))?.text(), 'referenced recording');
-  assert.equal(await (await getCachedAudioBlob('/audio/cache/generated.wav'))?.text(), 'generated audio');
+  assert.equal(await cachedText('user_a'), 'referenced recording');
+  assert.equal(await cachedText('/audio/cache/generated.wav'), 'generated audio');
 });
