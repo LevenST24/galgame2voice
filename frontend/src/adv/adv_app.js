@@ -663,7 +663,13 @@ export function mountAdv(dom, deps) {
       case 'hide':
         if (player.hidden) unhide();
         // Hiding pauses AUTO and the next line, but a voice already playing (or replaying) finishes.
-        else { player.hide(); sprite.suspend(); }
+        else {
+          player.hide(); sprite.suspend();
+          // The hidden layers drop focus to the page body, where Enter, H and Esc never
+          // reach the stage's shortcuts, so a keyboard player could not bring the window back.
+          const focused = doc.activeElement;
+          if ([stage.textbox, stage.quickmenu, tools].some(layer => layer.contains(focused))) stage.stage.focus?.({ preventScroll: true });
+        }
         break;
       case 'unhide': unhide(); break;
       case 'log': openLog(); break;
