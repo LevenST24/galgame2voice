@@ -70,7 +70,7 @@ def test_compose_mounts_the_backgrounds_library(monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", "/app")
     get_settings.cache_clear()
     try:
-        assert str(get_settings().backgrounds_dir) == "/app/backgrounds"
+        assert Path(get_settings().backgrounds_dir).as_posix() == "/app/backgrounds"
     finally:
         get_settings.cache_clear()
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
