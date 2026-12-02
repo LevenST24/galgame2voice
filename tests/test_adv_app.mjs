@@ -4,6 +4,7 @@ import { mountAdv } from '../frontend/src/adv/adv_app.js';
 import { createConversation } from '../frontend/src/conversation.js';
 import { createLineAudioRecovery } from '../frontend/src/controllers/line_audio_recovery.js';
 import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
+import { renderSessionList } from '../frontend/src/ui.js';
 import { fakeDocument, fakeClock, Element, microtasks } from './helpers/adv_dom.mjs';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
@@ -1081,6 +1082,66 @@ test('a turn that starts while the sessions drawer is open leaves focus in the d
   assert.equal(h.dom.sidebar.parentNode.contains(focused), true);
   h.start();
   assert.equal(h.doc.activeElement, focused);
+});
+
+// The real session list inside the ADV drawer. The fake DOM parses no markup, so
+// each row gets the title, preview and 删除 nodes that renderSessionList fills in.
+function drawerSessionList(h, ids) {
+  const { doc } = h, list = doc.createElement('nav'), create = doc.createElement;
+  h.dom.sidebar.appendChild(list);
+  list.appendChild = child => {
+    if (child.nodeType !== 11) return Element.prototype.appendChild.call(list, child);
+    for (const node of [...child.children]) Element.prototype.appendChild.call(list, node);
+    return child;
+  };
+  const base = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  const render = () => {
+    doc.createDocumentFragment = () => Object.assign(create('fragment'), { nodeType: 11 });
+    doc.createElement = tag => {
+      const el = create(tag);
+      Object.defineProperty(el, 'innerHTML', { get: base.get, set(html) {
+        base.set.call(el, html);
+        if (String(html).includes('si-del')) {
+          el.append(...['si-title', 'si-preview'].map(className => Object.assign(create('div'), { className })),
+            Object.assign(create('button'), { className: 'si-del' }));
+        }
+      } });
+      return el;
+    };
+    try {
+      renderSessionList(list, { sessions: ids.map(id => ({ id, title: id, updatedAt: 0, messages: [] })), activeId: 's_0',
+        onSelect() {}, onDelete(id) { ids = ids.filter(other => other !== id); render(); } });
+    } finally { doc.createElement = create; }
+  };
+  render();
+  return { list, render, row: id => list.querySelectorAll('.session-item').find(item => item.dataset.id === id) };
+}
+// A browser moves focus to <body> when the focused node leaves the page.
+const browserFocusFixup = h => { if (!h.doc.activeElement.isConnected) h.doc.activeElement = h.doc.body; };
+
+test('deleting another chat from the sessions drawer keeps focus in it, so Esc still closes it', t => {
+  const h = setup(t, { voice: false });
+  const sessions = drawerSessionList(h, ['s_0', 's_1', 's_2']);
+  h.app.action('sessions');
+  const drawer = h.dom.sidebar.parentNode, del = sessions.row('s_1').querySelector('.si-del');
+  del.focus(); del.click(); del.click(); browserFocusFixup(h);
+  assert.ok(sessions.row('s_1') === undefined);
+  assert.ok(h.doc.activeElement === sessions.row('s_2'), 'focus moves to the next row');
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: 'Escape' });
+  assert.ok(!h.app.stage.overlay.contains(drawer), 'Esc closes the drawer');
+});
+
+test('a reply that ends while a sessions drawer row or its armed 删除 has focus keeps that focus', t => {
+  const h = setup(t, { voice: false });
+  const sessions = drawerSessionList(h, ['s_0', 's_1']);
+  h.controller.on('done', sessions.render); // main.js redraws the list when a reply ends
+  h.app.action('sessions');
+  h.start(); sessions.row('s_1').focus(); h.done(); browserFocusFixup(h);
+  assert.ok(h.doc.activeElement === sessions.row('s_1'), 'focus stays on the row');
+  h.start('turn_1'); sessions.row('s_1').querySelector('.si-del').click(); sessions.row('s_1').querySelector('.si-del').focus();
+  h.done(); browserFocusFixup(h);
+  assert.ok(h.doc.activeElement === sessions.row('s_1').querySelector('.si-del'), 'focus stays on its 删除');
+  assert.equal(h.doc.activeElement.classList.contains('si-del-confirm'), false, 'a redraw still disarms 删除');
 });
 
 
