@@ -221,6 +221,24 @@ def test_inner_voice_monologue_starting_with_action_word_is_preserved():
     assert normalize_japanese_for_tts("【心の声：……】") == ""
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("うう>_<", "うう"),
+    ("にゃん＞＜", "にゃん"),
+    ("やだ><恥ずかしい", "やだ恥ずかしい"),
+    ("ばか＞//＜", "ばか"),
+    ("えへへ^^", "えへへ"),
+    ("うん^_^;", "うん"),
+    ("ありがと＾ω＾！", "ありがと！"),
+    ("うぅ…T_T", "うぅ…"),
+    ("ふぇぇ;;", "ふぇぇ"),
+    ("3>2だよ", "3>2だよ"),
+    ("<小声>ばか", "<小声>ばか"),
+])
+def test_bare_emoticon_is_not_read(text, expected):
+    """An emoticon without brackets has no reading; GPT-SoVITS would get >, <, ^, _ or ; as unknown tokens."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     """Laugh w cleaning handles trailing kaomoji, long vowel/punctuation boundaries, and preserves www domains."""
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
