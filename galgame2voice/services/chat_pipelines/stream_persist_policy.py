@@ -24,45 +24,27 @@ from .stream_snapshot import (
 )
 
 
-def resolve_concat_pause_seconds(tts_options: Mapping[str, Any] | None) -> float:
-    """Resolves inter-chunk WAV silence duration in [0.0, 5.0]s from TTS options."""
-    pause_candidate = None
-    if tts_options:
-        for key in ("fragment_interval", "pause_duration", "sentence_pause"):
-            pause_candidate = tts_options.get(key)
-            if pause_candidate is not None:
-                break
-    if pause_candidate is None:
-        return 0.3
-    try:
-        pause_sec = float(pause_candidate)
-    except (ValueError, TypeError):
-        pause_sec = 0.3
-    return max(0.0, min(5.0, pause_sec))
+def plan_master_audio_url(audio_chunks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Plans whether master WAV concatenation is needed or a single/empty URL suffices.
 
-
-def plan_master_audio_url(
-    audio_chunks: Sequence[Mapping[str, Any]],
-    tts_options: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Plans whether master WAV concatenation is needed or a single/empty URL suffices."""
+    Chunks are joined back to back, as live playback plays them: GPT-SoVITS api_v2
+    already ends every fragment it returns with ``fragment_interval`` seconds of silence.
+    """
     if not audio_chunks:
         return {
-            "needs_concat": False, "audio_url": "", "fallback_audio_url": "",
-            "chunk_paths": [], "pause_seconds": 0.0,
+            "needs_concat": False, "audio_url": "", "fallback_audio_url": "", "chunk_paths": [],
         }
     first_url = audio_chunks[0]["audio_url"]
     if len(audio_chunks) == 1:
         return {
             "needs_concat": False, "audio_url": first_url, "fallback_audio_url": first_url,
-            "chunk_paths": [], "pause_seconds": 0.0,
+            "chunk_paths": [],
         }
     return {
         "needs_concat": True,
         "audio_url": "",
         "fallback_audio_url": first_url,
         "chunk_paths": [c.get("local_path", "") for c in audio_chunks],
-        "pause_seconds": resolve_concat_pause_seconds(tts_options),
     }
 
 
@@ -255,7 +237,6 @@ def decide_teardown_policy(
 
 
 __all__ = [
-    "resolve_concat_pause_seconds",
     "plan_master_audio_url",
     "classify_empty_completion_error",
     "build_assistant_message_create",

@@ -964,7 +964,7 @@ class StreamCoordinator:
 
     async def _concat_audio_chunks(self, audio_chunks: list[dict[str, Any]]) -> str:
         """Concatenates chunk WAVs into a master WAV file in a worker thread."""
-        plan = plan_master_audio_url(audio_chunks, self.tts_options)
+        plan = plan_master_audio_url(audio_chunks)
         if not plan["needs_concat"]:
             return plan["audio_url"]
 
@@ -975,7 +975,6 @@ class StreamCoordinator:
                 self._concat_wav,
                 plan["chunk_paths"],
                 full_path,
-                plan["pause_seconds"],
             )
             return f"/audio/{full_filename}" if ok else plan["fallback_audio_url"]
         except Exception as cat_err:

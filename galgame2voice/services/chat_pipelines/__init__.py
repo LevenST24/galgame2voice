@@ -18,7 +18,6 @@ from .stream_persist_policy import (
     decide_teardown_policy,
     decide_turn_message_action,
     plan_master_audio_url,
-    resolve_concat_pause_seconds,
 )
 from .stream_snapshot import (
     build_early_done_event,
@@ -43,7 +42,6 @@ __all__ = [
     "StreamCoordinator",
     "SseKeepAlive",
     "stream_persist_policy",
-    "resolve_concat_pause_seconds",
     "plan_master_audio_url",
     "classify_empty_completion_error",
     "build_assistant_message_create",
