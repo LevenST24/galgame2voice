@@ -455,6 +455,8 @@ async def list_chat_sessions(
             "count": len(results),
             "has_more": has_more,
             "sessions": results,
+            # Lets a browser tell a chat deleted elsewhere from one only it still has.
+            "deleted_session_ids": await crud.deleted_session_ids(conn),
         }
 
 

@@ -29,6 +29,7 @@ __all__ = [
     "list_sessions",
     "list_sessions_overview",
     "delete_session",
+    "deleted_session_ids",
     "clear_session_messages",
     "add_message",
     "delete_message",
@@ -227,7 +228,26 @@ async def delete_session(conn: aiosqlite.Connection, session_id: str) -> bool:
     async with immediate_transaction(conn):
         await conn.execute("DELETE FROM messages WHERE session_id = ?;", (session_id,))
         cursor = await conn.execute("DELETE FROM sessions WHERE id = ?;", (session_id,))
+        if cursor.rowcount > 0:
+            await conn.execute("INSERT OR REPLACE INTO deleted_sessions (id) VALUES (?);", (session_id,))
     return cursor.rowcount > 0
+
+
+async def deleted_session_ids(conn: aiosqlite.Connection, session_id: str | None = None) -> list[str]:
+    """Deleted chats that have not been brought back, optionally only the given one."""
+    query = "SELECT id FROM deleted_sessions d WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = d.id)"
+    params: tuple[str, ...] = ()
+    if session_id is not None:
+        query += " AND d.id = ?"
+        params = (session_id,)
+    try:
+        rows = await (await conn.execute(query + " ORDER BY d.deleted_at, d.id;", params)).fetchall()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError) as err:
+        # A database not set up yet (see get_or_create_session) has no deleted chats.
+        if "no such table" in str(err).lower():
+            return []
+        raise
+    return [row[0] for row in rows]
 
 
 async def clear_session_messages(conn: aiosqlite.Connection, session_id: str) -> bool:

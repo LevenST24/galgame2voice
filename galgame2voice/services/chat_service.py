@@ -309,6 +309,9 @@ class ChatService:
         # The caller holds an immediate transaction, so deletion cannot race this check and insertion.
         if require_existing_session and await crud.get_session(conn, session_id) is None:
             raise TurnUnavailableError("对话已被删除，请重新选择对话后再发送。")
+        # Another device or tab deleted it; restarting it here would forget the whole chat.
+        if await crud.deleted_session_ids(conn, session_id):
+            raise TurnUnavailableError("这个对话已经删除了，请刷新页面后新建对话。")
         sess_obj = await crud.get_or_create_session(conn, session_id)
         # A turn cut off by the process exiting leaves its question with no reply.
         # Sending the same question again answers that row instead of adding a copy.
@@ -478,6 +481,9 @@ class ChatService:
 
         except ConfigurationSelectionError as exc:
             yield {"event": "error", "data": chat_error_payload(exc)}
+        except TurnUnavailableError as exc:
+            # Raised before the turn starts: the chat is gone and nothing was saved.
+            yield {"event": "error", "data": {"error": str(exc), "error_code": "session_deleted"}}
         except Exception as exc:
             logger.error(
                 "Error in stream_chat pipeline (session_id=%s, character=%s, provider=%s): %s",

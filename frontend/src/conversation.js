@@ -301,6 +301,10 @@ export function createConversation({
         origin.messages.push(message);
         origin.updatedAt = Date.now();
       }
+      // Deleted on another device or tab: this question can never be answered here, so take it back.
+      if (errorCode === 'session_deleted' && !stored && origin?.messages.includes(userMessage)) {
+        origin.messages.splice(origin.messages.indexOf(userMessage), 1);
+      }
       let failedInline = Boolean(error && !stored && origin?.messages.includes(userMessage));
       if (failedInline) {
         /** @type {Record<string, any>} */ (userMessage).failed = { error, code: errorCode };
