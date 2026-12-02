@@ -68,7 +68,11 @@ class ScanResult:
 
 
 # Markdown bold (**真的**) is not part of a line: the textbox and the LOG would show the asterisks.
-_RE_MARKDOWN_BOLD = re.compile(r"(?<![A-Za-z0-9*])\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*(?![A-Za-z0-9*])")
+_RE_MARKDOWN_BOLD = re.compile(
+    r"(?<!\*)\*\*(?=[^\s*])(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+    r"((?:(?!\*\*).)+?)"
+    r"(?<=[^\s*])\*\*(?!\*)(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+)
 
 
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
