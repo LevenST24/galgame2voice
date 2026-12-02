@@ -97,6 +97,19 @@ def test_other_yuzusoft_heroines_phonetics():
     assert normalize_japanese_for_tts("風莉ちゃん") == "ふうりちゃん"
 
 
+@pytest.mark.parametrize("line", ["将来海外で働きたいな。", "本来海は苦手なの。", "未来海岸ってどこ？"])
+def test_kurumi_name_is_not_read_inside_words_ending_in_rai(line):
+    """将来/本来/未来 followed by 海 must not be voiced as 将くるみ外 etc."""
+    assert normalize_japanese_for_tts(line) == line
+
+
+def test_kurumi_name_is_still_read_on_its_own():
+    assert normalize_japanese_for_tts("来海ちゃん、おはよう！") == "くるみちゃん、おはよう！"
+    assert normalize_japanese_for_tts("来海、待って") == "くるみ、待って"
+    assert normalize_japanese_for_tts("ねえ来海") == "ねえくるみ"
+    assert normalize_japanese_for_tts("小雲雀来海です") == "こひばりくるみです"
+
+
 def test_vocatives_and_kinship():
     """Verifies honorifics and vocatives: お兄様, お兄, お姉様, お姉."""
     # お兄様 -> おにいさま
