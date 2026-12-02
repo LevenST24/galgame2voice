@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from galgame2voice.database.session import init_db
+from galgame2voice.database.session import get_db, init_db
+from galgame2voice.services import character_package_import
 from test_character_package_import import _make_package_bytes, _setup_app
 
 
@@ -102,6 +103,25 @@ async def test_replace_lets_the_package_take_over_the_own_voice(tmp_path, monkey
         assert own["gpt_weights_path"] == "characters/a/gpt.ckpt" and own["sovits_weights_path"] == "characters/a/sovits.pth"
         assert own["ref_audio_path"] == "characters/a/refs/gentle.wav"
 
+
+
+@pytest.mark.asyncio
+async def test_failed_replace_gives_the_own_voice_back(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        own_id = await _create_own_voice(client, tmp_path)
+
+        def fail_after_takeover(_pkg):
+            raise character_package_import._ImportValidationError("导入中途失败")
+
+        monkeypatch.setattr(character_package_import, "_package_missing_voice_weights", fail_after_takeover)
+        res = await _import(client, same_name="replace")
+        assert res.status_code == 422, res.text
+        own = (await _profiles(client))[own_id]
+        assert own["name"] == "爱丽丝" and own["system_prompt"] == "我自己写的人设"
+        async with get_db() as conn:
+            row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (own_id,))).fetchone()
+        assert row["package_id"] is None
 
 @pytest.mark.asyncio
 async def test_keep_both_renames_name_and_alias_own_voices(tmp_path, monkeypatch):
