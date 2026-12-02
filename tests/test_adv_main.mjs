@@ -141,6 +141,41 @@ test('real empty done offers retry while LOG stays open and reconciles the faile
   h.app.conversation.stop();
 });
 
+const stageErrorButtons = h => [...h.app.adv.stage.stage.querySelectorAll('.adv-error-btn')];
+test('a failed question still offers 重新发送 on the stage after visiting another chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  await h.stream.requests[0].onEnd('', { error: '无法连接本机服务', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  assert.deepEqual(stageErrorButtons(h).map(b => b.textContent), ['重新发送', '去设置']);
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.app.adv.player.state, 'error');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry, '回到这个会话后，舞台上仍应能重新发送没收到回复的问题');
+  retry.click();
+  assert.equal(h.stream.requests.length, 2);
+  assert.equal(h.stream.requests[1].prompt, '你好');
+  h.app.conversation.stop();
+});
+
+test('a failed question still offers 重新发送 after going home and entering the same chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  await h.stream.requests[0].onEnd('', { error: '无法连接本机服务', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  h.app.adv.prepareHome();
+  await h.app.switchSession('s_0', { enterFromHome: true });
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.ok(stageErrorButtons(h).some(b => b.textContent === '重新发送'));
+});
+
+test('a question cut off by switching chats before the reply started is shown as unanswered on return', async t => {
+  const h = setup(t); h.app.sendMessage('今天去哪玩？'); await tick();
+  await h.stream.requests[0].event('turn_started', { session_id: 's_0', user_message_id: 7 });
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.sessions[0].messages.at(-1).failed?.code, 'cancelled');
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.ok(stageErrorButtons(h).some(b => b.textContent === '重新发送'));
+});
+
 test('stored advEnabled false opens in ADV and all session switches reuse the stage', async t => {
   const h = setup(t);
   const original = h.app.adv;
@@ -623,7 +658,7 @@ test('startup sync discards interrupted partial assistant reply and retains comp
 });
 
 test('startup sync keeps the cached failed question when it is retried while history is still loading', async t => {
-  const { doc, root, toasts } = mountAdvDocument();
+  const { root, toasts } = mountAdvDocument();
 
   const session = localChatSession({
     id: 's_retry_during_history',
@@ -694,7 +729,7 @@ test('startup sync keeps the cached failed question when it is retried while his
   const question = storedActive().messages.at(-1);
   assert.equal(question.id, 'm_local_failed');
   app.adv.action('log');
-  const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(button => button.textContent === '重新发送');
+  const retryBtn = [...app.adv.backlog.element.querySelectorAll('.adv-error-btn')].find(button => button.textContent === '重新发送');
   assert.ok(retryBtn, '历史还在加载时，缓存里的失败问题应能从记录里重试');
   retryBtn.click();
   for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();

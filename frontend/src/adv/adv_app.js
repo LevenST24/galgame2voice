@@ -883,9 +883,10 @@ export function mountAdv(dom, deps) {
       if (sessionId !== undefined) drafts.set(sessionId, textbox.draft);
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       closeBgPanel();
-      closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
+      closeDrawer(); closeLog(); const idle = resetInput(); turnId = null; currentLine = null; failedUser = null;
       textbox.clearAnnouncement();
       textbox.setDraft(drafts.get(session?.id) || '');
+      offerUnansweredQuestion(idle);
     }
     sessionId = session?.id; characterKey = character?.id; boundProfileId = nextSettings.voiceProfileId; outfit = settings.advOutfit;
     player.setSettings(playerSettings());
@@ -949,6 +950,15 @@ export function mountAdv(dom, deps) {
     player.startTurn(idle); player.settle(idle, { ok: true });
     textbox.enterInput({ canSend: !controller.busy });
     return idle;
+  }
+  // A question that got no reply stays open: offer 重新发送 again whenever the
+  // stage comes back to its chat, unless the player has started a new draft.
+  function offerUnansweredQuestion(idle) {
+    const last = deps.getSession?.()?.messages?.at(-1);
+    if (last?.role !== 'user' || !last.failed || !controller.canRetry(last) || textbox.draft.trim()) return;
+    failedUser = last;
+    const failed = typeof last.failed === 'string' ? { error: last.failed } : last.failed;
+    player.settle(idle, { kind: 'error', error: { message: failed.error || '回复失败', code: failed.code } });
   }
   disposers.push(controller.on('turnstart', event => {
     update();
@@ -1081,7 +1091,8 @@ export function mountAdv(dom, deps) {
       configPanel.close({ revert: true }); closeBgPanel(); closeLog(); closeDrawer();
       renewBackgroundsIfExpiring();
       temporarySkip = false;
-      resetInput(); ++replayToken; turnId = null; currentLine = null;
+      const idle = resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
+      offerUnansweredQuestion(idle);
       sprite.suspend(); syncControls();
     },
     backgroundUrl: (id, time, work) => {
