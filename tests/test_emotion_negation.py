@@ -210,3 +210,22 @@ def test_not_okay_is_no_gentle_cue():
 ])
 def test_okay_the_best_laugh_and_anger_still_count(ja, emotion):
     assert classify_emotion("", ja) == emotion
+
+
+@pytest.mark.parametrize(
+    "zh,ja,emotion",
+    [
+        ("", "いきなり何よ！", "tsundere"),
+        ("", "やっぱりばかだね！", "shy"),
+        ("", "絶えない笑顔だね。", "happy"),
+        ("她看着哼了一声。", "", "tsundere"),
+    ],
+)
+def test_excluded_suffix_before_keyword_does_not_drop_cue(zh, ja, emotion):
+    assert detect_emotion_cue(zh, ja) == emotion
+
+
+def test_smug_fufun_is_no_gentle_cue():
+    assert detect_emotion_cue("", "ふふん、どう？すごいでしょ。") is None
+    assert detect_emotion_cue("", "ふふっ、そうね。") == "gentle"
+

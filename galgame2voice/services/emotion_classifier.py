@@ -76,6 +76,7 @@ _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
     # 何より is "above all"; ふんわり is "fluffy" and ふんばる "hang on".
     "何よ": ("り",),
     "ふん": ("ふん", "ふー", "♪", "わり", "ばる", "ばっ", "ばれ"),
+    "ふふ": ("ん",),
     # やったことある / やったら: the verb "did", not the cheer.
     "やった": ("こと", "ら"),
 }
@@ -290,7 +291,7 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
         flipped = (excluded and before.endswith(excluded)) or (excluded_after and after.startswith(excluded_after))
         # A repeated keyword (哼哼) is flipped by its own next copy, and also not affirmed by it.
-        if excluded_after and before.endswith(excluded_after):
+        if keyword in excluded_after and before.endswith(keyword):
             flipped = True
         if standalone_after is not None and after and after[0] not in standalone_after:
             flipped = True
