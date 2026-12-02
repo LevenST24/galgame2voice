@@ -75,6 +75,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   let errorCode = null;
   let receivedReply = false;
   let seenLineZero = false;
+  let seenLine = false;
   // Old servers cannot announce slow voice work. Keep a finite compatibility
   // window while retaining the original transport idle timeout per read.
   let progressPolicy = false;
@@ -140,7 +141,9 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
       error: error || null,
       errorCode: error ? errorCode : null,
       audioError,
-      japanese: fullJapanese || jaSentences.join(''),
+      // Without a final done, voiced sentences cover only part of a line reply.
+      // Leave it empty so the caller rebuilds it from every received line, as the server saves it.
+      japanese: fullJapanese || (seenLine && !doneMeta ? '' : jaSentences.join('')),
       audioUrls: [...audioUrls],
       chunks: audioChunks.map((c) => ({ ...c })),
       emotion: (doneMeta && doneMeta.emotion) || null,
@@ -346,6 +349,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
             finish(false, null);
             return;
           } else if (currentEvent === 'line') {
+            seenLine = true;
             if (json && json.index === 0) {
               if (seenLineZero) {
                 const keptChunks = audioChunks.filter((c) => typeof c.line !== 'number');

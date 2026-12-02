@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConversation } from '../frontend/src/conversation.js';
+import { mergeChatBackup } from '../frontend/src/chat_backup.js';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
 function presentationEvents(app) {
@@ -596,4 +597,54 @@ test('a voice progress frame tells the stage that the reply text is final', asyn
   assert.ok(received[0].messageId, 'the event names the reply it belongs to');
   assert.deepEqual(progress, [{ stage: 'thinking' }]);
   await request.onEnd('说完了');
+});
+
+const spokenLine = (index, zh, ja) => ({ index, zh, ja, emotion: 'gentle', act: {} });
+
+async function twoLinesFirstVoiced(app) {
+  app.conversation.send('你好');
+  const request = app.stream.requests[0];
+  await request.event('text', { delta_chinese: '早上好。' });
+  await request.event('line', spokenLine(0, '早上好。', 'おはよう。'));
+  await request.event('text', { delta_chinese: '今天也要加油哦。' });
+  await request.event('line', spokenLine(1, '今天也要加油哦。', '今日も頑張ってね。'));
+  await request.event('progress', { stage: 'voice' });
+  await request.event('audio_chunk', { index: 0, line: 0, audio_url: '/audio/a.wav', sentence: 'おはよう。', emotion: 'gentle' });
+  return request;
+}
+
+test('a reply stopped while its voice is made keeps the Japanese of every received line', async () => {
+  const app = setup({ voiceMode: true });
+  await twoLinesFirstVoiced(app);
+  app.conversation.stop();
+  await tick();
+  const reply = app.session.messages.at(-1);
+  assert.equal(reply.japanese, 'おはよう。今日も頑張ってね。');
+  // The server saved every completed line's Japanese for this stopped turn.
+  const serverExport = { format: 'galgame2voice.chat', version: 1, sessions: [{
+    id: 's', title: '你好', createdAt: 1, updatedAt: 2, settings: {}, messages: [
+      { id: 'm_101', role: 'user', content: '你好', japanese: '', ts: 1 },
+      { id: 'm_102', role: 'assistant', content: '早上好。今天也要加油哦。', japanese: 'おはよう。今日も頑張ってね。', ts: 1,
+        lines: [spokenLine(0, '早上好。', 'おはよう。'), spokenLine(1, '今天也要加油哦。', '今日も頑張ってね。')] },
+    ] }] };
+  const merged = mergeChatBackup(serverExport, { sessions: [app.session], activeId: 's', global: app.state.global });
+  assert.equal(merged.browserCopies, 0);
+});
+
+test('a reply that errors while its voice is made keeps the Japanese of every received line', async () => {
+  const app = setup({ voiceMode: true });
+  const request = await twoLinesFirstVoiced(app);
+  await request.onEnd('', { error: '回复连接提前结束' });
+  assert.equal(app.session.messages.at(-1).japanese, 'おはよう。今日も頑張ってね。');
+});
+
+test('a stopped reply without lines keeps the Japanese of its voiced sentences', async () => {
+  const app = setup({ voiceMode: true });
+  app.conversation.send('旧格式');
+  const request = app.stream.requests[0];
+  await request.onChunk('早上好。');
+  await request.event('audio_chunk', { index: 0, audio_url: '/audio/a.wav', sentence: 'おはよう。' });
+  app.conversation.stop();
+  await tick();
+  assert.equal(app.session.messages.at(-1).japanese, 'おはよう。');
 });
