@@ -89,9 +89,10 @@ function decideAction(event, context) {
 
   // Handle keydown events
   if (event.type === 'keydown') {
-    // Hold Ctrl for temporary skip
+    // Hold Ctrl for temporary skip. Not behind an open LOG or panel: Ctrl+C there copies text,
+    // and must not fast-forward the lines behind it.
     if (event.key === 'Control') {
-      if (event.repeat) return null;
+      if (event.repeat || overlayOpen) return null;
       if (!inInput) {
         return 'skip-hold-start';
       }
