@@ -291,6 +291,8 @@ export function createSpriteView({
   faceSlot.appendChild(faceImgB);
 
   documentObj.addEventListener?.('visibilitychange', refreshAnimation);
+  // rAF never runs in a hidden or minimised page; commit at once there.
+  const nextFrame = fn => (documentObj.hidden ? (fn(), null) : raf(fn));
 
   // Layer containers exist only once a layered pack draws, so whole-image packs
   // keep exactly the DOM they had before.
@@ -700,7 +702,7 @@ export function createSpriteView({
       const height = decoded.naturalHeight || decoded.height;
       const { stageStyle, faceStyle, anchor, centerX } = computeFraming(currentCostume, width, height);
       updateStagingBounds(currentCostume, width, height, anchor, centerX, Boolean(options.reducedMotion));
-      request.frame = raf(() => {
+      request.frame = nextFrame(() => {
         request.frame = null;
         if (!current()) return;
         const stageBack = activeSlot === 'A' ? stageImgB : stageImgA;
@@ -759,7 +761,7 @@ export function createSpriteView({
       if (!current()) return;
       const framing = computeFraming(plan.look, plan.crop.width, plan.crop.height);
       updateStagingBounds(plan.look, plan.crop.width, plan.crop.height, framing.anchor, framing.centerX, Boolean(options.reducedMotion));
-      request.frame = raf(() => {
+      request.frame = nextFrame(() => {
         request.frame = null;
         if (!current()) return;
         // The decoded images become the layer elements, so finishing the

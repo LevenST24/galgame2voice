@@ -874,6 +874,30 @@ test('error action listeners are disposed on replacement and clearing', t => {
   assert.equal(h.app.stage.stage.querySelector('.adv-error-actions').children.length, 0);
 });
 
+for (const end of ['done', 'error']) test(`AUTO finishing the reply (${end}) in a hidden tab leaves the last line's face on stage`, async t => {
+  const payload = portrait('/smile.png');
+  payload.sprites.uniform.cry = { file: '/cry.png', width: 800, height: 1600 };
+  payload.faces.cry = { primary: 'sad' }; payload.expressionSets.sad = [{ id: 'cry' }];
+  const h = setup(t, { loadPortrait: async () => payload, settings: { advTextIntervalMs: 0 } });
+  const resolveLoads = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); };
+  await microtasks(); await resolveLoads(); h.flush();
+  h.start(); h.line(0, { emotion: 'gentle' }); h.audioEvent(0); h.line(1, { emotion: 'sad' }); h.audioEvent(1);
+  await resolveLoads(); h.flush();
+  assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/smile.png');
+  h.app.action('auto');
+  // The player switches window: the page stops running animation frames.
+  h.doc.hidden = true; h.doc.dispatchEvent({ type: 'visibilitychange' });
+  if (end === 'done') h.done();
+  h.endVoice('ended'); await microtasks(); h.clock.tick(6000); await resolveLoads();
+  assert.equal(h.app.player.currentIndex, 1);
+  if (end === 'error') h.done('error');
+  else { h.endVoice('ended'); await microtasks(); h.clock.tick(6000); await resolveLoads(); }
+  assert.equal(h.app.player.state, end === 'done' ? 'input' : 'error');
+  h.doc.hidden = false; h.doc.dispatchEvent({ type: 'visibilitychange' });
+  h.flush(); await resolveLoads(); h.flush();
+  assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/cry.png');
+});
+
 test('empty outfit immediately restores the pack default after a non-default outfit', async t => {
   const payload = portrait(); payload.costumes.push({ id: 'other' });
   payload.sprites.other = { smile: { file: '/other.png', width: 800, height: 1600 } };
