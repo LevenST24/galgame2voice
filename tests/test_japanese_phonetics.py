@@ -115,6 +115,34 @@ def test_vocatives_and_kinship():
     assert normalize_japanese_for_tts("お姉、ちょっと聞いて！") == "おねえ、ちょっと聞いて！"
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("お兄のバカ！", "おにいのバカ！"),
+    ("お兄の部屋、入っていい？", "おにいの部屋、入っていい？"),
+    ("お兄だって知ってるでしょ？", "おにいだって知ってるでしょ？"),
+    ("お兄なんて知らない！", "おにいなんて知らない！"),
+    ("お兄へ。", "おにいへ。"),
+    ("お兄まで来たの？", "おにいまで来たの？"),
+    ("お姉の服、借りたよ。", "おねえの服、借りたよ。"),
+    ("お姉だって怒るよ？", "おねえだって怒るよ？"),
+])
+def test_onii_and_onee_are_read_before_any_particle(line, expected):
+    """お兄の / お兄だって / お兄なんて / お兄へ must not be voiced as オアニ…."""
+    assert normalize_japanese_for_tts(line) == expected
+
+
+@pytest.mark.parametrize("line", [
+    "お兄ちゃん、大好き！",
+    "お兄さん、こんにちは",
+    "お兄貴、行くぞ",
+    "お兄上はお元気ですか",
+    "お兄ぃ！",
+    "お姉ちゃんの服",
+    "お姉さん、ありがとう",
+])
+def test_onii_and_onee_leave_compound_forms_alone(line):
+    assert normalize_japanese_for_tts(line) == line
+
+
 def test_inline_furigana_resolution():
     """Verifies inline furigana extraction: 漢字（ふりがな） -> ふりがな."""
     assert normalize_japanese_for_tts("乃愛（のあ）") == "のあ"
