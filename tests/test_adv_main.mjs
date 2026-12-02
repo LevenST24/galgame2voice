@@ -15,6 +15,14 @@ import { getErrorMessage } from '../frontend/src/request.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const ENGINE_NOT_LOADED = '语音模型尚未加载。请在「全局设置 → 状态诊断」检查语音状态。';
+const CUT = { error: '对话已中断，未收到回复', code: 'cancelled' };
+const settle = async (n = 5) => { for (let i = 0; i < n; i++) await tick(); };
+const contents = messages => messages.map(m => m.content);
+const savedSession = (storage, id) => JSON.parse(storage.get('gal2voice.chat.v1')).sessions.find(s => s.id === id);
+const portrait = id => ({ enabled: true, defaultCostume: `outfit_${id}`, costumes: [{ id: `outfit_${id}` }],
+  sprites: { [`outfit_${id}`]: { smile: { file: `/art_${id}.png`, width: 100, height: 200 } } },
+  faces: { smile: { primary: 'gentle' } }, expressionSets: { gentle: [{ id: 'smile' }] } });
+
 async function homeVoiceFixture(t, { status = 502, defer = false } = {}) {
   storedState.sessions = [1, 2].map(id => ({ id: `home_${id}`, title: '假会话', updatedAt: id,
     settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: id }, messages: [{ role: 'user', content: '你好' }] }));
@@ -230,9 +238,6 @@ test('offline voice engine cannot block ADV art or let an old engine completion 
     settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: id } }));
   storedState.activeId = 'art_2';
   let finishSwitch;
-  const portrait = id => ({ enabled: true, defaultCostume: `outfit_${id}`, costumes: [{ id: `outfit_${id}` }],
-    sprites: { [`outfit_${id}`]: { smile: { file: `/art_${id}.png`, width: 100, height: 200 } } },
-    faces: { smile: { primary: 'gentle' } }, expressionSets: { gentle: [{ id: 'smile' }] } });
   const h = setup(t, { callbacks: { state: storedState, getActive: storedActive, getSession: storedSession, getVoiceProfiles },
     fetch: async (url, options = {}) => {
       if (url === '/api/voice/profiles') return Response.json({ profiles: [{ id: 2, name: '甲' }, { id: 3, name: '乙' }], active_profile_id: null });
@@ -320,7 +325,6 @@ test('real startup wiring silences both startup switches and all-session entry r
   assert.equal(toasts.querySelector('.toast-action-btn').textContent, '检查运行状态');
 });
 
-
 test('a startup voice switch that fails before home opens stays quiet', async t => {
   // The switch starts before the session sync, and a stopped engine answers at once.
   const sessions = [{ id: 'early_home', title: '假启动会话', settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 },
@@ -340,527 +344,73 @@ test('a startup voice switch that fails before home opens stays quiet', async t 
       return Response.json({ sessions: [], has_more: false, providers: [], backgrounds: [] });
     },
   });
-  for (let i = 0; i < 5; i++) await tick();
+  await settle();
   assert.deepEqual(switches, [1]); assert.equal(home, undefined);
   assert.equal(toasts.children.length, 0);
-  releaseSync(); await app.ready; for (let i = 0; i < 5; i++) await tick();
+  releaseSync(); await app.ready; await settle();
   assert.deepEqual(switches, [1, 1]); assert.equal(home.isOpen, true);
   assert.equal(toasts.children.length, 0);
 });
-
-test('startup sync reloads session history when server has more messages than local copy (refresh keeps server reply)', async t => {
-  const { session, doc, storage, app } = await bootActiveHistory(t, {
-    id: 's_refresh', title: '晚上的对话', updatedAt: 1_700_000_100_000,
-    messages: [{ id: 'm_local_user', role: 'user', content: '今天去哪', ts: 1_700_000_100_000 }],
-    updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '去江边走走吧',
-    historyMessages: [
-      srv(10, 'user', '今天去哪'),
-      srv(11, 'assistant', '去江边走走吧', '海辺へ', '2024-06-01 00:00:02'),
-    ],
-  });
-
-  // 1. 断言首页最后一句包含服务端已保存的回复
-  const homeQuote = doc.querySelector('.home-quote')?.textContent || '';
-  assert.ok(homeQuote.includes('去江边走走吧'), `首页最后一句应包含「去江边走走吧」，实际为: "${homeQuote}"`);
-
-  // 2. 点击「接着聊 →」进入对话
-  const continueBtn = doc.querySelector('.home-continue');
-  assert.ok(continueBtn, '应存在继续对话按钮');
-  continueBtn.click();
-  for (let i = 0; i < 5; i++) await tick();
-
-  // 3. 断言活动对话包含服务端已保存的回复
-  const activeSession = storedActive();
-  const shownContents = activeSession.messages.map(m => m.content);
-  assert.deepEqual(shownContents, ['今天去哪', '去江边走走吧'], '对话消息列表应包含服务端回复');
-
-  // 4. 打开 LOG，断言 LOG 包含两句
-  app.adv.action('log');
-  for (let i = 0; i < 5; i++) await tick();
-  const logEntries = [...doc.querySelectorAll('.adv-log-primary')].map(el => el.textContent).join(' ');
-  assert.ok(logEntries.includes('今天去哪') && logEntries.includes('去江边走走吧'),
-    `LOG 历史应包含用户和助手两句，实际为: "${logEntries}"`);
-
-  // 5. 断言 localStorage 中也是两句且包含服务端回复
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedSession = storedJson.sessions.find(s => s.id === session.id);
-  assert.equal(storedSession.messages.length, 2, 'localStorage 里应包含两条消息');
-  assert.equal(storedSession.messages[0].content, '今天去哪');
-  assert.equal(storedSession.messages[1].content, '去江边走走吧');
-});
-
-test('startup sync resets messages of non-active session when server has more messages and loads on switch', async t => {
-  const activeSession = localChatSession({
-    id: 's_active',
-    title: '当前会话',
-    updatedAt: 1_700_000_100_000,
-    messages: [
-      { id: 'm_1', role: 'user', content: '你好' },
-      { id: 'm_2', role: 'assistant', content: '你好呀' },
-    ],
-  });
-  const otherSession = localChatSession({
-    id: 's_other',
-    title: '另一个对话',
-    updatedAt: 1_700_000_200_000,
-    messages: [{ id: 'm_local_user2', role: 'user', content: '晚饭吃什么', ts: 1_700_000_200_000 }],
-  });
-  const serverSessions = [
-    chatServer(activeSession, {
-      updated_at: '2024-06-01 00:00:01',
-      message_count: 2,
-      last_message: '你好呀',
-    }),
-    chatServer(otherSession, {
-      updated_at: '2024-06-01 00:00:03',
-      message_count: 2,
-      last_message: '吃拉面吧',
-    }),
-  ];
-  const { storage, app } = await bootSyncedChat(t, {
-    sessions: [activeSession, otherSession],
-    activeId: activeSession.id,
-    serverSessions,
-    history(target) {
-      if (!target.includes('session_id=s_other')) return undefined;
-      return historyPayload(otherSession, {
-        oldest_id: 20,
-        count: 2,
-        messages: [
-          { id: 20, role: 'user', content_chinese: '晚饭吃什么', content_japanese: '', created_at: '2024-06-01 00:00:02' },
-          { id: 21, role: 'assistant', content_chinese: '吃拉面吧', content_japanese: 'ラーメン', created_at: '2024-06-01 00:00:03' },
-        ],
-      });
-    },
-  });
-
-  // 1. 验证 actions.listSessions() 中 s_other 的 lastLine 来自服务端
-  const sessionsList = app.actions.listSessions();
-  const listedOther = sessionsList.find(s => s.id === otherSession.id);
-  assert.equal(listedOther.lastLine, '吃拉面吧', '非活动会话在未切换时应展示服务端的 lastLine');
-
-  // 2. 切换到 s_other
-  await app.actions.loadSession(otherSession.id);
-  for (let i = 0; i < 5; i++) await tick();
-
-  // 3. 断言切换后成功加载历史
-  const loadedOther = storedSession(otherSession.id);
-  assert.equal(loadedOther.messages.length, 2, '切换后应拉取并保存完整消息');
-  assert.equal(loadedOther.messages[0].content, '晚饭吃什么');
-  assert.equal(loadedOther.messages[1].content, '吃拉面吧');
-
-  // 4. 断言 localStorage 也是两句
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedOther = storedJson.sessions.find(s => s.id === otherSession.id);
-  assert.equal(storedOther.messages.length, 2, 'localStorage 里 s_other 应包含两条消息');
-  assert.equal(storedOther.messages[1].content, '吃拉面吧');
-});
-
-test('startup sync failure retains local messages in memory and storage, and retrying reloads server reply', async t => {
-  let historyShouldFail = true;
-  const { session, storage, app } = await bootActiveHistory(t, {
-    id: 's_fail_then_retry', title: '网络抖动的对话', updatedAt: 1_700_000_100_000,
-    messages: [{ id: 'm_local_user', role: 'user', content: '今天去哪', ts: 1_700_000_100_000 }],
-    updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '去江边走走吧',
-    prepareHistory(built) {
-      return () => {
-        if (historyShouldFail) throw new Error('网络连接超时');
-        return historyPayload(built, {
-          oldest_id: 10, count: 2,
-          messages: [
-            srv(10, 'user', '今天去哪'),
-            srv(11, 'assistant', '去江边走走吧', '海辺へ', '2024-06-01 00:00:02'),
-          ],
-        });
-      };
-    },
-  });
-
-  // 1. 历史请求失败后：内存中本地原消息保留
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 1, '历史加载失败时，内存中本地消息应保留');
-  assert.equal(activeSession.messages[0].content, '今天去哪');
-
-  // 2. 存下来的状态（localStorage）也还在
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedSessionData = storedJson.sessions.find(s => s.id === session.id);
-  assert.equal(storedSessionData.messages.length, 1, '历史加载失败时，localStorage 中本地消息应保留');
-  assert.equal(storedSessionData.messages[0].content, '今天去哪');
-
-  // 3. 之后再次加载成功（模拟恢复连接后点击会话或继续聊天）
-  historyShouldFail = false;
-  await app.actions.loadSession(session.id);
-  for (let i = 0; i < 5; i++) await tick();
-
-  // 4. 补上服务端多出的回复
-  assert.equal(activeSession.messages.length, 2, '重试成功后应补回服务端回复');
-  assert.equal(activeSession.messages[0].content, '今天去哪');
-  assert.equal(activeSession.messages[1].content, '去江边走走吧');
-
-  const reStoredJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const reStoredSession = reStoredJson.sessions.find(s => s.id === session.id);
-  assert.equal(reStoredSession.messages.length, 2, '重试成功后 localStorage 应保存完整两条消息');
-  assert.equal(reStoredSession.messages[1].content, '去江边走走吧');
-});
-
-for (const c of [
-  {
-    label: 'unpersisted duplicate text', id: 's_voice_duplicate', updatedAt: 1_700_000_200_000, voiceKey: 'user_m_user_1', dur: 2.0,
-    messages: [
-      localMsg('m_user_1', 'user', '今天去哪', { voiceKey: 'user_m_user_1', dur: 2.0, ts: 1_700_000_100_000 }),
-      localMsg('m_assistant_1', 'assistant', '去公园吧', { ts: 1_700_000_150_000 }),
-      localMsg('m_user_2', 'user', '今天去哪', { ts: 1_700_000_200_000 }),
-    ],
-  },
-  {
-    label: 'matching serverMessageId', id: 's_voice_id_pair', updatedAt: 1_700_000_100_000, voiceKey: 'user_m_10', dur: 2.5,
-    messages: [
-      storedLine('m_10', 10, 'user', '今天去哪', { voiceKey: 'user_m_10', dur: 2.5, ts: 1_700_000_100_000 }),
-      storedLine('m_11', 11, 'assistant', '去公园吧', { ts: 1_700_000_150_000 }),
-    ],
-  },
-]) {
-  test(`startup sync pairs voiceKey onto the first duplicate user prompt: ${c.label}`, async t => {
-    const { session, storage } = await bootActiveHistory(t, {
-      id: c.id, title: '重复消息的对话', updatedAt: c.updatedAt, messages: c.messages,
-      updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '不是刚去过公园吗',
-      historyMessages: [
-        srv(10, 'user', '今天去哪'),
-        srv(11, 'assistant', '去公园吧', '', '2024-06-01 00:00:01'),
-        srv(12, 'user', '今天去哪', '', '2024-06-01 00:00:02'),
-        srv(13, 'assistant', '不是刚去过公园吗', '', '2024-06-01 00:00:03'),
-      ],
-    });
-    const activeSession = storedActive();
-    assert.equal(activeSession.messages.length, 4);
-    assert.equal(activeSession.messages[0].id, 'm_10');
-    assert.equal(activeSession.messages[2].id, 'm_12');
-    for (const msgs of [activeSession.messages, JSON.parse(storage.get('gal2voice.chat.v1')).sessions.find(s => s.id === session.id).messages]) {
-      assert.equal(msgs[0].voiceKey, c.voiceKey);
-      assert.equal(msgs[0].dur, c.dur);
-      assert.equal(msgs[2].voiceKey, undefined);
-    }
-  });
-}
-
-test('title screen excerpt presents server last_message when multi-turn session is behind server', async t => {
-  const { session, doc, app } = await bootActiveHistory(t, {
-    id: 's_multiturn_behind', title: '多轮会话', updatedAt: 1_700_000_200_000,
-    messages: [
-      { id: 'm_1', role: 'user', content: '第一问' },
-      { id: 'm_2', role: 'assistant', content: '第一答' },
-      { id: 'm_3', role: 'user', content: '第二问' },
-    ],
-    updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '第二答',
-    history() { throw new Error('网络连接超时'); },
-  });
-
-  // 1. 验证 actions.listSessions() 中该会话的 excerpt 来自服务端的 lastLine，并且对应最后的 user 提问
-  const sessionsList = app.actions.listSessions();
-  const listed = sessionsList.find(s => s.id === session.id);
-  assert.equal(listed.lastLine, '第二答');
-  assert.equal(listed.excerpt.zh, '第二答', '多轮会话落后于服务端时，excerpt 应展示服务端的最新回复');
-  assert.equal(listed.excerpt.user, '第二问', '多轮会话落后于服务端时，excerpt.user 应对应触发该回复的第二问');
-
-  // 2. 首页 quote 也是服务端的最新回复
-  const homeQuote = doc.querySelector('.home-quote')?.textContent || '';
-  assert.ok(homeQuote.includes('第二答'), `首页台词应包含服务端回复「第二答」，实际为: "${homeQuote}"`);
-});
-
-test('startup sync pulls history and retains failed question at end when server adds message after retention', async t => {
-  const { session, storage, app } = await bootActiveHistory(t, {
-    id: 's_failed_retained_more', title: '失败消息保留后服务端再多一条', updatedAt: 1_700_000_100_000,
-    messages: [
-      { id: 'm_1', serverMessageId: 1, role: 'user', content: '第一问', ts: 1_700_000_050_000 },
-      { id: 'm_2', serverMessageId: 2, role: 'assistant', content: '第一答', ts: 1_700_000_080_000 },
-      { id: 'm_3', serverMessageId: 3, role: 'user', content: '第二问', ts: 1_700_000_085_000 },
-      { id: 'm_4', serverMessageId: 4, role: 'assistant', content: '第二答', ts: 1_700_000_090_000 },
-      localMsg('m_local_failed', 'user', '失败的问题', { failed: { error: '网络连接失败', code: 'NETWORK_ERROR' }, ts: 1_700_000_100_000 }),
-    ],
-    updated_at: '2024-06-01 00:00:04', message_count: 5, last_message: '第三问',
-    historyMessages: qaHistory(['第一问', '第一答', '第二问', '第二答', '第三问']),
-  });
-
-  const activeSession = storedActive();
-  // 1. 保留失败提问之后服务端再多 1 条，刷新仍会拉历史且失败提问仍在末尾
-  assert.equal(activeSession.messages.length, 6, '会话应包含服务端5条加本地末尾失败的1条');
-  const msg5 = activeSession.messages[4];
-  assert.equal(msg5.serverMessageId, 5);
-  assert.equal(msg5.content, '第三问');
-  const lastMsg = activeSession.messages[5];
-  assert.equal(lastMsg.id, 'm_local_failed');
-  assert.equal(lastMsg.role, 'user');
-  assert.equal(lastMsg.content, '失败的问题');
-  assert.deepEqual(lastMsg.failed, { error: '网络连接失败', code: 'NETWORK_ERROR' });
-
-  // 2. 存下来的状态里也在
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedSessionData = storedJson.sessions.find(s => s.id === session.id);
-  assert.equal(storedSessionData.messages.length, 6);
-  assert.equal(storedSessionData.messages[5].id, 'm_local_failed');
-  assert.deepEqual(storedSessionData.messages[5].failed, { error: '网络连接失败', code: 'NETWORK_ERROR' });
-
-  // 3. 重试入口可用
-  assert.equal(app.conversation.canRetry(lastMsg), true, '末尾失败问题的重试入口应可用');
-});
-
-test('startup sync discards interrupted partial assistant reply and retains complete server reply without duplication', async t => {
-  await bootActiveHistory(t, {
-    id: 's_interrupted_assistant', title: '打断的半截回复', updatedAt: 1_700_000_100_000,
-    messages: [
-      { id: 'm_1', serverMessageId: 1, role: 'user', content: '今天去哪', ts: 1_700_000_050_000 },
-      { id: 'm_stream_interrupted', role: 'assistant', content: '去公园', ts: 1_700_000_080_000 },
-    ],
-    updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '明天下午两点',
-    historyMessages: qaHistory(['今天去哪', '去公园散步吧，天气很好。', '什么时候去', '明天下午两点']),
-  });
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 4);
-  assert.equal(activeSession.messages[1].content, '去公园散步吧，天气很好。');
-  const interruptedExists = activeSession.messages.some(m => m.id === 'm_stream_interrupted' || m.content === '去公园');
-  assert.equal(interruptedExists, false, '被打断的半截助手回复不应与服务端完整回复同时出现');
-});
-
-test('startup sync keeps the cached failed question when it is retried while history is still loading', async t => {
-  const { doc, root, toasts } = mountAdvDocument();
-
-  const session = localChatSession({
-    id: 's_retry_during_history',
-    title: '历史未返回时重试',
-    updatedAt: 1_700_000_100_000,
-    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 },
-    messages: [
-      { id: 'm_1', serverMessageId: 1, role: 'user', content: '第一问', ts: 1_700_000_050_000 },
-      { id: 'm_2', serverMessageId: 2, role: 'assistant', content: '第一答', ts: 1_700_000_080_000 },
-      localMsg('m_local_failed', 'user', '失败的问题', { failed: { error: '网络连接失败', code: 'NETWORK_ERROR' }, ts: 1_700_000_100_000 }),
-    ],
-  });
-  const server = chatServer(session, {
-    voice_profile_id: 1,
-    updated_at: '2024-06-01 00:00:03',
-    message_count: 4,
-    last_message: '第二答',
-  });
-
-  const storage = installChatStorage(storedSessionSnapshot(session));
-  installAdvHost();
-
-  let releaseHistory = () => {};
-  const historyGate = new Promise(resolve => {
-    releaseHistory = () => { releaseHistory = () => {}; resolve(); };
-  });
-  let markHistoryHung;
-  const historyHung = new Promise(resolve => { markHistoryHung = resolve; });
-  const streamRequests = [];
-
-  globalThis.window.fetch = async (url, options = {}) => {
-    const target = String(url);
-    if (target.includes('/api/chat/sessions')) {
-      return Response.json({ sessions: [server], has_more: false, count: 1 });
-    }
-    if (target.includes('/api/chat/history')) {
-      markHistoryHung();
-      await historyGate;
-      return Response.json(historyPayload(session, {
-        oldest_id: 1, count: 4, messages: qaHistory(['第一问', '第一答', '第二问', '第二答']),
-      }));
-    }
-    if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests, { events: true });
-    return startupApiFallback(target);
-  };
-  globalThis.fetch = (...args) => globalThis.window.fetch(...args);
-
-  let app;
-  t.after(async () => {
-    releaseHistory();
-    try { app?.conversation.stop(); app?.adv?.unmount(); } catch { /* already stopped */ }
-    for (const toast of toasts.children) clearTimeout(toast._timer);
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
-  });
-
-  app = initApp({
-    dom: { advRoot: root },
-    renderSessionList() {},
-  });
-
-  await historyHung;
-  await tick();
-
-  const question = storedActive().messages.at(-1);
-  assert.equal(question.id, 'm_local_failed');
-  app.adv.action('log');
-  const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(button => button.textContent === '重新发送');
-  assert.ok(retryBtn, '历史还在加载时，缓存里的失败问题应能从记录里重试');
-  retryBtn.click();
-  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
-  assert.equal(streamRequests.length, 1, '重试应向 /api/chat/stream 发出请求');
-  assert.equal(streamRequests[0].prompt, '失败的问题');
-  assert.equal(question.failed, undefined, '重试会清掉失败标记，但问题本身还在');
-  assert.equal(storedActive().messages.at(-1), question);
-
-  releaseHistory();
-  await app.ready;
-  for (let i = 0; i < 5; i++) await tick();
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 3, '加载期间重试后，过期的历史不应替换本地消息');
-  assert.equal(activeSession.messages.at(-1), question, '正在重试的问题应仍是原来那一条');
-  assert.equal(activeSession.messages.some(m => m.content === '第二问' || m.content === '第二答'), false);
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedSessionData = storedJson.sessions.find(s => s.id === session.id);
-  assert.equal(storedSessionData.messages.length, 3);
-  assert.equal(storedSessionData.messages.at(-1).id, 'm_local_failed');
-  assert.equal(app.conversation.busy, true, '重试应仍在生成回复');
-  await streamRequests[0].event('line', { index: 0, zh: '重试后的回复', ja: '', emotion: 'gentle', act: {} });
-  assert.equal(app.adv.player.state, 'waiting_audio', '放行过期历史后，重试的台词应继续显示');
-  assert.equal(storedActive().messages.at(-1), question);
-});
-
 
 function mountAdvDocument() {
   const doc = fakeDocument();
   globalThis.document = doc;
   doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
-  const root = doc.createElement('div');
-  root.id = 'advRoot';
-  doc.body.appendChild(root);
-  const toasts = doc.createElement('div');
-  toasts.id = 'toastRoot';
-  doc.body.appendChild(toasts);
-  return { doc, root, toasts };
+  const make = id => { const node = doc.body.appendChild(doc.createElement('div')); node.id = id; return node; };
+  return { doc, root: make('advRoot'), toasts: make('toastRoot') };
 }
 
 function installChatStorage(snapshot) {
   const storage = new Map([['gal2voice.chat.v1', JSON.stringify(snapshot)]]);
-  globalThis.localStorage = {
-    getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
-    removeItem: key => storage.delete(key),
-  };
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   return storage;
 }
 
-function installAdvHost() {
-  globalThis.location = { origin: 'http://127.0.0.1:8000' };
-  globalThis.window = {
-    innerWidth: 1280,
-    location: { search: '', hash: '', origin: 'http://127.0.0.1:8000' },
-    sessionStorage: { getItem: () => '', setItem() {}, removeItem() {} },
-    prompt: () => null,
-  };
-}
-
-function assignAdvWindow(fetchImpl) {
-  globalThis.window = {
-    innerWidth: 1280,
-    location: { search: '', hash: '', origin: 'http://127.0.0.1:8000' },
-    sessionStorage: { getItem: () => '', setItem() {}, removeItem() {} },
-    prompt: () => null,
-    fetch: fetchImpl,
-  };
+function installAdvWindow(fetchImpl, origin = 'http://127.0.0.1:8000') {
+  globalThis.location = { origin };
+  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '', origin },
+    sessionStorage: { getItem: () => '', setItem() {}, removeItem() {} }, prompt: () => null, fetch: fetchImpl };
   globalThis.fetch = (...args) => globalThis.window.fetch(...args);
-}
-
-function installAdvWindow(fetchImpl) {
-  globalThis.location = { origin: 'http://127.0.0.1:8000' };
-  assignAdvWindow(fetchImpl);
 }
 
 function startupApiFallback(target, { providers = 'demo', engineStatus = true } = {}) {
   if (target.includes('/api/voice/profiles')) return Response.json({ profiles: [], active_profile_id: null });
   if (target.includes('/api/providers')) {
-    if (providers === 'demo') {
-      return Response.json({
-        providers: [{ id: 'p1', name: '测试模型', api_key: 'sk-test', chat_model: 'gpt-4o', is_active: true }],
-        active_provider: 'p1',
-      });
-    }
-    return Response.json({ providers: [], active_provider: null });
+    return Response.json(providers === 'demo'
+      ? { providers: [{ id: 'p1', name: '测试模型', api_key: 'sk-test', chat_model: 'gpt-4o', is_active: true }], active_provider: 'p1' }
+      : { providers: [], active_provider: null });
   }
   if (target.includes('/api/backgrounds')) return Response.json({ backgrounds: [] });
   if (engineStatus && target.includes('/api/system/engine-status')) return Response.json({ state: 'ready' });
   return Response.json({});
 }
 
-async function bootAdvApp(t, { root, toasts, onCleanup } = {}) {
-  const app = initApp({ dom: { advRoot: root }, renderSessionList() {} });
-  t.after(() => {
+// initApp with cleanup that stops it and removes the installed globals.
+function startApp(t, toasts, options, { before, after } = {}) {
+  const app = initApp({ renderSessionList() {}, ...options });
+  t.after(async () => {
+    await before?.();
     try { app.conversation.stop(); app.adv?.unmount(); } catch {}
     for (const toast of toasts.children) clearTimeout(toast._timer);
-    if (onCleanup) onCleanup();
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
+    after?.();
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
   });
-  await app.ready;
-  for (let i = 0; i < 5; i++) await tick();
   return app;
 }
 
-function storedSessionSnapshot(session) {
-  return { sessions: [session], activeId: session.id, global: { ...DEFAULT_GLOBAL } };
-}
+const localChatSession = ({ id, title, createdAt = 1_700_000_000_000, updatedAt, settings, messages, ...extra }) =>
+  ({ id, title, createdAt, updatedAt, ...extra, settings: settings ?? { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null }, messages });
 
-function localChatSession({
-  id, title, createdAt = 1_700_000_000_000, updatedAt, settings, messages, ...extra
-}) {
-  return {
-    id,
-    title,
-    createdAt,
-    updatedAt,
-    ...extra,
-    settings: settings ?? { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null },
-    messages,
-  };
-}
+const chatServer = (session, { voice_profile_id = null, created_at = '2024-06-01 00:00:00', updated_at, message_count, last_message } = {}) =>
+  ({ id: session.id, title: session.title, voice_profile_id, created_at, updated_at, message_count, last_message, settings: { ...session.settings } });
 
-function chatServer(session, {
-  voice_profile_id = null,
-  created_at = '2024-06-01 00:00:00',
-  updated_at,
-  message_count,
-  last_message,
-} = {}) {
-  return {
-    id: session.id,
-    title: session.title,
-    voice_profile_id,
-    created_at,
-    updated_at,
-    message_count,
-    last_message,
-    settings: { ...session.settings },
-  };
-}
-
-function historyPayload(sessionOrId, { has_more = false, oldest_id, count, messages }) {
-  return {
-    session_id: typeof sessionOrId === 'string' ? sessionOrId : sessionOrId.id,
-    has_more,
-    oldest_id,
-    count,
-    messages,
-  };
-}
+const historyPayload = (sessionOrId, { has_more = false, oldest_id, count, messages }) =>
+  ({ session_id: typeof sessionOrId === 'string' ? sessionOrId : sessionOrId.id, has_more, oldest_id, count, messages });
 
 function openChatStream(target, options, streamRequests, { events = false } = {}) {
-  let output;
-  let started = false;
-  const body = new ReadableStream({
-    start(controller) { output = controller; started = true; },
-    cancel() { try { output?.close(); } catch {} },
-  });
-  options.signal?.addEventListener('abort', () => {
-    try { output?.close(); } catch {}
-  }, { once: true });
+  let output, started = false;
+  const body = new ReadableStream({ start(controller) { output = controller; started = true; }, cancel() { try { output?.close(); } catch {} } });
+  options.signal?.addEventListener('abort', () => { try { output?.close(); } catch {} }, { once: true });
   const request = { url: target, prompt: JSON.parse(options.body).prompt };
   if (events) {
     const encoder = new TextEncoder();
@@ -873,34 +423,20 @@ function openChatStream(target, options, streamRequests, { events = false } = {}
   streamRequests.push(request);
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }
+const streamRoute = (streamRequests, options) => (target, init) =>
+  (target.includes('/api/chat/stream') ? openChatStream(target, init, streamRequests, options) : undefined);
 
-// Document, stored sessions, startup fetch, then initApp. mode "window" installs the fetch
-// with location; the default matches installAdvHost plus window.fetch.
-async function bootSyncedChat(t, {
-  sessions,
-  activeId,
-  serverSessions,
-  count,
-  history,
-  fallback,
-  routes,
-  mode = 'host',
-  beforeBoot,
-  onCleanup,
-} = {}) {
+// Document, stored sessions and a startup fetch (routes, then the session list, history and
+// fallbacks), then initApp without waiting for its startup sync.
+async function mountSyncedChat(t, { sessions, activeId, serverSessions, count, history, fallback, routes, beforeBoot,
+  onCleanup, beforeCleanup, appOptions, origin } = {}) {
   const { doc, root, toasts } = mountAdvDocument();
-  const storage = installChatStorage({
-    sessions,
-    activeId,
-    global: { ...DEFAULT_GLOBAL },
-  });
-  const fetchImpl = async (url, options = {}) => {
+  const storage = installChatStorage(sessions ? { sessions, activeId, global: { ...DEFAULT_GLOBAL } } : undefined);
+  installAdvWindow(async (url, options = {}) => {
     const target = String(url);
-    if (routes) {
-      const handled = await routes(target, options);
-      if (handled !== undefined) return handled;
-    }
-    if (target.includes('/api/chat/sessions')) {
+    const handled = await routes?.(target, options);
+    if (handled !== undefined) return handled;
+    if (serverSessions && target.includes('/api/chat/sessions')) {
       return Response.json({ sessions: serverSessions, has_more: false, count: count ?? serverSessions.length });
     }
     if (history && target.includes('/api/chat/history')) {
@@ -909,70 +445,41 @@ async function bootSyncedChat(t, {
       return payload instanceof Response ? payload : Response.json(payload);
     }
     return startupApiFallback(target, fallback);
-  };
-  if (mode === 'window') installAdvWindow(fetchImpl);
-  else {
-    installAdvHost();
-    globalThis.window.fetch = fetchImpl;
-    globalThis.fetch = (...args) => globalThis.window.fetch(...args);
-  }
-  if (beforeBoot) beforeBoot();
-  const app = await bootAdvApp(t, { root, toasts, onCleanup });
+  }, origin);
+  await beforeBoot?.();
+  const extra = typeof appOptions === 'function' ? appOptions({ doc, root }) : appOptions;
+  const app = startApp(t, toasts, { dom: { advRoot: root }, ...extra }, { before: beforeCleanup, after: onCleanup });
   return { doc, root, toasts, storage, app };
 }
 
+async function bootSyncedChat(t, spec) {
+  const booted = await mountSyncedChat(t, spec);
+  await booted.app.ready; await settle();
+  return booted;
+}
+
 // Real startup: localStorage, then initApp's default boot sync against the session list.
-async function bootSessionSync(t, { session, server, postHandler = null, postStatus = 200 }) {
-  const { doc, root, toasts } = mountAdvDocument();
-  const storage = installChatStorage(storedSessionSnapshot(session));
-  const calls = [];
-  installAdvWindow(async (url, options = {}) => {
-      const target = String(url);
-      calls.push({ url: target, method: options.method || 'GET', body: options.body });
-      if (target.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST') {
-        if (postHandler) return postHandler(options);
-        return Response.json(postStatus === 200 ? { status: 'ok' } : { message: '服务不可用' }, { status: postStatus });
-      }
-      if (target.includes('/api/chat/sessions')) {
-        return Response.json({ sessions: [server], has_more: false, count: 1 });
-      }
-      return startupApiFallback(target, { providers: 'empty', engineStatus: false });
-    });
-  await bootAdvApp(t, { root, toasts });
+async function bootSessionSync(t, { session, server, postStatus = 200 }) {
+  const saves = [];
+  const { storage } = await bootSyncedChat(t, { sessions: [session], activeId: session.id, serverSessions: [server], count: 1,
+    fallback: { providers: 'empty', engineStatus: false },
+    routes: (target, options) => {
+      if (!target.includes('/api/chat/sessions') || (options.method || 'GET') !== 'POST') return undefined;
+      saves.push(JSON.parse(options.body));
+      return Response.json(postStatus === 200 ? { status: 'ok' } : { message: '服务不可用' }, { status: postStatus });
+    } });
   const live = storedState.sessions.find(item => item.id === session.id);
-  const stored = JSON.parse(storage.get('gal2voice.chat.v1')).sessions[0];
-  const saves = calls.filter(call => call.method === 'POST' && call.url.includes('/api/chat/sessions'))
-    .map(call => JSON.parse(call.body));
-  return { live, stored, saves };
+  return { live, stored: JSON.parse(storage.get('gal2voice.chat.v1')).sessions[0], saves };
 }
 
-function srv(id, role, content_chinese, content_japanese = '', created_at = '2024-06-01 00:00:00') {
-  return { id, role, content_chinese, content_japanese, created_at };
-}
+const srv = (id, role, content_chinese, content_japanese = '', created_at = '2024-06-01 00:00:00') => ({ id, role, content_chinese, content_japanese, created_at });
+const qaHistory = lines => lines.map((text, idx) => srv(idx + 1, idx % 2 ? 'assistant' : 'user', text, '', `2024-06-01 00:00:0${idx}`));
+const localMsg = (id, role, content, extra) => ({ id, role, content, ...extra });
+const storedLine = (id, serverMessageId, role, content, extra) => ({ id, serverMessageId, role, content, ...extra });
 
-function qaHistory(lines) {
-  return lines.map((content_chinese, idx) => srv(
-    idx + 1, idx % 2 ? 'assistant' : 'user', content_chinese, '', `2024-06-01 00:00:0${idx}`,
-  ));
-}
-
-function localMsg(id, role, content, extra) {
-  return { id, role, content, ...extra };
-}
-
-function storedLine(id, serverMessageId, role, content, extra) {
-  return { id, serverMessageId, role, content, ...extra };
-}
-
-function twoTurnSession({ id, title, updatedAt, lastLine, user, assistant }) {
-  return localChatSession({
-    id, title, updatedAt, ...(lastLine != null ? { lastLine } : {}),
-    messages: [
-      { id: user.id, serverMessageId: user.serverMessageId, role: 'user', content: user.content, ts: user.ts },
-      { id: assistant.id, serverMessageId: assistant.serverMessageId, role: 'assistant', content: assistant.content, ts: assistant.ts },
-    ],
-  });
-}
+const twoTurnSession = ({ id, title, updatedAt, lastLine, user, assistant }) => localChatSession({ id, title, updatedAt,
+  ...(lastLine != null ? { lastLine } : {}), messages: [user, assistant].map((m, i) =>
+    ({ id: m.id, serverMessageId: m.serverMessageId, role: i ? 'assistant' : 'user', content: m.content, ts: m.ts })) });
 
 function fastapiDetail(type, field, msg, ctx) {
   const item = { type, loc: ['body', field], msg };
@@ -980,27 +487,17 @@ function fastapiDetail(type, field, msg, ctx) {
   return { detail: [item] };
 }
 
-function playerSettings(advPlayerName, advWindowOpacity, temperature) {
-  return { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advPlayerName, advWindowOpacity, temperature };
-}
+const playerSettings = (advPlayerName, advWindowOpacity, temperature) =>
+  ({ ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advPlayerName, advWindowOpacity, temperature });
 
-function settingsSyncFixture({
-  id, updatedAt, unconfirmedSettingsVersion, messages,
-  localTitle = '晚上的对话', localName = '我', localOpacity = 75, localTemp = 0.7,
-  serverTitle = localTitle, serverUpdatedAt, serverName = '我', serverOpacity = 75, serverTemp = 0.7,
-}) {
-  const session = {
-    id, title: localTitle, createdAt: 1_700_000_000_000, updatedAt,
+function settingsSyncFixture({ id, updatedAt, unconfirmedSettingsVersion, messages, localTitle = '晚上的对话', localName = '我', localOpacity = 75,
+  localTemp = 0.7, serverTitle = localTitle, serverUpdatedAt, serverName = '我', serverOpacity = 75, serverTemp = 0.7 }) {
+  const session = { id, title: localTitle, createdAt: 1_700_000_000_000, updatedAt,
     ...(unconfirmedSettingsVersion != null ? { unconfirmedSettingsVersion } : {}),
     settings: playerSettings(localName, localOpacity, localTemp),
-    messages: messages ?? [{ id: 'm_keep', role: 'user', content: '只改了设置', ts: 1 }],
-  };
-  const server = {
-    id: session.id, title: serverTitle, voice_profile_id: null,
-    created_at: '2024-01-01 00:00:00', updated_at: serverUpdatedAt,
-    message_count: session.messages.length, last_message: session.messages.at(-1).content,
-    settings: playerSettings(serverName, serverOpacity, serverTemp),
-  };
+    messages: messages ?? [{ id: 'm_keep', role: 'user', content: '只改了设置', ts: 1 }] };
+  const server = { id: session.id, title: serverTitle, voice_profile_id: null, created_at: '2024-01-01 00:00:00', updated_at: serverUpdatedAt,
+    message_count: session.messages.length, last_message: session.messages.at(-1).content, settings: playerSettings(serverName, serverOpacity, serverTemp) };
   return { session, server };
 }
 
@@ -1013,52 +510,37 @@ function numberedWindow(startId, length, kind, assistantIf, overrides = {}) {
   return Array.from({ length }, (_, idx) => {
     const id = startId + idx;
     if (overrides[id]) return overrides[id];
-    const isAssistant = assistantIf(id);
+    const isAssistant = assistantIf(id), role = isAssistant ? 'assistant' : 'user';
     const text = isAssistant ? `服务端回复 #${id}` : `历史提问 #${id}`;
-    const role = isAssistant ? 'assistant' : 'user';
-    if (kind === 'local') {
-      return { id: `m_${id}`, serverMessageId: id, role, content: text, ts: 1_700_000_000_000 + idx * 1000 };
-    }
-    return { id, role, content_chinese: text, content_japanese: '', created_at: '2024-06-01 00:00:00' };
+    return kind === 'local' ? { id: `m_${id}`, serverMessageId: id, role, content: text, ts: 1_700_000_000_000 + idx * 1000 }
+      : { id, role, content_chinese: text, content_japanese: '', created_at: '2024-06-01 00:00:00' };
   });
 }
 
 // One local session, its server row, then the same startup boot as bootSyncedChat.
 async function bootActiveHistory(t, spec) {
-  const session = localChatSession({
-    id: spec.id,
-    title: spec.title,
-    updatedAt: spec.updatedAt,
-    ...spec.extra,
-    messages: spec.messages,
-  });
-  const server = chatServer(session, {
-    updated_at: spec.updated_at,
-    message_count: spec.message_count,
-    last_message: spec.last_message,
-  });
+  const session = localChatSession({ id: spec.id, title: spec.title, updatedAt: spec.updatedAt, ...spec.extra, messages: spec.messages });
+  const server = chatServer(session, { updated_at: spec.updated_at, message_count: spec.message_count, last_message: spec.last_message });
   let history = spec.history;
   if (spec.prepareHistory) history = spec.prepareHistory(session);
   else if (spec.historyMessages) {
-    history = historyPayload(session, {
-      has_more: spec.has_more,
-      oldest_id: spec.historyMessages[0].id,
-      count: spec.historyMessages.length,
-      messages: spec.historyMessages,
-    });
+    history = historyPayload(session, { has_more: spec.has_more, oldest_id: spec.historyMessages[0].id,
+      count: spec.historyMessages.length, messages: spec.historyMessages });
   }
-  const booted = await bootSyncedChat(t, {
-    sessions: spec.extraSessions ? [session, ...spec.extraSessions] : [session],
-    activeId: session.id,
-    serverSessions: [server],
-    mode: spec.mode,
-    fallback: spec.fallback,
-    routes: spec.routes,
-    beforeBoot: spec.beforeBoot,
-    onCleanup: spec.onCleanup,
-    history,
-  });
+  const booted = await bootSyncedChat(t, { ...spec, sessions: spec.extraSessions ? [session, ...spec.extraSessions] : [session],
+    activeId: session.id, serverSessions: [server], history });
   return { session, server, ...booted };
+}
+
+// Opens LOG, presses 「重新发送」 and checks the one stream request it sends.
+async function retryFromLog(app, doc, streamRequests, prompt) {
+  app.adv.action('log');
+  const retryBtn = doc.querySelectorAll('.adv-error-btn').find(button => button.textContent === '重新发送');
+  assert.ok(retryBtn, 'LOG must offer 「重新发送」');
+  retryBtn.click();
+  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
+  assert.equal(streamRequests.length, 1, '「重新发送」 must post /api/chat/stream');
+  assert.equal(streamRequests[0].prompt, prompt);
 }
 
 async function bootHomeVoiceApp(t, { sessions, activeId, fetchImpl, assignHome, beforeCleanup }) {
@@ -1068,15 +550,13 @@ async function bootHomeVoiceApp(t, { sessions, activeId, fetchImpl, assignHome, 
   const storage = new Map([['gal2voice.chat.v1', JSON.stringify(storedState)]]);
   globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
   globalThis.location = { origin: 'http://home.test' };
-  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' },
-    sessionStorage: { getItem: () => '', setItem() {} }, fetch: fetchImpl };
+  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' }, sessionStorage: { getItem: () => '', setItem() {} }, fetch: fetchImpl };
   globalThis.fetch = (...args) => window.fetch(...args);
   await fetchVoiceProfiles();
   let home;
   const app = initApp({ dom: { advRoot: root }, renderSessionList() {}, showTitle: actions => {
     home = createTitleScreen(app.adv.stage.overlay, { documentObj: doc, actions: {
-      ...actions, getStatus: async () => ({ modelLoaded: true, hasModel: true, model: { state: 'ok' }, engine: { state: 'unavailable' } }),
-    } });
+      ...actions, getStatus: async () => ({ modelLoaded: true, hasModel: true, model: { state: 'ok' }, engine: { state: 'unavailable' } }) } });
     assignHome(home);
     home.open();
   } });
@@ -1089,213 +569,248 @@ async function bootHomeVoiceApp(t, { sessions, activeId, fetchImpl, assignHome, 
   return { doc, root, toasts, storage, app };
 }
 
+const REFRESH = { id: 's_refresh', title: '晚上的对话', updatedAt: 1_700_000_100_000,
+  messages: [{ id: 'm_local_user', role: 'user', content: '今天去哪', ts: 1_700_000_100_000 }],
+  updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '去江边走走吧' };
+const REFRESH_HISTORY = [srv(10, 'user', '今天去哪'), srv(11, 'assistant', '去江边走走吧', '海辺へ', '2024-06-01 00:00:02')];
+
+test('startup sync reloads session history when server has more messages than local copy (refresh keeps server reply)', async t => {
+  const { session, doc, storage, app } = await bootActiveHistory(t, { ...REFRESH, historyMessages: REFRESH_HISTORY });
+  const homeQuote = doc.querySelector('.home-quote')?.textContent || '';
+  assert.ok(homeQuote.includes('去江边走走吧'), `the home quote shows the saved server reply, got "${homeQuote}"`);
+  const continueBtn = doc.querySelector('.home-continue');
+  assert.ok(continueBtn);
+  continueBtn.click(); await settle();
+  assert.deepEqual(contents(storedActive().messages), ['今天去哪', '去江边走走吧']);
+  app.adv.action('log'); await settle();
+  const logEntries = doc.querySelectorAll('.adv-log-primary').map(el => el.textContent).join(' ');
+  assert.ok(logEntries.includes('今天去哪') && logEntries.includes('去江边走走吧'), `LOG shows both lines, got "${logEntries}"`);
+  assert.deepEqual(contents(savedSession(storage, session.id).messages), ['今天去哪', '去江边走走吧']);
+});
+
+test('startup sync resets messages of non-active session when server has more messages and loads on switch', async t => {
+  const active = localChatSession({ id: 's_active', title: '当前会话', updatedAt: 1_700_000_100_000,
+    messages: [{ id: 'm_1', role: 'user', content: '你好' }, { id: 'm_2', role: 'assistant', content: '你好呀' }] });
+  const other = localChatSession({ id: 's_other', title: '另一个对话', updatedAt: 1_700_000_200_000,
+    messages: [{ id: 'm_local_user2', role: 'user', content: '晚饭吃什么', ts: 1_700_000_200_000 }] });
+  const { storage, app } = await bootSyncedChat(t, { sessions: [active, other], activeId: active.id,
+    serverSessions: [chatServer(active, { updated_at: '2024-06-01 00:00:01', message_count: 2, last_message: '你好呀' }),
+      chatServer(other, { updated_at: '2024-06-01 00:00:03', message_count: 2, last_message: '吃拉面吧' })],
+    history: target => (!target.includes('session_id=s_other') ? undefined : historyPayload(other, { oldest_id: 20, count: 2, messages: [
+      { id: 20, role: 'user', content_chinese: '晚饭吃什么', content_japanese: '', created_at: '2024-06-01 00:00:02' },
+      { id: 21, role: 'assistant', content_chinese: '吃拉面吧', content_japanese: 'ラーメン', created_at: '2024-06-01 00:00:03' }] })) });
+  assert.equal(app.actions.listSessions().find(s => s.id === other.id).lastLine, '吃拉面吧', 'an unswitched session lists the server lastLine');
+  await app.actions.loadSession(other.id); await settle();
+  assert.deepEqual(contents(storedSession(other.id).messages), ['晚饭吃什么', '吃拉面吧']);
+  const saved = savedSession(storage, other.id).messages;
+  assert.equal(saved.length, 2); assert.equal(saved[1].content, '吃拉面吧');
+});
+
+test('startup sync failure retains local messages in memory and storage, and retrying reloads server reply', async t => {
+  let historyShouldFail = true;
+  const { session, storage, app } = await bootActiveHistory(t, { ...REFRESH, id: 's_fail_then_retry', title: '网络抖动的对话',
+    prepareHistory: built => () => {
+      if (historyShouldFail) throw new Error('网络连接超时');
+      return historyPayload(built, { oldest_id: 10, count: 2, messages: REFRESH_HISTORY });
+    } });
+  const active = storedActive();
+  assert.deepEqual(contents(active.messages), ['今天去哪'], 'a failed history read keeps the local messages');
+  assert.deepEqual(contents(savedSession(storage, session.id).messages), ['今天去哪']);
+  historyShouldFail = false;
+  await app.actions.loadSession(session.id); await settle();
+  assert.deepEqual(contents(active.messages), ['今天去哪', '去江边走走吧'], 'a later load adds the server reply');
+  const saved = savedSession(storage, session.id).messages;
+  assert.equal(saved.length, 2); assert.equal(saved[1].content, '去江边走走吧');
+});
+
 for (const c of [
-  {
-    label: 'newer local settings posted and confirmed', id: 's_settings_local',
-    updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, localName: '小明', localOpacity: 40, localTemp: 0.2,
-    serverUpdatedAt: '2024-01-01 00:00:01',
-    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: 1_800_000_000_000, unconfirmed: undefined, saved: true },
-  },
-  {
-    label: 'newer server settings applied', id: 's_settings_server',
-    updatedAt: 1_700_000_000_000, serverUpdatedAt: '2024-06-01 00:00:02', serverName: '小明', serverOpacity: 40, serverTemp: 0.2,
-    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: serverTimestamp('2024-06-01 00:00:02'), unconfirmed: undefined, saved: false },
-  },
-  {
-    label: 'server settings win over newer local reply timestamp without unconfirmed flag', id: 's_reply_newer_than_server',
-    updatedAt: 1_800_000_000_000, serverUpdatedAt: '2024-01-01 00:00:01', serverName: '小明', serverOpacity: 40, serverTemp: 0.2,
-    messages: [{ id: 'm_user', role: 'user', content: '你好', ts: 1_700_000_000_000 }, { id: 'm_assistant', role: 'assistant', content: '你好！', ts: 1_800_000_000_000 }],
-    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: serverTimestamp('2024-01-01 00:00:01'), unconfirmed: undefined, saved: false },
-  },
-  {
-    label: 'failed follow-up post retains unconfirmed settings flag', id: 's_settings_fail', postStatus: 503,
-    updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, localName: '小明', localOpacity: 40, localTemp: 0.2,
-    serverUpdatedAt: '2024-01-01 00:00:01',
-    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: 1_800_000_000_000, unconfirmed: 1, saved: true },
-  },
-  {
-    label: 'adopts renamed server title when local has no unconfirmed settings', id: 's_renamed_remote',
-    localTitle: '早上好', updatedAt: 1_700_000_100_000, serverTitle: '放学后的天台', serverUpdatedAt: '2024-06-01 00:00:05',
-    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: '早上好', ts: 1_700_000_050_000 }],
-    expected: { title: '放学后的天台', name: '我', opacity: 75, temp: 0.7, updatedAt: serverTimestamp('2024-06-01 00:00:05'), unconfirmed: undefined, saved: false },
-  },
-  {
-    label: 'preserves and posts unconfirmed local rename over older server title', id: 's_renamed_local_unconfirmed',
-    localTitle: '本地刚改的新名字', updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, serverTitle: '早上好', serverUpdatedAt: '2024-06-01 00:00:01',
-    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: '早上好', ts: 1_700_000_050_000 }],
-    expected: { title: '本地刚改的新名字', name: '我', opacity: 75, temp: 0.7, updatedAt: 1_800_000_000_000, unconfirmed: undefined, saved: true },
-  },
+  { label: 'unpersisted duplicate text', id: 's_voice_duplicate', updatedAt: 1_700_000_200_000, voiceKey: 'user_m_user_1', dur: 2.0,
+    messages: [localMsg('m_user_1', 'user', '今天去哪', { voiceKey: 'user_m_user_1', dur: 2.0, ts: 1_700_000_100_000 }),
+      localMsg('m_assistant_1', 'assistant', '去公园吧', { ts: 1_700_000_150_000 }), localMsg('m_user_2', 'user', '今天去哪', { ts: 1_700_000_200_000 })] },
+  { label: 'matching serverMessageId', id: 's_voice_id_pair', updatedAt: 1_700_000_100_000, voiceKey: 'user_m_10', dur: 2.5,
+    messages: [storedLine('m_10', 10, 'user', '今天去哪', { voiceKey: 'user_m_10', dur: 2.5, ts: 1_700_000_100_000 }),
+      storedLine('m_11', 11, 'assistant', '去公园吧', { ts: 1_700_000_150_000 })] },
 ]) {
-  test(`startup sync reconciles session settings and title: ${c.label}`, async t => {
-    const { session, server } = settingsSyncFixture(c);
-    const { live, stored, saves } = await bootSessionSync(t, { session, server, postStatus: c.postStatus });
-    for (const snap of [live, stored]) {
-      assert.equal(snap.title, c.expected.title);
-      assert.equal(snap.settings.advPlayerName, c.expected.name);
-      assert.equal(snap.settings.advWindowOpacity, c.expected.opacity);
-      assert.equal(snap.settings.temperature, c.expected.temp);
-      assert.equal(snap.updatedAt, c.expected.updatedAt);
-      assert.equal(snap.unconfirmedSettingsVersion, c.expected.unconfirmed);
-    }
-    assert.equal(saves.length, c.expected.saved ? 1 : 0);
-    if (c.expected.saved) {
-      assert.equal(saves[0].id, session.id);
-      assert.equal(saves[0].title, c.expected.title);
-      assert.equal(saves[0].settings.advPlayerName, c.expected.name);
-      assert.equal(saves[0].settings.advWindowOpacity, c.expected.opacity);
-      assert.equal(saves[0].settings.temperature, c.expected.temp);
+  test(`startup sync pairs voiceKey onto the first duplicate user prompt: ${c.label}`, async t => {
+    const { session, storage } = await bootActiveHistory(t, { id: c.id, title: '重复消息的对话', updatedAt: c.updatedAt, messages: c.messages,
+      updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '不是刚去过公园吗',
+      historyMessages: [srv(10, 'user', '今天去哪'), srv(11, 'assistant', '去公园吧', '', '2024-06-01 00:00:01'),
+        srv(12, 'user', '今天去哪', '', '2024-06-01 00:00:02'), srv(13, 'assistant', '不是刚去过公园吗', '', '2024-06-01 00:00:03')] });
+    const active = storedActive();
+    assert.equal(active.messages.length, 4);
+    assert.equal(active.messages[0].id, 'm_10'); assert.equal(active.messages[2].id, 'm_12');
+    for (const msgs of [active.messages, savedSession(storage, session.id).messages]) {
+      assert.equal(msgs[0].voiceKey, c.voiceKey); assert.equal(msgs[0].dur, c.dur); assert.equal(msgs[2].voiceKey, undefined);
     }
   });
 }
 
-test('startup sync unconfirmed version is preserved and newer settings kept if edited while in-flight boot post resolves', async t => {
-  const { doc, root, toasts } = mountAdvDocument();
+test('title screen excerpt presents server last_message when multi-turn session is behind server', async t => {
+  const { session, doc, app } = await bootActiveHistory(t, { id: 's_multiturn_behind', title: '多轮会话', updatedAt: 1_700_000_200_000,
+    messages: [{ id: 'm_1', role: 'user', content: '第一问' }, { id: 'm_2', role: 'assistant', content: '第一答' }, { id: 'm_3', role: 'user', content: '第二问' }],
+    updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '第二答', history() { throw new Error('网络连接超时'); } });
+  const listed = app.actions.listSessions().find(s => s.id === session.id);
+  assert.equal(listed.lastLine, '第二答');
+  assert.equal(listed.excerpt.zh, '第二答', 'a session behind the server shows its newest server reply');
+  assert.equal(listed.excerpt.user, '第二问', 'paired with the question that led to it');
+  const homeQuote = doc.querySelector('.home-quote')?.textContent || '';
+  assert.ok(homeQuote.includes('第二答'), `the home quote shows 「第二答」, got "${homeQuote}"`);
+});
 
-  const session = {
-    id: 's_version_race',
-    title: '对话',
-    createdAt: 1_700_000_000_000,
-    updatedAt: 1_800_000_000_000,
-    unconfirmedSettingsVersion: 1,
-    settings: {
-      ...DEFAULT_SESSION_SETTINGS,
-      voiceProfileId: 101,
-      advPlayerName: '小明',
-      temperature: 0.2,
-    },
-    messages: [{ id: 'm_1', role: 'user', content: '测试', ts: 1 }],
-  };
+const NETWORK_FAILED = { error: '网络连接失败', code: 'NETWORK_ERROR' };
+const failedTail = () => localMsg('m_local_failed', 'user', '失败的问题', { failed: { ...NETWORK_FAILED }, ts: 1_700_000_100_000 });
+const savedTurns = n => [['第一问', 1_700_000_050_000], ['第一答', 1_700_000_080_000], ['第二问', 1_700_000_085_000], ['第二答', 1_700_000_090_000]]
+  .slice(0, n).map(([content, ts], i) => ({ id: `m_${i + 1}`, serverMessageId: i + 1, role: i % 2 ? 'assistant' : 'user', content, ts }));
 
-  const server = {
-    id: session.id,
-    title: session.title,
-    voice_profile_id: 101,
-    created_at: '2024-01-01 00:00:00',
-    updated_at: '2024-01-01 00:00:01',
-    message_count: 1,
-    last_message: '测试',
-    settings: {
-      ...DEFAULT_SESSION_SETTINGS,
-      voiceProfileId: 101,
-      advPlayerName: '我',
-      temperature: 0.7,
-    },
-  };
+test('startup sync pulls history and retains failed question at end when server adds message after retention', async t => {
+  const { session, storage, app } = await bootActiveHistory(t, { id: 's_failed_retained_more', title: '失败消息保留后服务端再多一条',
+    updatedAt: 1_700_000_100_000, messages: [...savedTurns(4), failedTail()],
+    updated_at: '2024-06-01 00:00:04', message_count: 5, last_message: '第三问',
+    historyMessages: qaHistory(['第一问', '第一答', '第二问', '第二答', '第三问']) });
+  const active = storedActive();
+  assert.equal(active.messages.length, 6, 'five server messages plus the failed local tail');
+  assert.equal(active.messages[4].serverMessageId, 5); assert.equal(active.messages[4].content, '第三问');
+  const last = active.messages[5];
+  assert.deepEqual([last.id, last.role, last.content], ['m_local_failed', 'user', '失败的问题']);
+  assert.deepEqual(last.failed, NETWORK_FAILED);
+  const saved = savedSession(storage, session.id).messages;
+  assert.equal(saved.length, 6); assert.equal(saved[5].id, 'm_local_failed'); assert.deepEqual(saved[5].failed, NETWORK_FAILED);
+  assert.equal(app.conversation.canRetry(last), true);
+});
 
-  const storage = installChatStorage(storedSessionSnapshot(session));
+test('startup sync discards interrupted partial assistant reply and retains complete server reply without duplication', async t => {
+  await bootActiveHistory(t, { id: 's_interrupted_assistant', title: '打断的半截回复', updatedAt: 1_700_000_100_000,
+    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: '今天去哪', ts: 1_700_000_050_000 },
+      { id: 'm_stream_interrupted', role: 'assistant', content: '去公园', ts: 1_700_000_080_000 }],
+    updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '明天下午两点',
+    historyMessages: qaHistory(['今天去哪', '去公园散步吧，天气很好。', '什么时候去', '明天下午两点']) });
+  const active = storedActive();
+  assert.equal(active.messages.length, 4);
+  assert.equal(active.messages[1].content, '去公园散步吧，天气很好。');
+  assert.equal(active.messages.some(m => m.id === 'm_stream_interrupted' || m.content === '去公园'), false, 'the partial reply is dropped');
+});
 
-  let resolveBootPost;
-  const bootPostPromise = new Promise(resolve => { resolveBootPost = resolve; });
-  let resolvePromptPut;
-  const promptPutPromise = new Promise(resolve => { resolvePromptPut = resolve; });
+test('startup sync keeps the cached failed question when it is retried while history is still loading', async t => {
+  const session = localChatSession({ id: 's_retry_during_history', title: '历史未返回时重试', updatedAt: 1_700_000_100_000,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 }, messages: [...savedTurns(2), failedTail()] });
+  let releaseHistory = () => {}, markHistoryHung;
+  const historyGate = new Promise(resolve => { releaseHistory = () => { releaseHistory = () => {}; resolve(); }; });
+  const historyHung = new Promise(resolve => { markHistoryHung = resolve; });
+  const streamRequests = [];
+  const { doc, storage, app } = await mountSyncedChat(t, { sessions: [session], activeId: session.id,
+    serverSessions: [chatServer(session, { voice_profile_id: 1, updated_at: '2024-06-01 00:00:03', message_count: 4, last_message: '第二答' })],
+    routes: streamRoute(streamRequests, { events: true }), beforeCleanup: () => releaseHistory(),
+    history: async () => {
+      markHistoryHung(); await historyGate;
+      return historyPayload(session, { oldest_id: 1, count: 4, messages: qaHistory(['第一问', '第一答', '第二问', '第二答']) });
+    } });
+  await historyHung; await tick();
+  const question = storedActive().messages.at(-1);
+  assert.equal(question.id, 'm_local_failed');
+  await retryFromLog(app, doc, streamRequests, '失败的问题');
+  assert.equal(question.failed, undefined, 'retrying clears the failure but keeps the question');
+  assert.equal(storedActive().messages.at(-1), question);
+  releaseHistory();
+  await app.ready; await settle();
+  const active = storedActive();
+  assert.equal(active.messages.length, 3, 'stale history does not replace messages retried while it loaded');
+  assert.equal(active.messages.at(-1), question);
+  assert.equal(active.messages.some(m => m.content === '第二问' || m.content === '第二答'), false);
+  const saved = savedSession(storage, session.id).messages;
+  assert.equal(saved.length, 3); assert.equal(saved.at(-1).id, 'm_local_failed');
+  assert.equal(app.conversation.busy, true, 'the retry is still generating');
+  await streamRequests[0].event('line', { index: 0, zh: '重试后的回复', ja: '', emotion: 'gentle', act: {} });
+  assert.equal(app.adv.player.state, 'waiting_audio', 'the retried line still shows after the stale history');
+  assert.equal(storedActive().messages.at(-1), question);
+});
 
-  const calls = [];
-  installAdvWindow(async (url, options = {}) => {
-      const target = String(url);
-      calls.push({ url: target, method: options.method || 'GET', body: options.body });
-      if (target.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST') {
-        await bootPostPromise;
-        return Response.json({ status: 'ok' });
-      }
-      if (target.includes('/api/chat/sessions')) {
-        return Response.json({ sessions: [server], has_more: false, count: 1 });
-      }
-      if (target.includes('/api/characters/101/system-prompt') && (options.method || 'GET') === 'PUT') {
-        await promptPutPromise;
-        return Response.json({ status: 'ok', manifest_path: 'characters/alice/manifest.json' });
-      }
-      if (target.includes('/api/voice/profiles')) {
-        return Response.json({
-          profiles: [{ id: 101, name: 'Alice', system_prompt: 'old prompt' }],
-          active_profile_id: 101,
-        });
-      }
-      return startupApiFallback(target, { providers: 'empty', engineStatus: false });
-    });
-
-  const dom = {
-    advRoot: root,
-    sVoice: doc.createElement('select'),
-    sSave: doc.createElement('button'),
-    sSystem: doc.createElement('textarea'),
-    sTemp: doc.createElement('input'),
-    sTopP: doc.createElement('input'),
-    sFreq: doc.createElement('input'),
-    sPres: doc.createElement('input'),
-    sCtx: doc.createElement('input'),
-    sMaxTokens: doc.createElement('input'),
-    sAiAdaptiveVoice: doc.createElement('select'),
-    sTtsSpeed: doc.createElement('input'),
-    sTtsTopK: doc.createElement('input'),
-    sTtsTopP: doc.createElement('input'),
-    sTtsTemp: doc.createElement('input'),
-    sessionModal: doc.createElement('div'),
-  };
-
-  const app = initApp({ dom, renderSessionList() {} });
-  let app2;
-  t.after(() => {
-    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
-    try { app2?.conversation.stop(); app2?.adv?.unmount(); } catch {}
-    for (const toast of toasts.children) clearTimeout(toast._timer);
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
+for (const c of [
+  { label: 'newer local settings posted and confirmed', id: 's_settings_local',
+    updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, localName: '小明', localOpacity: 40, localTemp: 0.2, serverUpdatedAt: '2024-01-01 00:00:01',
+    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: 1_800_000_000_000, unconfirmed: undefined, saved: true } },
+  { label: 'newer server settings applied', id: 's_settings_server',
+    updatedAt: 1_700_000_000_000, serverUpdatedAt: '2024-06-01 00:00:02', serverName: '小明', serverOpacity: 40, serverTemp: 0.2,
+    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: serverTimestamp('2024-06-01 00:00:02'), unconfirmed: undefined, saved: false } },
+  { label: 'server settings win over newer local reply timestamp without unconfirmed flag', id: 's_reply_newer_than_server',
+    updatedAt: 1_800_000_000_000, serverUpdatedAt: '2024-01-01 00:00:01', serverName: '小明', serverOpacity: 40, serverTemp: 0.2,
+    messages: [{ id: 'm_user', role: 'user', content: '你好', ts: 1_700_000_000_000 }, { id: 'm_assistant', role: 'assistant', content: '你好！', ts: 1_800_000_000_000 }],
+    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: serverTimestamp('2024-01-01 00:00:01'), unconfirmed: undefined, saved: false } },
+  { label: 'failed follow-up post retains unconfirmed settings flag', id: 's_settings_fail', postStatus: 503,
+    updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, localName: '小明', localOpacity: 40, localTemp: 0.2, serverUpdatedAt: '2024-01-01 00:00:01',
+    expected: { title: '晚上的对话', name: '小明', opacity: 40, temp: 0.2, updatedAt: 1_800_000_000_000, unconfirmed: 1, saved: true } },
+  { label: 'adopts renamed server title when local has no unconfirmed settings', id: 's_renamed_remote',
+    localTitle: '早上好', updatedAt: 1_700_000_100_000, serverTitle: '放学后的天台', serverUpdatedAt: '2024-06-01 00:00:05',
+    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: '早上好', ts: 1_700_000_050_000 }],
+    expected: { title: '放学后的天台', name: '我', opacity: 75, temp: 0.7, updatedAt: serverTimestamp('2024-06-01 00:00:05'), unconfirmed: undefined, saved: false } },
+  { label: 'preserves and posts unconfirmed local rename over older server title', id: 's_renamed_local_unconfirmed',
+    localTitle: '本地刚改的新名字', updatedAt: 1_800_000_000_000, unconfirmedSettingsVersion: 1, serverTitle: '早上好', serverUpdatedAt: '2024-06-01 00:00:01',
+    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: '早上好', ts: 1_700_000_050_000 }],
+    expected: { title: '本地刚改的新名字', name: '我', opacity: 75, temp: 0.7, updatedAt: 1_800_000_000_000, unconfirmed: undefined, saved: true } },
+]) {
+  test(`startup sync reconciles session settings and title: ${c.label}`, async t => {
+    const { session, server } = settingsSyncFixture(c);
+    const { live, stored, saves } = await bootSessionSync(t, { session, server, postStatus: c.postStatus });
+    const e = c.expected, shown = snap => [snap.title, snap.settings.advPlayerName, snap.settings.advWindowOpacity, snap.settings.temperature];
+    for (const snap of [live, stored]) {
+      assert.deepEqual(shown(snap), [e.title, e.name, e.opacity, e.temp]);
+      assert.equal(snap.updatedAt, e.updatedAt);
+      assert.equal(snap.unconfirmedSettingsVersion, e.unconfirmed);
+    }
+    assert.equal(saves.length, e.saved ? 1 : 0);
+    if (e.saved) { assert.equal(saves[0].id, session.id); assert.deepEqual(shown(saves[0]), [e.title, e.name, e.opacity, e.temp]); }
   });
+}
 
-  await app.ready;
-  await tick();
-
-  // 此时启动补发的 POST 还在挂起中；用户在设置里保存新参数并改动角色提示词
+test('startup sync unconfirmed version is preserved and newer settings kept if edited while in-flight boot post resolves', async t => {
+  const settings = (advPlayerName, temperature) => ({ ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101, advPlayerName, temperature });
+  const session = { id: 's_version_race', title: '对话', createdAt: 1_700_000_000_000, updatedAt: 1_800_000_000_000,
+    unconfirmedSettingsVersion: 1, settings: settings('小明', 0.2), messages: [{ id: 'm_1', role: 'user', content: '测试', ts: 1 }] };
+  const server = { id: session.id, title: session.title, voice_profile_id: 101, created_at: '2024-01-01 00:00:00', updated_at: '2024-01-01 00:00:01',
+    message_count: 1, last_message: '测试', settings: settings('我', 0.7) };
+  let resolveBootPost, resolvePromptPut;
+  const bootPost = new Promise(resolve => { resolveBootPost = resolve; });
+  const promptPut = new Promise(resolve => { resolvePromptPut = resolve; });
+  const profiles = () => Response.json({ profiles: [{ id: 101, name: 'Alice', system_prompt: 'old prompt' }], active_profile_id: 101 });
+  let dom;
+  const { storage, toasts } = await bootSyncedChat(t, { sessions: [session], activeId: session.id, serverSessions: [server], count: 1,
+    fallback: { providers: 'empty', engineStatus: false },
+    appOptions: ({ doc, root }) => {
+      dom = { advRoot: root, ...Object.fromEntries([['sVoice', 'select'], ['sSave', 'button'], ['sSystem', 'textarea'],
+        ...['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens'].map(k => [k, 'input']), ['sAiAdaptiveVoice', 'select'],
+        ...['sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp'].map(k => [k, 'input']), ['sessionModal', 'div']].map(([k, tag]) => [k, doc.createElement(tag)])) };
+      return { dom };
+    },
+    routes: async (target, options) => {
+      const method = options.method || 'GET';
+      if (target.includes('/api/chat/sessions') && method === 'POST') { await bootPost; return Response.json({ status: 'ok' }); }
+      if (target.includes('/api/characters/101/system-prompt') && method === 'PUT') {
+        await promptPut; return Response.json({ status: 'ok', manifest_path: 'characters/alice/manifest.json' });
+      }
+      if (target.includes('/api/voice/profiles')) return profiles();
+      return undefined;
+    } });
+  // The startup POST is still pending while the user saves new settings and a new character prompt.
   await fetchVoiceProfiles();
   await openSessionSettings();
-  dom.sVoice.value = '101';
-  dom.sTemp.value = '0.9';
-  dom.sSystem.value = 'new prompt text';
-  dom.sSave.click();
-  await tick();
-
-  // handleSaveSessionSettings 正在 await saveCharacterPrompt
-  // 此时旧的启动补发 POST 返回
-  resolveBootPost();
-  await tick();
-  await tick();
-
+  dom.sVoice.value = '101'; dom.sTemp.value = '0.9'; dom.sSystem.value = 'new prompt text';
+  dom.sSave.click(); await tick();
+  // The save waits on the prompt PUT while the old startup POST answers.
+  resolveBootPost(); await tick(); await tick();
   const live = storedState.sessions.find(item => item.id === session.id);
-  const stored = JSON.parse(storage.get('gal2voice.chat.v1')).sessions[0];
-
-  assert.equal(live.unconfirmedSettingsVersion, 2, '旧补发返回不得清除更新的未确认版本');
-  assert.equal(stored.unconfirmedSettingsVersion, 2, 'localStorage 必须保留未确认版本 2');
-
-  // 此时模拟刷新页面：从 localStorage 恢复会话并再次执行启动同步
+  assert.equal(live.unconfirmedSettingsVersion, 2, 'the old POST answering must not clear the newer unconfirmed version');
+  assert.equal(JSON.parse(storage.get('gal2voice.chat.v1')).sessions[0].unconfirmedSettingsVersion, 2);
+  // A reload restores from localStorage and runs startup sync again.
   globalThis.window.fetch = async (url, options = {}) => {
     const target = String(url);
-    if (target.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST') {
-      return Response.json({ status: 'ok' });
-    }
-    if (target.includes('/api/chat/sessions')) {
-      return Response.json({ sessions: [server], has_more: false, count: 1 });
-    }
-    if (target.includes('/api/voice/profiles')) {
-      return Response.json({
-        profiles: [{ id: 101, name: 'Alice', system_prompt: 'old prompt' }],
-        active_profile_id: 101,
-      });
-    }
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST') return Response.json({ status: 'ok' });
+    if (target.includes('/api/chat/sessions')) return Response.json({ sessions: [server], has_more: false, count: 1 });
+    if (target.includes('/api/voice/profiles')) return profiles();
     return startupApiFallback(target, { providers: 'empty', engineStatus: false });
   };
-  app2 = initApp({ dom, renderSessionList() {} });
-  await app2.ready;
-  await tick();
-
-  const refreshedLive = storedState.sessions.find(item => item.id === session.id);
-  assert.equal(refreshedLive.settings.temperature, 0.9, '刷新后启动同步必须保留本机新保存的参数');
-
-  // 释放挂起的人设请求
-  resolvePromptPut();
-  await tick();
+  const app2 = startApp(t, toasts, { dom });
+  await app2.ready; await tick();
+  assert.equal(storedState.sessions.find(item => item.id === session.id).settings.temperature, 0.9, 'the reload keeps the newer local settings');
+  resolvePromptPut(); await tick();
 });
 
 test('ADV player input: textarea has maxLength 4000 and sending > 4000 chars triggers onBlocked toast while retaining draft', async t => {
@@ -1303,468 +818,215 @@ test('ADV player input: textarea has maxLength 4000 and sending > 4000 chars tri
   const h = setup(t, { callbacks: { showToast: (msg, type) => toasts.push({ msg, type }) } });
   h.app.adv.textbox.enterInput({ canSend: true });
   const textarea = h.dom.advRoot.querySelector('.adv-player-textarea');
-  assert.ok(textarea);
-  assert.equal(textarea.maxLength, 4000);
-
+  assert.ok(textarea); assert.equal(textarea.maxLength, 4000);
   const longText = '长'.repeat(4005);
   textarea.value = longText;
-  const sendBtn = h.dom.advRoot.querySelector('.adv-player-send-btn');
-  sendBtn.click();
-  await tick();
-
+  h.dom.advRoot.querySelector('.adv-player-send-btn').click(); await tick();
   assert.equal(h.sessions[0].messages.length, 0);
   assert.equal(textarea.value, longText);
   assert.ok(toasts.some(item => item.msg === '单次发送内容不能超过 4000 字，请删减后再发送。'));
 });
 
 test('getErrorMessage: FastAPI 422 prompt validation errors return specific character length / empty guidance', () => {
-  const longError = fastapiDetail('string_too_long', 'prompt', 'String should have at most 4000 characters', { max_length: 4000 });
-  assert.equal(getErrorMessage(longError, 'HTTP 422'), '单次发送内容不能超过 4000 字，请删减后再发送。');
-
-  const shortError = fastapiDetail('string_too_short', 'prompt', 'String should have at least 1 characters', { min_length: 1 });
-  assert.equal(getErrorMessage(shortError, 'HTTP 422'), '请输入要发送的对话内容。');
-
-  const otherError = fastapiDetail('greater_than_equal', 'temperature', 'Input should be greater than or equal to 0');
-  assert.equal(getErrorMessage(otherError, 'HTTP 422'), '配置不完整或数值超出范围，请检查填写内容后重新保存。');
-
-  const systemPromptError = fastapiDetail('string_too_long', 'system_prompt', 'String should have at most 4000 characters', { max_length: 4000 });
-  assert.equal(getErrorMessage(systemPromptError, 'HTTP 422'), '配置不完整或数值超出范围，请检查填写内容后重新保存。');
+  const RANGE = '配置不完整或数值超出范围，请检查填写内容后重新保存。';
+  for (const [detail, expected] of [
+    [fastapiDetail('string_too_long', 'prompt', 'String should have at most 4000 characters', { max_length: 4000 }), '单次发送内容不能超过 4000 字，请删减后再发送。'],
+    [fastapiDetail('string_too_short', 'prompt', 'String should have at least 1 characters', { min_length: 1 }), '请输入要发送的对话内容。'],
+    [fastapiDetail('greater_than_equal', 'temperature', 'Input should be greater than or equal to 0'), RANGE],
+    [fastapiDetail('string_too_long', 'system_prompt', 'String should have at most 4000 characters', { max_length: 4000 }), RANGE],
+  ]) assert.equal(getErrorMessage(detail, 'HTTP 422'), expected);
 });
 
 test('startup sync marks unanswered user prompt as failed when pruned by server and preserves retry and sync baseline', async t => {
-  const remSession = localChatSession({
-    id: 's_unpersisted_rem', title: '未落盘本地会话', updatedAt: 1_700_000_100_000,
-    messages: [localMsg('m_rem_unanswered', 'user', '新会话未收到回复提问', { ts: 1_700_000_100_000 })],
-  });
+  const remSession = localChatSession({ id: 's_unpersisted_rem', title: '未落盘本地会话', updatedAt: 1_700_000_100_000,
+    messages: [localMsg('m_rem_unanswered', 'user', '新会话未收到回复提问', { ts: 1_700_000_100_000 })] });
   const streamRequests = [];
-  const { session, server, doc, root, storage, app } = await bootActiveHistory(t, {
+  const { session, server, doc, root, toasts, storage, app } = await bootActiveHistory(t, {
     id: 's_unanswered_pruned', title: '未获回复会话', updatedAt: 1_700_000_100_000,
-    messages: [
-      { id: 'm_1', serverMessageId: 1, role: 'user', content: '第一问', ts: 1_700_000_050_000 },
-      { id: 'm_2', serverMessageId: 2, role: 'assistant', content: '第一答', ts: 1_700_000_080_000 },
-      localMsg('m_unanswered', 'user', '首字返回前刷新的提问', { ts: 1_700_000_100_000 }),
-    ],
-    updated_at: '2024-06-01 00:00:02',
-    message_count: 2, // 服务端物理清理了孤立提问，故 message_count 小于本地 messages.length (3)
-    last_message: '第一答',
-    extraSessions: [remSession],
-    routes(target, options) {
-      if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests, { events: true });
-    },
-  });
-  let app2;
-  t.after(() => {
-    try { app2?.conversation.stop(); app2?.adv?.unmount(); } catch {}
-  });
-
-  // 1. 断言已在服务端落盘会话中，因 message_count < local.messages.length 被自动补标 failed
-  const activeSession = storedActive();
-  const lastMsg = activeSession.messages.at(-1);
-  assert.equal(lastMsg.id, 'm_unanswered');
-  assert.deepEqual(lastMsg.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-  assert.equal(app.conversation.canRetry(lastMsg), true, '补标 failed 后 canRetry 必须为 true');
-
-  // 2. 断言未在服务端落盘的残留本地会话 remSession，末尾提问也被自动补标 failed
+    messages: [...savedTurns(2), localMsg('m_unanswered', 'user', '首字返回前刷新的提问', { ts: 1_700_000_100_000 })],
+    // The server pruned the orphan question, so message_count (2) is below the local three.
+    updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '第一答',
+    extraSessions: [remSession], routes: streamRoute(streamRequests, { events: true }) });
+  const last = storedActive().messages.at(-1);
+  assert.equal(last.id, 'm_unanswered');
+  assert.deepEqual(last.failed, CUT);
+  assert.equal(app.conversation.canRetry(last), true);
   const remInState = storedState.sessions.find(s => s.id === remSession.id);
-  assert.ok(remInState, '残留本地会话必须被保留在会话列表中');
+  assert.ok(remInState, 'the unsynced local session is kept');
   const lastRem = remInState.messages.at(-1);
-  assert.deepEqual(lastRem.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
+  assert.deepEqual(lastRem.failed, CUT);
   storedState.activeId = remSession.id; assert.equal(app.conversation.canRetry(lastRem), true); storedState.activeId = session.id;
-
-  // 3. 断言 localStorage 已同步持久化补标的 failed
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const storedSession = storedJson.sessions.find(s => s.id === session.id);
-  assert.deepEqual(storedSession.messages.at(-1).failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-  const storedRem = storedJson.sessions.find(s => s.id === remSession.id);
-  assert.deepEqual(storedRem.messages.at(-1).failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-
-  // 4. 打开 LOG 面板，断言渲染出错误信息和「重新发送」按钮，且点击后触发重试
+  assert.deepEqual(savedSession(storage, session.id).messages.at(-1).failed, CUT);
+  assert.deepEqual(savedSession(storage, remSession.id).messages.at(-1).failed, CUT);
   app.adv.action('log');
   const log = app.adv.backlog;
-  assert.ok(log, 'LOG 面板应已打开');
+  assert.ok(log);
   const failureEl = log.element.querySelector('.adv-log-failure');
-  assert.ok(failureEl, 'LOG 面板应展示未收到回复提示');
+  assert.ok(failureEl);
   assert.match(failureEl.textContent, /未收到回复：对话已中断，未收到回复/);
-  const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(b => b.textContent === '重新发送');
-  assert.ok(retryBtn, 'LOG 面板中必须渲染「重新发送」按钮');
-  retryBtn.click();
-  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
-  assert.equal(streamRequests.length, 1, '点击「重新发送」必须向 /api/chat/stream 发送重发请求');
-  assert.equal(streamRequests[0].prompt, '首字返回前刷新的提问');
+  await retryFromLog(app, doc, streamRequests, '首字返回前刷新的提问');
   app.conversation.stop();
-
-  // 5. 验证服务端多出新消息（例如 message_count 变为 3，比已上云消息条数 2 多 1 条）时：
-  // 此时本地有 2 条已上云消息 + 1 条失败提问。
-  // 若未修，localCount 会被算为 3，3 > 3 为 false，从而跳过历史拉取；
-  // 修复后，因已补标 failed，localCount 正确算为 2，3 > 2 触发 loadSessionHistory，
-  // 且 loadSessionHistory 会将该失败提问保留在末尾。
+  // A third server message: with the failed question not counted, local has two saved messages, so history loads
+  // and keeps the failed question at the end.
   let historyFetched = false;
   server.message_count = 3;
   server.last_message = '其他页面新增的第三问';
-  globalThis.window.fetch = async (url) => {
+  globalThis.window.fetch = async url => {
     const target = String(url);
-    if (target.includes('/api/chat/sessions')) {
-      return Response.json({ sessions: [server], has_more: false, count: 1 });
-    }
+    if (target.includes('/api/chat/sessions')) return Response.json({ sessions: [server], has_more: false, count: 1 });
     if (target.includes('/api/chat/history')) {
       historyFetched = true;
-      return Response.json(historyPayload(session, {
-        oldest_id: 1,
-        count: 3,
-        messages: qaHistory(['第一问', '第一答', '其他页面新增的第三问']),
-      }));
+      return Response.json(historyPayload(session, { oldest_id: 1, count: 3, messages: qaHistory(['第一问', '第一答', '其他页面新增的第三问']) }));
     }
     return startupApiFallback(target);
   };
-
-  app2 = initApp({
-    dom: { advRoot: root },
-    renderSessionList() {},
-  });
-  await app2.ready;
-  for (let i = 0; i < 5; i++) await tick();
-
-  assert.equal(historyFetched, true, '服务端比已上云消息多出新消息时必须触发 loadSessionHistory');
-  const finalSession = storedActive();
-  assert.equal(finalSession.messages.length, 4, '应包含服务端 3 条历史 + 本地末尾保留的 1 条失败提问');
-  assert.equal(finalSession.messages[2].content, '其他页面新增的第三问');
-  const finalLastMsg = finalSession.messages[3];
-  assert.equal(finalLastMsg.id, 'm_unanswered');
-  assert.deepEqual(finalLastMsg.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-  assert.equal(app2.conversation.canRetry(finalLastMsg), true, '历史更新后末尾失败提问仍可重试');
+  const app2 = startApp(t, toasts, { dom: { advRoot: root } });
+  await app2.ready; await settle();
+  assert.equal(historyFetched, true, 'a new server message loads history');
+  const final = storedActive().messages;
+  assert.equal(final.length, 4, 'three server messages plus the failed local tail');
+  assert.equal(final[2].content, '其他页面新增的第三问');
+  assert.equal(final[3].id, 'm_unanswered');
+  assert.deepEqual(final[3].failed, CUT);
+  assert.equal(app2.conversation.canRetry(final[3]), true);
 });
 
 test('startup sync does not mark user prompt failed when server count covers local messages', async t => {
-  // server.message_count >= local.messages.length (1 >= 1)
-  await bootActiveHistory(t, {
-    id: 's_equal_count', title: '已落盘提问', updatedAt: 1_700_000_100_000,
+  await bootActiveHistory(t, { id: 's_equal_count', title: '已落盘提问', updatedAt: 1_700_000_100_000,
     messages: [{ id: 'm_1', role: 'user', content: '提问', ts: 1_700_000_050_000 }],
-    updated_at: '2024-06-01 00:00:02', message_count: 1, last_message: '提问',
-    mode: 'window', fallback: { providers: 'empty' },
-  });
-
-  const activeSession = storedActive();
-  const lastMsg = activeSession.messages.at(-1);
-  assert.equal(lastMsg.failed, undefined, '服务端消息数不小于本地时不得误标 failed');
+    updated_at: '2024-06-01 00:00:02', message_count: 1, last_message: '提问', fallback: { providers: 'empty' } });
+  assert.equal(storedActive().messages.at(-1).failed, undefined, 'a server count covering local messages marks nothing failed');
 });
 
 test('unbound session syncs active voice profile on turnstart and updates stage without cancelling the live turn', async t => {
-  const { doc, root, toasts } = mountAdvDocument();
-
-  const session = {
-    id: 's_unbound_follow',
-    title: '跟随当前音色',
-    createdAt: 1_700_000_000_000,
-    updatedAt: 1_700_000_100_000,
-    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advTextIntervalMs: 0 },
-    messages: [],
-  };
-  const server = {
-    id: session.id,
-    title: session.title,
-    voice_profile_id: null,
-    created_at: '2024-06-01 00:00:00',
-    updated_at: '2024-06-01 00:00:00',
-    message_count: 0,
-    last_message: '',
-    settings: { ...session.settings },
-  };
-  const portrait = id => ({
-    enabled: true,
-    defaultCostume: `outfit_${id}`,
-    costumes: [{ id: `outfit_${id}` }],
-    sprites: { [`outfit_${id}`]: { smile: { file: `/art_${id}.png`, width: 100, height: 200 } } },
-    faces: { smile: { primary: 'gentle' } },
-    expressionSets: { gentle: [{ id: 'smile' }] },
-  });
-
-  const storage = installChatStorage(storedSessionSnapshot(session));
-  globalThis.location = { origin: 'http://127.0.0.1:8000' };
+  const session = localChatSession({ id: 's_unbound_follow', title: '跟随当前音色', updatedAt: 1_700_000_100_000, messages: [],
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advTextIntervalMs: 0 } });
   let activeProfile = 1;
-  const portraitUrls = [];
-  const stream = fakeChatStream();
-  assignAdvWindow(async (url) => {
-      const target = String(url);
-      if (target.includes('/api/chat/sessions')) {
-        return Response.json({ sessions: [server], has_more: false, count: 1 });
-      }
+  const portraitUrls = [], stream = fakeChatStream();
+  const { app } = await bootSyncedChat(t, { sessions: [session], activeId: session.id, count: 1, fallback: { providers: 'empty' },
+    serverSessions: [chatServer(session, { updated_at: '2024-06-01 00:00:00', message_count: 0, last_message: '' })],
+    beforeBoot: () => fetchVoiceProfiles(), appOptions: { showTitle() {}, fetch: stream.fetch },
+    routes: target => {
       if (target.includes('/api/voice/profiles')) {
-        return Response.json({
-          profiles: [{ id: 1, name: '角色A', work: 'a' }, { id: 2, name: '角色B', work: 'b' }],
-          active_profile_id: activeProfile,
-        });
+        return Response.json({ profiles: [{ id: 1, name: '角色A', work: 'a' }, { id: 2, name: '角色B', work: 'b' }], active_profile_id: activeProfile });
       }
-      const portraitMatch = /\/api\/characters\/(\d+)\/portrait/.exec(target);
-      if (portraitMatch) {
-        portraitUrls.push(`/api/characters/${portraitMatch[1]}/portrait`);
-        return Response.json(portrait(portraitMatch[1]));
-      }
-      return startupApiFallback(target, { providers: 'empty' });
-    });
-
-  await fetchVoiceProfiles();
-  const app = initApp({
-    dom: { advRoot: root },
-    renderSessionList() {},
-    showTitle() {},
-    fetch: stream.fetch,
-  });
-  t.after(() => {
-    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
-    for (const toast of toasts.children) clearTimeout(toast._timer);
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
-  });
-
-  await app.ready;
-  for (let i = 0; i < 5; i++) await tick();
-
+      const id = /\/api\/characters\/(\d+)\/portrait/.exec(target)?.[1];
+      if (!id) return undefined;
+      portraitUrls.push(`/api/characters/${id}/portrait`);
+      return Response.json(portrait(id));
+    } });
   assert.equal(getActiveProfileId(), 1);
-  assert.ok(portraitUrls.includes('/api/characters/1/portrait'), '初始舞台应请求角色 1 的立绘');
-
-  // 模拟在 Telegram 切换后端当前角色为 2（角色 B）
+  assert.ok(portraitUrls.includes('/api/characters/1/portrait'));
+  // Another client switches the backend character to 2.
   activeProfile = 2;
-  app.sendMessage('你好');
-  for (let i = 0; i < 5; i++) await tick();
-
-  assert.equal(app.conversation.busy, true, '同步后端当前音色不得取消正在进行的对话回合');
+  app.sendMessage('你好'); await settle();
+  assert.equal(app.conversation.busy, true, 'following the backend voice must not cancel the live turn');
   const req = stream.requests[0];
-  assert.ok(req, '应已发起流式对话请求');
+  assert.ok(req);
   await req.event('line', { index: 0, zh: '我是角色B。', ja: '私はBです。', emotion: 'gentle', act: {} });
   await req.event('line_audio', { line: 0, status: 'skipped', chunks: [] });
-  await req.onEnd('我是角色B。');
-  for (let i = 0; i < 5; i++) await tick();
-
+  await req.onEnd('我是角色B。'); await settle();
   assert.equal(app.conversation.busy, false);
-  const lastMsg = storedActive().messages.at(-1);
-  assert.equal(lastMsg.role, 'assistant');
-  assert.equal(lastMsg.content, '我是角色B。');
+  const last = storedActive().messages.at(-1);
+  assert.deepEqual([last.role, last.content], ['assistant', '我是角色B。']);
   assert.equal(getActiveProfileId(), 2);
   assert.equal(app.adv.stage.textbox.querySelector('.adv-name-text')?.textContent, '角色B');
-  assert.ok(portraitUrls.includes('/api/characters/2/portrait'), '舞台应请求角色 2 的立绘');
+  assert.ok(portraitUrls.includes('/api/characters/2/portrait'));
 });
 
-test('chat stream request omits fixed tts sliders in adaptive voice mode and transmits them in fixed mode', async (t) => {
-  const h = setup(t);
-  const session = h.getActive();
+test('chat stream request omits fixed tts sliders in adaptive voice mode and transmits them in fixed mode', async t => {
+  const h = setup(t), session = h.getActive();
   assert.equal(session.settings.aiAdaptiveVoice, true);
-  h.app.sendMessage('你好！');
-  await tick();
-  assert.equal(h.stream.requests.length, 1);
-  const autoReqBody = JSON.parse(h.stream.requests[0].options.body);
-  assert.equal(autoReqBody.ai_adaptive_voice, true);
-  assert.deepEqual(autoReqBody.tts_options, { ai_adaptive_voice: true });
-
-  // Switch to fixed mode and set custom sliders
-  session.settings.aiAdaptiveVoice = false;
-  session.settings.ttsSpeed = 1.25;
-  session.settings.ttsTopK = 20;
-  session.settings.ttsTopP = 0.85;
-  session.settings.ttsTemperature = 0.95;
-
+  const send = async (text, n) => {
+    h.app.sendMessage(text); await tick();
+    assert.equal(h.stream.requests.length, n);
+    return JSON.parse(h.stream.requests[n - 1].options.body);
+  };
+  let body = await send('你好！', 1);
+  assert.equal(body.ai_adaptive_voice, true); assert.deepEqual(body.tts_options, { ai_adaptive_voice: true });
+  Object.assign(session.settings, { aiAdaptiveVoice: false, ttsSpeed: 1.25, ttsTopK: 20, ttsTopP: 0.85, ttsTemperature: 0.95 });
   await h.stream.requests[0].onEnd('你好！');
-  h.app.sendMessage('第二句');
-  await tick();
-  assert.equal(h.stream.requests.length, 2);
-  const fixedReqBody = JSON.parse(h.stream.requests[1].options.body);
-  assert.equal(fixedReqBody.ai_adaptive_voice, false);
-  assert.deepEqual(fixedReqBody.tts_options, {
-    speed: 1.25,
-    top_k: 20,
-    top_p: 0.85,
-    temperature: 0.95,
-    ai_adaptive_voice: false,
-  });
-
-  // Switch back to adaptive voice mode and verify sliders are omitted again
+  body = await send('第二句', 2);
+  assert.equal(body.ai_adaptive_voice, false);
+  assert.deepEqual(body.tts_options, { speed: 1.25, top_k: 20, top_p: 0.85, temperature: 0.95, ai_adaptive_voice: false });
   session.settings.aiAdaptiveVoice = true;
   await h.stream.requests[1].onEnd('第二句');
-  h.app.sendMessage('第三句');
-  await tick();
-  assert.equal(h.stream.requests.length, 3);
-  const backReqBody = JSON.parse(h.stream.requests[2].options.body);
-  assert.equal(backReqBody.ai_adaptive_voice, true);
-  assert.deepEqual(backReqBody.tts_options, { ai_adaptive_voice: true });
+  body = await send('第三句', 3);
+  assert.equal(body.ai_adaptive_voice, true); assert.deepEqual(body.tts_options, { ai_adaptive_voice: true });
 });
 
 test('startup sync clears cached messages for both active and inactive sessions when server message_count is 0', async t => {
-  const tg1001 = twoTurnSession({
-    id: 'tg_1001', title: 'Telegram 会话 1', updatedAt: 1_700_000_200_000, lastLine: '旧回复 1',
-    user: { id: 'm_1', serverMessageId: 1, content: '旧提问 1', ts: 1_700_000_100_000 },
-    assistant: { id: 'm_2', serverMessageId: 2, content: '旧回复 1', ts: 1_700_000_200_000 },
-  });
-  const tg1002 = twoTurnSession({
-    id: 'tg_1002', title: 'Telegram 会话 2', updatedAt: 1_700_000_150_000, lastLine: '旧回复 2',
-    user: { id: 'm_3', serverMessageId: 3, content: '旧提问 2', ts: 1_700_000_120_000 },
-    assistant: { id: 'm_4', serverMessageId: 4, content: '旧回复 2', ts: 1_700_000_150_000 },
-  });
-  const serverSessions = [
-    chatServer(tg1001, { updated_at: '2024-06-01 00:00:10', message_count: 0, last_message: '' }),
-    chatServer(tg1002, { updated_at: '2024-06-01 00:00:09', message_count: 0, last_message: '' }),
-  ];
-  const { doc, storage, app } = await bootSyncedChat(t, {
-    sessions: [tg1001, tg1002],
-    activeId: 'tg_1001',
-    serverSessions,
-    mode: 'window',
-    fallback: { providers: 'empty' },
-    history: emptySessionHistory,
-  });
-
-  assert.deepEqual(storedSession('tg_1001').messages, [], '激活会话 tg_1001 内存中的旧消息应已清空');
-  assert.equal(storedSession('tg_1001').lastLine, '');
-  assert.deepEqual(storedSession('tg_1002').messages, [], '非激活会话 tg_1002 内存中的旧消息应已清空');
-  assert.equal(storedSession('tg_1002').lastLine, '');
-
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  const stored1001 = storedJson.sessions.find(s => s.id === 'tg_1001');
-  const stored1002 = storedJson.sessions.find(s => s.id === 'tg_1002');
-  assert.deepEqual(stored1001.messages, [], 'localStorage 中 tg_1001 的旧消息应已清空');
-  assert.deepEqual(stored1002.messages, [], 'localStorage 中 tg_1002 的旧消息应已清空');
-
-  app.adv.action('log');
-  for (let i = 0; i < 3; i++) await tick();
-  assert.equal(doc.querySelectorAll('.adv-log-primary').length, 0, 'LOG 回看中不应残留已清空的旧消息');
-
-  const mergedBackup = mergeChatBackup({
-    format: 'galgame2voice.chat',
-    version: 1,
-    sessions: [
-      { id: 'tg_1001', title: 'Telegram 会话 1', messages: [], settings: { ...DEFAULT_SESSION_SETTINGS } },
-      { id: 'tg_1002', title: 'Telegram 会话 2', messages: [], settings: { ...DEFAULT_SESSION_SETTINGS } },
-    ],
-  }, storedJson);
-  assert.equal(mergedBackup.browserCopies, 0, '完整聊天备份不应为已清空会话派生浏览器副本');
+  const tg = (n, user, assistant, updatedAt) => twoTurnSession({ id: `tg_100${n}`, title: `Telegram 会话 ${n}`, updatedAt, lastLine: `旧回复 ${n}`,
+    user: { id: `m_${2 * n - 1}`, serverMessageId: 2 * n - 1, content: `旧提问 ${n}`, ts: user }, assistant: { id: `m_${2 * n}`, serverMessageId: 2 * n, content: `旧回复 ${n}`, ts: assistant } });
+  const tg1001 = tg(1, 1_700_000_100_000, 1_700_000_200_000, 1_700_000_200_000), tg1002 = tg(2, 1_700_000_120_000, 1_700_000_150_000, 1_700_000_150_000);
+  const { doc, storage, app } = await bootSyncedChat(t, { sessions: [tg1001, tg1002], activeId: 'tg_1001', fallback: { providers: 'empty' },
+    serverSessions: [chatServer(tg1001, { updated_at: '2024-06-01 00:00:10', message_count: 0, last_message: '' }),
+      chatServer(tg1002, { updated_at: '2024-06-01 00:00:09', message_count: 0, last_message: '' })], history: emptySessionHistory });
+  for (const id of ['tg_1001', 'tg_1002']) {
+    assert.deepEqual(storedSession(id).messages, [], `${id} drops its cached messages`);
+    assert.equal(storedSession(id).lastLine, '');
+    assert.deepEqual(savedSession(storage, id).messages, []);
+  }
+  app.adv.action('log'); await settle(3);
+  assert.equal(doc.querySelectorAll('.adv-log-primary').length, 0, 'LOG keeps none of the cleared lines');
+  const blank = n => ({ id: `tg_100${n}`, title: `Telegram 会话 ${n}`, messages: [], settings: { ...DEFAULT_SESSION_SETTINGS } });
+  const merged = mergeChatBackup({ format: 'galgame2voice.chat', version: 1, sessions: [blank(1), blank(2)] }, JSON.parse(storage.get('gal2voice.chat.v1')));
+  assert.equal(merged.browserCopies, 0, 'a full backup makes no browser copies of cleared sessions');
 });
 
 test('switching to a session cleared on server empties cached messages via loadSessionHistory', async t => {
-  const activeSession = twoTurnSession({
-    id: 's_active_keep', title: '当前对话', updatedAt: 1_700_000_300_000,
-    user: { id: 'm_1', serverMessageId: 1, content: '保留问', ts: 1_700_000_100_000 },
-    assistant: { id: 'm_2', serverMessageId: 2, content: '保留答', ts: 1_700_000_200_000 },
-  });
-  const tgLess = twoTurnSession({
-    id: 'tg_less_cleared', title: '服务端少于本地后清空', updatedAt: 1_700_000_200_000, lastLine: '旧答 A',
-    user: { id: 'm_10', serverMessageId: 10, content: '旧问 A', ts: 1_700_000_100_000 },
-    assistant: { id: 'm_11', serverMessageId: 11, content: '旧答 A', ts: 1_700_000_200_000 },
-  });
-  const tgMore = twoTurnSession({
-    id: 'tg_more_cleared', title: '运行期清空对话', updatedAt: 1_700_000_150_000, lastLine: '旧答 B',
-    user: { id: 'm_20', serverMessageId: 20, content: '旧问 B', ts: 1_700_000_100_000 },
-    assistant: { id: 'm_21', serverMessageId: 21, content: '旧答 B', ts: 1_700_000_150_000 },
-  });
-  const serverSessions = [
-    chatServer(activeSession, { updated_at: '2024-06-01 00:00:10', message_count: 2, last_message: '保留答' }),
-    chatServer(tgLess, { updated_at: '2024-06-01 00:00:08', message_count: 1, last_message: '过渡消息' }),
-    chatServer(tgMore, { updated_at: '2024-06-01 00:00:07', message_count: 3, last_message: '过渡消息' }),
-  ];
-  const { storage, app } = await bootSyncedChat(t, {
-    sessions: [activeSession, tgLess, tgMore],
-    activeId: activeSession.id,
-    serverSessions,
-    mode: 'window',
-    fallback: { providers: 'empty' },
-    // 会话已在运行期被清空，返回空历史列表
-    history: emptySessionHistory,
-  });
-
-  await app.switchSession('tg_more_cleared');
-  for (let i = 0; i < 5; i++) await tick();
-  assert.deepEqual(storedSession('tg_more_cleared').messages, [], '切换到运行期已清空的会话后 messages 应被清空');
-  assert.equal(storedSession('tg_more_cleared').lastLine, '');
-
-  await app.switchSession('tg_less_cleared');
-  for (let i = 0; i < 5; i++) await tick();
-  assert.deepEqual(storedSession('tg_less_cleared').messages, [], '服务端条数少于本地并在切换前清空的会话在切换后 messages 应被清空');
-  assert.equal(storedSession('tg_less_cleared').lastLine, '');
-
-  const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-  assert.deepEqual(storedJson.sessions.find(s => s.id === 'tg_more_cleared').messages, []);
-  assert.deepEqual(storedJson.sessions.find(s => s.id === 'tg_less_cleared').messages, []);
+  const pair = (id, title, updatedAt, lastLine, [u, a]) => twoTurnSession({ id, title, updatedAt, lastLine,
+    user: { id: `m_${u[0]}`, serverMessageId: u[0], content: u[1], ts: 1_700_000_100_000 }, assistant: { id: `m_${a[0]}`, serverMessageId: a[0], content: a[1], ts: updatedAt } });
+  const active = twoTurnSession({ id: 's_active_keep', title: '当前对话', updatedAt: 1_700_000_300_000,
+    user: { id: 'm_1', serverMessageId: 1, content: '保留问', ts: 1_700_000_100_000 }, assistant: { id: 'm_2', serverMessageId: 2, content: '保留答', ts: 1_700_000_200_000 } });
+  const tgLess = pair('tg_less_cleared', '服务端少于本地后清空', 1_700_000_200_000, '旧答 A', [[10, '旧问 A'], [11, '旧答 A']]);
+  const tgMore = pair('tg_more_cleared', '运行期清空对话', 1_700_000_150_000, '旧答 B', [[20, '旧问 B'], [21, '旧答 B']]);
+  const { storage, app } = await bootSyncedChat(t, { sessions: [active, tgLess, tgMore], activeId: active.id, fallback: { providers: 'empty' },
+    serverSessions: [chatServer(active, { updated_at: '2024-06-01 00:00:10', message_count: 2, last_message: '保留答' }),
+      chatServer(tgLess, { updated_at: '2024-06-01 00:00:08', message_count: 1, last_message: '过渡消息' }),
+      chatServer(tgMore, { updated_at: '2024-06-01 00:00:07', message_count: 3, last_message: '过渡消息' })],
+    history: emptySessionHistory });
+  for (const id of ['tg_more_cleared', 'tg_less_cleared']) {
+    await app.switchSession(id); await settle();
+    assert.deepEqual(storedSession(id).messages, [], `${id} is emptied once opened`);
+    assert.equal(storedSession(id).lastLine, '');
+  }
+  for (const id of ['tg_more_cleared', 'tg_less_cleared']) assert.deepEqual(savedSession(storage, id).messages, []);
 });
 
 test('startup sync with server message_count 0 preserves local starter GREETING and unanswered user prompt for retry', async t => {
-  const starterSession = localChatSession({
-    id: 's_local_greeting',
-    title: '新对话',
-    updatedAt: 1_700_000_100_000,
-    messages: [
-      { id: 'm_starter_greet', role: 'assistant', content: GREETING, noVoice: true, ts: 1_700_000_050_000 },
-    ],
-  });
-  const unansweredOnlySession = localChatSession({
-    id: 's_unanswered_zero',
-    title: '未收到回复的提问',
-    updatedAt: 1_700_000_300_000,
-    messages: [
-      { id: 'm_local_pending', role: 'user', content: '尚未收到回复的提问', ts: 1_700_000_300_000 },
-    ],
-  });
-  const clearedWithTailPending = localChatSession({
-    id: 's_cleared_with_pending',
-    title: '清空旧历史但保留末尾未发提问',
-    updatedAt: 1_700_000_250_000,
-    messages: [
-      { id: 'm_old_1', serverMessageId: 1, role: 'user', content: '已删旧问', ts: 1_700_000_100_000 },
+  const starter = localChatSession({ id: 's_local_greeting', title: '新对话', updatedAt: 1_700_000_100_000,
+    messages: [{ id: 'm_starter_greet', role: 'assistant', content: GREETING, noVoice: true, ts: 1_700_000_050_000 }] });
+  const unanswered = localChatSession({ id: 's_unanswered_zero', title: '未收到回复的提问', updatedAt: 1_700_000_300_000,
+    messages: [{ id: 'm_local_pending', role: 'user', content: '尚未收到回复的提问', ts: 1_700_000_300_000 }] });
+  const clearedTail = localChatSession({ id: 's_cleared_with_pending', title: '清空旧历史但保留末尾未发提问', updatedAt: 1_700_000_250_000,
+    messages: [{ id: 'm_old_1', serverMessageId: 1, role: 'user', content: '已删旧问', ts: 1_700_000_100_000 },
       { id: 'm_old_2', serverMessageId: 2, role: 'assistant', content: '已删旧答', ts: 1_700_000_150_000 },
-      { id: 'm_tail_pending', role: 'user', content: '末尾待重发提问', ts: 1_700_000_250_000 },
-    ],
-  });
-  const serverSessions = [unansweredOnlySession, clearedWithTailPending, starterSession].map((s, idx) => chatServer(s, {
-    updated_at: `2024-06-01 00:00:0${9 - idx}`,
-    message_count: 0,
-    last_message: '',
-  }));
-  const streamRequests = [];
-  const { doc, app } = await bootSyncedChat(t, {
-    sessions: [unansweredOnlySession, clearedWithTailPending, starterSession],
-    activeId: unansweredOnlySession.id,
-    serverSessions,
-    mode: 'window',
-    history: emptySessionHistory,
-    routes(target, options) {
-      if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests);
-    },
-  });
-
-  // (a) 仅含初始本地 GREETING 的新会话欢迎语不被误删
-  const liveStarter = storedSession('s_local_greeting');
-  assert.equal(liveStarter.messages.length, 1, '新会话初始本地 GREETING 不得被误删');
-  assert.equal(liveStarter.messages[0].content, GREETING);
-  assert.equal(liveStarter.messages[0].noVoice, true);
-
-  // (b1) 服务端 message_count: 0 但本地有一条未收到回复的用户提问时，补标 failed 并保留供重试
-  const liveUnanswered = storedSession('s_unanswered_zero');
-  assert.equal(liveUnanswered.messages.length, 1, '未收到回复的用户提问应保留在会话中');
-  const pendingMsg = liveUnanswered.messages[0];
-  assert.equal(pendingMsg.id, 'm_local_pending');
-  assert.deepEqual(pendingMsg.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-  assert.equal(app.conversation.canRetry(pendingMsg), true);
-
-  // 打开 LOG 点击「重新发送」可正常触发重发
-  app.adv.action('log');
-  const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(b => b.textContent === '重新发送');
-  assert.ok(retryBtn, 'LOG 中应渲染「重新发送」按钮');
-  retryBtn.click();
-  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
-  assert.equal(streamRequests.length, 1);
-  assert.equal(streamRequests[0].prompt, '尚未收到回复的提问');
+      { id: 'm_tail_pending', role: 'user', content: '末尾待重发提问', ts: 1_700_000_250_000 }] });
+  const sessions = [unanswered, clearedTail, starter], streamRequests = [];
+  const { doc, app } = await bootSyncedChat(t, { sessions, activeId: unanswered.id, history: emptySessionHistory,
+    serverSessions: sessions.map((s, idx) => chatServer(s, { updated_at: `2024-06-01 00:00:0${9 - idx}`, message_count: 0, last_message: '' })),
+    routes: streamRoute(streamRequests) });
+  const greeting = () => {
+    const messages = storedSession('s_local_greeting').messages;
+    assert.equal(messages.length, 1, 'the starter greeting is kept');
+    assert.equal(messages[0].content, GREETING);
+    return messages[0];
+  };
+  assert.equal(greeting().noVoice, true);
+  const pendingMessages = storedSession('s_unanswered_zero').messages;
+  assert.equal(pendingMessages.length, 1);
+  assert.equal(pendingMessages[0].id, 'm_local_pending');
+  assert.deepEqual(pendingMessages[0].failed, CUT);
+  assert.equal(app.conversation.canRetry(pendingMessages[0]), true);
+  await retryFromLog(app, doc, streamRequests, '尚未收到回复的提问');
   app.conversation.stop();
-
-  // (b2) 曾有已删旧历史 + 末尾未收到回复提问时，旧历史被清理而末尾失败提问保留
-  const liveClearedTail = storedSession('s_cleared_with_pending');
-  assert.equal(liveClearedTail.messages.length, 1, '已删旧消息应被清理，仅保留末尾未上云失败提问');
-  assert.equal(liveClearedTail.messages[0].id, 'm_tail_pending');
-  assert.deepEqual(liveClearedTail.messages[0].failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-
-  // 切换到仅含欢迎语的新会话后，欢迎语同样保留
-  await app.switchSession('s_local_greeting');
-  for (let i = 0; i < 5; i++) await tick();
-  assert.equal(storedSession('s_local_greeting').messages.length, 1);
-  assert.equal(storedSession('s_local_greeting').messages[0].content, GREETING);
+  const tail = storedSession('s_cleared_with_pending').messages;
+  assert.equal(tail.length, 1, 'deleted history is cleared; the unsynced failed tail stays');
+  assert.equal(tail[0].id, 'm_tail_pending');
+  assert.deepEqual(tail[0].failed, CUT);
+  await app.switchSession('s_local_greeting'); await settle();
+  greeting();
 });
 
 for (const totalServerMessages of [150, 101]) {
@@ -1772,324 +1034,160 @@ for (const totalServerMessages of [150, 101]) {
     const oldestWindowId = totalServerMessages - 100 + 1;
     const assistantIf = id => (totalServerMessages - id) % 2 === 0;
     const serverWindow = numberedWindow(oldestWindowId, 100, 'server', assistantIf);
-    const unansweredId = `m_local_unanswered_${totalServerMessages}`;
-    const unansweredPrompt = '刷新前刚发出的长会话提问';
+    const unansweredId = `m_local_unanswered_${totalServerMessages}`, unansweredPrompt = '刷新前刚发出的长会话提问';
     let historyFetches = 0;
     const streamRequests = [];
-    const { session, doc, storage, app } = await bootActiveHistory(t, {
-      id: `s_long_unanswered_${totalServerMessages}`,
-      title: '超百条长会话',
-      updatedAt: 1_700_000_999_000,
-      extra: { hasMoreHistory: true, oldestMessageId: oldestWindowId },
-      messages: [
-        ...numberedWindow(oldestWindowId, 100, 'local', assistantIf),
-        localMsg(unansweredId, 'user', unansweredPrompt, {
-          voiceKey: `user_${unansweredId}`, dur: 1.6, ts: 1_700_000_999_000,
-        }),
-      ],
-      updated_at: '2024-06-01 00:10:00',
-      message_count: totalServerMessages,
-      last_message: `服务端回复 #${totalServerMessages}`,
-      mode: 'window',
-      prepareHistory(built) {
-        return () => {
-          historyFetches += 1;
-          return historyPayload(built, {
-            has_more: true, oldest_id: oldestWindowId, count: serverWindow.length, messages: serverWindow,
-          });
-        };
+    const { session, doc, storage, app } = await bootActiveHistory(t, { id: `s_long_unanswered_${totalServerMessages}`, title: '超百条长会话',
+      updatedAt: 1_700_000_999_000, extra: { hasMoreHistory: true, oldestMessageId: oldestWindowId },
+      messages: [...numberedWindow(oldestWindowId, 100, 'local', assistantIf),
+        localMsg(unansweredId, 'user', unansweredPrompt, { voiceKey: `user_${unansweredId}`, dur: 1.6, ts: 1_700_000_999_000 })],
+      updated_at: '2024-06-01 00:10:00', message_count: totalServerMessages, last_message: `服务端回复 #${totalServerMessages}`,
+      prepareHistory: built => () => {
+        historyFetches += 1;
+        return historyPayload(built, { has_more: true, oldest_id: oldestWindowId, count: serverWindow.length, messages: serverWindow });
       },
-      routes(target, options) {
-        if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests);
-      },
-    });
-
-    assert.equal(historyFetches, 1, `服务端 message_count=${totalServerMessages} 时应拉取最近 100 条历史做核对`);
-    const activeSession = storedActive();
-    assert.equal(activeSession.hasMoreHistory, true);
-    assert.equal(activeSession.oldestMessageId, oldestWindowId);
-    assert.equal(activeSession.messages.length, 101, '应保留最近 100 条服务端消息 + 末尾 1 条未获回复本地提问');
-
-    const last = activeSession.messages.at(-1);
-    assert.equal(last.id, unansweredId);
-    assert.equal(last.content, unansweredPrompt);
-    assert.equal(last.voiceKey, `user_${unansweredId}`);
-    assert.equal(Boolean(last.failed), true, '未获回复本地提问必须标为 failed');
-    assert.deepEqual(last.failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-    assert.equal(app.conversation.canRetry(last), true, '末尾失败提问必须支持重试');
-
-    const storedJson = JSON.parse(storage.get('gal2voice.chat.v1'));
-    const storedSess = storedJson.sessions.find(s => s.id === session.id);
-    assert.equal(storedSess.messages.length, 101);
-    assert.deepEqual(storedSess.messages.at(-1).failed, { error: '对话已中断，未收到回复', code: 'cancelled' });
-
-    app.adv.action('log');
-    const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(b => b.textContent === '重新发送');
-    assert.ok(retryBtn, 'LOG 面板中必须渲染「重新发送」按钮');
-    retryBtn.click();
-    for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
-    assert.equal(streamRequests.length, 1, '点击「重新发送」应向 /api/chat/stream 发起重试请求');
-    assert.equal(streamRequests[0].prompt, unansweredPrompt);
+      routes: streamRoute(streamRequests) });
+    assert.equal(historyFetches, 1, 'the newest 100 server messages are read to reconcile');
+    const active = storedActive();
+    assert.equal(active.hasMoreHistory, true);
+    assert.equal(active.oldestMessageId, oldestWindowId);
+    assert.equal(active.messages.length, 101, '100 server messages plus the unanswered local prompt');
+    const last = active.messages.at(-1);
+    assert.deepEqual([last.id, last.content, last.voiceKey], [unansweredId, unansweredPrompt, `user_${unansweredId}`]);
+    assert.deepEqual(last.failed, CUT);
+    assert.equal(app.conversation.canRetry(last), true);
+    const saved = savedSession(storage, session.id).messages;
+    assert.equal(saved.length, 101);
+    assert.deepEqual(saved.at(-1).failed, CUT);
+    await retryFromLog(app, doc, streamRequests, unansweredPrompt);
     app.conversation.stop();
   });
 }
 
+// Checks one server-paired user prompt (m_<id>) and the assistant reply after it.
+function assertPairedTurn(user, reply, { userId, content, voiceKey, dur, replyId, replyContent }) {
+  assert.deepEqual([user.id, user.serverMessageId], [`m_${userId}`, userId]);
+  if (content) assert.equal(user.content, content);
+  assert.equal(user.failed, undefined, 'a prompt the server saved is not failed');
+  assert.equal(user.voiceKey, voiceKey, 'the local recording metadata is kept');
+  if (dur !== undefined) assert.equal(user.dur, dur);
+  assert.deepEqual([reply.id, reply.content, reply.failed], [`m_${replyId}`, replyContent, undefined]);
+}
+
 test('startup sync in >100 message session merges answered local prompt without duplication or false failure', async t => {
-  const answeredPrompt = '刷新期间已完成回复的提问';
-  const answeredReply = '服务端已生成的第152条回复';
-  const { app } = await bootActiveHistory(t, {
-    id: 's_long_already_answered', title: '超百条已完成问答会话', updatedAt: 1_700_000_999_000,
+  const answeredPrompt = '刷新期间已完成回复的提问', answeredReply = '服务端已生成的第152条回复';
+  const { app } = await bootActiveHistory(t, { id: 's_long_already_answered', title: '超百条已完成问答会话', updatedAt: 1_700_000_999_000,
     extra: { hasMoreHistory: true, oldestMessageId: 51 },
-    messages: [
-      ...numberedWindow(51, 100, 'local', id => id % 2 === 0),
-      localMsg('m_local_already_answered', 'user', answeredPrompt, {
-        voiceKey: 'user_m_local_already_answered', dur: 2.4, ts: 1_700_000_999_000,
-      }),
-    ],
-    updated_at: '2024-06-01 00:10:02', message_count: 152, last_message: answeredReply,
-    mode: 'window', has_more: true,
+    messages: [...numberedWindow(51, 100, 'local', id => id % 2 === 0),
+      localMsg('m_local_already_answered', 'user', answeredPrompt, { voiceKey: 'user_m_local_already_answered', dur: 2.4, ts: 1_700_000_999_000 })],
+    updated_at: '2024-06-01 00:10:02', message_count: 152, last_message: answeredReply, has_more: true,
     historyMessages: numberedWindow(53, 100, 'server', id => id % 2 === 0, {
-      151: srv(151, 'user', answeredPrompt, '', '2024-06-01 00:10:01'),
-      152: srv(152, 'assistant', answeredReply, '返答152', '2024-06-01 00:10:02'),
-    }),
-  });
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 100, '服务端已完成该轮问答时不应重复追加本地提问');
-  assert.equal(activeSession.messages.filter(m => m.content === answeredPrompt).length, 1);
-
-  const pairedUser = activeSession.messages.at(-2);
-  assert.equal(pairedUser.id, 'm_151');
-  assert.equal(pairedUser.serverMessageId, 151);
-  assert.equal(pairedUser.failed, undefined, '已完成问答的提问不得误标 failed');
-  assert.equal(pairedUser.voiceKey, 'user_m_local_already_answered', '已完成问答的提问应保留本地录音元数据');
-  assert.equal(pairedUser.dur, 2.4);
-
-  const assistantReply = activeSession.messages.at(-1);
-  assert.equal(assistantReply.id, 'm_152');
-  assert.equal(assistantReply.role, 'assistant');
-  assert.equal(assistantReply.content, answeredReply);
-  assert.equal(assistantReply.failed, undefined);
-  assert.equal(app.conversation.canRetry(pairedUser), false);
-  assert.equal(app.conversation.canRetry(assistantReply), false);
+      151: srv(151, 'user', answeredPrompt, '', '2024-06-01 00:10:01'), 152: srv(152, 'assistant', answeredReply, '返答152', '2024-06-01 00:10:02') }) });
+  const messages = storedActive().messages;
+  assert.equal(messages.length, 100, 'an answered prompt is not appended again');
+  assert.equal(messages.filter(m => m.content === answeredPrompt).length, 1);
+  const [user, reply] = messages.slice(-2);
+  assertPairedTurn(user, reply, { userId: 151, voiceKey: 'user_m_local_already_answered', dur: 2.4, replyId: 152, replyContent: answeredReply });
+  assert.equal(reply.role, 'assistant');
+  assert.equal(app.conversation.canRetry(user), false);
+  assert.equal(app.conversation.canRetry(reply), false);
 });
 
 test('startup sync merges answered local prompt even when previously marked failed without duplication', async t => {
-  const newPrompt = '你好';
-  const newReply = '我在';
   const fakeAudioBlob = { url: 'blob:http://localhost/fake_user_voice', dur: 1.5 };
-  const { app } = await bootActiveHistory(t, {
-    id: 's_failed_prompt_reconcile', title: '断连失败提问配对会话', updatedAt: 1_700_000_999_000,
-    messages: [
-      { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前历史消息', ts: 1_700_000_000_000 },
-      localMsg('m_local_failed_prompt', 'user', newPrompt, {
-        failed: { error: '对话已中断，未收到回复', code: 'cancelled' },
-        voiceKey: 'user_m_local_failed_prompt', dur: 1.5, ts: 1_700_000_999_000,
-      }),
-    ],
-    updated_at: '2024-06-01 00:10:02', message_count: 3, last_message: newReply,
-    mode: 'window',
-    historyMessages: [
-      srv(10, 'assistant', '之前历史消息'),
-      srv(11, 'user', newPrompt, '', '2024-06-01 00:10:01'),
-      srv(12, 'assistant', newReply, '返答12', '2024-06-01 00:10:02'),
-    ],
+  const { app } = await bootActiveHistory(t, { id: 's_failed_prompt_reconcile', title: '断连失败提问配对会话', updatedAt: 1_700_000_999_000,
+    messages: [{ id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前历史消息', ts: 1_700_000_000_000 },
+      localMsg('m_local_failed_prompt', 'user', '你好', { failed: { ...CUT }, voiceKey: 'user_m_local_failed_prompt', dur: 1.5, ts: 1_700_000_999_000 })],
+    updated_at: '2024-06-01 00:10:02', message_count: 3, last_message: '我在',
+    historyMessages: [srv(10, 'assistant', '之前历史消息'), srv(11, 'user', '你好', '', '2024-06-01 00:10:01'), srv(12, 'assistant', '我在', '返答12', '2024-06-01 00:10:02')],
     beforeBoot() { audioStore.set('m_local_failed_prompt', fakeAudioBlob); },
-    onCleanup() { audioStore.delete('m_local_failed_prompt'); audioStore.delete('m_11'); },
-  });
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.filter(m => m.content === newPrompt).length, 1, '提问在服务端已保存时只应出现一次');
-  assert.equal(activeSession.messages.length, 3, '会话应包含历史消息、新提问与新回复共3条');
-
-  const pairedUser = activeSession.messages[1];
-  assert.equal(pairedUser.id, 'm_11');
-  assert.equal(pairedUser.serverMessageId, 11);
-  assert.equal(pairedUser.failed, undefined, '已成功配对服务端的提问不应带有 failed');
-  assert.equal(pairedUser.voiceKey, 'user_m_local_failed_prompt', '应保留本地录音元数据');
-  assert.equal(pairedUser.dur, 1.5);
-  assert.equal(audioStore.get('m_11'), fakeAudioBlob, '配对后应将本地录音 blob 映射同步至服务端消息 ID');
-
-  const assistantReply = activeSession.messages[2];
-  assert.equal(assistantReply.id, 'm_12');
-  assert.equal(assistantReply.role, 'assistant');
-  assert.equal(assistantReply.content, newReply);
-  assert.equal(assistantReply.failed, undefined);
-  assert.equal(app.conversation.canRetry(pairedUser), false);
-  assert.equal(app.conversation.canRetry(assistantReply), false);
+    onCleanup() { audioStore.delete('m_local_failed_prompt'); audioStore.delete('m_11'); } });
+  const messages = storedActive().messages;
+  assert.equal(messages.filter(m => m.content === '你好').length, 1, 'a prompt the server saved shows once');
+  assert.equal(messages.length, 3);
+  const [, user, reply] = messages;
+  assertPairedTurn(user, reply, { userId: 11, voiceKey: 'user_m_local_failed_prompt', dur: 1.5, replyId: 12, replyContent: '我在' });
+  assert.equal(audioStore.get('m_11'), fakeAudioBlob, 'the local recording follows the server message id');
+  assert.equal(reply.role, 'assistant');
+  assert.equal(app.conversation.canRetry(user), false);
+  assert.equal(app.conversation.canRetry(reply), false);
 });
 
 test('startup sync preserves failed local prompt at end when content matches earlier history but server has no new messages', async t => {
   const repeatedPrompt = '重复历史提问';
-  const { app } = await bootActiveHistory(t, {
-    id: 's_failed_prompt_same_as_history', title: '历史同文未发送成功会话', updatedAt: 1_700_000_999_000,
-    messages: [
-      { id: 'm_1', serverMessageId: 1, role: 'user', content: repeatedPrompt, ts: 1_700_000_000_000 },
+  const { app } = await bootActiveHistory(t, { id: 's_failed_prompt_same_as_history', title: '历史同文未发送成功会话', updatedAt: 1_700_000_999_000,
+    messages: [{ id: 'm_1', serverMessageId: 1, role: 'user', content: repeatedPrompt, ts: 1_700_000_000_000 },
       { id: 'm_2', serverMessageId: 2, role: 'assistant', content: '历史回复', ts: 1_700_000_001_000 },
-      localMsg('m_local_failed_tail', 'user', repeatedPrompt, {
-        failed: { error: '网络超时，发送失败', code: 'timeout' },
-        voiceKey: 'user_m_local_failed_tail', dur: 2.0, ts: 1_700_000_999_000,
-      }),
-    ],
+      localMsg('m_local_failed_tail', 'user', repeatedPrompt, { failed: { error: '网络超时，发送失败', code: 'timeout' }, voiceKey: 'user_m_local_failed_tail', dur: 2.0, ts: 1_700_000_999_000 })],
     updated_at: '2024-06-01 00:00:01', message_count: 2, last_message: '历史回复',
-    mode: 'window',
-    historyMessages: [
-      srv(1, 'user', repeatedPrompt),
-      srv(2, 'assistant', '历史回复', '', '2024-06-01 00:00:01'),
-    ],
-  });
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 3, '应保留历史2条 + 末尾1条未发送成功的失败提问');
-  const tailMsg = activeSession.messages.at(-1);
-  assert.equal(tailMsg.id, 'm_local_failed_tail');
-  assert.equal(tailMsg.content, repeatedPrompt);
-  assert.ok(tailMsg.failed, '未入库的新提问必须保持 failed 状态');
-  assert.equal(app.conversation.canRetry(tailMsg), true, '末尾失败提问必须支持重试');
+    historyMessages: [srv(1, 'user', repeatedPrompt), srv(2, 'assistant', '历史回复', '', '2024-06-01 00:00:01')] });
+  const messages = storedActive().messages;
+  assert.equal(messages.length, 3, 'two history messages plus the unsent failed prompt');
+  const tail = messages.at(-1);
+  assert.deepEqual([tail.id, tail.content], ['m_local_failed_tail', repeatedPrompt]);
+  assert.ok(tail.failed, 'an unsaved prompt stays failed');
+  assert.equal(app.conversation.canRetry(tail), true);
 });
 
 test('startup sync reconciles multiple unpersisted failed prompts correctly when only a subset was persisted on server', async t => {
-  const { app } = await bootActiveHistory(t, {
-    id: 's_multi_failed_prompts', title: '多条失败提问部分落库会话', updatedAt: 1_700_000_999_000,
-    messages: [
-      { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前历史消息', ts: 1_700_000_000_000 },
-      localMsg('m_local_failed_1', 'user', '第一条提问已落库', {
-        failed: { error: '流式断开', code: 'cancelled' },
-        voiceKey: 'user_m_local_failed_1', dur: 1.2, ts: 1_700_000_998_000,
-      }),
-      localMsg('m_local_failed_2', 'user', '第二条提问未落库', {
-        failed: { error: '网络中断', code: 'timeout' },
-        voiceKey: 'user_m_local_failed_2', dur: 2.1, ts: 1_700_000_999_000,
-      }),
-    ],
+  const { app } = await bootActiveHistory(t, { id: 's_multi_failed_prompts', title: '多条失败提问部分落库会话', updatedAt: 1_700_000_999_000,
+    messages: [{ id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前历史消息', ts: 1_700_000_000_000 },
+      localMsg('m_local_failed_1', 'user', '第一条提问已落库', { failed: { error: '流式断开', code: 'cancelled' }, voiceKey: 'user_m_local_failed_1', dur: 1.2, ts: 1_700_000_998_000 }),
+      localMsg('m_local_failed_2', 'user', '第二条提问未落库', { failed: { error: '网络中断', code: 'timeout' }, voiceKey: 'user_m_local_failed_2', dur: 2.1, ts: 1_700_000_999_000 })],
     updated_at: '2024-06-01 00:10:02', message_count: 3, last_message: '第一条回复',
-    mode: 'window',
-    historyMessages: [
-      srv(10, 'assistant', '之前历史消息'),
-      srv(11, 'user', '第一条提问已落库', '', '2024-06-01 00:10:01'),
-      srv(12, 'assistant', '第一条回复', '返答12', '2024-06-01 00:10:02'),
-    ],
-  });
-
-  const activeSession = storedActive();
-  assert.equal(activeSession.messages.length, 4, '应包含历史1条 + 新问答2条 + 末尾1条未落库失败提问');
-
-  const pairedUser = activeSession.messages[1];
-  assert.equal(pairedUser.id, 'm_11');
-  assert.equal(pairedUser.serverMessageId, 11);
-  assert.equal(pairedUser.content, '第一条提问已落库');
-  assert.equal(pairedUser.failed, undefined);
-  assert.equal(pairedUser.voiceKey, 'user_m_local_failed_1');
-
-  const assistantReply = activeSession.messages[2];
-  assert.equal(assistantReply.id, 'm_12');
-  assert.equal(assistantReply.content, '第一条回复');
-  assert.equal(assistantReply.failed, undefined);
-
-  const tailMsg = activeSession.messages[3];
-  assert.equal(tailMsg.id, 'm_local_failed_2');
-  assert.equal(tailMsg.content, '第二条提问未落库');
-  assert.ok(tailMsg.failed, '未落库的第二条提问应保留在末尾且保持 failed 状态');
-  assert.equal(app.conversation.canRetry(tailMsg), true, '末尾未落库失败提问必须支持重试');
+    historyMessages: [srv(10, 'assistant', '之前历史消息'), srv(11, 'user', '第一条提问已落库', '', '2024-06-01 00:10:01'), srv(12, 'assistant', '第一条回复', '返答12', '2024-06-01 00:10:02')] });
+  const messages = storedActive().messages;
+  assert.equal(messages.length, 4, 'one history message, the saved turn and the unsaved failed tail');
+  const [, user, reply, tail] = messages;
+  assertPairedTurn(user, reply, { userId: 11, content: '第一条提问已落库', voiceKey: 'user_m_local_failed_1', replyId: 12, replyContent: '第一条回复' });
+  assert.deepEqual([tail.id, tail.content], ['m_local_failed_2', '第二条提问未落库']);
+  assert.ok(tail.failed, 'the unsaved second prompt stays failed at the end');
+  assert.equal(app.conversation.canRetry(tail), true);
 });
 
 test('deleting the active session loads history for the newly active fallback session', async t => {
-  const { root, toasts } = mountAdvDocument();
-  installChatStorage();
-  globalThis.location = { origin: 'http://home.test', search: '', hash: '' };
   const fetchedHistoryIds = [];
   let deleteSessionCb = null;
-
-  const fetchImpl = async (url, options = {}) => {
-    const target = String(url);
-    const method = (options.method || 'GET').toUpperCase();
-    if (target.includes('/api/chat/sessions/s_first') && method === 'DELETE') {
-      return Response.json({ status: 'deleted' });
-    }
-    if (target.startsWith('/api/chat/history')) {
-      const sid = new URL(target, 'http://local').searchParams.get('session_id');
-      fetchedHistoryIds.push(sid);
-      if (sid === 's_first') {
-        return Response.json({
-          session_id: 's_first',
-          messages: [{ id: 1, role: 'user', content_chinese: '第一个会话的消息', created_at: '2024-01-01 00:00:01' }],
-          has_more: false,
-          oldest_id: 1,
-        });
+  const page = (session_id, oldest_id, messages) => Response.json({ session_id, messages, has_more: false, oldest_id });
+  const row = (id, title, second, message_count, last_message) => ({ id, title, updated_at: `2024-01-01 00:00:0${second}`, message_count, last_message, settings: {} });
+  const { app } = await mountSyncedChat(t, { origin: 'http://home.test', fallback: { providers: 'empty' },
+    appOptions: ({ doc, root }) => ({ dom: { advRoot: root, sessionList: doc.createElement('div') },
+      renderSessionList(_el, { onDelete }) { deleteSessionCb = onDelete; }, showTitle() {} }),
+    routes: (target, options) => {
+      const method = (options.method || 'GET').toUpperCase();
+      if (target.includes('/api/chat/sessions/s_first') && method === 'DELETE') return Response.json({ status: 'deleted' });
+      if (target.startsWith('/api/chat/history')) {
+        const sid = new URL(target, 'http://local').searchParams.get('session_id');
+        fetchedHistoryIds.push(sid);
+        if (sid === 's_first') return page('s_first', 1, [{ id: 1, role: 'user', content_chinese: '第一个会话的消息', created_at: '2024-01-01 00:00:01' }]);
+        if (sid === 's_second') return page('s_second', 10, [{ id: 10, role: 'user', content_chinese: '第二个会话的问题', created_at: '2024-01-01 00:00:02' },
+          { id: 11, role: 'assistant', content_chinese: '第二个会话的历史回复', created_at: '2024-01-01 00:00:03' }]);
       }
-      if (sid === 's_second') {
-        return Response.json({
-          session_id: 's_second',
-          messages: [
-            { id: 10, role: 'user', content_chinese: '第二个会话的问题', created_at: '2024-01-01 00:00:02' },
-            { id: 11, role: 'assistant', content_chinese: '第二个会话的历史回复', created_at: '2024-01-01 00:00:03' },
-          ],
-          has_more: false,
-          oldest_id: 10,
-        });
+      if (target.includes('/api/chat/sessions')) {
+        return Response.json({ sessions: [row('s_first', '会话一', 3, 1, '第一个会话的消息'), row('s_second', '会话二', 2, 2, '第二个会话的历史回复')], has_more: false, count: 2 });
       }
-    }
-    if (target.includes('/api/chat/sessions')) {
-      return Response.json({
-        sessions: [
-          { id: 's_first', title: '会话一', updated_at: '2024-01-01 00:00:03', message_count: 1, last_message: '第一个会话的消息', settings: {} },
-          { id: 's_second', title: '会话二', updated_at: '2024-01-01 00:00:02', message_count: 2, last_message: '第二个会话的历史回复', settings: {} },
-        ],
-        has_more: false,
-        count: 2,
-      });
-    }
-    return startupApiFallback(target, { providers: 'empty' });
-  };
-  globalThis.window = {
-    innerWidth: 1280,
-    location: globalThis.location,
-    sessionStorage: { getItem: () => '', setItem() {} },
-    fetch: fetchImpl,
-  };
-  globalThis.fetch = (...args) => window.fetch(...args);
-
-  const sessionListEl = document.createElement('div');
-  const app = initApp({
-    dom: { advRoot: root, sessionList: sessionListEl },
-    renderSessionList(_el, { onDelete }) { deleteSessionCb = onDelete; },
-    showTitle() {},
-  });
-  t.after(() => {
-    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
-    for (const toast of toasts.children) clearTimeout(toast._timer);
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
-  });
-
+      return undefined;
+    } });
   await app.ready;
   assert.equal(storedActive().id, 's_first');
   assert.deepEqual(fetchedHistoryIds, ['s_first']);
   assert.equal(typeof deleteSessionCb, 'function');
-
-  await deleteSessionCb('s_first');
-  await tick();
-
-  const nextActive = storedActive();
-  assert.equal(nextActive.id, 's_second');
-  assert.deepEqual(fetchedHistoryIds, ['s_first', 's_second'], '删除当前会话后必须为自动切到的会话拉取服务端历史记录');
-  assert.equal(nextActive.messages.length, 2, '自动切到的会话不应保持空白');
-  assert.equal(nextActive.messages[1].content, '第二个会话的历史回复');
+  await deleteSessionCb('s_first'); await tick();
+  const next = storedActive();
+  assert.equal(next.id, 's_second');
+  assert.deepEqual(fetchedHistoryIds, ['s_first', 's_second'], 'deleting the active session loads history for the next one');
+  assert.equal(next.messages.length, 2, 'the next session is not left blank');
+  assert.equal(next.messages[1].content, '第二个会话的历史回复');
 });
 
 test('sending while history loads refetches that history on the next open', async t => {
   let release, calls = 0;
-  const h = setup(t, {
-    fetchPage: sid => {
-      calls++;
-      const page = { session_id: sid, has_more: false, oldest_id: 11,
-        messages: [{ id: 11, role: 'assistant', content_chinese: '第二个会话的历史回复', created_at: '2024-01-01 00:00:01' }] };
-      return calls === 1 ? new Promise(r => { release = () => r(page); }) : Promise.resolve(page);
-    },
-  });
+  const h = setup(t, { fetchPage: sid => {
+    calls++;
+    const page = { session_id: sid, has_more: false, oldest_id: 11,
+      messages: [{ id: 11, role: 'assistant', content_chinese: '第二个会话的历史回复', created_at: '2024-01-01 00:00:01' }] };
+    return calls === 1 ? new Promise(r => { release = () => r(page); }) : Promise.resolve(page);
+  } });
   const loading = h.app.switchSession('s_1');
   await tick();
   assert.equal(h.app.sendMessage('接着聊'), true);
@@ -2103,177 +1201,87 @@ test('sending while history loads refetches that history on the next open', asyn
 });
 
 test('stale startup sync does not open the title screen over a session started by the user', async t => {
-  const { root, toasts } = mountAdvDocument();
-  installChatStorage();
-  globalThis.location = { origin: 'http://home.test', search: '', hash: '' };
-
-  let resolveSessions;
+  let resolveSessions, titleShown = 0;
   const sessionsPending = new Promise(resolve => { resolveSessions = resolve; });
-  let titleShown = 0;
-
-  const fetchImpl = async (url, options = {}) => {
-    const target = String(url);
-    const method = (options.method || 'GET').toUpperCase();
-    if (target.includes('/api/chat/sessions') && method === 'GET' && !target.includes('/messages')) {
-      return await sessionsPending;
-    }
-    return startupApiFallback(target, { providers: 'empty' });
-  };
-  globalThis.window = {
-    innerWidth: 1280,
-    location: globalThis.location,
-    sessionStorage: { getItem: () => '', setItem() {} },
-    fetch: fetchImpl,
-  };
-  globalThis.fetch = (...args) => window.fetch(...args);
-
-  const newChatBtn = document.createElement('button');
-  const app = initApp({
-    dom: { advRoot: root, newChatBtn },
-    renderSessionList() {},
-    showTitle() { titleShown += 1; },
-  });
-  t.after(() => {
-    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
-    for (const toast of toasts.children) clearTimeout(toast._timer);
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.localStorage;
-    delete globalThis.fetch;
-    delete globalThis.location;
-  });
-
+  let newChatBtn;
+  const { app } = await mountSyncedChat(t, { origin: 'http://home.test', fallback: { providers: 'empty' },
+    appOptions: ({ doc, root }) => ({ dom: { advRoot: root, newChatBtn: newChatBtn = doc.createElement('button') }, showTitle() { titleShown += 1; } }),
+    routes: (target, options) => (target.includes('/api/chat/sessions') && (options.method || 'GET').toUpperCase() === 'GET' && !target.includes('/messages')
+      ? sessionsPending : undefined) });
   await tick();
-  // User starts a new conversation before startup sync finishes.
+  // The user starts a new conversation before startup sync finishes.
   newChatBtn.click();
   const createdId = storedActive().id;
-
-  resolveSessions(Response.json({
-    sessions: [
-      { id: 's_server_old', title: '旧会话', updated_at: '2024-01-01 00:00:01', message_count: 1, last_message: '旧消息', settings: {} },
-    ],
-    has_more: false,
-    count: 1,
-  }));
-  await app.ready;
-  await tick();
-
-  assert.equal(storedActive().id, createdId, '过期的启动同步不能覆盖用户新建的会话');
-  assert.equal(titleShown, 0, '过期的启动同步不应再弹出首页遮罩盖住用户当前对话');
+  resolveSessions(Response.json({ sessions: [{ id: 's_server_old', title: '旧会话', updated_at: '2024-01-01 00:00:01', message_count: 1, last_message: '旧消息', settings: {} }],
+    has_more: false, count: 1 }));
+  await app.ready; await tick();
+  assert.equal(storedActive().id, createdId, 'a stale startup sync must not replace the session the user started');
+  assert.equal(titleShown, 0, 'nor open home over it');
 });
 
 test('complete chat backup preserves unconfirmed reading settings when backend save fails', async t => {
-  const serverUpdated = '2024-06-01 00:00:03';
-  const serverUpdatedAt = serverTimestamp(serverUpdated);
-  const session = twoTurnSession({
-    id: 's_backup_settings', title: '设置备份测试', updatedAt: serverUpdatedAt,
+  const serverUpdated = '2024-06-01 00:00:03', serverUpdatedAt = serverTimestamp(serverUpdated);
+  const session = twoTurnSession({ id: 's_backup_settings', title: '设置备份测试', updatedAt: serverUpdatedAt,
     user: { id: 'm_1', serverMessageId: 1, content: '你好', ts: serverUpdatedAt - 2000 },
-    assistant: { id: 'm_2', serverMessageId: 2, content: '欢迎回来', ts: serverUpdatedAt - 1000 },
-  });
-  const serverSessions = [
-    chatServer(session, { updated_at: serverUpdated, message_count: 2, last_message: '欢迎回来' }),
-  ];
-  const { app } = await bootSyncedChat(t, {
-    sessions: [session],
-    activeId: session.id,
-    serverSessions,
-    mode: 'window',
-    fallback: { providers: 'empty' },
-    routes: (url, options = {}) => {
-      if (url.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST') {
-        return Response.json({ detail: '数据库暂时繁忙' }, { status: 500 });
-      }
-    },
-  });
-
+    assistant: { id: 'm_2', serverMessageId: 2, content: '欢迎回来', ts: serverUpdatedAt - 1000 } });
+  const { app } = await bootSyncedChat(t, { sessions: [session], activeId: session.id, fallback: { providers: 'empty' },
+    serverSessions: [chatServer(session, { updated_at: serverUpdated, message_count: 2, last_message: '欢迎回来' })],
+    routes: (url, options = {}) => (url.includes('/api/chat/sessions') && (options.method || 'GET') === 'POST'
+      ? Response.json({ detail: '数据库暂时繁忙' }, { status: 500 }) : undefined) });
   app.adv.configPanel.open();
   app.adv.configPanel.controls.advPlayerName.value = '旅人';
-  assert.equal(await app.adv.configPanel.save(), false, '后端返回 500 时保存应保持未确认');
-
-  const merged = mergeChatBackup({
-    format: 'galgame2voice.chat',
-    version: 1,
-    sessions: [{
-      id: session.id,
-      title: session.title,
-      createdAt: session.createdAt,
-      updatedAt: serverUpdatedAt,
-      settings: { ...DEFAULT_SESSION_SETTINGS },
-      messages: session.messages,
-    }],
-  }, JSON.parse(exportSessionData()));
-  const exported = JSON.parse(merged.content).sessions.find(s => s.id === session.id);
-  assert.equal(exported.settings.advPlayerName, '旅人', '完整备份应保留尚未同步到后端的较新本地设置');
+  assert.equal(await app.adv.configPanel.save(), false, 'a 500 keeps the save unconfirmed');
+  const merged = mergeChatBackup({ format: 'galgame2voice.chat', version: 1, sessions: [{ id: session.id, title: session.title,
+    createdAt: session.createdAt, updatedAt: serverUpdatedAt, settings: { ...DEFAULT_SESSION_SETTINGS }, messages: session.messages }] },
+  JSON.parse(exportSessionData()));
+  assert.equal(JSON.parse(merged.content).sessions.find(s => s.id === session.id).settings.advPlayerName, '旅人',
+    'a full backup keeps newer local settings the backend has not confirmed');
 });
 
+// Sends one turn whose audio fails with `error`; returns the toast it raised.
+async function audioErrorTurn(h, toasts, text, error, reply) {
+  const turn = h.app.sendMessage(text); await tick();
+  const req = h.stream.requests.at(-1);
+  await req.event('audio_chunk_error', { error });
+  await req.onEnd(reply); await turn;
+  return toasts;
+}
+const toastSetup = (t, extra = {}) => {
+  const toasts = [], calls = [];
+  const h = setup(t, { callbacks: { showToast: (msg, type, opts) => toasts.push({ msg, type, opts }),
+    openGlobalSettings: tab => calls.push(['global', tab]), openSessionSettings: () => calls.push(['session']), ...extra } });
+  return { h, toasts, calls };
+};
 
 test('audio error toast points to character settings when message instructs 角色与会话', async t => {
-  const toasts = [];
-  const calls = [];
-  const h = setup(t, {
-    callbacks: {
-      showToast: (msg, type, opts) => toasts.push({ msg, type, opts }),
-      openGlobalSettings: tab => calls.push(['global', tab]),
-      openSessionSettings: () => calls.push(['session']),
-    },
-  });
-
-  const turn1 = h.app.sendMessage('你好');
-  await tick();
-  const req1 = h.stream.requests.at(-1);
-  await req1.event('audio_chunk_error', {
-    error: '尚未配置角色包或参考音频，请在「设置中心 → 角色与会话」导入角色包或创建自定义音色后重试。',
-  });
-  await req1.onEnd('你好！');
-  await turn1;
-
-  assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].opts.actionLabel, '去选择角色');
-  toasts[0].opts.onAction();
-  assert.deepEqual(calls, [['session']]);
-
-  toasts.length = 0;
-  calls.length = 0;
-  const turn2 = h.app.sendMessage('再说一句');
-  await tick();
-  const req2 = h.stream.requests.at(-1);
-  await req2.event('audio_chunk_error', {
-    error: '语音引擎尚未启动，请在「设置中心 → 运行状态」启动引擎。',
-  });
-  await req2.onEnd('好的');
-  await turn2;
-
-  assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].opts.actionLabel, '检查运行状态');
-  toasts[0].opts.onAction();
-  assert.deepEqual(calls, [['global', 'dashboard']]);
+  const { h, toasts, calls } = toastSetup(t);
+  for (const [text, error, reply, label, call] of [
+    ['你好', '尚未配置角色包或参考音频，请在「设置中心 → 角色与会话」导入角色包或创建自定义音色后重试。', '你好！', '去选择角色', ['session']],
+    ['再说一句', '语音引擎尚未启动，请在「设置中心 → 运行状态」启动引擎。', '好的', '检查运行状态', ['global', 'dashboard']],
+  ]) {
+    toasts.length = 0; calls.length = 0;
+    await audioErrorTurn(h, toasts, text, error, reply);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].opts.actionLabel, label);
+    toasts[0].opts.onAction();
+    assert.deepEqual(calls, [call]);
+  }
 });
 
 test('weight-mismatch audio toast opens 语音服务', async t => {
-  const toasts = [], calls = [];
-  const h = setup(t, { callbacks: {
-    showToast: (msg, _type, opts) => toasts.push({ msg, opts }),
-    openGlobalSettings: tab => calls.push(['global', tab]),
-    openSessionSettings: () => calls.push(['session']),
-  } });
-  const mismatch = '角色模型权重与当前 GPT-SoVITS 引擎版本不匹配。请在「设置中心 → 语音服务」改选引擎目录，或在「角色与会话」切换兼容音色。';
-  const turn = h.app.sendMessage('你好'); await tick();
-  const req = h.stream.requests.at(-1);
-  await req.event('audio_chunk_error', { error: mismatch });
-  await req.onEnd('你好。'); await turn;
+  const { h, toasts, calls } = toastSetup(t);
+  await audioErrorTurn(h, toasts, '你好', '角色模型权重与当前 GPT-SoVITS 引擎版本不匹配。请在「设置中心 → 语音服务」改选引擎目录，或在「角色与会话」切换兼容音色。', '你好。');
   assert.equal(toasts[0]?.opts?.actionLabel, '去语音服务');
   toasts[0].opts.onAction();
   assert.deepEqual(calls, [['global', 'inference']]);
 });
 
 test('title getStatus includes directory_configured from sovits-directory when engine is not ready', async t => {
-  const h = setup(t, {
-    fetch: async url => {
-      if (url === '/api/system/engine-status') return Response.json({ state: 'unavailable', ready: false, message: '未启动', base_url: 'http://127.0.0.1:9880', source: 'default' });
-      if (url === '/api/system/sovits-directory') return Response.json({ directory: 'D:/GPT-SoVITS', valid: true, runtime_available: true });
-      return Response.json({});
-    },
-  });
+  const h = setup(t, { fetch: async url => {
+    if (url === '/api/system/engine-status') return Response.json({ state: 'unavailable', ready: false, message: '未启动', base_url: 'http://127.0.0.1:9880', source: 'default' });
+    if (url === '/api/system/sovits-directory') return Response.json({ directory: 'D:/GPT-SoVITS', valid: true, runtime_available: true });
+    return Response.json({});
+  } });
   const status = await h.app.actions.getStatus();
   assert.equal(status.engine.state, 'unavailable');
   assert.equal(status.engine.directory_configured, true);
@@ -2285,13 +1293,11 @@ for (const [name, engineReply] of [
 ]) {
   test(`title getStatus does not read the local engine folder for ${name}`, async t => {
     let folderReads = 0;
-    const h = setup(t, {
-      fetch: async url => {
-        if (url === '/api/system/engine-status') return engineReply();
-        if (url === '/api/system/sovits-directory') { folderReads += 1; return Response.json({ directory: 'D:/GPT-SoVITS', valid: true }); }
-        return Response.json({});
-      },
-    });
+    const h = setup(t, { fetch: async url => {
+      if (url === '/api/system/engine-status') return engineReply();
+      if (url === '/api/system/sovits-directory') { folderReads += 1; return Response.json({ directory: 'D:/GPT-SoVITS', valid: true }); }
+      return Response.json({});
+    } });
     const status = await h.app.actions.getStatus();
     assert.equal(folderReads, 0);
     assert.equal(status.engine.directory_configured, undefined);
@@ -2299,55 +1305,21 @@ for (const [name, engineReply] of [
 }
 
 test('title screen text-only choice persists voiceMode=false and suppresses audioError toasts', async t => {
-  const toasts = [];
   let saved = 0;
-  const h = setup(t, {
-    callbacks: {
-      showToast: (msg, type, opts) => toasts.push({ msg, type, opts }),
-      saveState: () => { saved += 1; },
-    },
-  });
-  const home = createTitleScreen(h.app.adv.stage.overlay, {
-    documentObj: document,
-    actions: {
-      ...h.app.actions,
-      getStatus: async () => ({
-        modelLoaded: true,
-        hasModel: false,
-        model: { state: 'error', label: '未配置对话模型' },
-        engine: { state: 'unavailable' },
-      }),
-    },
-  });
+  const { h, toasts } = toastSetup(t, { saveState: () => { saved += 1; } });
+  const home = createTitleScreen(h.app.adv.stage.overlay, { documentObj: document, actions: { ...h.app.actions,
+    getStatus: async () => ({ modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } }) } });
   t.after(() => home.destroy());
-  home.open();
-  await tick();
-
+  home.open(); await tick();
   assert.equal(h.state.global.voiceMode, true);
   home.element.querySelector('.home-text-only').click();
-  assert.equal(h.state.global.voiceMode, false, '点击「暂时只用文字」应关闭全局语音模式');
-  assert.ok(saved >= 1, '关闭语音模式后应持久化保存状态');
-
+  assert.equal(h.state.global.voiceMode, false, '「暂时只用文字」 turns the global voice mode off');
+  assert.ok(saved >= 1, 'and saves it');
+  home.close(); home.open(); await tick();
+  assert.equal(home.element.querySelector('.home-text-only').children[0].textContent, '✓ 暂时只用文字', 'home remembers the choice');
   home.close();
-  home.open();
-  await tick();
-  assert.equal(
-    home.element.querySelector('.home-text-only').children[0].textContent,
-    '✓ 暂时只用文字',
-    '重新打开首页后应记住只用文字选择',
-  );
-  home.close();
-
-  const turn = h.app.sendMessage('你好');
-  await tick();
-  const req = h.stream.requests.at(-1);
-  await req.event('audio_chunk_error', {
-    error: '语音引擎尚未启动，请在「设置中心 → 运行状态」启动引擎。',
-  });
-  await req.onEnd('你好！');
-  await turn;
-
-  assert.equal(toasts.length, 0, '关闭语音模式后收到回复不应再弹出语音错误提示');
+  await audioErrorTurn(h, toasts, '你好', '语音引擎尚未启动，请在「设置中心 → 运行状态」启动引擎。', '你好！');
+  assert.equal(toasts.length, 0, 'voice errors stay quiet with voice off');
 });
 
 test('entering a session from home with voice turned off still loads its character voice', async t => {
@@ -2390,42 +1362,28 @@ test('a character that failed to load while the engine was off loads once the st
   assert.ok(failed > 0);
   assert.equal(getActiveProfileId(), null);
   const chip = doc.body.appendChild(Object.assign(doc.createElement('span'), { id: 'gDiagVoice' }));
-  await handleRestartSovits();
-  for (let i = 0; i < 10; i++) await tick();
+  await handleRestartSovits(); await settle(10);
   assert.deepEqual(switches.slice(failed), [7], 'the engine coming up retries the failed character once');
   assert.equal(getActiveProfileId(), 7);
   assert.equal(chip.textContent, '甲', 'the settings 「音色」 chip no longer says 未加载');
 });
 
-const EXP_OVERRIDES = {
-  advPlayerName: '旅人', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 65,
-  advTextIntervalMs: 12, advAutoBaseMs: 900, advAutoPerCharMs: 40, advAutoMode: true,
-  advInterruptVoice: false, advBlink: false, advLipSync: false,
-};
+const EXP_OVERRIDES = { advPlayerName: '旅人', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 65,
+  advTextIntervalMs: 12, advAutoBaseMs: 900, advAutoPerCharMs: 40, advAutoMode: true, advInterruptVoice: false, advBlink: false, advLipSync: false };
 for (const c of [
-  {
-    label: 'unbound session drops advOutfit', id: 's_exp_unbound', activeProfileId: null, profiles: [],
-    settings: { voiceProfileId: null, ...EXP_OVERRIDES, advOutfit: 'uniform' },
-    expected: { ...EXP_OVERRIDES, advOutfit: '' },
-  },
-  {
-    label: 'bound session keeps advOutfit only for the same character', id: 's_exp_char', activeProfileId: 7,
-    profiles: [{ id: 7, name: '甲' }, { id: 8, name: '乙' }],
+  { label: 'unbound session drops advOutfit', id: 's_exp_unbound', activeProfileId: null, profiles: [],
+    settings: { voiceProfileId: null, ...EXP_OVERRIDES, advOutfit: 'uniform' }, expected: { ...EXP_OVERRIDES, advOutfit: '' } },
+  { label: 'bound session keeps advOutfit only for the same character', id: 's_exp_char', activeProfileId: 7, profiles: [{ id: 7, name: '甲' }, { id: 8, name: '乙' }],
     settings: { voiceProfileId: 7, advPlayerName: '指挥官', advTextIntervalMs: 18, advOutfit: 'summer' },
     expected: { voiceProfileId: 7, advPlayerName: '指挥官', advTextIntervalMs: 18, advOutfit: 'summer' },
     switchTo: { voiceProfileId: 8, advBackground: 'fake/park', advBgTime: 'day' },
-    expectedSwitch: { voiceProfileId: 8, advPlayerName: '指挥官', advTextIntervalMs: 18, advOutfit: '' },
-  },
+    expectedSwitch: { voiceProfileId: 8, advPlayerName: '指挥官', advTextIntervalMs: 18, advOutfit: '' } },
 ]) {
   test(`newChat inherits chat experience settings: ${c.label}`, async t => {
     storedState.sessions = [{ id: c.id, title: c.id, messages: [], settings: { ...DEFAULT_SESSION_SETTINGS, ...c.settings } }];
     storedState.activeId = c.id;
-    const h = setup(t, {
-      callbacks: { state: storedState, getActive: storedActive, getSession: storedSession, getVoiceProfiles },
-      fetch: async url => url === '/api/voice/profiles'
-        ? Response.json({ profiles: c.profiles, active_profile_id: c.activeProfileId })
-        : Response.json({ backgrounds: [] }),
-    });
+    const h = setup(t, { callbacks: { state: storedState, getActive: storedActive, getSession: storedSession, getVoiceProfiles },
+      fetch: async url => (url === '/api/voice/profiles' ? Response.json({ profiles: c.profiles, active_profile_id: c.activeProfileId }) : Response.json({ backgrounds: [] })) });
     await tick();
     const created = h.app.actions.startNew();
     for (const [k, v] of Object.entries(c.expected)) assert.equal(created.settings[k], v, k);
@@ -2436,8 +1394,7 @@ for (const c of [
   });
 }
 
-// r67 recovery 1: the turn died with the process (启动窗口被关掉). The server kept the
-// question, but no reply; after reopening, the question must still offer 「重新发送」.
+// The turn died with the process: the server kept the question but no reply, so after reopening it still offers 「重新发送」.
 const priorReply = { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前的回复', ts: 1_700_000_000_000 };
 const cutPrompt = extra => localMsg('m_local_cut', 'user', '刚才的问题', { ts: 1_700_000_999_000, ...extra });
 for (const [slug, label, messages, expectedId] of [
@@ -2447,16 +1404,9 @@ for (const [slug, label, messages, expectedId] of [
   ['empty', 'empty local messages', [], null],
 ]) {
   test(`startup sync keeps a question the server saved without a reply retryable (${label})`, async t => {
-    const { app } = await bootActiveHistory(t, {
-      id: `s_exit_${slug}`, title: '中途断开的对话', updatedAt: 1_700_000_999_000,
-      messages,
+    const { app } = await bootActiveHistory(t, { id: `s_exit_${slug}`, title: '中途断开的对话', updatedAt: 1_700_000_999_000, messages,
       updated_at: '2024-06-01 00:10:01', message_count: 2, last_message: '刚才的问题',
-      mode: 'window',
-      historyMessages: [
-        srv(10, 'assistant', '之前的回复'),
-        srv(11, 'user', '刚才的问题', '', '2024-06-01 00:10:01'),
-      ],
-    });
+      historyMessages: [srv(10, 'assistant', '之前的回复'), srv(11, 'user', '刚才的问题', '', '2024-06-01 00:10:01')] });
     const session = storedActive();
     assert.equal(session.messages.length, 2);
     const question = session.messages.at(-1);
@@ -2468,48 +1418,44 @@ for (const [slug, label, messages, expectedId] of [
 }
 
 test('retrying a recovered single-turn question that fails and gets pruned still survives reload', async t => {
-  let pruned = false, app2;
-  t.after(() => { try { app2?.conversation.stop(); app2?.adv?.unmount(); } catch {} });
-  const { root, server, app } = await bootActiveHistory(t, {
-    id: 's_exit_retry_prune', title: '首问断开后重发失败', updatedAt: 1_700_000_999_000,
+  let pruned = false;
+  const { root, toasts, server, app } = await bootActiveHistory(t, { id: 's_exit_retry_prune', title: '首问断开后重发失败', updatedAt: 1_700_000_999_000,
     messages: [localMsg('m_local_first', 'user', '第一句提问', { ts: 1_700_000_999_000 })],
-    updated_at: '2024-06-01 00:10:01', message_count: 1, last_message: '第一句提问', mode: 'window',
+    updated_at: '2024-06-01 00:10:01', message_count: 1, last_message: '第一句提问',
     prepareHistory: built => () => historyPayload(built, pruned
       ? { oldest_id: null, count: 0, messages: [] }
       : { oldest_id: 1, count: 1, messages: [srv(1, 'user', '第一句提问', '', '2024-06-01 00:10:01')] }),
-    routes: target => target.includes('/api/chat/stream')
-      ? (pruned = true, server.message_count = 0, server.last_message = '', Response.json({ detail: '对话模型未配置 API Key' }, { status: 500 })) : undefined,
-  });
+    routes: target => (target.includes('/api/chat/stream')
+      ? (pruned = true, server.message_count = 0, server.last_message = '', Response.json({ detail: '对话模型未配置 API Key' }, { status: 500 })) : undefined) });
   const question = storedActive().messages.at(-1);
   assert.equal(app.conversation.retry(question), true);
-  for (let i = 0; i < 10 && app.conversation.busy; i++) await tick(); assert.ok(question.failed);
-  app2 = initApp({ dom: { advRoot: root }, renderSessionList() {} }); await app2.ready; for (let i = 0; i < 5; i++) await tick();
+  for (let i = 0; i < 10 && app.conversation.busy; i++) await tick();
+  assert.ok(question.failed);
+  const app2 = startApp(t, toasts, { dom: { advRoot: root } });
+  await app2.ready; await settle();
   assert.deepEqual(storedActive().messages.map(m => [m.id, app2.conversation.canRetry(m)]), [['m_local_first', true]]);
 });
 
 const curryLines = [{ index: 0, zh: '一起做咖喱吧。', ja: 'カレーを作ろう。', emotion: 'gentle', act: {}, audio: { status: 'failed', chunks: [] } }];
 for (const c of [
-  {
-    label: 'tail reply without marking prompt failed', id: 's_keep_local_reply', title: '保留本地回复', updatedAt: 1_700_000_100_000,
-    messages: [storedLine('m_11', 11, 'user', '今晚吃什么', { ts: 1_700_000_050_000 }), localMsg('m_local_a1', 'assistant', '一起做咖喱吧。', { serverUserMessageId: 11, lines: curryLines, ts: 1_700_000_080_000 })],
+  { label: 'tail reply without marking prompt failed', id: 's_keep_local_reply', title: '保留本地回复', updatedAt: 1_700_000_100_000,
+    messages: [storedLine('m_11', 11, 'user', '今晚吃什么', { ts: 1_700_000_050_000 }),
+      localMsg('m_local_a1', 'assistant', '一起做咖喱吧。', { serverUserMessageId: 11, lines: curryLines, ts: 1_700_000_080_000 })],
     updated_at: '2024-06-01 00:00:01', message_count: 1, last_message: '今晚吃什么', historyMessages: [srv(11, 'user', '今晚吃什么')],
-    expected: ['今晚吃什么', '一起做咖喱吧。'], lines: curryLines,
-  },
-  {
-    label: 'mid-session reply re-inserted into newer server history', id: 's_keep_mid_reply', title: '保留中间本地回复', updatedAt: 1_700_000_200_000,
-    messages: [storedLine('m_11', 11, 'user', 'u1'), localMsg('m_local_a1', 'assistant', 'a1', { serverUserMessageId: 11 }), storedLine('m_13', 13, 'user', 'u2'), storedLine('m_14', 14, 'assistant', 'a2')],
+    expected: ['今晚吃什么', '一起做咖喱吧。'], lines: curryLines },
+  { label: 'mid-session reply re-inserted into newer server history', id: 's_keep_mid_reply', title: '保留中间本地回复', updatedAt: 1_700_000_200_000,
+    messages: [storedLine('m_11', 11, 'user', 'u1'), localMsg('m_local_a1', 'assistant', 'a1', { serverUserMessageId: 11 }),
+      storedLine('m_13', 13, 'user', 'u2'), storedLine('m_14', 14, 'assistant', 'a2')],
     updated_at: '2024-06-01 00:00:05', message_count: 5, last_message: 'a3',
     historyMessages: [srv(11, 'user', 'u1'), srv(13, 'user', 'u2'), srv(14, 'assistant', 'a2'), srv(15, 'user', 'u3'), srv(16, 'assistant', 'a3')],
-    expected: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'],
-  },
+    expected: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'] },
 ]) {
   test(`startup sync keeps unpersisted local reply with serverUserMessageId: ${c.label}`, async t => {
     const { session, storage, app } = await bootActiveHistory(t, c);
     await app.actions.loadSession(session.id);
     for (const msgs of [storedActive().messages, JSON.parse(storage.get('gal2voice.chat.v1')).sessions[0].messages]) {
-      assert.equal(msgs.length, c.expected.length);
       assert.equal(msgs[0].failed, undefined);
-      assert.deepEqual(msgs.map(m => m.content), c.expected);
+      assert.deepEqual(contents(msgs), c.expected);
       if (c.lines) assert.deepEqual(msgs[1].lines, c.lines);
     }
   });
