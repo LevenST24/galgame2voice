@@ -418,7 +418,7 @@ class VoiceManager:
     def _check_switch_memory_guard(self, force: bool) -> None:
         """Keep manual and per-inference model loads on the same resource policy."""
         VoiceResourceGuard(memory_status=get_system_memory_status, gpu_status=get_gpu_vram_status,
-                           release=release_system_memory).check(force=force)
+                           release=release_system_memory, engine_url=getattr(self.client, "base_url", None)).check(force=force)
 
     async def _persist_active_switch_profile(self, profile_obj: Any) -> None:
         """Persists the newly active voice profile ID into SQLite settings."""

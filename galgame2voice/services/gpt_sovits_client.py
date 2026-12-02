@@ -829,7 +829,7 @@ class GptSovitsClient:
         if isinstance(preparation, VoicePreparation):
             await asyncio.to_thread(identity.validate_sources, opts, self)
             if not await asyncio.to_thread(identity.models_match, self):
-                await asyncio.to_thread(VoiceResourceGuard().check)
+                await asyncio.to_thread(VoiceResourceGuard(engine_url=self.base_url).check)
                 if identity.engine_url and identity.engine_url != self.base_url.rstrip('/'):
                     raise ValueError('语音引擎地址已改变，请重新选择音色后重试。')
                 target = {
