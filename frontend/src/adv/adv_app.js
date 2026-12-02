@@ -718,7 +718,9 @@ export function mountAdv(dom, deps) {
       case 'replay_voice': {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-        if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
+        // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
+        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
+          && !['input', 'error', 'waiting_line'].includes(player.state)) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
