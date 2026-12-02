@@ -1,6 +1,4 @@
-"""
-Tests for AnthropicAdapter payload invariance, reasoning_effort mapping, and empty API key fast-fail.
-"""
+"""AnthropicAdapter: /v1/messages payload rules, reasoning_effort mapping, base URL forms and empty-key fast-fail."""
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,319 +8,152 @@ from galgame2voice.adapters.base import ChatMessage, MissingApiKeyError
 from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
 from galgame2voice.utils.error_diagnostics import chat_error_payload
 
-
-class TestAnthropicPayloadInvariance:
-    """Verifies Anthropic payload conforms strictly to Anthropic /v1/messages specifications."""
-
-    def test_consecutive_user_messages_are_merged(self):
-        """Consecutive user messages must be merged with double newlines."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [
-            ChatMessage(role="user", content="First question"),
-            ChatMessage(role="user", content="Second question immediately after"),
-        ]
-
-        payload = adapter._prepare_anthropic_payload(messages)
-        msgs = payload["messages"]
-
-        assert len(msgs) == 1
-        assert msgs[0]["role"] == "user"
-        assert msgs[0]["content"] == "First question\n\nSecond question immediately after"
-
-    def test_consecutive_assistant_messages_are_merged(self):
-        """Consecutive assistant messages must be merged with double newlines."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [
-            ChatMessage(role="user", content="Hello"),
-            ChatMessage(role="assistant", content="Part 1"),
-            ChatMessage(role="assistant", content="Part 2"),
-        ]
-
-        payload = adapter._prepare_anthropic_payload(messages)
-        msgs = payload["messages"]
-
-        assert len(msgs) == 2
-        assert msgs[0]["role"] == "user"
-        assert msgs[1]["role"] == "assistant"
-        assert msgs[1]["content"] == "Part 1\n\nPart 2"
-
-    def test_empty_content_is_sanitized_to_non_empty(self):
-        """Empty or whitespace-only messages must be replaced with non-empty string."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [
-            ChatMessage(role="user", content="   "),
-        ]
-
-        payload = adapter._prepare_anthropic_payload(messages)
-        msgs = payload["messages"]
-
-        assert len(msgs) == 1
-        assert msgs[0]["content"] == "..."
-
-    def test_leading_assistant_message_prepends_user_greeting(self):
-        """If messages start with assistant, a leading user message must be prepended."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [
-            ChatMessage(role="assistant", content="Welcome!"),
-        ]
-
-        payload = adapter._prepare_anthropic_payload(messages)
-        msgs = payload["messages"]
-
-        assert len(msgs) == 2
-        assert msgs[0]["role"] == "user"
-        assert msgs[0]["content"] == "Hello"
-        assert msgs[1]["role"] == "assistant"
-        assert msgs[1]["content"] == "Welcome!"
-
-    def test_system_prompt_extracted_to_top_level(self):
-        """System prompt must be removed from messages and placed into top-level 'system'."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [
-            ChatMessage(role="system", content="You are a helpful galgame narrator."),
-            ChatMessage(role="user", content="Hello"),
-        ]
-
-        payload = adapter._prepare_anthropic_payload(messages)
-
-        assert payload["system"] == "You are a helpful galgame narrator."
-        assert len(payload["messages"]) == 1
-        assert payload["messages"][0]["role"] == "user"
-        assert payload["messages"][0]["content"] == "Hello"
+_SAMPLING = ("temperature", "top_p", "frequency_penalty", "presence_penalty")
 
 
-    @pytest.mark.asyncio
-    async def test_chat_omits_top_p_and_penalties_in_request_payload(self):
-        """chat() request payload must omit temperature, top_p, frequency_penalty, presence_penalty."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [ChatMessage(role="user", content="Hello")]
-
-        mock_client = AsyncMock()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.text = '{"content": [{"type": "text", "text": "Hi"}]}'
-        mock_resp.json.return_value = {"content": [{"type": "text", "text": "Hi"}]}
-        mock_client.post.return_value = mock_resp
-
-        res = await adapter.chat(
-            messages,
-            temperature=0.7,
-            top_p=1.0,
-            frequency_penalty=0.0,
-            presence_penalty=0.0,
-            client_override=mock_client,
-        )
-
-        assert res.content == "Hi"
-        assert mock_client.post.called
-        sent_payload = mock_client.post.call_args.kwargs["json"]
-        assert "temperature" not in sent_payload
-        assert "top_p" not in sent_payload
-        assert "frequency_penalty" not in sent_payload
-        assert "presence_penalty" not in sent_payload
-
-    @pytest.mark.asyncio
-    async def test_stream_chat_omits_top_p_and_penalties_in_request_payload(self):
-        """stream_chat() request payload must omit temperature, top_p, frequency_penalty, presence_penalty."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [ChatMessage(role="user", content="Hello")]
-
-        mock_client = AsyncMock()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.text = (
-            'event: content_block_delta\n'
-            'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}}\n\n'
-            'event: message_delta\n'
-            'data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}\n\n'
-            'event: message_stop\n'
-            'data: {"type": "message_stop"}\n\n'
-        )
-        mock_client.post.return_value = mock_resp
-
-        chunks = [
-            chunk
-            async for chunk in adapter.stream_chat(
-                messages,
-                temperature=0.7,
-                top_p=1.0,
-                frequency_penalty=0.0,
-                presence_penalty=0.0,
-                client_override=mock_client,
-            )
-        ]
-
-        assert chunks == ["Hi"]
-        assert mock_client.post.called
-        sent_payload = mock_client.post.call_args.kwargs["json"]
-        assert "temperature" not in sent_payload
-        assert "top_p" not in sent_payload
-        assert "frequency_penalty" not in sent_payload
-        assert "presence_penalty" not in sent_payload
-
-    @pytest.mark.asyncio
-    async def test_allows_top_p_when_temperature_not_specified(self):
-        """When temperature is None or omitted and top_p is provided, payload omits both temperature and top_p."""
-        adapter = AnthropicAdapter(api_key="sk-ant-test")
-        messages = [ChatMessage(role="user", content="Hello")]
-
-        payload = adapter._prepare_anthropic_payload(messages, temperature=None, top_p=0.9)
-        assert "temperature" not in payload
-        assert "top_p" not in payload
-
-        mock_client = AsyncMock()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.text = '{"content": [{"type": "text", "text": "Hi"}]}'
-        mock_resp.json.return_value = {"content": [{"type": "text", "text": "Hi"}]}
-        mock_client.post.return_value = mock_resp
-
-        await adapter.chat(messages, top_p=0.85, client_override=mock_client)
-        sent_payload = mock_client.post.call_args.kwargs["json"]
-        assert "temperature" not in sent_payload
-        assert "top_p" not in sent_payload
-
-    @pytest.mark.asyncio
-    async def test_claude_5_5_payload_omits_sampling_and_maps_reasoning_effort(self):
-        adapter = AnthropicAdapter(api_key="sk-ant-test", reasoning_effort="high")
-        msgs = [ChatMessage(role="user", content="Hello")]
-        sonnet = adapter._prepare_anthropic_payload(
-            msgs, model="claude-sonnet-5-5", temperature=0.7, top_p=1.0, top_k=5,
-            frequency_penalty=0, presence_penalty=0, reasoning_effort="none",
-        )
-        for key in ("temperature", "top_p", "top_k", "frequency_penalty", "presence_penalty", "reasoning_effort"):
-            assert key not in sonnet
-        assert sonnet["thinking"] == {"type": "between_tools"}
-        assert sonnet["output_config"] == {"effort": "low"}
-
-        haiku = adapter._prepare_anthropic_payload(msgs, model="claude-haiku-5-5", reasoning_effort="none")
-        assert haiku["thinking"] == {"type": "disabled"}
-        assert haiku["output_config"] == {"effort": "low"}
-
-        opus = adapter._prepare_anthropic_payload(msgs, model="claude-opus-5-5", reasoning_effort="none")
-        assert "thinking" not in opus
-        assert opus["output_config"] == {"effort": "low"}
-
-        medium = adapter._prepare_anthropic_payload(msgs, model="claude-sonnet-5-5", reasoning_effort="medium")
-        assert medium["output_config"] == {"effort": "medium"}
-        assert "thinking" not in medium
-
-        unset = adapter._prepare_anthropic_payload(msgs, model="claude-sonnet-5-5", reasoning_effort=None)
-        assert "output_config" not in unset
-        assert "thinking" not in unset
-
-        mock_resp = MagicMock(status_code=200, text="{}")
-        mock_resp.json.return_value = {"content": [{"type": "thinking", "thinking": "."}], "stop_reason": "max_tokens"}
-        adapter.client_override = AsyncMock(post=AsyncMock(return_value=mock_resp))
-        probe = await adapter.test_connection(model="claude-opus-5-5")
-        sent = adapter.client_override.post.call_args.kwargs["json"]
-        assert probe.success is True
-        assert sent["max_tokens"] == 64
-        assert sent["output_config"] == {"effort": "low"}
+def _client(json_body=None, text='{"content": [{"type": "text", "text": "Hi"}]}'):
+    resp = MagicMock(status_code=200, text=text)
+    resp.json.return_value = json_body if json_body is not None else {"content": [{"type": "text", "text": "Hi"}]}
+    return AsyncMock(post=AsyncMock(return_value=resp))
 
 
-@pytest.mark.asyncio
+@pytest.mark.parametrize(("messages", "expected_system", "expected"), [
+    pytest.param([("user", "First question"), ("user", "Second question immediately after")], None,
+                 [("user", "First question\n\nSecond question immediately after")], id="consecutive_user_merged"),
+    pytest.param([("user", "Hello"), ("assistant", "Part 1"), ("assistant", "Part 2")], None,
+                 [("user", "Hello"), ("assistant", "Part 1\n\nPart 2")], id="consecutive_assistant_merged"),
+    pytest.param([("user", "   ")], None, [("user", "...")], id="empty_content_sanitized"),
+    pytest.param([("assistant", "Welcome!")], None, [("user", "Hello"), ("assistant", "Welcome!")], id="leading_assistant_gets_greeting"),
+    pytest.param([("system", "You are a helpful galgame narrator."), ("user", "Hello")], "You are a helpful galgame narrator.",
+                 [("user", "Hello")], id="system_prompt_to_top_level"),
+])
+def test_payload_messages_follow_anthropic_rules(messages, expected_system, expected):
+    payload = AnthropicAdapter(api_key="sk-ant-test")._prepare_anthropic_payload([ChatMessage(role=r, content=c) for r, c in messages])
+    assert [(m["role"], m["content"]) for m in payload["messages"]] == expected
+    if expected_system is not None:
+        assert payload["system"] == expected_system
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_request_payload_omits_temperature_top_p_and_penalties(stream):
+    client = _client(text=(
+        'event: content_block_delta\n'
+        'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}}\n\n'
+        'event: message_delta\n'
+        'data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}\n\n'
+        'event: message_stop\n'
+        'data: {"type": "message_stop"}\n\n'
+    ) if stream else '{"content": [{"type": "text", "text": "Hi"}]}')
+    adapter = AnthropicAdapter(api_key="sk-ant-test")
+    kwargs = dict(temperature=0.7, top_p=1.0, frequency_penalty=0.0, presence_penalty=0.0, client_override=client)
+    messages = [ChatMessage(role="user", content="Hello")]
+    if stream:
+        assert [chunk async for chunk in adapter.stream_chat(messages, **kwargs)] == ["Hi"]
+    else:
+        assert (await adapter.chat(messages, **kwargs)).content == "Hi"
+    sent_payload = client.post.call_args.kwargs["json"]
+    for key in _SAMPLING:
+        assert key not in sent_payload
+
+
+async def test_top_p_without_temperature_is_omitted_too():
+    adapter = AnthropicAdapter(api_key="sk-ant-test")
+    messages = [ChatMessage(role="user", content="Hello")]
+    payload = adapter._prepare_anthropic_payload(messages, temperature=None, top_p=0.9)
+    assert "temperature" not in payload and "top_p" not in payload
+    client = _client()
+    await adapter.chat(messages, top_p=0.85, client_override=client)
+    sent_payload = client.post.call_args.kwargs["json"]
+    assert "temperature" not in sent_payload and "top_p" not in sent_payload
+
+
+async def test_claude_5_5_payload_omits_sampling_and_maps_reasoning_effort():
+    adapter = AnthropicAdapter(api_key="sk-ant-test", reasoning_effort="high")
+    msgs = [ChatMessage(role="user", content="Hello")]
+    sonnet = adapter._prepare_anthropic_payload(
+        msgs, model="claude-sonnet-5-5", temperature=0.7, top_p=1.0, top_k=5,
+        frequency_penalty=0, presence_penalty=0, reasoning_effort="none",
+    )
+    for key in (*_SAMPLING, "top_k", "reasoning_effort"):
+        assert key not in sonnet
+    assert (sonnet["thinking"], sonnet["output_config"]) == ({"type": "between_tools"}, {"effort": "low"})
+
+    haiku = adapter._prepare_anthropic_payload(msgs, model="claude-haiku-5-5", reasoning_effort="none")
+    assert (haiku["thinking"], haiku["output_config"]) == ({"type": "disabled"}, {"effort": "low"})
+    opus = adapter._prepare_anthropic_payload(msgs, model="claude-opus-5-5", reasoning_effort="none")
+    assert "thinking" not in opus and opus["output_config"] == {"effort": "low"}
+    medium = adapter._prepare_anthropic_payload(msgs, model="claude-sonnet-5-5", reasoning_effort="medium")
+    assert medium["output_config"] == {"effort": "medium"} and "thinking" not in medium
+    unset = adapter._prepare_anthropic_payload(msgs, model="claude-sonnet-5-5", reasoning_effort=None)
+    assert "output_config" not in unset and "thinking" not in unset
+
+    adapter.client_override = _client({"content": [{"type": "thinking", "thinking": "."}], "stop_reason": "max_tokens"}, text="{}")
+    probe = await adapter.test_connection(model="claude-opus-5-5")
+    sent = adapter.client_override.post.call_args.kwargs["json"]
+    assert probe.success is True
+    assert (sent["max_tokens"], sent["output_config"]) == (64, {"effort": "low"})
+
+
 async def test_connection_lists_a_tested_model_outside_the_sample_list():
     """A model that just answered the probe must be in the returned list, or the UI calls it missing."""
     adapter = AnthropicAdapter(api_key="sk-ant-test")
-    mock_resp = MagicMock(status_code=200, text="{}")
-    mock_resp.json.return_value = {"content": [{"type": "text", "text": "Hi"}], "stop_reason": "end_turn"}
-    adapter.client_override = AsyncMock(post=AsyncMock(return_value=mock_resp))
+    adapter.client_override = _client({"content": [{"type": "text", "text": "Hi"}], "stop_reason": "end_turn"}, text="{}")
     probe = await adapter.test_connection(model="claude-3-5-haiku-20241022")
     assert probe.success is True
     assert probe.models[0] == "claude-3-5-haiku-20241022"
     assert "claude-sonnet-5-5" in probe.models
-
-    known = await adapter.test_connection(model="claude-sonnet-5-5")
-    assert known.models == await adapter.list_models()
+    assert (await adapter.test_connection(model="claude-sonnet-5-5")).models == await adapter.list_models()
 
 
-class TestAnthropicEmptyApiKeyFastFail:
-    """Verifies AnthropicAdapter fails fast without making network requests when api_key is empty."""
+@pytest.mark.parametrize(("base_url", "expected"), [
+    # The form Anthropic-compatible services publish for the official SDK, without /v1.
+    ("https://api.deepseek.com/anthropic", "https://api.deepseek.com/anthropic/v1/messages"),
+    ("https://api.anthropic.com", "https://api.anthropic.com/v1/messages"),
+    ("https://api.anthropic.com/", "https://api.anthropic.com/v1/messages"),
+    # Forms that already worked stay the same.
+    ("https://api.anthropic.com/v1", "https://api.anthropic.com/v1/messages"),
+    ("https://api.anthropic.com/v1/", "https://api.anthropic.com/v1/messages"),
+    ("https://proxy.example.com/v1/messages", "https://proxy.example.com/v1/messages"),
+])
+async def test_chat_posts_to_v1_messages(base_url, expected):
+    client = _client({"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"})
+    await AnthropicAdapter(api_key="sk-ant-test", base_url=base_url).chat(
+        messages=[ChatMessage(role="user", content="Hi")], client_override=client, max_retries=0,
+    )
+    assert client.post.call_args.args[0] == expected
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("empty_key", ["", "   ", None])
-    async def test_chat_raises_missing_api_key_error_without_network_request(self, empty_key, monkeypatch):
-        """Calling chat() with an empty API key immediately raises MissingApiKeyError before any network/DNS call."""
-        network_called = False
 
-        def _fail_network(*args, **kwargs):
-            nonlocal network_called
-            network_called = True
-            raise AssertionError("Network call attempted with missing API key")
+@pytest.mark.parametrize("empty_key", ["", "   ", None])
+async def test_empty_api_key_fails_fast_without_network_request(empty_key, monkeypatch):
+    """chat(), stream_chat() and test_connection() with an empty key fail before any network or DNS call."""
+    network_calls = []
 
-        monkeypatch.setattr("galgame2voice.adapters.llm.anthropic_adapter.create_async_client", _fail_network)
-        monkeypatch.setattr("galgame2voice.security.url_guard.assert_llm_url_safe", _fail_network)
+    def _fail_network(*args, **kwargs):
+        network_calls.append(args)
+        raise AssertionError("Network call attempted with missing API key")
 
-        adapter = AnthropicAdapter(api_key=empty_key)
-        with pytest.raises(MissingApiKeyError) as exc_info:
-            await adapter.chat(messages=[ChatMessage(role="user", content="Hi")], model="claude-3-5-sonnet-20241022")
+    monkeypatch.setattr("galgame2voice.adapters.llm.anthropic_adapter.create_async_client", _fail_network)
+    monkeypatch.setattr("galgame2voice.security.url_guard.assert_llm_url_safe", _fail_network)
+    adapter = AnthropicAdapter(api_key=empty_key)
+    messages = [ChatMessage(role="user", content="Hi")]
+    is_configured = bool(str(empty_key or "").strip())
 
+    with pytest.raises(MissingApiKeyError) as chat_exc:
+        await adapter.chat(messages=messages, model="claude-3-5-sonnet-20241022")
+    with pytest.raises(MissingApiKeyError) as stream_exc:
+        async for _ in adapter.stream_chat(messages=messages, model="claude-3-5-sonnet-20241022"):
+            pass
+    for exc_info in (chat_exc, stream_exc):
         assert "api key is not configured" in str(exc_info.value).lower()
-        assert not network_called
-
-        # Verify chat_error_payload maps this to API_KEY_MISSING both with false flag and default None flag
-        is_configured = bool(str(empty_key or "").strip())
         payload = chat_error_payload(exc_info.value, provider_id="anthropic", api_key_configured=is_configured)
         assert payload["error_code"] == "API_KEY_MISSING"
         assert "Anthropic Claude" in payload["error"]
-        assert "请到「设置中心 → 对话模型」填写 API 密钥，点「保存并启用此模型」后再试" in payload["error"]
+    payload = chat_error_payload(chat_exc.value, provider_id="anthropic", api_key_configured=is_configured)
+    assert "请到「设置中心 → 对话模型」填写 API 密钥，点「保存并启用此模型」后再试" in payload["error"]
+    payload_default = chat_error_payload(chat_exc.value, provider_id="anthropic")
+    assert payload_default["error_code"] == "API_KEY_MISSING"
+    assert "Anthropic Claude" in payload_default["error"]
 
-        payload_default = chat_error_payload(exc_info.value, provider_id="anthropic")
-        assert payload_default["error_code"] == "API_KEY_MISSING"
-        assert "Anthropic Claude" in payload_default["error"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("empty_key", ["", "   ", None])
-    async def test_stream_chat_raises_missing_api_key_error_without_network_request(self, empty_key, monkeypatch):
-        """Calling stream_chat() with an empty API key immediately raises MissingApiKeyError on iteration."""
-        network_called = False
-
-        def _fail_network(*args, **kwargs):
-            nonlocal network_called
-            network_called = True
-            raise AssertionError("Network call attempted with missing API key")
-
-        monkeypatch.setattr("galgame2voice.adapters.llm.anthropic_adapter.create_async_client", _fail_network)
-        monkeypatch.setattr("galgame2voice.security.url_guard.assert_llm_url_safe", _fail_network)
-
-        adapter = AnthropicAdapter(api_key=empty_key)
-        stream_gen = adapter.stream_chat(
-            messages=[ChatMessage(role="user", content="Hi")],
-            model="claude-3-5-sonnet-20241022",
-        )
-
-        with pytest.raises(MissingApiKeyError) as exc_info:
-            async for _ in stream_gen:
-                pass
-
-        assert "api key is not configured" in str(exc_info.value).lower()
-        assert not network_called
-
-        # Verify chat_error_payload maps this to API_KEY_MISSING
-        is_configured = bool(str(empty_key or "").strip())
-        payload = chat_error_payload(exc_info.value, provider_id="anthropic", api_key_configured=is_configured)
-        assert payload["error_code"] == "API_KEY_MISSING"
-        assert "Anthropic Claude" in payload["error"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("empty_key", ["", "   ", None])
-    async def test_test_connection_fails_immediately_without_network_request(self, empty_key, monkeypatch):
-        """Calling test_connection() with an empty API key returns failure immediately without network/DNS call."""
-        network_called = False
-
-        def _fail_network(*args, **kwargs):
-            nonlocal network_called
-            network_called = True
-            raise AssertionError("Network call attempted with missing API key")
-
-        monkeypatch.setattr("galgame2voice.adapters.llm.anthropic_adapter.create_async_client", _fail_network)
-        monkeypatch.setattr("galgame2voice.security.url_guard.assert_llm_url_safe", _fail_network)
-
-        adapter = AnthropicAdapter(api_key=empty_key)
-        res = await adapter.test_connection(model="claude-3-5-sonnet-20241022")
-
-        assert res.success is False
-        assert res.message == "Authentication failed: Invalid API key"
-        assert res.latency_ms is None
-        assert not network_called
+    res = await adapter.test_connection(model="claude-3-5-sonnet-20241022")
+    assert (res.success, res.message, res.latency_ms) == (False, "Authentication failed: Invalid API key", None)
+    assert network_calls == []
