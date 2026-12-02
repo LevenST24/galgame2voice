@@ -19,13 +19,14 @@ from galgame2voice.adapters.base import (
     TRANSIENT_NETWORK_EXCEPTIONS,
     configured_reasoning_effort,
     parse_retry_after,
+    retry_wait_outlasts_page,
     calculate_backoff_delay,
     parse_sse_lines,
     aclose_stream_context,
     validate_stream_completion,
     is_html_response,
 )
-from galgame2voice.utils.error_diagnostics import WebpageEndpointError
+from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
@@ -364,6 +365,7 @@ class AnthropicAdapter(BaseLLMAdapter):
         from galgame2voice.security.url_guard import assert_llm_url_safe
         await assert_llm_url_safe(url, allow_private=allow_private)
 
+        retry_wait_s = 0.0
         for attempt in range(max_retries + 1):
             if attempt:
                 await assert_llm_url_safe(url, allow_private=allow_private)
@@ -400,14 +402,20 @@ class AnthropicAdapter(BaseLLMAdapter):
                 finally:
                     await aclose_stream_context(stream_ctx)
                 retry_after = parse_retry_after(response.headers)
-                if attempt < max_retries:
-                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                if attempt < max_retries and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
+                    retry_wait_s += delay
                     logger.warning(
                         "Anthropic streaming endpoint returned HTTP %d. Retrying (%d/%d) in %.2fs...",
                         response.status_code, attempt + 1, max_retries, delay
                     )
                     await asyncio.sleep(delay)
                     continue
+                if response.status_code == 429:
+                    raise RateLimitedError(
+                        f"Anthropic API error (429): {err_body.decode('utf-8', errors='ignore')}",
+                        retry_after_s=retry_after,
+                    )
                 raise RuntimeError(f"Anthropic API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
 
             if response.status_code != 200:
