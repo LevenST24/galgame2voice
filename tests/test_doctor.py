@@ -172,7 +172,6 @@ async def test_check_database_and_endpoint_with_special_chars_in_path(tmp_path, 
     monkeypatch.delenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", raising=False)
     monkeypatch.delenv("GPT_SOVITS_BASE_URL", raising=False)
     get_settings.cache_clear()
-
     db_url = _read_db_sovits_url_sync(str(db_path))
     endpoint_sync = resolve_effective_sovits_endpoint_sync()
     if stray_prefix:
@@ -197,7 +196,6 @@ async def test_project_root_with_special_chars_resolves_endpoint_and_doctor(tmp_
                 "GALGAME2VOICE_GPT_SOVITS_BASE_URL", "GPT_SOVITS_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     get_settings.cache_clear()
-
     endpoint = resolve_effective_sovits_endpoint_sync()
     assert (endpoint.base_url, endpoint.source) == ("http://127.0.0.1:9884", "db")
     (check,) = doctor.check_database(get_settings())
@@ -342,13 +340,10 @@ def test_main_returns_failure_exit_code_when_a_check_fails(tmp_path, monkeypatch
 
 def test_cli_entrypoint_dispatches_doctor_without_starting_the_server(monkeypatch):
     import galgame2voice.main as main_module
-
     seen = {}
-
     def _fake_doctor_main(argv):
         seen["argv"] = argv
         return 0
-
     monkeypatch.setattr(main_module.sys, "argv", ["galgame2voice", "doctor", "--offline"])
     monkeypatch.setattr("galgame2voice.doctor.main", _fake_doctor_main)
     with pytest.raises(SystemExit) as excinfo:
@@ -378,12 +373,10 @@ async def test_doctor_respects_db_saved_sovits_url(tmp_path, monkeypatch):
     _use_db(monkeypatch, db_path)
     get_settings.cache_clear()
     probed_urls = []
-
     class _RecordingFakeClient(_FakeClient):
         async def get(self, url):
             probed_urls.append(url)
             return _FakeResponse(200)
-
     monkeypatch.setattr(doctor, "create_async_client", lambda **kwargs: _RecordingFakeClient())
     results = {c.name: c for c in await doctor.collect_checks(get_settings(), offline=False)}
     assert results["GPT-SoVITS"].status == doctor.OK

@@ -31,43 +31,32 @@ class TestSlidingWindowCounter:
 
 
 class TestMiddleware:
-    @pytest.mark.asyncio
     async def test_disabled_env_passes_through(self, monkeypatch):
         monkeypatch.setenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", "1")
         called = []
-
         async def app(scope, receive, send):
             called.append(scope)
-
         mw = RateLimitMiddleware(app)
         scope = {"type": "http", "path": "/api/config", "client": ("1.2.3.4", 1234)}
         sent = []
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             sent.append(message)
-
         await mw(scope, receive, send)
         assert called
 
-    @pytest.mark.asyncio
     async def test_portrait_layer_images_do_not_use_the_budget(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         statuses = []
-
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b""})
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             if message["type"] == "http.response.start":
                 statuses.append(message["status"])
-
         mw = RateLimitMiddleware(app)
         # A few expression changes in a layered portrait, with blink and mouth frames.
         for i in range(150):
@@ -77,49 +66,37 @@ class TestMiddleware:
                   "client": ("127.0.0.1", 1)}, receive, send)
         assert statuses == [200] * 151
 
-    @pytest.mark.asyncio
     async def test_rejects_after_burst(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         handled = []
-
         async def app(scope, receive, send):
             handled.append(scope)
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"ok"})
-
         mw = RateLimitMiddleware(app)
         statuses = []
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             if message["type"] == "http.response.start":
                 statuses.append(message["status"])
-
         for i in range(35):
             scope = {"type": "http", "path": "/api/chat/stream", "method": "POST", "client": ("9.9.9.9", 1)}
             await mw(scope, receive, send)
-
         assert len(handled) == 30  # protected budget exhausted
         assert 429 in statuses
 
-    @pytest.mark.asyncio
     async def test_reading_chat_history_does_not_block_the_next_message(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         statuses = []
-
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"ok"})
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             if message["type"] == "http.response.start":
                 statuses.append(message["status"])
-
         mw = RateLimitMiddleware(app)
         # Switching quickly between 40 conversations loads each one's history.
         for _ in range(40):
@@ -129,24 +106,18 @@ class TestMiddleware:
                   "client": ("127.0.0.1", 1)}, receive, send)
         assert statuses == [200] * 41
 
-    @pytest.mark.asyncio
     async def test_static_paths_exempt(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         handled = []
-
         async def app(scope, receive, send):
             handled.append(scope)
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b""})
-
         mw = RateLimitMiddleware(app)
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             pass
-
         for i in range(200):
             await mw({"type": "http", "path": "/static/js/app.js", "client": ("8.8.8.8", 1)}, receive, send)
         assert len(handled) == 200
@@ -156,26 +127,20 @@ class TestRejectedRequestsSpareOtherBudgets:
     @staticmethod
     async def _call(mw, ip, path="/api/characters", headers=()):
         statuses = []
-
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"ok"})
-
         if mw.app is None:
             mw.app = app
-
         async def receive():
             return {"type": "http.request"}
-
         async def send(message):
             if message["type"] == "http.response.start":
                 statuses.append(message["status"])
-
         scope = {"type": "http", "path": path, "method": "GET", "client": (ip, 1), "headers": list(headers)}
         await mw(scope, receive, send)
         return statuses[0]
 
-    @pytest.mark.asyncio
     async def test_runaway_client_does_not_lock_out_others(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         mw = RateLimitMiddleware(None)
@@ -185,7 +150,6 @@ class TestRejectedRequestsSpareOtherBudgets:
         # The PC's own browser must still get through.
         assert await self._call(mw, "127.0.0.1") == 200
 
-    @pytest.mark.asyncio
     async def test_global_rejection_does_not_spend_client_budget(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         monkeypatch.setattr(rate_limit, "_MAX_TRACKED_IPS", 3)
@@ -202,7 +166,6 @@ class TestRejectedRequestsSpareOtherBudgets:
         assert await self._call(mw, "10.0.0.1") == 429
         assert len(mw.ip_counters["10.0.0.1"].events) == 80
 
-    @pytest.mark.asyncio
     async def test_unverified_lan_requests_do_not_spend_global_budget(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
@@ -221,7 +184,6 @@ class TestRejectedRequestsSpareOtherBudgets:
         assert await self._call(mw, "127.0.0.1") == 200
         assert await self._call(mw, "192.168.1.12", headers=[(b"x-ok", b"1")]) == 200
 
-    @pytest.mark.asyncio
     async def test_lan_bearer_token_sets_auth_verified_and_counts_globally(self, monkeypatch):
         monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
         monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")

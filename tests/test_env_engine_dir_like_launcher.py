@@ -22,7 +22,6 @@ def test_quoted_engine_dir_is_found(program_folder, tmp_path, monkeypatch):
     engine = tmp_path / "Engines" / "My Engine"
     engine.mkdir(parents=True)
     monkeypatch.setenv("GPT_SOVITS_DIR", f' "{engine}" ')
-
     assert get_effective_sovits_dir(program_folder) == engine.resolve()
     assert engine.resolve() in discover_gpt_sovits_roots(program_folder)
 
@@ -34,7 +33,6 @@ def test_relative_engine_dir_is_under_the_program_folder(program_folder, tmp_pat
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     monkeypatch.setenv("GPT_SOVITS_DIR", "engine-v2")
-
     assert get_effective_sovits_dir(program_folder) == engine.resolve()
     roots = discover_gpt_sovits_roots(program_folder)
     assert engine.resolve() in roots

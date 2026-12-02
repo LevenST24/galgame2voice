@@ -12,9 +12,7 @@ def test_turn_without_audio_reports_no_first_audio_time():
     profiler = ChatTurnProfiler(turn_id="synthetic", enabled=False)
     profiler.record_llm_first_token()
     profiler.record_first_sentence()
-
     data = profiler.to_dict()
-
     assert data["t5_app_ttfa_ms"] is None
     assert data["passed_target"] is None
     for key in ("t3_tts_dispatch_ms", "t4_upstream_first_byte_ms", "t6_frontend_delivered_ms",
@@ -26,7 +24,6 @@ def test_turn_without_audio_reports_no_first_audio_time():
 
 def test_turn_without_any_token_reports_no_first_token_time():
     data = ChatTurnProfiler(turn_id="synthetic", enabled=False).to_dict()
-
     assert data["t1_ttft_ms"] is None
     assert data["t2_first_sentence_ms"] is None
 
@@ -34,9 +31,7 @@ def test_turn_without_any_token_reports_no_first_token_time():
 def test_turn_with_audio_keeps_its_first_audio_time_and_target_verdict():
     profiler = ChatTurnProfiler(turn_id="synthetic", enabled=False)
     profiler.t_first_audio = profiler.t_start + 0.25
-
     data = profiler.to_dict()
-
     assert data["t5_app_ttfa_ms"] == 250.0
     assert data["passed_target"] is True
 
@@ -44,9 +39,7 @@ def test_turn_with_audio_keeps_its_first_audio_time_and_target_verdict():
 def test_waterfall_without_audio_does_not_claim_a_first_audio_time():
     profiler = ChatTurnProfiler(turn_id="synthetic", enabled=True)
     profiler.record_llm_first_token()
-
     report = profiler.render_ascii()
-
     assert "TTFA:" in report
     assert "no audio" in report
     assert "PASS" not in report and "WARN" not in report
@@ -71,7 +64,6 @@ def test_chat_turn_profiler_telemetry_checkpoints():
     profiler.record_frontend_delivered()
     time.sleep(0.005)
     profiler.record_playback_started()
-
     data = profiler.to_dict()
     assert data["turn_id"] == "test_m15_turn"
     assert data["t1_ttft_ms"] > 0
@@ -83,7 +75,6 @@ def test_chat_turn_profiler_telemetry_checkpoints():
     assert data["t7_playback_ms"] >= data["t6_frontend_delivered_ms"]
     assert data["chunk_count"] == 1
     assert data["cached_chunks"] == 0
-
     waterfall = profiler.render_ascii()
     assert "T0 Request Sent" in waterfall
     assert "T1 LLM First Token" in waterfall
@@ -99,7 +90,6 @@ def test_profiler_with_cached_inference():
     profiler.record_tts_inference(0, cached=True)
     profiler.record_tts_dispatch(1)
     profiler.record_tts_inference(1, cached=False)
-
     data = profiler.to_dict()
     assert data["chunk_count"] == 2
     assert data["cached_chunks"] == 1
@@ -107,22 +97,16 @@ def test_profiler_with_cached_inference():
     assert data["cache_hit_rate"] == 0.5
 
 
-@pytest.mark.asyncio
 async def test_chat_service_stream_chat_includes_telemetry(tmp_path):
     from galgame2voice.services.chat_service import ChatService
-
     mock_llm_adapter = MagicMock()
-
     async def mock_stream_chat(*args, **kwargs):
         yield '{"emotion": "happy", "chinese": "测试", "japanese": "テストです。"}'
-
     mock_llm_adapter.stream_chat = mock_stream_chat
-
     mock_tts_service = MagicMock()
     mock_tts_service.synthesize_to_file = AsyncMock(
         return_value=("/audio/cache/chunk_0.wav", Path("chunk_0.wav"), 1.0)
     )
-
     db_file = tmp_path / "test_chat.db"
     svc = ChatService(
         tts_service=mock_tts_service,
@@ -136,7 +120,6 @@ async def test_chat_service_stream_chat_includes_telemetry(tmp_path):
     svc.memory_service.get_relevant_memories = AsyncMock(return_value=[])
     svc.affection_service = MagicMock()
     svc.affection_service.get_affection = AsyncMock(return_value=50)
-
     events = []
     try:
         async for evt in svc.stream_chat(
@@ -146,7 +129,6 @@ async def test_chat_service_stream_chat_includes_telemetry(tmp_path):
             events.append(evt)
     finally:
         await svc.aclose()
-
     done_events = [e for e in events if e.get("event") == "done"]
     assert len(done_events) == 1
     done_data = done_events[0]["data"]
@@ -165,7 +147,6 @@ def test_profiler_waterfall_generation():
     profiler.record_tts_inference(chunk_index=0, cached=False)
     profiler.record_tts_inference(chunk_index=1, cached=True)
     profiler.record_first_audio()
-
     report = profiler.generate_report()
     assert "Chat Turn #test-turn-1" in report
     assert "LLM TTFT:" in report

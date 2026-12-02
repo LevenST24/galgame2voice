@@ -115,7 +115,6 @@ def test_exec_command_output_returns_promptly_when_parent_exits_leaving_pipe_hol
         t0 = time.monotonic()
         res = hardware._exec_command_output(cmd, timeout=0.5)
         elapsed = time.monotonic() - t0
-
         assert res is None
         assert elapsed < 4.0, f"expected bounded pipe drain (<4.0s), took {elapsed:.2f}s"
     finally:
@@ -128,7 +127,6 @@ def test_get_gpu_vram_status_timeout_with_pipe_holder_returns_none_tuple(
 ) -> None:
     pid_file = tmp_path / "vram_grandchild.pid"
     py_cmd = _build_pipe_holding_cmd(pid_file)
-
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     monkeypatch.setattr(hardware, "DEFAULT_SUBPROCESS_TIMEOUT", PROBE_TIMEOUT)
     monkeypatch.setattr(
@@ -136,12 +134,10 @@ def test_get_gpu_vram_status_timeout_with_pipe_holder_returns_none_tuple(
         "subprocess",
         _RedirectNvidiaSmiSubprocess(hardware.subprocess, py_cmd),
     )
-
     try:
         t0 = time.monotonic()
         vram = hardware.get_gpu_vram_status()
         elapsed = time.monotonic() - t0
-
         assert vram == (None, None)
         assert elapsed < PROMPT_LIMIT, f"expected bounded VRAM probe timeout (<{PROMPT_LIMIT}s), took {elapsed:.2f}s"
         assert pid_file.is_file(), "grandchild pid file was not written before timeout"
@@ -154,15 +150,12 @@ def test_get_gpu_vram_status_timeout_with_pipe_holder_returns_none_tuple(
 def test_exec_command_output_normal_nonzero_empty_and_invalid_utf8() -> None:
     ok = hardware._exec_command_output([sys.executable, "-S", "-c", "print('NVIDIA GeForce RTX 4090')"])
     assert ok is not None and ok.strip() == "NVIDIA GeForce RTX 4090"
-
     nonzero = hardware._exec_command_output(
         [sys.executable, "-S", "-c", "import sys; sys.stdout.write('oops'); sys.exit(2)"]
     )
     assert nonzero is None
-
     empty = hardware._exec_command_output([sys.executable, "-S", "-c", "pass"])
     assert empty is None
-
     bad_utf8 = hardware._exec_command_output(
         [sys.executable, "-S", "-c", r"import sys; sys.stdout.buffer.write(b'\xff\xfe')"]
     )

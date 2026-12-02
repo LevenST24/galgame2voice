@@ -46,7 +46,6 @@ def _client(base_url="http://127.0.0.1:8080"):
 def fresh_media_key(monkeypatch):
     """Each test derives its own key instead of reusing the process-wide cache."""
     from galgame2voice.security import media_urls
-
     monkeypatch.setattr(media_urls, "_cached_key", None)
 
 
@@ -66,21 +65,17 @@ def test_character_pack(tmp_path, monkeypatch):
     uniform_dir = portrait_dir / "uniform"
     casual_dir.mkdir(parents=True)
     uniform_dir.mkdir(parents=True)
-
     (casual_dir / "gentle.png").write_bytes(TINY_PNG_100x100)
     (casual_dir / "happy.webp").write_bytes(TINY_PNG_100x100)
     (uniform_dir / "normal.png").write_bytes(TINY_PNG_100x100)
-
     # Secret file outside portrait/
     (package_dir / "secret.txt").write_text("SUPER_SECRET_PACKAGE_FILE", encoding="utf-8")
-
     manifest = {
         "id": "heroine",
         "name": "TestHeroine",
         "description": "Test heroine for signed media tests",
     }
     (package_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
     expressions = {
         "version": 2,
         "default_costume": "casual",
@@ -118,7 +113,6 @@ def test_character_pack(tmp_path, monkeypatch):
         },
     }
     (portrait_dir / "expressions.json").write_text(json.dumps(expressions), encoding="utf-8")
-
     pkg_obj = SimpleNamespace(folder=package_dir, manifest=SimpleNamespace(id="heroine", name="TestHeroine"))
     monkeypatch.setattr(
         characters_router,
@@ -143,7 +137,6 @@ async def setup_test_character_db(isolate_test_database, test_character_pack):
     )
     conn.commit()
     conn.close()
-
     async with get_db(isolate_test_database) as db_conn:
         profile = await crud.create_voice_profile(
             db_conn,
@@ -302,7 +295,6 @@ async def test_endpoint_path_traversal_rejection(setup_test_character_db):
             unsigned_resp = await client.get(target)
             assert unsigned_resp.status_code in (400, 403, 404)
             assert b"SUPER_SECRET" not in unsigned_resp.content
-
     for costume, file_name in (
         ("..", "secret.txt"), ("casual", ".."), ("casual", "../../secret.txt"),
         ("casual", r"..\..\secret.txt"), ("casual", "secret.txt"),
@@ -459,7 +451,6 @@ async def test_signed_portrait_with_percent_hex_literal_and_double_encoding_defe
         expr["faces"][face] = {"primary": face, "label": face, "parts": []}
         expr["expression_sets"][face] = [{"id": face, "strength": 1}]
     expr_file.write_text(json.dumps(expr), encoding="utf-8")
-
     async with _client() as client:
         resp = await client.get(f"/api/characters/{profile.id}/portrait")
         assert resp.status_code == 200
@@ -472,7 +463,6 @@ async def test_signed_portrait_with_percent_hex_literal_and_double_encoding_defe
             img_resp = await client.get(signed_url)
             assert img_resp.status_code == 200
             assert img_resp.content == TINY_PNG_100x100 + suffix
-
         exp = compute_bucketed_expiry()
         for bad_path in (
             f"/api/media/portrait/{profile.id}/%252e%252e/gentle.png",

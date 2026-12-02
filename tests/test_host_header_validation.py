@@ -20,13 +20,10 @@ def guarded_client_factory(monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "1")
     monkeypatch.setenv("GALGAME2VOICE_HOST", "127.0.0.1")
     get_settings.cache_clear()
-
     def _factory(base_url: str) -> TestClient:
         # The Host header is derived from base_url, which is how we forge it.
         return TestClient(create_app(), base_url=base_url)
-
     yield _factory
-
     get_settings.cache_clear()
 
 
@@ -51,7 +48,6 @@ def test_loopback_hosts_are_allowed(guarded_client_factory):
 def test_extract_hostname_handles_ipv6_and_ports():
     """Host parsing must strip ports for both IPv4/DNS and bracketed IPv6 literals."""
     from galgame2voice.main import HostValidationMiddleware
-
     cases = {
         "127.0.0.1:8080": "127.0.0.1",
         "127.0.0.1": "127.0.0.1",
@@ -66,7 +62,6 @@ def test_extract_hostname_handles_ipv6_and_ports():
     }
     for raw, expected in cases.items():
         assert HostValidationMiddleware.extract_hostname(raw) == expected, raw
-
     # A bracketed IPv6 literal must be recognised as loopback by the allowlist.
     assert HostValidationMiddleware.extract_hostname("[::1]:8080") in (
         HostValidationMiddleware.ALLOWED_LOOPBACK_HOSTS

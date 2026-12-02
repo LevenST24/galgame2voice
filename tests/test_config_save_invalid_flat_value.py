@@ -11,7 +11,6 @@ async def _client():
     return AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080")
 
 
-@pytest.mark.asyncio
 async def test_fractional_retention_is_rejected_with_its_name():
     async with await _client() as client:
         before = (await client.get("/api/config")).json()["settings"]["gpt_sovits_url"]
@@ -26,7 +25,6 @@ async def test_fractional_retention_is_rejected_with_its_name():
         assert after == before
 
 
-@pytest.mark.asyncio
 async def test_out_of_range_flat_value_names_the_limit():
     async with await _client() as client:
         resp = await client.post("/api/config", json={"temperature": 5})
@@ -34,7 +32,6 @@ async def test_out_of_range_flat_value_names_the_limit():
         assert "「温度」不能大于 2.0" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_valid_flat_and_nested_bodies_still_save():
     async with await _client() as client:
         flat = await client.post("/api/config", json={"audio_retention_minutes": 45})

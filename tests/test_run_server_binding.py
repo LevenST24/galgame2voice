@@ -25,7 +25,6 @@ def isolated_launcher_env(tmp_path, monkeypatch):
     """Sets up an isolated environment for run_server tests without real network/services."""
     for name in ("data", "logs", "audio"):
         (tmp_path / name).mkdir(parents=True, exist_ok=True)
-
     monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(run_server, "check_python_environment", lambda: True)
     monkeypatch.setattr(run_server, "run_hardware_diagnostics", lambda: {})
@@ -35,7 +34,6 @@ def isolated_launcher_env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_server, "cleanup_subprocesses", lambda: None)
     monkeypatch.setattr(run_server, "auto_open_browser", lambda *args, **kwargs: None)
     monkeypatch.setattr(run_server.atexit, "register", lambda *args: None)
-
     # Clean and isolate environment aliases with complete monkeypatch rollback registration.
     # If a key does not exist initially, setenv("") first so monkeypatch records NOTSET,
     # ensuring direct os.environ writes in run_server are fully rolled back upon undo.
@@ -55,7 +53,6 @@ def isolated_launcher_env(tmp_path, monkeypatch):
         if key not in os.environ:
             monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)
-
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
     get_settings.cache_clear()
     try:
@@ -75,9 +72,7 @@ def _setup_mock_uvicorn(monkeypatch, sockname):
     mock_socket = MagicMock()
     mock_socket.getsockname.return_value = sockname
     monkeypatch.setattr(run_server, "reserve_available_socket", lambda port, host=None: mock_socket)
-
     captured = {}
-
     def simulate_uvicorn_run(*args, **kwargs):
         settings = get_settings()
         captured["settings"] = settings
@@ -86,7 +81,6 @@ def _setup_mock_uvicorn(monkeypatch, sockname):
         except Exception as exc:
             captured["safety_error"] = exc
             raise
-
     server = MagicMock(started=True)
     server.run.side_effect = simulate_uvicorn_run
     monkeypatch.setattr(uvicorn, "Config", MagicMock())
@@ -101,21 +95,17 @@ def test_public_bind_without_auth_fails_safety_guard_even_with_early_cache_warmu
     # Step 1: Simulate early cache warmup (e.g. from early import or ensure_gpt_sovits_running)
     early_settings = get_settings()
     assert early_settings.host == "127.0.0.1"
-
     captured = _setup_mock_uvicorn(monkeypatch, ("0.0.0.0", 8080))
-
     # Step 2: Launch with --host 0.0.0.0 and default auth (auth_disabled=True).
     # The launcher refuses before starting the engine or the server, in Chinese, without a traceback.
     with pytest.raises(SystemExit) as exc:
         run_server.main(["--no-engine", "--no-browser", "--host", "0.0.0.0", "--port", "8080"])
-
     assert exc.value.code == 2, "Expected the launcher to refuse the public bind"
     assert "settings" not in captured, "uvicorn must not start"
     out = capsys.readouterr().out
     assert "GALGAME2VOICE_AUTH_DISABLED=0" in out
     assert "--host" in out
     assert "启动失败" not in out and "FATAL" not in out
-
     # The app's own guard still sees the synced host and rejects it as a backstop.
     settings = get_settings()
     assert settings.host == "0.0.0.0"
@@ -132,12 +122,9 @@ def test_cli_host_overrides_stale_high_priority_env_alias(
     monkeypatch.setenv("GALGAME_HOST", "127.0.0.1")
     # Enable auth so the non-loopback bind is legally allowed
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
-
     captured = _setup_mock_uvicorn(monkeypatch, ("0.0.0.0", 8080))
-
     with pytest.raises(SystemExit) as exc:
         run_server.main(["--no-engine", "--no-browser", "--host", "0.0.0.0", "--port", "8080"])
-
     assert exc.value.code == 0
     assert captured["settings"].host == "0.0.0.0"
     assert os.environ["GALGAME2VOICE_HOST"] == "0.0.0.0"
@@ -150,10 +137,8 @@ def test_loopback_default_bind_passes_safety_check(
 ):
     """Default loopback host (127.0.0.1) with auth_disabled passes safety checks cleanly."""
     captured = _setup_mock_uvicorn(monkeypatch, ("127.0.0.1", 8080))
-
     with pytest.raises(SystemExit) as exc:
         run_server.main(["--no-engine", "--no-browser", "--host", "127.0.0.1", "--port", "8080"])
-
     assert exc.value.code == 0
     assert captured["settings"].host == "127.0.0.1"
 
@@ -163,10 +148,8 @@ def test_fallback_port_is_reflected_in_settings(
 ):
     """When preferred port is occupied, the resolved fallback port is visible in Settings."""
     captured = _setup_mock_uvicorn(monkeypatch, ("127.0.0.1", 8081))
-
     with pytest.raises(SystemExit) as exc:
         run_server.main(["--no-engine", "--no-browser", "--host", "127.0.0.1", "--port", "8080"])
-
     assert exc.value.code == 0
     assert captured["settings"].port == 8081
     assert os.environ["GALGAME2VOICE_PORT"] == "8081"
@@ -230,7 +213,6 @@ class TestServerLauncherCLI:
         args = rs.parse_args([])
         assert args.port == 9123
         assert args.host == "127.0.0.2"
-
         # A real environment variable still outranks the file, as in Settings.
         monkeypatch.setenv("PORT", "9200")
         assert rs.parse_args([]).port == 9200
@@ -249,19 +231,16 @@ class TestServerLauncherCLI:
         monkeypatch.setenv("GALGAME2VOICE_PORT", "7777")
         args = rs.parse_args([])
         assert args.port == 7777
-
         # PORT takes precedence over GALGAME_PORT when GALGAME2VOICE_PORT is unset
         monkeypatch.delenv("GALGAME2VOICE_PORT")
         args = rs.parse_args([])
         assert args.port == 8888
-
         # GALGAME2VOICE_HOST takes precedence over HOST and GALGAME_HOST
         monkeypatch.setenv("GALGAME_HOST", "192.168.1.1")
         monkeypatch.setenv("HOST", "10.0.0.1")
         monkeypatch.setenv("GALGAME2VOICE_HOST", "172.16.0.1")
         args = rs.parse_args([])
         assert args.host == "172.16.0.1"
-
         # HOST takes precedence over GALGAME_HOST when GALGAME2VOICE_HOST is unset
         monkeypatch.delenv("GALGAME2VOICE_HOST")
         args = rs.parse_args([])
@@ -287,19 +266,15 @@ def test_stop_by_signal_is_reported_as_normal_stop_not_startup_failure(
 ):
     """kill / docker stop / closing the run.sh terminal stops a running server: no 「启动失败」 hint."""
     import signal
-
     handlers = {}
     monkeypatch.setattr(signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
     monkeypatch.setattr(run_server, "setup_signal_handlers", _REAL_SETUP_SIGNAL_HANDLERS)
-
     _setup_mock_uvicorn(monkeypatch, ("127.0.0.1", 8080))
     server = uvicorn.Server(None)
     # uvicorn re-raises the signal it captured after a clean shutdown; that reaches our handler.
     server.run.side_effect = lambda *args, **kwargs: handlers[signal.SIGTERM](signal.SIGTERM, None)
-
     with pytest.raises(SystemExit) as exc:
         run_server.main(["--no-engine", "--no-browser", "--port", "8080"])
-
     assert exc.value.code == 128 + signal.SIGTERM
     out = capsys.readouterr().out
     assert "启动失败" not in out
@@ -325,7 +300,6 @@ def test_console_control_events_save_only_on_exit(monkeypatch, ctrl_type, expect
 def test_console_handler_never_raises_into_windows(monkeypatch):
     def broken(timeout):
         raise RuntimeError("synthetic")
-
     monkeypatch.setattr(rs, "stop_active_turns", broken)
     assert rs._on_console_control(2) is False
 
@@ -382,12 +356,10 @@ _REAL_DISABLE_CONSOLE_QUICK_EDIT = run_server.disable_console_quick_edit
 
 def test_launcher_disables_console_quick_edit_before_serving(isolated_launcher_env, monkeypatch):
     events = []
-
     def get_mode(handle, mode_ptr):
         assert handle == 0x1_0000_0054
         mode_ptr[0] = 0x0147
         return 1
-
     api = MagicMock(
         GetStdHandle=MagicMock(side_effect=lambda std_id: 0x1_0000_0054 if std_id == -10 else None),
         GetConsoleMode=get_mode,

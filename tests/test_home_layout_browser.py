@@ -80,7 +80,6 @@ def run_layout_browser(command, reset=None, done=None):
     """
     port = next((int(m[1]) for item in reversed(command) if (m := re.match(r"^https?://127\.0\.0\.1:(\d+)(?:/|$)", str(item)))), None)
     server = _SERVERS_BY_PORT.get(port)
-
     def launch():
         if server is not None:
             server.requests.clear()
@@ -131,7 +130,6 @@ def run_layout_browser(command, reset=None, done=None):
                 stdout_path.read_bytes(),
                 stderr_path.read_bytes(),
             )
-
     stall_retries = 0
     retried = False
     while True:
@@ -281,13 +279,11 @@ def test_layout_server_queues_a_burst_of_browser_connections():
 def test_make_layout_server_retries_exclusive_port_permission_error(monkeypatch):
     calls = []
     sentinel_server = object()
-
     def fake_layout_server(server_address, handler):
         calls.append(server_address)
         if len(calls) == 1:
             raise PermissionError(errno.EACCES, "Permission denied", None, 10013)
         return sentinel_server
-
     monkeypatch.setattr(sys.modules[__name__], "LayoutServer", fake_layout_server)
     server = make_layout_server(BaseHTTPRequestHandler)
     assert server is sentinel_server
@@ -305,17 +301,13 @@ RESULT_DUMP = b'<pre id="engine-result">{}</pre>'
 ])
 def test_run_layout_browser_retries_a_blank_virtual_time_dump_once(monkeypatch, dumps, launches):
     steps = []
-
     class FakePopen:
         returncode = 0
-
         def __init__(self, command, *, stdout, **kwargs):
             steps.append("launch")
             stdout.write(dumps[steps.count("launch") - 1])
-
         def wait(self, timeout=None):
             return 0
-
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
     run_layout_browser(["chrome", "--virtual-time-budget=5000", "--dump-dom", "http://127.0.0.1:9/"],
                        reset=lambda: steps.append("reset"))
@@ -325,18 +317,14 @@ def test_run_layout_browser_retries_a_blank_virtual_time_dump_once(monkeypatch, 
 @pytest.mark.parametrize("posts,launches", [([True], 1), ([False, True], 2), ([False, False], 2)])
 def test_run_layout_browser_retries_once_when_the_page_posted_nothing(monkeypatch, posts, launches):
     steps, posted = [], []
-
     class FakePopen:
         returncode = 0
-
         def __init__(self, command, **kwargs):
             steps.append("launch")
             if posts[steps.count("launch") - 1]:
                 posted.append("result")
-
         def wait(self, timeout=None):
             return 0
-
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
     run_layout_browser(["chrome", "--dump-dom", "http://127.0.0.1:9/"],
                        reset=lambda: (steps.append("reset"), posted.clear()), done=lambda: bool(posted))
@@ -351,11 +339,9 @@ def test_run_layout_browser_reports_and_retries_a_hung_chrome_once(tmp_path, mon
     outcomes = [subprocess.TimeoutExpired(command, 40, b"partial", b"[ERROR:gpu] stuck\n"),
                 subprocess.CompletedProcess(command, 0, RESULT_DUMP, b"")]
     steps = []
-
     class FakePopen:
         pid = 12345
         returncode = 0
-
         def __init__(self, launched, *, stdout, stderr, **kwargs):
             steps.append("launch")
             self.launched = launched
@@ -364,15 +350,12 @@ def test_run_layout_browser_reports_and_retries_a_hung_chrome_once(tmp_path, mon
                 server.requests.extend(["GET /", "GET /frontend/src/main.js"])
             stdout.write(self.outcome.stdout or b"")
             stderr.write(self.outcome.stderr or b"")
-
         def wait(self, timeout=None):
             if timeout is not None and isinstance(self.outcome, Exception):
                 raise subprocess.TimeoutExpired(self.launched, timeout)
             return 0
-
         def kill(self):
             pass
-
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
     with pytest.warns(UserWarning, match=r"stdout 7 bytes, screenshot missing, requests: GET /, GET /frontend/src/main\.js, stderr tail: \[ERROR:gpu\] stuck"):
@@ -380,7 +363,6 @@ def test_run_layout_browser_reports_and_retries_a_hung_chrome_once(tmp_path, mon
     # The state the first run left on the server is cleared before Chrome starts again.
     assert steps == ["launch", "reset", "launch"]
     assert server.requests == []
-
     # With no server to ask, a hang is not a launch stall: a second one is not retried again.
     untracked = ["chrome", "--dump-dom", f"--screenshot={screenshot}", "http://127.0.0.1:9/"]
     outcomes[:] = [subprocess.TimeoutExpired(untracked, 40), subprocess.TimeoutExpired(untracked, 40)]
@@ -405,11 +387,9 @@ def test_run_layout_browser_retries_a_launch_stall_more_often_than_a_hang(monkey
     script = outcomes.split()
     launches = len(script)
     steps = []
-
     class FakePopen:
         pid = 99999999
         returncode = 0
-
         def __init__(self, launched, *, stdout, **kwargs):
             steps.append("launch")
             self.launched = launched
@@ -418,15 +398,12 @@ def test_run_layout_browser_retries_a_launch_stall_more_often_than_a_hang(monkey
                 server.requests.append("GET /")
             if self.outcome == "ok":
                 stdout.write(RESULT_DUMP)
-
         def wait(self, timeout=None):
             if timeout is not None and self.outcome != "ok":
                 raise subprocess.TimeoutExpired(self.launched, timeout)
             return 0
-
         def kill(self):
             pass
-
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
     with pytest.warns(UserWarning, match="Chrome was still running"):
@@ -448,7 +425,6 @@ def _pid_alive(pid):
         except OSError:
             return False
     import _winapi
-
     try:
         handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
     except OSError:
@@ -490,7 +466,6 @@ def test_run_layout_browser_kills_process_tree_and_does_not_block_on_child_stdio
                     os.kill(int(line), signal.SIGKILL)
                     continue
                 import _winapi
-
                 handle = _winapi.OpenProcess(_winapi.PROCESS_ALL_ACCESS, False, int(line))
                 try:
                     _winapi.TerminateProcess(handle, 1)

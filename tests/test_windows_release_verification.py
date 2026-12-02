@@ -28,14 +28,12 @@ def release(tmp_path):
     guide.write_bytes(b"public guide")
     files["使用说明.md"] = guide.read_bytes()
     archive = tmp_path / "portable.zip"
-
     def write(extra=None):
         with zipfile.ZipFile(archive, "w") as bundle:
             for name, content in {**files, **(extra or {})}.items():
                 bundle.writestr(PREFIX + name, content)
         archive.with_suffix(".zip.sha256").write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
         return archive
-
     return tmp_path, write
 
 
@@ -97,7 +95,6 @@ def test_verifies_static_assets_without_vite_dist_when_opted_out(tmp_path):
     guide.parent.mkdir(parents=True)
     guide.write_bytes(b"portable guide")
     assert not (project_root / "frontend" / "dist").exists()
-
     base_files = {
         "Galgame2Voice.exe": b"exe",
         "启动.bat": b"bat",
@@ -110,7 +107,6 @@ def test_verifies_static_assets_without_vite_dist_when_opted_out(tmp_path):
         "galgame2voice/static/assets/app.js": (static / "assets" / "app.js").read_bytes(),
         **{f"{folder}/.keep": b"" for folder in ("data", "audio", "logs", "characters", "backgrounds")},
     }
-
     def build_zip(filename: str, overrides: dict[str, bytes] | None = None):
         target = tmp_path / filename
         merged = {**base_files, **(overrides or {})}
@@ -121,16 +117,13 @@ def test_verifies_static_assets_without_vite_dist_when_opted_out(tmp_path):
             hashlib.sha256(target.read_bytes()).hexdigest(), encoding="utf-8"
         )
         return target
-
     archive = build_zip("valid.zip")
     with pytest.raises(FileNotFoundError):
         verify_archive(archive, project_root)
-
     result = verify_archive(archive, project_root, require_vite_dist=False)
     assert result["frontend_matches_zip_and_dist"] is False
     assert result["frontend_matches_deployed_static"] is True
     assert result["no_user_secrets_or_models"] is True
-
     tampered = build_zip("tampered.zip", {"galgame2voice/static/assets/app.js": b"tampered();"})
     with pytest.raises(ValueError, match=r"ZIP frontend content differs: assets/app\.js"):
         verify_archive(tampered, project_root, require_vite_dist=False)

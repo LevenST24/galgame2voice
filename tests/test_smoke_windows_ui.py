@@ -76,7 +76,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server_sock.bind(("127.0.0.1", 0))
         server_sock.listen(1)
-
         def server_worker() -> None:
             conn, _ = server_sock.accept()
             try:
@@ -106,7 +105,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                 conn.sendall(bytearray([0x81, len(payload)]) + payload)
             finally:
                 conn.close()
-
         t = threading.Thread(target=server_worker, daemon=True)
         t.start()
         return server_sock, t, server_sock.getsockname()[1]
@@ -204,7 +202,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         script_path = REPO_ROOT / "scripts" / "smoke_windows_turn_reply.py"
         env = dict(os.environ)
         env.pop("PYTHONPATH", None)
-
         # 1. Direct invocation with --help
         res_help = subprocess.run(
             [sys.executable, str(script_path), "--help"],
@@ -216,7 +213,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         )
         self.assertEqual(res_help.returncode, 0, f"Direct script --help failed: {res_help.stderr}")
         self.assertIn("--with-browser-ui", res_help.stdout)
-
         # 2. Direct import of the browser UI helper from smoke_windows_turn_reply context
         code = (
             "import sys; "
@@ -238,7 +234,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def _run_with_mocked_driver(self, mock_client: MagicMock, timeout: float = 5.0) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             scratch = Path(tmp_dir)
-
             def fake_popen(cmd: list[str], *args: Any, **kwargs: Any) -> MagicMock:
                 proc = MagicMock()
                 proc.poll.return_value = None
@@ -247,7 +242,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                 profile.mkdir(parents=True, exist_ok=True)
                 (profile / "DevToolsActivePort").write_text("9222\n/devtools/browser/fake", encoding="utf-8")
                 return proc
-
             def fake_urlopen(url: str, *args: Any, **kwargs: Any) -> MagicMock:
                 mock_resp = MagicMock()
                 mock_resp.read.return_value = json.dumps([
@@ -255,7 +249,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                 ]).encode("utf-8")
                 mock_resp.__enter__.return_value = mock_resp
                 return mock_resp
-
             with patch("scripts.smoke_windows_ui.find_browser", return_value=Path("C:/dummy/chrome.exe")), \
                  patch("scripts.smoke_windows_ui.subprocess.Popen", side_effect=fake_popen), \
                  patch("scripts.smoke_windows_ui.make_cdp_client", return_value=mock_client), \
@@ -272,7 +265,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_initial_navigation_tolerates_context_destroyed_and_runs_acceptance_once(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -289,7 +281,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     # Business acceptance script
                     return {"result": {"value": {"ok": True, "steps": {"mock": True}}}}
             return {}
-
         mock_client.send_command.side_effect = mock_send
         res = self._run_with_mocked_driver(mock_client)
         self.assertEqual(res, {"ok": True, "steps": {"mock": True}})
@@ -302,7 +293,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_initial_navigation_non_transient_error_propagates_immediately(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -312,7 +302,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     "CDP command Runtime.evaluate failed: {'code': -32000, 'message': 'No target with given id found'}"
                 )
             return {}
-
         mock_client.send_command.side_effect = mock_send
         with self.assertRaises(RuntimeError) as ctx:
             self._run_with_mocked_driver(mock_client, timeout=5.0)
@@ -330,7 +319,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     return {"result": {"value": bad_val}}
                 return {}
             return mock_send
-
         for bad_val in (
             {"url": "about:blank", "readyState": "complete"},
             {"url": "http://127.0.0.1:8000/unexpected", "readyState": "complete"},
@@ -349,7 +337,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_business_context_destroyed_propagates_and_executes_once(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -363,7 +350,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                         "CDP command Runtime.evaluate failed: {'code': -32000, 'message': 'Execution context was destroyed.'}"
                     )
             return {}
-
         mock_client.send_command.side_effect = mock_send
         with self.assertRaises(RuntimeError) as ctx:
             self._run_with_mocked_driver(mock_client, timeout=5.0)
@@ -375,14 +361,12 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def _make_browser_harness(self, root: Path, outcomes: list[tuple[int | None, int | None]]) -> Any:
         profiles, procs, cmds = [], [], []
         n = 0
-
         def make_profile_dir() -> Path:
             nonlocal n
             n += 1
             p = root / f"profile_{n}"
             p.mkdir(parents=True, exist_ok=True)
             return p
-
         def fake_popen(cmd: list[str], *args: Any, **kwargs: Any) -> MagicMock:
             poll_val, port = outcomes[len(procs)]
             profile = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--user-data-dir=")))
@@ -395,7 +379,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
             if port is not None:
                 (profile / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/fake", encoding="utf-8")
             return proc
-
         return make_profile_dir, fake_popen, procs, profiles, cmds
 
     def test_run_browser_ui_acceptance_retries_with_fresh_profile_when_first_launch_stalls(self) -> None:
@@ -463,7 +446,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         self, outcomes: list[Any], payloads: list[Any], *, client_factory: Any = None, timeout: float = 0.3
     ) -> tuple[dict[str, Any], list[Any], list[Path], int]:
         calls = 0
-
         def fake_urlopen(*_args: Any, **_kwargs: Any) -> MagicMock:
             nonlocal calls
             resp = MagicMock()
@@ -471,7 +453,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
             calls += 1
             resp.__enter__.return_value = resp
             return resp
-
         with tempfile.TemporaryDirectory() as tmp_dir:
             _, fake_popen, procs, profiles, _ = self._make_browser_harness(Path(tmp_dir), outcomes)
             with patch("scripts.smoke_windows_ui.find_browser", return_value=Path("C:/dummy/chrome.exe")), \
@@ -511,12 +492,10 @@ class TestSmokeWindowsUi(unittest.TestCase):
         stop = threading.Event()
         timeouts: list[str] = []
         orig_nav = smoke_windows_ui.wait_for_initial_navigation
-
         def send_text(conn: socket.socket, obj: dict[str, Any]) -> None:
             data = json.dumps(obj).encode("utf-8")
             hdr = bytes([0x81, len(data)]) if len(data) < 126 else bytes([0x81, 126, *len(data).to_bytes(2, "big")])
             conn.sendall(hdr + data)
-
         def cdp_server() -> None:
             for idx in range(2):
                 if stop.is_set():
@@ -560,14 +539,12 @@ class TestSmokeWindowsUi(unittest.TestCase):
                                 send_text(conn, {"id": msg["id"], "result": {}})
                 except (OSError, EOFError):
                     pass
-
         def spy_nav(*args: Any, **kwargs: Any) -> dict[str, Any]:
             try:
                 return orig_nav(*args, **kwargs)
             except TimeoutError as exc:
                 timeouts.append(str(exc))
                 raise
-
         thread = threading.Thread(target=cdp_server, daemon=True)
         thread.start()
         try:

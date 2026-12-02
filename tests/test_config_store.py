@@ -168,7 +168,6 @@ async def test_high_concurrency_interleaved_crud(adversarial_db):
                     assert isinstance(msgs, list)
                 elif op == 4:
                     assert len(await list_voice_profiles(conn)) >= 1
-
     results = await asyncio.gather(*[worker_task(w) for w in range(40)], return_exceptions=True)
     for idx, res in enumerate(results):
         if isinstance(res, Exception):
@@ -181,11 +180,9 @@ async def test_high_concurrency_interleaved_crud(adversarial_db):
 async def test_concurrent_session_creation_race(adversarial_db):
     """25 concurrent get_or_create_session calls for the same id create exactly one session."""
     target_session_id = "shared-race-session-999"
-
     async def create_task():
         async with get_db(adversarial_db) as conn:
             return await get_or_create_session(conn, target_session_id, channel="web")
-
     results = await asyncio.gather(*[create_task() for _ in range(25)], return_exceptions=True)
     exceptions = [res for res in results if isinstance(res, Exception)]
     if exceptions:

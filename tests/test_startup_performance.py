@@ -25,12 +25,10 @@ def test_index_html_no_blocking_google_fonts():
     assert "fonts.gstatic.com" not in content
 
 
-@pytest.mark.asyncio
 async def test_switch_voice_profile_skips_redundant_weight_reloads():
     mock_server = MagicMock()
     mock_server.handle_request = AsyncMock()
     client = GptSovitsClient(server=mock_server)
-
     profile1 = {
         "name": "char1",
         "gpt_weights_path": "weights/gpt1.ckpt",
@@ -39,22 +37,18 @@ async def test_switch_voice_profile_skips_redundant_weight_reloads():
         "prompt_text": "hello",
         "prompt_lang": "ja",
     }
-
     resp_mock = MagicMock()
     resp_mock.status_code = 200
     mock_server.handle_request.return_value = resp_mock
-
     # First switch: should call set_gpt_weights, set_sovits_weights, set_refer_audio
     ok1 = await client.switch_voice_profile(profile1)
     assert ok1 is True
     assert mock_server.handle_request.call_count == 3
-
     # Switch again to identical profile: should skip all 3 calls!
     mock_server.handle_request.reset_mock()
     ok2 = await client.switch_voice_profile(profile1)
     assert ok2 is True
     assert mock_server.handle_request.call_count == 0, "Identical profile switch should skip all network calls"
-
     # Switch with force=True: should execute calls even if identical
     mock_server.handle_request.reset_mock()
     ok3 = await client.switch_voice_profile(profile1, force=True)
@@ -62,14 +56,12 @@ async def test_switch_voice_profile_skips_redundant_weight_reloads():
     assert mock_server.handle_request.call_count == 3, "Force=True should execute all weight loads"
 
 
-@pytest.mark.asyncio
 async def test_lifespan_queues_default_warmup_without_claiming_models_loaded(tmp_path, monkeypatch, mock_gpt_sovits):
     from galgame2voice.config import get_settings
     from galgame2voice.database import crud
     from galgame2voice.main import lifespan
     from galgame2voice.services import gpt_sovits_client, voice_manager
     from galgame2voice.services.character_manager import CharacterManager
-
     # Use real Settings so every imported getter resolves the same isolated root.
     # Patching config.get_settings alone leaves main.get_settings pointing at the
     # original getter and can make this test migrate the user's real database.
@@ -89,7 +81,6 @@ async def test_lifespan_queues_default_warmup_without_claiming_models_loaded(tmp
             name="Startup test voice", gpt_weights_path="test.ckpt",
             sovits_weights_path="test.pth", is_default=True,
         ))
-
     client = GptSovitsClient(server=mock_gpt_sovits)
     vm = VoiceManager(gpt_sovits_client_or_server=client, db_path=str(settings.db_path))
     monkeypatch.setattr(gpt_sovits_client, "_global_gpt_sovits_client", client)
@@ -98,7 +89,6 @@ async def test_lifespan_queues_default_warmup_without_claiming_models_loaded(tmp
     async with get_db(settings.db_path) as conn:
         expected_profile = await crud.get_active_voice_profile(conn)
     assert expected_profile is not None, "test database must contain a seeded voice"
-
     async with lifespan(create_app()):
         await asyncio.sleep(0)
         vm.warmup_current_profile.assert_awaited_once()
@@ -112,7 +102,6 @@ async def test_lifespan_queues_default_warmup_without_claiming_models_loaded(tmp
 
 async def test_lifespan_drains_resources_when_serving_context_raises(monkeypatch):
     import galgame2voice.main as main_module
-
     monkeypatch.setattr(main_module, "_init_logging_and_safety", MagicMock())
     monkeypatch.setattr(main_module, "_init_directories", MagicMock())
     monkeypatch.setattr(main_module, "_init_database_and_characters", AsyncMock())
@@ -120,7 +109,6 @@ async def test_lifespan_drains_resources_when_serving_context_raises(monkeypatch
     async def cleanup_loop(**kwargs):
         await asyncio.Event().wait()
     monkeypatch.setattr(main_module, "_audio_cleanup_loop", cleanup_loop)
-
     cleanup_tasks = []
     async def shutdown(settings, cleanup_task):
         cleanup_tasks.append(cleanup_task)
@@ -128,7 +116,6 @@ async def test_lifespan_drains_resources_when_serving_context_raises(monkeypatch
         await asyncio.gather(cleanup_task, return_exceptions=True)
     shutdown_mock = AsyncMock(side_effect=shutdown)
     monkeypatch.setattr(main_module, "_shutdown_services", shutdown_mock)
-
     with pytest.raises(RuntimeError, match="serving context failed"):
         async with main_module.lifespan(MagicMock()):
             raise RuntimeError("serving context failed")
@@ -140,7 +127,6 @@ class TestServerLifespanCyclesAndCheckpointing:
     """Verifies server startup and shutdown lifespans, detecting lingering locks or regressions."""
 
 
-    @pytest.mark.asyncio
     async def test_lifespan_shutdown_wal_checkpoint_truncate_zero_locks(self, tmp_path, monkeypatch):
         """
         Verify that PRAGMA wal_checkpoint(TRUNCATE) executes on shutdown and leaves zero
@@ -149,9 +135,7 @@ class TestServerLifespanCyclesAndCheckpointing:
         test_db = tmp_path / "lifespan_cycles.db"
         monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(test_db))
         await init_db(test_db)
-
         app = create_app()
-
         for cycle in range(3):
             # Startup phase
             async with app.router.lifespan_context(app):
@@ -165,7 +149,6 @@ class TestServerLifespanCyclesAndCheckpointing:
                             content_japanese=f"Cycle {cycle} Msg {i}"
                         ))
             # Shutdown phase has completed here.
-
             # Empirical Lock Verification: Open direct exclusive connection
             # If any transaction lock lingered, BEGIN EXCLUSIVE will raise OperationalError.
             direct_conn = sqlite3.connect(str(test_db), timeout=1.0)
@@ -176,7 +159,6 @@ class TestServerLifespanCyclesAndCheckpointing:
                 count = cur.fetchone()[0]
                 assert count == (cycle + 1) * 5
                 direct_conn.commit()
-
                 # Verify WAL checkpoint status
                 cur.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 res = cur.fetchall()
@@ -185,12 +167,10 @@ class TestServerLifespanCyclesAndCheckpointing:
             finally:
                 direct_conn.close()
 
-    @pytest.mark.asyncio
     async def test_app_lifespan_lifecycle(self):
         """Verifies lifespan startup creates required directories and finishes cleanly upon exit."""
         settings = get_settings()
         app = create_app()
-
         # Execute lifespan startup and shutdown
         async with app.router.lifespan_context(app):
             assert hasattr(app.state, "start_time")

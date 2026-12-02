@@ -91,7 +91,6 @@ def test_url_guard_malformed_urls_and_cgnat_blocked():
         ok, reason = validate_llm_base_url(malformed, allow_private=False)
         assert ok is False, f"Expected {malformed} to be rejected, but got ok=True"
         assert reason
-
     # Even with allow_private=True, syntactically invalid ports/URLs must be rejected
     for bad_syntax in ("http://[::1", "http://127.0.0.1:99999", "http://localhost:abc"):
         ok, _ = validate_llm_base_url(bad_syntax, allow_private=True)
@@ -107,7 +106,6 @@ def test_dns_rebind_ssrf_cache_vulnerability(monkeypatch):
     clear_dns_cache()
     current_time = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: current_time[0])
-
     # Step 1: Initial DNS resolves to public IP 93.184.216.34 (example.com)
     mock_addrs = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
@@ -115,19 +113,16 @@ def test_dns_rebind_ssrf_cache_vulnerability(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: mock_addrs)
     ok, _ = validate_llm_base_url("https://rebind-test.com/v1")
     assert ok is True
-
     # Step 2: Attacker changes DNS record to point to local loopback 127.0.0.1
     mock_addrs = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
     ]
     # Advance time beyond 60s TTL
     current_time[0] += 65.0
-
     # With TTL expiration, the stale public IP cache has expired, so 127.0.0.1 is blocked!
     ok_after_ttl, reason = validate_llm_base_url("https://rebind-test.com/v1")
     assert ok_after_ttl is False
     assert "环回/私网" in reason
-
     # Step 3: Explicit clear_dns_cache immediately purges cache regardless of time
     clear_dns_cache()
     current_time[0] = 1000.0
@@ -142,19 +137,15 @@ def test_proxy_tun_fake_ip_allowed_and_error_names_real_checkbox(monkeypatch):
     """Clash/Mihomo/sing-box TUN Fake-IP ranges pass while private/loopback/metadata stay blocked."""
     # Hosts must not be official or example.* ones: the autouse conftest fixture lets those skip DNS checks.
     clear_dns_cache()
-
     def make_resolver(ip: str, family: int):
         return lambda *args, **kwargs: [(family, socket.SOCK_STREAM, 6, "", (ip, 443))]
-
     monkeypatch.setattr(socket, "getaddrinfo", make_resolver("198.18.0.7", socket.AF_INET))
     ok, reason = validate_llm_base_url("https://relay.fakeip-check.net/v1")
     assert ok is True, reason
-
     clear_dns_cache()
     monkeypatch.setattr(socket, "getaddrinfo", make_resolver("fc00::1", socket.AF_INET6))
     ok, reason = validate_llm_base_url("https://relay6.fakeip-check.net/v1")
     assert ok is True, reason
-
     for blocked_ip, family in (
         ("10.0.0.1", socket.AF_INET),
         ("127.0.0.1", socket.AF_INET),

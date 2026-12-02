@@ -96,7 +96,6 @@ def test_launcher_can_open_first_setup_without_managing_engine():
     assert run_server.parse_args(["--no-engine", "--no-browser"]).no_engine
 
 
-@pytest.mark.asyncio
 async def test_frozen_version_uses_release_version_without_inspecting_parent_git(monkeypatch):
     transport = ASGITransport(app=create_app())  # built before sys.frozen flips, so cached settings stay untouched
     monkeypatch.setattr(system.sys, "frozen", True, raising=False)
@@ -133,7 +132,6 @@ def test_smoke_cli_prints_chinese_failure_log_with_cp1252_stdio(tmp_path, monkey
         bundle.writestr("Galgame2Voice/tools/ffmpeg.exe", b"fake ffmpeg")
     archive.with_suffix(".zip.sha256").write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
     log_text = "启动失败：中文诊断日志\n"
-
     def fake_run(command, **kwargs):
         install = Path(command[0]).parent
         if "--check-only" in command and (install / "tools/ffmpeg.disabled").exists():
@@ -141,11 +139,9 @@ def test_smoke_cli_prints_chinese_failure_log_with_cp1252_stdio(tmp_path, monkey
             (install / "logs/launcher_error.log").write_text("missing ffmpeg.exe", encoding="utf-8")
             return subprocess.CompletedProcess(command, 1, b"", b"")
         return subprocess.CompletedProcess(command, 0, b"", b"")
-
     def failed_launch(*args, **kwargs):
         kwargs["stdout"].write(log_text.encode("utf-8"))
         return MagicMock(poll=MagicMock(return_value=1))
-
     monkeypatch.setattr(smoke_windows_portable.subprocess, "run", fake_run)
     monkeypatch.setattr(smoke_windows_portable.subprocess, "Popen", failed_launch)
     monkeypatch.setattr(smoke_windows_portable.urllib.request, "build_opener", MagicMock())
@@ -171,13 +167,11 @@ def test_smoke_browser_retries_timeout_with_new_profile(tmp_path, monkeypatch, c
     calls = []
     partial_stdout = b"<html>partial output\xff"
     partial_stderr = b"Chrome startup diagnostic"
-
     def fake_run(command, **kwargs):
         calls.append((command, kwargs))
         if len(calls) == 1:
             raise subprocess.TimeoutExpired(command, kwargs["timeout"], output=partial_stdout, stderr=partial_stderr)
         return subprocess.CompletedProcess(command, 0, b'<div id="advRoot"><div class="adv-stage is-home"><div class="adv-title-screen"></div></div></div>', b"")
-
     monkeypatch.setattr(smoke_windows_portable.subprocess, "run", fake_run)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     smoke_windows_portable.check_browser(Path("chrome.exe"), "http://127.0.0.1:1234", {}, tmp_path, tmp_path)
@@ -193,11 +187,9 @@ def test_smoke_browser_retries_timeout_with_new_profile(tmp_path, monkeypatch, c
 @pytest.mark.parametrize("output", [b"partial diagnostic", None])
 def test_smoke_browser_reports_both_timeouts(tmp_path, monkeypatch, capsys, output):
     calls = []
-
     def fake_run(command, **kwargs):
         calls.append(command)
         raise subprocess.TimeoutExpired(command, kwargs["timeout"], output=output, stderr=output)
-
     monkeypatch.setattr(smoke_windows_portable.subprocess, "run", fake_run)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     with pytest.raises(RuntimeError, match="60.*" + re.escape(str(tmp_path))) as failure:
@@ -232,20 +224,16 @@ def test_smoke_startup_only_preserves_diagnostics_on_failure(tmp_path, monkeypat
     )
     scratch = tmp_path / "scratch"
     marker = "startup diagnostic marker: missing runtime dependency\n"
-
     def failing_run(command, **kwargs):
         install = Path(command[0]).parent
         (install / "logs").mkdir(parents=True, exist_ok=True)
         (install / "logs" / "launcher_error.log").write_text(marker, encoding="utf-8")
         return subprocess.CompletedProcess(command, 1, b"", b"dependency failure")
-
     monkeypatch.setattr(smoke_windows_portable.subprocess, "run", failing_run)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     monkeypatch.setenv("SystemRoot", str(tmp_path))
-
     with pytest.raises(RuntimeError, match="Portable dependency check failed"):
         smoke_windows_portable.smoke_test(archive, scratch, startup_only=True)
-
     assert [entry.name for entry in scratch.iterdir()] == ["diagnostics"]
     preserved = scratch / "diagnostics" / "launcher_error.log"
     assert preserved.is_file()
@@ -263,7 +251,6 @@ def test_smoke_startup_only_stops_after_bounded_health_checks(tmp_path, monkeypa
     )
     scratch = tmp_path / "scratch"
     launched_ports: list[str] = []
-
     def fake_run(command, **kwargs):
         first = Path(command[0])
         install = first.parent if first.name == "Galgame2Voice.exe" else None
@@ -276,10 +263,8 @@ def test_smoke_startup_only_stops_after_bounded_health_checks(tmp_path, monkeypa
         if install and "--port" in command and command[command.index("--port") + 1] == "1":
             return subprocess.CompletedProcess(command, 0, launched_ports[-1].encode("ascii"), b"")
         return subprocess.CompletedProcess(command, 0, b"", b"")
-
     process = MagicMock()
     process.poll.side_effect = lambda: None if not process.terminate.called else 0
-
     def fake_popen(command, **kwargs):
         install = Path(command[0]).parent
         port = command[command.index("--port") + 1]
@@ -288,19 +273,15 @@ def test_smoke_startup_only_stops_after_bounded_health_checks(tmp_path, monkeypa
         (install / "data" / "desktop_instance.json").write_text(f'{{"port": {port}}}', encoding="utf-8")
         kwargs["stdout"].write(b"portable startup ok\n")
         return process
-
     class _FakeResponse(io.BytesIO):
         def __init__(self, body: bytes, content_type: str = "application/json", status: int = 200):
             super().__init__(body)
             self.status = status
             self.headers = {"Content-Type": content_type}
-
         def __enter__(self):
             return self
-
         def __exit__(self, *args):
             self.close()
-
     class _FakeOpener:
         def open(self, url, timeout=5):
             target = url if isinstance(url, str) else url.full_url
@@ -311,7 +292,6 @@ def test_smoke_startup_only_stops_after_bounded_health_checks(tmp_path, monkeypa
             if target.endswith("/static/assets/app.js"):
                 return _FakeResponse(b"console.log('portable bundle');" * 5, "application/javascript")
             raise AssertionError(f"Unexpected post-startup request in startup_only mode: {target}")
-
     monkeypatch.setattr(smoke_windows_portable.subprocess, "run", fake_run)
     monkeypatch.setattr(smoke_windows_portable.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(smoke_windows_portable.urllib.request, "build_opener", lambda *_: _FakeOpener())
@@ -327,9 +307,7 @@ def test_smoke_startup_only_stops_after_bounded_health_checks(tmp_path, monkeypa
         "argv",
         [str(smoke_windows_portable.__file__), str(archive), "--scratch", str(scratch), "--startup-only"],
     )
-
     runpy.run_path(smoke_windows_portable.__file__, run_name="__main__")
-
     process.terminate.assert_called_once()
     process.wait.assert_called_once()
     assert "Portable startup check passed" in capsys.readouterr().out
@@ -340,7 +318,6 @@ def test_portable_premerge_workflow_contract():
     workflow_path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "portable-premerge.yml"
     raw = workflow_path.read_text(encoding="utf-8")
     parsed = yaml.safe_load(raw)
-
     triggers = parsed.get("on") or parsed.get(True)
     assert isinstance(triggers, dict)
     assert "workflow_dispatch" in triggers
@@ -358,11 +335,9 @@ def test_portable_premerge_workflow_contract():
         "galgame2voice/database/**",
     ):
         assert expected_path in paths
-
     job = parsed["jobs"]["portable-startup-check"]
     assert job["runs-on"] == "windows-latest"
     assert job["timeout-minutes"] == 20
-
     assert "scripts/build_windows_portable.py" in raw
     assert "scripts/verify_windows_portable.py" in raw and "--skip-vite-dist" in raw
     assert "scripts/smoke_windows_portable.py" in raw and "--startup-only" in raw
@@ -386,7 +361,6 @@ def test_portable_batch_launchers_explain_missing_files_when_run_alone(tmp_path,
     staged.mkdir()
     monkeypatch.setattr(build_windows_portable, "PROJECT_ROOT", source)
     build_windows_portable.assemble_portable_files(staged, ffmpeg)
-
     isolated = tmp_path / "Temp (1)"
     isolated.mkdir()
     bat_path = isolated / script_name

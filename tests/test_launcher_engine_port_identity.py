@@ -19,10 +19,8 @@ def _serve(status_for_control: int, *, redirect_to: str | None = None):
                 self.send_header("Location", redirect_to)
             self.send_header("Content-Length", "0")
             self.end_headers()
-
         def log_message(self, *args):
             pass
-
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -55,13 +53,11 @@ def test_probe_reports_a_non_http_listener_as_other():
     listener.bind(("127.0.0.1", 0))
     listener.listen(4)
     port = listener.getsockname()[1]
-
     def answer_garbage():
         conn, _ = listener.accept()
         conn.recv(1024)
         conn.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
         conn.close()
-
     worker = threading.Thread(target=answer_garbage, daemon=True)
     worker.start()
     try:

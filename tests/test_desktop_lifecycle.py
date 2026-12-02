@@ -123,9 +123,7 @@ def test_existing_instance_handles_missing_default_browser(tmp_path, monkeypatch
     monkeypatch.setattr(desktop_instance, "sleep", sleep_mock)
     ticks = iter([0.0, 0.0, 0.2, 2.0])
     monkeypatch.setattr(desktop_instance, "monotonic", lambda: next(ticks))
-
     desktop_instance.open_existing_instance(tmp_path, no_browser=False, timeout=1.0)
-
     opener.open.assert_called_once_with("http://127.0.0.1:18080/api/health", timeout=0.5)
     browser.assert_called_once_with("http://127.0.0.1:18080/")
     sleep_mock.assert_not_called()
@@ -196,13 +194,11 @@ def test_nested_extract_into_old_folder_stops_before_starting_server(tmp_path, m
     monkeypatch.setattr(desktop_instance, "DesktopInstance", lambda _root: mutex)
     run = MagicMock()
     monkeypatch.setattr(run_server, "main", run)
-
     assert desktop_entry.main() == 1
     assert "解压到了旧版" in capsys.readouterr().out
     assert not (nested / "logs" / "launcher_error.log").exists()
     mutex.acquire.assert_not_called()
     run.assert_not_called()
-
     (nested / "data").mkdir()
     (nested / "data" / "galgame2voice.db").write_bytes(b"own-db")
     assert desktop_entry.main() == 0
@@ -319,7 +315,6 @@ class TestProcessTerminationAndPortReleaseWindows:
             stderr=subprocess.PIPE,
             text=True,
         )
-
         try:
             # Poll /api/health until responsive
             ready = False
@@ -333,10 +328,8 @@ class TestProcessTerminationAndPortReleaseWindows:
                             break
                 except Exception:
                     pass
-
             assert ready, f"Uvicorn server failed to respond on port {test_port} within 30s"
             assert is_port_in_use(test_port), f"Port {test_port} must be marked in use while running"
-
         finally:
             # Terminate server
             proc.terminate()
@@ -345,10 +338,8 @@ class TestProcessTerminationAndPortReleaseWindows:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=2.0)
-
         # Verify process is dead
         assert proc.poll() is not None, "Process failed to terminate"
-
         # Verify the port is reclaimed by the kernel and re-bindable.
         # On Windows, socket handle cleanup after TerminateProcess is asynchronous,
         # so retry within a bounded window instead of demanding instantaneous rebind.
@@ -367,7 +358,6 @@ class TestProcessTerminationAndPortReleaseWindows:
                 time.sleep(0.25)
             finally:
                 test_sock.close()
-
         if last_error is not None:
             pytest.fail(
                 f"Port {test_port} was not released within 10s of process exit: {last_error}"
@@ -401,7 +391,6 @@ class TestSubprocessServerLifecycle:
         log_path = tmp_path / "subprocess-server.log"
         with log_path.open("w", encoding="utf-8") as server_log:
             proc = subprocess.Popen(cmd, cwd=str(PROJECT_ROOT), stdout=server_log, stderr=subprocess.STDOUT, text=True)
-
             try:
                 # Wait for our server, without depending on the host proxy.
                 online = False
@@ -417,9 +406,7 @@ class TestSubprocessServerLifecycle:
                                 break
                         except httpx.RequestError:
                             pass
-
                     assert online, log_path.read_text(encoding="utf-8")
-
                     # A different server on this port must not satisfy the test.
                     r_sys = client.get(f"http://127.0.0.1:{test_port}/api/system/status")
                     assert r_sys.status_code == 200
@@ -428,7 +415,6 @@ class TestSubprocessServerLifecycle:
                     # Windows venv python.exe can redirect to a child interpreter.
                     owned_pids = {proc.pid, *(child.pid for child in psutil.Process(proc.pid).children(recursive=True))}
                     assert data["app"]["pid"] in owned_pids
-
             finally:
                 # Terminate the process and any child workers owned by this test with bounded timeouts.
                 _safe_terminate_subprocess(proc, timeout=5.0)
@@ -443,7 +429,6 @@ def _safe_terminate_subprocess(proc: subprocess.Popen, timeout: float = 5.0) -> 
 
 def test_posix_signal_registration_and_handling(monkeypatch):
     import signal
-
     registered_handlers = {}
     monkeypatch.setattr(signal, "signal", lambda sig, handler: registered_handlers.__setitem__(sig, handler))
     monkeypatch.setattr(sys, "platform", "linux")
@@ -477,14 +462,12 @@ def test_process_tree_termination_and_cleanup(tmp_path, monkeypatch):
     mock_child1.terminate.assert_called_once()
     mock_child2.terminate.assert_called_once()
     mock_child1.kill.assert_called_once()
-
     # taskkill fallback when psutil is missing
     monkeypatch.setitem(sys.modules, "psutil", None)
     monkeypatch.setattr(run_server.sys, "platform", "win32")
     taskkill_args.clear()
     run_server.terminate_process_tree(54321)
     assert any("taskkill" in str(arg) and "54321" in str(arg) for arg in taskkill_args)
-
     (tmp_path / "data" / "active_port.txt").write_text("8080", encoding="utf-8")
     (tmp_path / "galgame2voice.pid").write_text(str(run_server.os.getpid()), encoding="utf-8")
     (tmp_path / "gptsovits.pid").write_text("54321", encoding="utf-8")

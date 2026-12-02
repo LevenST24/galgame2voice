@@ -45,35 +45,26 @@ def test_windows_port_probe_does_not_reuse_an_existing_listener(monkeypatch, hos
         pytest.skip(f"Local {host} binding is unavailable")
     port = owner.getsockname()[1]
     real_socket = socket.socket
-
     class RestrictedProbe:
         def __init__(self, *args):
             self.inner = real_socket(*args)
-
         def __enter__(self):
             return self
-
         def __exit__(self, *args):
             self.inner.close()
-
         def setsockopt(self, *args):
             return self.inner.setsockopt(*args)
-
         def close(self):
             self.inner.close()
-
         def listen(self, backlog):
             self.inner.listen(backlog)
-
         def bind(self, address):
             # Never probe the user's other fixed ports in this test.
             if address[1] not in (0, port):
                 raise OSError("Synthetic occupied fallback")
             return self.inner.bind(address)
-
         def getsockname(self):
             return self.inner.getsockname()
-
     monkeypatch.setattr(run_server, "socket", SimpleNamespace(
         AF_INET=socket.AF_INET, AF_INET6=socket.AF_INET6, SOCK_STREAM=socket.SOCK_STREAM,
         SOL_SOCKET=socket.SOL_SOCKET, SO_REUSEADDR=socket.SO_REUSEADDR,
@@ -103,14 +94,11 @@ def test_browser_probe_and_url_match_bind_address(monkeypatch, host, probe_host,
     monkeypatch.setattr(http.client, "HTTPConnection", connect)
     monkeypatch.setattr(run_server.webbrowser, "open", browser)
     monkeypatch.setattr(run_server.time, "sleep", lambda _: None)
-
     class SynchronousThread:
         def __init__(self, *, target, **kwargs):
             self.target = target
-
         def start(self):
             self.target()
-
     monkeypatch.setattr(run_server.threading, "Thread", SynchronousThread)
     run_server.auto_open_browser(18080, host=host)
     connect.assert_called_once_with(probe_host, 18080, timeout=0.2)
@@ -132,7 +120,6 @@ def test_existing_ipv6_wildcard_instance_uses_ipv6_loopback(tmp_path, monkeypatc
 @pytest.mark.parametrize("bind_host", ["::1", "::"])
 def test_browser_waiter_connects_to_a_real_ipv6_only_loopback_server(monkeypatch, bind_host):
     observed = []
-
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             observed.append((self.path, self.headers.get("Host")))
@@ -141,13 +128,10 @@ def test_browser_waiter_connects_to_a_real_ipv6_only_loopback_server(monkeypatch
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-
         def log_message(self, *args):
             pass
-
     class Server(ThreadingHTTPServer):
         address_family = socket.AF_INET6
-
     try:
         server = Server(("::1", 0), Handler)
     except OSError:
@@ -156,11 +140,9 @@ def test_browser_waiter_connects_to_a_real_ipv6_only_loopback_server(monkeypatch
     worker.start()
     opened = threading.Event()
     urls = []
-
     def open_browser(url):
         urls.append(url)
         opened.set()
-
     monkeypatch.setattr(run_server.webbrowser, "open", open_browser)
     try:
         run_server.auto_open_browser(server.server_port, host=bind_host)

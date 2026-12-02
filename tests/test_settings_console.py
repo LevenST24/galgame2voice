@@ -234,11 +234,9 @@ def test_sanitize_error_detail_null_and_diverse_types():
     assert sanitize_error_detail(None) == ""
     assert sanitize_error_detail("") == ""
     assert sanitize_error_detail(12345) == "12345"
-
     class CustomObj:
         def __str__(self):
             return f"CustomObj with api_key={SECRET_CORPUS['openai_std']}"
-
     sanitized = sanitize_error_detail(CustomObj())
     assert SECRET_CORPUS["openai_std"] not in sanitized
     assert "api_key=****" in sanitized
@@ -246,7 +244,6 @@ def test_sanitize_error_detail_null_and_diverse_types():
 
 def test_masking_formatter_nested_exception_chain():
     keys_list = list(SECRET_CORPUS.values())
-
     def recursive_raise(depth: int):
         if depth >= len(keys_list):
             raise ValueError(f"Deepest exception: {keys_list[-1]}")
@@ -254,7 +251,6 @@ def test_masking_formatter_nested_exception_chain():
             recursive_raise(depth + 1)
         except Exception as inner:
             raise RuntimeError(f"Level {depth} failed: {keys_list[depth]}") from inner
-
     try:
         recursive_raise(0)
     except Exception as exc:
@@ -311,7 +307,6 @@ CANONICAL_PROVIDERS = ["gemini", "openai", "anthropic", "deepseek", "xai", "sili
 @pytest.fixture
 def mock_dns_resolution(monkeypatch):
     orig_resolve_host = url_guard._resolve_host
-
     def fast_resolve_host(host: str, port: int):
         norm = host.lower().strip()
         if norm in ("127.0.0.1", "localhost", "169.254.169.254", "::1") or norm.startswith(
@@ -319,7 +314,6 @@ def mock_dns_resolution(monkeypatch):
         ):
             return orig_resolve_host(host, port)
         return True, ""
-
     fast_resolve_host.cache_clear = getattr(orig_resolve_host, "cache_clear", url_guard.clear_dns_cache)
     monkeypatch.setattr(url_guard, "_resolve_host", fast_resolve_host)
 
@@ -338,7 +332,6 @@ def make_http_mocks(matchers: dict):
         "GET": {"data": [{"id": "default-mock-model"}]},
         "POST": {"choices": [{"message": {"role": "assistant", "content": "pong"}}]},
     }
-
     def make(method):
         async def mocked(self_client, url, *args, **kwargs):
             url_str = str(url)
@@ -349,7 +342,6 @@ def make_http_mocks(matchers: dict):
                     return resp(method, url_str, kwargs) if callable(resp) else resp
             return httpx.Response(200, json=defaults[method], request=httpx.Request(method, url_str))
         return mocked
-
     return patch.object(httpx.AsyncClient, "get", make("GET")), patch.object(httpx.AsyncClient, "post", make("POST"))
 
 
@@ -386,11 +378,9 @@ async def test_malformed_and_adversarial_provider_ids(app_client):
 async def test_concurrent_provider_switching_burst_on_seeded_providers(app_client):
     for pid in CANONICAL_PROVIDERS:
         assert (await app_client.post(f"/api/providers/{pid}/activate")).status_code == 200
-
     async def activate_worker(provider_id: str):
         res = await app_client.post(f"/api/providers/{provider_id}/activate")
         return res.status_code, res.json()
-
     results = await asyncio.gather(*(activate_worker(random.choice(CANONICAL_PROVIDERS)) for _ in range(20)))
     for status_code, data in results:
         assert status_code == 200
@@ -407,7 +397,6 @@ async def test_concurrent_activation_of_unseeded_provider_has_no_insert_race(app
             return (await app_client.post(f"/api/providers/{provider_id}/activate")).status_code
         except Exception:
             return 500
-
     codes = await asyncio.gather(*[activate_unseeded("siliconflow") for _ in range(10)])
     assert all(c == 200 for c in codes) and not any(c == 500 for c in codes)
 
@@ -441,13 +430,11 @@ async def test_concurrent_connectivity_tests_no_stall(app_client):
     p_get, p_post = make_http_mocks({"models": mock_resp})
     with p_get, p_post:
         t0 = time.perf_counter()
-
         async def probe(idx: int):
             provider = "xai" if idx % 2 == 0 else "deepseek"
             return await app_client.post("/api/providers/test", json={
                 "id": provider, "api_key": f"{provider}-concurrent-key-{idx}",
             })
-
         responses = await asyncio.gather(*[probe(i) for i in range(10)])
         elapsed = time.perf_counter() - t0
     assert len(responses) == 10
@@ -463,7 +450,6 @@ async def test_concurrent_connectivity_tests_no_stall(app_client):
 async def test_concurrent_settings_updates(monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", "1")
     app = create_app()
-
     async def worker(idx: int):
         async with _client(app) as c:
             resp = await c.post("/api/config", json={"settings": {
@@ -474,7 +460,6 @@ async def test_concurrent_settings_updates(monkeypatch):
             }})
             assert resp.status_code == 200
             assert resp.json()["status"] == "success"
-
     results = await asyncio.gather(*[worker(i) for i in range(50)], return_exceptions=True)
     for r in results:
         assert not isinstance(r, Exception), f"Concurrent settings update failed: {r}"
@@ -495,11 +480,9 @@ async def test_concurrent_provider_activation_race(monkeypatch):
                 "id": pid, "name": f"Provider {pid}", "api_base_url": "https://api.test.com/v1",
                 "api_key": f"sk-secret-{pid}-12345678", "chat_model": "test-model",
             })
-
         async def activate_worker(worker_id: int):
             resp = await c.post(f"/api/providers/{provider_ids[worker_id % len(provider_ids)]}/activate")
             assert resp.status_code == 200
-
         results = await asyncio.gather(*[activate_worker(i) for i in range(30)], return_exceptions=True)
         for r in results:
             assert not isinstance(r, Exception), f"Activation race error: {r}"
@@ -522,7 +505,6 @@ async def test_concurrent_masked_form_submissions_under_load(monkeypatch):
             "id": target, "name": "Concurrent Mask Target", "api_base_url": "https://api.test.com/v1",
             "api_key": real_api_key, "chat_model": "model-v1",
         })
-
         async def submit_worker(worker_id: int):
             resp = await c.post("/api/providers", json={
                 "id": target,
@@ -531,7 +513,6 @@ async def test_concurrent_masked_form_submissions_under_load(monkeypatch):
                 "chat_model": f"model-v{worker_id % 3}",
             })
             assert resp.status_code == 200
-
         results = await asyncio.gather(*[submit_worker(i) for i in range(40)], return_exceptions=True)
         for r in results:
             assert not isinstance(r, Exception), f"Worker error: {r}"
@@ -586,14 +567,12 @@ async def test_provider_test_http_error_statuses(status_code):
         text=f"Simulated HTTP {status_code} Error from Upstream Provider",
         request=httpx.Request("GET", "https://api.openai.com/v1/models"),
     )
-
     def conditional(method):
         async def call(self_client, url, *args, **kwargs):
             if "api.openai.com" in str(url):
                 return mock_response
             return await orig[method](self_client, url, *args, **kwargs)
         return call
-
     with patch.object(httpx.AsyncClient, "get", conditional("get")), \
          patch.object(httpx.AsyncClient, "post", conditional("post")):
         async with _client() as c:

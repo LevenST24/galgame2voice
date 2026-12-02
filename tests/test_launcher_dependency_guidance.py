@@ -30,12 +30,10 @@ def test_dependency_recovery_quotes_project_interpreter_and_targets_same_environ
     monkeypatch.setattr(run_server.sys, "executable", python)
     monkeypatch.setattr(run_server.sys, "frozen", False, raising=False)
     original_import = builtins.__import__
-
     def missing(name, *args, **kwargs):
         if name == "cryptography":
             raise ImportError("synthetic missing dependency")
         return original_import(name, *args, **kwargs)
-
     monkeypatch.setattr(builtins, "__import__", missing)
     install = MagicMock(side_effect=OSError("synthetic install failure"))
     monkeypatch.setattr(run_server.subprocess, "run", install)
@@ -59,18 +57,15 @@ def test_successful_installer_is_verified_in_the_active_interpreter(tmp_path, mo
     monkeypatch.setattr(run_server.sys, "frozen", False, raising=False)
     original_import = builtins.__import__
     installed = False
-
     def mock_import(name, *args, **kwargs):
         if name == "cryptography":
             if installed and dependency_visible:
                 return object()
             raise ImportError("synthetic missing dependency")
         return original_import(name, *args, **kwargs)
-
     def mock_install(*args, **kwargs):
         nonlocal installed
         installed = True
-
     monkeypatch.setattr(builtins, "__import__", mock_import)
     monkeypatch.setattr(run_server.subprocess, "run", mock_install)
     assert run_server.check_python_environment() is dependency_visible
@@ -98,12 +93,10 @@ def test_printed_powershell_recovery_command_runs_in_the_project_environment(tmp
         "import json, sys\nprint('SYNTHETIC_PIP_ARGS=' + json.dumps(sys.argv[1:]))\n", encoding="utf-8"
     )
     original_import = builtins.__import__
-
     def missing(name, *args, **kwargs):
         if name == "cryptography":
             raise ImportError("synthetic missing dependency")
         return original_import(name, *args, **kwargs)
-
     with monkeypatch.context() as mocked:
         mocked.setattr(run_server, "PROJECT_ROOT", root)
         mocked.setattr(run_server.sys, "executable", str(python))

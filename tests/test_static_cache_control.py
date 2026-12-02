@@ -21,10 +21,8 @@ class TestAudioCacheControlHeaders:
         cache_dir.mkdir(parents=True, exist_ok=True)
         test_wav = cache_dir / "tts_immutable_sample.wav"
         test_wav.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00")
-
         app = create_app()
         client = TestClient(app, base_url="http://127.0.0.1:8080")
-
         resp = client.get("/audio/cache/tts_immutable_sample.wav")
         assert resp.status_code == 200
         assert resp.headers.get("Cache-Control") == "public, max-age=31536000, immutable"
@@ -36,10 +34,8 @@ class TestAudioCacheControlHeaders:
         settings.audio_dir.mkdir(parents=True, exist_ok=True)
         user_audio = settings.audio_dir / "user_mic_ephemeral.wav"
         user_audio.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00")
-
         app = create_app()
         client = TestClient(app, base_url="http://127.0.0.1:8080")
-
         resp = client.get("/audio/user_mic_ephemeral.wav")
         assert resp.status_code == 200
         assert resp.headers.get("Cache-Control") == "private, max-age=0"
@@ -48,7 +44,6 @@ class TestAudioCacheControlHeaders:
         """404 error responses under /audio/cache/ must never receive immutable cache headers."""
         app = create_app()
         client = TestClient(app, base_url="http://127.0.0.1:8080")
-
         resp = client.get("/audio/cache/missing_audio_segment_404.wav")
         assert resp.status_code == 404
         assert resp.headers.get("Cache-Control") == "no-cache, no-store, must-revalidate"
@@ -57,7 +52,6 @@ class TestAudioCacheControlHeaders:
         """Path traversal payloads under /audio/cache/ must be blocked or not receive immutable headers."""
         app = create_app()
         client = TestClient(app, base_url="http://127.0.0.1:8080")
-
         resp = client.get("/audio/cache/../../secret.txt")
         assert resp.status_code in (403, 404)
         assert resp.headers.get("Cache-Control") != "public, max-age=31536000, immutable"
@@ -152,7 +146,6 @@ class TestAudioCacheControlHeaders:
 
 
 class TestStaticAssetCaching:
-    @pytest.mark.asyncio
     async def test_static_assets_immutable_cache_header(self):
         app = create_app()
         transport = ASGITransport(app=app)
@@ -164,18 +157,15 @@ class TestStaticAssetCaching:
             assert resp.status_code == 200
             assert "cache-control" in resp.headers
             assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
-
             # Entry point index.html
             resp_index = await client.get("/")
             assert resp_index.status_code == 200
             assert resp_index.headers.get("cache-control") == "no-cache"
-
             # Legacy /settings.html redirects to unified SPA
             resp_settings = await client.get("/settings.html")
             assert resp_settings.status_code == 307
             assert resp_settings.headers["location"] == "/?settings=1"
 
-    @pytest.mark.asyncio
     async def test_static_assets_error_status_not_cached_immutably(self):
         app = create_app()
         transport = ASGITransport(app=app)
@@ -185,7 +175,6 @@ class TestStaticAssetCaching:
             assert "immutable" not in resp.headers.get("cache-control", "")
             assert "no-cache" in resp.headers.get("cache-control", "")
 
-    @pytest.mark.asyncio
     async def test_static_assets_post_method_not_cached(self):
         app = create_app()
         transport = ASGITransport(app=app)
@@ -197,21 +186,16 @@ class TestStaticAssetCaching:
             assert "immutable" not in resp.headers.get("cache-control", "")
 
 
-@pytest.mark.asyncio
 async def test_audio_static_files_caching_headers(tmp_path: Path):
     """AudioStaticFiles only adds Accept-Ranges; Cache-Control belongs to the middleware."""
     audio_dir = tmp_path / "audio"
     cache_dir = audio_dir / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-
     cache_file = cache_dir / "abc12345.wav"
     cache_file.write_bytes(b"RIFFcache")
-
     ephemeral_file = audio_dir / "voice_001.wav"
     ephemeral_file.write_bytes(b"RIFFephemeral")
-
     static_handler = AudioStaticFiles(directory=str(audio_dir))
-
     # Test cache/ URL
     scope_cache = {
         "type": "http",
@@ -223,7 +207,6 @@ async def test_audio_static_files_caching_headers(tmp_path: Path):
     assert resp_cache.status_code == 200
     assert resp_cache.headers.get("cache-control") is None
     assert resp_cache.headers.get("accept-ranges") == "bytes"
-
     # Test regular ephemeral audio URL
     scope_eph = {
         "type": "http",

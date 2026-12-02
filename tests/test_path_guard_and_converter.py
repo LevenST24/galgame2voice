@@ -121,7 +121,6 @@ async def test_multi_drive_and_nested_gpt_sovits_discovery_and_guard(tmp_path, m
     monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
     get_settings.cache_clear()
     await init_db(get_settings().db_path)
-
     d_drive_single = tmp_path / "mock_d_drive" / "GPT-SoVITS-v2pro"
     d_drive_nested = d_drive_single / "GPT-SoVITS-v2pro"
     d_assets = _create_dummy_voice_assets(d_drive_nested, "d")
@@ -135,19 +134,15 @@ async def test_multi_drive_and_nested_gpt_sovits_discovery_and_guard(tmp_path, m
     (project_root / "data").mkdir(parents=True, exist_ok=True)
     (project_root / "data" / "sovits_dir.txt").write_text(str(custom_engine), encoding="utf-8")
     ce_ckpt, _ = _create_dummy_voice_assets(custom_engine, "ce", with_wav=False)
-
     orig_glob = glob.glob
-
     def mock_glob(pattern, *args, **kwargs):
         if "D:\\GPT-SoVITS*\\GPT-SoVITS*" in pattern or "D:/GPT-SoVITS*/GPT-SoVITS*" in pattern:
             return [str(d_drive_nested)]
         if "D:\\GPT-SoVITS*" in pattern or "D:/GPT-SoVITS*" in pattern:
             return [str(d_drive_single)]
         return orig_glob(pattern, *args, **kwargs)
-
     monkeypatch.setattr(glob, "glob", mock_glob)
     monkeypatch.setattr("galgame2voice.utils.path_guard.glob.glob", mock_glob, raising=False)
-
     assert get_effective_sovits_dir(project_root) == custom_engine.resolve()
     discovered = discover_gpt_sovits_roots(project_root)
     roots = get_authorized_roots(include_sovits=True)
@@ -159,7 +154,6 @@ async def test_multi_drive_and_nested_gpt_sovits_discovery_and_guard(tmp_path, m
         assert str(ckpt) in scanned
     for assets in (d_assets, ps_assets, pn_assets):
         _validate_assets(*assets)
-
     d_ckpt, d_pth, d_wav = d_assets
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
         resp = await client.post("/api/voice/profiles", json={
@@ -170,7 +164,6 @@ async def test_multi_drive_and_nested_gpt_sovits_discovery_and_guard(tmp_path, m
     created = resp.json()
     assert created["name"] == "MultiDriveVoice"
     assert created["profile"]["gpt_weights_path"] == str(d_ckpt)
-
     unauthorized = tmp_path / "private_stolen_dir"
     unauthorized.mkdir(parents=True)
     unauth_ckpt = unauthorized / "evil.ckpt"
@@ -196,7 +189,6 @@ async def test_sovits_dir_hint_priority_and_coexistence_with_env_var(tmp_path, m
     hint_file.write_text(str(hint_engine), encoding="utf-8")
     get_settings.cache_clear()
     await init_db(get_settings().db_path)
-
     assert get_effective_sovits_dir(project_root) == hint_engine.resolve()
     discovered = discover_gpt_sovits_roots(project_root)
     roots = get_authorized_roots(include_sovits=True)
@@ -206,14 +198,12 @@ async def test_sovits_dir_hint_priority_and_coexistence_with_env_var(tmp_path, m
         assert engine.resolve() in roots
         assert str(assets[0]) in scanned
         _validate_assets(*assets)
-
     other_root = tmp_path / "other_project"
     other_engine = tmp_path / "other_project_engine"
     other_engine.mkdir(parents=True)
     (other_root / "data").mkdir(parents=True, exist_ok=True)
     (other_root / "data" / "sovits_dir.txt").write_text(str(other_engine), encoding="utf-8")
     assert get_effective_sovits_dir(other_root) == other_engine.resolve()
-
     hint_file.unlink()
     assert get_effective_sovits_dir(project_root) == env_engine.resolve()
 
@@ -231,14 +221,12 @@ async def test_convert_wav_to_ogg_with_mocked_ffmpeg(monkeypatch):
     mock_ogg = b"OggS" + b"\x00" * 32
     monkeypatch.setattr("galgame2voice.utils.audio_converter.find_ffmpeg", lambda path=None: "/mock/ffmpeg")
     captured_paths: list[Path] = []
-
     async def fake_run_ffmpeg(*cmd_args, **kwargs):
         out_path = Path(cmd_args[-1])
         in_path = Path(cmd_args[cmd_args.index("-i") + 1])
         assert in_path.exists()
         out_path.write_bytes(mock_ogg)
         captured_paths.extend([in_path, out_path])
-
     monkeypatch.setattr("galgame2voice.utils.audio_converter.run_ffmpeg_command", fake_run_ffmpeg)
     assert await convert_wav_to_ogg(_create_wav()) == mock_ogg
     assert len(captured_paths) == 2
@@ -264,12 +252,10 @@ def _setup_ffmpeg_precedence(
     exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
     install_root = tmp_path / ("portable_root" if bundled else ("empty_install" if project_root_tools else "empty_root"))
     install_root.mkdir(parents=True)
-
     def fake_bin(path: Path, content: bytes) -> Path:
         path.parent.mkdir(parents=True)
         path.write_bytes(content)
         return path
-
     bundled_bin = fake_bin(install_root / "tools" / exe_name, b"fake bundled binary") if bundled else None
     project_root = install_root
     if project_root_tools:
@@ -277,7 +263,6 @@ def _setup_ffmpeg_precedence(
         bundled_bin = fake_bin(project_root / "tools" / exe_name, b"fake")
     venv_bin = fake_bin(tmp_path / "venv_bin" / exe_name, b"fake venv binary") if venv else None
     system_bin = fake_bin(tmp_path / "system_bin" / exe_name, b"fake system binary") if system else None
-
     monkeypatch.setattr("galgame2voice.runtime_paths.get_install_root", lambda: install_root)
     monkeypatch.setattr(get_settings(), "project_root", project_root)
     if venv_bin is not None:
@@ -330,7 +315,6 @@ def test_find_ffmpeg_in_python_env_skips_posix_system_prefixes(monkeypatch, tmp_
 def test_find_ffmpeg_prefers_bundled_tools_over_system_path(monkeypatch, tmp_path):
     env = _setup_ffmpeg_precedence(monkeypatch, tmp_path, bundled=True, system=True)
     from scripts import desktop_entry
-
     monkeypatch.setattr(desktop_entry, "get_install_root", lambda: env.install_root)
     discovered = find_ffmpeg()
     assert discovered is not None
@@ -419,7 +403,6 @@ def test_find_ffmpeg_imageio_generic_exception_and_missing_path(monkeypatch):
 @pytest.mark.requires_piped_subprocess
 async def test_find_ffmpeg_concurrent_probes_with_cache_resets():
     results, errors = [], []
-
     async def worker(idx: int):
         try:
             if idx % 10 == 0:
@@ -427,7 +410,6 @@ async def test_find_ffmpeg_concurrent_probes_with_cache_resets():
             results.append(await asyncio.to_thread(find_ffmpeg))
         except Exception as exc:
             errors.append(exc)
-
     await asyncio.gather(*(worker(i) for i in range(50)))
     assert len(errors) == 0, f"Encountered errors during concurrent probes: {errors}"
     assert len(results) == 50

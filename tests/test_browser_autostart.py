@@ -15,7 +15,6 @@ def run_waiter(monkeypatch, responses, *, app_name="galgame2voice", browser_succ
     browser = MagicMock(return_value=browser_success)
     monkeypatch.setattr(run_server.webbrowser, "open", browser)
     connections = []
-
     def connect(*args, **kwargs):
         connection = MagicMock()
         status, body = responses[len(connections)]
@@ -23,16 +22,12 @@ def run_waiter(monkeypatch, responses, *, app_name="galgame2voice", browser_succ
         connection.getresponse.return_value.read.return_value = body
         connections.append(connection)
         return connection
-
     monkeypatch.setattr(http.client, "HTTPConnection", connect)
-
     class SynchronousThread:
         def __init__(self, *, target, **kwargs):
             self.target = target
-
         def start(self):
             self.target()
-
     monkeypatch.setattr(run_server.threading, "Thread", SynchronousThread)
     run_server.auto_open_browser(18080, host="127.0.0.1")
     return browser, connections, seconds[0]
