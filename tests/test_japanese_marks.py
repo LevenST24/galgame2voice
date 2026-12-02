@@ -36,3 +36,16 @@ def test_quote_marks_are_not_sent_to_the_voice(line, spoken):
 
 def test_apostrophe_in_an_english_word_stays():
     assert normalize_japanese_for_tts("I'm fine だよ") == "I'm fine だよ"
+
+
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        ("えっと・・・", "えっと…"),
+        ("そう･･･なの？", "そう…なの？"),
+        ("アリス・マーガトロイドです", "アリス、マーガトロイドです"),
+        ("（´・ω・｀）しょんぼり", "しょんぼり"),
+    ],
+)
+def test_middle_dots_are_said_as_pauses(line, spoken):
+    assert normalize_japanese_for_tts(line) == spoken
