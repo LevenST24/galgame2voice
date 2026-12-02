@@ -1,8 +1,10 @@
 """Failed replies explain the next step in Chinese and carry a stable error code."""
 
 import asyncio
+import json
 import logging
 import re
+import sqlite3
 from unittest.mock import patch
 
 import httpx
@@ -12,6 +14,7 @@ import pytest
 from galgame2voice.adapters.base import BaseLLMAdapter, ChatMessage, LLMResponse, MissingApiKeyError, TestResult
 from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
 from galgame2voice.adapters.registry import get_llm_adapter
+from galgame2voice.database import crud
 from galgame2voice.main import create_app
 from galgame2voice.routers.chat import set_chat_service
 from galgame2voice.services.chat_service import ChatService
@@ -21,6 +24,7 @@ from galgame2voice.services import gpt_sovits_client as gpt_sovits_client_module
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_manager import VoiceManager
 from galgame2voice.utils.error_diagnostics import chat_error_payload, diagnose_llm_error, format_provider_error
+from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
 
 
 def test_missing_key_names_the_provider_and_the_settings_page():
@@ -597,3 +601,39 @@ def test_a_request_blocked_by_content_review_does_not_blame_the_key_or_address(p
 def test_a_bad_key_is_still_reported_as_a_bad_key():
     body = '{"error":{"message":"Authentication Fails, Your api key is invalid"}}'
     assert diagnose_llm_error(body, provider_id="deepseek", status_code=401, raw_body=body).error_code != "CONTENT_FILTERED"
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy_role", ["user", "assistant"])
+async def test_a_busy_database_during_a_chat_turn_says_so_instead_of_blaming_the_model(
+    temp_db_path, mock_gpt_sovits, tmp_path, monkeypatch, busy_role
+):
+    real_add_message = crud.add_message
+
+    async def busy_on_save(conn, message, *args, **kwargs):
+        if message.role == busy_role:
+            raise sqlite3.OperationalError("database is locked")
+        return await real_add_message(conn, message, *args, **kwargs)
+
+    monkeypatch.setattr(crud, "add_message", busy_on_save)
+    chat_service = ChatService(
+        tts_service=TtsService(client=GptSovitsClient(server=mock_gpt_sovits), audio_dir=tmp_path),
+        db_path=temp_db_path,
+    )
+
+    async def _adapter(*args, **kwargs):
+        return MockStreamingLLMAdapter(), "mock-chat"
+
+    chat_service._get_active_llm_adapter = _adapter
+    set_chat_service(chat_service)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
+            resp = await c.post("/api/chat/stream", json={"session_id": "busy_db", "prompt": "你好", "stream": True})
+    finally:
+        set_chat_service(None)
+    frames = re.findall(r"event: error\ndata: (.*)\n", resp.text)
+    assert frames, resp.text
+    error = json.loads(frames[0])["error"]
+    assert error.startswith("数据库正被另一个操作占用"), error
+    assert "database is locked" not in error

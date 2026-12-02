@@ -37,7 +37,7 @@ from galgame2voice.services.metrics_collector import get_metrics_collector, Metr
 from galgame2voice.services.character_identity import AmbiguousProfileName
 from galgame2voice.services.voice_selection import select_voice_profile
 from galgame2voice.utils.async_tasks import drain_background_tasks
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_japanese_sentences
 from galgame2voice.utils.error_diagnostics import (
     ConfigurationSelectionError,
@@ -487,7 +487,7 @@ class ChatService:
                 exc,
                 exc_info=True,
             )
-            safe_err = sanitize_error_detail(exc)
+            safe_err = describe_database_write_error(exc) or sanitize_error_detail(exc)
             yield {
                 "event": "error",
                 "data": {"error": safe_err or "Chat service stream pipeline error"}

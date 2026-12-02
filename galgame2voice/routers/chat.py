@@ -26,7 +26,7 @@ from galgame2voice.services.chat_backup import export_chat_backup, import_timest
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.sse import format_sse_frame
 from galgame2voice.utils.active_turns import begin_turn, end_turn
 from galgame2voice.utils.async_tasks import await_protected, cancel_and_drain
@@ -160,7 +160,7 @@ async def sse_event_formatter(
         logger.info("SSE client disconnected from stream.")
     except Exception as exc:
         logger.error("Error during SSE streaming: %s", exc, exc_info=True)
-        safe_err = sanitize_error_detail(exc)
+        safe_err = describe_database_write_error(exc) or sanitize_error_detail(exc)
         err_data = json.dumps({"error": safe_err or "Streaming encountered an internal error"}, ensure_ascii=False)
         yield f"event: error\ndata: {err_data}\n\n"
     finally:
