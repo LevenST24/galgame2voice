@@ -116,6 +116,8 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
     text = (detail or "").lower()
     if not text:
         return None
+    if any(k in text for k in ("defaultcpuallocator", "not enough memory", "can't allocate memory", "std::bad_alloc")):
+        return "电脑内存不足，语音没能合成。请关闭占用内存的程序，或缩短这句台词后再试。"
     if "out of memory" in text:
         return "语音引擎显存不足。请关闭其他占用显存的程序，或在「设置中心 → 语音服务 → 计算方式」改选「CPU 模式」后到「运行状态」重启引擎。"
     if any(k in text for k in ("size mismatch", "loading state_dict", "missing key(s) in state_dict", "unexpected key(s) in state_dict")):
