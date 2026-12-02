@@ -157,6 +157,13 @@ test('several chats with the same character show their titles on home; a 新对�
   assert.deepEqual(recents.map(n => n.querySelector('.home-recent-text').children.map(c => c.textContent)),
     [['芳乃', '期末复习', '昨天 22:30'], ['芳乃', formatHomeTime(NOW.getTime() - 2 * 86400000, NOW)], ['对话d', formatHomeTime(NOW.getTime() - 3 * 86400000, NOW)]]);
 });
+test('the legacy starter title 开始 · Gal2Voice 使用指南 from old saves is a placeholder too', async t => {
+  const legacy = id => ({ ...snapshot(id), title: '开始 · Gal2Voice 使用指南', characterName: '芳乃' });
+  const h = await fixture(t, { sessions: [legacy('a'), legacy('b')] });
+  assert.equal(textTree(h.q('.home-meta')), '芳乃 · 今天 22:30');
+  assert.equal(h.q('.home-recent').getAttribute('aria-label'), '切换到芳乃');
+  assert.equal(h.q('.home-recent-title'), null);
+});
 test('no active session previews the latest so the stage and excerpt agree', async t => {
   const h = await fixture(t, { active: null });
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'preview' && c[1] === 'a'));

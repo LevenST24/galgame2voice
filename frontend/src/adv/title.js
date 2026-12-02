@@ -3,6 +3,7 @@
 import { canReplayLine } from './replay.js';
 import { formatDisplayQuote } from './textbox.js';
 import { splitGraphemes } from './graphemes.js';
+import { isPlaceholderTitle } from '../store.js';
 
 const PAGE_SIZE = 6;
 export function formatHomeTime(value, now = new Date()) {
@@ -350,8 +351,8 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       btn('home-link home-cancel', '取消', returnHome)); pane.appendChild(row);
   }
   // With a character bound the name says who, and the title says which of their chats.
-  // A new chat's placeholder title 新对话 tells the chats apart no better than nothing.
-  const chatTitle = session => (session?.characterName && session.title !== '新对话' && session.title) || '';
+  // A placeholder title such as 新对话 tells the chats apart no better than nothing.
+  const chatTitle = session => (session?.characterName && !isPlaceholderTitle(session.title) && session.title) || '';
   // The first whole character: slice(0, 1) cut an emoji title such as 🌸花火大会 in half.
   const avatarInitial = session => splitGraphemes(session.characterName || session.title)[0] || '';
   function clearImages(container) {
