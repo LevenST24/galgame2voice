@@ -756,3 +756,27 @@ async def test_cancel_after_orphan_close_retains_shown_line_text(coordinator_fac
     async with get_db(database) as conn:
         history = await crud.get_recent_messages(conn, "lines")
     assert history[-1].content_chinese == "你好呀" and history[-1].content_japanese == "こんにちは"
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_opens_with_the_characters_own_name_is_shown_and_voiced_without_it(coordinator_factory):
+    coordinator, tts, database = coordinator_factory(
+        lines=[
+            {"zh": "芳乃：早上好呀。", "ja": "芳乃：おはよう。", "emotion": "happy", "act": {}},
+            {"zh": "【芳乃】今天去哪？", "ja": "【よしの】今日はどこ行く？", "emotion": "gentle", "act": {}},
+            {"zh": "将臣：你好。", "ja": "将臣：こんにちは。", "emotion": "gentle", "act": {}},
+        ],
+        character_name="芳乃",
+    )
+    events = [event async for event in coordinator]
+    lines, _ = assert_lifecycle(events)
+    assert [(line["zh"], line["ja"]) for line in lines] == [
+        ("早上好呀。", "おはよう。"),
+        ("今天去哪？", "今日はどこ行く？"),
+        ("将臣：你好。", "将臣：こんにちは。"),
+    ]
+    voiced = [call.args[0] for call in tts.synthesize_to_file.await_args_list]
+    assert not any("芳乃" in text or "よしの" in text for text in voiced)
+    async with get_db(database) as conn:
+        history = await crud.get_recent_messages(conn, "lines")
+        assert [line["zh"] for line in history[-1].lines] == ["早上好呀。", "今天去哪？", "将臣：你好。"]

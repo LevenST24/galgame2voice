@@ -37,6 +37,7 @@ from galgame2voice.utils.profiler import ChatTurnProfiler
 
 from .acting_menu import get_recent_pose, sanitize_act
 from .line_builder import make_line
+from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
 from .stream_persist_policy import (
     build_assistant_message_create,
@@ -527,6 +528,9 @@ class StreamCoordinator:
             run.next_line_audio_index += 1
 
     async def _publish_line(self, run: _StreamRun, line: dict[str, Any]) -> bool:
+        line["zh"], line["ja"] = strip_speaker_label(
+            line.get("zh") or "", line.get("ja") or "", self.character_name,
+        )
         if "act" in line:
             line["act"] = sanitize_act(
                 line["act"],

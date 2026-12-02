@@ -182,6 +182,38 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
+# A short name label opening a line: 芳乃：, 【芳乃】 or [芳乃].
+_RE_LEADING_NAME_LABEL = re.compile(r'^\s*(?:【([^【】]{1,12})】|\[([^\[\]]{1,12})\]|([^\s:：「」『』（）()【】\[\]]{1,12})\s*[:：])\s*')
+
+
+def _leading_name_label(text: str) -> tuple[str, int] | None:
+    match = _RE_LEADING_NAME_LABEL.match(text)
+    if not match or not text[match.end():].strip():
+        return None
+    return next(group for group in match.groups() if group is not None).strip(), match.end()
+
+
+def strip_speaker_label(zh: str, ja: str, name: str | None) -> tuple[str, str]:
+    """Drops the speaking character's own name written before a line, as in 芳乃：早上好.
+
+    The window already shows who speaks, and the voice would read the name aloud. The
+    Japanese side often spells the name in kana (ムラサメ：), so its label goes too
+    when the Chinese side had one.
+    """
+    name = (name or "").strip()
+    if not name:
+        return zh, ja
+    zh_label = _leading_name_label(zh)
+    ja_label = _leading_name_label(ja)
+    zh_named = zh_label is not None and zh_label[0] == name
+    ja_named = ja_label is not None and ja_label[0] == name
+    if zh_named:
+        zh = zh[zh_label[1]:]
+    if ja_label is not None and (ja_named or zh_named):
+        ja = ja[ja_label[1]:]
+    return zh, ja
+
+
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
 _RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
