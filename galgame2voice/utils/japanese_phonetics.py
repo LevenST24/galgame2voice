@@ -604,7 +604,9 @@ def normalize_galgame_names_and_readings(text: str) -> str:
 
 # Marks with no reading (♪, ☆, ♡, the blush mark ///, emoji) reach the engine as unknown
 # tokens and can come out as a glitch. Between two words they become a short pause.
-_RE_UNSPOKEN_DECORATION = re.compile(r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?|\ufe0f)+')
+_RE_UNSPOKEN_DECORATION = re.compile(
+    r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?(?:\u200d[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?)*|\ufe0f)+'
+)
 
 
 def _drop_unspoken_decoration(text: str) -> str:
@@ -641,6 +643,7 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = normalize_galgame_names_and_readings(s)
     # 5. Symbols nobody reads aloud
     s = _drop_unspoken_decoration(s)
+    s = normalize_galgame_names_and_readings(s)
     return s.strip()
 
 

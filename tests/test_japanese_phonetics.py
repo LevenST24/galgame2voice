@@ -321,6 +321,8 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
 @pytest.mark.parametrize("text,spoken", [
     ("ねぇ〜♪", "ねぇ〜"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
     ("えへへ😊", "えへへ"), ("ハート❤️", "ハート"), ("えっと///その", "えっと、その"), ("大好き♪ずっと一緒だよ", "大好き、ずっと一緒だよ"),
+    ("ごめんね🙇‍♀️許して", "ごめんね、許して"), ("❤️‍🔥", ""),
+    ("お兄♡", "おにい"), ("お兄♡大好き", "おにい、大好き"),
 ])
 def test_symbols_with_no_reading_are_not_sent_to_the_voice(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
