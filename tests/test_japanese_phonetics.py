@@ -425,6 +425,7 @@ def test_a_spoken_request_with_a_mimetic_word_is_still_voiced(text):
 
 @pytest.mark.parametrize("text,spoken", [
     ("こんにちは（你好）", "こんにちは"), ("ありがとう（中文：谢谢你）", "ありがとう"), ("（这是秘密）内緒だよ", "内緒だよ"),
+    ("おはよ（她揉了揉眼睛）", "おはよ"), ("（他看向窗外）綺麗だね", "綺麗だね"), ("（轻轻闭上眼）おやすみ", "おやすみ"),
 ])
 def test_a_chinese_gloss_in_a_japanese_line_is_not_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken

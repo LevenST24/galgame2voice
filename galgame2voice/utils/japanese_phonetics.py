@@ -85,8 +85,12 @@ _RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いな�
 _RE_ZH_MANNER_DIRECTION = re.compile(
     r'(.)\1地|地(?:说|笑|看|点头|摇头|低下|抬起|走|转|望|叹|眨|伸|拉|握|抱|摸|靠|凑)'
 )
-# Simplified-only characters that Japanese never writes (你, 这, 们, 说, 吗 ...).
-_RE_ZH_ONLY_CHAR = re.compile(r'[你们这说么吗呢吧啊呀嘛话谢请欢对让给爱还过时见觉该样现实为东认识关开问题发头种车书买卖电脑网译]')
+# Simplified-only characters that Japanese never writes (你, 这, 们, 说, 吗 ...), and the ones
+# a Chinese narration line uses: （她揉了揉眼睛） （他看向窗外） （轻轻闭上眼）.
+_RE_ZH_ONLY_CHAR = re.compile(
+    r'[你们这说么吗呢吧啊呀嘛话谢请欢对让给爱还过时见觉该样现实为东认识关开问题发头种车书买卖电脑网译'
+    r'她窗睛脸轻叹闭睁紧视线边进动两从门气摇转显难应记别听讲红]'
+)
 _RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa]')
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
