@@ -1,15 +1,25 @@
+"""Streamed replies from OpenAI-compatible and native Anthropic endpoints: completion, truncation and errors."""
+
 import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock
+
 import httpx
 import pytest
 
 from galgame2voice.adapters.base import ChatMessage, extract_stream_token, parse_sse_lines
+from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
 from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
+from galgame2voice.utils.error_diagnostics import WEBPAGE_ENDPOINT_ACTION_ZH
 
 pytest_plugins = ["tests.test_stream_reply_lines"]
 
-_OPENAI_CLIENT_PATCH = "galgame2voice.adapters.llm.openai_adapter.create_async_client"
+_ADAPTERS = {
+    "openai": (OpenAICompatibleLLMAdapter, "galgame2voice.adapters.llm.openai_adapter.create_async_client"),
+    "anthropic": (AnthropicAdapter, "galgame2voice.adapters.llm.anthropic_adapter.create_async_client"),
+}
 
 
 async def drive_stream_completion(
@@ -25,56 +35,33 @@ async def drive_stream_completion(
     """Install one mocked adapter, read ``coordinator.stream()`` until ``aclose``, and check the client.
 
     ``sse_body`` is one HTTP 200 ``text/event-stream`` payload and must be the only upstream call.
-    ``response_factory`` replaces that payload for a non-SSE transport such as HTTP 500. A 500 is
-    retried by the adapter, so that path checks only that every client was closed.
+    ``response_factory`` replaces that payload for a non-SSE transport such as HTTP 500, which the adapter
+    retries, so that path checks only that every response was closed.
     ``cancel_on_text`` sets the coordinator cancel event when the first ``text`` event arrives.
     """
     if (sse_body is None) == (response_factory is None):
         raise ValueError("pass exactly one of sse_body or response_factory")
+    requests_log, clients_log, responses_log = [], [], []
 
-    requests_log = []
-    clients_log = []
-    responses_log = []
-    if response_factory is None:
-        responses_sse = [sse_body]
-        idx = 0
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            nonlocal idx
-            requests_log.append(request)
-            if idx < len(responses_sse):
-                content = responses_sse[idx]
-                idx += 1
-            else:
-                content = ""
-            resp = httpx.Response(200, text=content, headers={"Content-Type": "text/event-stream"})
-            responses_log.append(resp)
-            return resp
-    else:
-        def handler(request: httpx.Request) -> httpx.Response:
-            requests_log.append(request)
+    def handler(request):
+        requests_log.append(request)
+        if response_factory is not None:
             resp = response_factory(request)
-            responses_log.append(resp)
-            return resp
+        else:
+            content = sse_body if len(requests_log) == 1 else ""
+            resp = httpx.Response(200, text=content, headers={"Content-Type": "text/event-stream"})
+        responses_log.append(resp)
+        return resp
 
     def create_client(**kwargs):
-        transport = httpx.MockTransport(handler)
-        client = httpx.AsyncClient(transport=transport, trust_env=False)
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False)
         clients_log.append(client)
         return client
 
     monkeypatch.setattr(client_patch, create_client)
-    factory_kwargs = {}
-    cancel = None
-    if cancel_on_text:
-        cancel = asyncio.Event()
-        factory_kwargs["cancel_event"] = cancel
-    coordinator, _, database = coordinator_factory(**factory_kwargs)
-    coordinator.adapter = adapter_cls(
-        api_key="synthetic-key",
-        base_url="https://synthetic.invalid/v1",
-        allow_private=True,
-    )
+    cancel = asyncio.Event() if cancel_on_text else None
+    coordinator, _, database = coordinator_factory(**({"cancel_event": cancel} if cancel else {}))
+    coordinator.adapter = adapter_cls(api_key="synthetic-key", base_url="https://synthetic.invalid/v1", allow_private=True)
     coordinator.messages = [ChatMessage(role="user", content="问题")]
 
     events = []
@@ -86,9 +73,7 @@ async def drive_stream_completion(
                 cancel.set()
     finally:
         await stream.aclose()
-
     try:
-        # A non-SSE transport such as HTTP 500 is retried, so only SSE drives are one request.
         if sse_body is not None:
             assert len(requests_log) == 1, "Must never automatically retry after partial tokens yielded"
         assert all(resp.is_closed for resp in responses_log), "All HTTP stream responses must be closed"
@@ -99,133 +84,83 @@ async def drive_stream_completion(
     return coordinator, database, events
 
 
-async def _run_openai_stream(
-    coordinator_factory,
-    monkeypatch,
-    *,
-    sse_body: str | None = None,
-    response_factory=None,
-    cancel_on_text: bool = False,
-):
+def _sse(kind, text=None, finish=None, terminal=False):
+    """One SSE body in the provider's own framing: text, then a finish/stop reason, then the end marker."""
+    parts = []
+    if kind == "openai":
+        if text is not None:
+            parts.append("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=False))
+        if finish is not None:
+            parts.append(f'data: {{"choices":[{{"delta":{{}},"finish_reason":"{finish}"}}]}}')
+        if terminal:
+            parts.append("data: [DONE]")
+    else:
+        if text is not None:
+            parts.append("event: content_block_delta\ndata: " + json.dumps(
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}, ensure_ascii=False))
+        if finish is not None:
+            parts.append(f'event: message_delta\ndata: {{"type":"message_delta","delta":{{"stop_reason":"{finish}"}}}}')
+        if terminal:
+            parts.append('event: message_stop\ndata: {"type":"message_stop"}')
+    return "".join(p + "\n\n" for p in parts)
+
+
+async def _run_stream(coordinator_factory, monkeypatch, kind="openai", **kwargs):
+    adapter_cls, client_patch = _ADAPTERS[kind]
     coordinator, database, events = await drive_stream_completion(
-        coordinator_factory, monkeypatch,
-        adapter_cls=OpenAICompatibleLLMAdapter, client_patch=_OPENAI_CLIENT_PATCH,
-        sse_body=sse_body, response_factory=response_factory, cancel_on_text=cancel_on_text,
+        coordinator_factory, monkeypatch, adapter_cls=adapter_cls, client_patch=client_patch, **kwargs,
     )
     errors = [e for e in events if e.get("event") == "error"]
     dones = [e for e in events if e.get("event") == "done"]
     return coordinator, database, events, errors, dones
 
 
-@pytest.mark.asyncio
-async def test_openai_stream_early_eof_without_terminal_signals(coordinator_factory, monkeypatch):
-    """
-    Case A: HTTP 200 SSE yields partial content and cleanly ends without finish_reason or [DONE].
-    Must:
-      - Preserve partial content.
-      - Make exactly 1 upstream request (no duplicate billing/auto-retry).
-      - Close httpx client.
-      - Emit Chinese incomplete/retry guidance error and final done with truncated=True.
-      - Never award favorability (affection_calls == 0).
-    """
-    sse_body = 'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"已经收到但未结束"}}]}\n\n'
-    coordinator, database, events, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body,
-    )
+_PARTIAL = '{"chinese":"已经收到但未结束'
+_COMPLETE = '{"chinese":"完整回答","japanese":"完全な回答"}'
 
-    assert len(errors) == 1, f"Expected 1 error event for incomplete stream, got {events}"
-    assert "未完整" in errors[0]["data"]["error"] or "中断" in errors[0]["data"]["error"] or "重试" in errors[0]["data"]["error"]
-    assert len(dones) == 1, f"Expected 1 done event, got {events}"
-    assert dones[0]["data"]["truncated"] is True
-    assert "已经收到但未结束" in (dones[0]["data"]["chinese"] or "")
 
-    # Affection must not be settled on truncated turn
-    coordinator.affection_service.handle_turn_affection.assert_not_called()
-
-    # Database must retain partial message
+async def _assert_partial_reply_saved(database):
     async with get_db(database) as conn:
         saved = await crud.get_recent_messages(conn, "lines")
-        assert saved[-1].role == "assistant"
-        assert "已经收到但未结束" in saved[-1].content_chinese
+    assert saved[-1].role == "assistant"
+    assert "已经收到但未结束" in saved[-1].content_chinese
+    assert saved[-1].reply_to_message_id == 1
 
 
-@pytest.mark.asyncio
-async def test_openai_stream_nonempty_length_truncation(coordinator_factory, monkeypatch):
-    """
-    Case C: HTTP 200 SSE yields partial content and ends with finish_reason='length' without [DONE].
-    Must:
-      - Prompt to adjust generation length / reasoning effort.
-      - Final done has truncated=True.
-      - Never award favorability (affection_calls == 0).
-    """
-    sse_body = (
-        'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"已经收到但未结束"}}]}\n\n'
-        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+@pytest.mark.parametrize("kind", ["openai", "anthropic"])
+async def test_stream_early_eof_without_terminal_signals(coordinator_factory, monkeypatch, kind):
+    """Partial content that ends with no finish reason or end marker keeps the partial reply, is never retried
+    (no duplicate billing), asks to retry, ends truncated and awards no favorability."""
+    coordinator, database, events, errors, dones = await _run_stream(
+        coordinator_factory, monkeypatch, kind, sse_body=_sse(kind, _PARTIAL),
     )
-    coordinator, _, events, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body,
-    )
+    assert len(errors) == 1, events
+    assert any(word in errors[0]["data"]["error"] for word in ("未完整", "中断", "重试"))
+    assert len(dones) == 1, events
+    assert dones[0]["data"]["truncated"] is True
+    assert "已经收到但未结束" in (dones[0]["data"]["chinese"] or "")
+    coordinator.affection_service.handle_turn_affection.assert_not_called()
+    await _assert_partial_reply_saved(database)
 
-    assert len(errors) == 1, f"Expected 1 error/diagnostic for length truncation, got {events}"
+
+@pytest.mark.parametrize(("kind", "finish", "terminal"), [("openai", "length", False), ("anthropic", "max_tokens", True)])
+async def test_stream_nonempty_length_truncation(coordinator_factory, monkeypatch, kind, finish, terminal):
+    coordinator, database, events, errors, dones = await _run_stream(
+        coordinator_factory, monkeypatch, kind, sse_body=_sse(kind, _PARTIAL, finish, terminal),
+    )
+    assert len(errors) == 1, events
     assert "长度" in errors[0]["data"]["error"]
     assert len(dones) == 1
     assert dones[0]["data"]["truncated"] is True
     coordinator.affection_service.handle_turn_affection.assert_not_called()
+    await _assert_partial_reply_saved(database)
 
 
-@pytest.mark.asyncio
-async def test_openai_stream_stop_without_done_compatibility_control(coordinator_factory, monkeypatch):
-    """
-    Case B: Complete JSON + finish_reason='stop' without [DONE] is valid and must succeed.
-    Must:
-      - No error event.
-      - Final done has truncated=False.
-      - Settle favorability once.
-    """
-    sse_body = (
-        'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"完整回答\\",\\"japanese\\":\\"完全な回答\\"}"}}]}\n\n'
-        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+@pytest.mark.parametrize(("kind", "finish", "terminal"), [("openai", "length", False), ("anthropic", "max_tokens", True)])
+async def test_stream_empty_length_keeps_original_diagnosis(coordinator_factory, monkeypatch, kind, finish, terminal):
+    coordinator, _, _, errors, dones = await _run_stream(
+        coordinator_factory, monkeypatch, kind, sse_body=_sse(kind, None, finish, terminal),
     )
-    coordinator, _, _, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body,
-    )
-
-    assert len(errors) == 0, f"Expected 0 errors for valid stop stream, got {errors}"
-    assert len(dones) == 1
-    assert dones[0]["data"]["truncated"] is False
-    assert dones[0]["data"]["chinese"] == "完整回答"
-    coordinator.affection_service.handle_turn_affection.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_openai_stream_done_succeeds(coordinator_factory, monkeypatch):
-    """
-    Normal stream terminating with [DONE] succeeds.
-    """
-    sse_body = (
-        'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"正常完成\\",\\"japanese\\":\\"完了\\"}"}}]}\n\n'
-        'data: [DONE]\n\n'
-    )
-    coordinator, _, _, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body,
-    )
-
-    assert len(errors) == 0
-    assert len(dones) == 1
-    assert dones[0]["data"]["truncated"] is False
-    coordinator.affection_service.handle_turn_affection.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_openai_stream_empty_length_keeps_original_diagnosis(coordinator_factory, monkeypatch):
-    """
-    Empty content + finish_reason='length' retains original EmptyReplyError diagnosis.
-    """
-    sse_body = 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
-    coordinator, _, _, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body,
-    )
-
     assert len(errors) == 1
     assert errors[0]["data"]["kind"] == "empty_reply"
     assert "生成长度用完" in errors[0]["data"]["error"]
@@ -233,147 +168,55 @@ async def test_openai_stream_empty_length_keeps_original_diagnosis(coordinator_f
     coordinator.affection_service.handle_turn_affection.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_openai_stream_explicit_provider_error_terminal_without_done(coordinator_factory, monkeypatch):
-    """
-    Explicit provider error (500) before content raises error, emits error event and NO done event.
-    """
-    coordinator, _, _, errors, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch,
-        response_factory=lambda _request: httpx.Response(500, text="Internal Server Error"),
+@pytest.mark.parametrize(("kind", "text", "finish", "terminal", "chinese"), [
+    pytest.param("openai", _COMPLETE, "stop", False, "完整回答", id="openai-stop-without-done"),
+    pytest.param("openai", '{"chinese":"正常完成","japanese":"完了"}', None, True, "正常完成", id="openai-done"),
+    pytest.param("anthropic", _COMPLETE, "end_turn", True, "完整回答", id="anthropic-end-turn-message-stop"),
+    pytest.param("anthropic", _COMPLETE, "end_turn", False, "完整回答", id="anthropic-end-turn-only"),
+    pytest.param("anthropic", _COMPLETE, "stop_sequence", True, "完整回答", id="anthropic-stop-sequence"),
+])
+async def test_stream_with_a_clean_end_succeeds(coordinator_factory, monkeypatch, kind, text, finish, terminal, chinese):
+    coordinator, _, _, errors, dones = await _run_stream(
+        coordinator_factory, monkeypatch, kind, sse_body=_sse(kind, text, finish, terminal),
     )
+    assert errors == []
+    assert len(dones) == 1
+    assert dones[0]["data"]["truncated"] is False
+    assert dones[0]["data"]["chinese"] == chinese
+    coordinator.affection_service.handle_turn_affection.assert_called_once()
 
-    assert len(errors) == 1
-    assert len(dones) == 0
-    coordinator.affection_service.handle_turn_affection.assert_not_called()
 
-
-@pytest.mark.asyncio
-async def test_openai_stream_client_cancellation_exits(coordinator_factory, monkeypatch):
-    """
-    Cancellation while streaming exits with truncated=True.
-    """
-    sse_body = 'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"句一。句二。"}}]}\n\n'
-    coordinator, _, _, _, dones = await _run_openai_stream(
-        coordinator_factory, monkeypatch, sse_body=sse_body, cancel_on_text=True,
+@pytest.mark.parametrize("kind", ["openai", "anthropic"])
+async def test_stream_client_cancellation_exits(coordinator_factory, monkeypatch, kind):
+    coordinator, _, _, _, dones = await _run_stream(
+        coordinator_factory, monkeypatch, kind, sse_body=_sse(kind, '{"chinese":"句一。句二。'), cancel_on_text=True,
     )
-
     assert len(dones) == 1
     assert dones[0]["data"]["truncated"] is True
     coordinator.affection_service.handle_turn_affection.assert_not_called()
 
 
-class TestStreamingSSEParser:
-    """Tests for SSE line parsing, fragmented payloads, malformed chunks, and error events."""
-
-    def test_extract_stream_token_openai(self):
-        chunk = {"choices": [{"delta": {"content": "Hello"}}]}
-        assert extract_stream_token(chunk) == "Hello"
-
-        chunk_text = {"choices": [{"text": "World"}]}
-        assert extract_stream_token(chunk_text) == "World"
-
-        chunk_empty = {"choices": [{"delta": {}}]}
-        assert extract_stream_token(chunk_empty) is None
-
-    def test_extract_stream_token_anthropic(self):
-        chunk = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "AnthropicToken"}}
-        assert extract_stream_token(chunk) == "AnthropicToken"
-
-        chunk_start = {"type": "message_start"}
-        assert extract_stream_token(chunk_start) is None
-
-    def test_extract_stream_token_error_payload(self):
-        chunk_err = {"error": {"message": "Rate limit exceeded", "type": "rate_limit_error"}}
-        with pytest.raises(RuntimeError, match="Rate limit exceeded"):
-            extract_stream_token(chunk_err)
-
-    def test_extract_stream_token_null_or_false_error(self):
-        chunk_null = {"error": None, "choices": [{"delta": {"content": "ValidContent"}}]}
-        assert extract_stream_token(chunk_null) == "ValidContent"
-
-        chunk_false = {"error": False, "choices": [{"delta": {"content": "StillValid"}}]}
-        assert extract_stream_token(chunk_false) == "StillValid"
-
-    @staticmethod
-    async def _collect_sse_tokens(lines):
-        async def line_gen():
-            for line in lines:
-                yield line
-
-        return [t async for t in parse_sse_lines(line_gen())]
-
-    @pytest.mark.asyncio
-    async def test_parse_sse_lines_fragmented_and_comments(self):
-        lines = [
-            ": ping keepalive",
-            'data: {"choices": [{"delta": ',
-            'data: {"content": "Fragmented"}}]}',
-            "",
-            ': another keepalive',
-            'data: {"choices": [{"delta": {"content": " Resolved"}}]}',
-            'data: [DONE]',
-        ]
-
-        tokens = await self._collect_sse_tokens(lines)
-
-        assert "".join(tokens) == "Fragmented Resolved"
-
-    @pytest.mark.asyncio
-    async def test_parse_sse_lines_malformed_chunk_tolerance(self):
-        lines = [
-            'data: {"choices": [{"delta": {"content": "Start "}}]}',
-            'data: {corrupted json {[[[',
-            'data: {"choices": [{"delta": {"content": "End"}}]}',
-            'data: [DONE]',
-        ]
-
-        tokens = await self._collect_sse_tokens(lines)
-
-        assert "".join(tokens) == "Start End"
-
-    @pytest.mark.asyncio
-    async def test_parse_sse_lines_multi_fragment_triplet(self):
-        lines = [
-            'data: {"choices": [',
-            'data: {"delta": ',
-            'data: {"content": "MultiFragmentTriplet"}}]}',
-            "",
-            'data: [DONE]',
-        ]
-
-        tokens = await self._collect_sse_tokens(lines)
-        assert "".join(tokens) == "MultiFragmentTriplet"
+async def test_openai_stream_explicit_provider_error_terminal_without_done(coordinator_factory, monkeypatch):
+    coordinator, _, _, errors, dones = await _run_stream(
+        coordinator_factory, monkeypatch, response_factory=lambda _request: httpx.Response(500, text="Internal Server Error"),
+    )
+    assert (len(errors), len(dones)) == (1, 0)
+    coordinator.affection_service.handle_turn_affection.assert_not_called()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["openai", "anthropic"])
 async def test_stream_chat_webpage_response_points_at_base_url(coordinator_factory, monkeypatch, kind):
     """接口地址填成网页时，发消息提示去改「接口地址」，不再说「无需修改配置，可直接重新发送」。"""
-    from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
-    from galgame2voice.utils.error_diagnostics import WEBPAGE_ENDPOINT_ACTION_ZH
-
     def page(request):
-        return httpx.Response(
-            200,
-            text="<!doctype html><html><body>Console</body></html>",
-            headers={"Content-Type": "text/html; charset=utf-8"},
-            request=request,
-        )
+        return httpx.Response(200, text="<!doctype html><html><body>Console</body></html>",
+                              headers={"Content-Type": "text/html; charset=utf-8"}, request=request)
 
-    _, _, events = await drive_stream_completion(
-        coordinator_factory,
-        monkeypatch,
-        adapter_cls=OpenAICompatibleLLMAdapter if kind == "openai" else AnthropicAdapter,
-        client_patch=_OPENAI_CLIENT_PATCH if kind == "openai" else "galgame2voice.adapters.llm.anthropic_adapter.create_async_client",
-        response_factory=page,
-    )
-    errors = [e["data"] for e in events if e.get("event") == "error"]
+    _, _, _, errors, _ = await _run_stream(coordinator_factory, monkeypatch, kind, response_factory=page)
+    errors = [e["data"] for e in errors]
     assert [(e["error_code"], e["action_zh"]) for e in errors] == [("INVALID_BASE_URL", WEBPAGE_ENDPOINT_ACTION_ZH)]
     assert "无需修改配置" not in errors[0]["error"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("sse_body", "expected_code", "expected_retryable"), [
     (
         'data: {"choices":[{"delta":{"content":"{\\"chinese\\":\\"半句"}}]}\n\n'
@@ -390,10 +233,57 @@ async def test_stream_chat_webpage_response_points_at_base_url(coordinator_facto
 async def test_openai_stream_sse_error_frame_preserves_rate_limit_and_quota_diagnosis(
     coordinator_factory, monkeypatch, sse_body, expected_code, expected_retryable,
 ):
-    _, _, _, errors, _ = await _run_openai_stream(coordinator_factory, monkeypatch, sse_body=sse_body)
+    _, _, _, errors, _ = await _run_stream(coordinator_factory, monkeypatch, sse_body=sse_body)
     assert len(errors) == 1
     data = errors[0]["data"]
-    assert (data["error_code"], data["diagnostic_code"], data["retryable"]) == (
-        expected_code, expected_code, expected_retryable,
-    )
+    assert (data["error_code"], data["diagnostic_code"], data["retryable"]) == (expected_code, expected_code, expected_retryable)
     assert "检查「接口地址」「API 密钥」与「模型名称」" not in data["error"]
+
+
+async def test_anthropic_client_override_stream_error_chunk_raises():
+    mock_resp = MagicMock(status_code=200, text=(
+        'data: {"type": "content_block_delta", "delta": {"text": "Start"}}\n\n'
+        'data: {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited"}}\n\n'
+    ))
+    gen = AnthropicAdapter(api_key="test-key").stream_chat(
+        messages=[ChatMessage(role="user", content="Hello")], client_override=AsyncMock(post=AsyncMock(return_value=mock_resp)),
+    )
+    assert await anext(gen) == "Start"
+    with pytest.raises(RuntimeError, match="Anthropic stream error: .*rate_limit_error"):
+        await anext(gen)
+
+
+@pytest.mark.parametrize(("chunk", "token"), [
+    ({"choices": [{"delta": {"content": "Hello"}}]}, "Hello"),
+    ({"choices": [{"text": "World"}]}, "World"),
+    ({"choices": [{"delta": {}}]}, None),
+    ({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "AnthropicToken"}}, "AnthropicToken"),
+    ({"type": "message_start"}, None),
+    ({"error": None, "choices": [{"delta": {"content": "ValidContent"}}]}, "ValidContent"),
+    ({"error": False, "choices": [{"delta": {"content": "StillValid"}}]}, "StillValid"),
+])
+def test_extract_stream_token(chunk, token):
+    assert extract_stream_token(chunk) == token
+
+
+def test_extract_stream_token_error_payload():
+    with pytest.raises(RuntimeError, match="Rate limit exceeded"):
+        extract_stream_token({"error": {"message": "Rate limit exceeded", "type": "rate_limit_error"}})
+
+
+@pytest.mark.parametrize(("lines", "expected"), [
+    pytest.param([": ping keepalive", 'data: {"choices": [{"delta": ', 'data: {"content": "Fragmented"}}]}', "",
+                  ": another keepalive", 'data: {"choices": [{"delta": {"content": " Resolved"}}]}', "data: [DONE]"],
+                 "Fragmented Resolved", id="fragmented_and_comments"),
+    pytest.param(['data: {"choices": [{"delta": {"content": "Start "}}]}', "data: {corrupted json {[[[",
+                  'data: {"choices": [{"delta": {"content": "End"}}]}', "data: [DONE]"],
+                 "Start End", id="malformed_chunk_tolerance"),
+    pytest.param(['data: {"choices": [', 'data: {"delta": ', 'data: {"content": "MultiFragmentTriplet"}}]}', "", "data: [DONE]"],
+                 "MultiFragmentTriplet", id="multi_fragment_triplet"),
+])
+async def test_parse_sse_lines(lines, expected):
+    async def line_gen():
+        for line in lines:
+            yield line
+
+    assert "".join([t async for t in parse_sse_lines(line_gen())]) == expected
