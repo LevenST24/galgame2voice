@@ -14,6 +14,7 @@ from galgame2voice.utils.japanese_phonetics import (
     normalize_galgame_names_and_readings,
     normalize_japanese_for_tts,
     clean_japanese_parentheses,
+    extract_stage_directions_and_emotion,
 )
 from galgame2voice.services.gpt_sovits_client import (
     normalize_japanese_for_tts as client_normalize,
@@ -219,6 +220,20 @@ def test_inner_voice_monologue_starting_with_action_word_is_preserved():
     assert normalize_japanese_for_tts("【心の声：顔が熱い……！】") == "顔が熱い……！"
     assert normalize_japanese_for_tts("（心の声）") == ""
     assert normalize_japanese_for_tts("【心の声：……】") == ""
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("＊照れ＊ばか", "ばか"),
+    ("＊ため息＊もう知らない！", "もう知らない！"),
+    ("＊本当に＊嬉しい！", "本当に嬉しい！"),
+])
+def test_fullwidth_asterisk_action_is_not_read(text, expected):
+    """A Chinese keyboard types ＊ for *; ＊照れ＊ is the same action cue as *照れ*."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
+def test_fullwidth_asterisk_action_sets_the_emotion():
+    assert extract_stage_directions_and_emotion("＊照れ＊ばか")[1] == extract_stage_directions_and_emotion("*照れ*ばか")[1]
 
 
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():

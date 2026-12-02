@@ -335,7 +335,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     cleaned = strip_reasoning_tags(text)
     if not cleaned:
         return ""
-    cleaned = widen_halfwidth_katakana(cleaned)
+    cleaned = widen_halfwidth_katakana(cleaned).replace("＊", "*")
 
     # 0. Clean Markdown links, bare URLs, and Markdown decoration wrappers
     cleaned = _RE_MARKDOWN_LINK.sub(r'\1', cleaned)
@@ -392,8 +392,8 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 
     inferred_emotion: str | None = None
 
-    # Scan bracketed contents and asterisks to infer emotion
-    bracket_cues = _RE_BRACKET_CUES.findall(text)
+    # Scan bracketed contents and asterisks to infer emotion; a Chinese keyboard types ＊ for *.
+    bracket_cues = _RE_BRACKET_CUES.findall(text.replace("＊", "*"))
     for raw_cue in bracket_cues:
         cue = _RE_BRACKET_STRIP_EDGES.sub('', raw_cue.strip()).strip()
         cue_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', cue).strip()
