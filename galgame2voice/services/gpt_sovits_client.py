@@ -199,6 +199,7 @@ class GptSovitsClient:
         self._endpoint_generation = 0
         self._model_state_revision = 0
         self.current_refer_audio: str | None = None
+        self._loaded_refer_source: SourceFile | None = None
         self.current_refer_text: str | None = None
         self.current_refer_language: str | None = None
         self.last_switch_error: str | None = None
@@ -266,7 +267,7 @@ class GptSovitsClient:
         self._model_state_uncertain = True
         self.active_profile = None
         self.current_gpt_weights = self.current_sovits_weights = None
-        self._loaded_gpt_source = self._loaded_sovits_source = None
+        self._loaded_gpt_source = self._loaded_sovits_source = self._loaded_refer_source = None
         self.current_refer_audio = self.current_refer_text = self.current_refer_language = None
         self.last_switch_error = None
 
@@ -521,10 +522,11 @@ class GptSovitsClient:
             return False
 
     def models_unchanged(self) -> bool:
-        """Whether local model files still match the revisions loaded by this client."""
-        return not self._model_state_uncertain and all(source is None or source == SourceFile.capture(path) for source, path in (
-            (self._loaded_gpt_source, self.current_gpt_weights),
-            (self._loaded_sovits_source, self.current_sovits_weights),
+        """Whether local model and reference files still match the revisions loaded by this client."""
+        return not self._model_state_uncertain and all(source is None or source == SourceFile.capture(path, audio=audio) for source, path, audio in (
+            (self._loaded_gpt_source, self.current_gpt_weights, False),
+            (self._loaded_sovits_source, self.current_sovits_weights, False),
+            (self._loaded_refer_source, self.current_refer_audio, True),
         ))
 
     def loads_new_weights(self, target: Any, force: bool = False) -> bool:
@@ -553,9 +555,11 @@ class GptSovitsClient:
         async with self.lock:
             generation = self._endpoint_generation
             refer_audio_path = await asyncio.to_thread(resolve_reference_audio_path, refer_audio_path)
+            source = await asyncio.to_thread(SourceFile.capture, refer_audio_path, audio=True)
             resp = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: refer_audio_path}, generation)
             if resp.status_code == 200:
                 self.current_refer_audio = refer_audio_path
+                self._loaded_refer_source = source
                 self.current_refer_text = refer_text
                 self.current_refer_language = refer_language
                 return True
@@ -662,9 +666,12 @@ class GptSovitsClient:
 
             # Step 3: Reference Audio
             resolved_ref_audio = resolve_reference_audio_path(spec.refer_audio_path)
+            refer_source = await asyncio.to_thread(SourceFile.capture, resolved_ref_audio, audio=True)
+            # The engine caches the prompt by path, so a clip saved over the same file is sent again.
             is_same_refer = bool(
                 self.current_refer_audio
                 and self.current_refer_audio == resolved_ref_audio
+                and self._loaded_refer_source == refer_source
                 and self.current_refer_text == spec.refer_text
                 and self.current_refer_language == spec.refer_language
             )
@@ -677,6 +684,7 @@ class GptSovitsClient:
                     return False
 
             self.current_refer_audio = resolved_ref_audio
+            self._loaded_refer_source = refer_source
             self.current_refer_text = spec.refer_text
             self.current_refer_language = spec.refer_language
             self.active_profile = target
@@ -848,6 +856,14 @@ class GptSovitsClient:
         # Hot URL swaps do not wait for the potentially long inference mutex.
         if identity.engine_url and identity.engine_url != self.base_url.rstrip("/"):
             raise ValueError("语音引擎地址已改变，请重新选择音色后重试。")
+        # /tts reuses the engine's cached prompt for the same path, so reload a clip saved over the loaded one.
+        loaded = self._loaded_refer_source
+        if loaded is not None and identity.reference.path == loaded.path and identity.reference != loaded:
+            resp = await self._request_model_state(
+                ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: self.current_refer_audio}, self._endpoint_generation)
+            if resp.status_code != 200:
+                raise ValueError(describe_sovits_api_error(resp.text) or "参考音频重新加载失败，请重新选择音色后重试。")
+            self._loaded_refer_source = identity.reference
 
     async def synthesize(
         self,
