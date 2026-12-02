@@ -67,6 +67,14 @@ class ScanResult:
     trailing_text: str
 
 
+def _act_word(value: Any) -> Any:
+    """Reads Head_Shake, lean in or close-up as head-shake, lean-in and closeup."""
+    if not isinstance(value, str):
+        return value
+    word = re.sub(r"[\s_]+", "-", value.strip().lower())
+    return "closeup" if word == "close-up" else word
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -142,11 +150,13 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
                     else:
                         issues.append(f"invalid act pose: {v!r}")
                 elif k == "motion":
+                    v = _act_word(v)
                     if v is None or v in MOTIONS:
                         act["motion"] = v
                     else:
                         issues.append(f"invalid act motion: {v!r}")
                 elif k == "move":
+                    v = _act_word(v)
                     if isinstance(v, str) and v in MOVES:
                         act["move"] = v
                     else:
@@ -157,6 +167,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
                     else:
                         issues.append(f"invalid act blush: {v!r}")
                 elif k == "fx":
+                    v = _act_word(v)
                     if v is None or v in FX:
                         act["fx"] = v
                     else:
