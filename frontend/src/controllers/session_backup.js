@@ -7,6 +7,17 @@ import { exportSessionData, prepareSessionImport, applySessionImport, getStorage
   onStorageStatus, getDamagedSessionData, resumeLocalSaving, storageChangedByAnotherPage, isStarterGreeting } from '../store.js';
 import { getVoiceProfiles as getLoadedVoiceProfiles } from './voice_settings.js';
 
+/**
+ * Local date and time for a backup file name, like 2026-12-01T07-05-09.
+ * toISOString() gave UTC, so a backup made at 7 AM in China was named after the day before.
+ * @param {Date} [now]
+ */
+export function backupFileStamp(now = new Date()) {
+  const pad = (/** @type {number} */ value) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+    + `T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+}
+
 function download(content, name) {
   const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }));
   const link = document.createElement('a');
@@ -33,7 +44,7 @@ export function initSessionBackup({
   const $ = id => document.getElementById(id);
   const status = $('gChatStorageStatus');
   const original = $('gExportDamagedChats');
-  const date = () => new Date().toISOString().replace(/[:.]/g, '-');
+  const date = () => backupFileStamp();
   const updateStatus = value => {
     if (status) status.textContent = value.ok ? '聊天记录已保存在当前浏览器。建议在更新或换浏览器前导出备份。' : value.message;
     if (original) original.hidden = !value.damaged;
