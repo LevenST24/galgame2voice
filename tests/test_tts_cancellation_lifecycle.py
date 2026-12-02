@@ -1,5 +1,3 @@
-"""Cancellation must release TTS capacity even with a stalled upstream or full buffer."""
-
 import asyncio
 import gc
 from unittest.mock import AsyncMock, MagicMock

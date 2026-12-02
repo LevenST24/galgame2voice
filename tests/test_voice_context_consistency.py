@@ -1,5 +1,3 @@
-"""Committed voice snapshots must not mix databases, aliases, or transactions."""
-
 import asyncio
 from pathlib import Path
 import threading
@@ -21,6 +19,25 @@ async def seed(path, name):
         return await crud.create_voice_profile(conn, VoiceProfileCreate(
             name=name, gpt_weights_path="", sovits_weights_path="", prompt_text=name,
         ))
+
+
+async def _alpha(tmp_path, name):
+    path = tmp_path / name
+    return path, await seed(path, "Alpha"), get_voice_resolver()
+
+
+def _pause_fetch(resolver, monkeypatch):
+    fetch = resolver._fetch_raw_profile
+    loaded, release = asyncio.Event(), asyncio.Event()
+
+    async def pause(*args):
+        value = await fetch(*args)
+        loaded.set()
+        await release.wait()
+        return value
+
+    monkeypatch.setattr(resolver, "_fetch_raw_profile", pause)
+    return fetch, loaded, release
 
 
 @pytest.mark.asyncio
@@ -48,9 +65,7 @@ async def test_relative_and_absolute_paths_share_one_database_scope(tmp_path, mo
 
 @pytest.mark.asyncio
 async def test_profile_update_invalidates_every_cached_selector(tmp_path):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     await resolver.resolve_context(str(path), character_name="Alpha")
     await resolver.resolve_context(str(path), profile_id=row.id)
     async with get_db(path) as conn:
@@ -63,9 +78,7 @@ async def test_profile_update_invalidates_every_cached_selector(tmp_path):
 
 @pytest.mark.asyncio
 async def test_invalidation_happens_after_outer_commit(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     original = await resolver.resolve_context(str(path), profile_id=row.id)
     notifications = []
     invalidate = resolver.invalidate
@@ -87,9 +100,7 @@ async def test_invalidation_happens_after_outer_commit(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_outer_rollback_keeps_committed_context(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     original = await resolver.resolve_context(str(path), profile_id=row.id)
     notifications = []
     monkeypatch.setattr(resolver, "invalidate", lambda *a, **kw: notifications.append(True))
@@ -118,9 +129,7 @@ async def test_active_settings_changes_refresh_active_selector(tmp_path):
 
 @pytest.mark.asyncio
 async def test_deleting_profile_cannot_return_cached_deleted_voice(tmp_path):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     await resolver.resolve_context(str(path), profile_id=row.id)
     async with get_db(path) as conn:
         await crud.delete_voice_profile(conn, row.id)
@@ -129,19 +138,8 @@ async def test_deleting_profile_cannot_return_cached_deleted_voice(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cold_read_cannot_republish_context_after_invalidation(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
-    fetch = resolver._fetch_raw_profile
-    loaded, release = asyncio.Event(), asyncio.Event()
-
-    async def pause(*args):
-        value = await fetch(*args)
-        loaded.set()
-        await release.wait()
-        return value
-
-    monkeypatch.setattr(resolver, "_fetch_raw_profile", pause)
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
+    fetch, loaded, release = _pause_fetch(resolver, monkeypatch)
     task = asyncio.create_task(resolver.resolve_context(str(path), profile_id=row.id))
     second = None
     try:
@@ -160,19 +158,8 @@ async def test_cold_read_cannot_republish_context_after_invalidation(tmp_path, m
 
 @pytest.mark.asyncio
 async def test_deleted_profile_is_not_returned_by_a_pending_read(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
-    fetch = resolver._fetch_raw_profile
-    loaded, release = asyncio.Event(), asyncio.Event()
-
-    async def pause(*args):
-        value = await fetch(*args)
-        loaded.set()
-        await release.wait()
-        return value
-
-    monkeypatch.setattr(resolver, "_fetch_raw_profile", pause)
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
+    fetch, loaded, release = _pause_fetch(resolver, monkeypatch)
     task = asyncio.create_task(resolver.resolve_context(str(path), profile_id=row.id))
     try:
         await asyncio.wait_for(loaded.wait(), 5)
@@ -185,9 +172,7 @@ async def test_deleted_profile_is_not_returned_by_a_pending_read(tmp_path, monke
 
 @pytest.mark.asyncio
 async def test_update_during_reference_preparation_reloads_profile(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     build = resolver._build_context
     started, release = threading.Event(), threading.Event()
     calls = 0
@@ -215,9 +200,7 @@ async def test_update_during_reference_preparation_reloads_profile(tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_unrelated_database_invalidation_does_not_restart_pending_read(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     fetch = resolver._fetch_raw_profile
     calls = 0
 
@@ -235,9 +218,7 @@ async def test_unrelated_database_invalidation_does_not_restart_pending_read(tmp
 
 @pytest.mark.asyncio
 async def test_repeated_commits_never_return_a_stale_snapshot(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     fetch = resolver._fetch_raw_profile
     calls = 0
 
@@ -258,9 +239,7 @@ async def test_repeated_commits_never_return_a_stale_snapshot(tmp_path, monkeypa
 
 @pytest.mark.asyncio
 async def test_concurrent_cold_reads_share_one_load(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     fetch = AsyncMock(wraps=resolver._fetch_raw_profile)
     monkeypatch.setattr(resolver, "_fetch_raw_profile", fetch)
     contexts = await asyncio.gather(*(resolver.resolve_context(str(path), profile_id=row.id) for _ in range(20)))
@@ -279,9 +258,7 @@ async def test_empty_database_does_not_borrow_global_voice_manager(tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_context_filesystem_work_runs_off_the_event_loop(tmp_path, monkeypatch):
-    path = tmp_path / "voice.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voice.db")
     build = resolver._build_context
     threads = []
 
@@ -387,9 +364,7 @@ async def test_missing_id_with_different_name_fallbacks_does_not_share_context(t
 
 @pytest.mark.asyncio
 async def test_cancelled_cold_reader_does_not_cancel_another_reader(tmp_path, monkeypatch):
-    path = tmp_path / "voices.db"
-    row = await seed(path, "Alpha")
-    resolver = get_voice_resolver()
+    path, row, resolver = await _alpha(tmp_path, "voices.db")
     fetch = resolver._fetch_raw_profile
     entered = asyncio.Event()
     attempts = 0

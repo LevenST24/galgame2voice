@@ -1,5 +1,3 @@
-"""A voice name that is already taken is explained in Chinese, not as SQLite's UNIQUE text."""
-
 import httpx
 import pytest
 

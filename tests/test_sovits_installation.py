@@ -1,5 +1,3 @@
-"""Remembered engine directories, relocation and the settings API's failure boundaries."""
-
 import shutil
 import asyncio
 from pathlib import Path
@@ -29,15 +27,38 @@ def make_engine(path):
     return path
 
 
+def _app_client(**transport_kwargs):
+    return AsyncClient(transport=ASGITransport(app=create_app(), **transport_kwargs), base_url="http://127.0.0.1:8080")
+
+
+def _use_launcher_root(monkeypatch, root):
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", root)
+    monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
+    monkeypatch.delenv("GALGAME2VOICE_DATA_ROOT", raising=False)
+
+
+def _assert_relative_hint(root, engine_name=None):
+    saved_text = (root / "data" / "sovits_dir.txt").read_text(encoding="utf-8").strip()
+    assert not Path(saved_text).is_absolute(), saved_text
+    if engine_name is not None:
+        assert saved_text in (f"..\\{engine_name}", f"../{engine_name}")
+
+
+def _assert_inspects_to(root, engine, not_engine=None):
+    inspected = installation.inspect_sovits_directory(root)
+    assert inspected["valid"] is True
+    assert Path(inspected["directory"]).resolve() == engine.resolve()
+    if not_engine is not None:
+        assert Path(inspected["directory"]).resolve() != not_engine.resolve()
+
+
 def test_relative_hint_survives_relocation_and_different_cwd(tmp_path, monkeypatch):
     original = tmp_path / "original 中文"
     root = original / "G2V"
     root.mkdir(parents=True)
     engine = make_engine(original / "my voice engine !")
     installation.save_sovits_directory(root, f'"{engine}"')
-    assert (root / "data" / "sovits_dir.txt").read_text() == "../my voice engine !" or (
-        root / "data" / "sovits_dir.txt"
-    ).read_text() == "..\\my voice engine !"
+    assert (root / "data" / "sovits_dir.txt").read_text() in ("../my voice engine !", "..\\my voice engine !")
     relocated = tmp_path / "relocated 中文"
     shutil.copytree(original, relocated)
     monkeypatch.chdir(tmp_path)
@@ -64,8 +85,7 @@ async def test_system_status_loads_when_engine_hint_cannot_be_read(tmp_path, mon
         raise PermissionError(13, "拒绝访问。")
 
     monkeypatch.setattr(health, "read_sovits_directory", unreadable)
-    transport = ASGITransport(app=create_app())
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+    async with _app_client() as client:
         result = await client.get("/api/system/status")
     assert result.status_code == 200
 
@@ -102,8 +122,7 @@ async def test_nested_engine_directory_names_the_only_child(tmp_path, monkeypatc
     inner = tmp_path / "GPT-SoVITS" / "GPT-SoVITS"
     inner.mkdir(parents=True)
     (inner / "api_v2.py").write_text("# marker\n", encoding="utf-8")
-    transport = ASGITransport(app=create_app())
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+    async with _app_client() as client:
         result = await client.put("/api/system/sovits-directory", json={"directory": str(inner.parent)})
     detail = result.json()["detail"]
     assert result.status_code == 400 and "请再进入“GPT-SoVITS”" in detail
@@ -139,7 +158,7 @@ async def test_engine_subdirectory_points_to_parent_without_saving(tmp_path, mon
     deeper.mkdir(parents=True, exist_ok=True)
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
-    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+    async with _app_client() as client:
         sub_res = await client.put("/api/system/sovits-directory", json={"directory": str(subdir)})
         deep_res = await client.put("/api/system/sovits-directory", json={"directory": str(deeper)})
         assert installation.read_sovits_directory(root) is None
@@ -202,7 +221,7 @@ async def test_directory_api_feeds_model_scan_and_authorized_roots(tmp_path, mon
         (engine / folder).mkdir()
         (engine / folder / filename).write_bytes(b"test model marker")
     voice._scan_cache["result"] = (9999999999, {"stale": True})
-    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+    async with _app_client() as client:
         empty = await client.get("/api/system/sovits-directory")
         assert empty.json()["directory"] == ""
         result = await client.put("/api/system/sovits-directory", json={"directory": str(engine)})
@@ -268,8 +287,7 @@ async def test_browse_file_loopback_and_remote_clients(tmp_path, monkeypatch, cl
     fake_tk.Tk, fake_tk.filedialog = tk_ctor, fake_dialog
     monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
     monkeypatch.setitem(sys.modules, "tkinter.filedialog", fake_dialog)
-    transport = ASGITransport(app=create_app(), client=(client_ip, 54321))
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+    async with _app_client(client=(client_ip, 54321)) as client:
         resp = await client.post("/api/voice/browse-file", json={"file_type": "directory"})
     assert resp.status_code == 200
     assert resp.json() == expected_json
@@ -304,52 +322,26 @@ def test_launcher_discovery_writes_relative_hint_for_sibling_and_survives_copy(t
     old_g2v = old_parent / "Galgame2Voice"
     old_engine = make_engine(old_parent / "GPT-SoVITS")
     old_g2v.mkdir(parents=True)
+    _use_launcher_root(monkeypatch, old_g2v)
+    assert run_server.find_gpt_sovits_directory() == old_engine.resolve()
+    assert (old_g2v / "data" / "sovits_dir.txt").is_file()
+    _assert_relative_hint(old_g2v, "GPT-SoVITS")
 
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", old_g2v)
-    monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
-    monkeypatch.delenv("GALGAME2VOICE_DATA_ROOT", raising=False)
-
-    discovered = run_server.find_gpt_sovits_directory()
-    assert discovered == old_engine.resolve()
-
-    cache_file = old_g2v / "data" / "sovits_dir.txt"
-    assert cache_file.is_file(), "data/sovits_dir.txt should have been created"
-    saved_text = cache_file.read_text(encoding="utf-8").strip()
-
-    # Must be relative path, not absolute
-    assert not Path(saved_text).is_absolute(), f"Expected relative path, got absolute: {saved_text}"
-    assert saved_text in ("..\\GPT-SoVITS", "../GPT-SoVITS")
-
-    # Now copy old_parent to new_parent (old_parent remains on disk!)
+    # A copy (with the original still on disk) must resolve to its own sibling engine.
     new_parent = tmp_path / "new_parent"
     shutil.copytree(old_parent, new_parent)
-    new_g2v = new_parent / "Galgame2Voice"
     new_engine = new_parent / "GPT-SoVITS"
-
-    # inspect_sovits_directory on new_g2v must resolve to new_engine, NOT old_engine
-    inspected = installation.inspect_sovits_directory(new_g2v)
-    assert inspected["valid"] is True
-    assert Path(inspected["directory"]).resolve() == new_engine.resolve()
-    assert Path(inspected["directory"]).resolve() != old_engine.resolve()
-
-    # find_gpt_sovits_directory with PROJECT_ROOT = new_g2v must resolve to new_engine, NOT old_engine
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", new_g2v)
+    _assert_inspects_to(new_parent / "Galgame2Voice", new_engine, old_engine)
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", new_parent / "Galgame2Voice")
     new_discovered = run_server.find_gpt_sovits_directory()
     assert new_discovered.resolve() == new_engine.resolve()
     assert new_discovered.resolve() != old_engine.resolve()
 
-    # Also verify moving/renaming old_parent (old_parent removed)
     moved_parent = tmp_path / "moved_parent"
     shutil.move(str(old_parent), str(moved_parent))
-    moved_g2v = moved_parent / "Galgame2Voice"
-    moved_engine = moved_parent / "GPT-SoVITS"
-
-    inspected_moved = installation.inspect_sovits_directory(moved_g2v)
-    assert inspected_moved["valid"] is True
-    assert Path(inspected_moved["directory"]).resolve() == moved_engine.resolve()
-
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", moved_g2v)
-    assert run_server.find_gpt_sovits_directory().resolve() == moved_engine.resolve()
+    _assert_inspects_to(moved_parent / "Galgame2Voice", moved_parent / "GPT-SoVITS")
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", moved_parent / "Galgame2Voice")
+    assert run_server.find_gpt_sovits_directory().resolve() == (moved_parent / "GPT-SoVITS").resolve()
 
 
 def test_write_sovits_directory_hint_external_path(tmp_path):
@@ -372,54 +364,26 @@ def test_launcher_discovery_migrates_legacy_absolute_hint_for_sibling(
     parent = tmp_path / bundle_name
     g2v = parent / "Galgame2Voice"
     engine = make_engine(parent / engine_name)
-    g2v.mkdir(parents=True)
-    (g2v / "data").mkdir()
-
-    # Pre-populate with legacy hardcoded absolute path
-    cache_file = g2v / "data" / "sovits_dir.txt"
-    cache_file.write_bytes(str(engine.resolve()).encode(encoding))
-
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", g2v)
-    monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
-    monkeypatch.delenv("GALGAME2VOICE_DATA_ROOT", raising=False)
-
-    discovered = run_server.find_gpt_sovits_directory()
-    assert discovered == engine.resolve()
-
-    # Launcher should have self-healed the legacy absolute cache to a relative hint
-    migrated_text = cache_file.read_text(encoding="utf-8").strip()
-    assert not Path(migrated_text).is_absolute(), f"Expected relative path after migration, got {migrated_text}"
-    assert migrated_text in (f"..\\{engine_name}", f"../{engine_name}")
-
-    # Verify that copying this bundle now survives without referencing the old bundle
+    (g2v / "data").mkdir(parents=True)
+    (g2v / "data" / "sovits_dir.txt").write_bytes(str(engine.resolve()).encode(encoding))
+    _use_launcher_root(monkeypatch, g2v)
+    assert run_server.find_gpt_sovits_directory() == engine.resolve()
+    # The legacy absolute hint is rewritten as a relative one, so a copied bundle stays self-contained.
+    _assert_relative_hint(g2v, engine_name)
     new_parent = tmp_path / "new_bundle"
     shutil.copytree(parent, new_parent)
-    new_g2v = new_parent / "Galgame2Voice"
-    new_engine = new_parent / engine_name
-
-    inspected = installation.inspect_sovits_directory(new_g2v)
-    assert inspected["valid"] is True
-    assert Path(inspected["directory"]).resolve() == new_engine.resolve()
-    assert Path(inspected["directory"]).resolve() != engine.resolve()
+    _assert_inspects_to(new_parent / "Galgame2Voice", new_parent / engine_name, engine)
 
 
 def test_launcher_discovery_handles_quoted_env_override(tmp_path, monkeypatch):
-    parent = tmp_path / "env_test"
-    g2v = parent / "Galgame2Voice"
-    engine = make_engine(parent / "Custom-SoVITS")
+    g2v = tmp_path / "env_test" / "Galgame2Voice"
+    engine = make_engine(tmp_path / "env_test" / "Custom-SoVITS")
     g2v.mkdir(parents=True)
-
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", g2v)
+    _use_launcher_root(monkeypatch, g2v)
     monkeypatch.setenv("GPT_SOVITS_DIR", f'  "{engine.resolve()}"  ')
-    monkeypatch.delenv("GALGAME2VOICE_DATA_ROOT", raising=False)
-
-    discovered = run_server.find_gpt_sovits_directory()
-    assert discovered == engine.resolve()
-
-    cache_file = g2v / "data" / "sovits_dir.txt"
-    assert cache_file.is_file()
-    saved_text = cache_file.read_text(encoding="utf-8").strip()
-    assert not Path(saved_text).is_absolute()
+    assert run_server.find_gpt_sovits_directory() == engine.resolve()
+    assert (g2v / "data" / "sovits_dir.txt").is_file()
+    _assert_relative_hint(g2v)
 
 
 def test_find_gpt_sovits_directory_prefers_hint_in_configured_project_root(tmp_path, monkeypatch):
@@ -429,23 +393,19 @@ def test_find_gpt_sovits_directory_prefers_hint_in_configured_project_root(tmp_p
     custom = tmp_path / "custom-data"
     installation.save_sovits_directory(install, str(stale))
     installation.save_sovits_directory(custom, str(chosen))
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", install)
+    _use_launcher_root(monkeypatch, install)
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(custom))
     get_settings.cache_clear()
     assert Path(get_settings().project_root) != run_server._DEFAULT_PROJECT_ROOT
-    monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
-    monkeypatch.delenv("GALGAME2VOICE_DATA_ROOT", raising=False)
-    found = run_server.find_gpt_sovits_directory()
-    assert found == chosen.resolve()
+    assert run_server.find_gpt_sovits_directory() == chosen.resolve()
     assert installation.read_sovits_directory(install) == stale.resolve()
     assert installation.read_sovits_directory(custom) == chosen.resolve()
 
     # Legacy absolute hint in configured root rewrites back to configured root, not install root.
     (custom / "data" / "sovits_dir.txt").write_text(str(chosen.resolve()), encoding="utf-8")
     assert run_server.find_gpt_sovits_directory() == chosen.resolve()
-    assert not Path((custom / "data" / "sovits_dir.txt").read_text(encoding="utf-8").strip()).is_absolute()
+    _assert_relative_hint(custom)
     assert installation.read_sovits_directory(install) == stale.resolve()
-
 
 
 @pytest.mark.asyncio
@@ -453,8 +413,7 @@ async def test_engine_directory_and_restart_report_disk_full_as_507(tmp_path, mo
     import errno
     engine = make_engine(tmp_path / "engine")
     monkeypatch.setattr(get_settings(), "project_root", tmp_path)
-    transport = ASGITransport(app=create_app())
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+    async with _app_client() as client:
         monkeypatch.setattr(health, "save_sovits_directory", lambda *a, **kw: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")))
         resp = await client.put("/api/system/sovits-directory", json={"directory": str(engine)})
         assert resp.status_code == 507 and "磁盘空间不足" in resp.json()["detail"]

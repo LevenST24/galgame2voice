@@ -1,5 +1,3 @@
-"""A cleanup interval of 0 or less no longer makes the cleanup loop spin."""
-
 import asyncio
 import logging
 

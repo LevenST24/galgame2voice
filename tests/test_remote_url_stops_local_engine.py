@@ -1,5 +1,3 @@
-"""Tests for terminating the owned local engine when switching to a remote GPT-SoVITS endpoint."""
-
 import asyncio
 import subprocess
 import threading
@@ -21,7 +19,6 @@ LOCAL_URL = "http://127.0.0.1:9880"
 
 @pytest.fixture(autouse=True)
 def clean_sovits_env(monkeypatch, tmp_path):
-    """Ensure explicit process env vars do not override DB values in tests and isolate PROJECT_ROOT."""
     monkeypatch.delenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", raising=False)
     monkeypatch.delenv("GPT_SOVITS_BASE_URL", raising=False)
     monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
@@ -89,107 +86,54 @@ def _install_restart_lock_probe(monkeypatch):
     return inner, cleanup_waiting
 
 
-@pytest.mark.asyncio
-async def test_saving_remote_url_stops_owned_local_engine(monkeypatch, tmp_path):
-    pid_file, proc, _ = _setup_owned_engine(monkeypatch, tmp_path)
-    killed = _stub_terminate(monkeypatch, proc)
-    resp = await _post_sovits_url(REMOTE_URL)
-
-    assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == REMOTE_URL
-    assert resp.json()["effective_sovits_source"] == "db"
-    assert killed == [4242], f"Expected owned process 4242 to be terminated, got: {killed}"
-    assert run_server._SPAWNED_SOVITS_PROC is None
-    assert run_server._SPAWNED_SOVITS_LAUNCH is None
-    assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-    assert not pid_file.exists()
-
-
-@pytest.mark.asyncio
-async def test_saving_local_url_preserves_owned_local_engine(monkeypatch, tmp_path):
-    pid_file, proc, launch = _setup_owned_engine(monkeypatch, tmp_path)
-    killed = _stub_terminate(monkeypatch)
-    resp = await _post_sovits_url(LOCAL_URL)
-
-    assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == LOCAL_URL
-    assert resp.json()["effective_sovits_source"] == "default"
-    assert killed == [], f"Expected no process to be killed, got: {killed}"
+def _assert_engine_kept(proc, launch, pid_file, started_at=1.0):
     assert run_server._SPAWNED_SOVITS_PROC is proc
     assert run_server._SPAWNED_SOVITS_LAUNCH is launch
-    assert run_server._SPAWNED_SOVITS_STARTED_AT == 1.0
-    assert pid_file.exists()
+    assert run_server._SPAWNED_SOVITS_STARTED_AT == started_at
+    assert pid_file is None or pid_file.exists()
 
 
-@pytest.mark.asyncio
-async def test_saving_remote_url_without_owned_engine_does_not_terminate(monkeypatch):
-    _set_spawned_engine(monkeypatch)
-    killed = _stub_terminate(monkeypatch)
-    resp = await _post_sovits_url(REMOTE_URL)
-
-    assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == REMOTE_URL
-    assert resp.json()["effective_sovits_source"] == "db"
-    assert killed == []
-    assert run_server._SPAWNED_SOVITS_PROC is None
-    assert run_server._SPAWNED_SOVITS_LAUNCH is None
-
-
-@pytest.mark.asyncio
-async def test_saving_remote_url_when_owned_engine_already_exited(monkeypatch, tmp_path):
-    pid_file, _, _ = _setup_owned_engine(monkeypatch, tmp_path, poll_value=1)
-    killed = _stub_terminate(monkeypatch)
-    resp = await _post_sovits_url(REMOTE_URL)
-
-    assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == REMOTE_URL
-    assert resp.json()["effective_sovits_source"] == "db"
-    assert killed == [], "Must not call terminate_process_tree on an already dead process"
+def _assert_engine_cleared(pid_file):
     assert run_server._SPAWNED_SOVITS_PROC is None
     assert run_server._SPAWNED_SOVITS_LAUNCH is None
     assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-    assert not pid_file.exists()
+    assert pid_file is None or not pid_file.exists()
 
 
 @pytest.mark.asyncio
-async def test_explicit_local_env_var_overrides_remote_config_and_preserves_engine(monkeypatch, tmp_path):
-    """When an explicit env var forces a local endpoint, saving a remote DB URL does not kill the engine."""
-    monkeypatch.setenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", LOCAL_URL)
-    pid_file, proc, launch = _setup_owned_engine(monkeypatch, tmp_path)
-    killed = _stub_terminate(monkeypatch)
-    resp = await _post_sovits_url(REMOTE_URL)
-
-    assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == LOCAL_URL
-    assert resp.json()["effective_sovits_source"] == "env"
-    assert killed == []
-    assert run_server._SPAWNED_SOVITS_PROC is proc
-    assert run_server._SPAWNED_SOVITS_LAUNCH is launch
-    assert run_server._SPAWNED_SOVITS_STARTED_AT == 1.0
-    assert pid_file.exists()
-
-
-@pytest.mark.asyncio
-async def test_explicit_remote_env_var_overrides_local_config_and_stops_engine(monkeypatch, tmp_path):
-    """When an explicit env var forces a remote endpoint, saving a local DB URL still stops the engine."""
-    monkeypatch.setenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", REMOTE_URL)
-    pid_file, proc, _ = _setup_owned_engine(monkeypatch, tmp_path)
+@pytest.mark.parametrize("env_url,posted,owned,poll_value,url,source,stops", [
+    pytest.param(None, REMOTE_URL, True, None, REMOTE_URL, "db", True, id="remote_stops_owned"),
+    pytest.param(None, LOCAL_URL, True, None, LOCAL_URL, "default", False, id="local_keeps_owned"),
+    pytest.param(None, REMOTE_URL, False, None, REMOTE_URL, "db", False, id="remote_without_owned"),
+    pytest.param(None, REMOTE_URL, True, 1, REMOTE_URL, "db", False, id="remote_owned_already_exited"),
+    pytest.param(LOCAL_URL, REMOTE_URL, True, None, LOCAL_URL, "env", False, id="local_env_beats_remote_save"),
+    pytest.param(REMOTE_URL, LOCAL_URL, True, None, REMOTE_URL, "env", True, id="remote_env_beats_local_save"),
+])
+async def test_effective_remote_url_stops_only_a_live_owned_engine(
+    monkeypatch, tmp_path, env_url, posted, owned, poll_value, url, source, stops,
+):
+    if env_url:
+        monkeypatch.setenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", env_url)
+    pid_file = proc = launch = None
+    if owned:
+        pid_file, proc, launch = _setup_owned_engine(monkeypatch, tmp_path, poll_value=poll_value)
+    else:
+        _set_spawned_engine(monkeypatch)
     killed = _stub_terminate(monkeypatch, proc)
-    resp = await _post_sovits_url(LOCAL_URL)
-
+    resp = await _post_sovits_url(posted)
     assert resp.status_code == 200
-    assert resp.json()["effective_sovits_url"] == REMOTE_URL
-    assert resp.json()["effective_sovits_source"] == "env"
-    assert killed == [4242]
-    assert run_server._SPAWNED_SOVITS_PROC is None
-    assert run_server._SPAWNED_SOVITS_LAUNCH is None
-    assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-    assert not pid_file.exists()
+    assert resp.json()["effective_sovits_url"] == url
+    assert resp.json()["effective_sovits_source"] == source
+    # An engine that already exited is never signalled.
+    assert killed == ([4242] if stops else [])
+    if url == REMOTE_URL:
+        _assert_engine_cleared(pid_file)
+    else:
+        _assert_engine_kept(proc, launch, pid_file)
 
 
 @pytest.mark.asyncio
 async def test_saving_remote_url_preserves_records_when_termination_fails_and_process_alive(monkeypatch, tmp_path):
-    """If terminate_process_tree fails and process is still running, records and PID file are preserved."""
     pid_file, proc, launch = _setup_owned_engine(monkeypatch, tmp_path)
 
     def failing_kill(pid, timeout=2.0):
@@ -200,15 +144,11 @@ async def test_saving_remote_url_preserves_records_when_termination_fails_and_pr
 
     assert resp.status_code == 200
     assert resp.json()["effective_sovits_url"] == REMOTE_URL
-    assert run_server._SPAWNED_SOVITS_PROC is proc
-    assert run_server._SPAWNED_SOVITS_LAUNCH is launch
-    assert run_server._SPAWNED_SOVITS_STARTED_AT == 1.0
-    assert pid_file.exists()
+    _assert_engine_kept(proc, launch, pid_file)
 
 
 @pytest.mark.asyncio
 async def test_saving_remote_url_preserves_records_when_wait_times_out(monkeypatch, tmp_path):
-    """If proc.wait times out and process is still running, records and PID file are preserved."""
     pid_file, proc, launch = _setup_owned_engine(monkeypatch, tmp_path)
     proc.wait.side_effect = subprocess.TimeoutExpired(cmd="fake", timeout=3)
     killed = _stub_terminate(monkeypatch)
@@ -216,15 +156,11 @@ async def test_saving_remote_url_preserves_records_when_wait_times_out(monkeypat
 
     assert resp.status_code == 200
     assert killed == [4242]
-    assert run_server._SPAWNED_SOVITS_PROC is proc
-    assert run_server._SPAWNED_SOVITS_LAUNCH is launch
-    assert run_server._SPAWNED_SOVITS_STARTED_AT == 1.0
-    assert pid_file.exists()
+    _assert_engine_kept(proc, launch, pid_file)
 
 
 @pytest.mark.asyncio
 async def test_saving_remote_url_cleans_records_if_process_exits_after_wait_timeout(monkeypatch, tmp_path):
-    """If proc.wait times out but the process has exited when polled, records and PID file are cleaned up."""
     pid_file, proc, _ = _setup_owned_engine(monkeypatch, tmp_path)
     poll_states = [None, 0]
     proc.poll.side_effect = lambda: poll_states.pop(0) if poll_states else 0
@@ -234,15 +170,11 @@ async def test_saving_remote_url_cleans_records_if_process_exits_after_wait_time
 
     assert resp.status_code == 200
     assert killed == [4242]
-    assert run_server._SPAWNED_SOVITS_PROC is None
-    assert run_server._SPAWNED_SOVITS_LAUNCH is None
-    assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-    assert not pid_file.exists()
+    _assert_engine_cleared(pid_file)
 
 
 @pytest.mark.asyncio
 async def test_saving_remote_url_waits_for_restart_lock_then_stops_current_engine(monkeypatch, tmp_path):
-    """Cleanup waits out a restart that holds the engine lock, then stops the process that restart published."""
     pid_file, old, _ = _setup_owned_engine(monkeypatch, tmp_path, pid=1111)
     new = MagicMock(pid=2222)
     new.poll.return_value = None
@@ -305,16 +237,12 @@ async def test_saving_remote_url_waits_for_restart_lock_then_stops_current_engin
     assert published.is_set(), "restart finished publishing before cleanup observed the lock"
     assert resp.status_code == 200
     assert killed == [2222]
-    assert run_server._SPAWNED_SOVITS_PROC is None
-    assert run_server._SPAWNED_SOVITS_LAUNCH is None
-    assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-    assert not pid_file.exists()
+    _assert_engine_cleared(pid_file)
     assert not inner.locked()
 
 
 @pytest.mark.asyncio
 async def test_saving_remote_url_keeps_replacement_published_during_wait(monkeypatch, tmp_path):
-    """A process published while the old engine is stopping keeps its record and pid file."""
     pid_file, old, _ = _setup_owned_engine(monkeypatch, tmp_path)
     replacement = MagicMock(pid=5252)
     replacement.poll.return_value = None
@@ -335,16 +263,13 @@ async def test_saving_remote_url_keeps_replacement_published_during_wait(monkeyp
 
     assert resp.status_code == 200
     assert killed == [4242]
-    assert run_server._SPAWNED_SOVITS_PROC is replacement
-    assert run_server._SPAWNED_SOVITS_LAUNCH is replacement_launch
-    assert run_server._SPAWNED_SOVITS_STARTED_AT == 2.0
+    _assert_engine_kept(replacement, replacement_launch, pid_file, started_at=2.0)
     assert pid_file.read_text(encoding="utf-8") == "5252"
     assert replacement.poll() is None
 
 
 @pytest.mark.asyncio
 async def test_remote_cleanup_skips_when_a_later_save_switched_back_to_local(monkeypatch):
-    """A remote save waiting on the restart lock leaves the engine alone once a later save chose a local URL."""
     _, proc, launch = _setup_owned_engine(monkeypatch, pid=3333)
     inner, cleanup_waiting = _install_restart_lock_probe(monkeypatch)
     killed = _stub_terminate(monkeypatch)

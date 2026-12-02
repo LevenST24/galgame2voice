@@ -1,8 +1,3 @@
-"""A custom voice made from scanned files keeps working after the install folder moves.
-
-The scan returns absolute paths. The reference audio was already stored project-relative,
-but the GPT and SoVITS weights were stored as absolute paths into the old folder.
-"""
 import shutil
 
 from httpx import ASGITransport, AsyncClient

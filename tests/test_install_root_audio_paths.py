@@ -1,5 +1,3 @@
-"""Project-relative reference audio resolves against the install root, not the working directory."""
-
 import wave
 
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient

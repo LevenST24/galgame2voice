@@ -1,5 +1,3 @@
-"""Parenthesized custom voices stay independent of the character package they resemble."""
-
 import json
 from pathlib import Path
 import wave
@@ -151,7 +149,6 @@ async def test_parenthesized_variant_keeps_its_own_identity(project, isolate_tes
 
 
 async def test_unreadable_character_catalog_keeps_the_voice_usable(project, isolate_test_database, monkeypatch):
-    """A failing package lookup leaves the voice on its own resources instead of blocking TTS."""
     _install_anna(project)
     app = create_app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:

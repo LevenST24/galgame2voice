@@ -1,10 +1,3 @@
-"""
-Evidence-based precision calibration tests:
-1. precision store read/write and resolve_initial_device_and_half priority (env > cache > default).
-2. calibrate_engine_precision decision table (audible / silent / inconclusive), with a
-   fake probe + fake restart — no real engine or GPU needed.
-"""
-
 import asyncio
 from contextlib import closing, contextmanager
 import json
@@ -35,7 +28,6 @@ class TestPrecisionStore:
         assert data["is_half"] is False
         assert data["sovits_dir"] == str(tmp_path / "engine")
 
-
     def test_corrupt_cache_returns_none(self, tmp_path):
         (tmp_path / "data").mkdir()
         (tmp_path / "data" / "precision.json").write_text("{not json", encoding="utf-8")
@@ -48,48 +40,30 @@ class TestPrecisionStore:
         assert read_precision_cache(tmp_path)["is_half"] is True
 
 
-class TestCalibrateEnginePrecision:
-    """Exercises scripts.run_server.calibrate_engine_precision with fake probe/restart."""
-
-    @pytest.fixture
-    def calibrate(self, tmp_path, monkeypatch):
-        import scripts.run_server as rs
-        monkeypatch.setattr("scripts.run_server.PROJECT_ROOT", tmp_path)
-        return rs.calibrate_engine_precision
-
-    def test_fp16_audible_caches_fp16(self, calibrate, tmp_path, monkeypatch):
-        probes = iter([0.5])
-        is_half, calibrated = calibrate(
-            tmp_path / "engine", True, lambda: next(probes), lambda fh: (_ for _ in ()).throw(AssertionError("no restart expected")),
-        )
-        assert is_half is True and calibrated is True
-        assert read_precision_cache(tmp_path)["is_half"] is True
-
-
-    def test_fp32_still_silent_no_cache(self, calibrate, tmp_path, monkeypatch):
-        probes = iter([0.0, 0.0])
-        is_half, calibrated = calibrate(tmp_path / "engine", True, lambda: next(probes), lambda fh: object())
-        assert is_half is False and calibrated is False
-        assert read_precision_cache(tmp_path) is None
-
-    def test_inconclusive_probe_no_cache(self, calibrate, tmp_path, monkeypatch):
-        is_half, calibrated = calibrate(tmp_path / "engine", True, lambda: None, lambda fh: object())
-        assert is_half is True and calibrated is False
-        assert read_precision_cache(tmp_path) is None
-
-    def test_fp32_silent_from_start_no_restart(self, calibrate, tmp_path, monkeypatch):
-        probes = iter([0.0])
-        restarts = []
-
-        is_half, calibrated = calibrate(tmp_path / "engine", False, lambda: next(probes), lambda fh: restarts.append(fh))
-        assert restarts == []  # already FP32 — restarting changes nothing
-        assert is_half is False and calibrated is False
+@pytest.mark.parametrize(
+    "start_half,probes,expected,cached_half,restarts_expected",
+    [
+        (True, [0.5], (True, True), True, []),
+        (True, [0.0, 0.0], (False, False), None, [False]),
+        (True, [None], (True, False), None, []),
+        (False, [0.0], (False, False), None, []),
+    ],
+)
+def test_calibrate_engine_precision_decision_table(
+    tmp_path, monkeypatch, start_half, probes, expected, cached_half, restarts_expected
+):
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
+    probe_iter, restarts = iter(probes), []
+    result = run_server.calibrate_engine_precision(
+        tmp_path / "engine", start_half, lambda: next(probe_iter), lambda fh: restarts.append(fh) or object()
+    )
+    assert result == expected
+    assert restarts == restarts_expected
+    cache = read_precision_cache(tmp_path)
+    assert cache is None if cached_half is None else cache["is_half"] is cached_half
 
 
 class TestResolveWeightFilePath:
-    """Weights can live inside the character package (project-relative) or the
-    engine dir (engine-relative); the switch flow absolutizes either form."""
-
     @staticmethod
     def _setup_path_guard(tmp_path, monkeypatch, authorized_roots=()):
         import galgame2voice.utils.path_guard as pg
@@ -187,28 +161,19 @@ class TestYamlPrecisionSync:
         assert "is_half: false" in content
 
         # 2. YAML source detection
-        dev, half, src = resolve_initial_device_and_half(tmp_path, tmp_path)
-        assert dev == "cpu"
-        assert half is False
-        assert src == "yaml"
+        assert resolve_initial_device_and_half(tmp_path, tmp_path) == ("cpu", False, "yaml")
 
         # 3. DB source detection for CPU
         db_file = self._init_precision_db(tmp_path, "cpu")
 
-        dev2, half2, src2 = resolve_initial_device_and_half(tmp_path, tmp_path)
-        assert dev2 == "cpu"
-        assert half2 is False
-        assert src2 == "db"
+        assert resolve_initial_device_and_half(tmp_path, tmp_path) == ("cpu", False, "db")
 
         # 4. Cache source detection for CPU
         write_precision_cache(tmp_path, str(tmp_path), is_half=False, device="cpu")
         with sqlite3.connect(str(db_file)) as conn:
             conn.execute("UPDATE settings SET inference_precision = 'auto' WHERE id = 1;")
 
-        dev3, half3, src3 = resolve_initial_device_and_half(tmp_path, tmp_path)
-        assert dev3 == "cpu"
-        assert half3 is False
-        assert src3 == "cache"
+        assert resolve_initial_device_and_half(tmp_path, tmp_path) == ("cpu", False, "cache")
 
 
 def _patch_run_server_endpoint(tmp_path, monkeypatch, host="127.0.0.1", port=19231):
@@ -355,7 +320,6 @@ class TestSilenceCalibrationRestart:
         )
         assert seen.get("status") is not None
         assert seen["status"]["state"] == "starting", seen["status"]
-        assert seen["status"]["state"] != "failed", seen["status"]
 
     def test_silence_calibration_reloads_weights_on_the_replacement(self, tmp_path, monkeypatch):
         peaks = iter((0.0, 0.5))
@@ -394,69 +358,34 @@ class TestSilenceCalibrationRestart:
                 "refer_language": "ja",
             })
         )
-        assert "/set_gpt_weights" in calls, {
-            "switched": switched,
-            "requests": calls,
-            "current_gpt_weights": client.current_gpt_weights,
-            "uncertain": client._model_state_uncertain,
-        }
-        assert "/set_sovits_weights" in calls, {
-            "switched": switched,
-            "requests": calls,
-            "current_sovits_weights": client.current_sovits_weights,
-            "uncertain": client._model_state_uncertain,
-        }
+        assert "/set_gpt_weights" in calls, (switched, calls)
+        assert "/set_sovits_weights" in calls, (switched, calls)
 
-    def test_silence_calibration_does_not_spawn_while_the_port_is_busy(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("port_busy", [True, False])
+    def test_silence_calibration_abort_clears_managed_state(self, tmp_path, monkeypatch, port_busy):
         spawned = []
 
         def spawn(*args, **kwargs):
             spawned.append((args, kwargs))
+            if not port_busy:
+                raise OSError("spawn failed")
             return self._remember_replacement(False)()
 
         _, engine, pid_file = self._setup_calibration_restart(
             tmp_path,
             monkeypatch,
-            port_in_use=lambda *_a, **_k: True,
+            port_in_use=lambda *_a, **_k: port_busy,
             spawn_fn=spawn,
             with_pid_file=True,
             unreachable_health=True,
         )
-        run_server._calibrate_precision_after_ready(
-            engine, self.HOST, self.PORT, True, "default", device="cuda"
-        )
-        assert spawned == [], spawned
+        run_server._calibrate_precision_after_ready(engine, self.HOST, self.PORT, True, "default", device="cuda")
+        if port_busy:
+            assert spawned == [], spawned
         assert run_server._SPAWNED_SOVITS_PROC is None
         assert run_server._SPAWNED_SOVITS_LAUNCH is None
         assert run_server._SPAWNED_SOVITS_STARTED_AT is None
         assert not pid_file.exists()
-
-        status = asyncio.run(health.engine_status_endpoint())
-        assert status["state"] == "unavailable", status
-        assert "退出" not in status["message"]
-
-    def test_silence_calibration_clears_managed_state_when_replacement_spawn_raises(
-        self, tmp_path, monkeypatch
-    ):
-        def failing_spawn(*_args, **_kwargs):
-            raise OSError("spawn failed")
-
-        _, engine, pid_file = self._setup_calibration_restart(
-            tmp_path,
-            monkeypatch,
-            port_in_use=lambda *_a, **_k: False,
-            spawn_fn=failing_spawn,
-            with_pid_file=True,
-            unreachable_health=True,
-        )
-        run_server._calibrate_precision_after_ready(
-            engine, self.HOST, self.PORT, True, "default", device="cuda"
-        )
-        assert run_server._SPAWNED_SOVITS_PROC is None
-        assert run_server._SPAWNED_SOVITS_LAUNCH is None
-        assert run_server._SPAWNED_SOVITS_STARTED_AT is None
-        assert not pid_file.exists()
-
         status = asyncio.run(health.engine_status_endpoint())
         assert status["state"] == "unavailable", status
         assert "退出" not in status["message"]
@@ -554,18 +483,12 @@ class TestSilenceCalibrationRestart:
         )
 
         assert len(probe_snapshots) == 2
-        assert probe_snapshots[0]["is_half"] is True
-        assert probe_snapshots[0]["listening"] is True
-        assert probe_snapshots[0]["sleeps_after_listening"] == [2.0]
-
-        assert probe_snapshots[1]["is_half"] is False
-        assert probe_snapshots[1]["listening"] is True
-        assert probe_snapshots[1]["port_checks"] == 4
-        assert probe_snapshots[1]["sleeps_after_listening"] == [2.0]
-
-        cached = read_precision_cache(tmp_path)
-        assert cached is not None
-        assert cached["is_half"] is False
+        first, second = probe_snapshots
+        assert (first["is_half"], first["listening"], first["sleeps_after_listening"]) == (True, True, [2.0])
+        assert (second["is_half"], second["listening"], second["port_checks"], second["sleeps_after_listening"]) == (
+            False, True, 4, [2.0]
+        )
+        assert read_precision_cache(tmp_path)["is_half"] is False
 
     def test_fp32_restart_exiting_before_port_ready_reports_restart_failure(
         self, tmp_path, monkeypatch, capsys
@@ -664,13 +587,6 @@ class TestReadinessMonitorCalibration:
 
 
 class TestProbeSynthCustomVoiceFallback:
-    """
-    Regression tests for custom voice profile fallback in _probe_synth_peak.
-    When characters/ is empty but a custom voice profile is configured in SQLite,
-    the probe must fall back to the custom voice reference audio and trigger FP32
-    precision calibration when FP16 produces silent audio.
-    """
-
     @staticmethod
     def _build_test_wav(samples: bytes, bits: int = 16, sample_rate: int = 32000, channels: int = 1) -> bytes:
         import struct
@@ -766,6 +682,15 @@ class TestProbeSynthCustomVoiceFallback:
             server.shutdown()
             server.server_close()
 
+    def _assert_audible_probe_uses(self, ref, text, lang):
+        with self._serve_tts([self._build_test_wav(b"\x00\x7f" * 1600)]) as (host, port, received):
+            peak = run_server._probe_synth_peak(host, port)
+        assert peak is not None and peak > 0.0
+        assert len(received) == 1
+        assert (received[0]["ref_audio_path"], received[0]["prompt_text"], received[0]["prompt_lang"]) == (
+            [ref], [text], [lang]
+        )
+
     def test_custom_voice_fallback_probes_and_calibrates_fp32(self, tmp_path, monkeypatch):
         ref_file = self._write_ref_wav(tmp_path / "custom_refs" / "user_sample.wav")
         self._setup_probe_env(
@@ -781,11 +706,11 @@ class TestProbeSynthCustomVoiceFallback:
         ]
         with self._serve_tts(responses) as (host, port, requests_received):
             first_peak = run_server._probe_synth_peak(host, port)
-            assert first_peak == 0.0, f"Expected 0.0 (silent), got {first_peak}"
+            assert first_peak == 0.0
             assert len(requests_received) == 1
-            assert requests_received[0]["ref_audio_path"] == [str(ref_file)]
-            assert requests_received[0]["prompt_text"] == ["カスタムボイスです。"]
-            assert requests_received[0]["prompt_lang"] == ["ja"]
+            assert (
+                requests_received[0]["ref_audio_path"], requests_received[0]["prompt_text"], requests_received[0]["prompt_lang"]
+            ) == ([str(ref_file)], ["カスタムボイスです。"], ["ja"])
 
             restarts = []
             engine_dir = tmp_path / "engine"
@@ -798,11 +723,8 @@ class TestProbeSynthCustomVoiceFallback:
             )
 
             assert restarts == [False]
-            assert final_is_half is False
-            assert calibrated is True
-            cached = read_precision_cache(tmp_path)
-            assert cached is not None
-            assert cached["is_half"] is False
+            assert (final_is_half, calibrated) == (False, True)
+            assert read_precision_cache(tmp_path)["is_half"] is False
             assert len(requests_received) == 3
 
     def test_custom_voice_fallback_no_active_uses_is_default_order(self, tmp_path, monkeypatch):
@@ -817,13 +739,7 @@ class TestProbeSynthCustomVoiceFallback:
             ],
             active_id=None,
         )
-        with self._serve_tts([self._build_test_wav(b"\x00\x7f" * 1600)]) as (host, port, requests_received):
-            peak = run_server._probe_synth_peak(host, port)
-            assert peak is not None and peak > 0.0
-            assert len(requests_received) == 1
-            assert requests_received[0]["ref_audio_path"] == [str(ref2)]
-            assert requests_received[0]["prompt_text"] == ["テキスト2"]
-            assert requests_received[0]["prompt_lang"] == ["zh"]
+        self._assert_audible_probe_uses(str(ref2), "テキスト2", "zh")
 
     def test_custom_voice_fallback_non_default_character_preferred_over_db(self, tmp_path, monkeypatch):
         alice_dir = tmp_path / "characters" / "alice"
@@ -842,13 +758,7 @@ class TestProbeSynthCustomVoiceFallback:
             profiles=[(1, "custom_char", "gpt.ckpt", "sovits.pth", str(ref_file), "DB音色です。", "ja", 1)],
             active_id=1,
         )
-        with self._serve_tts([self._build_test_wav(b"\x00\x7f" * 1600)]) as (host, port, requests_received):
-            peak = run_server._probe_synth_peak(host, port)
-            assert peak is not None and peak > 0.0
-            assert len(requests_received) == 1
-            assert requests_received[0]["ref_audio_path"] == [str(char_audio.resolve())]
-            assert requests_received[0]["prompt_text"] == ["アリスです。"]
-            assert requests_received[0]["prompt_lang"] == ["ja"]
+        self._assert_audible_probe_uses(str(char_audio.resolve()), "アリスです。", "ja")
 
     def test_custom_voice_fallback_nonexistent_audio_returns_none(self, tmp_path, monkeypatch):
         self._setup_probe_env(

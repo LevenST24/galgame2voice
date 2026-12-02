@@ -1,5 +1,3 @@
-"""Owned engine restart, truthful status and cancellation-safe recovery."""
-
 import asyncio
 import os
 from pathlib import Path
@@ -304,11 +302,6 @@ def test_failed_application_startup_keeps_nonzero_exit(engine, monkeypatch):
 
 
 def test_engine_guidance_quotes_only_names_the_settings_page_shows():
-    """Guidance tells the user which tab, button or option to use, quoting its name in 「」.
-
-    The tab was renamed from 语音与推理 to 语音服务, and messages kept the old name. Each
-    quoted name (each step of 「设置中心 → 语音服务」) must be text the page shows.
-    """
     repo = Path(__file__).resolve().parents[1]
     page = re.sub(r"<!--.*?-->", " ", (repo / "frontend" / "index.html").read_text(encoding="utf-8"), flags=re.S)
     visible = re.sub(r"<[^>]+>", " ", page)
@@ -338,7 +331,6 @@ async def test_restart_invalid_sovits_url_returns_chinese_guidance(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("port", "expected", "forbidden"), [(9880, "9881", "改回"), (19230, "改回 http://127.0.0.1:9880", "9881")])
 async def test_restart_on_a_port_held_by_another_program_does_not_call_it_an_engine(engine, monkeypatch, port, expected, forbidden):
-    """A busy port whose server does not answer like api_v2 must not be reported as a running engine."""
     monkeypatch.setattr(health, "resolve_effective_sovits_endpoint", AsyncMock(return_value=parse_sovits_endpoint(f"http://127.0.0.1:{port}", source="db")))
     monkeypatch.setattr(run_server, "is_port_in_use", lambda *args: True)
     monkeypatch.setattr(health, "_answers_like_sovits", AsyncMock(return_value=False))
@@ -366,4 +358,3 @@ async def test_answers_like_sovits_reads_the_control_endpoint(monkeypatch, statu
                         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
     assert await health._answers_like_sovits("http://127.0.0.1:8080/") is expected
     assert seen == ["/control"]
-

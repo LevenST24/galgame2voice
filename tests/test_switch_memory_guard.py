@@ -1,5 +1,3 @@
-"""The memory check before a voice switch runs only when model weights will load."""
-
 import pytest
 from httpx import ASGITransport, AsyncClient
 

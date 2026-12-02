@@ -1,5 +1,3 @@
-"""Saving a custom voice with reference audio outside GPT-SoVITS's 3~10 s range is refused up front."""
-
 import wave
 
 import pytest

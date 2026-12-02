@@ -1,5 +1,3 @@
-"""FFMPEG_PATH / FFMPEG_BIN may name the ffmpeg program or the folder holding it."""
-
 import logging
 import sys
 
