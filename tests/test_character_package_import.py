@@ -486,6 +486,31 @@ async def test_import_reports_bad_manifest_and_background_pack_in_chinese(
 
 
 @pytest.mark.asyncio
+async def test_import_program_folder_zip_skips_background_pack(tmp_path, monkeypatch):
+    """A zip laid out like the program folder holds characters/ and backgrounds/ side by side.
+
+    The background pack used to refuse the whole import, so the character in it was never added.
+    """
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    bg_manifest = {"version": 1, "work": "senren", "backgrounds": [{"id": "room", "name": "房间", "variants": {}}]}
+    payload = _make_package_bytes(
+        "zip",
+        "yoshino",
+        "芳乃",
+        prefix="characters/芳乃/",
+        extra_entries={"backgrounds/senren/manifest.json": json.dumps(bg_manifest, ensure_ascii=False).encode("utf-8")},
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        res = await client.post("/api/characters/import", params={"filename": "senren_pack.zip"}, content=payload)
+    assert res.status_code == 200, res.text
+    assert [item["name"] for item in res.json()["imported"]] == ["芳乃"]
+    assert (root / "characters" / "芳乃" / "manifest.json").is_file()
+    assert not (root / "characters" / "senren").exists()
+    _assert_temp_empty()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("exc", "code", "msg"), [
     pytest.param(OSError(errno.ENOSPC, "No space left on device"), 507, "磁盘空间不足", id="disk_full"),
     pytest.param(PermissionError(errno.EACCES, "Permission denied"), 403, "数据目录没有写入权限，角色包未能导入。请把程序文件夹移到有写入权限的位置后重试。", id="permission_denied"),
