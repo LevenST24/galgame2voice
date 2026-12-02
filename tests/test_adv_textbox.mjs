@@ -651,3 +651,37 @@ test('textbox: re-paired subtitle pages still fit the box', () => {
   assert.equal(shown.join(''), line.ja);
   for (const page of shown) assert.ok(fitsSubtitle(page), `subtitle page too long: ${page}`);
 });
+
+test('textbox: pasting past the 4000-character limit tells the player the rest was cut', () => {
+  const container = new FakeElement();
+  const notices = [];
+  createTextbox(container, {
+    getSettings: () => ({ primary: 'zh', subtitle: 'ja' }),
+    onNotice: message => notices.push(message),
+  });
+  const textarea = container.querySelector('.adv-player-textarea');
+  assert.equal(textarea.maxLength, 4000);
+  const paste = text => textarea.dispatchEvent({
+    type: 'paste',
+    clipboardData: { getData: type => (type === 'text/plain' || type === 'text' ? text : '') },
+  });
+
+  textarea.value = '前面写的';
+  textarea.selectionStart = textarea.selectionEnd = 4;
+  paste('字'.repeat(3996));
+  assert.deepEqual(notices, [], 'a paste that fits exactly stays quiet');
+
+  // Selected text is replaced, so it frees room.
+  textarea.selectionStart = 0;
+  textarea.selectionEnd = 4;
+  paste('字'.repeat(4000));
+  assert.deepEqual(notices, []);
+
+  textarea.selectionStart = textarea.selectionEnd = 4;
+  paste('😀'.repeat(1999));
+  textarea.value = '前面写的' + '😀'.repeat(1998);
+  textarea.dispatchEvent({ type: 'input', inputType: 'insertFromPaste' });
+  assert.equal(notices.length, 1, 'emoji count as two UTF-16 units, as the browser counts them');
+  assert.match(notices[0], /4000/);
+  assert.match(notices[0], /粘贴/);
+});

@@ -1317,6 +1317,20 @@ test('ADV player input: textarea has maxLength 4000 and sending > 4000 chars tri
   assert.ok(toasts.some(item => item.msg === '单次发送内容不能超过 4000 字，请删减后再发送。'));
 });
 
+test('ADV player input: a paste past maxLength shows one toast that the rest was cut', async t => {
+  const h = setup(t);
+  const toasts = document.createElement('div'); toasts.id = 'toastRoot'; document.body.appendChild(toasts);
+  t.after(() => { for (const toast of toasts.children) clearTimeout(toast._timer); });
+  h.app.adv.textbox.enterInput({ canSend: true });
+  const textarea = h.dom.advRoot.querySelector('.adv-player-textarea');
+  const paste = text => textarea.dispatchEvent({ type: 'paste', clipboardData: { getData: () => text } });
+  paste('长'.repeat(4000));
+  assert.equal(toasts.children.length, 0);
+  paste('长'.repeat(4001));
+  assert.equal(toasts.children.length, 1);
+  assert.equal(toasts.children[0].textContent, '输入框最多 4000 字，粘贴内容超出的部分没有放进去。');
+});
+
 test('getErrorMessage: FastAPI 422 prompt validation errors return specific character length / empty guidance', () => {
   const longError = fastapiDetail('string_too_long', 'prompt', 'String should have at most 4000 characters', { max_length: 4000 });
   assert.equal(getErrorMessage(longError, 'HTTP 422'), '单次发送内容不能超过 4000 字，请删减后再发送。');

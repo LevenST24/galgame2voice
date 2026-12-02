@@ -15,7 +15,7 @@ import { normalizePortrait, resolveSpriteState } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
-import { needsModelSettings } from '../ui.js';
+import { needsModelSettings, showToast } from '../ui.js';
 
 const MAX_TIMELINE_TURNS = 5;
 
@@ -133,6 +133,7 @@ export function mountAdv(dom, deps) {
     isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen),
     onAdvance: () => action('advance'),
     onSend: text => !controller.busy && controller.send(text),
+    onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
       player.beginPlayerEdit();

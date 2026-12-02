@@ -76,6 +76,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => void} [opts.onAdvance]
  * @param {(text: string) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
+ * @param {(message: string) => void} [opts.onNotice]
  * @param {(action: string, data?: any) => void} [opts.onAction]
  * @param {any} [opts.clock]
  * @param {(query: string) => any} [opts.matchMedia]
@@ -470,6 +471,15 @@ export function createTextbox(container, opts = {}) {
 
   listen(textareaEl, 'input', () => {
     opts.onAction?.('player_edit');
+  });
+
+  // maxLength makes the browser drop whatever a paste brings past the limit without a word.
+  listen(textareaEl, 'paste', (e) => {
+    const pasted = String(e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+    const selected = Math.max(0, (textareaEl.selectionEnd ?? 0) - (textareaEl.selectionStart ?? 0));
+    if (textareaEl.value.length - selected + pasted.length > textareaEl.maxLength) {
+      opts.onNotice?.(`输入框最多 ${textareaEl.maxLength} 字，粘贴内容超出的部分没有放进去。`);
+    }
   });
 
   function trySend() {
