@@ -17,6 +17,7 @@ from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MAX_SECONDS,
     REFERENCE_AUDIO_MIN_SECONDS,
 )
+from galgame2voice.text_encoding import decode_text
 
 # A work id is the background pack folder name; characters declare which work they belong to.
 CHARACTER_WORK_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -93,14 +94,22 @@ class ManifestTooLargeError(ValueError):
 
 
 def read_manifest_text(path: Path) -> str:
+    """Reads a pack's JSON file saved as UTF-8, UTF-16 or ANSI (GBK) by a Windows editor."""
     if path.stat().st_size > MAX_MANIFEST_BYTES:
         raise ManifestTooLargeError("manifest.json 太大（超过 1 MiB），不是正常的角色包清单")
-    return path.read_text(encoding="utf-8-sig")
+    with path.open("rb") as fh:
+        return decode_text(fh.read())
+
+
+def text_encoding_error(filename: str) -> str:
+    return f"{filename} 的文字编码无法识别，请用记事本打开后“另存为”，编码选 UTF-8"
 
 
 def manifest_json_error(exc: Exception) -> str:
     if isinstance(exc, ManifestTooLargeError):
         return "manifest.json 太大（超过 1 MiB），不是正常的角色包清单"
+    if isinstance(exc, UnicodeDecodeError):
+        return text_encoding_error("manifest.json")
     if isinstance(exc, json.JSONDecodeError):
         return f"manifest.json 不是有效的 JSON（第 {exc.lineno} 行附近）"
     return "manifest.json 不是有效的 JSON"
