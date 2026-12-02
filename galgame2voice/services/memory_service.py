@@ -104,17 +104,20 @@ _BA_PLACE_BOUNDARY = "去到来在进的家个"
 # 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
 # (我可能喜欢, 我才不喜欢) would store a like the player did not state.
 _PREFERENCE_ADVERB = r"(?:现在|还是|也)"
-# 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了 / 我喜欢过你: 上, 死 and 过 belong
-# to the verb. They do only before 了 or a pronoun, so 我喜欢上海, 我喜欢上网, 我讨厌死亡,
-# 我喜欢过年 and 我喜欢过山车 keep theirs.
-_VERB_COMPLEMENT = r"(?:上了|上(?=[你您他她它])|死(?=[你您他她它了])|过(?=[你您他她它]))?"
+# 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了 / 我喜欢过你: 上 (after 喜欢),
+# 死 and 过 belong to the verb. They do only before 了 or a pronoun, so 我喜欢上海,
+# 我喜欢上网, 我讨厌上你的当, 我讨厌死亡, 我喜欢过年 and 我喜欢过山车 keep theirs.
+_OBJECT_AHEAD = r"(?=[^\s,，。！!？?~])"
+_DIE_OR_GUO = r"死了" + _OBJECT_AHEAD + r"|死(?=[你您他她它了])|过(?=[你您他她它])"
+_LIKE_COMPLEMENT = r"(?:上了" + _OBJECT_AHEAD + r"|上(?=[你您他她它了])|" + _DIE_OR_GUO + r")?"
+_DISLIKE_COMPLEMENT = r"(?:" + _DIE_OR_GUO + r")?"
 _LIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _VERB_COMPLEMENT
-    + r"|我超爱|我的爱好是|我平时喜欢" + _VERB_COMPLEMENT + r")"
+    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _LIKE_COMPLEMENT
+    + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_COMPLEMENT + r")"
 )
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌" + _VERB_COMPLEMENT
+    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌" + _DISLIKE_COMPLEMENT
     + r"|我吃不了|我受不了)"
 )
 
@@ -138,7 +141,7 @@ def _trailing_ba_is_the_word(value: str) -> bool:
 # Only with 了, so 我讨厌等很久 keeps what it says.
 _RE_PREFERENCE_DURATION_TAIL = re.compile(
     r"(?:很久很久|好久好久|很久|好久|好多年|很多年|好几年|很长时间|好长时间|很长一段时间|这么久|这么多年)"
-    r"了[" + _PREFERENCE_TRAILING_PARTICLES + r"]*$"
+    r"了[" + _PREFERENCE_TRAILING_PARTICLES + r"吧]*$"
 )
 
 
@@ -299,6 +302,8 @@ class MemoryService:
             # keeps the old key, so a row already stored under it still replaces.
             # A longer fact keeps the rest, so it no longer overwrites a different one.
             sanitized_key_suffix = _RE_KEY_SUFFIX_CHARS.sub("", sanitized_val)
+            if pat["category"] in ("preference", "taboo") and sanitized_key_suffix in _PREFERENCE_ABOUT_THE_CHARACTER:
+                return None
             if not sanitized_key_suffix:
                 sanitized_key_suffix = "item"
             key = f"{pat.get('key_prefix', 'fact_')}{sanitized_key_suffix}"
