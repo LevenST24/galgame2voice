@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { initEngineDirectory } from '../frontend/src/controllers/engine_directory.js';
 
-function setup(fetch) {
+function setup(fetch, openDashboard) {
   globalThis.fetch = fetch;
   const events = {};
   const dom = {
@@ -12,170 +12,143 @@ function setup(fetch) {
   };
   const notifications = [];
   let invalidated = 0;
-  const controller = initEngineDirectory(dom, (...args) => notifications.push(args), () => invalidated++);
-  return { dom, events, notifications, controller, invalidations: () => invalidated };
+  const controller = initEngineDirectory(dom, (...args) => notifications.push(args), () => invalidated++,
+    ...(openDashboard ? [openDashboard] : []));
+  const type = value => { dom.gSovitsDirectory.value = value; events.input(); };
+  return { dom, notifications, controller, type, invalidations: () => invalidated,
+    value: () => dom.gSovitsDirectory.value, status: () => dom.gSovitsDirectoryStatus.textContent };
 }
 const response = (data, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => data });
+const held = completions => () => new Promise(resolve => completions.push(resolve));
 let passed = 0;
+const scenario = async body => { await body(); passed++; };
 
-{
-  const test = setup(async () => response({ directory: 'D:/voice', message: 'ready' }));
-  await test.controller.load();
-  assert.equal(test.dom.gSovitsDirectory.value, 'D:/voice');
-  assert.equal(test.dom.gSovitsDirectoryStatus.textContent, 'ready');
-  test.dom.gSovitsDirectory.value = 'unsaved';
-  test.events.input();
-  await test.controller.load();
-  assert.equal(test.dom.gSovitsDirectory.value, 'unsaved');
-  passed++;
-}
-{
-  let complete;
-  const test = setup(() => new Promise(resolve => { complete = resolve; }));
-  const pending = test.controller.load();
-  test.dom.gSovitsDirectory.value = 'edited while loading';
-  test.events.input();
-  complete(response({ directory: 'stale' }));
-  await pending;
-  assert.equal(test.dom.gSovitsDirectory.value, 'edited while loading');
-  passed++;
-}
-{
+await scenario(async () => {
+  const t = setup(async () => response({ directory: 'D:/voice', message: 'ready' }));
+  await t.controller.load();
+  assert.equal(t.value(), 'D:/voice');
+  assert.equal(t.status(), 'ready');
+  t.type('unsaved');
+  await t.controller.load();
+  assert.equal(t.value(), 'unsaved');
+});
+await scenario(async () => {
   const completions = [];
-  const test = setup(() => new Promise(resolve => completions.push(resolve)));
-  const first = test.controller.load();
-  const second = test.controller.load();
+  const t = setup(held(completions));
+  const pending = t.controller.load();
+  t.type('edited while loading');
+  completions[0](response({ directory: 'stale' }));
+  await pending;
+  assert.equal(t.value(), 'edited while loading');
+});
+await scenario(async () => {
+  const completions = [];
+  const t = setup(held(completions));
+  const first = t.controller.load();
+  const second = t.controller.load();
   completions[1](response({ directory: 'new' }));
   await second;
   completions[0](response({ directory: 'old' }));
   await first;
-  assert.equal(test.dom.gSovitsDirectory.value, 'new');
-  passed++;
-}
-{
+  assert.equal(t.value(), 'new');
+});
+await scenario(async () => {
   const requests = [];
-  const test = setup(async (url, options) => {
+  const t = setup(async (url, options) => {
     requests.push({ url, body: JSON.parse(options.body) });
     return response({ selected_path: 'D:/chosen' });
   });
-  await test.controller.browse();
-  assert.equal(test.dom.gSovitsDirectory.value, 'D:/chosen');
+  await t.controller.browse();
+  assert.equal(t.value(), 'D:/chosen');
   // A picked folder saves itself right after the pick.
   assert.equal(requests.length, 2);
   assert.equal(requests[0].body.file_type, 'directory');
   assert.deepEqual(requests[1], { url: '/api/system/sovits-directory', body: { directory: 'D:/chosen' } });
-  assert.equal(test.dom.gBrowseSovitsDirectory.disabled, false);
-  passed++;
+  assert.equal(t.dom.gBrowseSovitsDirectory.disabled, false);
+});
+// An unavailable dialog says so instead of looking like a cancel; a plain cancel stays quiet.
+for (const [answer, check] of [
+  [{ selected_path: '', picker_unavailable: true }, notifications => {
+    assert.equal(notifications.length, 1);
+    assert.match(notifications[0][0], /无法打开文件夹选择窗口/);
+    assert.match(notifications[0][0], /粘贴/);
+  }],
+  [{ selected_path: '' }, notifications => assert.equal(notifications.length, 0)],
+]) {
+  await scenario(async () => {
+    const t = setup(async () => response(answer));
+    t.dom.gSovitsDirectory.value = 'keep current';
+    await t.controller.browse();
+    assert.equal(t.value(), 'keep current');
+    check(t.notifications);
+  });
 }
-{
-  // The dialog could not open at all: say so instead of looking like a cancel.
-  const test = setup(async () => response({ selected_path: '', picker_unavailable: true }));
-  test.dom.gSovitsDirectory.value = 'keep current';
-  await test.controller.browse();
-  assert.equal(test.dom.gSovitsDirectory.value, 'keep current');
-  assert.equal(test.notifications.length, 1);
-  assert.match(test.notifications[0][0], /无法打开文件夹选择窗口/);
-  assert.match(test.notifications[0][0], /粘贴/);
-  passed++;
-}
-{
-  const test = setup(async () => response({ selected_path: '' }));
-  test.dom.gSovitsDirectory.value = 'keep current';
-  await test.controller.browse();
-  assert.equal(test.dom.gSovitsDirectory.value, 'keep current');
-  assert.equal(test.notifications.length, 0);
-  passed++;
-}
-{
-  const test = setup(async (url, options) => {
+await scenario(async () => {
+  const t = setup(async (url, options) => {
     assert.equal(url, '/api/system/sovits-directory');
     assert.equal(options.method, 'PUT');
     assert.deepEqual(JSON.parse(options.body), { directory: 'D:/chosen' });
     return response({ directory: 'D:/canonical', message: 'saved' });
   });
-  test.dom.gSovitsDirectory.value = ' D:/chosen ';
-  await test.controller.save();
-  assert.equal(test.dom.gSovitsDirectory.value, 'D:/canonical');
-  assert.equal(test.invalidations(), 1);
-  assert.equal(test.notifications.at(-1)[1], 'success');
-  assert.equal(test.dom.gSaveSovitsDirectory.disabled, false);
-  passed++;
-}
-{
-  const test = setup(async () => response({ detail: '引擎缺少运行环境，请选择完整集成包' }, false));
-  test.dom.gSovitsDirectory.value = 'D:/incomplete';
-  await test.controller.save();
-  assert.equal(test.dom.gSovitsDirectory.value, 'D:/incomplete');
-  assert.equal(test.invalidations(), 0);
-  assert.match(test.dom.gSovitsDirectoryStatus.textContent, /完整集成包/);
-  assert.equal(test.dom.gSaveSovitsDirectory.disabled, false);
-  passed++;
-}
-{
-  let complete;
-  const test = setup(() => new Promise(resolve => { complete = resolve; }));
-  test.dom.gSovitsDirectory.value = 'D:/saved';
-  const pending = test.controller.save();
-  test.dom.gSovitsDirectory.value = 'D:/next unsaved';
-  test.events.input();
-  complete(response({ directory: 'D:/saved', message: 'saved' }));
+  t.dom.gSovitsDirectory.value = ' D:/chosen ';
+  await t.controller.save();
+  assert.equal(t.value(), 'D:/canonical');
+  assert.equal(t.invalidations(), 1);
+  assert.equal(t.notifications.at(-1)[1], 'success');
+  assert.equal(t.dom.gSaveSovitsDirectory.disabled, false);
+});
+await scenario(async () => {
+  const t = setup(async () => response({ detail: '引擎缺少运行环境，请选择完整集成包' }, false));
+  t.dom.gSovitsDirectory.value = 'D:/incomplete';
+  await t.controller.save();
+  assert.equal(t.value(), 'D:/incomplete');
+  assert.equal(t.invalidations(), 0);
+  assert.match(t.status(), /完整集成包/);
+  assert.equal(t.dom.gSaveSovitsDirectory.disabled, false);
+});
+await scenario(async () => {
+  const completions = [];
+  const t = setup(held(completions));
+  t.dom.gSovitsDirectory.value = 'D:/saved';
+  const pending = t.controller.save();
+  t.type('D:/next unsaved');
+  completions[0](response({ directory: 'D:/saved', message: 'saved' }));
   await pending;
-  assert.equal(test.dom.gSovitsDirectory.value, 'D:/next unsaved');
-  assert.equal(test.invalidations(), 1);
-  assert.match(test.dom.gSovitsDirectoryStatus.textContent, /尚未保存/);
-  passed++;
-}
-{
+  assert.equal(t.value(), 'D:/next unsaved');
+  assert.equal(t.invalidations(), 1);
+  assert.match(t.status(), /尚未保存/);
+});
+await scenario(async () => {
   let requested = false;
-  const test = setup(async () => { requested = true; });
-  test.dom.gSovitsDirectory.value = '  ';
-  const saved = await test.controller.save();
-  assert.equal(saved, false);
+  const t = setup(async () => { requested = true; });
+  t.dom.gSovitsDirectory.value = '  ';
+  assert.equal(await t.controller.save(), false);
   assert.equal(requested, false);
-  assert.equal(test.notifications.at(-1)[1], 'error');
-  passed++;
-}
-{
-  const test = setup(async (url, options = {}) => {
-    if (options.method === 'PUT') return response({ directory: 'D:/voice-new', message: 'saved' });
-    return response({ directory: 'D:/voice', message: 'ready' });
-  });
-  await test.controller.load();
-  assert.equal(test.controller.isDirty(), false);
-  test.dom.gSovitsDirectory.value = '  D:/voice  ';
-  test.events.input();
-  assert.equal(test.controller.isDirty(), false, 'same trimmed directory as server is not dirty');
-  test.dom.gSovitsDirectory.value = 'D:/voice-new';
-  test.events.input();
-  assert.equal(test.controller.isDirty(), true);
-  assert.equal(await test.controller.save(), true);
-  assert.equal(test.controller.isDirty(), false);
-  passed++;
-}
-{
-  globalThis.fetch = async () => response({ directory: 'D:/canonical', message: 'saved' });
-  const dom = {
-    gSovitsDirectory: { value: 'D:/chosen', addEventListener() {} },
-    gSovitsDirectoryStatus: { textContent: '' },
-    gBrowseSovitsDirectory: { disabled: false, addEventListener() {} },
-    gSaveSovitsDirectory: { disabled: false, addEventListener() {} },
-  };
-  const notifications = [];
+  assert.equal(t.notifications.at(-1)[1], 'error');
+});
+await scenario(async () => {
+  const t = setup(async (url, options = {}) => response(options.method === 'PUT'
+    ? { directory: 'D:/voice-new', message: 'saved' } : { directory: 'D:/voice', message: 'ready' }));
+  await t.controller.load();
+  assert.equal(t.controller.isDirty(), false);
+  t.type('  D:/voice  ');
+  assert.equal(t.controller.isDirty(), false, 'same trimmed directory as server is not dirty');
+  t.type('D:/voice-new');
+  assert.equal(t.controller.isDirty(), true);
+  assert.equal(await t.controller.save(), true);
+  assert.equal(t.controller.isDirty(), false);
+});
+await scenario(async () => {
   let openedDashboard = 0;
-  const controller = initEngineDirectory(
-    dom,
-    (...args) => notifications.push(args),
-    () => {},
-    () => { openedDashboard += 1; },
-  );
-  await controller.save();
-  const last = notifications.at(-1);
+  const t = setup(async () => response({ directory: 'D:/canonical', message: 'saved' }), () => { openedDashboard += 1; });
+  t.dom.gSovitsDirectory.value = 'D:/chosen';
+  await t.controller.save();
+  const last = t.notifications.at(-1);
   assert.equal(last[1], 'success');
   assert.equal(last[2]?.actionLabel, '前往运行状态');
   assert.equal(typeof last[2]?.onAction, 'function');
   last[2].onAction();
   assert.equal(openedDashboard, 1);
-  passed++;
-}
+});
 
 console.log(`Engine directory: ${passed} scenarios passed`);
