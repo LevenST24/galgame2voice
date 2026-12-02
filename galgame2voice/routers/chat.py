@@ -323,7 +323,9 @@ class ImportedMessage(BaseModel):
 
 
 class ImportedSession(BaseModel):
-    id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH, pattern=r"^s_import_[a-zA-Z0-9_]+$")
+    # s_import_ for a backup file; a browser's own chat id when it puts back a chat saved by another
+    # install's database (the import still refuses an id this database already has).
+    id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH, pattern=r"^s_[a-zA-Z0-9_]+$")
     title: str = Field(max_length=200)
     messages: list[ImportedMessage] = Field(max_length=10000)
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -372,6 +374,7 @@ class ChatImportRequest(BaseModel):
 async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     """Restore model context as well as browser display, without overwriting IDs."""
     restored_sessions: list[dict[str, Any]] = []
+    message_ids: dict[str, list[int]] = {}
     async with get_db() as conn, immediate_transaction(conn):
         profile_rows = await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall()
         profiles_by_name: dict[str, int | None] = {}
@@ -405,9 +408,12 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
                   json.dumps([line.to_persisted_dict() for line in message.lines], ensure_ascii=False) if message.lines is not None else None)
                  for message in session.messages],
             )
+            # The browser swaps the other database's message ids in its copy for these, in order.
+            rows = await (await conn.execute("SELECT id FROM messages WHERE session_id = ? ORDER BY id", (session.id,))).fetchall()
+            message_ids[session.id] = [int(row["id"]) for row in rows]
             if voice_profile_id is not None:
                 restored_sessions.append({"id": session.id, "voice_profile_id": voice_profile_id})
-    return {"status": "ok", "count": len(req.sessions), "restored_sessions": restored_sessions}
+    return {"status": "ok", "count": len(req.sessions), "restored_sessions": restored_sessions, "message_ids": message_ids}
 
 
 @router.get("/api/chat/export", summary="Export complete portable chat history")

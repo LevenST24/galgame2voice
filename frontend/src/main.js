@@ -35,7 +35,8 @@ import { initAuthInterceptor, promptConsoleToken } from './auth.js';
 import { createSettingsCenter } from './controllers/settings_center.js';
 import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
-import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId } from './session_api.js';
+import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
+  reserveSessionImport, forgetDeletedSessions } from './session_api.js';
 import { serverTimestamp, normalizeLines, pickSettings } from './session_data.js';
 import { openModal, closeModal, closeAllModals, hasOpenModal, initSettingsUi, onModalChange } from './settings_ui.js';
 
@@ -1009,6 +1010,46 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     sessionSyncInFlight = { gen, promise };
     return promise;
   }
+  // A chat this server doesn't list but whose messages carry server ids was saved by another
+  // database: a new install folder, or an older data folder restored. Only this browser has its
+  // history, so put it on this server under the same id before a reply or a settings save starts
+  // the chat over empty there (the next sync would then replace the browser copy with that).
+  /** @param {import('./session_data.js').ChatSession} session @returns {Promise<boolean>} whether this server now has the history */
+  async function importChatFromAnotherDatabase(session) {
+    const saved = session.messages.filter((m) => extractServerId(m) !== null);
+    let release = null;
+    try {
+      release = reserveSessionImport([session.id]);
+      const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions: [{ id: session.id, title: session.title, settings: session.settings,
+          created_at: session.createdAt, updated_at: session.updatedAt,
+          messages: saved.map((m) => ({ role: m.role, content: m.content, japanese: m.japanese || '', ts: m.ts, lines: m.lines })) }] }) },
+      { timeoutMs: 60000 });
+      const ids = response?.message_ids?.[session.id];
+      if (!Array.isArray(ids) || ids.length !== saved.length) return false;
+      forgetDeletedSessions([session.id]);
+      // Swap the other database's ids for this one's, so paging, retries and the next history
+      // read pair each message (and its recording) with its own row.
+      const newIds = new Map();
+      saved.forEach((m, i) => {
+        newIds.set(extractServerId(m), ids[i]);
+        if (/^m_\d+$/.test(m.id)) m.id = `m_${ids[i]}`;
+        m.serverMessageId = ids[i];
+      });
+      for (const m of session.messages) {
+        if (isUnpersistedLocalReply(m) && newIds.has(m.serverUserMessageId)) m.serverUserMessageId = newIds.get(m.serverUserMessageId);
+      }
+      session.hasMoreHistory = false;
+      session.oldestMessageId = ids[0] ?? null;
+      saveState();
+      return true;
+    } catch (err) {
+      console.debug('Failed to import a chat saved by another database:', err);
+      return false;
+    } finally {
+      release?.();
+    }
+  }
   async function runSyncSessions(gen) {
     const isStale = () => gen !== _syncSessionsGen;
     try {
@@ -1114,6 +1155,19 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         if (!storageChangedByAnotherPage()) persistSession(s).catch(() => {});
       } else {
         for (const rem of state.sessions) { markInterruptedPrompt(rem); if (rem.unconfirmedSettingsVersion) unconfirmedLocalSessions.push(rem); }
+      }
+      const listedIds = new Set(backendSessions.map((bs) => bs.id));
+      for (const session of state.sessions) {
+        if (listedIds.has(session.id) || !session.messages?.some((m) => extractServerId(m) !== null)) continue;
+        // Character ids are per database too: the saved id may now name a different character.
+        session.settings.voiceProfileId = null;
+        session.settings.advOutfit = '';
+        if (!(await importChatFromAnotherDatabase(session))) {
+          // Not on this server: a settings save now would start it there empty.
+          const index = unconfirmedLocalSessions.indexOf(session);
+          if (index !== -1) unconfirmedLocalSessions.splice(index, 1);
+        }
+        if (isStale()) break;
       }
       const curActive = getActive();
       if (curActive && (!curActive.messages || curActive.messages.length === 0 || sessionsBehindServer.has(curActive.id))) {

@@ -225,3 +225,31 @@ async def test_import_sanitizes_invalid_act_values_without_dropping_lines(tmp_pa
         backup = (await client.get("/api/chat/export")).json()
         session = next(s for s in backup["sessions"] if s["id"] == "s_import_invalid_act")
         assert session["messages"][1]["lines"] == expected_lines
+
+
+@pytest.mark.asyncio
+async def test_browser_keeps_its_chat_id_when_it_puts_an_old_chat_on_a_new_install(tmp_path, monkeypatch):
+    """A new install folder starts an empty database; the browser still holds chats saved by the old one."""
+    db = await _init_backup_db(tmp_path, monkeypatch, "reinstall.db")
+    async with get_db(db) as conn, immediate_transaction(conn):
+        await conn.execute("INSERT INTO sessions(id, title) VALUES ('s_other', '别的对话')")
+        await conn.execute("INSERT INTO messages(session_id, role, content_chinese) VALUES ('s_other', 'user', '先说的')")
+    chat = {
+        "id": "s_mx1old_abc123", "title": "和芳乃的约定", "settings": {"voiceProfileId": 2, "temperature": 0.8},
+        "messages": [
+            {"role": "user", "content": "芳乃，明天一起去神社吧"},
+            {"role": "assistant", "content": "好的，我等你。", "japanese": "はい、待っています。"},
+        ],
+    }
+    async with _app_client() as client:
+        result = await client.post("/api/chat/import", json={"sessions": [chat]})
+        assert result.status_code == 200, result.text
+        assert result.json()["restored_sessions"] == []
+        history = (await client.get("/api/chat/history", params={"session_id": "s_mx1old_abc123"})).json()["messages"]
+        assert [m["content_chinese"] for m in history] == ["芳乃，明天一起去神社吧", "好的，我等你。"]
+        assert result.json()["message_ids"] == {"s_mx1old_abc123": [m["id"] for m in history]}
+        listed = (await client.get("/api/chat/sessions")).json()["sessions"]
+        row = next(s for s in listed if s["id"] == "s_mx1old_abc123")
+        assert row["voice_profile_id"] is None and row["settings"]["voiceProfileId"] is None
+        again = await client.post("/api/chat/import", json={"sessions": [chat]})
+        assert again.status_code == 409
