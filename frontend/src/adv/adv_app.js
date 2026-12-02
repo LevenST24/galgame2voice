@@ -736,7 +736,10 @@ export function mountAdv(dom, deps) {
     syncControls();
   }
   function unhide() {
+    // Show the window before laying out: hidden (display: none) it measures 0 wide.
+    textbox.setHidden(false);
     player.unhide();
+    flushRelayout();
     restoreSprite();
   }
   const shortcuts = createShortcuts(stage.stage, {
@@ -924,6 +927,7 @@ export function mountAdv(dom, deps) {
       // Reflow presentation only; no activate/live announcement/acting/voice replay.
       player.repaginate();
       textbox.reflow({ pageIndex: player.page });
+      if (player.hidden) relayoutLine = currentLine;
     }
     textbox.refreshSettings();
     if (backlog) {
@@ -1048,6 +1052,8 @@ export function mountAdv(dom, deps) {
   const RELAYOUT_STATES = ['revealing', 'waiting_advance', 'waiting_audio'];
   function relayout() {
     if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
+    // A hidden window measures 0 wide; lay the page out once it is shown again.
+    if (player.hidden) { relayoutLine = currentLine; return; }
     relayoutLine = null;
     const wasRevealing = player.state === 'revealing';
     player.repaginate();
