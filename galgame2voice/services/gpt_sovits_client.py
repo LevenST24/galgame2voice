@@ -446,6 +446,21 @@ class GptSovitsClient:
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
+    async def forget_models_if_engine_stopped(self) -> None:
+        """Probe a player-run engine that holds a voice so a stop is noticed.
+
+        A package started on the same port answers /tts with its own default model,
+        so only check_health's connection loss can tell the next line to load the
+        character's weights again. The app watches the engines it starts itself.
+        """
+        if self.server is not None or self.lock.locked():
+            return
+        if not (self.current_gpt_weights or self.current_sovits_weights):
+            return
+        if get_managed_launch_for_url(self.base_url) is not None:
+            return
+        await self.check_health()
+
     async def control(self, command: str = "restart") -> dict[str, Any]:
         """Sends control command to GPT-SoVITS service."""
         if command in {"restart", "exit"}:
@@ -1125,6 +1140,25 @@ async def reload_gpt_sovits_client_base_url(new_url: str) -> None:
     """Hot-updates the singleton's endpoint (called when settings console saves gpt_sovits_url)."""
     client = get_gpt_sovits_client()
     await client.set_base_url(new_url)
+
+
+ENGINE_WATCH_INTERVAL_SECONDS = 5.0
+
+
+async def watch_player_engine(
+    interval: float = ENGINE_WATCH_INTERVAL_SECONDS,
+    client: GptSovitsClient | None = None,
+) -> None:
+    """Runs for the app's lifetime; see GptSovitsClient.forget_models_if_engine_stopped."""
+    while True:
+        await asyncio.sleep(interval)
+        target = client if client is not None else _global_gpt_sovits_client
+        if target is None:
+            continue
+        try:
+            await target.forget_models_if_engine_stopped()
+        except Exception as exc:
+            logger.debug("Engine watch probe failed: %s", exc)
 
 
 async def close_gpt_sovits_client() -> None:
