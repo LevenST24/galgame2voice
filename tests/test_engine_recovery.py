@@ -48,6 +48,7 @@ def engine(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("log, keyword", [
     ("RuntimeError: CUDA out of memory", "CPU"),
+    ("torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB", "CPU"),
     ("ModuleNotFoundError: no module named torch", "runtime"),
     ("DLL load failed", "runtime"),
     ("FileNotFoundError: private-file.ckpt", "角色与会话"),
@@ -70,7 +71,8 @@ def test_engine_log_guidance_hides_raw_errors(tmp_path, log, keyword):
      '"runtime\\lib\\site-packages\\torch\\lib\\cufft64_10.dll" or one of its dependencies.', True),
     ("RuntimeError: [enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: "
      "not enough memory: you tried to allocate 268435456 bytes.", False),
-], ids=["winerror-1455-zh", "winerror-1455-en", "cpu-allocator"])
+    ('  File "TTS.py", line 300, in init_vits_weights\nMemoryError', False),
+], ids=["winerror-1455-zh", "winerror-1455-en", "cpu-allocator", "memory-error"])
 def test_engine_memory_shortage_does_not_suggest_cpu_mode(tmp_path, log, virtual_memory):
     """A paging-file shortage hits while torch loads, whatever the device; the CPU allocator
     failure is already in CPU mode. Either way the player needs memory, not CPU mode."""
