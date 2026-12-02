@@ -1,21 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fakeDocument } from './helpers/adv_dom.mjs';
+import { providerSettingsForm } from './helpers/js_a_cases.mjs';
 
 const ok = data => ({ ok: true, status: 200, json: async () => data });
 const DEEPSEEK = { id: 'deepseek', name: 'DeepSeek', api_base_url: 'https://api.deepseek.com/v1', chat_model: 'deepseek-chat' };
 
-// A provider settings controller on a fresh fake document; restores document, fetch and confirm afterwards.
-async function providerForm(t, { fetch, confirm, ids, tags = [], options = {} }) {
-  const prev = [globalThis.document, globalThis.fetch, globalThis.confirm];
-  const doc = fakeDocument();
-  globalThis.document = doc;
-  globalThis.confirm = confirm;
-  globalThis.fetch = fetch;
-  const { createProviderSettingsController } = await import('../frontend/src/controllers/provider_settings.js');
-  const dom = Object.fromEntries(ids.map((key, index) => [key, doc.createElement(tags[index] || 'div')]));
-  const controller = createProviderSettingsController(dom, options);
-  t.after(() => { controller.dispose(); [globalThis.document, globalThis.fetch, globalThis.confirm] = prev; });
+// The provider form with its providers loaded and DeepSeek selected.
+async function providerForm(t, setup) {
+  const { dom, controller } = await providerSettingsForm(t, setup);
   await controller.loadProviders();
   dom.gProvider.value = 'deepseek';
   return { dom, controller };
@@ -31,7 +23,7 @@ test('a saved API key can be cleared from the provider form', async (t) => {
       if (url === '/api/providers/deepseek/api_key' && init.method === 'DELETE') keySaved = false;
       return ok({ providers: [{ ...DEEPSEEK, api_key: keySaved ? 'sk-****3456' : '', is_active: true }], presets: [] });
     },
-    ids: ['gProvider', 'gApiKey', 'gKeyStatusText', 'gBtnClearKey'], tags: ['select', 'input', 'span', 'button'],
+    fields: { gProvider: 'select', gApiKey: 'input', gKeyStatusText: 'span', gBtnClearKey: 'button' },
   });
   controller.renderLoadedProvider(false);
   assert.equal(dom.gBtnClearKey.classList.contains('hidden'), false);
@@ -54,7 +46,7 @@ test('nothing is cleared when the question is declined', async (t) => {
       calls.push(`${init.method || 'GET'} ${url}`);
       return ok({ providers: [{ id: 'deepseek', name: 'DeepSeek', chat_model: 'deepseek-chat', api_key: 'sk-****3456', is_active: false }], presets: [] });
     },
-    ids: ['gProvider', 'gBtnClearKey'], tags: ['select', 'button'],
+    fields: { gProvider: 'select', gBtnClearKey: 'button' },
   });
   await controller.clearStoredKey();
   assert.equal(calls.some((c) => c.startsWith('DELETE')), false);
@@ -74,7 +66,7 @@ test('clearing aborts in-flight test, locks saving, syncs UI if reload fails, an
         { id: 'custom', name: '自定义模型', api_base_url: 'http://127.0.0.1:11434/v1', chat_model: 'llama3', api_key: 'sk-****9999', is_active: false },
       ], presets: [] });
     },
-    ids: ['gProvider', 'gApiKey', 'gBaseUrl', 'gChatModel', 'gKeyStatusText', 'gBtnClearKey', 'gProviderTest', 'gProviderTestResult', 'gTestResultTitle'],
+    fields: ['gProvider', 'gApiKey', 'gBaseUrl', 'gChatModel', 'gKeyStatusText', 'gBtnClearKey', 'gProviderTest', 'gProviderTestResult', 'gTestResultTitle'],
     options: { settingsVisible: () => true, isConfigSaving: () => configSaving, updateSaveButtons: () => { busyUpdates += 1; } },
   });
   controller.renderLoadedProvider(false);
