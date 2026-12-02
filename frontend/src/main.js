@@ -160,11 +160,11 @@ function isManagedEngineUrl(url) {
   }
 }
 
+// 服务端会删掉没得到回复的提问，所以每条失败提问都只在本地；只有末尾那条提供「重新发送」。
 function retainLocalOnlyMessages(messages = []) {
-  const lastIdx = messages.length - 1;
-  return messages.filter((m, idx) =>
+  return messages.filter((m) =>
     isLocalStarterGreeting(m) ||
-    (idx === lastIdx && m.role === 'user' && m.failed && extractServerId(m) === null)
+    (m.role === 'user' && m.failed && extractServerId(m) === null)
   );
 }
 
@@ -578,10 +578,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           for (let i = session.messages.length - 1; i >= 0; i--) {
             const localMsg = session.messages[i];
             if (localMsg && localMsg.role === 'user' && extractServerId(localMsg) === null) {
+              // 失败提问只可能是它前面已知消息之后的服务端提问。
+              const floorId = i === session.messages.length - 1 ? lastKnownId
+                : Math.max(0, ...session.messages.slice(0, i).map(extractServerId).filter(Number.isInteger));
               for (let j = incoming.length - 1; j >= 0; j--) {
                 if (usedIndices.has(j)) continue;
                 const serverMsg = incoming[j];
-                if (localMsg.failed && !(/** @type {number} */ (extractServerId(serverMsg)) > lastKnownId)) continue;
+                if (localMsg.failed && !(/** @type {number} */ (extractServerId(serverMsg)) > floorId)) continue;
                 if (serverMsg.role === 'user' && serverMsg.content === localMsg.content) {
                   usedIndices.add(j);
                   pairedLocal.add(localMsg);
@@ -599,6 +602,15 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
                 }
               }
             }
+          }
+
+          // 服务端已删掉的较早失败提问按原顺序留下，插在本地下一条已配对消息之前；末尾那条由下一步处理。
+          for (let i = 0; i < session.messages.length - 1; i++) {
+            const localMsg = session.messages[i];
+            if (localMsg.role !== 'user' || !localMsg.failed || extractServerId(localMsg) !== null || pairedLocal.has(localMsg)) continue;
+            const nextPaired = session.messages.slice(i + 1).find((m) => pairedLocal.has(m));
+            const at = nextPaired ? incoming.findIndex((m) => pairedServer.get(m) === nextPaired) : -1;
+            incoming.splice(at === -1 ? incoming.length : at, 0, localMsg);
           }
 
           // 3. 本地最后一条是带 failed 或尚无服务端 ID 的用户消息，且没有配上任何服务端消息时，补标 failed 并接到新列表末尾。

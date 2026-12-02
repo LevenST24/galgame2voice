@@ -1993,6 +1993,76 @@ test('startup sync reconciles multiple unpersisted failed prompts correctly when
   assert.equal(app.conversation.canRetry(tailMsg), true, '末尾未落库失败提问必须支持重试');
 });
 
+const missingKeyFailure = { error: '尚未填写「DeepSeek」的 API Key', code: 'API_KEY_MISSING' };
+
+test('startup sync keeps every unanswered first question when the server holds none', async t => {
+  const { session, storage, app } = await bootActiveHistory(t, {
+    id: 's_two_failed_first', title: '你好', updatedAt: 1_700_000_003_000,
+    messages: [
+      localMsg('m_greet', 'assistant', GREETING, { noVoice: true, ts: 1_700_000_001_000 }),
+      localMsg('m_fail_1', 'user', '你好', { failed: missingKeyFailure, ts: 1_700_000_002_000 }),
+      localMsg('m_fail_2', 'user', '在吗？', { failed: missingKeyFailure, ts: 1_700_000_003_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:03', message_count: 0, last_message: '',
+    mode: 'window',
+    history: emptySessionHistory,
+  });
+  const stored = JSON.parse(storage.get('gal2voice.chat.v1')).sessions.find(s => s.id === session.id);
+  for (const msgs of [storedActive().messages, stored.messages]) {
+    assert.deepEqual(msgs.map(m => m.content), [GREETING, '你好', '在吗？']);
+  }
+  const [, first, last] = storedActive().messages;
+  assert.ok(first.failed);
+  assert.equal(app.conversation.canRetry(first), false, '只有最后一条失败提问提供「重新发送」');
+  assert.equal(app.conversation.canRetry(last), true);
+});
+
+test('history merge keeps an earlier unanswered question before the answered retry', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_failed_then_answered', title: '你好', updatedAt: 1_700_000_004_000,
+    messages: [
+      localMsg('m_fail_1', 'user', '你好', { failed: missingKeyFailure, ts: 1_700_000_002_000 }),
+      localMsg('m_retry', 'user', '在吗？', { ts: 1_700_000_003_000 }),
+      localMsg('m_reply', 'assistant', '在呀。', { serverMessageId: 3, serverUserMessageId: 2, ts: 1_700_000_004_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:05', message_count: 4, last_message: '晚安～',
+    mode: 'window',
+    historyMessages: [
+      srv(2, 'user', '在吗？'),
+      srv(3, 'assistant', '在呀。', 'いるよ。', '2024-06-01 00:00:03'),
+      srv(4, 'user', '晚安', '', '2024-06-01 00:00:04'),
+      srv(5, 'assistant', '晚安～', 'おやすみ～', '2024-06-01 00:00:05'),
+    ],
+  });
+  const msgs = storedActive().messages;
+  assert.deepEqual(msgs.map(m => m.content), ['你好', '在吗？', '在呀。', '晚安', '晚安～']);
+  assert.equal(msgs[0].id, 'm_fail_1');
+  assert.ok(msgs[0].failed);
+  assert.equal(app.conversation.canRetry(msgs[0]), false);
+});
+
+test('history merge does not duplicate an earlier failed question the server did keep', async t => {
+  await bootActiveHistory(t, {
+    id: 's_failed_but_kept', title: '你好', updatedAt: 1_700_000_004_000,
+    messages: [
+      localMsg('m_timeout', 'user', '你好', { failed: { error: '回复等待超时', code: 'timeout' }, ts: 1_700_000_001_000 }),
+      localMsg('m_next', 'user', '在吗？', { ts: 1_700_000_003_000 }),
+      localMsg('m_next_reply', 'assistant', '在呀。', { serverMessageId: 4, serverUserMessageId: 3, ts: 1_700_000_004_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:04', message_count: 4, last_message: '在呀。',
+    mode: 'window',
+    historyMessages: [
+      srv(1, 'user', '你好'),
+      srv(2, 'assistant', '你好呀。', '', '2024-06-01 00:00:02'),
+      srv(3, 'user', '在吗？', '', '2024-06-01 00:00:03'),
+      srv(4, 'assistant', '在呀。', '', '2024-06-01 00:00:04'),
+    ],
+  });
+  const msgs = storedActive().messages;
+  assert.deepEqual(msgs.map(m => m.content), ['你好', '你好呀。', '在吗？', '在呀。']);
+  assert.equal(msgs[0].failed, undefined);
+});
+
 test('deleting the active session loads history for the newly active fallback session', async t => {
   const { root, toasts } = mountAdvDocument();
   installChatStorage();
