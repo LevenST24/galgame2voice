@@ -533,6 +533,48 @@ test('live art refresh retains decoded art through replacement failure without a
   assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/old.png?exp=10000');
 });
 
+function expiringArt(t) {
+  // The renewal timer does not run while the PC sleeps, so each morning the next line's image is refused.
+  const requests = [];
+  let night = 0;
+  const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
+    requests.push(refresh ? 'refresh' : 'load');
+    return portrait(`/art.png?exp=${2000000000 + night}&sig=s${night}`);
+  } });
+  const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
+  const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  const morning = async (n, refreshOk = true) => {
+    night = n; h.start(`t${n}`); h.line(0); h.audioEvent(0, 'ready', `t${n}`);
+    await settle(false); await settle(refreshOk);
+    h.done(); h.app.action('advance');
+  };
+  return { requests, pump, settle, status, morning };
+}
+
+test('expired portrait art renews itself again on the second morning', async t => {
+  const { requests, pump, settle, status, morning } = expiringArt(t);
+  await pump(); await settle(true);
+  await morning(1);
+  assert.deepEqual(requests, ['load', 'refresh']);
+  assert.equal(status.hidden, true);
+  await morning(2);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'the second expiry is renewed too');
+  assert.equal(status.hidden, true, 'no retry prompt on the second morning');
+});
+
+test('a renewal whose new art also fails stops after one try, even after an earlier renewal worked', async t => {
+  const { requests, pump, settle, status, morning } = expiringArt(t);
+  await pump(); await settle(true);
+  await morning(1);
+  await morning(2, false);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh']);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, '立绘暂时无法显示，点击重试');
+  await settle(false);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'no refresh loop');
+});
+
 test('missing primary falls back to the available text for typewriter and AUTO without duplication', t => {
   const h = setup(t, { voice: false }); h.start(); h.line(0, { zh: '', ja: '日本語。' });
   assert.equal(h.app.player.state, 'revealing'); h.clock.tick(120);

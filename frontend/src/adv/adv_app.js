@@ -842,7 +842,10 @@ export function mountAdv(dom, deps) {
         resolved = resolveSpriteState(model, previous, { emotion: currentLine?.emotion || 'gentle', act: {
           face: previous.state.face, blush: previous.state.blush, fx: null,
         } }, { costume: previous.state.outfit });
-        if (resolved) sprite.apply(resolved, { reducedMotion, skipping: true });
+        // Once the renewed art shows, a later expiry may renew it again.
+        if (resolved) sprite.apply(resolved, { reducedMotion, skipping: true }).then(result => {
+          if (!result.stale && !result.error && revision === portraitRevision) refreshAttempted = false;
+        });
       } else if (model) {
         painted = paint();
         preloadNextLine();
