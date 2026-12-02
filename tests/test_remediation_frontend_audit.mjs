@@ -1,10 +1,4 @@
-/**
- * Targeted regression and adversarial test suites covering M19 frontend defect remediations:
- * 1. toggleMic() in audio_player_ui.js revoking pendingVoice.audio Blob URL.
- * 2. BoundedAudioStore in voice.js true LRU eviction (accessing an existing key refreshes recency).
- * 3. audio_player.js buffer lead check (nextStartTime <= now) applying adaptive lead cushion.
- */
-
+// Regression tests for the M19 frontend remediations (mic Blob URLs, audio store LRU, buffer lead, recorder races).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeDocument } from './helpers/adv_dom.mjs';
@@ -13,490 +7,202 @@ import { initAudioPlayerUi, toggleMic, cancelMic } from '../frontend/src/control
 import { BoundedAudioStore, startListening, stopListening } from '../frontend/src/voice.js';
 import { StreamAudioController } from '../frontend/src/audio_player.js';
 
-class FakeSpeechRecognition {
-  start() {}
-  stop() { this.onend?.(); }
-}
+class FakeSpeechRecognition { start() {} stop() { this.onend?.(); } }
+const KEYS = ['document', 'window', 'navigator', 'URL', 'MediaRecorder'];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const setNavigator = (value) => Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+const track = (onStop = () => {}) => ({ getTracks: () => [{ stop: onStop }] });
 
-function captureGlobals(keys) {
-  const saved = {};
-  for (const key of keys) saved[key] = globalThis[key];
-  return saved;
-}
-
-function restoreGlobals(saved, keys) {
-  for (const key of keys) {
-    if (key === 'navigator') {
-      Object.defineProperty(globalThis, 'navigator', {
-        value: saved.navigator,
-        configurable: true,
-        writable: true,
-      });
-    } else {
-      globalThis[key] = saved[key];
+// Runs body with the browser globals saved and restored; stopListening/cancelMic always run afterwards.
+async function withGlobals(body) {
+  const saved = Object.fromEntries(KEYS.map((key) => [key, globalThis[key]]));
+  try { await body(); } finally {
+    cancelMic(); stopListening();
+    for (const key of KEYS) {
+      if (key === 'navigator') setNavigator(saved.navigator); else globalThis[key] = saved[key];
     }
   }
 }
 
-function installNavigator(value) {
-  Object.defineProperty(globalThis, 'navigator', {
-    value,
-    configurable: true,
-    writable: true,
-  });
-}
-
-function installMediaRecorder(Ctor, windowValue) {
+function installRecorder(Ctor, windowValue, getUserMedia) {
   Ctor.isTypeSupported = () => true;
   globalThis.MediaRecorder = Ctor;
-  globalThis.window = windowValue;
+  globalThis.window = { MediaRecorder: Ctor, ...windowValue };
+  setNavigator(getUserMedia ? { mediaDevices: { getUserMedia } } : {});
 }
 
 function mountMicControls() {
+  globalThis.document = fakeDocument();
   const input = globalThis.document.createElement('textarea');
   const micBtn = globalThis.document.createElement('button');
-  initAudioPlayerUi({ input }, {
-    getInput: () => input,
-    getMicButton: () => micBtn,
-    isBusy: () => false,
-    sendMessage: () => {},
-  });
+  initAudioPlayerUi({ input }, { getInput: () => input, getMicButton: () => micBtn, isBusy: () => false, sendMessage: () => {} });
 }
 
-// ============================================================================
-// 1. Microphone Blob URL Leak Remediation in audio_player_ui.js
-// ============================================================================
-
-test('audio_player_ui: toggleMic revokes previously allocated pendingVoice.audio Blob URL', async (t) => {
-  const saved = captureGlobals(['document', 'window', 'navigator', 'URL', 'MediaRecorder']);
-
-  const revokedUrls = [];
-  const createdUrls = [];
-
-  try {
-    globalThis.document = fakeDocument();
-    globalThis.URL = {
-      createObjectURL: (blob) => {
-        const u = `blob:mock-uuid-${createdUrls.length + 1}`;
-        createdUrls.push(u);
-        return u;
-      },
-      revokeObjectURL: (url) => {
-        revokedUrls.push(url);
-      },
-    };
-
-    let activeRecorder = null;
-    let activeStream = null;
-
-    class FakeMediaRecorder {
-      constructor(stream, opts) {
-        activeRecorder = this;
-        this.stream = stream;
-        this.mimeType = 'audio/webm';
-      }
-      start() {}
-      stop() {
-        this.onstop?.();
-      }
-    }
-    installMediaRecorder(FakeMediaRecorder, {
-      SpeechRecognition: FakeSpeechRecognition,
-      MediaRecorder: FakeMediaRecorder,
-      URL: globalThis.URL,
-    });
-
-    installNavigator({
-      mediaDevices: {
-        getUserMedia: async () => {
-          activeStream = { getTracks: () => [{ stop() {} }] };
-          return activeStream;
-        },
-      },
-    });
-
-    mountMicControls();
-
-    // Step 1: Start recording
-    toggleMic();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.ok(activeRecorder, 'MediaRecorder must be started');
-
-    // Simulate audio data captured and recording stopped
-    activeRecorder.ondataavailable?.({ data: new Blob(['audio_bytes'], { type: 'audio/webm' }) });
-    toggleMic(); // Stops recording (calls stopMic -> recorder.stop -> onstop -> onRecorded)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    assert.equal(createdUrls.length, 1, 'Expected 1 Blob URL created for recording');
-    const firstBlobUrl = createdUrls[0];
-    assert.ok(!revokedUrls.includes(firstBlobUrl), 'URL must not be revoked while pending');
-
-    // Step 2: User clicks mic button again to start a new recording session
-    // toggleMic() must revoke the pending voice Blob URL before starting
-    toggleMic();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    assert.ok(
-      revokedUrls.includes(firstBlobUrl),
-      `Expected ${firstBlobUrl} to be revoked by toggleMic(), got: ${JSON.stringify(revokedUrls)}`
-    );
-
-    cancelMic();
-  } finally {
-    cancelMic();
-    restoreGlobals(saved, ['document', 'window', 'MediaRecorder', 'navigator', 'URL']);
+test('audio_player_ui: toggleMic revokes previously allocated pendingVoice.audio Blob URL', () => withGlobals(async () => {
+  const revoked = [];
+  const created = [];
+  globalThis.URL = {
+    createObjectURL: () => { const url = `blob:mock-uuid-${created.length + 1}`; created.push(url); return url; },
+    revokeObjectURL: (url) => revoked.push(url),
+  };
+  let recorder = null;
+  class FakeMediaRecorder {
+    constructor(stream) { recorder = this; this.stream = stream; this.mimeType = 'audio/webm'; }
+    start() {}
+    stop() { this.onstop?.(); }
   }
-});
+  installRecorder(FakeMediaRecorder, { SpeechRecognition: FakeSpeechRecognition, URL: globalThis.URL }, async () => track());
+  mountMicControls();
 
-// ============================================================================
-// 2. BoundedAudioStore True LRU Eviction in voice.js
-// ============================================================================
+  toggleMic();
+  await sleep(10);
+  assert.ok(recorder, 'MediaRecorder must be started');
+  recorder.ondataavailable?.({ data: new Blob(['audio_bytes'], { type: 'audio/webm' }) });
+  toggleMic();
+  await sleep(10);
+  assert.equal(created.length, 1);
+  assert.ok(!revoked.includes(created[0]), 'URL must not be revoked while pending');
 
-test('BoundedAudioStore: accessing existing key via get() refreshes recency and evicts unaccessed older key', () => {
-  const originalURL = globalThis.URL;
-  const revokedUrls = [];
+  toggleMic();
+  await sleep(10);
+  assert.ok(revoked.includes(created[0]), `expected ${created[0]} revoked, got ${JSON.stringify(revoked)}`);
+}));
 
-  try {
-    globalThis.URL = {
-      ...globalThis.URL,
-      revokeObjectURL: (url) => {
-        revokedUrls.push(url);
-      },
-    };
+test('BoundedAudioStore: accessing existing key via get() refreshes recency and evicts unaccessed older key', () => withGlobals(() => {
+  const revoked = [];
+  globalThis.URL = { ...globalThis.URL, revokeObjectURL: (url) => revoked.push(url) };
+  const store = new BoundedAudioStore();
+  for (let i = 1; i <= 30; i++) store.set(`k${i}`, { url: `blob:url_${i}` });
+  assert.equal(store.size, 30);
+  assert.equal(store.get('k1').url, 'blob:url_1');
 
-    const store = new BoundedAudioStore();
-    const MAX_ENTRIES = 30;
+  store.set('k31', { url: 'blob:url_31' });
+  assert.equal(store.size, 30);
+  assert.deepEqual(['k1', 'k2', 'k31'].map((key) => store.has(key)), [true, false, true]);
+  assert.ok(revoked.includes('blob:url_2'));
+  assert.ok(!revoked.includes('blob:url_1'));
 
-    // 1. Fill store to exact capacity (k1 .. k30)
-    for (let i = 1; i <= MAX_ENTRIES; i++) {
-      store.set(`k${i}`, { url: `blob:url_${i}` });
+  store.get('k3');
+  store.set('k32', { url: 'blob:url_32' });
+  assert.deepEqual(['k3', 'k4'].map((key) => store.has(key)), [true, false]);
+  assert.ok(revoked.includes('blob:url_4'));
+  store.delete('k32');
+  assert.ok(revoked.includes('blob:url_32'));
+}));
+
+test('audio_player: nextStartTime <= now applies adaptive buffer lead margin', () => withGlobals(async () => {
+  class MockAudioContext {
+    state = 'running'; currentTime = 5.0; destination = {}; starts = [];
+    createGain() {
+      return { gain: { value: 1.0, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} }, connect() {}, disconnect() {} };
     }
-    assert.equal(store.size, MAX_ENTRIES);
-
-    // 2. Access k1 via get(). In a true LRU cache, this refreshes k1 to the most recent position.
-    // k2 now becomes the least recently used key.
-    const entry1 = store.get('k1');
-    assert.ok(entry1, 'k1 must exist in store');
-    assert.equal(entry1.url, 'blob:url_1');
-
-    // 3. Insert key 31, exceeding capacity of 30.
-    store.set('k31', { url: 'blob:url_31' });
-    assert.equal(store.size, MAX_ENTRIES);
-
-    // 4. Assert k1 is PRESERVED (recency refreshed) while k2 is EVICTED (FIFO bug would have evicted k1)
-    assert.equal(store.has('k1'), true, 'k1 must be preserved due to LRU recency refresh');
-    assert.equal(store.has('k2'), false, 'k2 must be evicted as the least recently used entry');
-    assert.equal(store.has('k31'), true, 'k31 must be present as the newest entry');
-
-    // Verify revoked URL
-    assert.ok(revokedUrls.includes('blob:url_2'), 'Evicted entry k2 Blob URL must be revoked');
-    assert.ok(!revokedUrls.includes('blob:url_1'), 'Preserved entry k1 Blob URL must not be revoked');
-
-    // 5. Further eviction test: access k3, insert k32 -> k4 must be evicted
-    store.get('k3');
-    store.set('k32', { url: 'blob:url_32' });
-    assert.equal(store.has('k3'), true, 'k3 must be preserved');
-    assert.equal(store.has('k4'), false, 'k4 must be evicted');
-    assert.ok(revokedUrls.includes('blob:url_4'));
-
-    // 6. Delete test
-    store.delete('k32');
-    assert.ok(revokedUrls.includes('blob:url_32'));
-  } finally {
-    globalThis.URL = originalURL;
+    createBufferSource() {
+      return { buffer: null, connect() {}, disconnect() {}, start: (time) => this.starts.push(time), stop() {} };
+    }
+    async decodeAudioData() { return { duration: 1 }; }
+    async resume() { this.state = 'running'; }
+    async close() { this.state = 'closed'; }
   }
-});
+  globalThis.window = { AudioContext: MockAudioContext };
+  const controller = new StreamAudioController();
+  controller.ensureContext();
+  assert.ok(controller.ctx);
+  const lead = controller.currentBufferLeadSec;
+  assert.ok(lead > 0);
 
-// ============================================================================
-// 3. Audio Buffer Lead Jitter Margin (nextStartTime <= now) in audio_player.js
-// ============================================================================
-
-test('audio_player: nextStartTime <= now applies adaptive buffer lead margin', async () => {
-  const originalWin = globalThis.window;
-
-  try {
-    class MockAudioContext {
-      constructor() {
-        this.state = 'running';
-        this.currentTime = 5.0;
-        this.destination = {};
-      }
-      createGain() {
-        return {
-          gain: {
-            value: 1.0,
-            setValueAtTime() {},
-            cancelScheduledValues() {},
-            linearRampToValueAtTime() {},
-          },
-          connect() {},
-          disconnect() {},
-        };
-      }
-      createBufferSource() {
-        const ctx = this;
-        return {
-          buffer: null,
-          connect() {},
-          disconnect() {},
-          start(time) { ctx.starts.push(time); },
-          stop() {},
-        };
-      }
-      async decodeAudioData() { return { duration: 1 }; }
-      async resume() { this.state = 'running'; }
-      async close() { this.state = 'closed'; }
-    }
-
-    globalThis.window = {
-      AudioContext: MockAudioContext,
-    };
-
-    const controller = new StreamAudioController();
-    controller.ensureContext();
-    assert.ok(controller.ctx);
+  const playAt = async (nextStartTime) => {
     controller.ctx.starts = [];
+    controller.ctx.currentTime = 5.0;
+    controller.nextStartTime = nextStartTime;
+    const pending = controller.playLine(0, [{ blob: new Blob(['tone']) }]);
+    for (let i = 0; i < 20 && controller.ctx.starts.length === 0; i++) await sleep(0);
+    const startedAt = controller.ctx.starts[0];
+    controller.stopLine({ fadeMs: 0 });
+    await pending;
+    return startedAt;
+  };
+  assert.equal(await playAt(5.0), 5.0 + lead);
+  assert.equal(await playAt(4.9), 5.0 + lead);
+  assert.equal(await playAt(6.0), 6.0);
+  await controller.close();
+}));
 
-    const leadMargin = controller.currentBufferLeadSec; // typically 0.02s
-    assert.ok(leadMargin > 0);
-
-    const playAt = async (nextStartTime) => {
-      controller.ctx.starts = [];
-      controller.ctx.currentTime = 5.0;
-      controller.nextStartTime = nextStartTime;
-      const pending = controller.playLine(0, [{ blob: new Blob(['tone']) }]);
-      for (let i = 0; i < 20 && controller.ctx.starts.length === 0; i++) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
-      const startedAt = controller.ctx.starts[0];
-      controller.stopLine({ fadeMs: 0 });
-      await pending;
-      return startedAt;
-    };
-
-    // Case A: nextStartTime === now. The '<=' check must add the lead.
-    assert.equal(
-      await playAt(5.0),
-      5.0 + leadMargin,
-      'When nextStartTime === now, buffer lead margin must be scheduled'
-    );
-
-    // Case B: nextStartTime is already behind the audio clock.
-    assert.equal(
-      await playAt(4.9),
-      5.0 + leadMargin,
-      'When nextStartTime < now, buffer lead margin must be scheduled'
-    );
-
-    // Case C: a future schedule must stay where it is.
-    assert.equal(
-      await playAt(6.0),
-      6.0,
-      'When nextStartTime > now, future scheduled time must be preserved'
-    );
-
-    await controller.close();
-  } finally {
-    globalThis.window = originalWin;
-  }
-});
-
-// ============================================================================
-// 6. MediaRecorder Asynchronous onstop Null-Guard in voice.js
-// ============================================================================
-
-test('voice.js: recorder.onstop does not throw TypeError when cancelMic() executes before onstop', async () => {
-  const saved = captureGlobals(['document', 'window', 'navigator', 'URL', 'MediaRecorder']);
-
-  try {
-    globalThis.document = fakeDocument();
-    globalThis.URL = {
-      createObjectURL: () => 'blob:mock-audio',
-      revokeObjectURL: () => {},
-    };
-
-    class FakeMediaRecorder {
-      constructor(stream) {
-        this.stream = stream;
-        this.mimeType = 'audio/webm';
-        this.state = 'recording';
-      }
-      start() {}
-      stop() {
-        this.state = 'inactive';
-        setTimeout(() => {
-          this.ondataavailable?.({ data: new Blob(['bytes']) });
-          this.onstop?.();
-        }, 10);
-      }
+test('voice.js: recorder.onstop does not throw TypeError when cancelMic() executes before onstop', () => withGlobals(async () => {
+  globalThis.URL = { createObjectURL: () => 'blob:mock-audio', revokeObjectURL: () => {} };
+  class FakeMediaRecorder {
+    constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; this.state = 'recording'; }
+    start() {}
+    stop() {
+      this.state = 'inactive';
+      setTimeout(() => { this.ondataavailable?.({ data: new Blob(['bytes']) }); this.onstop?.(); }, 10);
     }
-    installMediaRecorder(FakeMediaRecorder, {
-      SpeechRecognition: FakeSpeechRecognition,
-      MediaRecorder: FakeMediaRecorder,
-      URL: globalThis.URL,
-    });
-
-    installNavigator({
-      mediaDevices: {
-        getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
-      },
-    });
-
-    mountMicControls();
-
-    // Start mic and wait for recorder to be initialized
-    toggleMic();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-
-    // Stop mic, then immediately cancelMic() while recorder.stop() is pending async onstop
-    toggleMic();
-    cancelMic();
-
-    // Wait for the asynchronous onstop to fire. Without null guard, this throws unhandled TypeError.
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.ok(true, 'Asynchronous onstop completed without TypeError');
-  } finally {
-    cancelMic();
-    restoreGlobals(saved, ['document', 'window', 'MediaRecorder', 'navigator', 'URL']);
   }
-});
+  installRecorder(FakeMediaRecorder, { SpeechRecognition: FakeSpeechRecognition, URL: globalThis.URL }, async () => track());
+  mountMicControls();
+  toggleMic();
+  await sleep(5);
+  toggleMic();
+  cancelMic();
+  // Without the null guard the late onstop throws an unhandled TypeError here.
+  await sleep(30);
+}));
 
-// ============================================================================
-// 7. Voice Input Capability Check for Firefox / Non-SpeechRecognition in voice.js
-// ============================================================================
+test('voice.js: startListening reports unsupported with MediaRecorder but no SpeechRecognition (nothing could be sent)', () => withGlobals(async () => {
+  let recorderStarted = false;
+  let gumCalls = 0;
+  class FakeMediaRecorder {
+    constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; }
+    start() { recorderStarted = true; }
+    stop() { this.onstop?.(); }
+  }
+  installRecorder(FakeMediaRecorder, {}, async () => { gumCalls++; return track(); });
+  const res = startListening({});
+  assert.equal(res.ok, false);
+  assert.ok(res.reason.includes('不支持语音输入'));
+  await sleep(10);
+  assert.equal(gumCalls, 0, 'the microphone must not be requested');
+  assert.equal(recorderStarted, false, 'no MediaRecorder may start');
+}));
 
-test('voice.js: startListening reports unsupported with MediaRecorder but no SpeechRecognition (nothing could be sent)', async () => {
-  const saved = captureGlobals(['window', 'navigator', 'MediaRecorder']);
+test('voice.js: startListening returns ok: false when neither MediaRecorder nor SpeechRecognition is supported', () => withGlobals(() => {
+  delete globalThis.MediaRecorder;
+  globalThis.window = {};
+  setNavigator({});
+  const res = startListening({});
+  assert.equal(res.ok, false);
+  assert.ok(res.reason.includes('不支持语音输入'));
+}));
 
-  try {
-    let recorderStarted = false;
-    let gumCalls = 0;
-    class FakeMediaRecorder {
-      constructor(stream) {
-        this.stream = stream;
-        this.mimeType = 'audio/webm';
-      }
-      start() {
-        recorderStarted = true;
-      }
-      stop() {
-        this.onstop?.();
-      }
+test('voice.js: rapid startListening -> stopListening -> startListening stops stale stream tracks and preserves active recorder', () => withGlobals(async () => {
+  let resolveFirst;
+  let calls = 0;
+  const stopped = { first: false, second: false };
+  const recorded = [];
+  class FakeMediaRecorder {
+    constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; this.state = 'inactive'; }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: new Blob(['second_session_audio']) });
+      this.onstop?.();
     }
-    // Environment without SpeechRecognition or webkitSpeechRecognition
-    installMediaRecorder(FakeMediaRecorder, {
-      MediaRecorder: FakeMediaRecorder,
-    });
-
-    installNavigator({
-      mediaDevices: {
-        getUserMedia: async () => {
-          gumCalls++;
-          return { getTracks: () => [{ stop() {} }] };
-        },
-      },
-    });
-
-    // Only the transcript is sent; a recording alone would always end in "no speech recognized".
-    const res = startListening({});
-    assert.equal(res.ok, false, 'startListening must report unsupported without SpeechRecognition');
-    assert.ok(res.reason.includes('不支持语音输入'));
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(gumCalls, 0, 'the microphone must not be requested');
-    assert.equal(recorderStarted, false, 'no MediaRecorder may start');
-  } finally {
-    stopListening();
-    restoreGlobals(saved, ['window', 'MediaRecorder', 'navigator']);
   }
-});
+  class FakeRecognition { start() {} stop() {} }
+  installRecorder(FakeMediaRecorder, { SpeechRecognition: FakeRecognition }, () => {
+    calls++;
+    if (calls === 1) return new Promise((resolve) => { resolveFirst = () => resolve(track(() => { stopped.first = true; })); });
+    return Promise.resolve(track(() => { stopped.second = true; }));
+  });
 
-test('voice.js: startListening returns ok: false when neither MediaRecorder nor SpeechRecognition is supported', () => {
-  const saved = captureGlobals(['window', 'navigator', 'MediaRecorder']);
-
-  try {
-    delete globalThis.MediaRecorder;
-    globalThis.window = {};
-    installNavigator({});
-
-    const res = startListening({});
-    assert.equal(res.ok, false);
-    assert.ok(res.reason.includes('不支持语音输入'));
-  } finally {
-    restoreGlobals(saved, ['window', 'MediaRecorder', 'navigator']);
-  }
-});
-
-test('voice.js: rapid startListening -> stopListening -> startListening stops stale stream tracks and preserves active recorder', async () => {
-  const saved = captureGlobals(['window', 'navigator', 'MediaRecorder']);
-
-  try {
-    let resolveFirstGUM;
-    let gumCallCount = 0;
-    let firstStreamTrackStopped = false;
-    let secondStreamTrackStopped = false;
-    const recordedBlobs = [];
-
-    class FakeMediaRecorder {
-      constructor(stream) {
-        this.stream = stream;
-        this.mimeType = 'audio/webm';
-        this.state = 'inactive';
-      }
-      start() {
-        this.state = 'recording';
-      }
-      stop() {
-        this.state = 'inactive';
-        this.ondataavailable?.({ data: new Blob(['second_session_audio']) });
-        this.onstop?.();
-      }
-    }
-    class FakeRecognition { start() {} stop() {} }
-    installMediaRecorder(FakeMediaRecorder, {
-      MediaRecorder: FakeMediaRecorder,
-      SpeechRecognition: FakeRecognition,
-    });
-
-    installNavigator({
-      mediaDevices: {
-        getUserMedia: () => {
-          gumCallCount++;
-          if (gumCallCount === 1) {
-            return new Promise((resolve) => {
-              resolveFirstGUM = () => resolve({
-                getTracks: () => [{ stop() { firstStreamTrackStopped = true; } }],
-              });
-            });
-          }
-          return Promise.resolve({
-            getTracks: () => [{ stop() { secondStreamTrackStopped = true; } }],
-          });
-        },
-      },
-    });
-
-    // Session 1 starts (GUM #1 pending), then immediately stops
-    startListening({ onRecorded: () => recordedBlobs.push('session1') });
-    stopListening();
-
-    // Session 2 starts immediately before GUM #1 resolves
-    startListening({ onRecorded: () => recordedBlobs.push('session2') });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    // Now stale GUM #1 resolves; its track must be stopped immediately and must not clobber Session 2
-    resolveFirstGUM();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(firstStreamTrackStopped, true, 'Stale GUM #1 stream tracks must be stopped immediately');
-    assert.equal(secondStreamTrackStopped, false, 'Active Session 2 stream must remain open while recording');
-
-    // Stop Session 2 and verify its recording completes and stops its tracks
-    stopListening();
-    assert.deepEqual(recordedBlobs, ['session2']);
-    assert.equal(secondStreamTrackStopped, true);
-  } finally {
-    stopListening();
-    restoreGlobals(saved, ['window', 'MediaRecorder', 'navigator']);
-  }
-});
-
+  startListening({ onRecorded: () => recorded.push('session1') });
+  stopListening();
+  startListening({ onRecorded: () => recorded.push('session2') });
+  await sleep(10);
+  resolveFirst();
+  await sleep(10);
+  assert.equal(stopped.first, true, 'stale stream tracks must be stopped immediately');
+  assert.equal(stopped.second, false, 'active stream must stay open while recording');
+  stopListening();
+  assert.deepEqual(recorded, ['session2']);
+  assert.equal(stopped.second, true);
+}));
