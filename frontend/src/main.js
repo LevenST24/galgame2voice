@@ -300,7 +300,6 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gDashUptimeVal: $('gDashUptimeVal'),
     gDashPerfSummary: $('g-dash-perf-summary'),
     gDashCacheVal: $('gDashCacheVal'),
-    gDashRetentionVal: $('gDashRetentionVal'),
     gBtnClearCache: $('gBtnClearCache'),
     gBtnRefreshStatus: $('gBtnRefreshStatus'),
     gParamSovitsUrl: $('gParamSovitsUrl'),
