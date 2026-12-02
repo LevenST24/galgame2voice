@@ -35,6 +35,7 @@ _GEMINI_UNSUPPORTED_PARAMS = frozenset({
     "frequency_penalty", "presence_penalty", "logit_bias",
     "logprobs", "top_logprobs", "n", "seed", "user",
 })
+_ZERO_DEFAULT_PENALTIES = frozenset({"frequency_penalty", "presence_penalty"})
 
 _AUTH_ERROR_KEYWORDS: tuple[str, ...] = (
     "api key",
@@ -180,6 +181,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         payload.update(self._reasoning_fields(reasoning_effort, model))
         if extra:
             for k, v in self._filter_payload_kwargs(extra).items():
+                # A zero penalty is the API default; omitting it lets relays that reject the field still work.
+                if k in _ZERO_DEFAULT_PENALTIES and v == 0:
+                    continue
                 if k != "reasoning_effort":
                     payload[k] = v
         return payload
