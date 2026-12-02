@@ -26,7 +26,8 @@ function statusMessage(status) {
 const TECHNICAL_ERROR_MARKER = /(?:Traceback\b|File\s*"|\[WinError\b|\[Errno\b|\bstatus\s+\d{3}\b|TTS synthesis failed)/i;
 
 /**
- * Strip trailing technical diagnostics (tracebacks, OS error codes, raw HTTP/TTS failures)
+ * Strip trailing technical diagnostics (tracebacks, OS error codes, raw HTTP/TTS failures,
+ * a closing bracket with no Chinese such as 「（database or disk is full）」)
  * and return only a user-facing Chinese prefix if one remains.
  * @param {string} message
  * @returns {string | null}
@@ -35,6 +36,7 @@ function extractChineseUserMessage(message) {
   const match = TECHNICAL_ERROR_MARKER.exec(message);
   const candidate = (match ? message.slice(0, match.index) : message)
     .trim()
+    .replace(/[（(][^\u3400-\u9fff（）()]*[）)]$/, '')
     .replace(/[：:\-—(（\s]+$/, '');
   return /[\u3400-\u9fff]/.test(candidate) ? candidate : null;
 }

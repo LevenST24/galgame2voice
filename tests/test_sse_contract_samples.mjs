@@ -628,6 +628,11 @@ test('error diagnostics: formats summary_zh/action_zh, kept-lines notice, HTTP d
       expectedCode: null,
     },
     {
+      events: [{ event: 'error', data: { error: '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。（database or disk is full）' } }],
+      expectedError: '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。',
+      expectedCode: null,
+    },
+    {
       status: 502,
       payload: { error: 'Upstream gateway error', diagnostic_code: 'BAD_GATEWAY', summary_zh: '模型服务网关返回错误（502）', action_zh: '请稍后重试，或检查模型代理地址是否稳定。' },
       expectedError: '模型服务网关返回错误（502）：请稍后重试，或检查模型代理地址是否稳定。',
