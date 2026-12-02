@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import Request
 
@@ -492,7 +492,8 @@ class EngineSupervisor(Protocol):
     def is_restarting(self, endpoint: SovitsEndpoint) -> bool: ...
     def get_managed_launch(self, endpoint: SovitsEndpoint) -> Any | None: ...
     def get_managed_precision(self, endpoint: SovitsEndpoint | None) -> str | None: ...
-    async def probe_endpoint(self, base_url: str) -> bool: ...
+    # True when the engine answers, "busy" when it took the connection but is synthesizing.
+    async def probe_endpoint(self, base_url: str) -> bool | Literal["busy"]: ...
     def monotonic(self) -> float: ...
     def engine_log_path(self) -> Path: ...
     def is_port_in_use(self, port: int, host: str = "127.0.0.1") -> bool: ...
@@ -537,10 +538,11 @@ class DefaultEngineSupervisor:
     def get_managed_precision(self, endpoint: SovitsEndpoint | None) -> str | None:
         return _host().get_managed_engine_precision(endpoint)
 
-    async def probe_endpoint(self, base_url: str) -> bool:
+    async def probe_endpoint(self, base_url: str) -> bool | Literal["busy"]:
         from galgame2voice.routers import health
 
-        return (await health._probe_gpt_sovits(base_url)).status == "reachable"
+        probe_status = (await health._probe_gpt_sovits(base_url)).status
+        return "busy" if probe_status == "busy" else probe_status == "reachable"
 
     def monotonic(self) -> float:
         return _host().time.monotonic()

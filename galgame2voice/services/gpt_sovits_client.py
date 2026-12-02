@@ -416,6 +416,11 @@ class GptSovitsClient:
                 resp = await probe(ENDPOINT_CONTROL)
             except connection_errors:
                 raise
+            except httpx.ReadTimeout:
+                # Connected, but silent: api_v2 synthesizes on its only event loop and
+                # answers nothing else until the line is done. The engine is there.
+                return {"connected": False, "status": "busy", "url": base_url,
+                        "error": "ReadTimeout: engine accepted the connection but is busy"}
             except Exception:
                 resp = await probe("/")
 
