@@ -24,7 +24,7 @@ import { mountAdv } from './adv/adv_app.js';
 import { CONFIG_PANEL_FIELDS } from './adv/config_panel.js';
 import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
-import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob } from './cache.js';
+import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob, setPrivacyMode } from './cache.js';
 import { streamAudioController } from './audio_player.js';
 import { renderSessionList, showToast, needsModelSettings, needsSessionSettings, voiceErrorGuidance } from './ui.js';
 import { advActions, createTitleActions } from './adv/actions.js';
@@ -986,6 +986,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   }));
   /* ---------- 启动同步与渲染 ---------- */
   loadState();
+  // Privacy mode: generated voice must not stay in the browser's disk cache either.
+  requestJson('/api/config').then(cfg => setPrivacyMode(cfg?.privacy_mode)).catch(() => {});
   initSessionBackup({
     isBusy: () => conversation.busy,
     onOpenBackupTab: () => openGlobalSettings('update'),

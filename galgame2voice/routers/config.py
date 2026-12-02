@@ -74,6 +74,7 @@ async def get_config() -> dict[str, Any]:
         active_provider = await crud.get_active_provider(conn, mask=True)
 
         settings_dict = settings.model_dump()
+        from galgame2voice.config import get_settings
         from galgame2voice.utils.precision import resolve_env_precision
         env_prec = resolve_env_precision()
         if env_prec is not None:
@@ -83,6 +84,8 @@ async def get_config() -> dict[str, Any]:
             "status": "ok",
             "settings": settings_dict,
             "active_provider": active_provider.model_dump() if active_provider else None,
+            # The page keeps generated voice out of browser storage in privacy mode.
+            "privacy_mode": bool(get_settings().privacy_mode),
         }
 
 

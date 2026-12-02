@@ -66,6 +66,20 @@ let versionSequence = 0;
 /** @type {Promise<void> | null} */
 let pruneRun = null;
 let pruneAgain = false;
+// Server privacy mode: generated voice stays in memory for this page only.
+let privacyMode = false;
+
+/**
+ * @param {boolean} enabled
+ * @returns {void}
+ */
+export function setPrivacyMode(enabled) { privacyMode = Boolean(enabled); }
+
+/** @param {string} key @returns {boolean} */
+function isGeneratedAudioKey(key) {
+  const safeKey = String(key || '').replace(/^[/\\]+/, '');
+  return safeKey.startsWith('audio/') || safeKey.startsWith('msg_');
+}
 
 // L1 Memory cache for synchronous fast access within session (bounded LRU)
 /** @type {BoundedAudioStore} */
@@ -140,6 +154,7 @@ function decodeFailure(cause) {
  */
 function persistMutation(key, mutation) {
   if (typeof window === 'undefined' || !('caches' in window)) return Promise.resolve();
+  if (privacyMode && mutation.kind === 'put' && isGeneratedAudioKey(key)) return Promise.resolve();
   const api = globalThis.caches || window.caches;
   let writer = storageWriters.get(key);
   if (!writer) {
@@ -256,6 +271,7 @@ export async function getCachedAudioBlob(key, options = {}) {
     return blob;
   }
   if (typeof window === 'undefined' || !('caches' in window)) return null;
+  if (privacyMode && isGeneratedAudioKey(key)) return null;
 
   try {
     return await withAudioDeadline(async signal => {
@@ -422,7 +438,7 @@ function cacheKeyFromRequest(request) {
  */
 function isGeneratedAudioRequest(request) {
   const key = cacheKeyFromRequest(request);
-  return key !== null && (key.startsWith('audio/') || key.startsWith('msg_'));
+  return key !== null && isGeneratedAudioKey(key);
 }
 
 /**
