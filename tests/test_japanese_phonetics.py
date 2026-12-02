@@ -373,3 +373,19 @@ def test_a_bracketed_word_for_a_gesture_is_not_voiced(text, spoken):
 @pytest.mark.parametrize("text", ["（ちゅっ）", "（てへっ）", "なでなでして"])
 def test_a_sound_the_character_makes_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text.strip("（）")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("見て（うなずいて）言った", "見て言った"),
+    ("好き（ためいき）", "好き"),
+])
+def test_stage_cue_after_okurigana_keeps_preceding_word(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("私と（ずっと）いてね", "私とずっといてね"),
+    ("本当は（じつは）嬉しかった", "本当はじつは嬉しかった"),
+])
+def test_single_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken

@@ -604,6 +604,8 @@ def normalize_japanese_furigana(text: str) -> str:
     def _replace_okurigana_furigana(match: re.Match) -> str:
         # 待って（まって） is まって, not 待ってまって. Anything else is left for the bracket cleaner.
         kanji, okurigana, reading = match.group(1), match.group(2), match.group(3)
+        if okurigana in {"は", "が", "を", "と", "の", "で", "へ", "や"} or not is_spoken_dialogue_inside_brackets(reading):
+            return match.group(0)
         if reading.endswith(okurigana) and len(kanji) <= len(reading) - len(okurigana):
             return reading
         return match.group(0)
