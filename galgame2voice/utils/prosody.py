@@ -155,7 +155,8 @@ _EMO_NORM_MAP: dict[str, str] = {
 
 
 # Pre-compiled prosody regex patterns
-_RE_HESITATION = re.compile(r'[…\.]{2,}|[〜~～]')
+# One '…' or '‥' is already an ellipsis; dots and Japanese '・・・' need two or more.
+_RE_HESITATION = re.compile(r'[…‥]|\.{2,}|・{2,}|。{2,}|[〜~～]')
 _RE_EXCLAMATION = re.compile(r'[！!]+')
 _RE_QUESTION = re.compile(r'[？\?]+')
 _RE_VOCAL_CHARS = re.compile(r'[\w\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]')
