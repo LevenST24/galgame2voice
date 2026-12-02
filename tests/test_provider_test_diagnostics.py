@@ -72,15 +72,23 @@ async def _post_provider_test(app_client, provider_id, api_key, base_url):
     return await app_client.post("/api/providers/test", json={"id": provider_id, "api_key": api_key, "base_url": base_url})
 
 
-async def test_provider_test_402_insufficient_balance(app_client, monkeypatch):
-    _patch_upstream_response(monkeypatch, 402, json={"error": {"message": "Insufficient Balance"}})
-    resp = await _post_provider_test(app_client, "deepseek", "sk-deepseek-test-key-12345", "https://api.deepseek.com")
+@pytest.mark.parametrize(("provider_id", "api_key", "base_url", "status", "response", "code", "title_word", "diag_words"), [
+    ("deepseek", "sk-deepseek-test-key-12345", "https://api.deepseek.com", 402,
+     {"json": {"error": {"message": "Insufficient Balance"}}}, "QUOTA_EXCEEDED", "余额", ("充值", "账单")),
+    ("openai", "sk-invalid-openai-key", "https://api.openai.com/v1", 401, {"text": "Unauthorized"}, "OPENAI_AUTH_FAILED", "验证失败", ("密钥",)),
+    ("anthropic", "sk-ant-invalid-key", "https://api.anthropic.com/v1", 401, {"text": "Unauthorized"}, "ANTHROPIC_AUTH_FAILED", "验证失败", ("密钥",)),
+], ids=["402_insufficient_balance", "401_openai", "401_anthropic"])
+async def test_provider_test_402_balance_and_401_auth_failed(app_client, monkeypatch, provider_id, api_key, base_url, status,
+                                                            response, code, title_word, diag_words):
+    _patch_upstream_response(monkeypatch, status, **response)
+    resp = await _post_provider_test(app_client, provider_id, api_key, base_url)
     assert resp.status_code == 200
     data = resp.json()
-    assert (data["success"], data["status_code"], data["error_code"]) == (False, 402, "QUOTA_EXCEEDED")
-    assert data["error_title"] and "余额" in data["error_title"]
-    assert data["diagnostic"] and ("充值" in data["diagnostic"] or "账单" in data["diagnostic"])
-    assert data["error"] == data["error_title"]
+    assert (data["success"], data["status_code"], data["error_code"]) == (False, status, code)
+    assert data["error_title"] and title_word in data["error_title"]
+    assert data["diagnostic"] and any(word in data["diagnostic"] for word in diag_words)
+    if status == 402:
+        assert data["error"] == data["error_title"]
 
 
 @pytest.mark.parametrize(
@@ -111,20 +119,6 @@ async def test_provider_test_429_rate_limit_not_misclassified_by_28401(app_clien
     assert data["error_title"] and "频率超限" in data["error_title"]
     assert "401" not in data["error_title"] and "验证失败" not in data["error_title"]
     assert data["diagnostic"]
-
-
-@pytest.mark.parametrize(("provider_id", "api_key", "base_url", "expected_code"), [
-    ("openai", "sk-invalid-openai-key", "https://api.openai.com/v1", "OPENAI_AUTH_FAILED"),
-    ("anthropic", "sk-ant-invalid-key", "https://api.anthropic.com/v1", "ANTHROPIC_AUTH_FAILED"),
-])
-async def test_provider_test_401_auth_failed_openai_and_anthropic(app_client, monkeypatch, provider_id, api_key, base_url, expected_code):
-    _patch_upstream_response(monkeypatch, 401, text="Unauthorized")
-    resp = await _post_provider_test(app_client, provider_id, api_key, base_url)
-    assert resp.status_code == 200
-    data = resp.json()
-    assert (data["success"], data["status_code"], data["error_code"]) == (False, 401, expected_code)
-    assert data["error_title"] and "验证失败" in data["error_title"]
-    assert data["diagnostic"] and "密钥" in data["diagnostic"]
 
 
 async def test_provider_test_timeout_and_connect_error_preserve_transport_diagnosis(app_client, monkeypatch):
