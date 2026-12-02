@@ -363,7 +363,8 @@ export function buildLocalBackupSnapshot(profiles = []) {
     const resolvedName = voiceId !== null ? nameById.get(voiceId) : undefined;
     if (resolvedName) {
       session.characterName = resolvedName;
-    } else {
+    } else if (voiceId !== null) {
+      // An unbound session keeps the name its backup came with, so the next backup can still find the character.
       delete session.characterName;
     }
   }
@@ -443,8 +444,11 @@ export function applySessionImport(incoming, restoredSessions = []) {
   for (const session of incoming.sessions) {
     const voiceId = restoredById.get(session.id) ?? null;
     session.settings.voiceProfileId = voiceId;
-    delete session.characterName;
-    if (voiceId !== null) restoredCount += 1;
+    // Keep the backup's name on sessions no installed character matched yet.
+    if (voiceId !== null) {
+      delete session.characterName;
+      restoredCount += 1;
+    }
   }
   state.sessions.unshift(...incoming.sessions);
   state.activeId = incoming.sessions[0].id;

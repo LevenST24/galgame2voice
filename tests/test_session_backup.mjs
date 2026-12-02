@@ -187,6 +187,21 @@ for (const malformed of [{ sessions: [null] }, { sessions: [{ ...saved().session
   assert.equal(state.sessions.length, 2);
   assert.equal(state.sessions[1].id, 's_old'); passed++;
 }
+{
+  // New PC: no character is installed yet, so the server binds nothing; the name must stay for later backups.
+  const backup = JSON.stringify({ format: 'galgame2voice.chat', version: 1, sessions: [
+    { id: 's_web_1', title: '今天去哪？', characterName: '绫地宁宁', createdAt: 1, updatedAt: 2, settings: {},
+      messages: [{ id: 'm_1', role: 'user', content: '今天去哪？', ts: 1 }] },
+    { id: 's_web_2', title: '早上好', characterName: '夏目', createdAt: 1, updatedAt: 2, settings: {},
+      messages: [{ id: 'm_2', role: 'user', content: '早上好', ts: 1 }] }] });
+  const incoming = prepareSessionImport(backup);
+  applySessionImport(incoming, [{ id: incoming.sessions[1].id, voice_profile_id: 4 }]);
+  assert.equal(getSession(incoming.sessions[0].id).characterName, '绫地宁宁');
+  assert.equal(getSession(incoming.sessions[1].id).characterName, undefined);
+  const exported = JSON.parse(exportSessionData([{ id: 3, name: '绫地宁宁' }, { id: 4, name: '夏目' }]));
+  assert.equal(exported.sessions.find(s => s.title === '今天去哪？').characterName, '绫地宁宁');
+  assert.equal(exported.sessions.find(s => s.title === '早上好').characterName, '夏目'); passed++;
+}
 for (const invalid of ['{broken', 'null', '{"format":"other"}', JSON.stringify({ format: 'galgame2voice.chat', version: 2, ...saved() })]) {
   const before = JSON.stringify(state.sessions);
   assert.throws(() => prepareSessionImport(invalid));

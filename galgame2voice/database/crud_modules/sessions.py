@@ -21,6 +21,10 @@ from galgame2voice.database.session import immediate_transaction
 
 logger = logging.getLogger("galgame2voice.database.crud_modules.sessions")
 
+# settings_json key holding an imported backup's character name while no installed voice matched it.
+# The browser never sends it, so a settings save carries it over until the session is bound.
+CHARACTER_NAME_HINT = "characterName"
+
 __all__ = [
     "DEFAULT_TOKEN_BUDGET",
     "get_or_create_session",
@@ -109,6 +113,17 @@ async def get_session(conn: aiosqlite.Connection, session_id: str) -> SessionRes
     return SessionResponse(**dict(row))
 
 
+def _keep_character_name_hint(old_json: str | None, new_json: str) -> str:
+    try:
+        old, new = json.loads(old_json or "{}"), json.loads(new_json)
+    except (TypeError, ValueError):
+        return new_json
+    hint = old.get(CHARACTER_NAME_HINT) if isinstance(old, dict) else None
+    if not isinstance(hint, str) or not isinstance(new, dict) or CHARACTER_NAME_HINT in new:
+        return new_json
+    return json.dumps({**new, CHARACTER_NAME_HINT: hint}, ensure_ascii=False)
+
+
 async def upsert_session(
     conn: aiosqlite.Connection,
     session_id: str,
@@ -144,6 +159,8 @@ async def upsert_session(
             updates.append("custom_system_prompt = ?")
             params.append(custom_system_prompt)
         if settings_json is not None:
+            bound = voice_profile_id if voice_profile_id is not None or update_voice_binding else row["voice_profile_id"]
+            settings_json = _keep_character_name_hint(row["settings_json"], settings_json) if bound is None else settings_json
             updates.append("settings_json = ?")
             params.append(settings_json)
         params.append(session_id)
