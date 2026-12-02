@@ -14,11 +14,17 @@ import io
 import json
 import struct
 import tracemalloc
+import wave
 import zipfile
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from galgame2voice.config import get_settings
+from galgame2voice.database.session import init_db
+from galgame2voice.main import create_app
 from galgame2voice.services import character_package_import as cpi
+from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.character_package_import import extract_archive_safely
 
 
@@ -58,6 +64,9 @@ def _extracted(tmp_path, blob: bytes) -> list[str]:
     ("cp932", "refs/ソフト.wav"),
     ("gbk", "refs/温柔语气.wav"),
     ("gbk", "refs/黒猫.wav"),
+    ("cp950", "refs/溫柔語氣.wav"),
+    ("cp950", "參考音頻/平靜.wav"),
+    ("cp950", "refs/許願.wav"),
 ])
 @pytest.mark.parametrize("windows", [False, True])
 def test_legacy_zip_names_extract_under_their_real_name(tmp_path, monkeypatch, enc, audio, windows):
@@ -71,6 +80,39 @@ def test_legacy_zip_names_extract_under_their_real_name(tmp_path, monkeypatch, e
     monkeypatch.undo()
     names = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert names == sorted(["yuzu/manifest.json", f"yuzu/{audio}"])
+
+
+@pytest.mark.asyncio
+async def test_traditional_chinese_windows_zip_imports(tmp_path, monkeypatch):
+    """Explorer / 7-Zip on Traditional Chinese Windows store names in cp950 (Big5)."""
+    audio = "refs/溫柔語氣.wav"
+    with io.BytesIO() as buf:
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(8000)
+            wav.writeframes(b"\x01\x00" * 8000 * 4)
+        wav_bytes = buf.getvalue()
+    manifest = {
+        "id": "yuzu", "name": "柚子", "system_prompt": "你是柚子",
+        "gpt_weights": "gpt.ckpt", "sovits_weights": "sovits.pth",
+        "emotions": {"gentle": {"audio": audio, "text": "溫柔的聲音。", "lang": "zh"}},
+    }
+    blob = _legacy_zip({
+        "yuzu/manifest.json": json.dumps(manifest, ensure_ascii=False).encode(),
+        f"yuzu/{audio}": wav_bytes,
+        "yuzu/gpt.ckpt": b"x" * 1024,
+        "yuzu/sovits.pth": b"y" * 1024,
+    }, "cp950")
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    CharacterManager.reset_instance()
+    app = create_app()
+    await init_db()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        response = await client.post("/api/characters/import", params={"filename": "yuzu.zip"}, content=blob)
+    assert response.status_code == 200, response.text
+    assert (tmp_path / "characters" / "yuzu" / audio).is_file()
 
 
 def test_utf8_names_without_the_flag_stay_utf8(tmp_path):
