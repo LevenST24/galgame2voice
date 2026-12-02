@@ -18,10 +18,7 @@ def portrait_payload() -> dict:
     return {
         "enabled": True,
         "default_costume": "uniform",
-        "costumes": [
-            {"id": "uniform", "name": "制服"},
-            {"id": "casual", "name": "便服"},
-        ],
+        "costumes": [{"id": "uniform", "name": "制服"}, {"id": "casual", "name": "便服"}],
         "sprites": {
             "uniform": {
                 "smile": {"file": "smile.png"},
@@ -47,6 +44,15 @@ def portrait_payload() -> dict:
     }
 
 
+def _single_outfit(labels: dict) -> dict:
+    return {
+        "default_costume": "only",
+        "costumes": [{"id": "only"}],
+        "sprites": {"only": {face_id: {} for face_id in labels}},
+        "faces": {face_id: {"label": label, "blush": None} for face_id, label in labels.items()},
+    }
+
+
 MENU = {
     "outfit": "uniform",
     "faces": ["微笑", "生气"],
@@ -58,203 +64,144 @@ MENU = {
 }
 
 
-class TestBuildActingMenu:
-    @pytest.mark.parametrize("version", [1, 2])
-    def test_legacy_menu_shape_is_unchanged(self, version):
-        portrait = portrait_payload()
-        portrait["version"] = version
-        assert build_acting_menu(portrait) == {
-            "outfit": "uniform",
-            "faces": ["微笑", "生气"],
-            "face_ids": {"微笑": ["smile", "smile_alt"], "生气": ["angry"]},
-            "poses": [],
-            "blush": True,
-            "motions": list(MOTIONS),
-            "moves": list(MOVES),
-            "fx": list(FX),
-        }
+@pytest.fixture
+def log(caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    return caplog
 
 
-    def test_face_order_follows_first_face_id_not_alphabetical_label(self):
-        payload = {
-            "default_costume": "only",
-            "costumes": [{"id": "only"}],
-            "sprites": {"only": {"z_face": {}, "a_face": {}, "b_face": {}}},
-            "faces": {
-                "z_face": {"label": "Zeta", "blush": None},
-                "a_face": {"label": "Alpha", "blush": None},
-                "b_face": {"label": "Beta", "blush": None},
-            },
-        }
-        assert build_acting_menu(payload)["faces"] == ["Zeta", "Alpha", "Beta"]
-
-    def test_requested_outfit_wins_then_default_then_first(self):
-        payload = portrait_payload()
-        assert build_acting_menu(payload, "casual")["outfit"] == "casual"
-        assert build_acting_menu(payload, "missing")["outfit"] == "uniform"
-
-        del payload["default_costume"]
-        assert build_acting_menu(payload, "missing")["outfit"] == "uniform"
-
-        payload["default_costume"] = "does-not-exist"
-        assert build_acting_menu(payload)["outfit"] == "uniform"
-
-    def test_casual_outfit_reports_its_own_faces(self):
-        menu = build_acting_menu(portrait_payload(), "casual")
-        assert menu["faces"] == ["微笑", "便服脸"]
-        assert menu["face_ids"] == {"微笑": ["smile"], "便服脸": ["casual_face"]}
-        assert menu["blush"] is True
-
-    def test_blush_is_false_when_no_listed_face_has_a_variant(self):
-        payload = portrait_payload()
-        del payload["sprites"]["uniform"]["blush_smile"]
-        assert build_acting_menu(payload)["blush"] is False
-
-    def test_blush_variant_must_exist_in_the_resolved_outfit(self):
-        payload = portrait_payload()
-        payload["sprites"]["casual"].pop("blush_smile")
-        assert build_acting_menu(payload, "casual")["blush"] is False
-
-    def test_menu_is_capped_at_forty_labels(self):
-        payload = {
-            "default_costume": "only",
-            "costumes": [{"id": "only"}],
-            "sprites": {
-                "only": {f"face-{i}": {"file": f"{i}.png"} for i in range(FACE_LIMIT + 5)}
-            },
-            "faces": {
-                f"face-{i}": {"label": f"标签{i}", "blush": None}
-                for i in range(FACE_LIMIT + 5)
-            },
-        }
-        menu = build_acting_menu(payload)
-
-        assert len(menu["faces"]) == FACE_LIMIT
-        assert menu["faces"][0] == "标签0"
-        assert menu["faces"][-1] == f"标签{FACE_LIMIT - 1}"
-        assert f"标签{FACE_LIMIT}" not in menu["face_ids"]
-
-    def test_repeated_label_after_the_cap_does_not_grow_the_list(self):
-        payload = {
-            "default_costume": "only",
-            "costumes": [{"id": "only"}],
-            "sprites": {
-                "only": {f"face-{i}": {} for i in range(FACE_LIMIT)}
-                | {"overflow": {}},
-            },
-            "faces": {f"face-{i}": {"label": f"标签{i}", "blush": None} for i in range(FACE_LIMIT)}
-            | {"overflow": {"label": "标签0", "blush": None}},
-        }
-        menu = build_acting_menu(payload)
-
-        assert len(menu["faces"]) == FACE_LIMIT
-        assert menu["face_ids"]["标签0"] == ["face-0", "overflow"]
-
-    def test_no_portrait_returns_none(self):
-        assert build_acting_menu(None) is None
-        assert build_acting_menu(None, "uniform") is None
+def _sanitize(act, menu=MENU, line_index=0, character="测试"):
+    return sanitize_act(act, menu, line_index=line_index, character=character)
 
 
-class TestSanitizeAct:
-    def test_all_valid_fields_survive(self):
-        act = {"face": "微笑", "pose": "a", "motion": "nod", "blush": True, "fx": "heart"}
-        assert sanitize_act(act, MENU, line_index=0, character="测试") == act
-
-    def test_each_invalid_field_is_dropped_and_logged_while_valid_ones_survive(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        act = {
-            "face": "不存在",
-            "pose": "c",
-            "motion": "laugh",
-            "blush": "yes",
-            "fx": "flash",
-            "outfit": "casual",
-            "extra": 1,
-        }
-
-        clean = sanitize_act(act, MENU, line_index=7, character="测试角色")
-
-        assert clean == {}
-        text = caplog.text
-        for field, value in act.items():
-            assert field in text
-            assert repr(value)[:40] in text
-        assert "测试角色" in text
-        assert "line 7" in text
-        assert text.count("unsupported act key") == 2
-
-    def test_valid_fields_survive_alongside_dropped_ones(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        act = {"face": "微笑", "motion": "laugh", "blush": True, "fx": "heart"}
-
-        assert sanitize_act(act, MENU, line_index=3, character="测试") == {
-            "face": "微笑",
-            "blush": True,
-            "fx": "heart",
-        }
-        assert "motion not allowed" in caplog.text
-
-    def test_motion_and_fx_accept_none(self):
-        act = {"motion": None, "fx": None}
-        assert sanitize_act(act, MENU, line_index=0, character="测试") == act
-
-    def test_wrong_types_are_dropped(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        act = {"face": 1, "blush": 1}
-
-        assert sanitize_act(act, MENU, line_index=0, character="测试") == {}
-        assert "face must be a string" in caplog.text
-        assert "blush must be a boolean" in caplog.text
-
-    def test_blush_true_requires_menu_capability(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        menu = {**MENU, "blush": False}
-
-        assert sanitize_act({"blush": True}, menu, line_index=0, character="测试") == {}
-        assert "blush not available" in caplog.text
-
-    def test_blush_false_is_always_valid(self):
-        menu = {**MENU, "blush": False}
-        assert sanitize_act({"blush": False}, menu, line_index=0, character="测试") == {
-            "blush": False
-        }
-
-    def test_no_menu_drops_face_and_pose_but_keeps_other_fields(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        act = {"face": "微笑", "pose": "a", "motion": "nod", "blush": False, "fx": "heart"}
-
-        assert sanitize_act(act, None, line_index=2, character="测试") == {
-            "motion": "nod",
-            "blush": False,
-            "fx": "heart",
-        }
-        assert caplog.text.count("no acting menu") == 2
-        assert "face" in caplog.text
-        assert "pose" in caplog.text
-
-    def test_no_menu_rejects_true_blush(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        assert sanitize_act({"blush": True}, None, line_index=0, character="测试") == {}
-        assert "blush not available" in caplog.text
-
-    def test_non_dict_becomes_empty_and_is_logged(self, caplog):
-        caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-        assert sanitize_act(["face"], MENU, line_index=4, character="测试") == {}
-        assert "act is not a dict" in caplog.text
-        assert "line 4" in caplog.text
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_menu_shape_is_unchanged(version):
+    portrait = portrait_payload()
+    portrait["version"] = version
+    assert build_acting_menu(portrait) == {
+        "outfit": "uniform",
+        "faces": ["微笑", "生气"],
+        "face_ids": {"微笑": ["smile", "smile_alt"], "生气": ["angry"]},
+        "poses": [],
+        "blush": True,
+        "motions": list(MOTIONS),
+        "moves": list(MOVES),
+        "fx": list(FX),
+    }
 
 
-    @pytest.mark.parametrize("value", ["nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back"])
-    def test_every_motion_is_accepted(self, value):
-        assert sanitize_act({"motion": value}, MENU, line_index=0, character="测试") == {
-            "motion": value
-        }
+def test_face_order_follows_first_face_id_not_alphabetical_label():
+    payload = _single_outfit({"z_face": "Zeta", "a_face": "Alpha", "b_face": "Beta"})
+    assert build_acting_menu(payload)["faces"] == ["Zeta", "Alpha", "Beta"]
 
-    @pytest.mark.parametrize("value", ["sweat", "anger", "heart", "sparkle", "question", "exclamation"])
-    def test_every_fx_is_accepted(self, value):
-        assert sanitize_act({"fx": value}, MENU, line_index=0, character="测试") == {
-            "fx": value
-        }
+
+def test_requested_outfit_wins_then_default_then_first():
+    payload = portrait_payload()
+    assert build_acting_menu(payload, "casual")["outfit"] == "casual"
+    assert build_acting_menu(payload, "missing")["outfit"] == "uniform"
+    del payload["default_costume"]
+    assert build_acting_menu(payload, "missing")["outfit"] == "uniform"
+    payload["default_costume"] = "does-not-exist"
+    assert build_acting_menu(payload)["outfit"] == "uniform"
+
+
+def test_casual_outfit_reports_its_own_faces():
+    menu = build_acting_menu(portrait_payload(), "casual")
+    assert menu["faces"] == ["微笑", "便服脸"]
+    assert menu["face_ids"] == {"微笑": ["smile"], "便服脸": ["casual_face"]}
+    assert menu["blush"] is True
+
+
+@pytest.mark.parametrize("outfit,requested", [("uniform", None), ("casual", "casual")])
+def test_blush_is_false_when_the_resolved_outfit_lacks_the_variant(outfit, requested):
+    payload = portrait_payload()
+    del payload["sprites"][outfit]["blush_smile"]
+    menu = build_acting_menu(payload) if requested is None else build_acting_menu(payload, requested)
+    assert menu["blush"] is False
+
+
+def test_menu_is_capped_at_forty_labels():
+    payload = _single_outfit({f"face-{i}": f"标签{i}" for i in range(FACE_LIMIT + 5)})
+    for i in range(FACE_LIMIT + 5):
+        payload["sprites"]["only"][f"face-{i}"] = {"file": f"{i}.png"}
+    menu = build_acting_menu(payload)
+    assert len(menu["faces"]) == FACE_LIMIT
+    assert menu["faces"][0] == "标签0"
+    assert menu["faces"][-1] == f"标签{FACE_LIMIT - 1}"
+    assert f"标签{FACE_LIMIT}" not in menu["face_ids"]
+
+
+def test_repeated_label_after_the_cap_does_not_grow_the_list():
+    payload = _single_outfit({f"face-{i}": f"标签{i}" for i in range(FACE_LIMIT)} | {"overflow": "标签0"})
+    menu = build_acting_menu(payload)
+    assert len(menu["faces"]) == FACE_LIMIT
+    assert menu["face_ids"]["标签0"] == ["face-0", "overflow"]
+
+
+def test_no_portrait_returns_none():
+    assert build_acting_menu(None) is None
+    assert build_acting_menu(None, "uniform") is None
+
+
+@pytest.mark.parametrize("act,menu", [
+    ({"face": "微笑", "pose": "a", "motion": "nod", "blush": True, "fx": "heart"}, MENU),
+    ({"motion": None, "fx": None}, MENU),
+    ({"blush": False}, {**MENU, "blush": False}),
+])
+def test_valid_acts_survive_unchanged(act, menu):
+    assert _sanitize(act, menu) == act
+
+
+def test_each_invalid_field_is_dropped_and_logged_while_valid_ones_survive(log):
+    act = {"face": "不存在", "pose": "c", "motion": "laugh", "blush": "yes", "fx": "flash", "outfit": "casual", "extra": 1}
+    assert _sanitize(act, line_index=7, character="测试角色") == {}
+    text = log.text
+    for field, value in act.items():
+        assert field in text
+        assert repr(value)[:40] in text
+    assert "测试角色" in text
+    assert "line 7" in text
+    assert text.count("unsupported act key") == 2
+
+
+def test_valid_fields_survive_alongside_dropped_ones(log):
+    act = {"face": "微笑", "motion": "laugh", "blush": True, "fx": "heart"}
+    assert _sanitize(act, line_index=3) == {"face": "微笑", "blush": True, "fx": "heart"}
+    assert "motion not allowed" in log.text
+
+
+def test_wrong_types_are_dropped(log):
+    assert _sanitize({"face": 1, "blush": 1}) == {}
+    assert "face must be a string" in log.text
+    assert "blush must be a boolean" in log.text
+
+
+@pytest.mark.parametrize("menu", [{**MENU, "blush": False}, None])
+def test_blush_true_requires_menu_capability(log, menu):
+    assert _sanitize({"blush": True}, menu) == {}
+    assert "blush not available" in log.text
+
+
+def test_no_menu_drops_face_and_pose_but_keeps_other_fields(log):
+    act = {"face": "微笑", "pose": "a", "motion": "nod", "blush": False, "fx": "heart"}
+    assert _sanitize(act, None, line_index=2) == {"motion": "nod", "blush": False, "fx": "heart"}
+    assert log.text.count("no acting menu") == 2
+    assert "face" in log.text
+    assert "pose" in log.text
+
+
+def test_non_dict_becomes_empty_and_is_logged(log):
+    assert _sanitize(["face"], line_index=4) == {}
+    assert "act is not a dict" in log.text
+    assert "line 4" in log.text
+
+
+@pytest.mark.parametrize("field,value", [
+    *(("motion", v) for v in ["nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back"]),
+    *(("fx", v) for v in ["sweat", "anger", "heart", "sparkle", "question", "exclamation"]),
+])
+def test_every_motion_and_fx_is_accepted(field, value):
+    assert _sanitize({field: value}) == {field: value}
 
 
 def test_moves_are_advertised_scanned_and_sanitized():

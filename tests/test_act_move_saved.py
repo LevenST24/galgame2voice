@@ -1,6 +1,5 @@
 """Stage moves (act.move) survive saving, reloading and a backup round trip."""
 
-import pytest
 from httpx import ASGITransport, AsyncClient
 
 from galgame2voice.database.models import MessageCreate, decode_lines
@@ -23,7 +22,6 @@ def test_reloaded_line_keeps_its_move():
     assert lines is not None and lines[0]["act"].get("move") == "left", lines
 
 
-@pytest.mark.asyncio
 async def test_backup_round_trip_keeps_moves_and_drops_unknown_ones(tmp_path, monkeypatch):
     db = tmp_path / "move.db"
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db))

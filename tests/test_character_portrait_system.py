@@ -41,30 +41,36 @@ async def _client():
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080")
 
 
-async def _natsume_id(client) -> int:
+async def _natsume_entry(client) -> tuple[dict, dict]:
     res = await client.get("/api/characters?user_id=test_user")
     assert res.status_code == 200
+    data = res.json()
     entry = next(
-        (c for c in res.json()["characters"] if "夏目" in c["name"] or "natsume" in c["name"].lower()),
+        (c for c in data["characters"] if "夏目" in c["name"] or "natsume" in c["name"].lower()),
         None,
     )
     assert entry is not None
-    return entry["id"]
+    return data, entry
+
+
+async def _natsume_id(client) -> int:
+    return (await _natsume_entry(client))[1]["id"]
+
+
+async def _make_profile(name, weights):
+    async with get_db() as conn:
+        await crud.get_settings_raw(conn)
+        return await crud.create_voice_profile(conn, VoiceProfileCreate(
+            name=name, gpt_weights_path=weights + ".ckpt", sovits_weights_path=weights + ".pth",
+            ref_audio_path=weights + ".wav", prompt_text="テスト", prompt_lang="ja", text_lang="ja",
+        ))
 
 
 @pytest.mark.requires_character_assets
-@pytest.mark.asyncio
 async def test_character_list_includes_portrait_metadata():
     async with await _client() as client:
-        res = await client.get("/api/characters?user_id=test_user")
-        data = res.json()
+        data, natsume_entry = await _natsume_entry(client)
         assert data["total"] > 0
-
-        natsume_entry = next(
-            (c for c in data["characters"] if "夏目" in c["name"] or "natsume" in c["name"].lower()),
-            None,
-        )
-        assert natsume_entry is not None
         portrait = natsume_entry["portrait"]
         assert portrait is not None
         assert portrait["character_id"] == "natsume"
@@ -72,7 +78,6 @@ async def test_character_list_includes_portrait_metadata():
 
 
 @pytest.mark.requires_character_assets
-@pytest.mark.asyncio
 async def test_portrait_payload_is_numbered_face_differentials():
     async with await _client() as client:
         char_id = await _natsume_id(client)
@@ -86,7 +91,6 @@ async def test_portrait_payload_is_numbered_face_differentials():
         costume_ids = [c["id"] for c in portrait["costumes"]]
         assert portrait["default_costume"] in costume_ids
 
-        # Every face carries the part decomposition the drift picker needs.
         faces = portrait["faces"]
         assert faces
         for face_id, meta in faces.items():
@@ -95,7 +99,6 @@ async def test_portrait_payload_is_numbered_face_differentials():
             assert isinstance(meta["parts"], list) and meta["parts"]
             assert "blush" in meta
 
-        # Each emotion the chat pipeline can request owns a non-empty pool.
         pools = portrait["expression_sets"]
         assert CHAT_EMOTIONS <= set(pools)
         for emotion in CHAT_EMOTIONS:
@@ -103,7 +106,6 @@ async def test_portrait_payload_is_numbered_face_differentials():
             for entry in pools[emotion]:
                 assert entry["id"] in faces, f"{emotion} pool references unknown face {entry['id']}"
 
-        # Sprites are indexed by face number and served from the package endpoint.
         for costume_id in costume_ids:
             sprites = portrait["sprites"][costume_id]
             assert sprites
@@ -114,7 +116,6 @@ async def test_portrait_payload_is_numbered_face_differentials():
 
 
 @pytest.mark.requires_character_assets
-@pytest.mark.asyncio
 async def test_face_and_blush_sprites_are_served():
     async with await _client() as client:
         char_id = await _natsume_id(client)
@@ -134,7 +135,6 @@ async def test_face_and_blush_sprites_are_served():
             assert res_blush.status_code == 200
 
 
-@pytest.mark.asyncio
 async def test_sprite_path_traversal_is_rejected(tmp_path, monkeypatch):
     """Sprite requests stay inside the package's portrait folder (no installed package needed)."""
     package = tmp_path / "演示角色"
@@ -146,12 +146,7 @@ async def test_sprite_path_traversal_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(characters_router, "get_character_manager", lambda: SimpleNamespace(
         get_character=lambda name: found if name == "演示角色" else None,
     ))
-    async with get_db() as conn:
-        await crud.get_settings_raw(conn)
-        profile = await crud.create_voice_profile(conn, VoiceProfileCreate(
-            name="演示角色", gpt_weights_path="demo.ckpt", sovits_weights_path="demo.pth",
-            ref_audio_path="demo.wav", prompt_text="テスト", prompt_lang="ja", text_lang="ja",
-        ))
+    profile = await _make_profile("演示角色", "demo")
 
     async with await _client() as client:
         base = f"/api/characters/{profile.id}/portrait/file"
@@ -162,7 +157,6 @@ async def test_sprite_path_traversal_is_rejected(tmp_path, monkeypatch):
             assert res.status_code in (400, 404), path
             assert b"package secret" not in res.content
 
-    # The handler itself, whatever the URL normalisation in front of it.
     for costume, file_name in (("..", "secret.txt"), ("casual", ".."), ("casual", "../../secret.txt"), ("casual", r"..\..\secret.txt")):
         with pytest.raises(HTTPException) as rejected:
             await characters_router.get_character_portrait_file(profile.id, costume, file_name)
@@ -188,44 +182,23 @@ def _patch_manager(monkeypatch, packages):
     monkeypatch.setattr("galgame2voice.routers.voice.get_character_manager", fake_manager)
 
 
-async def _make_profile(name, weights):
-    async with get_db() as conn:
-        await crud.get_settings_raw(conn)
-        return await crud.create_voice_profile(conn, VoiceProfileCreate(
-            name=name, gpt_weights_path=weights + ".ckpt", sovits_weights_path=weights + ".pth",
-            ref_audio_path=weights + ".wav", prompt_text="テスト", prompt_lang="ja", text_lang="ja",
-        ))
-
-
-@pytest.mark.asyncio
-async def test_character_work_is_exposed_on_the_profile_apis(tmp_path, monkeypatch):
-    """A character's declared background work surfaces on every endpoint the frontend reads."""
-    pkg = _fake_package(tmp_path, "作品角色", "cafe_stella")
-    _patch_manager(monkeypatch, [pkg])
-    profile = await _make_profile("作品角色", "work_role")
+@pytest.mark.parametrize("name,work,weights,expected", [
+    ("作品角色", "cafe_stella", "work_role", "cafe_stella"),
+    ("无作品角色", "../etc", "no_work", None),
+])
+async def test_character_work_is_exposed_on_the_profile_apis_or_null_when_invalid(
+    tmp_path, monkeypatch, name, work, weights, expected,
+):
+    _patch_manager(monkeypatch, [_fake_package(tmp_path, name, work)])
+    profile = await _make_profile(name, weights)
 
     async with await _client() as client:
         entry = next(c for c in (await client.get("/api/characters?user_id=test_user")).json()["characters"]
                      if c["id"] == profile.id)
-        assert entry["work"] == "cafe_stella"
+        assert entry["work"] == expected
         prof = next(p for p in (await client.get("/api/voice/profiles")).json()["profiles"]
                     if p["id"] == profile.id)
-        assert prof["work"] == "cafe_stella"
-
-
-@pytest.mark.asyncio
-async def test_character_reports_null_work_when_absent_or_invalid(tmp_path, monkeypatch):
-    invalid = _fake_package(tmp_path, "无作品角色", "../etc")
-    _patch_manager(monkeypatch, [invalid])
-    profile = await _make_profile("无作品角色", "no_work")
-
-    async with await _client() as client:
-        entry = next(c for c in (await client.get("/api/characters?user_id=test_user")).json()["characters"]
-                     if c["id"] == profile.id)
-        assert entry["work"] is None
-        prof = next(p for p in (await client.get("/api/voice/profiles")).json()["profiles"]
-                    if p["id"] == profile.id)
-        assert prof["work"] is None
+        assert prof["work"] == expected
 
 
 def test_resolve_character_portrait_payload_carries_work(tmp_path, monkeypatch):
@@ -254,7 +227,6 @@ def test_clean_character_work_only_accepts_pack_ids(raw, expected):
     assert clean_character_work(raw) == expected
 
 
-@pytest.mark.asyncio
 async def test_character_detail_route_removed_while_portrait_route_intact(tmp_path, monkeypatch):
     """GET /api/characters/{id} is removed while sibling portrait routes remain reachable."""
     pkg = _fake_package(tmp_path, "立绘保留角色", "cafe_stella")
@@ -272,7 +244,6 @@ async def test_character_detail_route_removed_while_portrait_route_intact(tmp_pa
         assert portrait_res.json()["character_name"] == "立绘保留角色"
 
 
-@pytest.mark.asyncio
 async def test_portrait_file_allows_only_images_and_rejects_bad_costume(tmp_path, monkeypatch):
     """Legacy portrait file endpoint only serves image types with nosniff and rejects bad costume segments."""
     pkg = _fake_package(tmp_path, "立绘白名单角色", "cafe_stella")
