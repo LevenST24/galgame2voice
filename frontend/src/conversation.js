@@ -150,7 +150,7 @@ export function createConversation({
     if (!busy || turn !== current) return true;
     const cancel = streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', fetch: fetchRequest,
+      preset: state.global.ttsPreset || '', resend: Boolean(retryOf), fetch: fetchRequest,
       onChunk: (full, delta) => {
         lastFull = full;
         assistantMessage.content = full;

@@ -415,6 +415,18 @@ test('retry resends only the last failed message, keeping its position and recor
   assert.equal(app.stream.requests.length, 2);
 });
 
+test('only 重新发送 asks the server to answer the unanswered question again', async () => {
+  const app = setup();
+  app.conversation.send('继续');
+  await app.stream.requests[0].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  app.conversation.retry(app.session.messages[0]);
+  await app.stream.requests[1].onEnd('门开了。');
+  // A new send with the same short text is a new question, not a resend.
+  app.conversation.send('继续');
+  await app.stream.requests[2].onEnd('门外有人。');
+  assert.deepEqual(app.stream.requests.map(request => request.resend), [undefined, true, undefined]);
+});
+
 test('audio arrival only caches; ADV owns output, including early chunks', async () => {
   const app = setup({ voiceMode: true });
   app.conversation.send('语音'); const request = app.stream.requests[0];

@@ -2502,6 +2502,19 @@ for (const c of [
     historyMessages: [srv(11, 'user', 'u1'), srv(13, 'user', 'u2'), srv(14, 'assistant', 'a2'), srv(15, 'user', 'u3'), srv(16, 'assistant', 'a3')],
     expected: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'],
   },
+  {
+    // 崩溃前读过的回复只存在本地；重启后再打一次同样的「继续」是新提问，不能吞掉之前那句回复。
+    label: 'same short text sent again after a crash keeps the earlier reply', id: 's_same_short', title: '同一句继续', updatedAt: 1_700_000_200_000,
+    messages: [
+      storedLine('m_11', 11, 'user', '继续', { ts: 1_700_000_050_000 }),
+      localMsg('m_local_a1', 'assistant', '她推开了门。', { serverUserMessageId: 11, ts: 1_700_000_080_000 }),
+      localMsg('m_local_q2', 'user', '继续', { ts: 1_700_000_150_000 }),
+      localMsg('m_local_a2', 'assistant', '门外站着一个人。', { serverMessageId: 14, serverUserMessageId: 13, ts: 1_700_000_160_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:09', message_count: 3, last_message: '门外站着一个人。',
+    historyMessages: [srv(11, 'user', '继续'), srv(13, 'user', '继续'), srv(14, 'assistant', '门外站着一个人。')],
+    expected: ['继续', '她推开了门。', '继续', '门外站着一个人。'],
+  },
 ]) {
   test(`startup sync keeps unpersisted local reply with serverUserMessageId: ${c.label}`, async t => {
     const { session, storage, app } = await bootActiveHistory(t, c);

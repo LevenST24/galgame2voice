@@ -304,6 +304,7 @@ class ChatService:
         tts_options: dict[str, Any] | None,
         character_name: str | None,
         require_existing_session: bool = False,
+        resend: bool = False,
     ) -> tuple[Any, Any, Any | None, str, int | None]:
         """Atomically initializes session, records user message, and resolves voice profile & user identifiers."""
         # The caller holds an immediate transaction, so deletion cannot race this check and insertion.
@@ -311,8 +312,9 @@ class ChatService:
             raise TurnUnavailableError("对话已被删除，请重新选择对话后再发送。")
         sess_obj = await crud.get_or_create_session(conn, session_id)
         # A turn cut off by the process exiting leaves its question with no reply.
-        # Sending the same question again answers that row instead of adding a copy.
-        last = await crud.get_recent_messages(conn, session_id, limit=1)
+        # 「重新发送」 of that question answers the row instead of adding a copy; a new
+        # send with the same text (「继续」) is a new question even after a crash.
+        last = await crud.get_recent_messages(conn, session_id, limit=1) if resend else []
         if last and last[0].role == "user" and last[0].content_chinese == prompt:
             user_msg = last[0]
         else:
@@ -365,6 +367,7 @@ class ChatService:
         voice_profile_id: int | None = None,
         reply_format: str = "lines",
         outfit: str | None = None,
+        resend: bool = False,
         _require_existing_session: bool = False,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
@@ -400,7 +403,7 @@ class ChatService:
                         profile_id,
                     ) = await self._init_turn_session_and_message(
                         conn, session_id, prompt, voice_profile_id, tts_options, character_name,
-                        _require_existing_session,
+                        _require_existing_session, resend,
                     )
 
                 # Init the character affection record in a background task (off the TTFT path)
