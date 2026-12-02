@@ -270,6 +270,37 @@ async def test_overwrite_locked_package_folder_returns_409_and_keeps_original(tm
 
 
 @pytest.mark.asyncio
+async def test_failed_overwrite_restores_old_package_when_a_new_file_is_held(tmp_path, monkeypatch):
+    """Antivirus still holds one file of the failed update while the old package is put back."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "natsume", "夏目", prefix="natsume/", system_prompt="第一版人设")
+    bad = _make_package_bytes(
+        "zip", "natsume", "夏目", prefix="natsume/", valid=False, extra_entries={"natsume/held.pth": b"z" * 2048}
+    )
+    pkg_dir = root / "characters" / "natsume"
+    real_unlink = os.unlink
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "n.zip"}, content=v1)).status_code == 200
+        before_files = sorted(p.relative_to(pkg_dir).as_posix() for p in pkg_dir.rglob("*"))
+
+        def held_unlink(path, *args, **kwargs):
+            if Path(path).name == "held.pth":
+                raise PermissionError(13, "另一个程序正在使用此文件，进程无法访问。", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", held_unlink)
+        monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)  # rmtree walks by path, as on Windows
+        res = await client.post("/api/characters/import", params={"filename": "n.zip", "overwrite": "1"}, content=bad)
+        monkeypatch.setattr(os, "unlink", real_unlink)
+
+    assert res.status_code == 422, res.text
+    assert json.loads((pkg_dir / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+    assert sorted(p.relative_to(pkg_dir).as_posix() for p in pkg_dir.rglob("*")) == before_files
+
+
+@pytest.mark.asyncio
 async def test_update_under_another_file_name_asks_to_overwrite_the_installed_character(tmp_path, monkeypatch):
     """A browser saves a second download as 「爱丽丝 (1).zip」; that is still an update of 爱丽丝."""
     root, app = _setup_app(tmp_path, monkeypatch)
