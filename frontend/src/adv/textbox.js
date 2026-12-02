@@ -327,6 +327,8 @@ export function createTextbox(container, opts = {}) {
   // until the player types, advances the stage or sends; until then the box stays open.
   let inputHeld = false;
   let glyphOn = false;
+  // What was on stage when the box opened: the line, its page and whether that page was shown.
+  let heldStage = null;
 
   let boundPlayer = opts.player || null;
   function getBoundPlayer() {
@@ -522,13 +524,15 @@ export function createTextbox(container, opts = {}) {
     inputWrapEl.classList.toggle('is-hidden', !inputHeld);
   }
 
-  // Back to the line on stage, as it stands now.
+  // Back to the line on stage, as it stands now. Returns true when that page reached
+  // the stage under the box, so the player has not seen it yet.
   function releaseInput() {
-    if (!inputHeld) return;
+    if (!inputHeld) return false;
     inputHeld = false;
     syncInputView();
     updateSpeakerUI();
     glyph(glyphOn);
+    return pageRevealed && (!heldStage?.revealed || heldStage.line !== currentLine || heldStage.page !== currentPageIndex);
   }
 
   // --- Render Adapter Methods ---
@@ -687,6 +691,7 @@ export function createTextbox(container, opts = {}) {
     glyph(false);
     voicePendingInput = false;
     setCanSend(canSend);
+    if (!inputHeld) heldStage = { line: currentLine, page: currentPageIndex, revealed: pageRevealed };
     inputHeld = true;
     syncInputView();
     errorWrapEl.classList.add('is-hidden');

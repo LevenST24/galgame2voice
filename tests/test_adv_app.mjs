@@ -320,12 +320,14 @@ test('the input box stays open when the line it was opened over gets its voice',
   assert.equal(inputOpen(h), true, 'the box is still open');
   assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '我');
   assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), true);
-  // Clicking the stage goes back to the line, with its speaker.
+  // The line was shown under the box, so a click on the stage only goes back to it, with its speaker.
   h.app.action('advance');
   assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.state, 'revealing');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+  h.app.action('advance');
   assert.equal(h.app.player.state, 'waiting_advance');
   assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「你好世界。」');
-  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
   assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), false);
 });
 
@@ -338,8 +340,14 @@ test('the input box stays open when the next streamed line arrives', t => {
   assert.equal(h.app.player.currentIndex, 1);
   assert.equal(inputOpen(h), true, 'the box is still open');
   assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」', 'the line is shown underneath');
+  // The first click shows the line that arrived under the box; it is not skipped.
   h.app.action('advance');
   assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」');
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line', 'the second click advances');
 });
 
 test('the input box stays open through a window resize', t => {
@@ -361,6 +369,19 @@ test('the input box stays open when an advance queued behind the voice runs', as
   h.endVoice('ended'); await microtasks();
   assert.equal(h.app.player.currentIndex, 1);
   assert.equal(inputOpen(h), true, 'the box is still open');
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1, 'line 1 is shown, not skipped');
+});
+
+test('closing an input box opened over a line already read advances as one click', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); h.viewport.dispatchEvent({ type: 'resize' });
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
 });
 
 test('sending from a reopened input box closes it for the reply', t => {

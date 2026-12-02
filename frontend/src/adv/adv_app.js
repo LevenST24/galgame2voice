@@ -629,7 +629,8 @@ export function mountAdv(dom, deps) {
       case 'advance':
         stopStageReplay(); flushRelayout();
         // Advancing the stage closes an input box opened over the line before any typing.
-        if (player.isPresenting() && player.state !== 'suspended') textbox.releaseInput();
+        // A line that reached the stage under the box is shown first, not skipped.
+        if (player.isPresenting() && player.state !== 'suspended' && textbox.releaseInput()) break;
         player.advance(); break;
       case 'toggle_auto':
       case 'auto': if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) player.setAuto(!player.auto); break;
