@@ -607,8 +607,11 @@ def test_a_flat_line_that_does_not_parse_keeps_it_or_the_lines_after() -> None:
         assert result.trailing_text == ""
     _, alone = _feed_by_step(quoted, 1)
     assert [line.zh for line in alone.lines] == ['他说"早上好"就走了。']
-    _, after_broken = _feed_by_step('{"zh": "嗯。", "ja": "うん。",}\n' + last, 1)
+    _, after_broken = _feed_by_step('{"zh": "嗯。", "ja": "うん。", oops}\n' + last, 1)
     assert [line.zh for line in after_broken.lines] == ["再见。"]
+    # A trailing comma is forgiven, so that line is kept too.
+    _, trailing_comma = _feed_by_step('{"zh": "嗯。", "ja": "うん。",}\n' + last, 1)
+    assert [line.zh for line in trailing_comma.lines] == ["嗯。", "再见。"]
 
 
 def test_quotes_in_the_last_japanese_field_keep_that_line_and_the_next() -> None:
@@ -651,6 +654,39 @@ def test_bracketed_emotion_plain_text_and_legacy_format_unchanged() -> None:
         assert legacy_res.tts == {"speed": 1.0, "temp": 0.95, "emotion": "gentle"}
         assert legacy_res.truncated is False
 
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"lines":[{"zh":"嗯，好。","ja":"うん、いいよ。","emotion":"happy",}]}',
+        '{"tts":{"speed":1.0,},"lines":[{"zh":"嗯，好。","ja":"うん、いいよ。","emotion":"happy","act":{"face":"smile",},}]}',
+        '{"lines":[{"zh":"嗯，\n好。","ja":"うん、\nいいよ。","emotion":"happy"}]}',
+    ],
+)
+def test_lines_with_a_trailing_comma_or_raw_newline_are_kept(raw):
+    # Models often leave a trailing comma, or a real line break inside a string.
+    scanner = LineScanner()
+    scanner.feed(raw)
+    result = scanner.finish()
+    assert [line.emotion for line in result.lines] == ["happy"]
+    assert result.lines[0].zh.replace("\n", "") == "嗯，好。"
+    assert result.lines[0].ja.replace("\n", "") == "うん、いいよ。"
+
+
+def test_a_note_after_a_line_does_not_swallow_the_next_line() -> None:
+    text = (
+        '{"lines":[\n'
+        '  {"zh": "你好", "ja": "こんにちは", "emotion": "happy"}, // 打招呼\n'
+        '  {"zh": "嗯", "ja": "うん"} // 点头\n'
+        ']}'
+    )
+    scanner = LineScanner()
+    for i in range(0, len(text), 3):
+        scanner.feed(text[i:i + 3])
+    result = scanner.finish()
+
+    assert [(line.zh, line.ja) for line in result.lines] == [("你好", "こんにちは"), ("嗯", "うん")]
 
 
 def test_a_line_with_the_long_field_names_is_kept() -> None:

@@ -156,6 +156,14 @@ class TestEmotionProsodyMatrixAndMicroDynamics:
         assert hesitant_res["speed"] < neutral_res["speed"]
         assert hesitant_res["fragment_interval"] > neutral_res["fragment_interval"]
 
+    def test_single_ellipsis_marks_count_as_hesitation(self):
+        """A single '…' or a Japanese '・・・' is as hesitant as '……'."""
+        neutral_res = calculate_adaptive_prosody("あの本はどこですか", emotion="shy")
+        for text in ("あの…本は…どこですか", "あの‥本はどこですか", "あの・・・本はどこですか", "那个。。。书在哪里"):
+            hesitant_res = calculate_adaptive_prosody(text, emotion="shy")
+            assert hesitant_res["speed"] < neutral_res["speed"], text
+            assert hesitant_res["fragment_interval"] > neutral_res["fragment_interval"], text
+
     def test_exclamation_prosody_acceleration(self):
         """Exclamations should accelerate speed, elevate temperature, raise top_k, and shorten pauses."""
         neutral_res = calculate_adaptive_prosody("行きます", emotion="angry")
