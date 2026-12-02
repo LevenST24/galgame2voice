@@ -110,10 +110,24 @@ def _move_folder(source: Path, target: Path) -> None:
         shutil.move(str(source), str(target))
 
 
+_PICKABLE_AUDIO_SUFFIXES = (".wav", ".ogg", ".mp3", ".flac")
+
+
+def _starts_like_audio(head: bytes) -> bool:
+    """True when the first bytes are a WAV, Ogg, FLAC or MP3 header (the engine reads by content)."""
+    if head[:4] in (b"RIFF", b"RF64") and head[8:12] == b"WAVE":
+        return True
+    if head[:4] in (b"OggS", b"fLaC") or head[:3] == b"ID3":
+        return True
+    # MPEG audio frame sync; layer bits 00 (AAC ADTS) are not MP3.
+    return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0 and (head[1] & 0x06) != 0
+
+
 def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     """GPT-SoVITS refuses reference audio outside 3~10 s on every line; say so when saving.
 
-    A file that is missing or whose length cannot be read is left for the engine to judge.
+    A file that is missing or whose length cannot be read is left for the engine to judge,
+    unless it is not audio at all (a video or m4a renamed to .wav).
     """
     if not ref_audio_path or not ref_audio_path.strip():
         return
@@ -121,7 +135,24 @@ def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     if not found.is_file():
         return
     duration = probe_audio_duration_seconds(str(found))
-    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
+    if duration is None:
+        suffix = found.suffix.lower()
+        if suffix in _PICKABLE_AUDIO_SUFFIXES:
+            try:
+                with found.open("rb") as audio:
+                    head = audio.read(12)
+            except OSError:
+                return
+            if not _starts_like_audio(head):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        f"这个文件不是真正的 {suffix} 音频（可能是改了扩展名的视频或其他格式），"
+                        "请先转换成 wav/ogg/mp3/flac 再选择。"
+                    ),
+                )
+        return
+    if REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

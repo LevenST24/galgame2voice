@@ -42,3 +42,13 @@ async def test_switch_error_surfaces_actionable_chinese_guidance(tmp_path, fail_
 def test_unrelated_errno_is_not_reported_as_missing_file():
     body = json.dumps({"message": "set refer audio failed", "Exception": "[Errno 28] No space left on device"})
     assert describe_sovits_api_error(body) is None
+
+
+@pytest.mark.parametrize("exc_text,expected", [
+    ("Error opening '/x/ref.wav': Format not recognised.", "读不出这段参考音频"),
+    ("Error opening '/x/ref.wav': Unsupported encoding.", "读不出这段参考音频"),
+    ("Error opening '/x/ref.wav': System error.", "移动、改名或删除"),
+])
+def test_unreadable_reference_format_is_not_reported_as_missing_file(exc_text, expected):
+    body = json.dumps({"message": "tts failed", "Exception": exc_text})
+    assert expected in describe_sovits_api_error(body)

@@ -120,7 +120,7 @@ def _create_dummy_voice_assets(directory: Path, suffix: str, *, with_wav: bool =
     if not with_wav:
         return ckpt, pth
     wav = directory / f"ref_{suffix}.wav"
-    wav.write_bytes(f"wav_{suffix}".encode())
+    wav.write_bytes(b"RIFF\x00\x00\x00\x00WAVE" + suffix.encode())
     return ckpt, pth, wav
 
 
