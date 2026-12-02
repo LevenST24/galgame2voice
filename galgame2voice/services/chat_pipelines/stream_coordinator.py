@@ -352,13 +352,14 @@ class StreamCoordinator:
                 try:
                     if item is None:
                         break
+                    text_lang = None
                     if isinstance(item, dict):
                         line_item: dict[str, Any] | None = item
                         sentence = item["ja"]
                         item_gen = item.get("generation", 0)
                     else:
                         line_item = None
-                        sentence, item_gen = item
+                        sentence, item_gen, text_lang = item
                     if item_gen < run.obsolete_before:
                         async with run.line_audio_lock:
                             self._settle_chunk(run, chunk_index)
@@ -385,6 +386,8 @@ class StreamCoordinator:
                     )
                     if line_item is not None:
                         chunk_opts["emotion"] = line_item["emotion"]
+                    if text_lang:
+                        chunk_opts["text_lang"] = text_lang
                     chunk_opts = tts_pipe.prepare_chunk_options(
                         chunk_opts,
                         self.active_prof,
@@ -636,7 +639,10 @@ class StreamCoordinator:
                 "generation": run.parser.reply_generation,
             }
             if not await self._put_with_cancel(
-                run.tts_queue, (chunk, run.parser.reply_generation), run.cancel_event, run.shutdown_event,
+                run.tts_queue,
+                (chunk, run.parser.reply_generation, run.parser.voice_text_lang(chunk)),
+                run.cancel_event,
+                run.shutdown_event,
             ):
                 return
 

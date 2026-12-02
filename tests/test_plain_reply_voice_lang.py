@@ -1,0 +1,41 @@
+"""A reply the model wrote as plain Chinese is voiced as Chinese, not read by the Japanese front-end."""
+
+from unittest.mock import patch
+
+import pytest
+
+from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.voice_manager import VoiceManager
+from tests.test_chat_voice_lifecycle import _CustomMockLLMAdapter
+
+
+async def _tts_payloads(db, voice, engine, tokens):
+    vm = VoiceManager(gpt_sovits_client_or_server=engine, db_path=db)
+    svc = ChatService(tts_service=vm.tts_service, db_path=db)
+    adapter = _CustomMockLLMAdapter(custom_tokens=tokens)
+    with patch("galgame2voice.services.chat_service.get_llm_adapter", return_value=adapter):
+        async for _ in svc.stream_chat(prompt="你好", session_id="s1", voice_profile_id=voice.id):
+            pass
+    return [c["payload"] for c in engine.call_history if c["endpoint"] == "/tts"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tokens", [
+    ["你好呀，今天过得", "怎么样？我一直在等你呢。"],
+    ["中文：你好呀，今天过得怎么样？", "我一直在等你呢。"],
+])
+async def test_plain_chinese_reply_is_voiced_as_chinese(isolate_test_database, configured_voice, mock_gpt_sovits, tokens):
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, tokens)
+    assert payloads
+    assert [p["text_lang"] for p in payloads] == ["zh"] * len(payloads)
+
+
+@pytest.mark.asyncio
+async def test_kanji_only_japanese_line_stays_japanese(isolate_test_database, configured_voice, mock_gpt_sovits):
+    reply = (
+        '{"tts":{"speed":1,"temp":1,"emotion":"gentle"},"lines":['
+        '{"zh":"明白了。","ja":"了解。","emotion":"gentle"},'
+        '{"zh":"真的吗？","ja":"本当？","emotion":"gentle"}]}'
+    )
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
+    assert [p["text_lang"] for p in payloads] == ["ja", "ja"]

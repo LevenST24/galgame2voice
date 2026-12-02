@@ -748,3 +748,16 @@ async def test_missing_voice_model_or_reference_points_to_real_ui_actions(repair
     r1 = await repair.client.post("/api/voice/regenerate-line", json={**repair.body, "voice_profile_id": no_model.id})
     r2 = await repair.client.post("/api/voice/regenerate-line", json={**repair.body, "voice_profile_id": no_ref.id})
     assert r1.status_code == r2.status_code == 422 and "设置中心 → 角色与会话" in r1.json()["detail"] and "导入角色包" in r1.json()["detail"] and "＋ 新建自定义音色" in r2.json()["detail"]
+
+
+@pytest.mark.parametrize("zh,ja,lang", [
+    # A plain-Chinese reply stores its Chinese as the voiced text too.
+    ("你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？", "zh"),
+    ("明白了。", "了解。", "ja"),
+    ("早上好。", "おはよう。", "ja"),
+])
+async def test_legacy_plain_chinese_line_regenerates_as_chinese(repair, zh, ja, lang):
+    _, body = await _add_legacy_message(repair, zh, ja)
+    response = await repair.client.post("/api/voice/regenerate-line", json=body)
+    assert response.status_code == 200, response.text
+    assert repair.engine.calls[-1][1]["text_lang"] == lang
