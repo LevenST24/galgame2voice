@@ -17,6 +17,8 @@ _RE_THOUSANDS_COMMA = re.compile(r"(?<=\d)[,，](?=\d{3}(?!\d))")
 _RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
 # 1.5倍 -> 1点5倍. Not 3.2.15 or other dotted numbers.
 _RE_DECIMAL = re.compile(r"(?<![\d.])(\d+)\.(\d+)(?![\d.])")
+# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時; the wave dash between two numbers is read as nothing.
+_RE_NUMBER_RANGE = re.compile(r"(?:(?<=\d)|(?<=\d[時分秒円人個回日月年歳度]))[ \t]*[〜～~][ \t]*(?=\d)")
 _RE_PERCENT = re.compile(r"(?<=\d)[ \t]*[%％]")
 _RE_MINUS_DEGREES = re.compile(r"[-−－](?=\d+(?:点\d+)?[ \t]*(?:℃|°C|°))")
 _RE_DEGREES = re.compile(r"(?<=\d)[ \t]*(?:℃|°C|°)")
@@ -30,13 +32,14 @@ def _clock_time(match: re.Match[str]) -> str:
 
 
 def spell_out_japanese_numbers(text: str) -> str:
-    """1,000円 -> 1000円, 10:30 -> 10時30分, 1.5 -> 1点5, 50% -> 50パーセント, -5℃ -> マイナス5度."""
+    """1,000円 -> 1000円, 10:30 -> 10時30分, 1.5 -> 1点5, 3〜5 -> 3から5, 50% -> 50パーセント, -5℃ -> マイナス5度."""
     if not text or not any(ch.isdigit() for ch in text):
         return text
     text = text.translate(_FULLWIDTH_DIGITS)
     text = _RE_THOUSANDS_COMMA.sub("", text)
     text = _RE_CLOCK_TIME.sub(_clock_time, text)
     text = _RE_DECIMAL.sub(r"\1点\2", text)
+    text = _RE_NUMBER_RANGE.sub("から", text)
     text = _RE_PERCENT.sub("パーセント", text)
     text = _RE_MINUS_DEGREES.sub("マイナス", text)
     return _RE_DEGREES.sub("度", text)
