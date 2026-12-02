@@ -8,7 +8,7 @@ import { splitGraphemes } from './graphemes.js';
 /**
  * Sentence and clause punctuation marks that are preferred break points.
  */
-const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
+const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?]/u;
 
 /**
  * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——)
@@ -23,7 +23,7 @@ const LEADING_PAUSE_PUNCT = /^[…—]/u;
  * Opening brackets and quotes are strictly excluded to avoid violating line-end prohibition (行末禁则).
  * Breaks occur after the punctuation/whitespace cluster.
  */
-const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
+const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
 
 
 /**
