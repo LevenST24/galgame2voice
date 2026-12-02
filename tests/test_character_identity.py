@@ -115,6 +115,19 @@ def test_duplicate_manifest_ids_preserve_previous_catalog(project):
     assert manager.get_character("ann") is original
 
 
+def test_duplicate_folder_at_cold_start_keeps_the_other_packages(project):
+    """A copied pack folder hides only the clashing copies, and the notice names both folders."""
+    install(project, "ann", "Ann", folder="first")
+    install(project, "ann", "Ann Copy", folder="second")
+    install(project, "bob", "Bob")
+    manager = CharacterManager(project / "characters")
+    manager.discover_characters()
+    assert manager.get_character("bob") is not None
+    assert manager.get_character("ann") is None
+    warning = manager.catalog_warning
+    assert "「first」" in warning and "「second」" in warning and "ann" in warning
+
+
 @pytest.mark.asyncio
 async def test_sync_exact_profile_beats_longer_name(project, isolate_test_database):
     install(project, "ann", "Ann")
@@ -416,13 +429,12 @@ async def test_duplicate_id_cold_start_keeps_profiles_and_reports_conflict(
         await profile(conn, "Saved")
         await conn.commit()
 
-    with pytest.raises(ValueError, match="角色包 ID 重复"):
-        manager.discover_characters()
+    manager.discover_characters()
     result = await characters.list_characters(user_id="default_user")
     voices = await voice.list_voice_profiles()
     assert any(p["name"] == "Saved" for p in result["characters"])
     assert any(p["name"] == "Saved" for p in voices["profiles"])
-    assert "角色包 ID 重复" in result["catalog_warning"] and "到「设置中心 → 角色与会话」点「扫描」" in result["catalog_warning"]
+    assert "角色包「first」「second」的 ID 都是" in result["catalog_warning"] and "到「设置中心 → 角色与会话」点「扫描」" in result["catalog_warning"]
     assert voices["catalog_warning"] == result["catalog_warning"]
     assert manager.get_character("ann") is None
 
@@ -567,7 +579,7 @@ async def test_failed_persona_save_keeps_the_old_manifest_and_reports_the_duplic
     problems = []
     if not 400 <= saved.status_code < 500:
         problems.append(f"status {saved.status_code} body {saved.text}")
-    if "角色包 ID 重复" not in detail:
+    if "的 ID 都是 ann" not in detail:
         problems.append(f"user-visible error is {detail!r}")
     if on_disk != original_manifest:
         problems.append(f"failed save rewrote manifest to {on_disk!r} (db still {ann_after['system_prompt']!r})")
@@ -575,7 +587,7 @@ async def test_failed_persona_save_keeps_the_old_manifest_and_reports_the_duplic
         problems.append(f"database changed to {ann_after['system_prompt']!r}")
     if not warning:
         problems.append(f"voice list catalog_warning stayed empty after the failed save ({warning!r})")
-    elif "角色包 ID 重复" not in warning:
+    elif "的 ID 都是 ann" not in warning:
         problems.append(f"catalog_warning does not name the duplicate ({warning!r})")
     if recovered["system_prompt"] != original_prompt:
         problems.append(

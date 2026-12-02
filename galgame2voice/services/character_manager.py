@@ -73,6 +73,16 @@ def format_invalid_package_warning(invalid_packages: list[CharacterPackage]) -> 
     return "".join(items)
 
 
+def format_duplicate_id_warning(groups: list[list[CharacterPackage]], skipped: bool) -> str:
+    """Chinese notice naming every folder whose manifest id clashes (also by case or width)."""
+    items = []
+    for group in groups:
+        folders = "".join(f"「{pkg.folder.name}」" for pkg in sorted(group, key=lambda p: p.folder.name))
+        items.append(f"角色包{folders}的 ID 都是 {group[0].id}")
+    held = "，这些角色包暂未加载" if skipped else ""
+    return f"{'；'.join(items)}{held}；请修改其中一个 manifest.json 中的 id，然后到「设置中心 → 角色与会话」点「扫描」。"
+
+
 class CharacterManager:
     """
     Singleton service that discovers character packages, validates manifests
@@ -138,6 +148,7 @@ class CharacterManager:
 
         discovered: list[CharacterPackage] = []
         invalid: list[CharacterPackage] = []
+        by_identity: dict[str, list[CharacterPackage]] = {}
 
         for item in target_dir.iterdir():
             if not item.is_dir():
@@ -148,8 +159,21 @@ class CharacterManager:
                 continue
 
             pkg = self._load_and_validate_package(item, manifest_path)
-            if pkg.id in packages:
-                raise DuplicateCharacterId(f"角色包 ID 重复：{pkg.id}；请修改 manifest.json 中的 id，然后到「设置中心 → 角色与会话」点「扫描」。")
+            by_identity.setdefault(identity_key(pkg.id), []).append(pkg)
+
+        clashes = [group for group in by_identity.values() if len(group) > 1]
+        duplicate_warning = None
+        if clashes:
+            # 热扫描保留上一次的目录；冷启动还没有目录可保留，先加载其余角色包。
+            duplicate_warning = format_duplicate_id_warning(clashes, skipped=not self._discovered)
+            if self._discovered:
+                raise DuplicateCharacterId(duplicate_warning)
+            logger.warning("%s", duplicate_warning)
+
+        for group in by_identity.values():
+            if len(group) > 1:
+                continue
+            pkg = group[0]
             packages[pkg.id] = pkg
             if pkg.is_valid:
                 discovered.append(pkg)
@@ -157,7 +181,7 @@ class CharacterManager:
                 invalid.append(pkg)
                 logger.warning(
                     "Character package '%s' at %s failed validation: %s",
-                    pkg.id, item, "; ".join(pkg.validation_errors)
+                    pkg.id, pkg.folder, "; ".join(pkg.validation_errors)
                 )
 
         invalid.sort(key=lambda pkg: pkg.folder.name)
@@ -172,7 +196,7 @@ class CharacterManager:
                 )
             )
             default_id = discovered_sorted[0].id
-        self._publish_catalog(target_dir, packages, default_id, invalid)
+        self._publish_catalog(target_dir, packages, default_id, invalid, duplicate_warning)
         return discovered
 
     def _publish_catalog(
@@ -181,9 +205,12 @@ class CharacterManager:
         packages: dict[str, CharacterPackage],
         default_id: str | None,
         invalid_packages: list[CharacterPackage],
+        duplicate_warning: str | None = None,
     ) -> None:
         identity_index = CharacterIndex(packages.values())
         catalog_warning = format_invalid_package_warning(invalid_packages)
+        if duplicate_warning:
+            catalog_warning = duplicate_warning + (catalog_warning or "")
         with self._catalog_lock:
             self.characters_dir = characters_dir
             self._packages = packages
