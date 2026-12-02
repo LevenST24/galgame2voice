@@ -113,10 +113,16 @@ _RE_BOLD_FALLBACK_LABEL = re.compile(
     rf"\*{{1,2}}[ \t]*({_LABEL_NAMES})[ \t]*\*{{0,2}}[ \t]*([:：])[ \t]*\*{{0,2}}", flags=re.IGNORECASE
 )
 _RE_BRACKET_FALLBACK_LABEL = re.compile(rf"【[ \t]*({_LABEL_NAMES})[ \t]*】[ \t]*", flags=re.IGNORECASE)
+# "- 中文：…" / "1. 中文：…": a list marker in front of a label is not part of the reply.
+_RE_LISTED_FALLBACK_LABEL = re.compile(
+    rf"^[ \t]*(?:[-*•·]|\d{{1,2}}[.、)）])[ \t]+(?=(?:\*{{1,2}}|【)?[ \t]*(?:{_LABEL_NAMES}))",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _normalize_fallback_labels(text: str) -> str:
     """Turns **中文：** and 【中文】 headers into the plain 中文： labels the fallback reads."""
+    text = _RE_LISTED_FALLBACK_LABEL.sub("", text)
     text = _RE_BOLD_FALLBACK_LABEL.sub(r"\1\2", text)
     return _RE_BRACKET_FALLBACK_LABEL.sub(r"\1：", text)
 
@@ -675,7 +681,7 @@ class StreamingBilingualParser:
                 current_ch = ch_fallback.group(1)
                 if ch_fallback.end() == ch_fallback.end(1):
                     # No 日文： label yet, and its first characters must not be shown as Chinese.
-                    current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*")
+                    current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*-•·")
                 current_ch = _visible_fallback_chinese(current_ch)
                 if current_ch and current_ch != self.chinese_extracted:
                     new_chinese_delta = self._advance_chinese(current_ch)
