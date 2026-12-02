@@ -109,7 +109,6 @@ _PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|
 # so 我爱你 is not stored as a like.
 _LOVE_TO_VERBS = "吃喝玩看听唱逛画"
 _LOVE_TO = r"(?=[" + _LOVE_TO_VERBS + r"])"
-_RE_VERB_DE_IS_NOT = re.compile(r"^[" + _LOVE_TO_VERBS + r"]的[^是]{0,3}不[^是]{0,2}是")
 _LIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?喜欢(?:上了)?"
     r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?爱" + _LOVE_TO +
@@ -124,6 +123,8 @@ _DISLIKE_TRIGGER = (
     r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?讨厌"
     r"|我吃不了|我受不了)"
 )
+_ALLERGY_MODIFIER = r"(?:" + _PREFERENCE_DEGREE + r"|还是|也|还|一直|其实|会|严重)"
+_ALLERGY_HEDGES = ("可能", "好像", "似乎", "大概", "应该", "也许", "或许")
 
 
 def _trailing_ba_is_the_word(value: str) -> bool:
@@ -148,11 +149,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     """
     if value.startswith("的是"):
         value = value[2:]
-    elif len(value) > 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
+    elif len(value) >= 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
         # 我喜欢吃的是草莓: the thing is 吃草莓.
         value = value[0] + value[3:]
-    elif _RE_VERB_DE_IS_NOT.match(value):
-        # 我喜欢吃的不是草莓 / 我爱吃的才不是草莓 says what the player does not like.
+    elif len(value) >= 2 and value[0] in _LOVE_TO_VERBS and value[1] == "的":
+        # 我喜欢吃的不是草莓 / 我爱吃的草莓卖完了: a relative clause, not the liked thing.
         return None
     elif value.startswith(("的", "是")):
         return None
@@ -161,11 +162,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
-    # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
-    if value in _LOVE_TO_VERBS:
-        return None
     if closes_with_de and len(value) > 1 and value.endswith("的"):
         value = value[:-1]
+    # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
+    if len(value) == 1 and value in _LOVE_TO_VERBS:
+        return None
     return value or None
 
 
@@ -212,7 +213,11 @@ class MemoryService:
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(r'我对\s*([^\s,，。！!？?~对不没]+?)(?:有点|有些|很|特别|严重)?过敏'),
+            "regex": re.compile(
+                r'我对\s*([^\s,，。！!？?~对不没；;：:]+?)'
+                + _ALLERGY_MODIFIER
+                + r'{0,2}过敏(?![^\s,，。！!？?~；;：:]*吗)'
+            ),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
@@ -307,6 +312,8 @@ class MemoryService:
             return None
         if pat["category"] in ("preference", "taboo"):
             trigger = text[match.start():match.start(1)]
+            if trigger.startswith("我对") and any(word in sanitized_val for word in _ALLERGY_HEDGES):
+                return None
             sanitized_val = _preference_value(sanitized_val, closes_with_de=("挺" in trigger or "蛮" in trigger))
             if not sanitized_val:
                 return None

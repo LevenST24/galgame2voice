@@ -270,3 +270,38 @@ def test_a_softened_dislike_is_stored(memory_service, text, key, value):
 
 def test_a_double_negative_is_not_a_dislike(memory_service):
     assert memory_service.extract_facts_heuristic("我不是不喜欢猫") == []
+
+
+def test_ting_bare_verb_is_dropped_while_chihe_is_kept(memory_service):
+    assert memory_service.extract_facts_heuristic("我挺喜欢吃的") == []
+    assert memory_service.extract_facts_heuristic("我蛮爱玩的") == []
+    facts = memory_service.extract_facts_heuristic("我喜欢吃喝")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_吃喝", "吃喝")]
+
+
+async def test_an_allergy_question_keeps_an_existing_like(memory_service, isolate_test_database):
+    assert memory_service.extract_facts_heuristic("我对花粉过敏了吗？") == []
+    await memory_service.process_user_message("u1", 1, "我喜欢猫")
+    await memory_service.process_user_message("u1", 1, "我对猫过敏吗？")
+    async with get_db(isolate_test_database) as conn:
+        keys = {m.fact_key for m in await crud.list_memories(conn, user_id="u1", character_id=1)}
+    assert keys == {"like_猫"}
+
+
+def test_allergy_modifiers_and_hedges(memory_service):
+    def pairs(text):
+        return [(f["fact_key"], f["fact_value"]) for f in memory_service.extract_facts_heuristic(text)]
+
+    assert pairs("我对花粉过敏，我对猫毛也过敏") == [("dislike_花粉", "花粉"), ("dislike_猫毛", "猫毛")]
+    assert pairs("我对海鲜非常过敏") == [("dislike_海鲜", "海鲜")]
+    assert pairs("我对猫毛有一点过敏") == [("dislike_猫毛", "猫毛")]
+    assert pairs("我对猫毛可能过敏") == []
+    assert pairs("我对猫毛好像过敏") == []
+    assert pairs("我对你说：花生过敏") == []
+
+
+@pytest.mark.parametrize("text", [
+    "我喜欢吃的是", "我喜欢吃的是 草莓", "我爱吃的草莓卖完了", "我喜欢吃的其实根本不是草莓",
+])
+def test_empty_verb_de_shi_and_relative_clauses_are_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
