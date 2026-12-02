@@ -170,6 +170,46 @@ async def _packages(parsed: ParsedCode) -> list[dict[str, Any]]:
     return found
 
 
+def _sidecar(part: Path) -> Path:
+    return part.with_name(part.name + ".json")
+
+
+def _owner(parsed: ParsedCode) -> str:
+    return hashlib.sha256(f"{parsed.server_url}\0{parsed.code_secret}".encode()).hexdigest()
+
+
+def _remember(table: dict, parsed: ParsedCode, pkg: dict[str, Any], part: Path) -> None:
+    # 记录也写到磁盘上（只存兑换码的哈希），关掉程序再打开后照样能续传或复用。
+    table[str(pkg["id"])] = (parsed, dict(pkg))
+    with suppress(OSError):
+        _sidecar(part).write_text(json.dumps({"owner": _owner(parsed), "pkg": dict(pkg)}), encoding="utf-8")
+
+
+def _drop_part(part: Path) -> None:
+    part.unlink(missing_ok=True)
+    _sidecar(part).unlink(missing_ok=True)
+
+
+def _saved_record(part: Path) -> tuple[str, dict[str, Any]] | None:
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        data = json.loads(_sidecar(part).read_text(encoding="utf-8"))
+        if isinstance(data["owner"], str) and isinstance(data["pkg"], dict):
+            return data["owner"], data["pkg"]
+    return None
+
+
+def _restore(root: Path, parsed: ParsedCode) -> None:
+    """Load this code's records that an earlier run of the program left next to its files."""
+    with suppress(OSError):
+        for part in root.glob("dl-*.zip.part"):
+            pid = part.name.removeprefix("dl-").removesuffix(".zip.part")
+            if pid in _PARTIAL or pid in _KEPT or (saved := _saved_record(part)) is None or saved[0] != _owner(parsed):
+                continue
+            with suppress(OSError, ValueError, KeyError, TypeError):
+                table = _PARTIAL if part.stat().st_size < int(saved[1]["size"]) else _KEPT
+                table[pid] = (parsed, saved[1])
+
+
 async def redeem_list(code: str) -> dict[str, Any]:
     try:
         parsed = parse_redeem_code(code)
@@ -178,6 +218,7 @@ async def redeem_list(code: str) -> dict[str, Any]:
         raise HTTPException(400, _BAD_CODE_DETAIL) from exc
     d, by_id = get_settings().data_dir / "character_import", {p["id"]: p for p in await _packages(parsed)}
     def _merge() -> list[dict[str, Any]]:
+        _restore(d, parsed)
         for pid, (owner, m) in list(_PARTIAL.items()):
             with suppress(OSError):
                 if owner == parsed and (p := d / f"dl-{pid}.zip.part").is_file() and 0 < p.stat().st_size < m["size"]:
@@ -241,7 +282,7 @@ async def _save_package(
                             raise _RestartDownload
                         if ranged and (resp.status_code == 429 or resp.status_code >= 500):
                             err = _dist_error(resp.status_code, await resp.aread())
-                            _PARTIAL[str(pkg["id"])] = (parsed, dict(pkg))
+                            await asyncio.to_thread(_remember, _PARTIAL, parsed, pkg, part)
                             raise err
                         if (not ranged and resp.status_code != 200) or (ranged and resp.status_code in (401, 403, 429)):
                             raise _dist_error(resp.status_code, await resp.aread())
@@ -275,7 +316,7 @@ async def _save_package(
                     if not (got and resumes < 3):
                         if got:
                             # The server counted this download; keep the bytes so retrying resumes them.
-                            _PARTIAL[str(pkg["id"])] = (parsed, dict(pkg))
+                            await asyncio.to_thread(_remember, _PARTIAL, parsed, pkg, part)
                         raise _net_error(exc, parsed, host) from exc
                     resumes += 1
                     logger.warning("Redeem resume=%d host=%s package_id=%s", resumes, host, pkg["id"])
@@ -285,7 +326,7 @@ async def _save_package(
         if handle is not None:
             with suppress(OSError):
                 await asyncio.to_thread(handle.close)
-        await asyncio.to_thread(part.unlink, missing_ok=True)
+        await asyncio.to_thread(_drop_part, part)
         if storage_msg := describe_storage_error(exc):
             raise HTTPException(507, storage_msg) from exc
         raise
@@ -329,11 +370,11 @@ def _prepare_local(root: Path, part: Path, package_id: str, listed: dict[str, An
         for stale in root.glob("dl-*.zip.part"):
             stale_id = stale.name.removeprefix("dl-").removesuffix(".zip.part")
             # 这次对不上的是当前包。别的包已校验过或还能续传，留着文件和记录。
-            if stale_id != package_id and (stale_id in _KEPT or stale_id in _PARTIAL):
+            if stale_id != package_id and (stale_id in _KEPT or stale_id in _PARTIAL or _saved_record(stale)):
                 continue
             _KEPT.pop(stale_id, None)
             _PARTIAL.pop(stale_id, None)
-            stale.unlink(missing_ok=True)
+            _drop_part(stale)
     return "download", listed, None
 
 
@@ -355,6 +396,7 @@ async def redeem_download(
         root = get_settings().data_dir / "character_import"
         part = root / f"dl-{package_id}.zip.part"
         keep = False
+        await asyncio.to_thread(_restore, root, parsed)
         try:
             listed = next((item for item in await _packages(parsed) if item["id"] == package_id), None)
             await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
@@ -368,7 +410,7 @@ async def redeem_download(
                 done = resume[1] if resume is not None else 0
                 _PROGRESS.update(phase="download", done=done, total=int(pkg["size"]), name=str(pkg["name"]))
                 await _save_package(parsed, host, pkg, part, resume)
-            _KEPT[package_id] = (parsed, dict(pkg))
+            await asyncio.to_thread(_remember, _KEPT, parsed, pkg, part)
             keep = True
             logger.info("Redeem %s host=%s package_id=%s", action, host, package_id)
             _PROGRESS.update(phase="import", done=int(pkg["size"]), total=int(pkg["size"]), name=str(pkg["name"]))
@@ -401,5 +443,5 @@ async def redeem_download(
             if not keep:
                 _KEPT.pop(package_id, None)
                 if package_id not in _PARTIAL:
-                    await asyncio.to_thread(part.unlink, missing_ok=True)
+                    await asyncio.to_thread(_drop_part, part)
             _PROGRESS.update(phase="idle", done=0, total=0, name="")
