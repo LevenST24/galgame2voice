@@ -72,6 +72,9 @@ def test_long_preamble_is_followed_by_the_whole_reply(chunk_size):
         "Chinese: 你好呀，今天过得怎么样？\nJapanese: こんにちは、今日はどうだった？",
         "中文：你好呀，今天过得怎么样？\n日语：こんにちは、今日はどうだった？",
         "中文：你好呀，今天过得怎么样？\n日本語：こんにちは、今日はどうだった？",
+        "**中文：** 你好呀，今天过得怎么样？\n**日文：** こんにちは、今日はどうだった？",
+        "**中文**：你好呀，今天过得怎么样？\n**日语**：こんにちは、今日はどうだった？",
+        "【中文】你好呀，今天过得怎么样？\n【日文】こんにちは、今日はどうだった？",
     ],
 )
 def test_japanese_label_does_not_leak_into_the_chinese_bubble(reply, chunk_size):
