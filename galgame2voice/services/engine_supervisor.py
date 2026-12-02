@@ -17,7 +17,7 @@ from fastapi import Request
 from galgame2voice.services.engine_recovery import ENGINE_LOG_START, ENGINE_ON_HOST_PYTHON
 from galgame2voice.services.engine_runtime import EngineLaunch, prepare_engine_entrypoint, write_engine_guard
 from galgame2voice.services.sovits_endpoint import SovitsEndpoint, parse_sovits_endpoint
-from galgame2voice.services.sovits_installation import find_engine_python
+from galgame2voice.services.sovits_installation import SOURCE_ENGINE_HINT, find_engine_python
 from galgame2voice.utils.precision import write_sovits_yaml_config
 from galgame2voice.utils.windows_runtime import kernel32
 
@@ -383,7 +383,10 @@ def _launch_sovits_process(
             raise RuntimeError(
                 "GPT-SoVITS 目录缺少 runtime/python.exe。请选择包含运行环境的完整引擎包，或连接已启动的引擎。"
             )
-        if warn_missing_runtime:
+        if warn_missing_runtime and on_host_python:
+            print("      [提示] 未找到 GPT-SoVITS 自己的 Python 环境（.venv 或 venv），将改用当前 Python 启动引擎；")
+            print(f"             若报缺少 GPT-SoVITS 依赖，{SOURCE_ENGINE_HINT}")
+        elif warn_missing_runtime:
             print("      [提示] 该 GPT-SoVITS 集成包缺少内置 runtime/python 解释器；")
             print("             将改用当前 Python 启动引擎，若报缺少 GPT-SoVITS 依赖，")
             print("             请下载官方完整集成包 (含 runtime 目录) 或手动安装其 requirements。")

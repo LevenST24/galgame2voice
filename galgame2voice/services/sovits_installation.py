@@ -32,7 +32,7 @@ def read_sovits_directory(project_root: Path, hint_file: Path | None = None) -> 
 
 
 SOURCE_ENGINE_HINT = (
-    "请在 GPT-SoVITS 自己的环境里运行 `python api_v2.py -a 127.0.0.1 -p 9880`，再在「语音服务」填写语音服务地址。"
+    "请在 GPT-SoVITS 自己的环境里运行「python api_v2.py -a 127.0.0.1 -p 9880」，再在「语音服务」填写语音服务地址。"
 )
 
 

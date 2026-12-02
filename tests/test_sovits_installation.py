@@ -506,4 +506,4 @@ def test_engine_without_own_python_off_windows_is_not_told_to_get_the_windows_pa
     installation.save_sovits_directory(tmp_path, str(engine))
     message = installation.inspect_sovits_directory(tmp_path)["message"]
     assert "runtime" not in message and "集成包" not in message
-    assert "api_v2.py" in message and "语音服务地址" in message
+    assert "「python api_v2.py -a 127.0.0.1 -p 9880」" in message and "语音服务地址" in message
