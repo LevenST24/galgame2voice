@@ -626,7 +626,11 @@ export function mountAdv(dom, deps) {
   function action(name) {
     if (destroyed) return;
     switch (name) {
-      case 'advance': stopStageReplay(); flushRelayout(); player.advance(); break;
+      case 'advance':
+        stopStageReplay(); flushRelayout();
+        // Advancing the stage closes an input box opened over the line before any typing.
+        if (player.isPresenting() && player.state !== 'suspended') textbox.releaseInput();
+        player.advance(); break;
       case 'toggle_auto':
       case 'auto': if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) player.setAuto(!player.auto); break;
       case 'toggle_skip':
@@ -959,7 +963,7 @@ export function mountAdv(dom, deps) {
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
-    textbox.setDraft(''); textbox.clearError();
+    textbox.releaseInput(); textbox.setDraft(''); textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     player.startTurn(turnId); stopStageReplay({ fadeMs: 0 }); syncControls();
     // Sending hides the input or removes the retry button that had focus. Focus
