@@ -326,6 +326,19 @@ test('changing to a work without backgrounds resets the previous work place whil
   assert.deepEqual(opts.map(textTree), ['默认背景', '甲海边']); assert.equal(opts[0].getAttribute('aria-pressed'), 'true');
 });
 
+test('a character deleted in settings while the draft names it is dropped from the draft', async t => {
+  let characters = [{ id: 7, name: '角色甲' }, { id: 8, name: '角色乙' }];
+  const h = await fixture(t, { actions: { listCharacters: () => characters } });
+  h.q('.home-new').click(); h.q('.home-pick-voiceProfileId').click(); h.ui.element.querySelectorAll('.home-option')[1].click();
+  assert.equal(textTree(h.q('.home-pick-voiceProfileId')), '角色乙 ▾');
+  h.q('.home-gear').click(); h.notify(true);
+  characters = [{ id: 7, name: '角色甲' }];
+  h.notify(false); await microtasks();
+  assert.equal(textTree(h.q('.home-pick-voiceProfileId')), '选择角色 ▾');
+  h.q('.home-start').click();
+  assert.deepEqual(h.calls.at(-1), ['newWith', { voiceProfileId: null, advBackground: 'w/sea', advBgTime: 'night' }]);
+});
+
 test('first use checks model/voice/character, text-only persists via setVoiceEnabled, updates after settings close', async t => {
   const status = { modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } };
   const session = snapshot('a'); session.settings.voiceProfileId = null;

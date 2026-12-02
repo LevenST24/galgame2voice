@@ -819,7 +819,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       s.settings.ttsSpeed = prevSession.settings.ttsSpeed;
     }
     if (selection && Object.hasOwn(selection, 'voiceProfileId')) {
-      s.settings.voiceProfileId = selection.voiceProfileId;
+      // A character deleted after the home draft picked it must not be bound to the new chat.
+      s.settings.voiceProfileId = voiceProfiles.some((p) => p.id === selection.voiceProfileId) ? selection.voiceProfileId : null;
       s.settings.advBackground = selection.advBackground;
       s.settings.advBgTime = selection.advBgTime;
       s.settings.ttsSpeed = DEFAULT_SESSION_SETTINGS.ttsSpeed;
