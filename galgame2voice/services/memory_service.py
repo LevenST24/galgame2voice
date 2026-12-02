@@ -144,14 +144,21 @@ def _preference_value(value: str) -> str | None:
 
 
 _PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
-_PROMISE_KEPT_TRIGGERS = "|".join(_PROMISE_KEPT_TRIGGER_WORDS)
+_PROMISE_KEPT_TRIGGERS = "|".join(w.replace("一起", "一起(?!床)") for w in _PROMISE_KEPT_TRIGGER_WORDS)
+_PROMISE_NEGATIONS = ("不", "没", "别", "如果", "要是", "只要", "先")
 # 答应我好不好 / 以后一起吗 / 以后一起做什么呢 / 下次一起去哪呢 ask instead of promising.
 _PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "要不要", "什么", "去哪", "哪里", "哪儿")
 _PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "哦喔"
 
 
-def _promise_value(value: str) -> str | None:
+def _promise_value(text: str, match: re.Match, value: str) -> str | None:
     """What was promised, or None when the words after the trigger promise nothing."""
+    value = value.rstrip("～….")
+    if not value:
+        return None
+    clause = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
+    if any(word in clause for word in _PROMISE_NEGATIONS):
+        return None
     # 你答应我的事呢 talks about a promise without saying it.
     if value.startswith("的"):
         return None
@@ -216,7 +223,7 @@ class MemoryService:
             # 我们约好了明天见面 / 说好了明天一起去看海 promise the same way. 说好 needs 了,
             # so 你说好不好 asks instead. 答应我，明天早点睡: the promise may follow a comma.
             # 下次一起去看电影吧 / 周末一起打游戏 plan together like 以后一起.
-            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|(?:我们)?说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|我们说好了|(?<![^\s,，。！!？?~、；;：:])说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
@@ -307,7 +314,7 @@ class MemoryService:
             if not sanitized_val:
                 return None
         if pat["category"] == "promise":
-            sanitized_val = _promise_value(sanitized_val)
+            sanitized_val = _promise_value(text, match, sanitized_val)
             if not sanitized_val:
                 return None
 
