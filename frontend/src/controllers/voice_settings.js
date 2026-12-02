@@ -1411,6 +1411,8 @@ async function handleSaveSessionSettings() {
     s.settings = {
       ...s.settings,
       voiceProfileId: profileId,
+      // An outfit belongs to one character; another character starts in its default.
+      ...(profileId !== previousProfileId ? { advOutfit: '' } : {}),
       temperature: Number(_dom.sTemp.value),
       topP: Number(_dom.sTopP.value),
       maxTokens,
