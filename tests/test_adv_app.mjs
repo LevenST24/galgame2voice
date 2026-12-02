@@ -784,6 +784,32 @@ test('opening panels or overlays during stage replay stops replay and closing do
   }
 });
 
+test('closing the settings window over the background panel keeps the stage paused until the panel closes', async t => {
+  const h = setup(t, { voice: false });
+  h.start();
+  h.line(0, { zh: '第一句。' }); h.line(1, { zh: '第二句。' }); h.line(2, { zh: '第三句。' });
+  h.clock.tick(1000);
+  h.app.action('auto');
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  // A toast action above the stage opens the settings window, then the player closes it.
+  h.overlay(true);
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+  const index = h.app.player.currentIndex;
+  h.clock.tick(10000);
+  assert.equal(h.app.player.state, 'suspended');
+  assert.equal(h.app.player.currentIndex, index, 'AUTO does not run lines behind the open background panel');
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.notEqual(h.app.player.state, 'suspended');
+  h.clock.tick(10000);
+  assert.ok(h.app.player.currentIndex > index, 'AUTO goes on once the panel closes');
+});
+
 test('typing in input, turning off voice, starting a turn, or returning home stops stage replay', async t => {
   const h = setup(t, { settings: { advTextIntervalMs: 0 } });
   const stage = h.app.stage.stage;

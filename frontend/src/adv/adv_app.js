@@ -366,7 +366,7 @@ export function mountAdv(dom, deps) {
     },
     onOpen: () => {
       deps.cancelMic?.();
-      player.suspend('dialog');
+      player.suspend('background');
       stopStageReplay();
       sprite.suspend();
       textbox.completeReveal();
@@ -380,7 +380,7 @@ export function mountAdv(dom, deps) {
       stage.textbox.inert = false;
       stage.quickmenu.inert = false;
       tools.inert = false;
-      player.resume('dialog');
+      player.resume('background');
       if (!drawer && !backlog && !externalOverlay && !configPanel?.isOpen) restoreSprite();
       syncControls();
     },
