@@ -38,6 +38,9 @@ const idleTimeoutMessage = receivedReply => (receivedReply
 const streamClosedMessage = receivedReply => (receivedReply
   ? `回复连接提前结束，${KEPT_LINES}请检查服务与网络。`
   : '回复连接提前结束，没有收到回复。请检查服务与网络，稍后重新发送上一条消息。');
+// The launcher closed or the network dropped mid-reply. Without received lines,
+// connectionMessage keeps its reconnect-and-retry guidance.
+const droppedConnectionMessage = `连接中断，${KEPT_LINES}请检查网络并保留启动窗口；若已关闭，请双击「启动.bat」重新打开后继续对话。`;
 
 function isReplyProgress(event, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -380,7 +383,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
         finish(true, null);
         return;
       }
-      finish(false, connectionMessage(err));
+      finish(false, receivedReply ? droppedConnectionMessage : connectionMessage(err));
     } finally {
       if (reader) {
         try { await reader.cancel(); } catch { /* Already closed by abort. */ }
