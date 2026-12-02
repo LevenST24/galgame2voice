@@ -11,7 +11,7 @@ import { createBacklog } from './backlog.js';
 import { createConfigPanel } from './config_panel.js';
 import { createBackgroundView, effectiveBackgroundKey, normalizeBackgroundSelection, selectionUrl } from './background.js';
 import { createBgPanel } from './bg_panel.js';
-import { normalizePortrait, resolveSpriteState } from '../sprite_state.js';
+import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
@@ -445,7 +445,9 @@ export function mountAdv(dom, deps) {
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
     if (!line || !model) return;
     const costume = options.costume !== undefined ? options.costume : (settings.advOutfit || model.defaultCostume);
-    const next = resolveSpriteState(model, resolved, line, { costume, affectionLevel });
+    // A reload or session switch starts from the pose the server still carries.
+    const pose = resolved ? null : storedPose(deps.getSession()?.messages);
+    const next = resolveSpriteState(model, resolved, line, { costume, affectionLevel, pose });
     if (pendingOutfit && pendingOutfit !== next?.state.outfit) {
       spriteTransition.abort(); pendingOutfit = null;
     }

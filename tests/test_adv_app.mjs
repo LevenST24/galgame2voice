@@ -17,7 +17,7 @@ function setup(t, options = {}) {
   const clock = fakeClock(), frames = new Map(), loads = [], listeners = new Map(), mediaListeners = new Set();
   const viewport = doc.createElement('div');
   let frameId = 0, voiceEnd, overlayChange, subscription;
-  const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [] }));
+  const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [...options.messages?.[n] || []] }));
   let active = sessions[0], character = { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
   class Image extends Element {
     constructor() { super('img', doc); }
@@ -1745,4 +1745,33 @@ test('new line 0 after unmatched close replaces draft stage text, voice, and ext
   assert.deepEqual(saved.lines.map(l => l.zh), ['你好呀']);
   app.action('advance');
   assert.equal(app.player.state, 'input');
+});
+
+test('a pose stored in the session sticks after a reload and a session switch', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const stored = { id: 'reply_0', role: 'assistant', content: '哼。', lines: [
+    { index: 0, zh: '哼。', ja: 'ふん。', emotion: 'gentle', act: { pose: 'b' } },
+    { index: 1, zh: '才不是。', ja: '違う。', emotion: 'gentle', act: {} },
+  ] };
+  const h = setup(t, { voice: false, loadPortrait: async () => payload, messages: [[{ id: 'user_0', role: 'user', content: '问题' }, stored]] });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'the page opens in the pose the server carries');
+  h.start(); h.line(0, { act: { face: 'wink' } });
+  const reply = await shown();
+  assert.equal(reply.lookKey, 'b/uniform'); assert.equal(reply.state.face, 'wink', 'a face only pose b has is drawn');
+  h.done();
+  h.switchSession(1); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'a session without a stored pose opens in the default pose');
+  h.switchSession(0); await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'switching back restores the stored pose');
 });
