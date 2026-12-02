@@ -158,7 +158,7 @@ Explicit complete reference options and pre-resolved options retain their bypass
   settings invalidation, rollback, concurrent/cancelled readers, late publication,
   TTL/capacity, worker preparation, explicit TTS conflicts and empty/metadata-only
   scans using temporary databases and synthetic packages.
-- `tests/test_commit_hooks.py`: nested savepoints, notification coalescing,
+- `tests/test_immediate_transaction_nesting.py`: nested savepoints, notification coalescing,
   rollback, repeated cancellation before/after SQLite commits, commit failure,
   notification failure and transaction ownership.
 - `tests/test_character_identity.py`: shared identity selection and ownership of
