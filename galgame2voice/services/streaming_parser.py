@@ -52,6 +52,8 @@ _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
 _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
 _JAPANESE_FALLBACK_LABELS = ("日文:", "日文：", "japanese:", "japanese：")
 _PLAIN_TEXT_MIN_CHARS = 15
+# **你好呀** in a plain-text reply; a lone * (2*3=6) stays.
+_RE_BOLD_SPAN = re.compile(r"\*\*([^*\n]+?)\*\*")
 
 _RE_MD_CODE_BLOCK = re.compile(r'```(?:json)?\s*', flags=re.IGNORECASE)
 _RE_MD_LEADING_BACKTICK = re.compile(r'^`\s*', flags=re.MULTILINE)
@@ -876,10 +878,8 @@ class StreamingBilingualParser:
             self._apply_parsed_json_dict(parsed)
         else:
             self._apply_fallback_buffer_parsing(sanitized)
-            from galgame2voice.services.chat_pipelines.line_scanner import strip_bold_markers
-
             # A plain-text reply often marks words in bold; the dialogue box shows the stars as written.
-            self.chinese_extracted = strip_bold_markers(self.chinese_extracted)
+            self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
 
         self._extract_trailing_bracketed_emotion()
         self.emotion_extracted = classify_emotion(self.chinese_extracted, self.japanese_extracted, self.emotion_extracted)

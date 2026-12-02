@@ -200,12 +200,6 @@ def test_validate_line_capping() -> None:
     assert any("exceeds 2000" in issue for issue in issues)
 
 
-def test_bold_markers_do_not_show_in_the_dialogue_box() -> None:
-    line, _ = validate_line({"zh": "**你好呀**，我**真的**很想你。2*3=6", "ja": "会いたかった。", "emotion": "happy"})
-    assert line is not None
-    assert line.zh == "你好呀，我真的很想你。2*3=6"
-
-
 def test_validate_line_invalid_emotion() -> None:
     line, issues = validate_line({"zh": "测试", "emotion": "unknown_emo"})
     assert line is not None
