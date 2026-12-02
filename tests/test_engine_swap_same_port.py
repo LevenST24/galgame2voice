@@ -108,6 +108,11 @@ async def test_engine_swapped_on_same_port_gets_character_weights(tmp_path):
     try:
         assert await client.switch_voice_profile(profile, force=True)
         await client.synthesize("こんにちは", opts)
+        requests, connections = len(log1), len(srv1.conns)
+        await _wait_until(lambda: len(srv1.conns) >= connections + 3)  # a few watch ticks
+        assert len(srv1.conns) >= connections + 3, "the watch never reached the engine"
+        assert log1[requests:] == [], "the watch must not show up in the engine's console"
+        assert client.current_sovits_weights == profile["sovits_weights_path"]
         srv1.kill()
         await _wait_until(lambda: client.current_sovits_weights is None)  # a few polls
         srv2 = _serve(port, log2)  # another package: its own default model
@@ -132,11 +137,12 @@ async def test_app_managed_engine_is_not_polled(tmp_path, monkeypatch):
     watcher = asyncio.create_task(watch_player_engine(interval=0.01, client=client))
     try:
         assert await client.switch_voice_profile(profile, force=True)
+        requests, connections = len(log), len(srv.conns)
         await asyncio.sleep(0.1)
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
         srv.kill()
         await client.aclose()
-    assert ("GET", "/control") not in log
+    assert log[requests:] == [] and len(srv.conns) == connections
     assert client.current_sovits_weights == profile["sovits_weights_path"]

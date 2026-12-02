@@ -92,6 +92,8 @@ HEALTH_TIMEOUT = httpx.Timeout(connect=1.0, read=2.5, write=2.5, pool=2.5)
 # Failures of the connection itself. They depend on the address, not the path, so a
 # health probe that hits one does not try another path on the same address.
 HEALTH_CONNECTION_ERRORS = (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+# The player-engine watch only opens a TCP connection; see forget_models_if_engine_stopped.
+ENGINE_WATCH_CONNECT_TIMEOUT = 1.0
 
 ENDPOINT_SET_GPT_WEIGHTS = "/set_gpt_weights"
 ENDPOINT_SET_SOVITS_WEIGHTS = "/set_sovits_weights"
@@ -447,19 +449,33 @@ class GptSovitsClient:
             }
 
     async def forget_models_if_engine_stopped(self) -> None:
-        """Probe a player-run engine that holds a voice so a stop is noticed.
+        """Notice a player-run engine that holds a voice going away.
 
         A package started on the same port answers /tts with its own default model,
-        so only check_health's connection loss can tell the next line to load the
-        character's weights again. The app watches the engines it starts itself.
+        so only a lost connection can tell the next line to load the character's
+        weights again. A bare TCP connect sends no HTTP request, so the engine's
+        console stays quiet. As in check_health, two failed connects in a row forget
+        the models. The app watches the engines it starts itself.
         """
         if self.server is not None or self.lock.locked():
             return
         if not (self.current_gpt_weights or self.current_sovits_weights):
             return
-        if get_managed_launch_for_url(self.base_url) is not None:
+        base_url = self.base_url
+        if get_managed_launch_for_url(base_url) is not None:
             return
-        await self.check_health()
+        generation = self._endpoint_generation
+        revision = self._model_state_revision
+        url = httpx.URL(base_url)
+        port = url.port or (443 if url.scheme == "https" else 80)
+        for _ in range(2):
+            try:
+                _, writer = await asyncio.wait_for(asyncio.open_connection(url.host, port), ENGINE_WATCH_CONNECT_TIMEOUT)
+            except (OSError, asyncio.TimeoutError):
+                continue
+            writer.close()
+            return
+        self._observe_connection_loss(generation, revision)
 
     async def control(self, command: str = "restart") -> dict[str, Any]:
         """Sends control command to GPT-SoVITS service."""
