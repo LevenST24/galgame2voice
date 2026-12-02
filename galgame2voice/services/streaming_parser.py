@@ -44,7 +44,10 @@ _RE_CHINESE_FIELD = re.compile(r'"chinese"\s*:\s*"((?:[^"\\]|\\.)*)')
 _RE_CHINESE_FALLBACK = re.compile(r'(?:中文|Chinese)[:：]\s*(.*?)(?:(?:日文|日语|日本語|日本语|Japanese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE)
 _RE_JAPANESE_FIELD = re.compile(r'"japanese"\s*:\s*"((?:[^"\\]|\\.)*)')
 _RE_JAPANESE_CLOSED = re.compile(r'"japanese"\s*:\s*"(?:[^"\\]|\\.)*"')
-_RE_JAPANESE_FALLBACK = re.compile(r'(?:日文|日语|日本語|日本语|Japanese)[:：]\s*(.*)$', flags=re.DOTALL | re.IGNORECASE)
+# The Japanese may also come first, with the 中文： part after it.
+_RE_JAPANESE_FALLBACK = re.compile(
+    r'(?:日文|日语|日本語|日本语|Japanese)[:：]\s*(.*?)(?:(?:中文|Chinese)[:：]|$)', flags=re.DOTALL | re.IGNORECASE
+)
 _RE_JSON_BLOCK = re.compile(r'\{.*\}', flags=re.DOTALL)
 _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')

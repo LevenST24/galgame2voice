@@ -86,6 +86,16 @@ def test_japanese_label_does_not_leak_into_the_chinese_bubble(reply, chunk_size)
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_japanese_labeled_first_does_not_voice_the_chinese(chunk_size):
+    reply = "日文：こんにちは、今日はどうだった？\n中文：你好呀，今天过得怎么样？"
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert chinese == "你好呀，今天过得怎么样？"
+    assert shown == chinese
+    assert japanese == "こんにちは、今日はどうだった？"
+    assert "".join(voiced) == japanese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_chinese_ending_like_a_label_is_still_shown(chunk_size):
     reply = "中文：我们约好下个星期日"
     shown, chinese, _, _ = _stream(reply, chunk_size)
