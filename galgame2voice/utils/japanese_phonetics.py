@@ -7,6 +7,8 @@ and parses inline Japanese furigana brackets before sending text to GPT-SoVITS.
 import re
 import unicodedata
 
+from galgame2voice.utils.japanese_marks import read_wave_dash
+
 # ============================================================================
 # Japanese Parentheses Cleaner (Stage Direction Stripper)
 # ============================================================================
@@ -596,6 +598,7 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = widen_halfwidth_katakana(s)
     # 2. Furigana first before brackets might get touched
     s = normalize_japanese_furigana(s)
+    s = read_wave_dash(s)
     # 3. Stage cues & bracket cleaner
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics

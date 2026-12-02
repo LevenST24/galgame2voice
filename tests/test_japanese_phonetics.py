@@ -226,7 +226,8 @@ def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
     assert normalize_japanese_for_tts("すげーwww マジで！") == "すげー マジで！"
     assert normalize_japanese_for_tts("えっ！？www ちょっと待って！") == "えっ！？ ちょっと待って！"
-    assert normalize_japanese_for_tts("www～") == "～"
+    # The laugh goes; the wave dash left alone after it has no word to draw out.
+    assert normalize_japanese_for_tts("www～") == ""
     assert normalize_japanese_for_tts("詳しくは www.example.com を見てね") == "詳しくは www.example.com を見てね"
     assert normalize_japanese_for_tts("awww!") == "awww!"
     assert normalize_japanese_for_tts("www123") == "www123"
