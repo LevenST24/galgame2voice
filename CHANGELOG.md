@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复用 Docker 运行时容器使用 UTC 时间，国内玩家的每日好感度上限要到早上 8 点才重置，删除角色后提示的备份文件夹名、数据库备份和日志的时间都比北京时间慢 8 小时的问题；容器现在默认使用北京时间，海外玩家可通过 `TZ` 改成本地时区。
 
 ## [3.2.15] - 2026-11-30
 ### Fixed
