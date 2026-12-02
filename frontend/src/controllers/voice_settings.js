@@ -1467,7 +1467,12 @@ async function handleSaveSessionSettings() {
     if (_callbacks.renderHeader) _callbacks.renderHeader();
     const draftNote = sameEditor() && !editorUnchanged ? '；保存期间新增的修改已保留在面板中，请再次保存' : '';
     const nextName = voiceProfiles.find((p) => p.id === profileId)?.name;
-    const lead = nextName && profileId !== previousProfileId ? `已换上「${nextName}」。` : '设置已保存。';
+    // A note-free save ends with 。; notes start with ；, so the lead drops its 。 before them.
+    const lead = nextName && profileId !== previousProfileId ? `已换上「${nextName}」`
+      : !syncNote ? '设置已保存' : localSaved ? '设置已在本页保存' : '设置已在本页生效';
+    const notes = `${promptNote}${syncNote}${draftNote}`;
+    // With a usable binding, a confirmed persona note can only be a successful write-back.
+    const personaSaved = promptConfirmed && !missingBinding;
     if (promptFailed) {
       const msg = (pausedByOtherPage || !localSaved)
         ? (syncErr && syncErr === promptFailed
@@ -1480,7 +1485,8 @@ async function handleSaveSessionSettings() {
         : `人设没有保存：${promptFailed}${syncNote}`;
       showToast(`${msg}${draftNote}`, 'error');
     } else {
-      showToast(`${lead}${promptNote}${syncNote}${draftNote}`, promptNote || syncNote || draftNote ? 'info' : 'success');
+      showToast(notes ? `${lead}${notes}` : `${lead}。`,
+        syncNote || draftNote || (promptNote && !personaSaved) ? 'info' : 'success');
     }
     if (getActive() === s) ensureSessionVoice(s, { silent: true });
   } finally {
