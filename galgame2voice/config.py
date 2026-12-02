@@ -130,6 +130,12 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GALGAME2VOICE_PRIVACY_MODE", "PRIVACY_MODE"),
         description="Privacy mode: bypass persistent TTS disk caching and purge related audio upon session deletion",
     )
+    # Kept as text: voice_resources.memory_check_skipped() decides which values mean "skip".
+    skip_mem_check: str = Field(
+        default="",
+        validation_alias=AliasChoices("GALGAME2VOICE_SKIP_MEM_CHECK", "SKIP_MEM_CHECK"),
+        description="Skip the free-memory check before loading voice models",
+    )
 
     # Project Root & Directory Paths
     # Project root defaults to the parent directory of the inner package

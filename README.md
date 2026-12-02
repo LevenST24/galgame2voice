@@ -254,7 +254,7 @@ python -m galgame2voice.main doctor --json     # 机器可读，方便贴进 iss
 | `GALGAME2VOICE_PRIVACY_MODE` | ✓ | `false` | 关闭语音缓存：合成结果不写入也不复用磁盘缓存 |
 | `GALGAME2VOICE_LOG_LEVEL` | ✓ | `INFO` | 日志级别：`DEBUG`、`INFO`、`WARNING`、`ERROR` 或 `CRITICAL`，不区分大小写；无法识别时按 `INFO` 记录，并在日志开头提示 |
 | `GALGAME2VOICE_ENABLE_DOCS` | ✓ | `false` | 开放 `/docs`、`/redoc` 接口文档和 `/openapi.json`；关闭时三者都不提供 |
-| `GALGAME2VOICE_SKIP_MEM_CHECK` | | | 设为 `1` 跳过切换角色前的内存检查；`0`、`false` 或留空时照常检查 |
+| `GALGAME2VOICE_SKIP_MEM_CHECK` | ✓ | | 设为 `1` 跳过切换角色前的内存检查；`0`、`false` 或留空时照常检查。系统环境变量优先于 `.env` |
 
 ## 常见问题
 
@@ -280,7 +280,7 @@ python -m galgame2voice.main doctor --json     # 机器可读，方便贴进 iss
 
 ### 切换角色时提示内存不足
 
-加载新模型前，程序会检查空闲内存，避免引擎崩溃。关闭其他程序后重试；确认内存够用时，可设置 `GALGAME2VOICE_SKIP_MEM_CHECK=1` 跳过检查。
+加载新模型前，程序会检查空闲内存，避免引擎崩溃。关闭其他程序后重试；确认内存够用时，可在程序目录的 `.env` 里写入一行 `GALGAME2VOICE_SKIP_MEM_CHECK=1`（或设为系统环境变量）跳过检查。
 
 ### 网页要求输入访问令牌
 

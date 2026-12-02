@@ -16,8 +16,16 @@ _OFF_VALUES = frozenset({'', '0', 'false', 'no', 'off'})
 
 
 def memory_check_skipped() -> bool:
-    """True when GALGAME2VOICE_SKIP_MEM_CHECK asks to skip the check; 0, false, no and off do not."""
-    return os.getenv('GALGAME2VOICE_SKIP_MEM_CHECK', '').strip().lower() not in _OFF_VALUES
+    """True when GALGAME2VOICE_SKIP_MEM_CHECK asks to skip the check; 0, false, no and off do not.
+
+    A system environment variable wins; otherwise .env is read the way Settings reads it. Fresh
+    settings rather than the cached ones, so the current environment always decides.
+    """
+    value = os.getenv('GALGAME2VOICE_SKIP_MEM_CHECK')
+    if value is None:
+        from galgame2voice.config import Settings
+        value = Settings().skip_mem_check
+    return value.strip().lower() not in _OFF_VALUES
 
 
 class InsufficientMemoryError(RuntimeError):
