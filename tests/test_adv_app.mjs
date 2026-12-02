@@ -885,6 +885,48 @@ test('empty outfit immediately restores the pack default after a non-default out
   assert.equal(h.app.sprite.getLastCommitted().state.outfit, 'uniform');
 });
 
+const outfitPack = (faceIds = ['01']) => {
+  const costume = id => ({ id, faceRect: { x: 0, y: 0, width: 400, height: 450 }, headAnchor: { x: 200, y: 0 } });
+  const faces = id => Object.fromEntries(faceIds.map(f => [f, { file: `/${id}/${f}.png`, width: 800, height: 1600 }]));
+  return { enabled: true, defaultCostume: 'uniform', costumes: [costume('uniform'), costume('casual')],
+    sprites: { uniform: faces('uniform'), casual: faces('casual') },
+    faces: Object.fromEntries(faceIds.map(f => [f, { label: f }])),
+    expressionSets: { gentle: faceIds.map((id, i) => ({ id, strength: faceIds.length - i })) } };
+};
+const settlePortrait = async h => { for (let i = 0; i < 4; i++) { h.loads.forEach(l => l.resolve()); await microtasks(); h.flush(); } };
+const previewOutfit = (h, id) => {
+  h.app.stage.stage.querySelector('.adv-qm-btn-config').click();
+  const select = h.app.configPanel.controls.advOutfit;
+  select.value = id; select.dispatchEvent({ type: 'change' });
+};
+
+test('previewing an outfit in 设置 does not play the line\'s fx mark or motion again', async t => {
+  const h = setup(t, { loadPortrait: async () => outfitPack(), settings: { advTextIntervalMs: 0 } });
+  await microtasks(); await settlePortrait(h);
+  h.start(); h.line(0, { act: { motion: 'nod', fx: 'heart' } }); h.audioEvent(); await settlePortrait(h);
+  const walk = (el, out = []) => { out.push(el); el.children.forEach(c => walk(c, out)); return out; };
+  const marks = () => walk(h.app.stage.fx).filter(el => /adv-fx/.test(el.className) && !/staging/.test(el.className)).length;
+  const nods = () => walk(h.app.stage.sprite).filter(el => el.classList.contains('adv-motion-nod')).length;
+  assert.equal(marks(), 1); assert.equal(nods(), 1);
+  h.clock.tick(5000);
+  previewOutfit(h, 'casual'); await settlePortrait(h);
+  assert.equal(h.app.sprite.getLastCommitted().state.outfit, 'casual');
+  assert.equal(marks(), 0, 'the heart mark played again');
+  assert.equal(nods(), 0, 'the nod played again');
+});
+
+test('保存设置 keeps the face the outfit preview showed', async t => {
+  const h = setup(t, { loadPortrait: async () => outfitPack(['01', '02', '03']), settings: { advTextIntervalMs: 0 } });
+  await microtasks(); await settlePortrait(h);
+  h.start(); h.line(0); h.audioEvent(); await settlePortrait(h);
+  const shown = () => { const c = h.app.sprite.getLastCommitted(); return `${c.state.outfit}/${c.state.face}`; };
+  previewOutfit(h, 'casual'); await settlePortrait(h);
+  const previewed = shown();
+  assert.match(previewed, /^casual\//);
+  h.app.stage.stage.querySelector('.adv-config-btn-save').click(); await settlePortrait(h);
+  assert.equal(shown(), previewed, 'the same line changed its face when the outfit was saved');
+});
+
 for (const key of ['Enter', ' ']) test(`focused settings button retains native ${JSON.stringify(key)} activation`, t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } }); h.start(); h.line(); h.line(1);
   const button = h.app.stage.stage.querySelector('.adv-qm-btn-config'); button.focus();
