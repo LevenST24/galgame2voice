@@ -1,7 +1,10 @@
-"""Unit and integration tests for turn reply status lookup endpoint."""
+"""Turn reply linkage (reply_to_message_id) and the turn-reply status lookup endpoint."""
 
-import os
+import asyncio
 import sqlite3
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -10,187 +13,163 @@ from galgame2voice.database.migrations import CURRENT_SCHEMA_VERSION, run_schema
 from galgame2voice.database.models import MessageCreate
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.main import create_app
+from galgame2voice.services.chat_service import ChatService
 
 
 @pytest.fixture
-async def lookup_db(tmp_path):
+async def lookup_db(tmp_path, monkeypatch):
     db_path = tmp_path / "lookup_test.db"
     await init_db(db_path)
-    os.environ["GALGAME2VOICE_DB_PATH"] = str(db_path)
-    yield db_path
-    os.environ.pop("GALGAME2VOICE_DB_PATH", None)
+    monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db_path))
+    return db_path
 
 
-@pytest.mark.asyncio
-async def test_lookup_status_gone(lookup_db):
-    app = create_app()
-    transport = ASGITransport(app=app)
+@pytest.fixture
+async def client(lookup_db):
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as http:
+        yield http
 
+
+async def _add(db, session_id, role, text, reply_to=None):
+    async with get_db(db) as conn:
+        return await crud.add_message(conn, MessageCreate(
+            session_id=session_id, role=role, content_chinese=text, reply_to_message_id=reply_to))
+
+
+async def test_lookup_status_gone(lookup_db, client):
+    user_msg = await _add(lookup_db, "sess_gone", "user", "删除测试")
     async with get_db(lookup_db) as conn:
-        user_msg = await crud.add_message(conn, MessageCreate(
-            session_id="sess_gone", role="user", content_chinese="删除测试"
-        ))
-
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        # Delete the user message
-        async with get_db(lookup_db) as conn:
-            await crud.delete_message(conn, user_msg.id)
-
-        resp = await client.get(f"/api/chat/turn-reply?session_id=sess_gone&user_message_id={user_msg.id}")
+        await crud.delete_message(conn, user_msg.id)
+    for message_id in (user_msg.id, 999999):
+        resp = await client.get(f"/api/chat/turn-reply?session_id=sess_gone&user_message_id={message_id}")
         assert resp.status_code == 200
         assert resp.json()["status"] == "gone"
 
-        # Non-existent ID is gone
-        resp_nonexist = await client.get("/api/chat/turn-reply?session_id=sess_gone&user_message_id=999999")
-        assert resp_nonexist.status_code == 200
-        assert resp_nonexist.json()["status"] == "gone"
+
+async def test_lookup_cross_session_isolation(lookup_db, client):
+    """Another session's valid user message ID is gone and leaks nothing about that record."""
+    user_msg_a = await _add(lookup_db, "session_A", "user", "隐私提问")
+    await _add(lookup_db, "session_A", "assistant", "隐私回答", user_msg_a.id)
+    resp = await client.get(f"/api/chat/turn-reply?session_id=session_B&user_message_id={user_msg_a.id}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert (data["status"], data["session_id"]) == ("gone", "session_B")
+    assert "message_id" not in data
 
 
-@pytest.mark.asyncio
-async def test_lookup_cross_session_isolation(lookup_db):
-    """
-    Querying session B with a valid user message ID from session A must return gone
-    and must not leak existence or identity of records across sessions.
-    """
-    app = create_app()
-    transport = ASGITransport(app=app)
-
-    async with get_db(lookup_db) as conn:
-        user_msg_a = await crud.add_message(conn, MessageCreate(
-            session_id="session_A", role="user", content_chinese="隐私提问"
-        ))
-        await crud.add_message(conn, MessageCreate(
-            session_id="session_A", role="assistant", content_chinese="隐私回答",
-            reply_to_message_id=user_msg_a.id
-        ))
-
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        resp = await client.get(f"/api/chat/turn-reply?session_id=session_B&user_message_id={user_msg_a.id}")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "gone"
-        assert data["session_id"] == "session_B"
-        assert "message_id" not in data
+@pytest.mark.parametrize("query", [
+    "session_id=&user_message_id=1", "session_id=%20%20%20&user_message_id=1",
+    "session_id=valid&user_message_id=0", "session_id=valid&user_message_id=-5",
+])
+async def test_lookup_validation_and_errors(client, query):
+    assert (await client.get(f"/api/chat/turn-reply?{query}")).status_code == 422
 
 
-@pytest.mark.asyncio
-async def test_lookup_validation_and_errors(lookup_db):
-    app = create_app()
-    transport = ASGITransport(app=app)
-
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        # Empty session_id
-        r1 = await client.get("/api/chat/turn-reply?session_id=&user_message_id=1")
-        assert r1.status_code == 422
-
-        # Whitespace session_id
-        r2 = await client.get("/api/chat/turn-reply?session_id=%20%20%20&user_message_id=1")
-        assert r2.status_code == 422
-
-        # Invalid user_message_id (<= 0)
-        r3 = await client.get("/api/chat/turn-reply?session_id=valid&user_message_id=0")
-        assert r3.status_code == 422
-
-        r4 = await client.get("/api/chat/turn-reply?session_id=valid&user_message_id=-5")
-        assert r4.status_code == 422
-
-
-@pytest.mark.asyncio
 async def test_migration_idempotency_and_schema_version(lookup_db):
-    """
-    Schema version remains 7, migrations can run repeatedly without altering existing rows.
-    """
+    """Schema version remains 7, migrations can run repeatedly without altering existing rows."""
     async with get_db(lookup_db) as conn:
-        v1 = await run_schema_migrations(conn)
-        assert v1 == CURRENT_SCHEMA_VERSION == 7
-        # Re-run migration
-        v2 = await run_schema_migrations(conn)
-        assert v2 == CURRENT_SCHEMA_VERSION == 7
-
-        # Ensure session exists for foreign key constraint
+        assert await run_schema_migrations(conn) == CURRENT_SCHEMA_VERSION == 7
+        assert await run_schema_migrations(conn) == CURRENT_SCHEMA_VERSION == 7
         await crud.get_or_create_session(conn, "legacy")
-        # Check existing row compatibility with NULL reply_to_message_id
         await conn.execute("INSERT INTO messages (session_id, role, content_chinese) VALUES ('legacy', 'assistant', '旧数据');")
         rows = await (await conn.execute("SELECT reply_to_message_id FROM messages WHERE session_id='legacy';")).fetchall()
         assert rows[0][0] is None
 
 
-@pytest.mark.asyncio
 async def test_legacy_v0_migration_without_reply_to_column(tmp_path):
-    """
-    Gap 2 verification:
-    A legacy database with user_version=0 having an old messages table without
-    reply_to_message_id must upgrade successfully without crashing on premature
-    index creation in v1.
-    """
+    """A user_version=0 messages table without reply_to_message_id upgrades without premature index creation."""
     v0_path = tmp_path / "legacy_v0.db"
-    # Create legacy table manually without reply_to_message_id
     sync_conn = sqlite3.connect(str(v0_path))
-    sync_conn.execute("""
+    sync_conn.executescript("""
         CREATE TABLE sessions (
-            id TEXT PRIMARY KEY,
-            channel TEXT NOT NULL DEFAULT 'web',
-            user_id TEXT NOT NULL DEFAULT '',
-            voice_profile_id INTEGER,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT 'web', user_id TEXT NOT NULL DEFAULT '',
+            voice_profile_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-    """)
-    sync_conn.execute("""
         CREATE TABLE messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            role TEXT NOT NULL,
-            content_chinese TEXT NOT NULL,
-            content_japanese TEXT NOT NULL DEFAULT '',
-            audio_url TEXT NOT NULL DEFAULT '',
-            latency_ms INTEGER NOT NULL DEFAULT 0,
+            role TEXT NOT NULL, content_chinese TEXT NOT NULL, content_japanese TEXT NOT NULL DEFAULT '',
+            audio_url TEXT NOT NULL DEFAULT '', latency_ms INTEGER NOT NULL DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+        PRAGMA user_version = 0;
     """)
-    sync_conn.execute("PRAGMA user_version = 0;")
     sync_conn.commit()
     sync_conn.close()
-
-    # Now run migrations through our migration runner
     async with get_db(v0_path) as conn:
-        version = await run_schema_migrations(conn)
-        assert version == CURRENT_SCHEMA_VERSION == 7
-
-        # Confirm reply_to_message_id column and index were successfully added
+        assert await run_schema_migrations(conn) == CURRENT_SCHEMA_VERSION == 7
         cols = {row["name"] for row in await (await conn.execute("PRAGMA table_info(messages);")).fetchall()}
         assert "reply_to_message_id" in cols
         indices = {row["name"] for row in await (await conn.execute("PRAGMA index_list(messages);")).fetchall()}
         assert "idx_messages_session_reply_to" in indices
 
 
-@pytest.mark.asyncio
 async def test_sequential_status_transition_ready_to_gone_on_clear(lookup_db):
-    """
-    Sequential state transition verification:
-    With user and assistant messages committed, lookup initially returns 'ready'.
-    After clear_session_messages completes, subsequent lookup returns 'gone'.
-    (Note: This test asserts sequential state transition; cross-statement race
-    prevention is guaranteed statically by the single-SQL LEFT JOIN rather than
-    an automated concurrency barrier test.)
-    """
+    user_msg = await _add(lookup_db, "sess_seq", "user", "顺序测试")
+    asst_msg = await _add(lookup_db, "sess_seq", "assistant", "回答", user_msg.id)
     async with get_db(lookup_db) as conn:
-        user_msg = await crud.add_message(conn, MessageCreate(
-            session_id="sess_seq", role="user", content_chinese="顺序测试"
-        ))
-        asst_msg = await crud.add_message(conn, MessageCreate(
-            session_id="sess_seq", role="assistant", content_chinese="回答",
-            reply_to_message_id=user_msg.id
-        ))
-
-        # Before clear: ready
         lookup_before = await crud.lookup_turn_reply(conn, "sess_seq", user_msg.id)
-        assert lookup_before["status"] == "ready"
-        assert lookup_before["message_id"] == asst_msg.id
-
-        # Clear session messages
+        assert (lookup_before["status"], lookup_before["message_id"]) == ("ready", asst_msg.id)
         await crud.clear_session_messages(conn, "sess_seq")
+        assert (await crud.lookup_turn_reply(conn, "sess_seq", user_msg.id))["status"] == "gone"
 
-        # After clear: gone
-        lookup_after = await crud.lookup_turn_reply(conn, "sess_seq", user_msg.id)
-        assert lookup_after["status"] == "gone"
+
+async def test_stream_chat_turn_started_and_interrupted_reply_link(tmp_path):
+    """turn_started carries user_message_id before any line; an interrupted reply still links to it."""
+    database = tmp_path / "stream_link.db"
+    await init_db(database)
+    release_hang = asyncio.Event()
+
+    async def fake_stream_tokens(*args, **kwargs):
+        yield '{"chinese": "你好啊", "japanese": "こんにちは", "lines": [{"zh": "你好啊", "ja": "こんにちは", "emotion": "happy"}]}'
+        await release_hang.wait()
+
+    service = ChatService(db_path=database)
+    service._get_active_llm_adapter = AsyncMock(return_value=(
+        SimpleNamespace(stream_chat=fake_stream_tokens, api_key="synthetic"), "test", "custom"))
+    service._extract_memory_safe = AsyncMock()
+    cancel = asyncio.Event()
+    stream = service.stream_chat("测试问题", session_id="stream_sess", cancel_event=cancel)
+    try:
+        turn_started_ev = await asyncio.wait_for(stream.__anext__(), 2)
+        assert turn_started_ev["event"] == "turn_started"
+        user_msg_id = turn_started_ev["data"]["user_message_id"]
+        assert isinstance(user_msg_id, int) and user_msg_id > 0
+        assert turn_started_ev["data"]["session_id"] == "stream_sess"
+        while (await asyncio.wait_for(stream.__anext__(), 2)).get("event") != "line":
+            pass
+        cancel.set()
+        async for _ in stream:
+            pass
+        async with get_db(database) as conn:
+            rows = await (await conn.execute(
+                "SELECT id, role, reply_to_message_id FROM messages WHERE session_id='stream_sess' ORDER BY id"
+            )).fetchall()
+            assert len(rows) >= 2
+            assert (rows[0]["role"], rows[0]["id"]) == ("user", user_msg_id)
+            assert (rows[1]["role"], rows[1]["reply_to_message_id"]) == ("assistant", user_msg_id)
+            lookup = await crud.lookup_turn_reply(conn, "stream_sess", user_msg_id)
+            assert (lookup["status"], lookup["message_id"]) == ("ready", rows[1]["id"])
+    finally:
+        release_hang.set()
+        await stream.aclose()
+        await service.aclose()
+
+
+async def test_import_chat_does_not_populate_reply_to_link(lookup_db, client):
+    """Importing a portable backup does not link old reply_to IDs to new DB records."""
+    resp = await client.post("/api/chat/import", json={"sessions": [{
+        "id": "s_import_test1", "title": "导入测试", "settings": {}, "createdAt": 1700000000000, "updatedAt": 1700000000000,
+        "messages": [
+            {"role": "user", "content": "历史用户", "japanese": "", "ts": 1700000000000},
+            {"role": "assistant", "content": "历史回复", "japanese": "", "ts": 1700000001000},
+        ],
+    }]})
+    assert resp.status_code == 200
+    async with get_db(lookup_db) as conn:
+        rows = await (await conn.execute(
+            "SELECT id, role, reply_to_message_id FROM messages WHERE session_id='s_import_test1' ORDER BY id"
+        )).fetchall()
+    assert len(rows) == 2
+    assert (rows[1]["role"], rows[1]["reply_to_message_id"]) == ("assistant", None)

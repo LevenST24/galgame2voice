@@ -1,40 +1,56 @@
-"""Portable backups must cover unloaded history and remain safe to restore."""
+"""Portable chat backups cover unloaded history, import atomically and stay safe to restore or remove."""
+from contextlib import closing
 import json
 import sqlite3
 from types import SimpleNamespace
 
-import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
+import pytest
 
-from galgame2voice.database import crud
-from galgame2voice.database.models import MessageCreate
-from galgame2voice.database.session import get_db, init_db, immediate_transaction
+from galgame2voice import config
+from galgame2voice.database import crud, session
+from galgame2voice.database.models import MessageCreate, VoiceProfileCreate
+from galgame2voice.database.session import get_db, immediate_transaction, init_db
 from galgame2voice.main import create_app
+from galgame2voice.routers.chat import ChatImportRequest, import_chat_sessions
+from galgame2voice.services import chat_backup
 
 
-async def _init_backup_db(tmp_path, monkeypatch, filename: str):
+async def _init_backup_db(tmp_path, monkeypatch, filename):
     db = tmp_path / filename
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db))
     await init_db(db)
     return db
 
 
-def _app_client() -> AsyncClient:
+def _app_client():
     return AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080")
 
 
-def _backup_line(index: int, zh: str, ja: str, emotion: str, act: dict) -> dict:
-    return {
-        "index": index,
-        "zh": zh,
-        "ja": ja,
-        "emotion": emotion,
-        "act": act,
-        "audio": {"status": "skipped", "chunks": []},
-    }
+def _backup_line(index, zh, ja, emotion, act):
+    return {"index": index, "zh": zh, "ja": ja, "emotion": emotion, "act": act, "audio": {"status": "skipped", "chunks": []}}
 
 
-@pytest.mark.asyncio
+def _find(backup, session_id):
+    return next(s for s in backup["sessions"] if s["id"] == session_id)
+
+
+async def _restore_copy(client, session, new_id, **overrides):
+    restored = await client.post("/api/chat/import", json={"sessions": [{
+        **session, "id": new_id, "created_at": session["createdAt"], "updated_at": session["updatedAt"], **overrides}]})
+    assert restored.status_code == 200, restored.text
+    return _find((await client.get("/api/chat/export")).json(), new_id)
+
+
+def import_request(*ids):
+    return ChatImportRequest(sessions=[{"id": id_, "title": "Imported conversation",
+        "settings": {"voiceProfileId": 99, "systemPrompt": "人设"},
+        "messages": [{"role": "user", "content": "Remember this"},
+                     {"role": "assistant", "content": "I remember", "japanese": "覚えた"}]} for id_ in ids])
+
+
 async def test_complete_backup_restores_unloaded_history_and_original_dates(tmp_path, monkeypatch):
     db = await _init_backup_db(tmp_path, monkeypatch, "backup.db")
     async with get_db(db) as conn, immediate_transaction(conn):
@@ -55,26 +71,17 @@ async def test_complete_backup_restores_unloaded_history_and_original_dates(tmp_
         backup = result.json()
         assert len(backup["sessions"]) == 205
         assert "secret-value" not in result.text
-        session = next(s for s in backup["sessions"] if s["id"] == "s_000")
+        session = _find(backup, "s_000")
         assert len(session["messages"]) == 601
-        assert session["messages"][0]["content"] == "消息 0"
-        assert session["messages"][-1]["content"] == "消息 600"
-        restored = await client.post("/api/chat/import", json={"sessions": [{
-            **session, "id": "s_import_restored", "created_at": session["createdAt"], "updated_at": session["updatedAt"],
-        }]})
-        assert restored.status_code == 200, restored.text
-        again = (await client.get("/api/chat/export")).json()
-        copy = next(s for s in again["sessions"] if s["id"] == "s_import_restored")
-        assert copy["createdAt"] == session["createdAt"]
-        assert copy["updatedAt"] == session["updatedAt"]
+        assert (session["messages"][0]["content"], session["messages"][-1]["content"]) == ("消息 0", "消息 600")
+        copy = await _restore_copy(client, session, "s_import_restored")
+        assert (copy["createdAt"], copy["updatedAt"]) == (session["createdAt"], session["updatedAt"])
         assert [(m["content"], m["japanese"], m["ts"]) for m in copy["messages"]] == [
             (m["content"], m["japanese"], m["ts"]) for m in session["messages"]
         ]
 
 
-@pytest.mark.asyncio
 async def test_oversize_backup_fails_explicitly_instead_of_truncating(tmp_path, monkeypatch):
-    from galgame2voice.services import chat_backup
     db = await _init_backup_db(tmp_path, monkeypatch, "size.db")
     monkeypatch.setattr(chat_backup, "MAX_MESSAGES", 1)
     async with get_db(db) as conn:
@@ -87,10 +94,8 @@ async def test_oversize_backup_fails_explicitly_instead_of_truncating(tmp_path, 
         assert (await client.get("/api/chat/history?session_id=s_full")).json()["count"] == 2
 
 
-@pytest.mark.asyncio
 async def test_export_limit_counts_what_the_file_carries_not_stored_audio(tmp_path, monkeypatch):
     """Stored audio chunks are dropped from the export, so they must not push it over the limit."""
-    from galgame2voice.services import chat_backup
     db = await _init_backup_db(tmp_path, monkeypatch, "audio.db")
     line = _backup_line(0, "你好。", "こんにちは。", "happy", {})
     line["audio"] = {"status": "ready", "chunks": [
@@ -99,8 +104,7 @@ async def test_export_limit_counts_what_the_file_carries_not_stored_audio(tmp_pa
     ]}
     async with get_db(db) as conn:
         await crud.add_message(conn, MessageCreate(
-            session_id="s_voiced", role="assistant", content_chinese="你好。", content_japanese="こんにちは。", lines=[line],
-        ))
+            session_id="s_voiced", role="assistant", content_chinese="你好。", content_japanese="こんにちは。", lines=[line]))
     exported_line = json.dumps([_backup_line(0, "你好。", "こんにちは。", "happy", {})], ensure_ascii=False)
     carried = len("你好。") + len("こんにちは。") + len(exported_line)
     monkeypatch.setattr(chat_backup, "MAX_TEXT", carried)
@@ -112,11 +116,8 @@ async def test_export_limit_counts_what_the_file_carries_not_stored_audio(tmp_pa
         assert (await client.get("/api/chat/export")).status_code == 413
 
 
-@pytest.mark.asyncio
 async def test_removed_reply_format_setting_is_omitted_from_export_and_import(tmp_path, monkeypatch):
-    from galgame2voice.services.chat_backup import SESSION_SETTINGS
-
-    assert "advReplyFormat" not in SESSION_SETTINGS
+    assert "advReplyFormat" not in chat_backup.SESSION_SETTINGS
     db = await _init_backup_db(tmp_path, monkeypatch, "reply-format.db")
     async with get_db(db) as conn, immediate_transaction(conn):
         await conn.execute(
@@ -124,67 +125,92 @@ async def test_removed_reply_format_setting_is_omitted_from_export_and_import(tm
             ("s_format", "逐句", json.dumps({"advReplyFormat": "legacy", "temperature": 0.8, "apiKey": "secret"})),
         )
     async with _app_client() as client:
-        backup = (await client.get("/api/chat/export")).json()
-        session = next(s for s in backup["sessions"] if s["id"] == "s_format")
-        assert "advReplyFormat" not in session["settings"]
-        assert "apiKey" not in session["settings"]
-        assert session["settings"]["temperature"] == 0.8
-        restored = await client.post("/api/chat/import", json={"sessions": [{
-            **session, "id": "s_import_format",
-            "settings": {**session["settings"], "advReplyFormat": "old"},
-            "created_at": session["createdAt"], "updated_at": session["updatedAt"],
-        }]})
-        assert restored.status_code == 200, restored.text
-        again = (await client.get("/api/chat/export")).json()
-        copy = next(s for s in again["sessions"] if s["id"] == "s_import_format")
-        assert "advReplyFormat" not in copy["settings"]
-        assert "apiKey" not in copy["settings"]
-        assert copy["settings"]["temperature"] == 0.8
+        session = _find((await client.get("/api/chat/export")).json(), "s_format")
+        copy = await _restore_copy(client, session, "s_import_format",
+                                   settings={**session["settings"], "advReplyFormat": "old"})
+    for settings in (session["settings"], copy["settings"]):
+        assert "advReplyFormat" not in settings and "apiKey" not in settings
+        assert settings["temperature"] == 0.8
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["delete_session", "clear_session_messages"])
-async def test_removing_chat_preserves_shared_cache_reference_and_outside_files(tmp_path, monkeypatch, operation):
-    from galgame2voice import config
-    db = tmp_path / "shared.db"
-    audio = tmp_path / "audio"
-    (audio / "cache").mkdir(parents=True)
-    (audio / "references").mkdir()
-    outside = tmp_path / "audio-other"
-    outside.mkdir()
-    paths = [audio / "cache" / "shared.wav", audio / "references" / "voice.wav", outside / "keep.wav"]
-    for path in paths:
-        path.write_bytes(b"keep this sound")
-    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(audio_dir=audio, data_dir=tmp_path / "data"))
-    await init_db(db)
-    async with get_db(db) as conn:
-        for url in ("/audio/cache/shared.wav", "/audio/references/voice.wav", "/audio/../audio-other/keep.wav"):
-            await crud.add_message(conn, MessageCreate(session_id="s_remove", role="assistant", content_chinese="声音", audio_url=url))
-        await crud.add_message(conn, MessageCreate(session_id="s_keep", role="assistant", content_chinese="共用", audio_url="/audio/cache/shared.wav"))
-        assert await getattr(crud, operation)(conn, "s_remove")
-        assert len(await crud.get_recent_messages(conn, session_id="s_keep")) == 1
-    assert all(path.read_bytes() == b"keep this sound" for path in paths)
+async def test_chat_import_restores_server_context_and_clears_cross_install_voice(isolate_test_database):
+    await session.init_db()
+    assert (await import_chat_sessions(import_request("s_import_context")))["count"] == 1
+    with closing(sqlite3.connect(isolate_test_database)) as conn:
+        settings, profile = conn.execute("SELECT settings_json, voice_profile_id FROM sessions WHERE id='s_import_context'").fetchone()
+        assert json.loads(settings)["voiceProfileId"] is None and profile is None
+        rows = conn.execute("SELECT role, content_chinese FROM messages WHERE session_id='s_import_context' ORDER BY id").fetchall()
+        assert rows == [("user", "Remember this"), ("assistant", "I remember")]
 
 
-@pytest.mark.asyncio
-async def test_failed_delete_keeps_both_history_and_audio(tmp_path, monkeypatch):
-    from galgame2voice import config
-    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(audio_dir=tmp_path, data_dir=tmp_path / "data"))
-    audio = tmp_path / "reply.wav"
-    audio.write_bytes(b"original")
-    db = tmp_path / "failed.db"
-    await init_db(db)
-    async with get_db(db) as conn:
-        await crud.add_message(conn, MessageCreate(session_id="s_keep", role="assistant", content_chinese="原记录", audio_url="/audio/reply.wav"))
-        await conn.execute("CREATE TRIGGER prevent_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'failure'); END")
-        await conn.commit()
-        with pytest.raises(sqlite3.IntegrityError):
-            await crud.delete_session(conn, "s_keep")
-        assert len(await crud.get_recent_messages(conn, session_id="s_keep")) == 1
-        assert audio.read_bytes() == b"original"
+async def test_chat_import_collision_rolls_back_whole_batch(isolate_test_database):
+    await session.init_db()
+    await import_chat_sessions(import_request("s_import_existing"))
+    with pytest.raises(HTTPException, match="409"):
+        await import_chat_sessions(import_request("s_import_new", "s_import_existing"))
+    with closing(sqlite3.connect(isolate_test_database)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM sessions WHERE id='s_import_new'").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM messages WHERE session_id='s_import_existing'").fetchone() == (2,)
 
 
-@pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [("ordinary-existing-id",), ("s_import_duplicate", "s_import_duplicate")])
+def test_chat_import_rejects_invalid_and_duplicate_ids(ids):
+    with pytest.raises(ValidationError):
+        import_request(*ids)
+
+
+async def _voices(conn, *names):
+    return [await crud.create_voice_profile(conn, VoiceProfileCreate(
+        name=name, gpt_weights_path=f"{i}.ckpt", sovits_weights_path=f"{i}.pth")) for i, name in enumerate(names)]
+
+
+async def test_chat_backup_exports_character_name_and_restores_unique_match_on_import(tmp_path, monkeypatch):
+    source_db = await _init_backup_db(tmp_path, monkeypatch, "source.db")
+    async with get_db(source_db) as conn:
+        [source_profile] = await _voices(conn, "夏目")
+        await crud.upsert_session(conn, session_id="s_bound", title="夏目的对话", voice_profile_id=source_profile.id,
+                                  settings_json=json.dumps({"temperature": 0.8, "voiceProfileId": source_profile.id}))
+        await crud.upsert_session(conn, session_id="s_unbound", title="未绑定对话", voice_profile_id=None,
+                                  settings_json=json.dumps({"temperature": 0.6, "voiceProfileId": None}),
+                                  update_voice_binding=True)
+    async with _app_client() as client:
+        export_resp = await client.get("/api/chat/export")
+    assert export_resp.status_code == 200
+    bound = _find(export_resp.json(), "s_bound")
+    assert bound["characterName"] == "夏目"
+    assert _find(export_resp.json(), "s_unbound").get("characterName") is None
+
+    target_db = await _init_backup_db(tmp_path, monkeypatch, "target.db")
+    async with get_db(target_db) as conn:
+        other_profile, target_natsume, _, _ = await _voices(conn, "其他角色", "夏目", "Anna", "ANNA")
+    assert target_natsume.id != source_profile.id
+    assert other_profile.id == source_profile.id
+
+    def imported(session_id, title, character, voice_id=None):
+        item = {"id": session_id, "title": title, "settings": {"temperature": 0.7, "voiceProfileId": voice_id},
+                "messages": [{"role": "user", "content": title}]}
+        return {**item, "characterName": character} if character else item
+
+    payload = {"sessions": [
+        imported("s_import_matched", bound["title"], bound["characterName"]),
+        imported("s_import_missing", "找不到同名角色", "不存在的角色"),
+        imported("s_import_ambiguous", "有两个同名角色", "Anna"),
+        imported("s_import_legacy", "老备份无角色名", None, other_profile.id),
+    ]}
+    async with _app_client() as client:
+        import_resp = await client.post("/api/chat/import", json=payload)
+    assert import_resp.status_code == 200, import_resp.text
+    body = import_resp.json()
+    assert (body["status"], body["count"]) == ("ok", 4)
+    assert body["restored_sessions"] == [{"id": "s_import_matched", "voice_profile_id": target_natsume.id}]
+    with closing(sqlite3.connect(target_db)) as conn:
+        rows = {sess_id: (profile_id, json.loads(settings_json)["voiceProfileId"])
+                for sess_id, profile_id, settings_json in conn.execute(
+                    "SELECT id, voice_profile_id, settings_json FROM sessions WHERE id LIKE 's_import_%'")}
+    assert rows == {"s_import_matched": (target_natsume.id, target_natsume.id), "s_import_missing": (None, None),
+                    "s_import_ambiguous": (None, None), "s_import_legacy": (None, None)}
+
+
 async def test_import_sanitizes_invalid_act_values_without_dropping_lines(tmp_path, monkeypatch):
     await _init_backup_db(tmp_path, monkeypatch, "import-invalid-act.db")
     samples = [
@@ -200,28 +226,72 @@ async def test_import_sanitizes_invalid_act_values_without_dropping_lines(tmp_pa
     ]
     imported_lines = [_backup_line(i, zh, ja, emo, raw_act) for i, (zh, ja, emo, raw_act, _) in enumerate(samples)]
     expected_lines = [_backup_line(i, zh, ja, emo, clean_act) for i, (zh, ja, emo, _, clean_act) in enumerate(samples)]
-    payload = {
-        "sessions": [
-            {
-                "id": "s_import_invalid_act",
-                "title": "非标准演出导入",
-                "messages": [
-                    {"role": "user", "content": "你好"},
-                    {
-                        "role": "assistant",
-                        "content": "早上好。今天天气真好。我们出发吧。请多指教。走吧。",
-                        "japanese": "おはよう。いい天気だね。出かけよう。よろしくね。行こう。",
-                        "lines": imported_lines,
-                    },
-                ],
-            }
-        ]
-    }
+    payload = {"sessions": [{"id": "s_import_invalid_act", "title": "非标准演出导入", "messages": [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "早上好。今天天气真好。我们出发吧。请多指教。走吧。",
+         "japanese": "おはよう。いい天気だね。出かけよう。よろしくね。行こう。", "lines": imported_lines},
+    ]}]}
     async with _app_client() as client:
         response = await client.post("/api/chat/import", json=payload)
         assert response.status_code == 200, response.text
         history = (await client.get("/api/chat/history", params={"session_id": "s_import_invalid_act"})).json()
         assert history["messages"][1]["lines"] == expected_lines
         backup = (await client.get("/api/chat/export")).json()
-        session = next(s for s in backup["sessions"] if s["id"] == "s_import_invalid_act")
-        assert session["messages"][1]["lines"] == expected_lines
+    assert _find(backup, "s_import_invalid_act")["messages"][1]["lines"] == expected_lines
+
+
+def _audio_settings(monkeypatch, audio_dir, data_dir):
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(audio_dir=audio_dir, data_dir=data_dir))
+
+
+@pytest.mark.parametrize("operation", ["delete_session", "clear_session_messages"])
+async def test_removing_chat_preserves_shared_cache_reference_and_outside_files(tmp_path, monkeypatch, operation):
+    db = tmp_path / "shared.db"
+    audio = tmp_path / "audio"
+    (audio / "cache").mkdir(parents=True)
+    (audio / "references").mkdir()
+    outside = tmp_path / "audio-other"
+    outside.mkdir()
+    paths = [audio / "cache" / "shared.wav", audio / "references" / "voice.wav", outside / "keep.wav"]
+    for path in paths:
+        path.write_bytes(b"keep this sound")
+    _audio_settings(monkeypatch, audio, tmp_path / "data")
+    await init_db(db)
+    async with get_db(db) as conn:
+        for url in ("/audio/cache/shared.wav", "/audio/references/voice.wav", "/audio/../audio-other/keep.wav"):
+            await crud.add_message(conn, MessageCreate(session_id="s_remove", role="assistant", content_chinese="声音", audio_url=url))
+        await crud.add_message(conn, MessageCreate(session_id="s_keep", role="assistant", content_chinese="共用", audio_url="/audio/cache/shared.wav"))
+        assert await getattr(crud, operation)(conn, "s_remove")
+        assert len(await crud.get_recent_messages(conn, session_id="s_keep")) == 1
+    assert all(path.read_bytes() == b"keep this sound" for path in paths)
+
+
+async def test_failed_delete_keeps_both_history_and_audio(tmp_path, monkeypatch):
+    _audio_settings(monkeypatch, tmp_path, tmp_path / "data")
+    audio = tmp_path / "reply.wav"
+    audio.write_bytes(b"original")
+    db = tmp_path / "failed.db"
+    await init_db(db)
+    async with get_db(db) as conn:
+        await crud.add_message(conn, MessageCreate(session_id="s_keep", role="assistant", content_chinese="原记录", audio_url="/audio/reply.wav"))
+        await conn.execute("CREATE TRIGGER prevent_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'failure'); END")
+        await conn.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            await crud.delete_session(conn, "s_keep")
+        assert len(await crud.get_recent_messages(conn, session_id="s_keep")) == 1
+    assert audio.read_bytes() == b"original"
+
+
+async def test_clear_session_messages_clears_both_tables_if_present(tmp_path):
+    db_p = tmp_path / "dual_table.db"
+    await init_db(db_p)
+    async with get_db(db_p) as conn:
+        await conn.execute("""CREATE TABLE IF NOT EXISTS session_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL,
+            content_chinese TEXT DEFAULT '', content_japanese TEXT DEFAULT '', raw_content TEXT DEFAULT '');""")
+        await conn.execute("INSERT INTO session_messages (session_id, role, content_chinese) VALUES ('dual_sess', 'user', 'Dual Table Test');")
+        await crud.add_message(conn, MessageCreate(session_id="dual_sess", role="assistant", content_chinese="Dual Table Reply"))
+        await conn.commit()
+        assert await crud.clear_session_messages(conn, "dual_sess") is True
+        for table in ("session_messages", "messages"):
+            assert (await (await conn.execute(f"SELECT COUNT(*) FROM {table} WHERE session_id = 'dual_sess';")).fetchone())[0] == 0
