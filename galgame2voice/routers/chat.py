@@ -21,6 +21,7 @@ from starlette.requests import ClientDisconnect
 from galgame2voice.services.character_identity import identity_key
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
+from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
 from galgame2voice.services.chat_backup import export_chat_backup, import_timestamp, is_valid_outfit_id, validate_adv_settings
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
@@ -519,7 +520,9 @@ async def get_turn_reply(
     Look up the assistant reply linked to a specific user message in a session.
     Returns HTTP 200 JSON with session_id, user_message_id, and status:
       - ready: includes message_id (assistant message ID)
-      - pending: user message exists, but reply is not yet committed
+      - pending: user message exists, and a turn for this session may still commit the reply
+      - unanswered: user message exists without a reply, and no turn for this session runs in
+        this process (e.g. the app was closed mid-turn), so the reply will never arrive
       - gone: user message deleted/cleared or does not exist in this session
       - ambiguous: multiple matching replies exist (never return an arbitrary ID)
       - unavailable: database busy/locked (can retry)
@@ -533,11 +536,16 @@ async def get_turn_reply(
 
     service = get_chat_service()
     db_path = getattr(service, "db_path", None) or get_database_path()
+    # Read before the lookup: a turn that ends in between has already committed its reply.
+    in_progress = turn_in_progress(db_path, clean_session_id)
     try:
         async with aiosqlite.connect(db_path, timeout=0.0) as conn:
             conn.row_factory = aiosqlite.Row
             await conn.execute("PRAGMA busy_timeout = 0;")
-            return await crud.lookup_turn_reply(conn, clean_session_id, user_message_id)
+            result = await crud.lookup_turn_reply(conn, clean_session_id, user_message_id)
+        if result["status"] == "pending" and not in_progress:
+            result["status"] = "unanswered"
+        return result
     except (sqlite3.OperationalError, aiosqlite.OperationalError) as exc:
         err_msg = str(exc).lower()
         if "busy" in err_msg or "locked" in err_msg:

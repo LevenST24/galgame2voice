@@ -222,7 +222,7 @@ test('SSE events contract: streamChat and createConversation consume truncated t
   );
 });
 
-test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery handle all 5 statuses', async () => {
+test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery handle all statuses', async () => {
   const responses = contract.turn_reply_responses;
 
   // 1. ready: resolves immediately and pairs with createLineAudioRecovery
@@ -314,7 +314,13 @@ test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery 
   );
   assert.equal(ambiguousAttempts, 1);
 
-  // 6. persisted_assistant_message maps cleanly via mapBackendMessage
+  // 6. unanswered: the reply will never be saved, so it resolves at once without a reply id
+  let unansweredAttempts = 0;
+  const unanswered = await resolveContractIdentity(responses.unanswered, () => unansweredAttempts++);
+  assert.deepEqual(unanswered, { status: 'unanswered' });
+  assert.equal(unansweredAttempts, 1);
+
+  // 7. persisted_assistant_message maps cleanly via mapBackendMessage
   const mapped = mapBackendMessage(contract.persisted_assistant_message);
   assert.equal(mapped.serverMessageId, 102);
   assert.equal(mapped.role, 'assistant');

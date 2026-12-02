@@ -338,6 +338,11 @@
       "user_message_id": 101,
       "status": "pending"
     },
+    "unanswered": {
+      "session_id": "sess_contract_1",
+      "user_message_id": 101,
+      "status": "unanswered"
+    },
     "gone": {
       "session_id": "sess_contract_1",
       "user_message_id": 999,
