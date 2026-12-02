@@ -34,17 +34,23 @@ _FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
 _FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
 # 我喜欢「孤独摇滚」 / 我叫小明」: quote marks around a fact are not part of it.
 _FACT_QUOTES = "「」『』"
+_EMOJI_CATEGORIES = ("So", "Sk", "Mn", "Cf")
 
 
 def _strip_fact_decoration(value: str) -> str:
     """Drops quote marks and emoji around a fact: 我叫小明😊 is 小明. An emoji-only fact (我喜欢🍣) stays."""
-    value = value.strip(_FACT_QUOTES).strip()
-    bare = value
-    while bare and unicodedata.category(bare[-1]) in ("So", "Sk", "Mn", "Cf"):
-        bare = bare[:-1]
-    while bare and unicodedata.category(bare[0]) in ("So", "Sk", "Cf"):
-        bare = bare[1:]
-    return bare.strip() or value
+    fallback = value.strip(_FACT_QUOTES).strip()
+    bare = fallback
+    while bare:
+        prev = bare
+        bare = bare.strip(_FACT_QUOTES).strip()
+        while bare and unicodedata.category(bare[-1]) in _EMOJI_CATEGORIES:
+            bare = bare[:-1]
+        while bare and unicodedata.category(bare[0]) in _EMOJI_CATEGORIES:
+            bare = bare[1:]
+        if bare == prev:
+            break
+    return bare or fallback
 
 # "我叫" and "叫我" also start everyday phrases (我叫了个外卖, 我叫你别闹, 别叫我笨蛋,
 # 明天叫我起床). A negation or question just before the trigger, or a capture that opens
@@ -65,6 +71,7 @@ _NICKNAME_ENDINGS = (
 )
 # 有事你叫我就行, 你叫我好了: nothing but those words follows the trigger, so no name was said.
 _RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + _FACT_END)
+_RE_TRAILING_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r"$")
 # 我最喜欢的是猫, 我喜欢的动漫是孤独摇滚: the fact is what follows 是.
 _WHAT_I_MEAN_IS = r'(?!的[^\s,，。！!？?~是不]{0,6}不[^\s,，。！!？?~是]{0,5}是)(?:的[^\s,，。！!？?~是]{0,6}是)?'
 
@@ -159,6 +166,7 @@ def _preference_value(value: str) -> str | None:
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
+    value = _strip_fact_decoration(value) if value else ""
     return value or None
 
 
@@ -290,8 +298,16 @@ class MemoryService:
             sanitized_val = _strip_fact_decoration(sanitized_val)
         if not sanitized_val:
             return None
-        if pat["category"] == "nickname" and not _is_plausible_nickname(text, match, sanitized_val):
-            return None
+        if pat["category"] == "nickname":
+            if not _is_plausible_nickname(text, match, sanitized_val):
+                return None
+            trimmed = _RE_TRAILING_NICKNAME_ENDINGS.sub("", sanitized_val)
+            if trimmed != sanitized_val:
+                if not trimmed:
+                    return None
+                sanitized_val = _strip_fact_decoration(trimmed)
+                if not sanitized_val or not _is_plausible_nickname(text, match, sanitized_val):
+                    return None
         if pat["category"] in ("preference", "taboo"):
             sanitized_val = _preference_value(sanitized_val)
             if not sanitized_val:
