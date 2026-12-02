@@ -50,6 +50,7 @@ __all__ = [
     "get_shared_async_client",
     "close_shared_async_clients",
     "is_local_or_lan_url",
+    "environment_proxy_for",
     "proxy_environment_is_usable",
     "PROXY_ENV_HINT",
     "SHARED_CLIENT_KEEPALIVE_EXPIRY",
@@ -181,6 +182,19 @@ def is_local_or_lan_url(url: str) -> bool:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
     return any(addr.version == net.version and addr in net for net in _PROXY_BYPASS_NETWORKS)
+
+
+def environment_proxy_for(url: str | httpx.URL) -> str | None:
+    """Returns the ambient/system proxy a ``trust_env=True`` httpx client routes ``url`` through, if any."""
+    try:
+        target = httpx.URL(url)
+        patterns = sorted(
+            ((httpx._utils.URLPattern(key), proxy) for key, proxy in httpx._utils.get_environment_proxies().items()),
+            key=lambda item: item[0],
+        )
+    except Exception:
+        return None
+    return next((proxy for pattern, proxy in patterns if pattern.matches(target)), None)
 
 
 def _current_proxy_key() -> tuple[tuple[str, str], ...]:
