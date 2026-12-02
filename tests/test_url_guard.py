@@ -10,72 +10,37 @@ from galgame2voice.adapters.registry import PROVIDER_PRESETS
 from galgame2voice.security.url_guard import clear_dns_cache, validate_llm_base_url, validate_local_service_url
 
 
-class TestSchemeValidation:
-    def test_empty_url_rejected(self):
-        assert validate_llm_base_url("")[0] is False
-        assert validate_llm_base_url(None)[0] is False
-        assert validate_llm_base_url("   ")[0] is False
-
-    def test_non_http_scheme_rejected(self):
-        assert validate_llm_base_url("ftp://example.com")[0] is False
-        assert validate_llm_base_url("file:///etc/passwd")[0] is False
-        assert validate_llm_base_url("gopher://example.com")[0] is False
-
-    def test_credentials_in_url_rejected(self):
-        assert validate_llm_base_url("https://user:pass@api.example.com/v1")[0] is False
-
-    def test_missing_host_rejected(self):
-        assert validate_llm_base_url("https:///v1")[0] is False
+@pytest.mark.parametrize("url", [
+    "", None, "   ",
+    "ftp://example.com", "file:///etc/passwd", "gopher://example.com",
+    "https://user:pass@api.example.com/v1",  # credentials in the URL
+    "https:///v1",  # missing host
+    "http://127.0.0.1:11434/v1",
+    "http://10.0.0.5/v1", "http://192.168.1.10/v1", "http://172.16.0.1/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://[::1]:8080/v1",
+    "http://localhost:11434/v1",
+])
+def test_unusable_or_private_base_url_rejected(url):
+    assert validate_llm_base_url(url)[0] is False
 
 
-class TestPrivateAddressBlocking:
-    def test_loopback_rejected(self):
-        ok, _ = validate_llm_base_url("http://127.0.0.1:11434/v1")
-        assert ok is False
-
-    def test_private_ranges_rejected(self):
-        for url in [
-            "http://10.0.0.5/v1",
-            "http://192.168.1.10/v1",
-            "http://172.16.0.1/v1",
-        ]:
-            ok, _ = validate_llm_base_url(url)
-            assert ok is False, url
-
-    def test_link_local_metadata_rejected(self):
-        assert validate_llm_base_url("http://169.254.169.254/latest/meta-data")[0] is False
-
-    def test_ipv6_loopback_rejected(self):
-        assert validate_llm_base_url("http://[::1]:8080/v1")[0] is False
-
-    def test_localhost_hostname_rejected(self):
-        assert validate_llm_base_url("http://localhost:11434/v1")[0] is False
-
-    def test_allow_private_permits_loopback(self):
-        ok, _ = validate_llm_base_url("http://127.0.0.1:11434/v1", allow_private=True)
-        assert ok is True
-
-    def test_allow_private_permits_metadata(self):
-        ok, _ = validate_llm_base_url("http://169.254.169.254/", allow_private=True)
-        assert ok is True
+@pytest.mark.parametrize("url", ["http://127.0.0.1:11434/v1", "http://169.254.169.254/", "https://api.openai.com/v1"])
+def test_allow_private_permits_loopback_metadata_and_official_https(url):
+    assert validate_llm_base_url(url, allow_private=True)[0] is True
 
 
-class TestOfficialHosts:
-    def test_official_host_http_rejected(self):
-        for preset_id, preset in PROVIDER_PRESETS.items():
-            if preset_id == "custom":
-                continue
-            host = urlparse(preset["default_base_url"]).hostname
-            ok, reason = validate_llm_base_url(f"http://{host}/v1")
-            assert ok is False and "https" in reason, preset_id
-
-    def test_official_host_https_accepted_with_allow_private(self):
-        ok, _ = validate_llm_base_url("https://api.openai.com/v1", allow_private=True)
-        assert ok is True
+def test_official_host_http_rejected():
+    for preset_id, preset in PROVIDER_PRESETS.items():
+        if preset_id == "custom":
+            continue
+        host = urlparse(preset["default_base_url"]).hostname
+        ok, reason = validate_llm_base_url(f"http://{host}/v1")
+        assert ok is False and "https" in reason, preset_id
 
 
 def test_url_guard_malformed_urls_and_cgnat_blocked():
-    """validate_llm_base_url rejects malformed IPv6, invalid ports, CGNAT, and mapped IPv6 without raising ValueError."""
+    """Malformed IPv6, invalid ports, CGNAT and mapped IPv6 are rejected without raising ValueError."""
     for malformed in (
         "http://[::1",
         "http://example.com:99999/v1",
@@ -91,44 +56,33 @@ def test_url_guard_malformed_urls_and_cgnat_blocked():
         ok, reason = validate_llm_base_url(malformed, allow_private=False)
         assert ok is False, f"Expected {malformed} to be rejected, but got ok=True"
         assert reason
-    # Even with allow_private=True, syntactically invalid ports/URLs must be rejected
+    # allow_private=True does not admit invalid syntax.
     for bad_syntax in ("http://[::1", "http://127.0.0.1:99999", "http://localhost:abc"):
         ok, _ = validate_llm_base_url(bad_syntax, allow_private=True)
         assert ok is False
 
 
 def test_dns_rebind_ssrf_cache_vulnerability(monkeypatch):
-    """
-    Simulates DNS rebinding attack where domain originally resolves to public IP
-    and is later updated to private/loopback IP (127.0.0.1).
-    A secure SSRF guard must detect the updated IP via TTL expiration and clear_dns_cache.
-    """
+    """A domain re-pointed from a public IP to 127.0.0.1 is caught after the 60s TTL or a clear_dns_cache()."""
     clear_dns_cache()
     current_time = [1000.0]
+    answer = ["93.184.216.34"]
     monkeypatch.setattr(time, "monotonic", lambda: current_time[0])
-    # Step 1: Initial DNS resolves to public IP 93.184.216.34 (example.com)
-    mock_addrs = [
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
-    ]
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: mock_addrs)
-    ok, _ = validate_llm_base_url("https://rebind-test.com/v1")
-    assert ok is True
-    # Step 2: Attacker changes DNS record to point to local loopback 127.0.0.1
-    mock_addrs = [
-        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
-    ]
-    # Advance time beyond 60s TTL
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer[0], 443))]
+    )
+    assert validate_llm_base_url("https://rebind-test.com/v1")[0] is True
+    answer[0] = "127.0.0.1"
     current_time[0] += 65.0
-    # With TTL expiration, the stale public IP cache has expired, so 127.0.0.1 is blocked!
     ok_after_ttl, reason = validate_llm_base_url("https://rebind-test.com/v1")
     assert ok_after_ttl is False
     assert "环回/私网" in reason
-    # Step 3: Explicit clear_dns_cache immediately purges cache regardless of time
+    # clear_dns_cache purges the cache regardless of time.
     clear_dns_cache()
     current_time[0] = 1000.0
-    mock_addrs = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+    answer[0] = "93.184.216.34"
     assert validate_llm_base_url("https://rebind-test.com/v1")[0] is True
-    mock_addrs = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+    answer[0] = "127.0.0.1"
     clear_dns_cache()
     assert validate_llm_base_url("https://rebind-test.com/v1")[0] is False
 
@@ -139,13 +93,14 @@ def test_proxy_tun_fake_ip_allowed_and_error_names_real_checkbox(monkeypatch):
     clear_dns_cache()
     def make_resolver(ip: str, family: int):
         return lambda *args, **kwargs: [(family, socket.SOCK_STREAM, 6, "", (ip, 443))]
-    monkeypatch.setattr(socket, "getaddrinfo", make_resolver("198.18.0.7", socket.AF_INET))
-    ok, reason = validate_llm_base_url("https://relay.fakeip-check.net/v1")
-    assert ok is True, reason
-    clear_dns_cache()
-    monkeypatch.setattr(socket, "getaddrinfo", make_resolver("fc00::1", socket.AF_INET6))
-    ok, reason = validate_llm_base_url("https://relay6.fakeip-check.net/v1")
-    assert ok is True, reason
+    for ip, family, url in (
+        ("198.18.0.7", socket.AF_INET, "https://relay.fakeip-check.net/v1"),
+        ("fc00::1", socket.AF_INET6, "https://relay6.fakeip-check.net/v1"),
+    ):
+        clear_dns_cache()
+        monkeypatch.setattr(socket, "getaddrinfo", make_resolver(ip, family))
+        ok, reason = validate_llm_base_url(url)
+        assert ok is True, reason
     for blocked_ip, family in (
         ("10.0.0.1", socket.AF_INET),
         ("127.0.0.1", socket.AF_INET),

@@ -1,6 +1,4 @@
-"""
-Test suite for startup performance and latency optimizations.
-"""
+"""Startup performance and lifespan behavior."""
 
 import asyncio
 import sqlite3
@@ -29,7 +27,7 @@ async def test_switch_voice_profile_skips_redundant_weight_reloads():
     mock_server = MagicMock()
     mock_server.handle_request = AsyncMock()
     client = GptSovitsClient(server=mock_server)
-    profile1 = {
+    profile = {
         "name": "char1",
         "gpt_weights_path": "weights/gpt1.ckpt",
         "sovits_weights_path": "weights/sovits1.pth",
@@ -37,28 +35,16 @@ async def test_switch_voice_profile_skips_redundant_weight_reloads():
         "prompt_text": "hello",
         "prompt_lang": "ja",
     }
-    resp_mock = MagicMock()
-    resp_mock.status_code = 200
-    mock_server.handle_request.return_value = resp_mock
-    # First switch: should call set_gpt_weights, set_sovits_weights, set_refer_audio
-    ok1 = await client.switch_voice_profile(profile1)
-    assert ok1 is True
-    assert mock_server.handle_request.call_count == 3
-    # Switch again to identical profile: should skip all 3 calls!
-    mock_server.handle_request.reset_mock()
-    ok2 = await client.switch_voice_profile(profile1)
-    assert ok2 is True
-    assert mock_server.handle_request.call_count == 0, "Identical profile switch should skip all network calls"
-    # Switch with force=True: should execute calls even if identical
-    mock_server.handle_request.reset_mock()
-    ok3 = await client.switch_voice_profile(profile1, force=True)
-    assert ok3 is True
-    assert mock_server.handle_request.call_count == 3, "Force=True should execute all weight loads"
+    mock_server.handle_request.return_value = MagicMock(status_code=200)
+    # First switch sets GPT weights, SoVITS weights and the reference audio; a repeat skips all
+    # three; force=True loads them again.
+    for kwargs, calls in (({}, 3), ({}, 0), ({"force": True}, 3)):
+        mock_server.handle_request.reset_mock()
+        assert await client.switch_voice_profile(profile, **kwargs) is True
+        assert mock_server.handle_request.call_count == calls, kwargs
 
 
 async def test_lifespan_queues_default_warmup_without_claiming_models_loaded(tmp_path, monkeypatch, mock_gpt_sovits):
-    from galgame2voice.config import get_settings
-    from galgame2voice.database import crud
     from galgame2voice.main import lifespan
     from galgame2voice.services import gpt_sovits_client, voice_manager
     from galgame2voice.services.character_manager import CharacterManager
@@ -123,58 +109,43 @@ async def test_lifespan_drains_resources_when_serving_context_raises(monkeypatch
     assert cleanup_tasks[0].done()
 
 
-class TestServerLifespanCyclesAndCheckpointing:
-    """Verifies server startup and shutdown lifespans, detecting lingering locks or regressions."""
-
-
-    async def test_lifespan_shutdown_wal_checkpoint_truncate_zero_locks(self, tmp_path, monkeypatch):
-        """
-        Verify that PRAGMA wal_checkpoint(TRUNCATE) executes on shutdown and leaves zero
-        lingering transaction locks across multiple sequential startup/shutdown cycles.
-        """
-        test_db = tmp_path / "lifespan_cycles.db"
-        monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(test_db))
-        await init_db(test_db)
-        app = create_app()
-        for cycle in range(3):
-            # Startup phase
-            async with app.router.lifespan_context(app):
-                # Write data during active session
-                async with get_db(test_db) as conn:
-                    for i in range(5):
-                        await crud.add_message(conn, MessageCreate(
-                            session_id=f"cycle-sess-{cycle}",
-                            role="user",
-                            content_chinese=f"Cycle {cycle} Msg {i}",
-                            content_japanese=f"Cycle {cycle} Msg {i}"
-                        ))
-            # Shutdown phase has completed here.
-            # Empirical Lock Verification: Open direct exclusive connection
-            # If any transaction lock lingered, BEGIN EXCLUSIVE will raise OperationalError.
-            direct_conn = sqlite3.connect(str(test_db), timeout=1.0)
-            try:
-                cur = direct_conn.cursor()
-                cur.execute("BEGIN EXCLUSIVE;")
-                cur.execute("SELECT COUNT(*) FROM messages;")
-                count = cur.fetchone()[0]
-                assert count == (cycle + 1) * 5
-                direct_conn.commit()
-                # Verify WAL checkpoint status
-                cur.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                res = cur.fetchall()
-                # res is [(busy, log, checkpointed)]
-                assert res[0][0] == 0, f"WAL checkpoint returned busy={res[0][0]}"
-            finally:
-                direct_conn.close()
-
-    async def test_app_lifespan_lifecycle(self):
-        """Verifies lifespan startup creates required directories and finishes cleanly upon exit."""
-        settings = get_settings()
-        app = create_app()
-        # Execute lifespan startup and shutdown
+async def test_lifespan_shutdown_wal_checkpoint_truncate_zero_locks(tmp_path, monkeypatch):
+    """Shutdown checkpoints the WAL and leaves no transaction lock across three start/stop cycles."""
+    test_db = tmp_path / "lifespan_cycles.db"
+    monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(test_db))
+    await init_db(test_db)
+    app = create_app()
+    for cycle in range(3):
         async with app.router.lifespan_context(app):
-            assert hasattr(app.state, "start_time")
-            assert hasattr(app.state, "start_time_iso")
-            assert settings.data_dir.exists()
-            assert settings.audio_dir.exists()
-            assert settings.logs_dir.exists()
+            async with get_db(test_db) as conn:
+                for i in range(5):
+                    await crud.add_message(conn, MessageCreate(
+                        session_id=f"cycle-sess-{cycle}",
+                        role="user",
+                        content_chinese=f"Cycle {cycle} Msg {i}",
+                        content_japanese=f"Cycle {cycle} Msg {i}"
+                    ))
+        # A lingering lock would make BEGIN EXCLUSIVE raise OperationalError.
+        direct_conn = sqlite3.connect(str(test_db), timeout=1.0)
+        try:
+            cur = direct_conn.cursor()
+            cur.execute("BEGIN EXCLUSIVE;")
+            cur.execute("SELECT COUNT(*) FROM messages;")
+            count = cur.fetchone()[0]
+            assert count == (cycle + 1) * 5
+            direct_conn.commit()
+            cur.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            res = cur.fetchall()
+            assert res[0][0] == 0, f"WAL checkpoint returned busy={res[0][0]}"
+        finally:
+            direct_conn.close()
+
+async def test_app_lifespan_lifecycle():
+    settings = get_settings()
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        assert hasattr(app.state, "start_time")
+        assert hasattr(app.state, "start_time_iso")
+        assert settings.data_dir.exists()
+        assert settings.audio_dir.exists()
+        assert settings.logs_dir.exists()
