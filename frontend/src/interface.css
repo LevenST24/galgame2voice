@@ -400,6 +400,12 @@
 .adv-bg-title { font-size: 22px; letter-spacing: 1px; }
 .adv-bg-subtitle, .adv-bg-group-title { color: rgba(255, 255, 255, .55); }
 .adv-bg-section-title { color: var(--night-accent); }
+/* Same px floors as LOG and the quick menu, so the panel stays readable on small or scaled screens. */
+.adv-bg-subtitle { font-size: max(13px, calc(15 * var(--u))); }
+.adv-bg-section-title { font-size: max(13px, calc(16 * var(--u))); }
+.adv-bg-time { font-size: max(13px, calc(17 * var(--u))); }
+.adv-bg-name { font-size: max(13px, calc(16 * var(--u))); }
+:is(.adv-bg-show-others, .adv-bg-group-title, .adv-bg-hint) { font-size: max(12px, calc(14 * var(--u))); }
 .adv-bg-close { width: 36px; height: 36px; border-radius: 50%; background: rgba(12, 14, 24, .55); }
 .adv-bg-close:hover { border-color: rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .1); }
 .adv-bg-body { gap: 18px; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
