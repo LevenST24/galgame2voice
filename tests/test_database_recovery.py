@@ -111,6 +111,27 @@ def test_failed_backup_does_not_prune_valid_snapshots(tmp_path, monkeypatch, req
     assert not list(original.parent.glob(".pending_*"))
 
 
+def test_snapshot_and_restore_copies_left_by_a_closed_window_are_removed(tmp_path):
+    """Closing the window mid-snapshot leaves a full database copy nothing else removes."""
+    database = tmp_path / "chat.db"
+    database_fixture(database).close()
+    assert backups.create_database_backup(database)
+    hour_ago = datetime.now().timestamp() - 3700
+    stale = [tmp_path / "backups" / ".pending_deadbeef", tmp_path / ".restore_deadbeef"]
+    for leftover in stale:
+        leftover.write_bytes(b"x" * 1024)
+        os.utime(leftover, (hour_ago, hour_ago))
+    # A copy still being written by another snapshot or restore is left alone.
+    running = [tmp_path / "backups" / ".pending_running", tmp_path / ".restore_running"]
+    for copy in running:
+        copy.write_bytes(b"x")
+    # Today's snapshot already exists, so this is the daily check that takes no new one.
+    assert backups.create_database_backup(database) is None
+    assert [p for p in stale if p.exists()] == []
+    assert all(copy.exists() for copy in running)
+    assert len(backups.list_database_backups(database)) == 1
+
+
 def test_corrupt_database_never_becomes_a_published_backup(tmp_path):
     database = tmp_path / "chat.db"
     database.write_bytes(b"broken database")
