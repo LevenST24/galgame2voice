@@ -1,6 +1,8 @@
 """Portable backups must cover unloaded history and remain safe to restore."""
 import json
 import sqlite3
+import wave
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -225,3 +227,50 @@ async def test_import_sanitizes_invalid_act_values_without_dropping_lines(tmp_pa
         backup = (await client.get("/api/chat/export")).json()
         session = next(s for s in backup["sessions"] if s["id"] == "s_import_invalid_act")
         assert session["messages"][1]["lines"] == expected_lines
+
+
+@pytest.mark.asyncio
+async def test_backup_from_before_a_pack_rename_finds_the_character_by_its_alias(tmp_path, monkeypatch):
+    from galgame2voice.database.models import VoiceProfileCreate
+    from galgame2voice.services import character_manager
+
+    db = await _init_backup_db(tmp_path, monkeypatch, "rename.db")
+    package = tmp_path / "characters" / "murasame"
+    package.mkdir(parents=True)
+    with wave.open(str(package / "gentle.wav"), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x01\x00" * 8000 * 4)
+    (package / "gpt.ckpt").write_bytes(b"x" * 5000)
+    (package / "sovits.pth").write_bytes(b"x" * 5000)
+    (package / "manifest.json").write_text(json.dumps({
+        "id": "murasame", "name": "ムラサメ", "aliases": ["丛雨"], "gpt_weights": "gpt.ckpt", "sovits_weights": "sovits.pth",
+        "emotions": {"gentle": {"audio": "gentle.wav", "text": "ご主人", "lang": "ja"}},
+    }, ensure_ascii=False), encoding="utf-8")
+    manager = character_manager.CharacterManager(tmp_path / "characters")
+    manager.discover_characters()
+    monkeypatch.setattr(character_manager, "get_character_manager", lambda *args: manager)
+    async with get_db(db) as conn:
+        murasame = await crud.create_voice_profile(
+            conn, VoiceProfileCreate(name="ムラサメ", gpt_weights_path="m.ckpt", sovits_weights_path="m.pth"),
+        )
+        for name in ("Anna", "ANNA"):
+            await crud.create_voice_profile(
+                conn, VoiceProfileCreate(name=name, gpt_weights_path="a.ckpt", sovits_weights_path="a.pth"),
+            )
+
+    def backup_session(session_id: str, character_name: str) -> dict:
+        return {"id": session_id, "title": "旧对话", "characterName": character_name,
+                "settings": {"voiceProfileId": None}, "messages": [{"role": "user", "content": "早上好"}]}
+
+    async with _app_client() as client:
+        response = await client.post("/api/chat/import", json={"sessions": [
+            backup_session("s_import_old_name", "丛雨"),
+            backup_session("s_import_ambiguous", "Anna"),
+        ]})
+    assert response.status_code == 200, response.text
+    assert response.json()["restored_sessions"] == [{"id": "s_import_old_name", "voice_profile_id": murasame.id}]
+    with closing(sqlite3.connect(db)) as conn:
+        rows = dict(conn.execute("SELECT id, voice_profile_id FROM sessions WHERE id LIKE 's_import_%'").fetchall())
+    assert rows == {"s_import_old_name": murasame.id, "s_import_ambiguous": None}
