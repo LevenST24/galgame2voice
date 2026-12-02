@@ -4,6 +4,7 @@ An empty or unsaved reply withdraws the user's message so it can be sent
 again; awarding points for it as well would count the same message twice.
 """
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -15,13 +16,18 @@ from galgame2voice.database import crud
 from galgame2voice.database.models import VoiceProfileCreate
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.services.chat_service import ChatService
-from galgame2voice.utils.error_diagnostics import EmptyReplyError, chat_error_payload
+from galgame2voice.utils.error_diagnostics import EmptyReplyError, StreamTruncatedError, chat_error_payload
 
 # Base turn (+1) plus a compliment (+2) when the turn counts.
 PROMPT = "你今天真可爱"
 EMPTY_REPLY = json.dumps({"chinese": "", "japanese": ""})
 # No Japanese line, so the turn needs no voice engine.
 TEXT_REPLY = json.dumps({"chinese": "嗯，谢谢你～", "japanese": ""}, ensure_ascii=False)
+# Two voiced lines: the text is final long before local GPT-SoVITS finishes them.
+VOICED_REPLY = json.dumps({"tts": {"emotion": "happy"}, "lines": [
+    {"zh": "谢谢你～", "ja": "ありがとう～", "emotion": "happy", "act": {}},
+    {"zh": "我好开心。", "ja": "嬉しいです。", "emotion": "happy", "act": {}},
+]}, ensure_ascii=False)
 
 
 def _service(database, reply: str) -> ChatService:
@@ -37,6 +43,34 @@ def _service(database, reply: str) -> ChatService:
     ))
     service._extract_memory_safe = AsyncMock()
     return service
+
+
+def _voiced_service(database, tmp_path, *, truncated: bool = False) -> ChatService:
+    """The reply text arrives at once; its voice never finishes on its own."""
+    async def stream_chat(*args, **kwargs):
+        if truncated:
+            yield VOICED_REPLY[: VOICED_REPLY.index("我好开心")]
+            raise StreamTruncatedError()
+        yield VOICED_REPLY
+
+    async def synthesize(sentence, **kwargs):
+        await asyncio.Event().wait()  # local GPT-SoVITS is still making this line
+
+    tts = SimpleNamespace(audio_dir=tmp_path, db_path=str(database),
+                          synthesize_to_file=AsyncMock(side_effect=synthesize))
+    service = ChatService(db_path=database, tts_service=tts,
+                          metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})))
+    service._get_active_llm_adapter = AsyncMock(return_value=(
+        SimpleNamespace(stream_chat=stream_chat, chat=chat_stub, api_key="synthetic"), "test", "custom",
+    ))
+    service._extract_memory_safe = AsyncMock()
+    settle = service.affection_service.handle_turn_affection
+    service.affection_service.handle_turn_affection = AsyncMock(side_effect=settle)
+    return service
+
+
+async def chat_stub(*args, **kwargs):
+    return LLMResponse(content=VOICED_REPLY)
 
 
 async def _state(database):
@@ -93,3 +127,54 @@ async def test_another_characters_turn_skips_natsume_keywords(tmp_path):
     _ = [e async for e in service.stream_chat("今天去兼职了", session_id="other", character_name="千早爱音")]
     await service.aclose()
     assert (await _state(database))[0] == (1, 1)
+
+
+async def _replies(database):
+    async with get_db(database) as conn:
+        rows = await (await conn.execute(
+            "SELECT content_chinese FROM messages WHERE role = 'assistant' ORDER BY id")).fetchall()
+    return [row[0] for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_reply_stopped_while_voicing_earns_affection(tmp_path):
+    database = tmp_path / "chat.db"
+    await init_db(database)
+    service = _voiced_service(database, tmp_path)
+    cancel = asyncio.Event()
+    async for event in service.stream_chat(PROMPT, session_id="affection", cancel_event=cancel):
+        if event.get("event") == "progress" and event.get("data", {}).get("stage") == "voice":
+            cancel.set()  # 停止, switching chats, going home or reloading
+    await service.aclose()
+    assert await _replies(database) == ["谢谢你～我好开心。"]
+    assert await _state(database) == ((3, 3), ["user", "assistant"])
+    service.affection_service.handle_turn_affection.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_while_voicing_earns_affection_once(tmp_path):
+    database = tmp_path / "chat.db"
+    await init_db(database)
+    service = _voiced_service(database, tmp_path)
+    stream = service.stream_chat(PROMPT, session_id="affection")
+    async for event in stream:
+        if event.get("event") == "progress" and event.get("data", {}).get("stage") == "voice":
+            break
+    await stream.aclose()  # the browser went away mid-voice
+    await service.aclose()
+    assert await _replies(database) == ["谢谢你～我好开心。"]
+    assert await _state(database) == ((3, 3), ["user", "assistant"])
+    service.affection_service.handle_turn_affection.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_reply_cut_short_by_provider_earns_no_affection(tmp_path):
+    database = tmp_path / "chat.db"
+    await init_db(database)
+    service = _voiced_service(database, tmp_path, truncated=True)
+    events = [event async for event in service.stream_chat(PROMPT, session_id="affection")]
+    await service.aclose()
+    assert any(event.get("event") == "error" for event in events)
+    assert await _replies(database) == ["谢谢你～"]
+    assert await _state(database) == ((0, 0), ["user", "assistant"])
+    service.affection_service.handle_turn_affection.assert_not_awaited()
