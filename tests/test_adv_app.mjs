@@ -1746,3 +1746,45 @@ test('new line 0 after unmatched close replaces draft stage text, voice, and ext
   app.action('advance');
   assert.equal(app.player.state, 'input');
 });
+
+test('lines received before a max-length cut stay on stage with their voice', async t => {
+  const stream = fakeChatStream();
+  const { app, controller, audio, endVoice } = mountConversationAdv(t, {
+    holdAudio: true, settings: { advTextIntervalMs: 0 }, fetch: stream.fetch,
+  });
+  assert.equal(controller.send('讲个长故事'), true);
+  await tick();
+  const reply = stream.requests[0];
+  const line = i => ['line', { index: i, zh: `第${i}句。`, ja: `${i}番目の台詞です。`, emotion: 'gentle', act: {} }];
+  const voiced = i => ['line_audio', { line: i, status: 'ready',
+    chunks: [{ index: i, line: i, audio_url: `/audio/chunk_${i}.wav`, sentence: `${i}番目の台詞です。` }] }];
+  await reply.packet([line(0), voiced(0)]);
+  await microtasks();
+  assert.equal(app.player.currentIndex, 0);
+  assert.deepEqual(audio.played.map(item => item.index), [0]);
+  // The model kept writing while line 0 was spoken, then hit 最大生成长度.
+  await reply.packet([line(1), voiced(1), line(2), voiced(2), ['error', {
+    error: '模型输出达到最大长度限制，回复未能完整生成。', error_code: 'stream_truncated_on_length',
+    diagnostic_code: 'STREAM_TRUNCATED_ON_LENGTH', status_code: 200,
+    summary_zh: '模型输出达到最大长度限制，回复未完整生成',
+    action_zh: '建议在「角色与会话 → 对话高级参数」中调大「最大生成长度」。',
+  }]]);
+  for (let i = 0; i < 5; i++) await tick();
+  await microtasks();
+  assert.equal(controller.busy, false);
+  assert.deepEqual(audio.stopped, [], 'line 0 keeps speaking');
+  assert.notEqual(app.player.state, 'error');
+  assert.equal(app.stage.stage.querySelector('.adv-error-wrap').classList.contains('is-hidden'), true);
+  endVoice('ended');
+  await microtasks();
+  for (const index of [1, 2]) {
+    app.action('advance');
+    await microtasks();
+    assert.equal(app.player.currentIndex, index);
+    assert.deepEqual(audio.played.at(-1).urls, [`/audio/chunk_${index}.wav`]);
+    endVoice('ended');
+    await microtasks();
+  }
+  app.action('advance');
+  assert.equal(app.player.state, 'input');
+});

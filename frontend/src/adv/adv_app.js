@@ -1039,7 +1039,11 @@ export function mountAdv(dom, deps) {
         syncTelemetryPerfSummary();
       }
     }
-    player.settle(turnId, kind === 'done' ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
+    // A reply cut at 最大生成长度 keeps its complete lines and their voice. Let the player
+    // read them out; the page's toast carries the length message instead of the stage.
+    const keepsReading = kind === 'error' && event.kind === 'stream_truncated_on_length'
+      && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
+    player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
     syncControls();
   }));
   // A resize while an overlay or replay holds the player is applied once it resumes,
