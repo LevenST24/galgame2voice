@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decide, createShortcuts } from '../frontend/src/adv/shortcuts.js';
-import { fakeDocument } from './helpers/adv_dom.mjs';
+import { fakeDocument, fakeClock } from './helpers/adv_dom.mjs';
 
 test('hidden restore precedes player input exclusion for stage click, Enter, H and right-click', () => {
   for (const event of [{ type: 'click', button: 0 }, { type: 'keydown', key: 'Enter' }, { type: 'keydown', key: 'h' }, { type: 'contextmenu' }]) {
@@ -364,3 +364,29 @@ test('shortcuts DOM: clicks on letterbox, quick menu, and editor never advance; 
   shortcuts.destroy();
 });
 
+test('shortcuts DOM: Ctrl starts hold-skip only when held alone; a chord, wheel, release, blur or overlay cancels it', () => {
+  const clock = fakeClock(), actions = [], target = new FakeDOMElement('div', 'adv-stage');
+  let overlayOpen = false;
+  const shortcuts = createShortcuts(target, { clock,
+    getContext: () => ({ inInput: false, stageFocused: true, overlayOpen }), onAction: act => actions.push(act) });
+  const ctrl = () => dispatch(target, 'keydown', { key: 'Control', ctrlKey: true });
+  ctrl(); clock.tick(279); assert.deepEqual(actions, []);
+  clock.tick(1); assert.deepEqual(actions, ['skip-hold-start']);
+  dispatch(target, 'keydown', { key: 'Control', ctrlKey: true, repeat: true });
+  dispatch(target, 'keydown', { key: 'c', ctrlKey: true });
+  assert.deepEqual(actions, ['skip-hold-start', 'skip-hold-end'], 'a chord during the hold ends it');
+  dispatch(target, 'keyup', { key: 'Control' }); actions.length = 0;
+  for (const cancel of [
+    () => dispatch(target, 'keydown', { key: '=', ctrlKey: true }),
+    () => dispatch(target, 'wheel', { deltaY: 100, ctrlKey: true }),
+    () => dispatch(target, 'keyup', { key: 'Control' }),
+    () => dispatch(target, 'blur'),
+    () => { overlayOpen = true; },
+  ]) {
+    ctrl(); clock.tick(100); cancel(); clock.tick(1000);
+    assert.ok(!actions.includes('skip-hold-start'));
+    overlayOpen = false; dispatch(target, 'keyup', { key: 'Control' });
+  }
+  ctrl(); shortcuts.destroy(); clock.tick(1000);
+  assert.ok(!actions.includes('skip-hold-start'));
+});

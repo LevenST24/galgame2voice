@@ -1088,11 +1088,11 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
   const skipBtn = h.app.stage.stage.querySelector('.adv-qm-btn-skip');
 
-  // 1. Hold Ctrl during playback -> temporarySkip = true, player.skip = true
+  // 1. Hold Ctrl alone during playback -> temporarySkip = true, player.skip = true
   h.start('turn_0');
   h.line(0);
   h.done();
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
 
   // 2. Skip runs until turn finishes and player enters input (auto/skip reset to false)
@@ -1118,7 +1118,7 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   // Overlay opening (setSkip(false) / suspend) also clears temporarySkip
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
   h.app.action('log');
   assert.equal(h.app.player.skip, false);
@@ -1131,7 +1131,7 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   // Manual toggle off and back on also clears temporarySkip
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
@@ -1139,6 +1139,71 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   assert.equal(h.app.player.skip, true);
   h.app.stage.stage.dispatchEvent({ type: 'blur' });
   assert.equal(h.app.player.skip, true);
+});
+
+// A player zooms the page with Ctrl and +/- (or Ctrl+wheel) while a reply plays: the browser zooms,
+// and the line, its voice and AUTO stay as they were.
+function playingWithAuto(t) {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1); h.line(2); h.audioEvent(0); h.audioEvent(1); h.audioEvent(2);
+  h.app.action('auto');
+  h.app.stage.stage.focus();
+  assert.equal(h.app.player.currentIndex, 0);
+  assert.equal(h.app.player.auto, true);
+  return h;
+}
+
+test('Ctrl+= / Ctrl+- / Ctrl+0 zoom leaves the line, its voice and AUTO alone', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  for (const key of ['=', '-', '0']) {
+    stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+    h.clock.tick(120);
+    stage.dispatchEvent({ type: 'keydown', key, ctrlKey: true });
+    h.clock.tick(400);
+    stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  }
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+});
+
+test('Ctrl+wheel zoom does not fast-forward the reply; a short Ctrl tap does not skip a line', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  for (let i = 0; i < 5; i++) { stage.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true }); h.clock.tick(200); }
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(100);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  h.clock.tick(1000);
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+});
+
+test('holding Ctrl alone still skips, and a zoom chord during the hold ends the skip', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  h.start(); for (let i = 0; i < 20; i++) h.line(i);
+  stage.focus();
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(200);
+  assert.equal(h.app.player.skip, false, 'not yet: the player may be starting a shortcut');
+  h.clock.tick(200);
+  assert.equal(h.app.player.skip, true, 'Ctrl held alone for 400 ms skips');
+  h.clock.tick(240);
+  assert.ok(h.app.player.currentIndex > 0);
+  stage.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  assert.equal(h.app.player.skip, false, 'Ctrl+wheel during the hold ends the skip');
+  const index = h.app.player.currentIndex;
+  h.clock.tick(1000);
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, index);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  assert.equal(h.app.player.skip, false);
 });
 
 function mountConversationAdv(t, options = {}) {

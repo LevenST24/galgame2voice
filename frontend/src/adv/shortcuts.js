@@ -8,11 +8,16 @@
  * - Wheel up -> LOG (except over input/overlay)
  * - Esc -> close overlay, unhide, or stop generation
  * - Ctrl+K -> new session
- * - Hold Ctrl -> skip-hold-start / skip-hold-end
+ * - Hold Ctrl -> skip-hold-start / skip-hold-end (Ctrl alone for CTRL_SKIP_DELAY_MS; a Ctrl chord or
+ *   Ctrl+wheel, such as browser zoom, cancels it)
  * - F5 -> LOG only when stageFocused; otherwise native reload
  * - Letter shortcuts (A, F, R, H, X) suppressed in input/composing
  * - Function keys (F6, F7, F9) suppressed in input
  */
+
+// Ctrl must be held on its own this long before hold-skip starts, so Ctrl+=/-/0, Ctrl+wheel zoom
+// and other Ctrl shortcuts never fast-forward the reply.
+export const CTRL_SKIP_DELAY_MS = 280;
 
 function isInputElement(el) {
   if (!el || typeof el.tagName !== 'string') return false;
@@ -243,6 +248,15 @@ export function createShortcuts(target, { getContext, onAction,
   clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
 } = {}) {
   let hold = null, origin = null, consumed = false;
+  let ctrlTimer = null, ctrlSkipping = false;
+  function stopCtrlTimer() {
+    if (ctrlTimer !== null) clock.clearTimeout(ctrlTimer);
+    ctrlTimer = null;
+  }
+  function cancelCtrlSkip(event) {
+    stopCtrlTimer();
+    if (ctrlSkipping) { ctrlSkipping = false; onAction?.('skip-hold-end', event); }
+  }
   const heldClicks = new WeakSet();
   function cancelHold() {
     if (hold !== null) clock.clearTimeout(hold);
@@ -272,12 +286,7 @@ export function createShortcuts(target, { getContext, onAction,
     }
     return false;
   }
-  function handleEvent(event) {
-    if (heldClicks.has(event)) return;
-    if (suppressHoldClick(event)) return;
-    const touchContextMenu = event.type === 'contextmenu' && hold !== null;
-    if (touchContextMenu) cancelHold();
-    if (event.type === 'blur') { cancelHold(); consumed = false; }
+  function contextFor(event) {
     const baseContext = getContext?.() || {};
     const targetEl = event.target;
 
@@ -296,13 +305,38 @@ export function createShortcuts(target, { getContext, onAction,
       }
     }
 
-    const context = {
+    return {
       ...baseContext,
       inInput,
       stageFocused: !!stageFocused,
     };
+  }
+  function handleEvent(event) {
+    if (heldClicks.has(event)) return;
+    if (suppressHoldClick(event)) return;
+    const touchContextMenu = event.type === 'contextmenu' && hold !== null;
+    if (touchContextMenu) cancelHold();
+    if (event.type === 'blur') { cancelHold(); consumed = false; }
+    // Another key or the wheel while Ctrl is down is a Ctrl shortcut (zoom, copy, ...), not a hold.
+    if ((event.type === 'keydown' && event.key !== 'Control' && event.ctrlKey) ||
+        (event.type === 'wheel' && event.ctrlKey)) cancelCtrlSkip(event);
+    if (event.type === 'blur' || (event.type === 'keyup' && event.key === 'Control')) {
+      stopCtrlTimer(); ctrlSkipping = false;
+    }
+    const context = contextFor(event);
 
-    const action = decide(event, context);
+    let action = decide(event, context);
+    if (action === 'skip-hold-start') {
+      stopCtrlTimer();
+      ctrlTimer = clock.setTimeout(() => {
+        ctrlTimer = null;
+        if (decide(event, contextFor(event)) !== 'skip-hold-start') return;
+        ctrlSkipping = true;
+        onAction?.('skip-hold-start', event);
+      }, CTRL_SKIP_DELAY_MS);
+      event.preventDefault?.();
+      action = null;
+    }
     if (action) {
       if (touchContextMenu) consumed = true;
       if (typeof event.preventDefault === 'function') {
@@ -332,6 +366,7 @@ export function createShortcuts(target, { getContext, onAction,
 
   function destroy() {
     cancelHold();
+    stopCtrlTimer();
     target.removeEventListener('click', captureHoldClick, true);
     for (const [name, handler] of Object.entries(pointers)) target.removeEventListener(name, handler);
     for (const name of events) {
