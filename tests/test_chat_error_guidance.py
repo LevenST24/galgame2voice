@@ -563,3 +563,23 @@ async def test_gemini_reverse_proxy_passes_connectivity_and_strips_chat_penaltie
         assert save.status_code == 200
         chat = await c.post("/api/chat/stream", json={"session_id": "gm_proxy", "prompt": "你好", "frequency_penalty": 0, "presence_penalty": 0})
         assert chat.status_code == 200 and "event: done" in chat.text and "event: error" not in chat.text
+
+
+@pytest.mark.parametrize("provider_id,body", [
+    ("deepseek", '{"error":{"message":"Content Exists Risk","type":"invalid_request_error"}}'),
+    ("moonshot", '{"error":{"message":"The request was rejected because it was considered high risk","type":"content_filter"}}'),
+    ("zhipu", '{"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语。"}}'),
+    ("qwen", '{"code":"DataInspectionFailed","message":"Input data may contain inappropriate content."}'),
+    ("openai", '{"error":{"message":"Your request was rejected as a result of our safety system.","code":"content_policy_violation"}}'),
+    ("openai", '{"error":{"message":"Invalid prompt: your prompt was flagged as potentially violating our usage policy.",'
+               '"type":"invalid_request_error","code":"invalid_prompt"}}'),
+])
+def test_a_request_blocked_by_content_review_does_not_blame_the_key_or_address(provider_id, body):
+    diag = diagnose_llm_error(body, provider_id=provider_id, status_code=400, raw_body=body)
+    assert diag.error_code == "CONTENT_FILTERED"
+    assert "内容审核" in diag.guidance and "密钥" not in diag.message
+
+
+def test_a_bad_key_is_still_reported_as_a_bad_key():
+    body = '{"error":{"message":"Authentication Fails, Your api key is invalid"}}'
+    assert diagnose_llm_error(body, provider_id="deepseek", status_code=401, raw_body=body).error_code != "CONTENT_FILTERED"
