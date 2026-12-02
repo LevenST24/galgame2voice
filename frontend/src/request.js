@@ -1,6 +1,8 @@
 // @ts-check
 // Bounded JSON requests and actionable messages shared by settings controllers.
 
+import { pendingConsoleTokenPrompt } from './auth.js';
+
 /**
  * @typedef {Error & { status?: number, data?: any, code?: string }} RequestError
  */
@@ -88,6 +90,7 @@ export async function requestJson(url, options = {}, { timeoutMs = 30000 } = {})
   let timer;
   /** @type {any} */
   let cancel;
+  let settled = false;
   const interrupted = new Promise((_, reject) => {
     cancel = () => {
       controller.abort();
@@ -95,14 +98,21 @@ export async function requestJson(url, options = {}, { timeoutMs = 30000 } = {})
     };
     if (external?.aborted) cancel();
     else external?.addEventListener('abort', cancel, { once: true });
-    if (timeoutMs > 0) timer = setTimeout(() => {
+    const onTimeout = () => {
+      const prompt = pendingConsoleTokenPrompt();
+      if (prompt) {
+        // Time spent typing the access token is not a server delay: wait, then allow the full time again.
+        prompt.finally(() => { if (!settled) timer = setTimeout(onTimeout, timeoutMs); });
+        return;
+      }
       const error = /** @type {RequestError} */ (
         new Error('等待服务响应超时。请打开「运行状态」检查；保存结果可能尚未确认，请刷新配置后再决定是否重试。')
       );
       error.code = 'REQUEST_TIMEOUT';
       reject(error);
       controller.abort();
-    }, timeoutMs);
+    };
+    if (timeoutMs > 0) timer = setTimeout(onTimeout, timeoutMs);
   });
   try {
     const operation = (async () => {
@@ -126,6 +136,7 @@ export async function requestJson(url, options = {}, { timeoutMs = 30000 } = {})
     if (error.name === 'AbortError' || error.status || error.code) throw error;
     throw new Error(connectionMessage(error));
   } finally {
+    settled = true;
     clearTimeout(timer);
     external?.removeEventListener('abort', cancel);
   }

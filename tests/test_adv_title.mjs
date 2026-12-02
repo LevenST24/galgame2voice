@@ -1719,3 +1719,66 @@ test('returning home screen with voice disabled shows voice-off status, re-enabl
   h.q('.home-popover').querySelector('button').click();
   assert.deepEqual(h.calls.at(-1), ['settings', 'experience']);
 });
+
+test('typing the access token for longer than the request timeout still opens home with the server sessions', async t => {
+  const doc = fakeDocument();
+  doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
+  globalThis.document = doc;
+  const root = doc.body.appendChild(doc.createElement('div'));
+  root.id = 'advRoot';
+  const modal = doc.body.appendChild(doc.createElement('div'));
+  modal.id = 'tokenModal';
+  modal.hidden = true;
+  const input = modal.appendChild(doc.createElement('input'));
+  input.id = 'consoleTokenInput';
+  const save = modal.appendChild(doc.createElement('button'));
+  save.id = 'tokenModalSave';
+  const storage = new Map();
+  globalThis.localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
+  // Hold the long request deadlines so the test decides when "30 s have passed".
+  const realSetTimeout = globalThis.setTimeout;
+  const longTimers = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms >= 10000) { longTimers.push(fn); return 0; }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  const TOKEN = 'f3a9c0d2e4b64c1a9e8d7c6b5a4f3e2d';
+  let stored = '';
+  const fetchMock = async (url, options = {}) => {
+    if (options.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    if (options.headers?.get?.('Authorization') !== `Bearer ${TOKEN}`) return new Response('{"detail":"Invalid or missing console token"}', { status: 401 });
+    const path = String(url);
+    if (path.startsWith('/api/chat/sessions')) {
+      return Response.json({ sessions: [{ id: 's_pc', title: '电脑上的对话', last_message: '你好', message_count: 2,
+        created_at: '2026-11-30T10:00:00Z', updated_at: '2026-11-30T10:00:00Z', voice_profile_id: null, settings: {} }], has_more: false });
+    }
+    if (path === '/api/voice/profiles') return Response.json({ profiles: [], active_profile_id: null });
+    return Response.json({ providers: [], backgrounds: [] });
+  };
+  const loc = { search: '', hash: '', origin: 'http://192.168.1.5:8080' };
+  globalThis.location = loc;
+  const sessionStorage = { getItem: () => stored, setItem: (_k, v) => { stored = String(v); }, removeItem: () => { stored = ''; } };
+  globalThis.window = { innerWidth: 400, location: loc, sessionStorage, fetch: fetchMock, prompt: () => null };
+  globalThis.fetch = (...args) => window.fetch(...args);
+  t.mock.method(console, 'debug', () => {});
+  const titles = [];
+  const app = initApp({ dom: { advRoot: root }, renderSessionList() {}, showTitle: actions => { titles.push(actions); } });
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+    app.conversation.stop();
+    app.adv?.unmount();
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(modal.hidden, false, 'the token dialog asks for the access token');
+  // The player walks to the PC and types the 32-digit token: every request deadline passes meanwhile.
+  for (const fire of longTimers.splice(0)) fire();
+  await tick();
+  input.value = TOKEN;
+  save.click();
+  await app.ready;
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(stored, TOKEN);
+  assert.equal(titles.length, 1, 'home opens once the token is saved');
+  assert.deepEqual(titles[0].listSessions().map(s => s.title), ['电脑上的对话']);
+});

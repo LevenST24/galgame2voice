@@ -8,6 +8,11 @@ const STORAGE_KEY = 'galgame_console_token';
 
 let _pendingAuthPromise = null;
 
+/** The open token dialog's promise, or null: requests do not time out while the player types the token. */
+export function pendingConsoleTokenPrompt() {
+  return _pendingAuthPromise;
+}
+
 const TOKEN_INVALID_MESSAGE = '令牌只含英文字母、数字和符号。请切换到英文输入法，或重新复制令牌后再试。';
 
 /**
