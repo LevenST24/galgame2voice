@@ -134,7 +134,9 @@ export function initVoiceSettings(dom, callbacks = {}) {
       _dom.sMaxTokens.value = DEFAULT_SESSION_SETTINGS.maxTokens;
       _dom.sCtx.value = DEFAULT_SESSION_SETTINGS.maxContext;
       _dom.sAiAdaptiveVoice.value = String(DEFAULT_SESSION_SETTINGS.aiAdaptiveVoice !== false);
-      _dom.sTtsSpeed.value = DEFAULT_SESSION_SETTINGS.ttsSpeed;
+      // 语速回到所选角色包的默认语速（新会话也是从它起步），角色包没写时才用全局默认
+      const packSpeed = Number(voiceProfiles.find((p) => String(p.id) === String(_dom.sVoice?.value))?.default_tts_speed);
+      _dom.sTtsSpeed.value = Number.isFinite(packSpeed) && packSpeed > 0 ? packSpeed : DEFAULT_SESSION_SETTINGS.ttsSpeed;
       _ttsSpeedDirty = true;
       _dom.sTtsTopK.value = DEFAULT_SESSION_SETTINGS.ttsTopK;
       _dom.sTtsTopP.value = DEFAULT_SESSION_SETTINGS.ttsTopP;

@@ -304,6 +304,28 @@ for (const edit of [
   assert.equal(dom.sSystem.value, 'Only for B');
   assert.equal(Number(dom.sTemp.value), DEFAULT_SESSION_SETTINGS.temperature); passed++;
 }
+// 恢复默认 puts 语速 back to the bound pack's default_voice_params.speed (what a new chat with it starts at),
+// and to the global default only when the pack declares none.
+for (const [packSpeed, expected] of [[0.85, 0.85], [undefined, DEFAULT_SESSION_SETTINGS.ttsSpeed]]) {
+  const { first, dom } = setup();
+  dom.sTitle = element();
+  first.settings.voiceProfileId = 3; first.settings.ttsSpeed = packSpeed ?? DEFAULT_SESSION_SETTINGS.ttsSpeed;
+  const profile = { id: 3, name: '丛雨', system_prompt: '人设' };
+  if (packSpeed !== undefined) profile.default_tts_speed = packSpeed;
+  globalThis.fetch = async url => (url === '/api/voice/profiles'
+    ? response({ profiles: [profile], active_profile_id: 3 })
+    : response({}));
+  await loadSessionVoiceSelect(first);
+  await openSessionSettings();
+  dom.sAiAdaptiveVoice.value = 'false'; await dom.sAiAdaptiveVoice.fire('change');
+  dom.sTtsSpeed.value = '1.3'; await dom.sTtsSpeed.fire('input');
+  await dom.sReset.click();
+  assert.equal(Number(dom.sTtsSpeed.value), expected);
+  dom.sAiAdaptiveVoice.value = 'false'; await dom.sAiAdaptiveVoice.fire('change');
+  await dom.sSave.click();
+  assert.equal(first.settings.ttsSpeed, expected);
+  passed++;
+}
 for (const draft of ['', 'Custom persona draft']) {
   const { dom } = await setupWithProfiles();
   if (draft) { dom.sVoice.value = '__custom__'; await dom.sVoice.fire('change'); }
