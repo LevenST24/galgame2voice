@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConversation } from '../frontend/src/conversation.js';
+import { fetchAndCacheAudio as loadAndCacheAudio } from '../frontend/src/cache.js';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
 function presentationEvents(app) {
@@ -139,7 +140,7 @@ test('final reply: listeners cannot start another request before final presentat
   assert.equal(app.conversation.busy, false);
 });
 
-function setup({ voiceMode = false } = {}) {
+function setup({ voiceMode = false, fetchAndCacheAudio = null } = {}) {
   const session = { id: 's', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
   const state = { activeId: 's', global: { voiceMode, ttsPreset: 'balanced' } };
   const stream = fakeChatStream(); let deleting = false;
@@ -160,7 +161,7 @@ function setup({ voiceMode = false } = {}) {
     },
     persistSession: async s => persisted.push(s.id), isSessionDeleting: () => deleting,
     audioStore: new Map(), putCachedAudioBlob: (...args) => recordings.push(args),
-    fetchAndCacheAudio: async url => cached.push(url), audioPlayer,
+    fetchAndCacheAudio: fetchAndCacheAudio || (async url => cached.push(url)), audioPlayer,
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
@@ -169,6 +170,47 @@ function setup({ voiceMode = false } = {}) {
   return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer,
     get voice() { return currentVoice; }, set control(value) { control = value; }, setDeleting: value => { deleting = value; } };
 }
+
+const voiceChunk = (line, url) => ['audio_chunk', { index: line, line, audio_url: url, sentence: `${line}。` }];
+
+test('voice warm-up downloads one clip at a time in line order', async t => {
+  const started = [], finish = new Map();
+  const app = setup({ fetchAndCacheAudio: url => {
+    started.push(url); return new Promise(resolve => finish.set(url, resolve));
+  } });
+  t.after(() => app.conversation.stop());
+  app.conversation.send('三句台词');
+  await app.stream.requests[0].packet([0, 1, 2].map(i => voiceChunk(i, `/audio/l${i}.wav`)));
+  assert.deepEqual(started, ['/audio/l0.wav'], 'later lines took bandwidth from the line on stage');
+  finish.get('/audio/l0.wav')(null); await tick();
+  assert.deepEqual(started, ['/audio/l0.wav', '/audio/l1.wav']);
+  finish.get('/audio/l1.wav')(null); await tick();
+  assert.deepEqual(started, ['/audio/l0.wav', '/audio/l1.wav', '/audio/l2.wav']);
+});
+
+test('a queued voice warm-up starts its 15 s deadline only when it runs', async t => {
+  const responses = new Map(), signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(resolve => responses.set(url, resolve));
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  app.conversation.send('慢速网络');
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const [first, second] = ['/audio/slow-net-0.wav', '/audio/slow-net-1.wav'];
+  void app.stream.requests[0].packet([voiceChunk(0, first), voiceChunk(1, second)]);
+  await settle();
+  assert.deepEqual([...signals.keys()], [first]);
+  t.mock.timers.tick(14000);
+  responses.get(first)(new Response(new Blob(['RIFF line zero'], { type: 'audio/wav' })));
+  await settle();
+  assert.deepEqual([...signals.keys()], [first, second]);
+  t.mock.timers.tick(14000);
+  assert.equal(signals.get(second).aborted, false, 'time spent queued counted against its deadline');
+  t.mock.timers.tick(1500);
+  assert.equal(signals.get(second).aborted, true, 'its own 15 s deadline still applies once it runs');
+});
 
 test('send explicitly reports acceptance and busy includes loading/deleting', () => {
   const h = setup();

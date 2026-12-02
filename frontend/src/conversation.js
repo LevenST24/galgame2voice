@@ -64,6 +64,30 @@ export function createConversation({
     return null;
   };
   const isBusy = () => busyReason() !== null;
+  // Warm the cache one clip at a time, in line order, so a warm-up does not take
+  // bandwidth from the line on stage and its deadline starts only when it runs.
+  // The stage loads its own clip directly and shares a download already running.
+  /** @type {{ url: string, line: number, turn: Record<string, any> | null }[]} */
+  const warmQueue = [];
+  let warming = false;
+  const warmNext = () => {
+    while (!warming && warmQueue.length) {
+      const next = /** @type {typeof warmQueue[number]} */ (warmQueue.shift());
+      if (next.turn !== turn) continue;
+      warming = true;
+      Promise.resolve(fetchAndCacheAudio(next.url)).catch(() => {}).finally(() => {
+        warming = false;
+        warmNext();
+      });
+    }
+  };
+  /** @param {string} url @param {unknown} line */
+  const warmAudio = (url, line) => {
+    const order = typeof line === 'number' ? line : Infinity;
+    const at = warmQueue.findIndex(item => item.line > order);
+    warmQueue.splice(at < 0 ? warmQueue.length : at, 0, { url, line: order, turn });
+    warmNext();
+  };
 
   /**
    * @param {string} [rawText]
@@ -244,9 +268,9 @@ export function createConversation({
         }
       },
       // ADV owns playback per line; arrival only warms the cache.
-      onAudio: url => {
+      onAudio: (url, _position, _sentence, meta) => {
         if (turn !== current || current.settled) return;
-        if (typeof url === 'string' && url.startsWith('/audio/')) fetchAndCacheAudio(url).catch(() => {});
+        if (typeof url === 'string' && url.startsWith('/audio/')) warmAudio(url, meta?.line);
       },
       onEnd: (finalText, meta = {}) => finish(finalText, meta),
     });

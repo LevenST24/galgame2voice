@@ -298,6 +298,79 @@ export async function putCachedAudioBlob(key, blob) {
 }
 
 /**
+ * @param {string} url
+ * @param {AbortSignal} signal
+ * @param {boolean} bypassCache
+ * @returns {Promise<Blob>}
+ */
+async function downloadAudioBlob(url, signal, bypassCache) {
+  const res = await fetch(url, { signal, ...(bypassCache ? { cache: 'no-store' } : {}) });
+  if (!res.ok) {
+    const error = /** @type {AudioCacheError} */ (
+      new Error('这句语音暂时读不出来，请检查语音引擎后重试，文字聊天仍可继续。')
+    );
+    error.status = res.status;
+    throw error;
+  }
+  const blob = await res.blob();
+  if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
+  if (!blob?.size) throw new Error('音频文件为空，请重新生成语音。');
+  return blob;
+}
+
+/**
+ * @typedef {object} SharedAudioDownload
+ * @property {Promise<Blob>} promise
+ * @property {AudioKeyState} state
+ * @property {number} revision
+ * @property {AbortController} controller
+ * @property {number} waiters
+ */
+
+// One download per URL. A later caller waits for the same response under its own
+// signal and deadline; the download stops only when every caller has left.
+/** @type {Map<string, SharedAudioDownload>} */
+const sharedDownloads = new Map();
+
+/**
+ * @param {string} url
+ * @param {AbortSignal} signal
+ * @returns {Promise<{ blob: Blob, state: AudioKeyState, revision: number }>}
+ */
+async function joinAudioDownload(url, signal) {
+  let download = sharedDownloads.get(url);
+  if (!download) {
+    const controller = new AbortController();
+    const state = stateForKey(url);
+    const created = {
+      promise: downloadAudioBlob(url, controller.signal, false),
+      state, revision: state.revision, controller, waiters: 0,
+    };
+    const forget = () => { if (sharedDownloads.get(url) === created) sharedDownloads.delete(url); };
+    created.promise.then(forget, forget);
+    sharedDownloads.set(url, created);
+    download = created;
+  }
+  const joined = download;
+  joined.waiters++;
+  let left = false;
+  const leave = () => {
+    if (left) return;
+    left = true;
+    if (--joined.waiters > 0) return;
+    if (sharedDownloads.get(url) === joined) sharedDownloads.delete(url);
+    joined.controller.abort();
+  };
+  signal.addEventListener('abort', leave, { once: true });
+  try {
+    return { blob: await joined.promise, state: joined.state, revision: joined.revision };
+  } finally {
+    signal.removeEventListener('abort', leave);
+    if (!left) { left = true; joined.waiters--; }
+  }
+}
+
+/**
  * Fetches an audio URL and caches its Blob locally.
  * @param {string} url - Audio URL (e.g. /audio/cache/xxx.wav)
  * @param {AudioLoadOptions} [options]
@@ -309,18 +382,10 @@ export async function loadAudioBlob(url, options = {}) {
     const cached = bypassCache ? null : await getCachedAudioBlob(url, { signal });
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     if (cached?.size) return cached;
-    const state = stateForKey(url), revision = state.revision;
-    const res = await fetch(url, { signal, ...(bypassCache ? { cache: 'no-store' } : {}) });
-    if (!res.ok) {
-      const error = /** @type {AudioCacheError} */ (
-        new Error('这句语音暂时读不出来，请检查语音引擎后重试，文字聊天仍可继续。')
-      );
-      error.status = res.status;
-      throw error;
-    }
-    const blob = await res.blob();
+    let state = stateForKey(url), revision = state.revision, blob;
+    if (bypassCache) blob = await downloadAudioBlob(url, signal, true);
+    else ({ blob, state, revision } = await joinAudioDownload(url, signal));
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
-    if (!blob?.size) throw new Error('音频文件为空，请重新生成语音。');
     // Memory is populated immediately; a slow disk cache must not delay playback.
     if (cacheResult && state.active && state.revision === revision) void putCachedAudioBlob(url, blob);
     return blob;
