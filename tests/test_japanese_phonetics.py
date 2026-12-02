@@ -221,6 +221,21 @@ def test_inner_voice_monologue_starting_with_action_word_is_preserved():
     assert normalize_japanese_for_tts("【心の声：……】") == ""
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("おはよう！（早上好）", "おはよう！"),
+    ("ばか（笨蛋）", "ばか"),
+    ("待って（等一下）！", "待って！"),
+    ("おはよう！（中文：早上好！）", "おはよう！"),
+    ("大好き(翻译：最喜欢你)", "大好き"),
+    ("のあ（乃愛）だよ", "のあだよ"),
+    ("（小さな声で）ありがとう", "ありがとう"),
+    ("（ずっと一緒だよ）", "ずっと一緒だよ"),
+])
+def test_chinese_gloss_in_brackets_is_not_read(text, expected):
+    """A bracket of kanji only, or one labeled 中文：, glosses the line; the Japanese voice would misread it."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     """Laugh w cleaning handles trailing kaomoji, long vowel/punctuation boundaries, and preserves www domains."""
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"

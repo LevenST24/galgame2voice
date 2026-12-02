@@ -167,6 +167,18 @@ _RE_JAPANESE_LAUGH_W = re.compile(
 )
 _RE_INNER_VOICE_LABEL = re.compile(r'(?:心の声|心声)\s*[:：]\s*')
 _RE_INNER_VOICE_LABEL_START = re.compile(r'^(?:心の声|心声)\s*[:：]\s*')
+# A bracket that glosses the line rather than says it: 「ばか（笨蛋）」, 「おはよう（中文：早上好）」.
+# Spoken Japanese inside brackets has kana; kanji alone would be read in Japanese readings.
+_RE_GLOSS_LABEL = re.compile(r'^\s*(?:中文|中译|汉语|漢語|翻译|翻譯|翻訳|译文|譯文|译|訳|Chinese)\s*[:：]', re.IGNORECASE)
+_RE_GLOSS_PUNCT = re.compile(r'[。！？!?…、，,.~〜～\s]+')
+_RE_KANJI_ONLY = re.compile(r'^[\u3400-\u4dbf\u4e00-\u9fff]+$')
+
+
+def _is_bracket_gloss(content: str) -> bool:
+    """True for a bracket of kanji only, or one labeled 中文： / 翻译：."""
+    if _RE_GLOSS_LABEL.match(content):
+        return True
+    return bool(_RE_KANJI_ONLY.match(_RE_GLOSS_PUNCT.sub('', content)))
 
 
 def has_vocal_text(text: str | None) -> bool:
@@ -364,6 +376,8 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
                 if _RE_INNER_VOICE_LABEL_START.match(stripped):
                     monologue = _RE_INNER_VOICE_LABEL_START.sub('', stripped).strip()
                     return monologue if has_vocal_text(monologue) else ""
+                if _is_bracket_gloss(stripped):
+                    return ""
                 if is_spoken_dialogue_inside_brackets(inside):
                     return inside
                 return ""
