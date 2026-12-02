@@ -19,3 +19,20 @@ def test_wave_dash_after_a_word_is_a_drawn_out_vowel(line, spoken):
 
 def test_wave_dash_with_no_word_before_it_is_not_sent_to_the_voice():
     assert "〜" not in normalize_japanese_for_tts("〜だよね")
+
+
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        ("「おはよう」って言ったでしょ！", "おはようって言ったでしょ！"),
+        ("『秘密』だよ", "秘密だよ"),
+        ("“大好き”だよ", "大好きだよ"),
+        ('"引用"だよ', "引用だよ"),
+    ],
+)
+def test_quote_marks_are_not_sent_to_the_voice(line, spoken):
+    assert normalize_japanese_for_tts(line) == spoken
+
+
+def test_apostrophe_in_an_english_word_stays():
+    assert normalize_japanese_for_tts("I'm fine だよ") == "I'm fine だよ"

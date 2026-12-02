@@ -1,8 +1,9 @@
 """
 Marks the voice engine has no sound for, said the way a character means them.
 
-The engine's vocabulary has no wave dash, so おはよ〜 reached it as an unknown
-token and could come out as a glitch. After a word it is a drawn-out vowel, ー.
+The engine's vocabulary has no wave dash and no quote marks, so おはよ〜 and
+「おはよう」 reached it with unknown tokens that could come out as a glitch.
+After a word a wave dash is a drawn-out vowel, ー. Quote marks are not said.
 """
 
 from __future__ import annotations
@@ -29,3 +30,12 @@ def read_wave_dash(text: str) -> str:
         return ""
 
     return _RE_WAVE_DASH.sub(_rest, text)
+
+
+# 「」『』 and the Western quotes around a quoted word. A lone apostrophe stays: it is part of English words.
+_RE_QUOTE_MARK = re.compile(r'[「」『』〝〟〞“”‘’"＂]')
+
+
+def drop_quote_marks(text: str) -> str:
+    """「おはよう」って言ったでしょ！ -> おはようって言ったでしょ！"""
+    return _RE_QUOTE_MARK.sub("", text)
