@@ -483,3 +483,26 @@ async def test_next_download_keeps_verified_and_partial_archives(
     assert (await dl(carol, "carol")).status_code == 200
     with sqlite3.connect(dist_env["state"] / "dist.db") as db:
         assert dict(db.execute("SELECT package_id, download_count FROM downloads")) == {"alice": 1, "bob": 1, "carol": 1}
+
+
+@pytest.mark.parametrize("held_name", ["dl-held.zip.part", "dl-held.zip.import"])
+async def test_redeem_succeeds_when_antivirus_holds_the_download(
+    api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch, held_name: str
+) -> None:
+    from galgame2voice.services import character_package_import as cpi
+    from tests.test_character_package_import import SharingViolation
+
+    code = _publish(dist_env, "alice", "爱丽丝", "held", downloads=1)
+    monkeypatch.setattr(cpi, "TEMP_FILE_DELETE_WAIT_SECONDS", 0.2, raising=False)
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == held_name and self.exists():
+            raise SharingViolation(self)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    res = await api.post("/api/characters/redeem/download", json={"code": code, "package_id": "held"})
+    assert res.status_code == 200, res.text
+    assert res.json()["imported"][0]["name"] == "爱丽丝"
+    assert (get_settings().characters_dir / "alice" / "manifest.json").is_file()

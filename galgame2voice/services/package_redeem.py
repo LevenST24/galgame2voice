@@ -23,6 +23,7 @@ from galgame2voice.config import get_settings
 from galgame2voice.services.character_package_import import (
     MAX_IMPORT_BYTES,
     SIZE_LIMIT_EXCEEDED_DETAIL,
+    discard_temp_file,
     import_character_archive_file,
     sweep_import_leftovers,
 )
@@ -393,7 +394,7 @@ async def redeem_download(
                     keep = False
                 raise
             finally:
-                await asyncio.to_thread(link.unlink, missing_ok=True)
+                await asyncio.to_thread(discard_temp_file, link)
             if getattr(result, "status_code", 200) in (200, 400):
                 keep = False
             return result
@@ -401,5 +402,5 @@ async def redeem_download(
             if not keep:
                 _KEPT.pop(package_id, None)
                 if package_id not in _PARTIAL:
-                    await asyncio.to_thread(part.unlink, missing_ok=True)
+                    await asyncio.to_thread(discard_temp_file, part)
             _PROGRESS.update(phase="idle", done=0, total=0, name="")
