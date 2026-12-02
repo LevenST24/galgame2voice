@@ -81,7 +81,7 @@ try:
     from galgame2voice.config import get_settings, require_settings  # noqa: E402
     from galgame2voice.utils.active_turns import stop_active_turns  # noqa: E402
     from galgame2voice.utils.windows_runtime import disable_console_quick_edit, kernel32  # noqa: E402
-    from scripts.launcher_address import browser_hosts  # noqa: E402
+    from scripts.launcher_address import browser_hosts, lan_urls  # noqa: E402
     from scripts import desktop_instance  # noqa: E402
 except ImportError as exc:
     # Config imports Pydantic before main() can run the ordinary dependency
@@ -1475,6 +1475,8 @@ def _run_main(parsed: argparse.Namespace):
             print(f"      [OK] 浏览器将在后台探测到 /api/health 返回 200 后自动打开: http://{display_host}:{active_port}/")
         else:
             print(f"      [提示] 已开启 --no-browser，跳过自动打开浏览器。访问地址: http://{display_host}:{active_port}/")
+        for lan_url in lan_urls(bind_host, active_port):
+            print(f"      手机/平板在同一 Wi-Fi 下打开 {lan_url} （首次需要输入 data{os.sep}.console_token 里的访问令牌）")
         print("      关闭此窗口即可退出并释放资源。")
         try:
             import uvicorn
