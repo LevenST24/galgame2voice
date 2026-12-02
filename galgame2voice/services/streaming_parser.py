@@ -200,11 +200,17 @@ def _extract_numeric_param(
     return None
 
 
+_QUOTE_CLOSERS = ("」", "』", "”", '"')
+
+
 def _trim_unclosed_sentence(sentences: list[str], is_first: bool) -> list[str]:
     """Trims incomplete trailing sentence chunk if sentence ending punctuation is missing."""
     if not sentences:
         return sentences
     last_sent = sentences[-1]
+    if last_sent.endswith(_QUOTE_CLOSERS) or last_sent.count("「") > last_sent.count("」"):
+        # 「待って！ is still waiting for its 」, and 「待って！」 may go on with って言ったのに.
+        return sentences[:-1]
     if is_first and len(sentences) == 1:
         if ends_inside_number(last_sent):
             # "1," may still grow into "1,000"; wait for the next chunk.

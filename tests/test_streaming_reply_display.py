@@ -175,3 +175,12 @@ def test_plain_text_with_embedded_non_reply_json_is_preserved(raw, chunk_size):
     assert shown == chinese
     assert japanese == chinese
     assert "test" in chinese or "8080" in chinese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_quoted_speech_is_voiced_with_its_verb(chunk_size):
+    reply = json.dumps({"chinese": "你说了「等等！」，可还是走了。", "japanese": "「待って！」って言ったのに、行っちゃった。"},
+                       ensure_ascii=False)
+    _, _, japanese, voiced = _stream(reply, chunk_size)
+    assert "".join(voiced) == japanese
+    assert not any(sentence.startswith("って") for sentence in voiced)
