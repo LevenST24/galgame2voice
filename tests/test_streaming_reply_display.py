@@ -89,6 +89,17 @@ def test_chinese_ending_like_a_label_is_still_shown(chunk_size):
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_bracketed_stage_direction_in_plain_text_is_not_the_voice_line(chunk_size):
+    reply = "【微笑】你好呀，今天也辛苦了，要不要一起喝杯茶？"
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert chinese == "你好呀，今天也辛苦了，要不要一起喝杯茶？"
+    assert shown == chinese
+    # Not just 微笑 with the reply itself left silent.
+    assert japanese == chinese
+    assert "".join(voiced) == chinese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_bracketed_japanese_in_plain_text_is_voiced_not_shown(chunk_size):
     reply = "你好呀，今天天气真好【こんにちは、いい天気ですね。】我们出去玩吧，好不好呀？"
     shown, chinese, japanese, _ = _stream(reply, chunk_size)

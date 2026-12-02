@@ -48,6 +48,8 @@ _RE_JAPANESE_FALLBACK = re.compile(r'(?:日文|Japanese)[:：]\s*(.*)$', flags=r
 _RE_JSON_BLOCK = re.compile(r'\{.*\}', flags=re.DOTALL)
 _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
+# Japanese in 【】 has kana; 【微笑】 or 【叹气】 is a stage direction, not the line to voice.
+_RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]')
 # A JSON object opening after a preamble ("好的～" + {"tts": ...), or a brace still waiting for its key.
 _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
 _JAPANESE_FALLBACK_LABELS = ("日文:", "日文：", "japanese:", "japanese：")
@@ -807,9 +809,12 @@ class StreamingBilingualParser:
             self.chinese_extracted = sanitized
 
         if self.chinese_extracted and "【" in self.chinese_extracted and "】" in self.chinese_extracted:
-            ja_bracket = _RE_BRACKETED_JAPANESE.search(self.chinese_extracted)
-            if ja_bracket:
-                if not self.japanese_extracted or self.japanese_extracted == self.chinese_extracted:
+            ja_bracket = next(
+                (m for m in _RE_BRACKETED_JAPANESE.finditer(self.chinese_extracted) if _RE_KANA.search(m.group(1))),
+                None,
+            )
+            if ja_bracket or _RE_BRACKETED_JAPANESE.search(self.chinese_extracted):
+                if ja_bracket and (not self.japanese_extracted or self.japanese_extracted == self.chinese_extracted):
                     self.japanese_extracted = ja_bracket.group(1).strip()
                 self.chinese_extracted = _RE_BRACKETED_JAPANESE_STRIP.sub('', self.chinese_extracted).strip()
 
