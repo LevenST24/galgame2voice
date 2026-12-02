@@ -68,7 +68,7 @@ export function createQuickMenu(container, { onAction } = {}) {
       // press it again (turning AUTO back off) instead of advancing. Keyboard presses
       // (detail 0) keep focus where the player put it.
       if (e.detail > 0 && btn.ownerDocument?.activeElement === btn) {
-        btn.closest('.adv-stage')?.focus?.({ preventScroll: true });
+        /** @type {HTMLElement | null} */ (btn.closest('.adv-stage'))?.focus?.({ preventScroll: true });
       }
       onAction?.(action);
     });
