@@ -182,6 +182,9 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
+_LINE_FIELD_NAMES = "zh|ja|emotion|act"
+# Chinese-tuned models type ， instead of , between two fields: "zh": "加油！"，"ja": "頑張ろう！"
+_RE_FULL_WIDTH_FIELD_COMMA = re.compile(rf'(?<!\\)"\s*，\s*(?="(?:{_LINE_FIELD_NAMES})"\s*:)')
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
 _RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
@@ -222,13 +225,14 @@ def _drop_trailing_commas(raw_json: str) -> str:
 def loads_line_json(raw_json: str) -> Any:
     """Parses one object of the reply, forgiving what models often get wrong.
 
-    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}) and
-    unescaped quotes in zh/ja (他说"早上好") are accepted. Raises ValueError otherwise.
+    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}), a full-width
+    comma between fields ("zh": "好"，"ja": "うん") and unescaped quotes in zh/ja (他说"早上好")
+    are accepted. Raises ValueError otherwise.
     """
     try:
         return json.loads(raw_json, strict=False)
     except ValueError as first_error:
-        candidates = [_drop_trailing_commas(raw_json)]
+        candidates = [_drop_trailing_commas(_RE_FULL_WIDTH_FIELD_COMMA.sub('",', raw_json))]
         candidates.append(repair_line_quotes(candidates[0]))
         for candidate in candidates:
             if candidate == raw_json:
