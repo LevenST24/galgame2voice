@@ -196,6 +196,26 @@ def _fold_katakana_to_hiragana(text: str) -> str:
     return "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in text)
 
 
+# A heart mark or a gesture sound alone in brackets, お兄ちゃん（はぁと） or （ぷいっ）知らない！,
+# is a cue, not a word; matched after folding katakana, so （プイッ） and （ジーッ） count too.
+_BRACKET_ONOMATOPOEIA_CUES = frozenset({
+    "はぁと", "はーと", "ぷいっ", "ぷい", "ぎゅっ", "ぎゅー", "じーっ", "じー", "もじもじ", "そわそわ",
+    "ぽっ", "どきっ", "どきどき", "ぷくー", "ぷんぷん", "むすー",
+    # （ニコッ）おはよう / （ニヤリ） / （キョロキョロ）: smiles and glances.
+    "にこっ", "にこにこ", "にやっ", "にやり", "にやにや", "きょろきょろ", "ぽかーん", "しょぼん",
+    # （なでなで） / （こくり） / （うとうと） / （キリッ）: words for what one does, never said.
+    "なでなで", "こくり", "こくこく", "こくん", "うとうと", "しゅん", "しゅーん", "きりっ",
+    # （ボソッ） / （ジトー） / （チラッ） / （しょんぼり） / （くるっ） / （すりすり） / （ぽんぽん） / （ビクッ）:
+    # how a line is said, a look, or a small movement.
+    "ぼそっ", "ぼそり", "ぼそぼそ", "じとー", "じとっ", "じとーっ", "ちらっ", "ちらり", "ちらちら", "しょんぼり",
+    "くるっ", "くるり", "すりすり", "ぽんぽん", "ぱちぱち", "びくっ", "びくり",
+})
+
+
+def _is_bracket_onomatopoeia_cue(text: str) -> bool:
+    return _fold_katakana_to_hiragana(text) in _BRACKET_ONOMATOPOEIA_CUES
+
+
 def _is_bracket_laugh(text: str) -> bool:
     """True when the whole bracket is a laugh, after folding katakana to hiragana."""
     return _RE_BRACKET_LAUGH.fullmatch(_fold_katakana_to_hiragana(text)) is not None
@@ -227,6 +247,8 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     if c in STAGE_CUE_EXACT_SET or c_bare in STAGE_CUE_EXACT_SET:
         return False
     if _is_bracket_laugh(c) or _is_bracket_laugh(c_bare):
+        return False
+    if _is_bracket_onomatopoeia_cue(c) or _is_bracket_onomatopoeia_cue(c_bare):
         return False
     if c in CHINESE_STAGE_CUE_EXACT_SET or c_bare in CHINESE_STAGE_CUE_EXACT_SET:
         return False
