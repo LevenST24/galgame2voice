@@ -1777,4 +1777,10 @@ test('a mouse click on a quick menu button hands focus back to the stage, so Spa
   autoBtn.dispatchEvent({ type: 'click', button: 0, detail: 0 });
   assert.equal(h.app.player.auto, false);
   assert.equal(doc.activeElement, autoBtn);
+
+  // The voice switch beside the quick menu does the same.
+  const voiceSwitch = stage.querySelectorAll('button').find(button => button.dataset.action === 'voice_mode');
+  voiceSwitch.focus();
+  voiceSwitch.dispatchEvent({ type: 'click', button: 0, detail: 1 });
+  assert.equal(doc.activeElement, stage);
 });

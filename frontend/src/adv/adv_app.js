@@ -243,11 +243,15 @@ export function mountAdv(dom, deps) {
   let voiceModeButton;
   stage.stage.appendChild(tools);
   listen(tools, 'click', event => event.stopPropagation());
+  // As in the quick menu: after a mouse click the next Enter or Space should advance, not press 语音开关 again.
+  const focusStageAfterPointer = (event, button) => {
+    if (event?.detail > 0 && doc.activeElement === button) stage.stage.focus?.({ preventScroll: true });
+  };
   for (const [label, name] of [['会话', 'sessions'], ['输入', 'input'], ['语音开关', 'voice_mode'], ['停止', 'stop']]) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
     button.setAttribute('aria-label', label); button.dataset.action = name;
     if (name === 'voice_mode') voiceModeButton = button;
-    listen(button, 'click', () => action(name)); tools.appendChild(button);
+    listen(button, 'click', event => { focusStageAfterPointer(event, button); action(name); }); tools.appendChild(button);
   }
   if (deps.onHome) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = '首页';
