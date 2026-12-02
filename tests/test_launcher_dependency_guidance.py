@@ -145,3 +145,38 @@ def test_printed_powershell_recovery_command_runs_in_the_project_environment(tmp
                                 errors="replace", timeout=30, check=False)
     assert cmd_result.returncode == 0, cmd_result.stderr
     assert "SYNTHETIC_PIP_ARGS=" + json.dumps(["install", "-r", str(requirements)]) in cmd_result.stdout
+
+
+@pytest.mark.requires_piped_subprocess
+def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tmp_path):
+    # 启动.bat runs scripts/run_server.py with the plain Python when there is no .venv, and the README
+    # promises that missing dependencies are installed. Config imports pydantic-settings while the
+    # launcher module loads, so the install has to happen before that import, not only in main().
+    root = Path(run_server.__file__).resolve().parents[1]
+    shim = tmp_path / "shim"
+    stub = shim / "pydantic_settings"
+    stub.mkdir(parents=True)
+    installed = tmp_path / "installed.json"
+    # Missing until the stand-in pip has run; afterwards the real package loads.
+    (stub / "__init__.py").write_text(
+        "import importlib, os, sys\n"
+        f"if not os.path.exists({str(installed)!r}):\n"
+        "    raise ModuleNotFoundError(\"No module named 'pydantic_settings'\", name='pydantic_settings')\n"
+        f"sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != {str(shim)!r}]\n"
+        "del sys.modules[__name__]\n"
+        "sys.modules[__name__] = importlib.import_module(__name__)\n",
+        encoding="utf-8",
+    )
+    (shim / "pip").mkdir()
+    (shim / "pip" / "__init__.py").write_text("", encoding="utf-8")
+    (shim / "pip" / "__main__.py").write_text(
+        f"import json, sys\nopen({str(installed)!r}, 'w').write(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(shim), str(root)]), "PYTHONIOENCODING": "utf-8"}
+    result = subprocess.run([sys.executable, str(root / "scripts" / "run_server.py"), "--help"],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=120, check=False)
+    assert installed.is_file(), result.stdout + result.stderr
+    assert json.loads(installed.read_text()) == ["install", "-r", str(root / "requirements.txt")]
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "自动安装成功" in result.stdout and "--check-only" in result.stdout  # reached main()'s --help
