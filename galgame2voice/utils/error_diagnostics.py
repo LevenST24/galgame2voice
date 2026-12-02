@@ -532,6 +532,7 @@ def _diagnose_transport_fault(
         or "524 timeout" in raw_lower
         or status_code in (408, 504, 524)
     )
+    is_local = any(h in raw_lower for h in ("127.0.0.1", "localhost", "::1"))
 
     if is_timeout:
         is_read_timeout = (
@@ -541,7 +542,6 @@ def _diagnose_transport_fault(
             or "reading stream" in raw_lower
             or "read operation timed out" in raw_lower
         )
-        is_local = any(h in raw_lower for h in ("127.0.0.1", "localhost", "::1"))
 
         if is_local and is_read_timeout:
             return DiagnosticResult(
@@ -584,8 +584,12 @@ def _diagnose_transport_fault(
     ):
         return DiagnosticResult(
             error_code="CONNECTION_REFUSED",
-            message="网络连接被拒绝",
-            guidance="目标地址或本地反向代理端口未开放。请在「设置中心 → 对话模型」检查「接口地址」拼写及端口配置，若使用本地反向代理请确认代理软件已启动且监听相应端口。",
+            message="本机模型服务未启动" if is_local else "网络连接被拒绝",
+            guidance=(
+                "本机模型服务没有运行或端口不对。使用 Ollama / LM Studio 时请先启动它（Ollama 默认端口 11434，LM Studio 默认 1234），再到「设置中心 → 对话模型」核对「接口地址」的端口后重试。"
+                if is_local
+                else "目标地址或本地反向代理端口未开放。请在「设置中心 → 对话模型」检查「接口地址」拼写及端口配置，若使用本地反向代理请确认代理软件已启动且监听相应端口。"
+            ),
             status_code=status_code or 502,
             raw_error=sanitized_raw,
         )

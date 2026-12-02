@@ -33,6 +33,29 @@ def test_explicit_refusal_keeps_its_specific_diagnosis(message):
     assert result.error_code == "CONNECTION_REFUSED"
 
 
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:11434/v1/chat/completions",
+    "http://localhost:1234/v1/chat/completions",
+    "http://[::1]:11434/v1/chat/completions",
+])
+def test_refused_loopback_points_at_the_local_model_service_not_a_proxy(url):
+    request = httpx.Request("POST", url)
+    refused = httpx.ConnectError("[WinError 10061] 由于目标计算机积极拒绝，无法连接。", request=request)
+    result = diagnose_llm_error(refused, provider_id="custom")
+    assert result.error_code == "CONNECTION_REFUSED"
+    assert "Ollama" in result.guidance
+    assert "反向代理" not in result.guidance
+
+
+def test_refused_remote_host_keeps_the_proxy_guidance():
+    request = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+    refused = httpx.ConnectError("[WinError 10061] No connection could be made", request=request)
+    result = diagnose_llm_error(refused, provider_id="custom")
+    assert result.error_code == "CONNECTION_REFUSED"
+    assert "反向代理" in result.guidance
+    assert "Ollama" not in result.guidance
+
+
 def test_dns_connect_error_keeps_the_dns_diagnosis():
     result = diagnose_llm_error(httpx.ConnectError("getaddrinfo failed"), status_code=502)
     assert result.error_code == "DNS_ERROR"
