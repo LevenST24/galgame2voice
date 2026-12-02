@@ -81,6 +81,8 @@ def is_natural_clause_boundary(clause: str) -> bool:
 
 _RE_CJK_PUNCT_WHITESPACE = re.compile(r'\s*([、，。！？…])\s*')
 _RE_HALFWIDTH_PUNCT_WHITESPACE = re.compile(r'\s+([,.!?])')
+# A long dash (――, ——, ──) is a pause in dialogue; GPT-SoVITS has no symbol for it.
+_RE_LONG_DASH = re.compile(r'[\u2014\u2015\u2500\u2501]+')
 _RE_MULTIPLE_COMMAS = re.compile(r'[、，,]{2,}')
 _RE_ELLIPSIS_COMMA = re.compile(r'(…+|\.{3,})[、，,]+')
 _RE_COMMA_BEFORE_TERMINAL = re.compile(r'[、，,]+([。！？!?])')
@@ -94,6 +96,7 @@ _RE_CLAUSE_TRAILING_PUNCT = re.compile(r'[、，,\s…\.〜~ー\-」』"\'”’
 def normalize_dialogue_prosody(text: str) -> str:
     """
     Normalizes punctuation and prosodic markers in spoken dialogue for natural TTS synthesis:
+    - Reads a long dash (―― / —— / ──) as a pause (…)
     - Strips whitespace before punctuation marks
     - Collapses consecutive commas (、、 -> 、)
     - Normalizes awkward ellipsis + comma sequences (……、 -> ……)
@@ -104,6 +107,7 @@ def normalize_dialogue_prosody(text: str) -> str:
     if not text:
         return ""
     s = text.strip()
+    s = _RE_LONG_DASH.sub('…', s)
     s = _RE_CJK_PUNCT_WHITESPACE.sub(r'\1', s)
     s = _RE_HALFWIDTH_PUNCT_WHITESPACE.sub(r'\1', s)
     s = _RE_MULTIPLE_COMMAS.sub('、', s)
