@@ -18,7 +18,10 @@ from galgame2voice.services.emotion_classifier import (
     classify_emotion,
     extract_bracketed_emotion,
 )
-from galgame2voice.utils.japanese_phonetics import extract_stage_directions_and_emotion
+from galgame2voice.utils.japanese_phonetics import (
+    STAGE_CUE_EXACT_SET,
+    extract_stage_directions_and_emotion,
+)
 from galgame2voice.utils.prosody import (
     clamp_dynamic_speed,
     clamp_dynamic_temperature,
@@ -50,6 +53,7 @@ _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
 # Japanese in 【】 has kana; 【微笑】 or 【叹气】 is a stage direction, not the line to voice.
 _RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]')
+_RE_EMOTION_TAG_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 # A JSON object opening after a preamble ("好的～" + {"tts": ...), or a brace still waiting for its key.
 _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
 _JAPANESE_FALLBACK_LABELS = ("日文:", "日文：", "japanese:", "japanese：")
@@ -244,6 +248,17 @@ def _trim_partial_japanese_label(text: str) -> str:
         if any(label.startswith(lowered[-size:]) for label in _JAPANESE_FALLBACK_LABELS):
             return text[:-size]
     return text
+
+
+def _is_bracketed_japanese_line(text: str) -> bool:
+    """True when a 【...】 block is a spoken Japanese line rather than a stage direction or emotion tag."""
+    if not _RE_KANA.search(text):
+        return False
+    stripped = text.strip()
+    if stripped in STAGE_CUE_EXACT_SET:
+        return False
+    candidate = _RE_EMOTION_TAG_PREFIX.sub('', stripped).strip().lower()
+    return candidate not in EMOTION_NAME_MAP
 
 
 def _visible_fallback_chinese(text: str) -> str:
@@ -809,11 +824,17 @@ class StreamingBilingualParser:
             self.chinese_extracted = sanitized
 
         if self.chinese_extracted and "【" in self.chinese_extracted and "】" in self.chinese_extracted:
-            ja_bracket = next(
-                (m for m in _RE_BRACKETED_JAPANESE.finditer(self.chinese_extracted) if _RE_KANA.search(m.group(1))),
-                None,
-            )
-            if ja_bracket or _RE_BRACKETED_JAPANESE.search(self.chinese_extracted):
+            brackets = list(_RE_BRACKETED_JAPANESE.finditer(self.chinese_extracted))
+            if brackets:
+                ja_bracket = None
+                for m in brackets:
+                    if _is_bracketed_japanese_line(m.group(1)):
+                        if ja_bracket is None:
+                            ja_bracket = m
+                    elif not self.emotion_extracted:
+                        lead_emo, _ = extract_bracketed_emotion(m.group(0))
+                        if lead_emo:
+                            self._set_lead_emotion(lead_emo)
                 if ja_bracket and (not self.japanese_extracted or self.japanese_extracted == self.chinese_extracted):
                     self.japanese_extracted = ja_bracket.group(1).strip()
                 self.chinese_extracted = _RE_BRACKETED_JAPANESE_STRIP.sub('', self.chinese_extracted).strip()

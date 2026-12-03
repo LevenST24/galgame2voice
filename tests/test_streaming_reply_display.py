@@ -100,6 +100,57 @@ def test_bracketed_stage_direction_in_plain_text_is_not_the_voice_line(chunk_siz
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    ("reply", "expected_text", "expected_emotion"),
+    [
+        ("【害羞】你好呀，今天也辛苦了，要不要一起喝杯茶？", "你好呀，今天也辛苦了，要不要一起喝杯茶？", "shy"),
+        ("【生气】别闹了，快去吃饭吧。", "别闹了，快去吃饭吧。", "angry"),
+    ],
+)
+def test_bracketed_emotion_tag_in_plain_text_preserves_emotion(reply, expected_text, expected_emotion, chunk_size):
+    pipe = TextSegmentationPipeline()
+    shown = ""
+    voiced: list[str] = []
+    for i in range(0, len(reply), chunk_size):
+        delta, sentences, _ = pipe.feed_token(reply[i:i + chunk_size])
+        shown += delta
+        voiced += sentences
+    chinese, japanese, rest, tail, emotion = pipe.finalize()
+    assert chinese == expected_text
+    assert shown + rest == expected_text
+    assert japanese == expected_text
+    assert "".join(voiced + tail) == expected_text
+    assert emotion == expected_emotion
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    ("reply", "expected_text", "expected_emotion"),
+    [
+        ("【ため息】今天也辛苦了，早点休息吧。", "今天也辛苦了，早点休息吧。", "sad"),
+        ("【恥ずかしい】見ないでください……", "見ないでください……", "shy"),
+        ("【ツンデレ】べ、別にアンタのためじゃないわよ！", "べ、別にアンタのためじゃないわよ！", "tsundere"),
+    ],
+)
+def test_japanese_bracketed_stage_cue_in_plain_text_is_not_the_voice_line(
+    reply, expected_text, expected_emotion, chunk_size
+):
+    pipe = TextSegmentationPipeline()
+    shown = ""
+    voiced: list[str] = []
+    for i in range(0, len(reply), chunk_size):
+        delta, sentences, _ = pipe.feed_token(reply[i:i + chunk_size])
+        shown += delta
+        voiced += sentences
+    chinese, japanese, rest, tail, emotion = pipe.finalize()
+    assert chinese == expected_text
+    assert shown + rest == expected_text
+    assert japanese == expected_text
+    assert "".join(voiced + tail) == expected_text
+    assert emotion == expected_emotion
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
 def test_bracketed_japanese_in_plain_text_is_voiced_not_shown(chunk_size):
     reply = "你好呀，今天天气真好【こんにちは、いい天気ですね。】我们出去玩吧，好不好呀？"
     shown, chinese, japanese, _ = _stream(reply, chunk_size)
