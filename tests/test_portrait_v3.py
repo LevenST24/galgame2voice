@@ -879,6 +879,48 @@ class TestMissingLayerFiles:
         assert "02" not in load_portrait_manifest(root)["looks"]["a/casual"]["faces"]
         assert "微笑" not in context_builder._build_acting_menu("角色", "casual")["faces"]
 
+    def test_acting_menu_cache_hits_when_unchanged_and_invalidates_directly_on_layer_change(
+        self, tmp_path, monkeypatch
+    ):
+        from galgame2voice.services.chat_pipelines import context_builder
+
+        root, data = make_valid_v3(tmp_path)
+        data["looks"]["a/casual"]["faces"]["02"] = {"layers": ["A/1512"], "eyesClosed": False}
+        self._write(root, data)
+        package = SimpleNamespace(folder=root.parent)
+        manager = SimpleNamespace(get_character=lambda name: package)
+        monkeypatch.setattr(context_builder, "get_character_manager", lambda: manager)
+        monkeypatch.setattr(context_builder, "_ACTING_MENU_CACHE", {})
+
+        load_calls = 0
+        real_load = context_builder.load_portrait_manifest
+
+        def counting_load(folder):
+            nonlocal load_calls
+            load_calls += 1
+            return real_load(folder)
+
+        monkeypatch.setattr(context_builder, "load_portrait_manifest", counting_load)
+
+        first = context_builder._build_acting_menu("角色", "casual")
+        second = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" in first["faces"]
+        assert second == first
+        assert load_calls == 1
+
+        # Deleting a layer invalidates the cache on the next turn without any intermediate manifest load.
+        layer_file = root / "layers" / "A" / "1512.webp"
+        layer_file.unlink()
+        after_delete = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" not in after_delete["faces"]
+        assert load_calls == 2
+
+        # Restoring the layer file restores the face on the next turn.
+        layer_file.write_bytes(TINY_WEBP)
+        after_restore = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" in after_restore["faces"]
+        assert after_restore == first
+
 
 def test_v3_load_portrait_manifest_resolves_root_once_outside_layer_loop(tmp_path, monkeypatch):
     root, data = make_valid_v3(tmp_path)

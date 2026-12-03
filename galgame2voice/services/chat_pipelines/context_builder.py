@@ -63,26 +63,31 @@ def clear_acting_menu_cache() -> None:
     _ACTING_MENU_CACHE.clear()
 
 
+def _dir_file_names(path: str | os.PathLike[str]) -> tuple[str, ...]:
+    with os.scandir(path) as entries:
+        return tuple(sorted(entry.name for entry in entries if entry.is_file()))
+
+
 def _portrait_menu_cache_key(portrait_dir: Path, outfit: str | None) -> tuple[Any, ...] | None:
-    """Key on the folder, the outfit, each top-level manifest's name, mtime and size, and the mtime of each
-    image folder (costume folders and layers/<canvas>), which changes when an image is added, renamed or
-    deleted; None if unreadable."""
+    """Key on the folder, the outfit, each top-level manifest's name, mtime and size, and the file names
+    present in each image folder (costume folders and layers/<canvas>); None if unreadable."""
     try:
         json_files: list[tuple[str, int, int]] = []
-        image_dirs: list[tuple[str, int]] = []
+        image_dirs: list[tuple[str, tuple[str, ...]]] = []
         with os.scandir(portrait_dir) as entries:
             for entry in entries:
                 if entry.name.lower().endswith(".json") and entry.is_file():
                     stat = entry.stat()
                     json_files.append((entry.name, stat.st_mtime_ns, stat.st_size))
                 elif entry.is_dir():
-                    image_dirs.append((entry.name, entry.stat().st_mtime_ns))
                     if entry.name == "layers":
                         with os.scandir(entry.path) as canvases:
                             image_dirs.extend(
-                                (f"layers/{canvas.name}", canvas.stat().st_mtime_ns)
+                                (f"layers/{canvas.name}", _dir_file_names(canvas.path))
                                 for canvas in canvases if canvas.is_dir()
                             )
+                    else:
+                        image_dirs.append((entry.name, _dir_file_names(entry.path)))
     except OSError:
         return None
     json_files.sort()
