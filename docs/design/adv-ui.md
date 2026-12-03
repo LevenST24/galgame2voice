@@ -379,8 +379,10 @@ Defaults are `baseMs=1500`, `perCharMs=45`; these follow the approved plan.
 interrupt-on-advance is off. `voice-priority` starts D after both reveal and the
 line's voice end; this is the default and matches the plan's post-voice wait.
 With no voice, skipped/failed audio, or voice mode off, both use reveal end + D.
-For nonfinal display pages, use text timing; do not wait for/replay the full voice
-on every page. Voice-priority gates the final page on voice completion.
+For nonfinal display pages, do not wait for/replay the full voice on every page.
+In `voice-priority`, while the voice plays they turn when the voice reaches the
+next page (below) instead of on D; otherwise, and once the voice has ended or
+failed, they use text timing. Voice-priority gates the final page on voice completion.
 A line's voice is one recording for all its pages, so while it plays, a nonfinal
 page also turns by itself once the voice has played that page's share of the
 line's graphemes, with or without AUTO. A click can still turn it earlier; the
