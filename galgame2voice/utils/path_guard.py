@@ -395,6 +395,31 @@ def _search_character_packages_for_audio(raw: str, filename: str) -> Path | None
     return None
 
 
+def find_moved_engine_file(path: str | Path) -> Path | None:
+    """
+    The file a missing path pointed at in a GPT-SoVITS engine folder that has since
+    moved: the engine folder (with the install beside it, or the old install it sits
+    in) was moved or the engine re-selected after an upgrade. Matches the part of the
+    path after a folder named like a current engine folder, so paths that never
+    pointed into an engine folder stay unresolved.
+    """
+    raw = str(path or "").strip().strip("\"'")
+    if not raw:
+        return None
+    parts = Path(raw).parts
+    if ".." in parts:
+        return None
+    try:
+        for root in discover_gpt_sovits_roots():
+            name = root.name.casefold()
+            for index in range(len(parts) - 2, -1, -1):
+                if parts[index].casefold() == name and (cand := root.joinpath(*parts[index + 1:])).is_file():
+                    return cand
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def resolve_existing_audio_path(
     path: str | Path,
     *,
@@ -403,7 +428,8 @@ def resolve_existing_audio_path(
     """
     Resolves a reference audio path across canonical bases and installed packages in order:
     absolute path, project_root-relative, audio_dir-relative, characters_dir-relative,
-    and fallback search across installed character packages.
+    the same file in a moved engine folder, and fallback search across installed
+    character packages.
     Returns the first existing file, or None if it cannot be resolved.
     Does not enforce containment: reference audio legitimately lives in
     external directories (e.g. game voice packs on another drive).
@@ -434,6 +460,10 @@ def resolve_existing_audio_path(
             if cand.is_file():
                 return cand
 
+        moved = find_moved_engine_file(raw)
+        if moved is not None:
+            return moved
+
         if not allow_package_search:
             return None
 
@@ -447,24 +477,30 @@ def resolve_weight_file_path(path: str) -> str:
     """
     Absolutizes a model-weight path so the engine can load it regardless of its own
     working directory. Tries, in order: absolute as-is, project_root-relative, any
-    authorized root (incl. the discovered GPT-SoVITS dir). Returns the original
-    string when nothing exists on disk (engine will attempt it relative to its cwd).
+    authorized root (incl. the discovered GPT-SoVITS dir), then the same file in a
+    moved engine folder. Returns the original string when nothing exists on disk
+    (engine will attempt it relative to its cwd).
     """
     raw = str(path or "").strip().strip("\"'")
     if not raw:
         return raw
     p = Path(raw)
-    if p.is_absolute():
-        return raw
     try:
-        settings = get_settings()
-        cand = settings.project_root / p
-        if cand.is_file():
-            return str(cand)
-        for root in get_authorized_roots(include_sovits=True):
-            cand = root / p
+        if p.is_absolute():
+            if p.is_file():
+                return raw
+        else:
+            settings = get_settings()
+            cand = settings.project_root / p
             if cand.is_file():
                 return str(cand)
+            for root in get_authorized_roots(include_sovits=True):
+                cand = root / p
+                if cand.is_file():
+                    return str(cand)
+        moved = find_moved_engine_file(raw)
+        if moved is not None:
+            return str(moved)
     except OSError:
         pass
     return raw
@@ -500,6 +536,7 @@ __all__ = [
     "get_authorized_roots",
     "validate_path_containment",
     "validate_voice_profile_paths",
+    "find_moved_engine_file",
     "resolve_existing_audio_path",
     "resolve_weight_file_path",
     "to_project_relative_path",
