@@ -326,11 +326,12 @@ export function mountAdv(dom, deps) {
       syncControls();
     },
     onClose: () => {
-      stage.textbox.inert = false;
-      stage.quickmenu.inert = false;
-      tools.inert = false;
+      const panelOpen = Boolean(drawer || backlog || bgPanel?.isOpen);
+      stage.textbox.inert = panelOpen;
+      stage.quickmenu.inert = panelOpen;
+      tools.inert = panelOpen;
       if (!externalOverlay) player.resume('dialog');
-      if (!drawer && !backlog && !externalOverlay) restoreSprite();
+      if (!panelOpen && !externalOverlay) restoreSprite();
       syncControls();
       deps.onReadingSettingsClose?.();
     },
@@ -372,7 +373,7 @@ export function mountAdv(dom, deps) {
     },
     onOpen: () => {
       deps.cancelMic?.();
-      player.suspend('dialog');
+      player.suspend('background');
       stopStageReplay();
       sprite.suspend();
       textbox.completeReveal();
@@ -383,11 +384,12 @@ export function mountAdv(dom, deps) {
       syncControls();
     },
     onClose: () => {
-      stage.textbox.inert = false;
-      stage.quickmenu.inert = false;
-      tools.inert = false;
-      player.resume('dialog');
-      if (!drawer && !backlog && !externalOverlay && !configPanel?.isOpen) restoreSprite();
+      const panelOpen = Boolean(drawer || backlog || configPanel?.isOpen);
+      stage.textbox.inert = panelOpen;
+      stage.quickmenu.inert = panelOpen;
+      tools.inert = panelOpen;
+      player.resume('background');
+      if (!panelOpen && !externalOverlay) restoreSprite();
       syncControls();
     },
     documentObj: doc,
@@ -831,7 +833,7 @@ export function mountAdv(dom, deps) {
   function setOverlay(open) {
     externalOverlay = open;
     if (open) { ++bgPanelOpenToken; deps.cancelMic?.(); player.suspend('dialog'); stopStageReplay(); sprite.suspend(); textbox.completeReveal(); textbox.glyph(false); }
-    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen) restoreSprite(); }
+    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen && !bgPanel?.isOpen) restoreSprite(); }
     syncControls();
   }
   if (deps.subscribeOverlay) disposers.push(deps.subscribeOverlay(setOverlay));
@@ -999,6 +1001,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
+    if (bgPanel?.isOpen) player.suspend('background');
     syncControls();
   }
   function resetInput() {
@@ -1035,6 +1038,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
+    if (bgPanel?.isOpen) player.suspend('background');
   }));
   disposers.push(controller.on('text', () => { /* Legacy streaming text remains in controller/history. */ }));
   disposers.push(controller.on('line', event => {
