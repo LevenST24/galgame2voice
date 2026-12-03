@@ -759,6 +759,7 @@ export async function createCustomVoice() {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
       delete origin.characterName;
+      origin.settings.advOutfit = '';
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -978,6 +979,7 @@ async function finishCharacterImport(data, filename) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
         delete active.characterName;
+        active.settings.advOutfit = '';
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
@@ -1433,6 +1435,8 @@ async function handleSaveSessionSettings() {
     s.settings = {
       ...s.settings,
       voiceProfileId: profileId,
+      // An outfit belongs to one character; another character starts in its default.
+      ...(profileId !== previousProfileId ? { advOutfit: '' } : {}),
       temperature: Number(_dom.sTemp.value),
       topP: Number(_dom.sTopP.value),
       maxTokens,

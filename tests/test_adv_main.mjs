@@ -2616,6 +2616,221 @@ for (const c of [
   });
 }
 
+// 角色与会话 changes the chat's character: the old character's outfit pick must not carry over.
+async function bootOutfitSwitch(t, nextProfile) {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (prefix, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/img/${prefix}/${id}/gentle.png` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A' }, { id: 102, name: '芳乃', system_prompt: 'B' }],
+        active_profile_id: 101 });
+    }
+    if (target.includes('/api/characters/101/portrait')) return Response.json(portrait('murasame', ['uniform', 'casual']));
+    if (target.includes('/api/characters/102/portrait')) return Response.json(portrait('yoshino', ['miko', 'casual']));
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const dom = { advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select') };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.state.outfit); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await fetchVoiceProfiles();
+  await openSessionSettings();
+  dom.sVoice.value = String(nextProfile);
+  dom.sVoice.dispatchEvent({ type: 'change' });
+  for (let i = 0; i < 5; i++) await tick();
+  dom.sSave.click();
+  for (let i = 0; i < 20; i++) await tick();
+  return { app, live: storedActive(), saved: posted.at(-1), painted };
+}
+
+test('saving another character in 角色与会话 drops the old character\'s outfit pick', async t => {
+  const { app, live, saved, painted } = await bootOutfitSwitch(t, 102);
+  assert.equal(live.settings.voiceProfileId, 102);
+  assert.equal(live.settings.advOutfit, '', '芳乃 starts in her own default outfit');
+  assert.equal(saved.settings.voiceProfileId, 102);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+  assert.equal(app.adv.sprite.getModel().defaultCostume, 'miko');
+  assert.equal(painted.at(-1), 'miko');
+});
+
+test('saving the same character in 角色与会话 keeps its outfit pick', async t => {
+  const { live, saved, painted } = await bootOutfitSwitch(t, 101);
+  assert.equal(live.settings.advOutfit, 'casual');
+  assert.equal(saved.settings.advOutfit, 'casual');
+  assert.equal(painted.at(-1), 'casual');
+});
+
+test('creating and binding a custom voice in 角色与会话 drops the old character\'s outfit pick', async t => {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit_cv', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const profiles = [{ id: 101, name: '丛雨', system_prompt: 'A' }];
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/voice/profiles') && options.method === 'POST') {
+      profiles.push({ id: 103, name: '自定义角色', system_prompt: 'C' });
+      return Response.json({ id: 103, name: '自定义角色' }, { status: 201 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [...profiles], active_profile_id: 101 });
+    }
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/switch')) return Response.json({ status: 'ok', profile: '自定义角色' });
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const dom = {
+    advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select'),
+    sCvCreate: doc.createElement('button'), sCvName: doc.createElement('input'), sCvGpt: doc.createElement('select'),
+    sCvSovits: doc.createElement('select'), sCvRef: doc.createElement('select'), sCvPromptText: doc.createElement('input'),
+    sCvLang: doc.createElement('select'),
+  };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await fetchVoiceProfiles();
+  await openSessionSettings();
+  dom.sCvName.value = '自定义角色';
+  dom.sCvGpt.value = 'gpt.ckpt';
+  dom.sCvSovits.value = 'sovits.pth';
+  dom.sCvRef.value = 'ref.wav';
+  dom.sCvPromptText.value = '参考文本';
+  dom.sCvLang.value = 'ja';
+  dom.sCvCreate.click();
+  for (let i = 0; i < 20; i++) await tick();
+  const live = storedActive();
+  const saved = posted.at(-1);
+  assert.equal(live.settings.voiceProfileId, 103);
+  assert.equal(live.settings.advOutfit, '', 'creating & binding a custom voice clears the old outfit');
+  assert.equal(saved.settings.voiceProfileId, 103);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+});
+
+test('importing a character pack into an unbound chat in 角色与会话 drops any stale outfit pick', async t => {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit_import', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (prefix, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/img/${prefix}/${id}/gentle.png` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  let profiles = [];
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: null, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [...profiles], active_profile_id: profiles[0]?.id ?? null });
+    }
+    if (target.includes('/api/characters/102/portrait')) return Response.json(portrait('yoshino', ['miko', 'casual']));
+    if (target.includes('/api/voice/switch')) return Response.json({ status: 'ok', profile: '芳乃' });
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const xhrs = [];
+  globalThis.XMLHttpRequest = class {
+    constructor() { this.upload = {}; xhrs.push(this); }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    send() {}
+  };
+  const dom = {
+    advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select'),
+    sVoiceImportZipInput: doc.createElement('input'),
+  };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location', 'XMLHttpRequest']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.state.outfit); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await openSessionSettings();
+  dom.sVoiceImportZipInput.files = [{ name: 'yoshino.zip', size: 16, type: 'application/zip' }];
+  dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  await tick();
+  assert.equal(xhrs.length, 1);
+  profiles = [{ id: 102, name: '芳乃', system_prompt: 'B' }];
+  xhrs[0].status = 200;
+  xhrs[0].responseText = JSON.stringify({ status: 'ok', imported: [{ name: '芳乃', profile_id: 102 }] });
+  xhrs[0].onload();
+  for (let i = 0; i < 20; i++) await tick();
+  const live = storedActive();
+  const saved = posted.at(-1);
+  assert.equal(live.settings.voiceProfileId, 102);
+  assert.equal(live.settings.advOutfit, '', 'auto-binding an imported character clears stale outfit');
+  assert.equal(saved.settings.voiceProfileId, 102);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+  assert.equal(painted.at(-1), 'miko');
+});
+
 // r67 recovery 1: the turn died with the process (启动窗口被关掉). The server kept the
 // question, but no reply; after reopening, the question must still offer 「重新发送」.
 const priorReply = { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前的回复', ts: 1_700_000_000_000 };
