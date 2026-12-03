@@ -148,6 +148,15 @@ for _cue_k, _cue_v in STAGE_CUE_EMOTION_MAP.items():
     if _cue_k not in EMOTION_NAME_MAP:
         EMOTION_NAME_MAP[_cue_k] = _cue_v
 
+# Match ASCII aliases at English word boundaries (allowing regular inflections
+# like excitedly / nervously / sobbing) so longer words such as scaring,
+# uncaring, abnormal, bartender, or smuggling are not misread as emotion cues.
+_ASCII_EMOTION_PATTERNS: dict[str, re.Pattern[str]] = {
+    k: re.compile(rf"(?<![a-z]){re.escape(k)}(?:[bg]?ing|[bg]?ed|ly|ness|s|es)?(?![a-z])")
+    for k in EMOTION_NAME_MAP
+    if k.isascii()
+}
+
 _RE_PUNCT_STRIP = re.compile(r'[。！？!?….~〜 　\-\*]+')
 _RE_EMOTION_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 _RE_WHITESPACE_COLLAPSE = re.compile(r'[ \t]{2,}')
@@ -166,7 +175,10 @@ def _match_emotion_candidate(raw_candidate: str) -> str | None:
     if candidate_bare in EMOTION_NAME_MAP:
         return EMOTION_NAME_MAP[candidate_bare]
     for k, v in EMOTION_NAME_MAP.items():
-        if k in candidate or k in candidate_bare:
+        if k.isascii():
+            if _ASCII_EMOTION_PATTERNS[k].search(candidate):
+                return v
+        elif k in candidate or k in candidate_bare:
             return v
     return None
 

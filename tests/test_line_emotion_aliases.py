@@ -5,6 +5,7 @@ import json
 import pytest
 
 from galgame2voice.services.chat_pipelines.line_scanner import validate_line
+from galgame2voice.services.emotion_classifier import classify_emotion, extract_bracketed_emotion
 from galgame2voice.services.streaming_parser import StreamingBilingualParser
 
 
@@ -44,3 +45,34 @@ def test_unknown_emotion_is_still_rejected():
 def test_common_labels_outside_the_seven_keep_their_feeling(label, expected):
     line, _ = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": label})
     assert line.emotion == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_emotion"),
+    [
+        ("(uncaring) 随你便。", "cool"),
+        ("(scaring) 吵死了！", "angry"),
+        ("(abnormal) 吵死了！", "angry"),
+        ("(bartender) 好开心！", "happy"),
+        ("(smuggling) 别看我", "shy"),
+    ],
+)
+def test_english_aliases_do_not_hijack_longer_bracketed_words(text, expected_emotion):
+    emo, cleaned = extract_bracketed_emotion(text)
+    assert emo is None
+    assert cleaned == text
+    assert classify_emotion(text) == expected_emotion
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_emotion"),
+    [
+        ("(excitedly) 太棒了！", "happy"),
+        ("(nervously) 那个……", "shy"),
+        ("(slightly annoyed) 真是的。", "angry"),
+        ("（有点担心）你没事吧？", "sad"),
+    ],
+)
+def test_bracketed_aliases_still_match_whole_words_and_cjk_phrases(text, expected_emotion):
+    emo, _ = extract_bracketed_emotion(text)
+    assert emo == expected_emotion
