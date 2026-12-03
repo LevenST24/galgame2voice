@@ -19,6 +19,7 @@ import {
   createMemorySettingsController,
 } from './memory_settings.js';
 import { initSettingsTabs, onModalChange } from '../settings_ui.js';
+import { setPrivacyMode } from '../cache.js';
 import { createSettingsDraftStore } from './settings_draft_store.js';
 
 const $ = (id) => (typeof document !== 'undefined' ? document.getElementById?.(id) : null);
@@ -404,6 +405,7 @@ export async function loadGlobalConfig() {
     const configError = $('gConfigError');
     if (configError) { configError.textContent = ''; configError.classList.add('hidden'); }
     const s = cfg.settings || {};
+    setPrivacyMode(cfg.privacy_mode);
     if (privateRevision === privateEndpointRevision && !privateEndpointSaving) {
       privateEndpointSaved = Boolean(s.allow_private_llm_endpoints);
       if (targetDom.gAllowPrivateEndpoints) targetDom.gAllowPrivateEndpoints.checked = privateEndpointSaved;

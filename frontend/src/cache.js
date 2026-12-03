@@ -66,6 +66,20 @@ let versionSequence = 0;
 /** @type {Promise<void> | null} */
 let pruneRun = null;
 let pruneAgain = false;
+// Server privacy mode: generated voice stays in memory for this page only.
+let privacyMode = false;
+
+/**
+ * @param {boolean} enabled
+ * @returns {void}
+ */
+export function setPrivacyMode(enabled) { privacyMode = Boolean(enabled); }
+
+/** @param {string} key @returns {boolean} */
+function isGeneratedAudioKey(key) {
+  const safeKey = String(key || '').replace(/^[/\\]+/, '');
+  return safeKey.startsWith('audio/') || safeKey.startsWith('msg_');
+}
 
 // L1 Memory cache for synchronous fast access within session (bounded LRU)
 /** @type {BoundedAudioStore} */
@@ -140,6 +154,7 @@ function decodeFailure(cause) {
  */
 function persistMutation(key, mutation) {
   if (typeof window === 'undefined' || !('caches' in window)) return Promise.resolve();
+  if (privacyMode && mutation.kind === 'put' && isGeneratedAudioKey(key)) return Promise.resolve();
   const api = globalThis.caches || window.caches;
   let writer = storageWriters.get(key);
   if (!writer) {
@@ -162,6 +177,10 @@ function persistMutation(key, mutation) {
             if (desired !== writer.latest) continue;
             const request = toCacheRequest(key);
             if (desired.kind === 'put') {
+              if (privacyMode && isGeneratedAudioKey(key)) {
+                if (writer.latest === desired) writer.latest = null;
+                continue;
+              }
               await cache.put(request, new Response(desired.blob, { headers: {
                 'Content-Type': desired.blob.type || 'audio/wav',
                 'Content-Length': String(desired.blob.size),
@@ -256,6 +275,7 @@ export async function getCachedAudioBlob(key, options = {}) {
     return blob;
   }
   if (typeof window === 'undefined' || !('caches' in window)) return null;
+  if (privacyMode && isGeneratedAudioKey(key)) return null;
 
   try {
     return await withAudioDeadline(async signal => {
@@ -310,7 +330,8 @@ export async function loadAudioBlob(url, options = {}) {
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     if (cached?.size) return cached;
     const state = stateForKey(url), revision = state.revision;
-    const res = await fetch(url, { signal, ...(bypassCache ? { cache: 'no-store' } : {}) });
+    const noStore = bypassCache || (privacyMode && isGeneratedAudioKey(url));
+    const res = await fetch(url, { signal, ...(noStore ? { cache: 'no-store' } : {}) });
     if (!res.ok) {
       const error = /** @type {AudioCacheError} */ (
         new Error('这句语音暂时读不出来，请检查语音引擎后重试，文字聊天仍可继续。')
@@ -422,7 +443,7 @@ function cacheKeyFromRequest(request) {
  */
 function isGeneratedAudioRequest(request) {
   const key = cacheKeyFromRequest(request);
-  return key !== null && (key.startsWith('audio/') || key.startsWith('msg_'));
+  return key !== null && isGeneratedAudioKey(key);
 }
 
 /**
