@@ -18,6 +18,7 @@ RETRYABLE_DIAGNOSTIC_CODES = frozenset({
     "BAD_GATEWAY",
     "SERVER_OVERLOADED",
     "RATE_LIMIT",
+    "QWEN_RATE_LIMIT",
     "OPENAI_RATE_LIMIT",
     "ANTHROPIC_RATE_LIMIT",
     "GEMINI_RATE_LIMIT",
@@ -883,9 +884,16 @@ _OUT_OF_BALANCE_MARKERS = (
 )
 
 
+# DashScope reports its tokens-per-minute limit with code=insufficient_quota,
+# which is a transient rate limit rather than an empty account balance.
+_QWEN_TPM_LIMIT_MARKER = "allocated quota exceeded, please increase your quota limit"
+
+
 def is_out_of_balance(raw: str) -> bool:
     """Whether an error body says the account is out of money or quota."""
     lowered = raw.lower()
+    if _QWEN_TPM_LIMIT_MARKER in lowered:
+        return False
     return any(marker in lowered for marker in _OUT_OF_BALANCE_MARKERS)
 
 
@@ -1110,6 +1118,36 @@ def _diagnose_anthropic(
     return None
 
 
+def _diagnose_qwen_quota(
+    raw_lower: str,
+    status_code: int | None,
+    sanitized_raw: str,
+) -> DiagnosticResult | None:
+    # Alibaba Cloud Model Studio (百炼) quota answers that are not an empty balance.
+    if (
+        "freetieronly" in raw_lower
+        or "free tier of the model has been exhausted" in raw_lower
+        or "free allocated quota exceeded" in raw_lower
+    ):
+        return DiagnosticResult(
+            error_code="QWEN_FREE_TIER_EXHAUSTED",
+            message="这个模型的免费额度已用完",
+            guidance="阿里云百炼的免费额度按模型分开计算，这个模型的已经用完。可以在「设置中心 → 对话模型」换用其他模型；如果想继续付费使用这个模型，到百炼控制台的免费额度页面关闭它的「免费额度用完即停」。",
+            status_code=status_code or 403,
+            raw_error=sanitized_raw,
+        )
+    # Throttling.AllocationQuota: the tokens-per-minute limit, worded as a quota.
+    if status_code in (429, None) and _QWEN_TPM_LIMIT_MARKER in raw_lower:
+        return DiagnosticResult(
+            error_code="QWEN_RATE_LIMIT",
+            message="每分钟处理的字数超出上限",
+            guidance="阿里云百炼限制了这个模型每分钟能处理的字数（包括带上的历史对话）。请等一分钟左右再试；如果经常出现，可以在「角色与会话 → 对话高级参数」中调小「携带上下文条数」。",
+            status_code=429,
+            raw_error=sanitized_raw,
+        )
+    return None
+
+
 def _diagnose_provider_specific(
     p_id: str,
     raw_lower: str,
@@ -1284,6 +1322,7 @@ def diagnose_llm_error(
         or _diagnose_max_tokens_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_context_length_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_content_rejected(raw_lower, status_code, sanitized_raw)
+        or _diagnose_qwen_quota(raw_lower, status_code, sanitized_raw)
         or _diagnose_insufficient_balance(raw_lower, status_code, sanitized_raw)
         or _diagnose_provider_specific(p_id, raw_lower, status_code, sanitized_raw)
         or _diagnose_generic_http(raw_lower, status_code, sanitized_raw)
