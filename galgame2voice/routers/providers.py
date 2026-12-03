@@ -402,7 +402,7 @@ async def _resolve_provider_test_credentials(
                 api_key = stored.api_key
                 key_unreadable = bool(stored.api_key_unreadable and not stored.api_key)
                 if not base_url:
-                    base_url = stored.api_base_url
+                    base_url = clean_base_url(stored.api_base_url) or None
     return api_key, base_url, key_unreadable
 
 
