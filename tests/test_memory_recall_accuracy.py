@@ -224,6 +224,16 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     assert keys == {"dislike_狗"}
 
 
+@pytest.mark.parametrize("text", ["我喜欢这样", "我讨厌那样子", "我喜欢这个！", "我不喜欢那种", "我吃不了这么多", "我喜欢他", "我受不了她了", "我最讨厌自己了", "我喜欢这里", "我讨厌那儿", "我喜欢这一切"])
+def test_a_like_that_only_points_at_something_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+def test_a_like_that_names_what_it_points_at_is_stored(memory_service):
+    facts = memory_service.extract_facts_heuristic("我喜欢这个游戏")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_这个游戏", "这个游戏")]
+
+
 @pytest.mark.parametrize("text,value", [
     ("我是一名程序员，每天都在写代码。", "程序员"), ("我是学生哦", "学生"), ("我是大学生了！", "大学生"), ("我是老师", "老师"),
     ("我是一个学生", "学生"), ("我是个程序员", "程序员"), ("我是一位老师", "老师"), ("我是名医生", "医生"),
@@ -240,4 +250,43 @@ def test_an_occupation_said_on_its_own_is_stored(memory_service, text, value):
 @pytest.mark.parametrize("text", ["我是医生的女儿", "我是学生会主席", "你以为我是老师吗", "我是老师？", "我是一个学生会主席", "我是护士长的朋友",
                                   "我以前是老师", "我不是学生", "我还是学生会的", "我是高二的"])
 def test_an_occupation_word_inside_other_words_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,value", [
+    ("我们约定好了周末去看海", "周末去看海"),
+    ("我们约定了下周去游乐园", "下周去游乐园"),
+    ("以后一起吃饭吧", "以后一起吃饭"),
+    ("下次一定要来哦", "下次一定要来"),
+    ("这周末一起去酒吧", "这周末一起去酒吧"),
+    ("这周末一起去看电影吧！", "这周末一起去看电影"),
+    ("答应我好好吃饭", "好好吃饭"),
+    ("我们约好了明天见面", "明天见面"),
+    ("我们约好周六去游乐园", "周六去游乐园"),
+    ("说好了明天一起去看海", "明天一起去看海"),
+    ("我们说好了下周一起吃饭哦", "下周一起吃饭"),
+    ("下次一起去看电影吧", "下次一起去看电影"), ("我们下次一起去海边", "下次一起去海边"),
+    ("周末一起打游戏吧", "周末一起打游戏"), ("改天一起吃饭", "改天一起吃饭"), ("答应我，明天早点睡", "明天早点睡"),
+    ("好，说好了明天一起去看海", "明天一起去看海"), ("以后一起吃饭吧～", "以后一起吃饭"),
+    ("别忘了这周末一起去看电影", "这周末一起去看电影"), ("不要忘了我们约好了明天见面", "明天见面"),
+    ("下周末一起去看海", "下周末一起去看海"),
+])
+def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(f"promise_{value}", value)]
+
+
+@pytest.mark.parametrize("text", [
+    "我们约定好了。", "我们约定过的", "你答应我的事呢", "答应我好不好", "答应我啦", "以后一起吗？", "以后一起做什么呢", "答应我一件事。", "答应我一个要求",
+    "以后一起吧", "我们约好了。", "说好了哦", "说好的事呢",
+    "下次一起吧", "下次一起去哪呢", "周末一起要不要去看电影", "答应我，好吗", "答应我，",
+    "听说好了很多", "医生说好了就能出院",
+    "我周末一起床就刷手机", "周末一起床发现下雨了",
+    "如果你答应我，我就去", "你先答应我，我再告诉你",
+    "说好了～", "答应我，好吗……",
+    "上周末一起去了公园", "上个周末一起吃了火锅",
+    "周末一起去看电影吧？", "我们约好了明天见面？", "说好了没", "周末一起干嘛呢",
+    "说好了～哦", "以后一起……吧", "说好了哈", "说好了就好",
+])
+def test_words_that_promise_nothing_are_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []

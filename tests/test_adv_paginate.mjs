@@ -136,3 +136,10 @@ test('pairSubtitle: a fits check caps each cut at the box width', () => {
   assert.ok(countGraphemes(pages[0]) <= 12, pages[0]);
   assert.ok(countGraphemes(pages[1]) <= 12, pages[1]);
 });
+
+test('pairSubtitle: a page does not open with the closing mark of the previous one', () => {
+  assert.deepEqual(pairSubtitle('他说：「真的吗？」我点了点头。', 2), ['他说：「真的吗？」', '我点了点头。']);
+  for (const pages of [pairSubtitle('彼は「本当なの？」って何度も聞いてきた。', 2), pairSubtitle('真的？！我还是不敢相信呢。', 2)]) {
+    assert.ok(!/^[」』）)！!？?]/u.test(pages[1]), pages[1]);
+  }
+});
