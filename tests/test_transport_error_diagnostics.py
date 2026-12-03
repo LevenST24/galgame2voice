@@ -56,6 +56,34 @@ def test_refused_remote_host_keeps_the_proxy_guidance():
     assert "Ollama" not in result.guidance
 
 
+def test_refused_localhost_exception_group_points_at_the_local_model_service():
+    try:
+        exc_group_cls = ExceptionGroup
+    except NameError:  # Python 3.10
+        from exceptiongroup import ExceptionGroup as exc_group_cls
+
+    group = exc_group_cls(
+        "multiple connection attempts failed",
+        [
+            ConnectionRefusedError("远程计算机拒绝网络连接。"),
+            ConnectionRefusedError("远程计算机拒绝网络连接。"),
+        ],
+    )
+    os_err = OSError("All connection attempts failed")
+    os_err.__cause__ = group
+    refused = httpx.ConnectError(
+        "All connection attempts failed",
+        request=httpx.Request("GET", "http://localhost:11434/v1/models"),
+    )
+    refused.__cause__ = os_err
+
+    result = diagnose_llm_error(refused, provider_id="custom")
+    assert result.error_code == "CONNECTION_REFUSED"
+    assert "本机模型服务未启动" in result.message
+    assert "Ollama" in result.guidance
+    assert "反向代理" not in result.guidance
+
+
 def test_dns_connect_error_keeps_the_dns_diagnosis():
     result = diagnose_llm_error(httpx.ConnectError("getaddrinfo failed"), status_code=502)
     assert result.error_code == "DNS_ERROR"

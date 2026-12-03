@@ -356,14 +356,24 @@ def _diagnose_local_configuration(
 
 
 def _unwrap_exception_chain(exc: BaseException) -> list[BaseException]:
-    """Traverses __cause__ and __context__ to collect all chained exceptions."""
+    """Traverses __cause__, __context__, and exception-group members to collect all chained exceptions."""
     chain: list[BaseException] = []
-    curr: BaseException | None = exc
+    stack: list[BaseException] = [exc]
     visited: set[int] = set()
-    while curr is not None and id(curr) not in visited:
+    while stack:
+        curr = stack.pop()
+        if id(curr) in visited:
+            continue
         visited.add(id(curr))
         chain.append(curr)
-        curr = curr.__cause__ or curr.__context__
+        next_excs: list[BaseException] = []
+        chained = curr.__cause__ or curr.__context__
+        if chained is not None:
+            next_excs.append(chained)
+        sub_excs = getattr(curr, "exceptions", None)
+        if isinstance(sub_excs, tuple):
+            next_excs.extend(e for e in sub_excs if isinstance(e, BaseException))
+        stack.extend(reversed(next_excs))
     return chain
 
 
