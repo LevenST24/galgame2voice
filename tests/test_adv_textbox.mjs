@@ -267,7 +267,7 @@ test('textbox: re-paired subtitle pages still fit the box', () => {
 test('textbox: a short line paired with a two-page line never shows a page of only a mark', () => {
   const loneMark = /^「[。！？、，…]+」$/u;
   const show = (line) => {
-    const container = new FakeElement();
+    const container = doc.createElement('div');
     const tb = createTextbox(container, {
       getSettings: () => ({ primary: 'zh', subtitle: 'ja' }),
       fits: (text) => [...text].length <= 31,
@@ -300,7 +300,7 @@ test('textbox: a short line paired with a two-page line never shows a page of on
 test('textbox: leading pauses and punctuation runs never leave a page of only marks', () => {
   const onlyMarks = /^「[。！？、，…—」』）]+」$/u;
   const show = (line) => {
-    const container = new FakeElement();
+    const container = doc.createElement('div');
     const tb = createTextbox(container, {
       getSettings: () => ({ primary: 'zh', subtitle: 'ja' }),
       fits: (text) => [...text].length <= 31,
