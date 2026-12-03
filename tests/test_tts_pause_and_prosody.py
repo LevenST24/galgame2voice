@@ -64,6 +64,18 @@ class TestDialogueProsodyNormalization:
         assert normalize_dialogue_prosody("") == ""
         assert normalize_dialogue_prosody("   ") == ""
 
+    @pytest.mark.parametrize(("raw", "expected"), [
+        ("待って――お願い", "待って…お願い"),
+        ("それは……その――", "それは……その…"),
+        ("――ねえ。", "…ねえ。"),
+        ("えっと——その、", "えっと…その。"),
+        ("ぐっ──！", "ぐっ…！"),
+        ("その――、ね", "その…ね"),
+    ])
+    def test_long_dash_becomes_a_pause(self, raw, expected):
+        # GPT-SoVITS has no symbol for ―, — or ─, so a dash would reach it as an unknown token.
+        assert normalize_dialogue_prosody(raw) == expected
+
 
 class TestModalParticlesPattern:
     """Verifies modal particles regex correctly detects sentence-ending particles and soft connectors."""

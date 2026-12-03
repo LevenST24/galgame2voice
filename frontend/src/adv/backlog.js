@@ -854,6 +854,10 @@ export function createBacklog(container, deps = {}) {
   function handleKeydown(e) {
     // Native dialog controls keep their defaults; stage shortcuts never own these events.
     e.stopPropagation();
+    if (e.key === 'F5' && e.repeat) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -888,6 +892,8 @@ export function createBacklog(container, deps = {}) {
 
   // Wheel down at bottom to close
   function handleWheel(e) {
+    // Ctrl+wheel and a touchpad pinch zoom the page; they do not close the log.
+    if (e.ctrlKey || e.metaKey) return;
     if (e.deltaY > 0) {
       const atBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight <= 2;
       if (atBottom) {

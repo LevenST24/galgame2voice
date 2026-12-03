@@ -8,7 +8,7 @@ import { splitGraphemes } from './graphemes.js';
 /**
  * Sentence and clause punctuation marks that are preferred break points.
  */
-const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
+const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?]/u;
 
 /**
  * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——)
@@ -23,7 +23,7 @@ const LEADING_PAUSE_PUNCT = /^[…—]/u;
  * Opening brackets and quotes are strictly excluded to avoid violating line-end prohibition (行末禁则).
  * Breaks occur after the punctuation/whitespace cluster.
  */
-const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
+const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
 
 
 /**
@@ -153,6 +153,13 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     return pages;
   }
 
+  // A cut right before another mark (「…吗？」 → 吗？ | 」…) would open the next page with that mark,
+  // except …… or —— that opens the next clause.
+  const opensWithMark = i => {
+    const next = clusters[i] ?? '';
+    return SENTENCE_PUNCT_BREAK.test(next) && !(LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(clusters[i - 1]));
+  };
+
   const cutIndices = [];
   let prevCut = 0;
 
@@ -171,7 +178,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
 
     // 1. Prioritize sentence/clause punctuation within [minCut, maxCut]
     for (let i = minCut; i <= maxCut; i++) {
-      if (SENTENCE_PUNCT_BREAK.test(clusters[i - 1])) {
+      if (SENTENCE_PUNCT_BREAK.test(clusters[i - 1]) && !opensWithMark(i)) {
         const dist = Math.abs(i - idealTarget);
         if (dist < minDistance) {
           minDistance = dist;
@@ -183,7 +190,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     // 2. Fall back to any punctuation or whitespace break within [minCut, maxCut]
     if (bestCut === -1) {
       for (let i = minCut; i <= maxCut; i++) {
-        if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1])) {
+        if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1]) && !opensWithMark(i)) {
           const dist = Math.abs(i - idealTarget);
           if (dist < minDistance) {
             minDistance = dist;
@@ -197,7 +204,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     if (bestCut === -1) {
       for (let i = 1; i < totalClusters; i++) {
         if (i > prevCut && i <= maxCut) {
-          if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1])) {
+          if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1]) && !opensWithMark(i)) {
             const dist = Math.abs(i - idealTarget);
             if (dist < minDistance) {
               minDistance = dist;

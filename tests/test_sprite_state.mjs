@@ -327,3 +327,21 @@ test('v3 an unknown face falls back to the emotion pool, not the default face', 
   const result = resolveSpriteState(model, null, { emotion: 'angry', act: { face: 'pout' } });
   assert.equal(result.state.face, 'angry');
 });
+
+test('v3 a stored pose seeds the first frame, never a later one', () => {
+  const look = pose => ({ pose, outfit: 'casual', body: ['body'], defaultFace: 'calm',
+    faces: { calm: { label: 'Calm', layers: ['l_calm'] } } });
+  const model = normalizePortrait({
+    version: 3, enabled: true, defaultCostume: 'casual', default_pose: 'a',
+    costumes: [{ id: 'casual', name: 'Casual Clothes' }], poses: { a: {}, b: {} },
+    canvases: { base: { width: 1000, height: 2000 } },
+    layers: { body: layer('body'), l_calm: layer('calm') },
+    faces: { calm: { label: 'Calm' } },
+    looks: { 'a/casual': look('a'), 'b/casual': look('b') },
+  });
+  const first = resolveSpriteState(model, null, { act: {} }, { pose: 'b' });
+  assert.equal(first.state.pose, 'b', 'the stored pose sticks after a reload');
+  assert.equal(resolveSpriteState(model, null, { act: {} }, { pose: 'retired' }).state.pose, 'a');
+  assert.equal(resolveSpriteState(model, { state: { ...first.state, pose: 'a' } }, { act: {} }, { pose: 'b' }).state.pose, 'a',
+    'the shown pose outranks the stored one');
+});
