@@ -341,6 +341,12 @@ def is_html_response(response: Any) -> bool:
     return content_type.split(";", 1)[0].strip().lower() == "text/html"
 
 
+def is_json_response(response: Any) -> bool:
+    """True when a streaming request got one plain JSON body (a relay's error or non-stream reply) instead of SSE."""
+    content_type = response.headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower() == "application/json"
+
+
 def validate_stream_completion(
     *,
     yielded_any: bool,
