@@ -720,6 +720,12 @@ def test_a_leading_emotion_tag_fills_a_missing_emotion() -> None:
         # A name or a sound in 【】 is not a feeling.
         ("【芳乃】早上好。", "【芳乃】おはよう。"),
         ("【叮咚】有人来了。", "【ピンポーン】誰か来た。"),
+        # An inner-voice monologue or title whose text happens to include an emotion word is not a tag.
+        ("【心声：其实我很开心】哼，我就陪你一下吧。", "【心の声：本当はすごく嬉しい】ふん、付き合ってあげるわ。"),
+        ("【愤怒的小鸟】真好玩。", "【おこさまランチ】おいしいよ！"),
+        # Nested or mismatched brackets must not strip up to an inner ） and leave a stray 】.
+        ("【芳乃（微笑）】早上好。", "【芳乃（微笑）】おはよう。"),
+        ("【害羞）那、那个……", "[shy）あ、あの……"),
     ],
 )
 def test_brackets_that_are_not_an_emotion_tag_are_kept(zh, ja) -> None:
