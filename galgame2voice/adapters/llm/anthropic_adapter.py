@@ -422,39 +422,43 @@ class AnthropicAdapter(BaseLLMAdapter):
                 await aclose_stream_context(stream_ctx)
                 raise WebpageEndpointError(url)
 
-            lines: AsyncIterator[str] = response.aiter_lines()
-            if is_json_response(response):
-                # Some relays ignore stream:true and send one JSON body: an error, or the whole message.
-                try:
-                    body = (await response.aread()).decode("utf-8", errors="ignore")
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                try:
-                    data = response.json()
-                except ValueError:
-                    data = None
-                if isinstance(data, dict):
-                    if data.get("type") != "message" or data.get("error"):
-                        raise RuntimeError(f"Anthropic API error ({response.status_code}): {body}")
-                    content = _extract_content_text(data)
-                    if content:
-                        yield content
-                    validate_stream_completion(
-                        yielded_any=bool(content),
-                        saw_terminal=True,
-                        finish_reason=self._record_finish_reason(data),
-                    )
-                    return
-
-                # Not one JSON object: SSE sent under the wrong content type.
-                async def _body_lines(text: str = body) -> AsyncGenerator[str, None]:
-                    for line in text.split("\n"):
-                        yield line
-
-                lines = _body_lines()
-
             yielded_any = False
             try:
+                if is_json_response(response):
+                    # Some relays ignore stream:true and send one JSON body: an error, or the whole message.
+                    body = (await response.aread()).decode("utf-8", errors="ignore")
+                    await aclose_stream_context(stream_ctx)
+                    stream_ctx = None
+                    try:
+                        data = response.json()
+                    except ValueError:
+                        # Not JSON: SSE sent under the wrong content type.
+                        async def _body_lines(text: str = body) -> AsyncGenerator[str, None]:
+                            for line in text.split("\n"):
+                                yield line
+
+                        lines: AsyncIterator[str] = _body_lines()
+                    else:
+                        if (
+                            not isinstance(data, dict)
+                            or data.get("error")
+                            or data.get("type") not in (None, "message")
+                            or not isinstance(data.get("content"), list)
+                        ):
+                            raise RuntimeError(f"Anthropic API error ({response.status_code}): {body}")
+                        content = _extract_content_text(data)
+                        if content:
+                            yielded_any = True
+                            yield content
+                        validate_stream_completion(
+                            yielded_any=yielded_any,
+                            saw_terminal=True,
+                            finish_reason=self._record_finish_reason(data),
+                        )
+                        return
+                else:
+                    lines = response.aiter_lines()
+
                 async for token in self._consume_sse_stream(lines):
                     yielded_any = True
                     yield token

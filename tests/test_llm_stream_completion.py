@@ -429,7 +429,9 @@ async def _drive_json_200(coordinator_factory, monkeypatch, kind: str, body: str
 @pytest.mark.parametrize(("kind", "body"), [
     ("openai", '{"error":{"message":"无效的令牌 (request id: 2026120212)","type":"new_api_error","code":"invalid_api_key"}}'),
     ("anthropic", '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'),
-], ids=["openai", "anthropic"])
+    ("openai", '[{"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT"}}]'),
+    ("anthropic", '[{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}]'),
+], ids=["openai", "anthropic", "openai-array", "anthropic-array"])
 async def test_relay_json_error_with_http_200_is_not_reported_as_a_dropped_stream(
     coordinator_factory, monkeypatch, kind, body,
 ):
@@ -437,8 +439,69 @@ async def test_relay_json_error_with_http_200_is_not_reported_as_a_dropped_strea
     _, _, errors, dones = await _drive_json_200(coordinator_factory, monkeypatch, kind, body)
     assert len(errors) == 1
     assert errors[0]["diagnostic_code"] != "STREAM_INCOMPLETE"
+    assert errors[0]["retryable"] is False
     assert "无需修改配置" not in errors[0]["action_zh"]
     assert not dones
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["openai", "anthropic"])
+async def test_json_200_transient_read_error_retries_before_yielding(monkeypatch, kind):
+    """HTTP 200 application/json 响应在读正文时遇到瞬时网络错误，未输出前应按既有重试策略重试。"""
+    from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
+
+    class _FailingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise httpx.ReadTimeout("timed out reading json body")
+            yield b""
+
+    attempts = 0
+    responses: list[httpx.Response] = []
+    clients: list[httpx.AsyncClient] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            resp = httpx.Response(
+                200,
+                headers={"Content-Type": "application/json"},
+                stream=_FailingStream(),
+                request=request,
+            )
+        else:
+            body = (
+                json.dumps({"choices": [{"message": {"role": "assistant", "content": _REPLY_TEXT}, "finish_reason": "stop"}]})
+                if kind == "openai"
+                else json.dumps({"type": "message", "content": [{"type": "text", "text": _REPLY_TEXT}], "stop_reason": "end_turn"})
+            )
+            resp = httpx.Response(200, text=body, headers={"Content-Type": "application/json"}, request=request)
+        responses.append(resp)
+        return resp
+
+    def create_client(**kwargs):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(_OPENAI_CLIENT_PATCH if kind == "openai" else _ANTHROPIC_CLIENT_PATCH, create_client)
+    adapter_cls = OpenAICompatibleLLMAdapter if kind == "openai" else AnthropicAdapter
+    adapter = adapter_cls(
+        api_key="synthetic-key",
+        base_url="https://synthetic.invalid/v1",
+        allow_private=True,
+        max_retries=1,
+        base_delay=0.0,
+    )
+    try:
+        tokens = [t async for t in adapter.stream_chat([ChatMessage(role="user", content="hi")], model="fake")]
+        assert "".join(tokens) == _REPLY_TEXT
+        assert attempts == 2
+        assert all(resp.is_closed for resp in responses)
+    finally:
+        for client in clients:
+            if not client.is_closed:
+                await client.aclose()
 
 
 @pytest.mark.asyncio
