@@ -12,6 +12,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import secrets
 import shutil
 from typing import Any
 from urllib.parse import urlsplit
@@ -286,7 +287,7 @@ async def _save_package(
         if handle is not None:
             with suppress(OSError):
                 await asyncio.to_thread(handle.close)
-        await asyncio.to_thread(part.unlink, missing_ok=True)
+        await asyncio.to_thread(discard_temp_file, part)
         if storage_msg := describe_storage_error(exc):
             raise HTTPException(507, storage_msg) from exc
         raise
@@ -334,7 +335,7 @@ def _prepare_local(root: Path, part: Path, package_id: str, listed: dict[str, An
                 continue
             _KEPT.pop(stale_id, None)
             _PARTIAL.pop(stale_id, None)
-            stale.unlink(missing_ok=True)
+            discard_temp_file(stale)
     return "download", listed, None
 
 
@@ -374,10 +375,15 @@ async def redeem_download(
             logger.info("Redeem %s host=%s package_id=%s", action, host, package_id)
             _PROGRESS.update(phase="import", done=int(pkg["size"]), total=int(pkg["size"]), name=str(pkg["name"]))
             # 导入会删掉传入的路径。硬链接（不支持时复制）被删后，已校验的压缩包还在，确认覆盖不用再下载。
-            link = root / f"dl-{package_id}.zip.import"
+            def _pick_link() -> Path:
+                default = root / f"dl-{package_id}.zip.import"
+                if discard_temp_file(default):
+                    return default
+                return root / f"dl-{package_id}-{secrets.token_hex(4)}.zip.import"
+
+            link = await asyncio.to_thread(_pick_link)
 
             def _link_download() -> None:
-                link.unlink(missing_ok=True)
                 try:
                     link.hardlink_to(part)
                 except OSError:

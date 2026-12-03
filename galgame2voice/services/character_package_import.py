@@ -100,21 +100,22 @@ def _rmtree_force(path: Path) -> None:
 TEMP_FILE_DELETE_WAIT_SECONDS = 1.5
 
 
-def discard_temp_file(path: Path) -> None:
+def discard_temp_file(path: Path) -> bool:
     """Delete a temp file, waiting briefly if another program holds it; never raises.
 
+    Returns True when the path is gone, False when it could not be removed.
     A file that stays locked is cleaned up later instead of failing the import or redeem that used it.
     """
     deadline = time.monotonic() + TEMP_FILE_DELETE_WAIT_SECONDS
     while True:
         try:
             path.unlink(missing_ok=True)
-            return
+            return True
         except OSError as exc:
             held = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33)
             if not held or time.monotonic() >= deadline:
                 logger.warning("Could not delete temp file %s: %s", path.name, exc)
-                return
+                return False
             time.sleep(0.1)
 
 
