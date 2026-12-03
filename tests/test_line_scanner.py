@@ -656,6 +656,49 @@ def test_bracketed_emotion_plain_text_and_legacy_format_unchanged() -> None:
 
 
 
+def test_markdown_bold_is_not_shown_in_a_line():
+    line, _ = validate_line({"zh": "这是**重点**，**真的**！", "ja": "**本当**に大事なの！", "emotion": "happy"})
+    assert line.zh == "这是重点，真的！"
+    assert line.ja == "本当に大事なの！"
+    # Not Markdown: 2**3 stays as written.
+    line, _ = validate_line({"zh": "2**3**4 等于多少？", "ja": "x", "emotion": "happy"})
+    assert line.zh == "2**3**4 等于多少？"
+
+
+def test_markdown_bold_adjacent_to_digits_and_multiple_spans():
+    line, _ = validate_line({"zh": "今天**早上**8点见！", "ja": "今日は**午前**9時にね！", "emotion": "happy"})
+    assert line.zh == "今天早上8点见！"
+    assert line.ja == "今日は午前9時にね！"
+
+    line, _ = validate_line(
+        {"zh": "今天**早上**8点，**一定**要来！", "ja": "今日は**午前**9時から、**本当**に楽しみ！", "emotion": "happy"}
+    )
+    assert line.zh == "今天早上8点，一定要来！"
+    assert line.ja == "今日は午前9時から、本当に楽しみ！"
+
+    line, _ = validate_line({"zh": "我等了3**个小时**，**真的**好累！", "ja": "x", "emotion": "sad"})
+    assert line.zh == "我等了3个小时，真的好累！"
+
+    # Ambiguous ASCII**digit skips only that span instead of bridging across to the next bold span.
+    line, _ = validate_line({"zh": "用**Python**3，还有**重点**！", "ja": "x", "emotion": "happy"})
+    assert line.zh == "用**Python**3，还有重点！"
+
+    # Same when the ambiguous alnum**alnum boundary is on the opening side of the first span.
+    line, _ = validate_line(
+        {
+            "zh": "跑了5**km**，**真的**好累！",
+            "ja": "今日は3**D**映画で、**本当**に楽しみ！",
+            "emotion": "happy",
+        }
+    )
+    assert line.zh == "跑了5**km**，真的好累！"
+    assert line.ja == "今日は3**D**映画で、本当に楽しみ！"
+
+    line, _ = validate_line({"zh": "PS**5**，**好想玩**，**真的**！", "ja": "2**3是**8**！", "emotion": "happy"})
+    assert line.zh == "PS**5**，好想玩，真的！"
+    assert line.ja == "2**3是8！"
+
+
 @pytest.mark.parametrize(
     "raw",
     [
