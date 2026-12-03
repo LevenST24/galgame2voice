@@ -14,9 +14,9 @@ import re
 
 _WAVE_DASH = "〜～~"
 # おはよ〜 / もう～ / 好き~~: the vowel is drawn out.
-_RE_DRAWN_OUT = re.compile(rf"(?<=[ぁ-ゖァ-ヺー々〇一-鿿])[{_WAVE_DASH}]+")
+_RE_DRAWN_OUT = re.compile(rf"(?<=[ぁ-ゖァ-ヺー々〇㐀-䶿一-鿿])[{_WAVE_DASH}]+")
 _RE_WAVE_DASH = re.compile(rf"[{_WAVE_DASH}]+")
-_RE_VOCAL = re.compile(r"[0-9A-Za-zぁ-ゖァ-ヺー々〇一-鿿]")
+_RE_VOCAL = re.compile(r"[0-9A-Za-z０-９Ａ-Ｚａ-ｚぁ-ゖァ-ヺー々〇㐀-䶿一-鿿]")
 
 
 def read_wave_dash(text: str) -> str:
@@ -35,11 +35,13 @@ def read_wave_dash(text: str) -> str:
 
 
 # 「」『』 and the Western quotes around a quoted word. A lone apostrophe stays: it is part of English words.
+_RE_CURLY_APOSTROPHE = re.compile(r"(?<=[A-Za-z])’(?=[A-Za-z])")
 _RE_QUOTE_MARK = re.compile(r'[「」『』〝〟〞“”‘’"＂]')
 
 
 def drop_quote_marks(text: str) -> str:
     """「おはよう」って言ったでしょ！ -> おはようって言ったでしょ！"""
+    text = _RE_CURLY_APOSTROPHE.sub("'", text)
     return _RE_QUOTE_MARK.sub("", text)
 
 

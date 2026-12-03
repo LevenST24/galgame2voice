@@ -36,6 +36,34 @@ def test_quote_marks_are_not_sent_to_the_voice(line, spoken):
 
 def test_apostrophe_in_an_english_word_stays():
     assert normalize_japanese_for_tts("I'm fine だよ") == "I'm fine だよ"
+    assert normalize_japanese_for_tts("I’m fine だよ") == "I'm fine だよ"
+    assert normalize_japanese_for_tts("‘hello’ だよ") == "hello だよ"
+
+
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        ("（えへへ〜）おはよう", "おはよう"),
+        ("お兄ちゃん（はぁと〜）", "お兄ちゃん"),
+        ("お兄～", "おにいー"),
+        ("美羽〜", "みうー"),
+        ("見てね https://example.com/a~b だよ", "見てね だよ"),
+    ],
+)
+def test_wave_dash_does_not_break_stage_cues_names_or_urls(line, spoken):
+    assert normalize_japanese_for_tts(line) == spoken
+
+
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        ("３〜５分だよ", "３、５分だよ"),
+        ("１・２・３", "１、２、３"),
+        ("Ａ・Ｂ", "Ａ、Ｂ"),
+    ],
+)
+def test_fullwidth_alphanumerics_keep_pause_for_wave_dash_and_middle_dot(line, spoken):
+    assert normalize_japanese_for_tts(line) == spoken
 
 
 @pytest.mark.parametrize(

@@ -621,11 +621,11 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = widen_halfwidth_katakana(s)
     # 2. Furigana first before brackets might get touched
     s = normalize_japanese_furigana(s)
-    s = read_wave_dash(s)
     # 3. Stage cues & bracket cleaner
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
+    s = read_wave_dash(s)
     s = drop_quote_marks(s)
     s = read_middle_dots(s)
     return s.strip()
