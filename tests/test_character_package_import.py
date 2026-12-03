@@ -301,6 +301,47 @@ async def test_failed_overwrite_restores_old_package_when_a_new_file_is_held(tmp
 
 
 @pytest.mark.asyncio
+async def test_failed_overwrite_keeps_backup_and_cleans_temp_when_folder_cannot_be_cleared(tmp_path, monkeypatch):
+    """When a held file blocks both deleting and renaming the failed update folder, keep the backup and leak no imp-* dir."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "natsume", "夏目", prefix="natsume/", system_prompt="第一版人设")
+    bad = _make_package_bytes(
+        "zip", "natsume", "夏目", prefix="natsume/", valid=False, extra_entries={"natsume/held.pth": b"z" * 2048}
+    )
+    pkg_dir = (root / "characters" / "natsume").resolve()
+    real_unlink, real_rename = os.unlink, os.rename
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "n.zip"}, content=v1)).status_code == 200
+
+        def held_unlink(path, *args, **kwargs):
+            if Path(path).name == "held.pth":
+                raise PermissionError(13, "The process cannot access the file", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        def held_rename(src, dst, *args, **kwargs):
+            if Path(src).resolve() == pkg_dir and Path(dst).parent.name.startswith("imp-"):
+                raise PermissionError(13, "Access is denied", str(src))
+            return real_rename(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", held_unlink)
+        monkeypatch.setattr(os, "rename", held_rename)
+        monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)
+        monkeypatch.setattr(cpi.time, "sleep", lambda _: None)
+        res = await client.post("/api/characters/import", params={"filename": "n.zip", "overwrite": "1"}, content=bad)
+        monkeypatch.setattr(os, "unlink", real_unlink)
+        monkeypatch.setattr(os, "rename", real_rename)
+
+    assert res.status_code == 422, res.text
+    backups = list((get_settings().data_dir / "replaced_characters").glob("natsume-*"))
+    assert len(backups) == 1
+    assert json.loads((backups[0] / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+    assert not list(pkg_dir.glob("natsume-*"))
+    _assert_temp_empty()
+
+
+@pytest.mark.asyncio
 async def test_update_under_another_file_name_asks_to_overwrite_the_installed_character(tmp_path, monkeypatch):
     """A browser saves a second download as 「爱丽丝 (1).zip」; that is still an update of 爱丽丝."""
     root, app = _setup_app(tmp_path, monkeypatch)

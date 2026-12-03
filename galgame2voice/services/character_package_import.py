@@ -626,10 +626,14 @@ def _clear_for_restore(target: Path) -> bool:
         if not target.exists():
             return True
     temp_root = get_settings().data_dir / "character_import"
+    aside: Path | None = None
     try:
         temp_root.mkdir(parents=True, exist_ok=True)
-        os.rename(target, Path(tempfile.mkdtemp(prefix="imp-", dir=str(temp_root))) / target.name)
+        aside = Path(tempfile.mkdtemp(prefix="imp-", dir=str(temp_root)))
+        os.rename(target, aside / target.name)
     except OSError as exc:
+        if aside is not None:
+            _rmtree_force(aside)
         logger.warning("Could not clear %s to restore its backup: %s", target, exc)
         return False
     return True
