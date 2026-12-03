@@ -7,6 +7,23 @@ import { openModal, closeModal } from './settings_ui.js';
 const STORAGE_KEY = 'galgame_console_token';
 
 let _pendingAuthPromise = null;
+/** @type {Set<() => void>} */
+const _promptCloseListeners = new Set();
+
+/** The open token dialog's promise, or null: requests do not time out while the player types the token. */
+export function pendingConsoleTokenPrompt() {
+  return _pendingAuthPromise;
+}
+
+/**
+ * Notify in-flight requests when an open token dialog closes so their deadline restarts.
+ * @param {() => void} listener
+ * @returns {() => void}
+ */
+export function onConsoleTokenPromptClose(listener) {
+  _promptCloseListeners.add(listener);
+  return () => { _promptCloseListeners.delete(listener); };
+}
 
 const TOKEN_INVALID_MESSAGE = '令牌只含英文字母、数字和符号。请切换到英文输入法，或重新复制令牌后再试。';
 
@@ -106,6 +123,7 @@ export function promptConsoleToken(reason = '') {
         btn.removeEventListener('click', onCancel);
       });
       _pendingAuthPromise = null;
+      for (const listener of [..._promptCloseListeners]) listener();
     };
 
     const onInput = () => input.setCustomValidity?.('');
