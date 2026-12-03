@@ -77,8 +77,12 @@ def test_long_preamble_is_followed_by_the_whole_reply(chunk_size):
         "【中文】你好呀，今天过得怎么样？\n【日文】こんにちは、今日はどうだった？",
         "- 中文：你好呀，今天过得怎么样？\n- 日文：こんにちは、今日はどうだった？",
         "1. **中文：** 你好呀，今天过得怎么样？\n2. **日文：** こんにちは、今日はどうだった？",
+        "<think>ok</think>\n1. **中文：** 你好呀，今天过得怎么样？\n2. **日文：** こんにちは、今日はどうだった？",
+        "【中文】：你好呀，今天过得怎么样？\n【日文】：こんにちは、今日はどうだった？",
+        "**中文翻译**：你好呀，今天过得怎么样？\n**日文原文**：こんにちは、今日はどうだった？",
         "### 中文\n你好呀，今天过得怎么样？\n### 日文\nこんにちは、今日はどうだった？",
         "## 中文：\n你好呀，今天过得怎么样？\n\n## 日语：\nこんにちは、今日はどうだった？",
+        "### 中文：你好呀，今天过得怎么样？\n### 日文：こんにちは、今日はどうだった？",
     ],
 )
 def test_japanese_label_does_not_leak_into_the_chinese_bubble(reply, chunk_size):
@@ -135,6 +139,60 @@ def test_other_ways_to_label_the_two_parts(reply, chunk_size):
     assert shown == chinese
     assert japanese == "おはよう、今日も頑張ろうね！"
     assert "".join(voiced) == japanese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    ("reply", "expected_ch", "expected_ja"),
+    [
+        (
+            "中文：今天学了两门课：\n- 日语听力\n- 英语口语\n日文：今日は二つの授業を受けました。",
+            "今天学了两门课：\n- 日语听力\n- 英语口语",
+            "今日は二つの授業を受けました。",
+        ),
+        (
+            "<think>ok</think>我今天学了两门课，特别开心：\n1. 中文写作\n2. 日语听力",
+            "我今天学了两门课，特别开心：\n1. 中文写作\n2. 日语听力",
+            "我今天学了两门课，特别开心：\n1. 中文写作\n2. 日语听力",
+        ),
+        (
+            "<think>ok</think>\n早上好呀，今天天气真不错，我们一起加油哦！\n- 日文：おはよう！",
+            "早上好呀，今天天气真不错，我们一起加油哦！",
+            "おはよう！",
+        ),
+        (
+            "<think>ok</think>\n早上好呀，今天天气真不错，我们一起加油哦！\n1. 日文：おはよう！",
+            "早上好呀，今天天气真不错，我们一起加油哦！",
+            "おはよう！",
+        ),
+        (
+            "**中文**：*轻轻一笑* 早上好呀！\n**日文**：*ふふっ* おはよう！",
+            "*轻轻一笑* 早上好呀！",
+            "*ふふっ* おはよう！",
+        ),
+        (
+            "**中文**：**太好了！**\n**日文**：**やった！**",
+            "**太好了！**",
+            "**やった！**",
+        ),
+        (
+            '{"chinese": "我最喜欢的课是日语：今天上了第一节课！", "japanese": "一番好きな授業は日本語です。',
+            "我最喜欢的课是日语：今天上了第一节课！",
+            "一番好きな授業は日本語です。",
+        ),
+        (
+            "中文：\n日文：こんにちは！",
+            "こんにちは！",
+            "こんにちは！",
+        ),
+    ],
+)
+def test_label_normalization_preserves_lists_emphasis_and_truncated_json(reply, expected_ch, expected_ja, chunk_size):
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert chinese == expected_ch
+    assert shown == chinese
+    assert japanese == expected_ja
+    assert "".join("".join(voiced).split()) == "".join(expected_ja.split())
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)

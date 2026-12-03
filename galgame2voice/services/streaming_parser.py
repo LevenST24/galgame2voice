@@ -55,9 +55,11 @@ _JAPANESE_FALLBACK_LABELS = tuple(
     form.format(name)
     for name in ("日文", "日语", "日本語", "日本语", "japanese", "日文原文", "日语原文", "日文翻译", "日语翻译", "日文翻譯")
     for form in (
-        "{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：", "# {}\n", "## {}\n", "### {}\n", "（{}）", "({})",
+        "{}:", "{}：", "*{}:", "*{}：", "*{}*:", "*{}*：", "**{}:", "**{}：", "**{}**:", "**{}**：",
+        "# {}\n", "## {}\n", "### {}\n", "【{}】", "（{}）", "({})",
     )
 )
+_MAX_JAPANESE_FALLBACK_LABEL_LEN = max(len(label) for label in _JAPANESE_FALLBACK_LABELS)
 _PLAIN_TEXT_MIN_CHARS = 15
 
 _RE_MD_CODE_BLOCK = re.compile(r'```(?:json)?\s*', flags=re.IGNORECASE)
@@ -98,25 +100,31 @@ _RE_LEADING_THINK_OPEN = re.compile(
 )
 _RE_MD_FENCE_PREFIX = re.compile(r"^`{1,3}(?:j(?:s(?:o(?:n)?)?)?)?$", flags=re.IGNORECASE)
 _RE_LEADING_MD_FENCE = re.compile(r"^```(?:json)?\s*", flags=re.IGNORECASE)
+# Models dress their own labels up as **中文：** or 【日文】; read those as the plain 中文：/日文： labels.
+_LABEL_NAMES = r"中文|Chinese|日文|日语|日本語|日本语|Japanese"
+_LABEL_SUFFIX = r"(?:翻译|翻譯|原文|译文|譯文|[ \t]*[（(][ \t]*[A-Za-z]{1,10}[ \t]*[）)])*"
 _RE_LEADING_CHINESE_LABEL = re.compile(
-    r"^(?:\*{1,2}\s*)?(?:中文|Chinese)(?:翻译|翻譯|译文|譯文)?\s*\*{0,2}\s*[:：]|^[【（(]\s*(?:中文|Chinese)\s*[】）)]"
-    r"|^#{1,6}[ \t]*(?:中文|Chinese)[ \t]*$",
-    flags=re.IGNORECASE | re.MULTILINE
+    rf"^(?:\*{{1,2}}[ \t]*)?(?:中文|Chinese){_LABEL_SUFFIX}[ \t]*\*{{0,2}}[ \t]*[:：]"
+    rf"|^[【（(][ \t]*(?:中文|Chinese){_LABEL_SUFFIX}[ \t]*[】）)]"
+    rf"|^#{{1,6}}[ \t]*(?:中文|Chinese){_LABEL_SUFFIX}(?:[ \t]*[:：]|[ \t]*$)",
+    flags=re.IGNORECASE | re.MULTILINE,
 )
 _CHINESE_FALLBACK_LABELS = tuple(
     form.format(name)
     for name in ("中文", "chinese", "中文翻译", "中文翻譯", "中文译文")
     for form in (
-        "{}:", "{}：", "**{}:", "**{}：", "**{}**:", "**{}**：", "【{}】", "（{}）", "({})", "# {}\n", "## {}\n", "### {}\n",
+        "{}:", "{}：", "*{}:", "*{}：", "*{}*:", "*{}*：", "**{}:", "**{}：", "**{}**:", "**{}**：",
+        "【{}】", "（{}）", "({})", "# {}\n", "## {}\n", "### {}\n",
     )
 )
-# Models dress their own labels up as **中文：** or 【日文】; read those as the plain 中文：/日文： labels.
-_LABEL_NAMES = r"中文|Chinese|日文|日语|日本語|日本语|Japanese"
+_MAX_CHINESE_FALLBACK_LABEL_LEN = max(len(label) for label in _CHINESE_FALLBACK_LABELS)
 _RE_BOLD_FALLBACK_LABEL = re.compile(
-    rf"\*{{1,2}}[ \t]*({_LABEL_NAMES})[ \t]*\*{{0,2}}[ \t]*([:：])[ \t]*\*{{0,2}}", flags=re.IGNORECASE
+    rf"(\*{{1,2}})({_LABEL_NAMES}){_LABEL_SUFFIX}(?:\1[ \t]*([:：])|[ \t]*([:：])(?:\1|\*(?=$)|(?=$)))",
+    flags=re.IGNORECASE,
 )
 _RE_BRACKET_FALLBACK_LABEL = re.compile(
-    rf"【[ \t]*({_LABEL_NAMES})[ \t]*】[ \t]*|^[ \t]*[（(][ \t]*({_LABEL_NAMES})[ \t]*[）)][ \t]*",
+    rf"【[ \t]*({_LABEL_NAMES}){_LABEL_SUFFIX}[ \t]*】[ \t]*[:：]?[ \t]*"
+    rf"|^[ \t]*(?:(?:[-*•·]|\d{{1,2}}[.、)）])[ \t]+)?[（(][ \t]*({_LABEL_NAMES}){_LABEL_SUFFIX}[ \t]*[）)][ \t]*[:：]?[ \t]*",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 # 中文翻译： / 日文原文： / 日文（Japanese）：: a word or a gloss after the label name is still the label.
@@ -124,13 +132,14 @@ _RE_SUFFIXED_FALLBACK_LABEL = re.compile(
     rf"({_LABEL_NAMES})(?:翻译|翻譯|原文|译文|譯文|[ \t]*[（(][ \t]*[A-Za-z]{{1,10}}[ \t]*[）)])+[ \t]*([:：])",
     flags=re.IGNORECASE,
 )
-# "### 中文" on a line of its own, as a Markdown heading.
+# "### 中文" on a line of its own, or "### 中文：..." as a Markdown heading.
 _RE_HEADING_FALLBACK_LABEL = re.compile(
-    rf"^[ \t]*#{{1,6}}[ \t]*({_LABEL_NAMES})[ \t]*[:：]?[ \t]*(?:\n|$)", flags=re.IGNORECASE | re.MULTILINE
+    rf"^[ \t]*#{{1,6}}[ \t]*({_LABEL_NAMES}){_LABEL_SUFFIX}(?:[ \t]*[:：][ \t]*|[ \t]*(?:\n|$))",
+    flags=re.IGNORECASE | re.MULTILINE,
 )
-# "- 中文：…" / "1. 中文：…": a list marker in front of a label is not part of the reply.
+# "- 中文：…" / "1. 中文：…": a list marker in front of a normalized label is not part of the reply.
 _RE_LISTED_FALLBACK_LABEL = re.compile(
-    rf"^[ \t]*(?:[-*•·]|\d{{1,2}}[.、)）])[ \t]+(?=(?:\*{{1,2}}|【)?[ \t]*(?:{_LABEL_NAMES}))",
+    rf"^[ \t]*(?:[-*•·]|\d{{1,2}}[.、)）])[ \t]+(?=(?:{_LABEL_NAMES})[:：])",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 
@@ -139,9 +148,9 @@ def _normalize_fallback_labels(text: str) -> str:
     """Turns **中文：** and 【中文】 headers into the plain 中文： labels the fallback reads."""
     text = _RE_SUFFIXED_FALLBACK_LABEL.sub(r"\1\2", text)
     text = _RE_HEADING_FALLBACK_LABEL.sub(r"\1：", text)
-    text = _RE_LISTED_FALLBACK_LABEL.sub("", text)
-    text = _RE_BOLD_FALLBACK_LABEL.sub(r"\1\2", text)
-    return _RE_BRACKET_FALLBACK_LABEL.sub(lambda m: (m.group(1) or m.group(2)) + "：", text)
+    text = _RE_BOLD_FALLBACK_LABEL.sub(lambda m: m.group(2) + (m.group(3) or m.group(4)), text)
+    text = _RE_BRACKET_FALLBACK_LABEL.sub(lambda m: (m.group(1) or m.group(2)) + "：", text)
+    return _RE_LISTED_FALLBACK_LABEL.sub("", text)
 
 
 def _strip_closed_think_blocks(buffer: str) -> str:
@@ -185,7 +194,7 @@ def _classify_reply_head(text: str) -> str:
     if _RE_LEADING_CHINESE_LABEL.match(after_fence):
         return "json_or_label"
     low = after_fence.lower()
-    if len(low) < 12 and any(label.startswith(low) for label in _CHINESE_FALLBACK_LABELS):
+    if len(low) < _MAX_CHINESE_FALLBACK_LABEL_LEN and any(label.startswith(low) for label in _CHINESE_FALLBACK_LABELS):
         return "wait"
     return "prose"
 
@@ -309,7 +318,11 @@ def _fallback_sections(labelled: str, chinese: bool) -> tuple[str, bool] | None:
 
 # 日文（Japanese）： while its gloss is still being written.
 _RE_PARTIAL_GLOSSED_JAPANESE_LABEL = re.compile(
-    r"(?:日文|日语|日本語|日本语)[ \t]*[（(][ \t]*[A-Za-z]{0,10}[ \t]*[）)]?[ \t]*$"
+    r"(?:\*{1,2})?(?:日文|日语|日本語|日本语)[ \t]*[（(][ \t]*[A-Za-z]{0,10}[ \t]*(?:[）)][ \t]*\*{0,2}[ \t]*)?$"
+)
+# A list marker, heading hashes, or bold stars at the tail that may precede a 日文： label.
+_RE_TRAILING_LABEL_MARKER = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*•·]+|#{1,6}|\d{1,2}[.、)）]?)[ \t]*$|[ \t]*\*+[ \t]*$"
 )
 
 
@@ -321,19 +334,21 @@ def _before_japanese_label(labelled: str) -> str:
     label = _RE_FALLBACK_LABEL.search(labelled)
     if label:
         return labelled[:label.start()].rstrip(" \t*-•·#")
-    return _trim_partial_japanese_label(labelled)
+    return _trim_partial_japanese_label(labelled).rstrip(" \t*-•·#")
 
 
 def _trim_partial_japanese_label(text: str) -> str:
     """Holds back a tail that may still grow into the 日文：/Japanese: label."""
     glossed = _RE_PARTIAL_GLOSSED_JAPANESE_LABEL.search(text)
     if glossed:
-        return text[:glossed.start()]
-    lowered = text.lower()
-    for size in range(min(len(lowered), 12), 0, -1):
-        if any(label.startswith(lowered[-size:]) for label in _JAPANESE_FALLBACK_LABELS):
-            return text[:-size]
-    return text
+        text = text[:glossed.start()]
+    else:
+        lowered = text.lower()
+        for size in range(min(len(lowered), _MAX_JAPANESE_FALLBACK_LABEL_LEN), 0, -1):
+            if any(label.startswith(lowered[-size:]) for label in _JAPANESE_FALLBACK_LABELS):
+                text = text[:-size]
+                break
+    return _RE_TRAILING_LABEL_MARKER.sub("", text)
 
 
 def _visible_fallback_chinese(text: str) -> str:
@@ -889,19 +904,23 @@ class StreamingBilingualParser:
         self._parse_dynamic_tts_block(sanitized)
 
         # Fallback for structured text without valid JSON
-        labelled = _normalize_fallback_labels(sanitized)
-        ch_fallback = _fallback_sections(labelled, chinese=True)
-        ja_fallback = _fallback_sections(labelled, chinese=False)
-        if ch_fallback:
-            self.chinese_extracted = ch_fallback[0].strip()
-        if ja_fallback:
-            self.japanese_extracted = ja_fallback[0].strip()
-        if not self.chinese_extracted or self._unlabeled_text_mode:
-            # Streaming plain text stops at a brace or an open 【; the reply is the whole buffer,
-            # up to a 日文： label that follows the unlabeled Chinese.
-            self.chinese_extracted = sanitized
-            if ja_fallback and not ch_fallback:
-                self.chinese_extracted = _before_japanese_label(labelled).strip() or self.japanese_extracted
+        if not ch_match and not ja_match:
+            labelled = _normalize_fallback_labels(sanitized)
+            ch_fallback = _fallback_sections(labelled, chinese=True)
+            ja_fallback = _fallback_sections(labelled, chinese=False)
+            if ch_fallback:
+                self.chinese_extracted = ch_fallback[0].strip()
+            if ja_fallback:
+                self.japanese_extracted = ja_fallback[0].strip()
+            if not self.chinese_extracted or self._unlabeled_text_mode:
+                # Streaming plain text stops at a brace or an open 【; the reply is the whole buffer,
+                # up to a 日文： label that follows the unlabeled Chinese.
+                if ja_fallback and not ch_fallback:
+                    self.chinese_extracted = _before_japanese_label(labelled).strip() or self.japanese_extracted
+                elif ja_fallback:
+                    self.chinese_extracted = self.japanese_extracted
+                else:
+                    self.chinese_extracted = sanitized
 
         if self.chinese_extracted and "【" in self.chinese_extracted and "】" in self.chinese_extracted:
             ja_bracket = _RE_BRACKETED_JAPANESE.search(self.chinese_extracted)
