@@ -1152,6 +1152,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       fullRender();
       if (carryDraft && advApp && !advApp.textbox.draft) {
         advApp.textbox.setDraft(carryDraft);
+        advApp.update();
       }
       ensureSessionVoice(getActive(), { silent: true });
       if (!homeOpen && window.innerWidth > 820) advApp?.textbox.inputElement?.focus();

@@ -176,6 +176,155 @@ test('a question cut off by switching chats before the reply started is shown as
   assert.ok(stageErrorButtons(h).some(b => b.textContent === '重新发送'));
 });
 
+test('startup sync clears a stale stage error when a cached failed question was already answered on server', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_reconciled_stage_clear', title: '服务端已答复', updatedAt: 1_700_000_999_000,
+    messages: [
+      { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前的话', ts: 1_700_000_000_000 },
+      localMsg('m_local_failed', 'user', '你好', {
+        failed: { error: '对话已中断，未收到回复', code: 'cancelled' }, ts: 1_700_000_999_000,
+      }),
+    ],
+    updated_at: '2024-06-01 00:10:02', message_count: 3, last_message: '我在',
+    historyMessages: [
+      srv(10, 'assistant', '之前的话'),
+      srv(11, 'user', '你好', '', '2024-06-01 00:10:01'),
+      srv(12, 'assistant', '我在', '', '2024-06-01 00:10:02'),
+    ],
+  });
+  await app.switchSession('s_reconciled_stage_clear', { enterFromHome: true });
+  assert.equal(app.adv.player.state, 'input', '服务端已答复后，舞台不应残留过期的错误和死重试按钮');
+  assert.equal(app.adv.stage.stage.querySelectorAll('.adv-error-btn').length, 0);
+});
+
+test('stage 重新发送 still works after startup sync replaces the cached failed question with server tail', async t => {
+  const { root, toasts } = mountAdvDocument();
+  const session = localChatSession({
+    id: 's_tail_ref_refresh', title: '末尾未答复同步', updatedAt: 1_700_000_100_000,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 },
+    messages: [
+      { id: 'm_1', serverMessageId: 1, role: 'assistant', content: '你好呀', ts: 1_700_000_050_000 },
+      localMsg('m_local_cut', 'user', '今天去哪？', {
+        failed: { error: '无法连接本机服务', code: 'NETWORK_CONNECTION_FAILED' }, ts: 1_700_000_100_000,
+      }),
+    ],
+  });
+  const server = chatServer(session, {
+    voice_profile_id: 1, updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '今天去哪？',
+  });
+  installChatStorage(storedSessionSnapshot(session));
+  const streamRequests = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions')) return Response.json({ sessions: [server], has_more: false, count: 1 });
+    if (target.includes('/api/chat/history')) {
+      return Response.json(historyPayload(session, {
+        oldest_id: 1, count: 2,
+        messages: [srv(1, 'assistant', '你好呀'), srv(2, 'user', '今天去哪？', '', '2024-06-01 00:00:02')],
+      }));
+    }
+    if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests, { events: true });
+    return startupApiFallback(target);
+  });
+  const app = await bootAdvApp(t, { root, toasts });
+  await app.switchSession(session.id, { enterFromHome: true });
+  assert.equal(app.adv.player.state, 'error');
+  const retry = [...app.adv.stage.stage.querySelectorAll('.adv-error-btn')].find(b => b.textContent === '重新发送');
+  assert.ok(retry);
+  retry.click();
+  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
+  assert.equal(streamRequests.length, 1, '同步替换消息对象后，舞台上的重新发送仍应能发出重试请求');
+  assert.equal(streamRequests[0].prompt, '今天去哪？');
+});
+
+test('switching to an unloaded chat whose server history ends in an unanswered question offers 重新发送 on stage', async t => {
+  const h = setup(t, {
+    fetchPage: async id => (id === 's_1' ? {
+      messages: [
+        srv(1, 'user', '第一句'),
+        srv(2, 'assistant', '第一答'),
+        srv(3, 'user', '没收到回复的问题'),
+      ],
+      has_more: false,
+      oldest_id: 1,
+    } : { messages: [], has_more: false }),
+  });
+  await h.app.switchSession('s_1');
+  assert.equal(h.app.adv.player.state, 'error');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry, '异步加载历史发现末尾提问未获回复时，舞台应显示重新发送');
+  retry.click();
+  assert.equal(h.stream.requests.length, 1);
+  assert.equal(h.stream.requests[0].prompt, '没收到回复的问题');
+  h.app.conversation.stop();
+});
+
+test('an unbound session keeps 重新发送 on stage after returning home and re-entering', async t => {
+  const h = await homeVoiceFixture(t, { status: 200 });
+  const active = storedState.sessions[0];
+  active.settings.voiceProfileId = null;
+  active.messages = [{ id: 'm_unbound_fail', role: 'user', content: '未绑定角色的问题',
+    failed: { error: '无法连接本机服务', code: 'NETWORK_CONNECTION_FAILED' } }];
+  await ensureSessionVoice({ id: 'tmp', settings: { voiceProfileId: 1 } });
+  h.app.fullRender();
+  h.app.adv.prepareHome();
+  assert.equal(h.app.adv.player.state, 'error');
+  h.home.open(); await tick();
+  h.home.element.querySelector('.home-continue').click(); await tick();
+  assert.equal(h.app.adv.player.state, 'error', '未绑定角色的会话从首页返回后，舞台仍应显示重新发送');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry);
+  retry.click();
+  assert.equal(h.stream.requests.length, 1);
+  assert.equal(h.stream.requests[0].prompt, '未绑定角色的问题');
+});
+
+test('startup carryDraft keeps input visible instead of hiding it behind a synced failed question', async t => {
+  const { root, toasts } = mountAdvDocument();
+  const localOnly = localChatSession({
+    id: 's_temp_local', title: '新对话', updatedAt: 1_700_000_000_000, messages: [],
+  });
+  const serverSession = localChatSession({
+    id: 's_server_failed', title: '服务端失败会话', updatedAt: 1_700_000_200_000, messages: [],
+  });
+  const server = chatServer(serverSession, {
+    updated_at: '2024-06-01 00:00:02', message_count: 1, last_message: '上次没发出去的问题',
+  });
+  installChatStorage(storedSessionSnapshot(localOnly));
+  let releaseSessions;
+  const sessionsGate = new Promise(resolve => { releaseSessions = resolve; });
+  installAdvWindow(async url => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions')) {
+      await sessionsGate;
+      return Response.json({ sessions: [server], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/chat/history')) {
+      return Response.json(historyPayload(serverSession, {
+        oldest_id: 1, count: 1, messages: [srv(1, 'user', '上次没发出去的问题', '', '2024-06-01 00:00:02')],
+      }));
+    }
+    return startupApiFallback(target);
+  });
+  const app = initApp({ dom: { advRoot: root }, renderSessionList() {} });
+  t.after(() => {
+    releaseSessions?.();
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    delete globalThis.document;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+    delete globalThis.location;
+  });
+  app.adv.textbox.setDraft('正在写的新草稿');
+  releaseSessions();
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(app.adv.textbox.draft, '正在写的新草稿');
+  assert.equal(app.adv.player.state, 'input', '启动同步带过来的草稿不应被失败提问的错误界面盖住');
+});
+
 test('stored advEnabled false opens in ADV and all session switches reuse the stage', async t => {
   const h = setup(t);
   const original = h.app.adv;
