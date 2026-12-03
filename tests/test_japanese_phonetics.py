@@ -350,6 +350,31 @@ def test_kaomoji_arms_are_not_read_aloud(text, expected):
     assert normalize_japanese_for_tts(text) == expected
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("乃愛《のあ》だよ", "のあだよ"), ("｜乃愛《のあ》", "のあ"), ("|乃愛《のあ》だよ", "のあだよ"),
+    ("本気《マジ》で？", "マジで？"), ("生徒会長｜白雪《しらゆき》さん", "生徒会長しらゆきさん"), ("「今日《きょう》は」", "「きょうは」"),
+])
+def test_web_novel_ruby_is_read_once(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+def test_ruby_shorter_than_its_kanji_run_keeps_the_kanji():
+    # Without ｜ the base is the whole kanji run, so a short reading only drops the ruby.
+    assert normalize_japanese_for_tts("生徒会長白雪《しらゆき》") == "生徒会長白雪"
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("待って（まって）", "まって"), ("行こう（いこう）", "いこう"), ("好き（すき）……だよ", "すき……だよ"), ("可愛い（かわいい）ね", "かわいいね"),
+])
+def test_furigana_over_a_word_with_okurigana_is_read_once(text, spoken):
+    assert normalize_japanese_furigana(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["大好き（すき）", "私は待って（ずっと）いた"])
+def test_a_bracket_that_does_not_cover_the_okurigana_is_left_alone(text):
+    assert normalize_japanese_furigana(text) == text
+
+
 def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     assert normalize_japanese_for_tts("お兄ちゃん（はぁと）") == "お兄ちゃん"
     assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "「知らない！」"
@@ -589,3 +614,22 @@ def test_punctuated_or_emphasized_scene_label_words_stay_voiced(text, spoken):
 def test_punctuated_or_emphasized_look_cues_stay_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
+
+@pytest.mark.parametrize("text,spoken", [
+    ("見て（うなずいて）言った", "見て言った"),
+    ("好き（ためいき）", "好き"),
+])
+def test_stage_cue_after_okurigana_keeps_preceding_word(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("私と（ずっと）いてね", "私とずっといてね"),
+    ("本当は（じつは）嬉しかった", "本当はじつは嬉しかった"),
+    ("先生に（ほんとに）感謝してる", "先生にほんとに感謝してる"),
+    ("今日も（いつも）ありがとう", "今日もいつもありがとう"),
+    ("今日から（これから）よろしくね", "今日からこれからよろしくね"),
+    ("駅まで（ここまで）来てくれたの？", "駅までここまで来てくれたの？"),
+])
+def test_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken

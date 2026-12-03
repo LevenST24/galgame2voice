@@ -555,6 +555,18 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 INLINE_FURIGANA_PATTERN = re.compile(
     r'([一-龥々]+)[（\(]([ぁ-んァ-ヶー]+)[）\)]'
 )
+# Furigana over a word with okurigana: 待って（まって）, 行こう（いこう）. The reading covers the
+# kana after the kanji too, so it ends with them.
+INLINE_OKURIGANA_FURIGANA_PATTERN = re.compile(r'([一-龥々]+)([ぁ-ん]{1,4})[（\(]([ぁ-ん]+)[）\)]')
+# Particles that follow a kanji noun and must not be mistaken for okurigana before a parenthetical aside.
+_OKURIGANA_PARTICLES = frozenset({
+    "は", "が", "を", "と", "の", "で", "へ", "や", "に", "も",
+    "から", "まで", "より", "だけ", "でも", "ほど", "など", "こそ", "さえ", "すら",
+    "には", "では", "とは", "にも", "への",
+})
+# Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
+# base is the kanji run before 《.
+INLINE_RUBY_PATTERN = re.compile(r'[|｜]([^|｜《》\s]{1,20})《([ぁ-んァ-ヶー]+)》|([一-龥々]+)《([ぁ-んァ-ヶー]+)》')
 
 # Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
 # (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)
@@ -702,6 +714,8 @@ def normalize_japanese_furigana(text: str) -> str:
     Substitutes inline furigana bracket patterns with the target kana pronunciation.
     e.g., "乃愛（のあ）" -> "のあ"
           "李空(りく)" -> "りく"
+          "乃愛《のあ》" / "｜本気《マジ》" -> "のあ" / "マジ"
+          "待って（まって）" -> "まって"
     Preserves preceding kanji when the bracket is not spoken dialogue
     (a stage cue or laugh such as 先生（ふふっ）, 先生（うふふっ）)
     or the reading is shorter than the preceding kanji run
@@ -719,6 +733,24 @@ def normalize_japanese_furigana(text: str) -> str:
             return kana
         return kanji
 
+    def _replace_ruby(match: re.Match) -> str:
+        # The base is read as its ruby, so keep only one of them: 乃愛《のあ》 is のあ, not のあのあ.
+        if match.group(1) is not None:
+            return match.group(2)
+        kanji, kana = match.group(3), match.group(4)
+        return kana if len(kanji) <= len(kana) else kanji
+
+    def _replace_okurigana_furigana(match: re.Match) -> str:
+        # 待って（まって） is まって, not 待ってまって. Anything else is left for the bracket cleaner.
+        kanji, okurigana, reading = match.group(1), match.group(2), match.group(3)
+        if okurigana in _OKURIGANA_PARTICLES or not is_spoken_dialogue_inside_brackets(reading):
+            return match.group(0)
+        if reading.endswith(okurigana) and len(kanji) <= len(reading) - len(okurigana):
+            return reading
+        return match.group(0)
+
+    text = INLINE_RUBY_PATTERN.sub(_replace_ruby, text)
+    text = INLINE_OKURIGANA_FURIGANA_PATTERN.sub(_replace_okurigana_furigana, text)
     return INLINE_FURIGANA_PATTERN.sub(_replace_furigana, text)
 
 
