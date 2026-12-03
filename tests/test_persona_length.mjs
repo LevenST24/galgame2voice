@@ -170,4 +170,43 @@ test('save toasts read as one sentence and do not call an unconfirmed save saved
   assert.doesNotMatch(toasts.at(-1).msg, /^设置已保存/);
   assert.match(toasts.at(-1).msg, /^设置已在本页保存；本机服务尚未确认保存：/);
   assert.equal(toasts.at(-1).type, 'toast toast-info');
+
+  // If another tab overwrites localStorage while the persona write is in flight,
+  // saving is paused and the toast must not say 设置已在本页保存 alongside 当前网页已暂停保存.
+  offline = false;
+  let takeoverOnPrompt = true;
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (takeoverOnPrompt && url === '/api/characters/3/system-prompt') {
+      takeoverOnPrompt = false;
+      globalThis.localStorage.setItem('gal2voice.chat.v1', '{"otherTab":true}');
+    }
+    return baseFetch(url, options);
+  };
+  dom.sSystem.value = '另一页接管前的人设';
+  await dom.sSave.click();
+  assert.equal(toasts.at(-1).msg, '设置已在本页生效；人设已写回角色包「芳乃」；当前网页已暂停保存，设置未提交到本机服务');
+  assert.equal(toasts.at(-1).type, 'toast toast-info');
+
+  // Editing the panel while an unconfirmed session save is in flight must not join syncNote and draftNote with 。；.
+  globalThis.localStorage.removeItem('gal2voice.chat.v1');
+  loadState();
+  state.sessions = [session]; state.activeId = session.id;
+  let rejectSessionSave;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/chat/sessions') {
+      return new Promise((_, reject) => { rejectSessionSave = reject; });
+    }
+    return baseFetch(url);
+  };
+  dom.sTemp.value = '1.3';
+  const pendingSave = dom.sSave.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  dom.sTemp.value = '1.4';
+  rejectSessionSave(new TypeError('Failed to fetch'));
+  await pendingSave;
+  assert.doesNotMatch(toasts.at(-1).msg, /。；/);
+  assert.match(toasts.at(-1).msg, /^设置已在本页保存；本机服务尚未确认保存：/);
+  assert.match(toasts.at(-1).msg, /保存期间新增的修改已保留在面板中，请再次保存$/);
+  assert.equal(toasts.at(-1).type, 'toast toast-info');
 });

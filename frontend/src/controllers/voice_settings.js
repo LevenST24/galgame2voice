@@ -1452,7 +1452,7 @@ async function handleSaveSessionSettings() {
         }
       } catch (err) {
         syncErr = String(err?.message || err).replace(/[。.]$/, '');
-        syncNote = `；本机服务尚未确认保存：${err.message}`;
+        syncNote = `；本机服务尚未确认保存：${syncErr}`;
       }
     }
 
@@ -1469,7 +1469,7 @@ async function handleSaveSessionSettings() {
     const nextName = voiceProfiles.find((p) => p.id === profileId)?.name;
     // A note-free save ends with 。; notes start with ；, so the lead drops its 。 before them.
     const lead = nextName && profileId !== previousProfileId ? `已换上「${nextName}」`
-      : !syncNote ? '设置已保存' : localSaved ? '设置已在本页保存' : '设置已在本页生效';
+      : !syncNote ? '设置已保存' : localSaved && !pausedByOtherPage ? '设置已在本页保存' : '设置已在本页生效';
     const notes = `${promptNote}${syncNote}${draftNote}`;
     // With a usable binding, a confirmed persona note can only be a successful write-back.
     const personaSaved = promptConfirmed && !missingBinding;
