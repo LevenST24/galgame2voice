@@ -1010,6 +1010,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     onOpenSessionSettings: openSessionSettings,
     onOpenVoiceSettings: () => openGlobalSettings('inference'),
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
+    onCharactersChanged: ids => { portraits.forget(ids); advApp?.reloadCharacters(ids); },
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },

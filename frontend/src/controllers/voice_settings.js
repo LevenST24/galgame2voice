@@ -802,7 +802,12 @@ export async function handleRescanCharacters() {
   try {
     const res = await requestJson('/api/characters/rescan', { method: 'POST' }, { timeoutMs: 30000 });
     invalidateScannedModels();
-    await loadSessionVoiceSelect(getActive(), { preserveDraft: true });
+    try {
+      await loadSessionVoiceSelect(getActive(), { preserveDraft: true });
+    } finally {
+      // Which packs were edited is unknown: refresh every cached portrait.
+      _callbacks.onCharactersChanged?.(null);
+    }
     if (_dom.sVoice?.value === '__custom__') {
       await populateScanOptions();
     }
@@ -949,17 +954,25 @@ function keptOwnVoicesNote(data) {
 async function finishCharacterImport(data, filename) {
   invalidateScannedModels();
   const imported = Array.isArray(data?.imported) ? data.imported : [];
+  const changedIds = imported.map((item) => item.profile_id).filter((id) => id != null);
   const label = imported.length ? imported.map((item) => `「${item.name}」`).join('、') : `「${filename || '角色包'}」`;
   const keptNote = keptOwnVoicesNote(data);
   if (!isSessionModalOpen()) {
     await fetchVoiceProfiles({ silent: true }).catch(() => {});
+    // An overwrite keeps the profile id, so the stage would keep the old pack's art.
+    _callbacks.onCharactersChanged?.(changedIds);
     const toastOpts = _callbacks.onOpenSessionSettings
       ? { actionLabel: '去选用', onAction: () => _callbacks.onOpenSessionSettings() }
       : null;
     showToast(`${characterImportSuccessMessage(label, imported, false)}${keptNote}`, 'success', toastOpts);
     return;
   }
-  await loadSessionVoiceSelect(getActive(), { preserveDraft: true, syncCustomBox: false });
+  try {
+    await loadSessionVoiceSelect(getActive(), { preserveDraft: true, syncCustomBox: false });
+  } finally {
+    // An overwrite keeps the profile id, so the stage would keep the old pack's art.
+    _callbacks.onCharactersChanged?.(changedIds);
+  }
   let autoBound = false;
   let note = '';
   if (isSessionModalOpen()) {

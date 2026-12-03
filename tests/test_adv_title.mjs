@@ -668,6 +668,15 @@ test('portrait cache shares concurrent manifests and expires/refreshes/fails wit
   const fail = createPortraitCache(async () => { count++; throw Error('fake'); });
   await assert.rejects(fail.get(8)); await assert.rejects(fail.get(8)); assert.equal(count, 5);
 });
+test('portrait cache forgets updated packs by id, or all of them', async () => {
+  const reads = [];
+  const cache = createPortraitCache(async id => { reads.push(id); return { enabled: false }; });
+  await cache.get(7); await cache.get(8);
+  cache.forget([7]); await cache.get(7); await cache.get(8);
+  assert.deepEqual(reads, [7, 8, 7]);
+  cache.forget(); await cache.get(7); await cache.get(8);
+  assert.deepEqual(reads, [7, 8, 7, 7, 8]);
+});
 
 for (const c of [
   { label: 'Chinese', id: 'a', excerpt: homeExcerpt([{ role: 'assistant', content: '你好，支持语音输入与朗读回复。这里是完整开场白。' }]), expected: '你好，支持语音输入与朗读回复。这里是完整开场白。', treeRe: /支持语音输入与朗读回复/ },

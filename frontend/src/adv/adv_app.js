@@ -853,7 +853,9 @@ export function mountAdv(dom, deps) {
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
       model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false;
-      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择'; return;
+      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择';
+      if (configPanel?.isOpen) configPanel.refreshCostumes();
+      return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
@@ -887,6 +889,7 @@ export function mountAdv(dom, deps) {
       if (!nextModel && refresh && model) throw new Error('立绘刷新失败');
       const previous = resolved;
       model = nextModel; modelRevision = model ? revision : 0; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
+      if (configPanel?.isOpen) configPanel.refreshCostumes();
       status.hidden = Boolean(model); status.textContent = model ? '' : '此角色暂无立绘';
       if (model && refresh && previous) {
         // Renewal changes signed URLs, not the current facial choice or acting.
@@ -1174,6 +1177,18 @@ export function mountAdv(dom, deps) {
       return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
     },
     listBackgrounds: () => backgrounds.map(({ key, name, work }) => ({ key, name, work })),
+    /**
+     * A pack changed on disk (ids, or null when unknown): show its new art, outfits and backgrounds.
+     * @param {Array<number|string> | null} [ids]
+     */
+    reloadCharacters(ids = null) {
+      if (destroyed) return;
+      loadBackgrounds({ keepOnError: true });
+      if (characterKey && (!ids || ids.some(id => Number(id) === Number(characterKey)))) {
+        refreshAttempted = false;
+        loadPortrait();
+      }
+    },
     get backlog() { return backlog; },
     unmount() {
       if (destroyed) return;
