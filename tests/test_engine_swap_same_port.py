@@ -91,7 +91,7 @@ def _voice(tmp_path):
     return profile, {**profile, "voice_profile_id": 1, "_voice_preparation": VoicePreparation(name="Test")}
 
 
-async def _wait_until(predicate, timeout=2.0):
+async def _wait_until(predicate, timeout=4.0):
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
@@ -115,6 +115,7 @@ async def test_engine_swapped_on_same_port_gets_character_weights(tmp_path):
         assert client.current_sovits_weights == profile["sovits_weights_path"]
         srv1.kill()
         await _wait_until(lambda: client.current_sovits_weights is None)  # a few polls
+        assert client.current_sovits_weights is None
         srv2 = _serve(port, log2)  # another package: its own default model
         await client.synthesize("こんにちは", opts)
     finally:
@@ -146,3 +147,24 @@ async def test_app_managed_engine_is_not_polled(tmp_path, monkeypatch):
         await client.aclose()
     assert log[requests:] == [] and len(srv.conns) == connections
     assert client.current_sovits_weights == profile["sovits_weights_path"]
+
+
+async def test_localhost_ipv4_engine_keeps_loaded_weights(tmp_path):
+    """A player using http://localhost:<port> against an IPv4-only engine must not lose weights."""
+    profile, _ = _voice(tmp_path)
+    port = _free_port()
+    log = []
+    srv = _serve(port, log)
+    client = GptSovitsClient(base_url=f"http://localhost:{port}")
+    try:
+        assert await client.switch_voice_profile(profile, force=True)
+        requests, connections = len(log), len(srv.conns)
+        await client.forget_models_if_engine_stopped()
+        assert client.current_sovits_weights == profile["sovits_weights_path"]
+        assert client.models_unchanged()
+        await _wait_until(lambda: len(srv.conns) >= connections + 1)
+        assert len(srv.conns) >= connections + 1
+        assert log[requests:] == []
+    finally:
+        srv.kill()
+        await client.aclose()

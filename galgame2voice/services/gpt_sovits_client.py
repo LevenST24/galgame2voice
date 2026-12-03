@@ -470,7 +470,10 @@ class GptSovitsClient:
         port = url.port or (443 if url.scheme == "https" else 80)
         for _ in range(2):
             try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection(url.host, port), ENGINE_WATCH_CONNECT_TIMEOUT)
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(url.host, port, happy_eyeballs_delay=0.25),
+                    ENGINE_WATCH_CONNECT_TIMEOUT,
+                )
             except (OSError, asyncio.TimeoutError):
                 continue
             writer.close()
