@@ -141,6 +141,22 @@ test('real empty done offers retry while LOG stays open and reconciles the faile
   h.app.conversation.stop();
 });
 
+test('retrying a failed message from LOG keeps the new message the player is typing', async t => {
+  const h = setup(t); h.app.sendMessage('第一句');
+  await h.stream.requests[0].onEnd('', { error: '网络连接失败', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  assert.ok(h.getActive().messages.at(-1).failed);
+  h.app.adv.action('input');
+  const input = h.app.adv.textbox.inputElement, draft = '我想换个说法再问一次';
+  input.value = draft; input.dispatchEvent({ type: 'input' });
+  h.app.adv.action('log');
+  const retryBtn = h.app.adv.backlog.element.querySelectorAll('button').find(b => b.textContent === '重新发送');
+  assert.ok(retryBtn, 'LOG offers 重新发送'); retryBtn.click();
+  assert.equal(h.stream.requests.length, 2);
+  assert.equal(h.stream.requests[1].prompt, '第一句', 'the retry resends the failed message');
+  assert.equal(h.app.adv.textbox.draft, draft, 'the draft was not sent, so the retry keeps it');
+  h.app.conversation.stop();
+});
+
 test('stored advEnabled false opens in ADV and all session switches reuse the stage', async t => {
   const h = setup(t);
   const original = h.app.adv;

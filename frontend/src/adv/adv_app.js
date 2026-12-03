@@ -1021,7 +1021,9 @@ export function mountAdv(dom, deps) {
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
-    textbox.releaseInput(); textbox.setDraft(''); textbox.clearError();
+    textbox.releaseInput();
+    if (!event.retryOf) textbox.setDraft('');
+    textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     player.startTurn(turnId); stopStageReplay({ fadeMs: 0 }); syncControls();
     // Sending hides the input or removes the retry button that had focus. Focus
