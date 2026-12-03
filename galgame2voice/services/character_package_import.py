@@ -153,8 +153,9 @@ def detect_archive_format(archive_path: Path) -> str:
 
 
 # Names without the UTF-8 flag are in the zipping computer's code page. Simplified
-# Chinese Windows (GBK) is the most common source, then Japanese Windows (cp932).
-_LEGACY_ZIP_ENCODINGS = ("utf-8", "gb18030", "cp932")
+# Chinese Windows (GBK) is the most common source, then Japanese Windows (cp932)
+# and Traditional Chinese Windows (cp950, Big5).
+_LEGACY_ZIP_ENCODINGS = ("utf-8", "gb18030", "cp932", "cp950")
 _MAX_MANIFEST_PROBE_BYTES = 1024 * 1024
 _MAX_MANIFEST_PROBE_COUNT = 8
 
@@ -258,9 +259,11 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
             count += max((len(parts) - i for i in range(len(parts)) if "/".join(parts[i:]) in references), default=0)
         return count
 
-    if "cp932" in decoded and matches(decoded["cp932"]) > matches(decoded.get("gb18030", [])):
-        return "cp932"
-    return "gb18030"
+    best, score = "gb18030", matches(decoded.get("gb18030", []))
+    for enc in ("cp932", "cp950"):
+        if enc in decoded and (enc_score := matches(decoded[enc])) > score:
+            best, score = enc, enc_score
+    return best
 
 
 def _decode_zip_member_name(info: zipfile.ZipInfo, encoding: str = "gb18030") -> str:
