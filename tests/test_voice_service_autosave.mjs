@@ -178,6 +178,36 @@ test('a refused engine address is dropped when the settings close', async t => {
   assert.deepEqual(s.writes.at(-1), { audio_retention_minutes: 60 });
 });
 
+test('a refused engine address is dropped even if settings close while its save is in flight', async t => {
+  for (const trigger of [
+    s => s.dom.gParamSovitsUrl.dispatch('change'),
+    s => s.dom.gTgSave.dispatch('click'),
+  ]) {
+    let release;
+    let gated = true;
+    const s = fixture(t, {
+      refuseFullWidthColon: true,
+      saveGate: () => (gated ? new Promise(resolve => { release = resolve; }) : undefined),
+    });
+    await s.open();
+    // Closing the modal right after editing/saving can happen before the 400 response returns.
+    s.dom.gParamSovitsUrl.value = 'http://192.168.1.20：9880';
+    await s.dom.gParamSovitsUrl.dispatch('input');
+    trigger(s);
+    await settle();
+    closeModal(s.dom.globalModal);
+    gated = false;
+    release();
+    await settle();
+    await s.open();
+    assert.equal(s.dom.gParamSovitsUrl.value, 'http://127.0.0.1:9880');
+    await s.edit('gAudioRetention', '60');
+    assert.equal(s.stored.audio_retention_minutes, 60);
+    assert.deepEqual(s.writes.at(-1), { audio_retention_minutes: 60 });
+    closeModal(s.dom.globalModal);
+  }
+});
+
 test('the engine folder saves itself after typing or picking one', async () => {
   const puts = [];
   let selectedPath = 'D:/picked', putGate = null;
