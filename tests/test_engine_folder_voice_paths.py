@@ -6,6 +6,7 @@ folder, then re-selecting the engine folder."""
 import shutil
 from pathlib import Path
 
+import httpx
 import pytest
 
 from galgame2voice.config import get_settings
@@ -13,6 +14,7 @@ from galgame2voice.database.migrations import auto_heal_voice_profiles
 from galgame2voice.database.session import get_db
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.sovits_installation import write_sovits_directory_hint
+from galgame2voice.utils.audio_spec import resolve_reference_audio_path
 from galgame2voice.utils.path_guard import (
     get_effective_sovits_dir,
     resolve_existing_audio_path,
@@ -59,8 +61,25 @@ def _assert_voice_loads(row: tuple[str, str, str], engine: Path) -> None:
     assert Path(resolve_weight_file_path(gpt)) == engine / ENGINE_FILES[0]
     assert Path(resolve_weight_file_path(sovits)) == engine / ENGINE_FILES[1]
     assert resolve_existing_audio_path(ref) == engine / ENGINE_FILES[2]
+    assert Path(resolve_reference_audio_path(ref)) == engine / ENGINE_FILES[2]
     # What the engine is told to read for the voice's own reference clip.
     assert Path(GptSovitsClient._resolve_payload_ref_audio(ref, profile_resolved=True)) == engine / ENGINE_FILES[2]
+
+
+class _FileCheckingEngineServer:
+    """Rejects /set_* requests whose target file does not exist on disk, like api_v2.py."""
+
+    def __init__(self) -> None:
+        self.seen: dict[str, Path] = {}
+
+    async def handle_request(self, method: str, path: str, params=None, json_data=None) -> httpx.Response:
+        key = "refer_audio_path" if path == "/set_refer_audio" else "weights_path"
+        raw = (params or {}).get(key, "")
+        target = Path(raw)
+        if not raw or not target.is_file():
+            return httpx.Response(400, json={"message": "failed", "Exception": f"[Errno 2] No such file or directory: {raw!r}"})
+        self.seen[path] = target.resolve()
+        return httpx.Response(200, json={"message": "success"})
 
 
 @pytest.mark.asyncio
@@ -128,3 +147,44 @@ async def test_voice_outside_install_and_engine_keeps_its_paths(tmp_path, monkey
     assert await _stored_voice(heal=True) == tuple(stored)
     assert resolve_weight_file_path(stored[0]) == stored[0]
     assert resolve_existing_audio_path(stored[2]) is None
+    assert resolve_reference_audio_path(stored[2]) == stored[2]
+
+
+@pytest.mark.asyncio
+async def test_switch_voice_profile_resolves_moved_engine_ref_audio_before_heal(tmp_path, monkeypatch):
+    """Switching to a custom voice right after re-selecting the engine folder (before
+    startup auto-heal runs) must resolve /set_refer_audio to the moved engine clip."""
+    monkeypatch.delenv("GPT_SOVITS_DIR", raising=False)
+    old_app = tmp_path / "Galgame2Voice-1.4"
+    engine = old_app / "GPT-SoVITS"
+    _make_engine(engine)
+    _use_root(monkeypatch, old_app)
+    write_sovits_directory_hint(old_app, engine)
+    stored = [to_project_relative_path(str(engine / rel)) for rel in ENGINE_FILES]
+    await _store_voice(stored)
+
+    new_app = tmp_path / "Galgame2Voice-1.5"
+    shutil.copytree(old_app / "data", new_app / "data")
+    _use_root(monkeypatch, new_app)
+    write_sovits_directory_hint(new_app, engine)
+
+    gpt, sovits, ref = await _stored_voice(heal=False)
+    server = _FileCheckingEngineServer()
+    client = GptSovitsClient(server=server)
+    ok = await client.switch_voice_profile(
+        {
+            "id": 1,
+            "name": "mine",
+            "gpt_weights_path": gpt,
+            "sovits_weights_path": sovits,
+            "ref_audio_path": ref,
+            "prompt_text": "x",
+        }
+    )
+    assert ok is True, client.last_switch_error
+    resolved_engine = engine.resolve()
+    assert server.seen == {
+        "/set_gpt_weights": resolved_engine / ENGINE_FILES[0],
+        "/set_sovits_weights": resolved_engine / ENGINE_FILES[1],
+        "/set_refer_audio": resolved_engine / ENGINE_FILES[2],
+    }

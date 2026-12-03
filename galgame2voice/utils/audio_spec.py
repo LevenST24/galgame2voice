@@ -356,12 +356,19 @@ async def async_probe_audio_duration_seconds(
 def _locate_reference_file(path: str | Path) -> Path | None:
     """
     Locates existing reference audio file. Prioritizes project_file() over current
-    working directory for relative paths to avoid dependency on process workdir.
+    working directory for relative paths to avoid dependency on process workdir,
+    and falls back to a moved GPT-SoVITS engine folder for missing engine clips.
     """
     p = Path(path)
     if p.is_absolute():
-        return p if p.is_file() else None
-    return project_file(p) or (p if p.is_file() else None)
+        found = p if p.is_file() else None
+    else:
+        found = project_file(p) or (p if p.is_file() else None)
+    if found is not None:
+        return found
+    from galgame2voice.utils.path_guard import find_moved_engine_file
+
+    return find_moved_engine_file(path)
 
 
 def validate_reference_audio(
