@@ -520,6 +520,19 @@ await withToastEnv(async ({ toastRoot }) => {
   assert.match(toastRoot.children[0].dataset.msg, /角色包 ID 重复：ann/);
   passed++;
 }, { captureError: true });
+// The rescan endpoint prefixes every 500 with 「扫描角色包失败: 」; raw English or OS errors after that prefix still fall back.
+for (const detail of [
+  '扫描角色包失败: disk I/O error',
+  "扫描角色包失败: [WinError 5] Access is denied: 'characters'",
+]) {
+  await withToastEnv(async ({ toastRoot }) => {
+    globalThis.fetch = async url => (url === '/api/characters/rescan' ? response({ detail }, 500) : response({}));
+    await handleRescanCharacters();
+    assert.equal(toastRoot.children.length, 1);
+    assert.equal(toastRoot.children[0].dataset.msg, '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试');
+    passed++;
+  }, { captureError: true });
+}
 await withToastEnv(async ({ toastRoot, errors }) => {
   globalThis.fetch = async () => response({ detail: 'Internal engine error 500' }, 500);
   await createCustomVoice();
