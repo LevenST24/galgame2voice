@@ -87,6 +87,7 @@ class ChatRequest(BaseModel):
     ai_adaptive_voice: bool | None = Field(default=True, description="Whether AI-driven dynamic voice inference is enabled")
     outfit: str | None = Field(default=None, description="Active character outfit override")
     retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
+    resend: bool = Field(default=False, description="「重新发送」 of the last question, which may answer its unanswered row")
 
     @field_validator("outfit", mode="before")
     @classmethod
@@ -241,6 +242,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         reply_format="lines",
         outfit=req.outfit,
         retry_of_message_id=req.retry_of_message_id,
+        resend=req.resend,
     )
 
     return ChatStreamingResponse(
