@@ -510,7 +510,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     }
   });
   for (const kind of ['done', 'error', 'cancelled']) conversation.on(kind, event => {
-    const { error, kind: code, failedInline, originId, meta = {} } = event;
+    const { error, kind: code, failedInline, originId, meta = {}, withdrawnText } = event;
+    // The chat was deleted elsewhere: give back what the player typed unless they already typed more.
+    if (withdrawnText && advApp && !advApp.textbox.draft) advApp.textbox.setDraft(withdrawnText);
     if (error && !(failedInline && originId === state.activeId)) {
       const toastAction = needsModelSettings(error, code)
         ? { actionLabel: '配置对话模型', onAction: () => openGlobalSettings('models') }
@@ -1079,7 +1081,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   async function runSyncSessions(gen, { fromReturn = false } = {}) {
     const isStale = () => gen !== _syncSessionsGen;
     try {
-      const backendSessions = await fetchAllSessions();
+      /** @type {Set<string>} */
+      const deletedOnServer = new Set();
+      const backendSessions = await fetchAllSessions({ deletedIds: deletedOnServer });
       if (isStale()) {
         // Dropped because the user acted during the read: the list is still not applied,
         // so the home refresh reads it again, unless a newer read has taken over.
@@ -1104,6 +1108,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           lastMsg.failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
         }
       };
+      // Deleted on another device or tab. A chat the server merely lacks (an older database restored) stays.
+      if (deletedOnServer.size > 0) {
+        state.sessions = state.sessions.filter((s) => !deletedOnServer.has(s.id));
+        if (!state.sessions.some((s) => s.id === state.activeId)) state.activeId = state.sessions[0]?.id || null;
+      }
       if (backendSessions.length > 0) {
         const existingMap = new Map(state.sessions.map((s) => [s.id, s]));
         const merged = [];

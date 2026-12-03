@@ -76,12 +76,16 @@ export function forgetDeletedSessions(ids) {
   }
 }
 
-export async function fetchAllSessions() {
+/** @param {{ deletedIds?: Set<string> }} [options] deletedIds receives chats the server says were deleted. */
+export async function fetchAllSessions({ deletedIds } = {}) {
   const sessions = [];
   for (let offset = 0; ; offset += 200) {
     const page = await requestJson(`/api/chat/sessions?limit=200&offset=${offset}`);
     if (!Array.isArray(page.sessions)) throw new Error('对话列表无法读取，请重试。');
     sessions.push(...page.sessions);
+    if (deletedIds && Array.isArray(page.deleted_session_ids)) {
+      for (const id of page.deleted_session_ids) if (typeof id === 'string') deletedIds.add(id);
+    }
     if (!page.has_more) return sessions;
   }
 }

@@ -591,6 +591,10 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
     await conn.execute(
         "UPDATE voice_profiles SET text_lang = 'ja' WHERE text_lang <> 'ja' AND text_lang = prompt_lang;"
     )
+    # Chats deleted on one device, so another device drops its copy instead of restarting it empty.
+    await conn.execute(
+        "CREATE TABLE IF NOT EXISTS deleted_sessions (id TEXT PRIMARY KEY, deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);"
+    )
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:
