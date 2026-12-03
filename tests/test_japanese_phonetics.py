@@ -380,3 +380,212 @@ def test_a_bracketed_word_for_a_gesture_is_not_voiced(text, spoken):
 @pytest.mark.parametrize("text", ["（ちゅっ）", "（てへっ）", "なでなでして"])
 def test_a_sound_the_character_makes_is_still_voiced(text):
     assert normalize_japanese_for_tts(text) == text.strip("（）")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（頬を赤らめて）ありがとう", "ありがとう"), ("（小さく笑って）うん", "うん"),
+    ("（そっと手を握る）大丈夫", "大丈夫"), ("（耳元で囁く）好き", "好き"),
+    ("（頭を撫でる）よしよし", "よしよし"), ("（恥ずかしそうに目を伏せて）", ""),
+    ("（ぎゅっと抱きしめる）", ""), ("（少し照れて）", ""),
+])
+def test_a_bracketed_stage_direction_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", [
+    "（待って）", "（行かないで）", "（少しだけでいいから、そばにいて）", "（頭が痛い）", "（優しくしてね）",
+    "（頭を撫でてくれる？）",
+])
+def test_a_bracketed_line_that_is_speech_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("ふふっ（照）", "ふふっ"), ("えっ（焦）", "えっ"), ("うぅ（恥）", "うぅ"),
+    ("（驚）本当？", "本当？"), ("ありがとう（嬉）", "ありがとう"), ("そっか（悲…）", "そっか"),
+])
+def test_a_one_kanji_mood_mark_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("まあね（ドヤ）", "まあね"), ("（真顔）本当に？", "本当に？"), ("えへ（てへぺろ）", "えへ"),
+    ("（ドヤ顔）どう？", "どう？"), ("うん（困り顔）", "うん"), ("（涙目）ひどい……", "ひどい……"),
+    ("（遠い目）そうだね", "そうだね"), ("（ふくれっ面）もう", "もう"), ("（得意げ）でしょ？", "でしょ？"),
+    ("（棒読み）すごいすごい", "すごいすごい"),
+])
+def test_a_bracketed_look_or_tone_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", [
+    "（駄目）", "（三回目）", "（あなたの顔、見たい）", "（逃げて）", "（誰の顔？）", "（赤い目！）",
+])
+def test_a_spoken_bracket_ending_in_face_or_eye_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（ぼそっと）ばか", "ばか"), ("（ボソッと）ばか", "ばか"), ("（ぽつりと）寂しいな", "寂しいな"),
+    ("（ぽつり）寂しいな", "寂しいな"), ("（そっと）好き", "好き"), ("（にっこり）おはよう", "おはよう"),
+    ("（ニヤリ）へえ", "へえ"), ("（こっそり）内緒だよ", "内緒だよ"), ("（ほっと）よかった", "よかった"),
+])
+def test_a_bracket_that_is_only_a_manner_word_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（モノローグ）", ""), ("（回想）", ""), ("（内心）好き", "好き"), ("（心の中で）好き", "好き"),
+    ("（翌朝）おはよう", "おはよう"), ("（数分後）お待たせ", "お待たせ"), ("（電話越しに）もしもし", "もしもし"),
+])
+def test_a_bracketed_scene_or_voice_label_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（からかうように）へえ", "へえ"), ("（呆れたように）はぁ", "はぁ"), ("（いたずらっぽく）ふふ", "ふふ"),
+    ("（真剣な表情で）聞いて", "聞いて"), ("（ふと思い出したように）あ", "あ"),
+])
+def test_a_bracketed_manner_phrase_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（会えますように）", "（忘れないように）", "（いつものように）", "（どんな顔で会えばいいの）"])
+def test_a_spoken_wish_or_question_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text", ["（ちょっと）", "（きっと）", "（ずっと）", "（やっと）", "（もっと）", "（はっ）"])
+def test_a_spoken_adverb_or_gasp_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("乃愛（のあ）", "のあ"), ("（はい）", "はい"), ("（嫌だ）", "嫌だ"),
+])
+def test_a_bracket_with_more_than_one_kanji_still_follows_the_usual_rules(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（くすっと笑う）ふふ", "ふふ"), ("（にこっと笑って）うん", "うん"), ("（小さく微笑みながら）またね", "またね"),
+])
+def test_a_short_smiling_direction_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（そんなに笑う？）", "そんなに笑う？"), ("（ふふ、笑っちゃう）", "ふふ、笑っちゃう"),
+])
+def test_a_spoken_laugh_line_in_brackets_is_still_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（轻轻地笑了）ふふ", "ふふ"), ("（慢慢地伸出手）はい", "はい"), ("（小声地说）好き", "好き"), ("（悄悄地）", ""),
+])
+def test_a_chinese_manner_direction_in_a_japanese_line_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（意地悪）", "（地図）", "（人々）"])
+def test_a_japanese_word_with_di_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（そっぽを向く）ふん", "ふん"), ("（抱きしめる）大好き", "大好き"), ("（ドアを開ける）ただいま", "ただいま"),
+    ("（涙を拭う）ありがとう", "ありがとう"), ("（身を乗り出す）本当？", "本当？"),
+])
+def test_an_action_on_a_thing_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（抱きしめたい…）", "（ドアの向こうに誰かいる？）", "（窓、開けておいてね）", "（体が熱い）"])
+def test_a_thought_about_a_thing_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（くるっと回って）じゃあね", "じゃあね"), ("（ぷくっと頬を膨らませて）", ""), ("（ちらっとこちらを見て）", ""),
+    ("（ぺこりと頭を下げて）", ""), ("（ぽんと肩を叩いて）", ""), ("（すっと立ち上がる）", ""),
+    ("（上目遣いで）だめ？", "だめ？"), ("（立ち止まって）", ""), ("（駆け寄って）先輩！", "先輩！"),
+])
+def test_a_mimetic_direction_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（ちょっと待って）", "（じっとしてて）", "（もっと撫でて）"])
+def test_a_spoken_request_with_a_mimetic_word_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text.strip("（）")
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("こんにちは（你好）", "こんにちは"), ("ありがとう（中文：谢谢你）", "ありがとう"), ("（这是秘密）内緒だよ", "内緒だよ"),
+    ("おはよ（她揉了揉眼睛）", "おはよ"), ("（他看向窗外）綺麗だね", "綺麗だね"), ("（轻轻闭上眼）おやすみ", "おやすみ"),
+])
+def test_a_chinese_gloss_in_a_japanese_line_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["（秘密）", "（大丈夫）", "（没頭）"])
+def test_a_kanji_word_in_brackets_is_still_voiced(text):
+    assert normalize_japanese_for_tts(text) == text[1:-1]
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（誰？）", "誰？"),
+    ("（嘘！）", "嘘！"),
+    ("*私*が行くよ", "私が行くよ"),
+    ("*嘘*でしょ！？", "嘘でしょ！？"),
+])
+def test_punctuated_or_emphasized_single_kanji_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（ゆっくり！）", "ゆっくり！"),
+    ("コーヒー（ホット）", "コーヒーホット"),
+    ("秘薬（くすり）を飲んで", "くすりを飲んで"),
+    ("*ゆっくり*休んでね", "ゆっくり休んでね"),
+])
+def test_manner_word_preserves_punctuated_speech_loanwords_furigana_and_emphasis(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（乃爱？）", "のあ？"),
+    ("*乃爱*、おはよう", "のあ、おはよう"),
+])
+def test_simplified_galgame_name_in_brackets_or_asterisks_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("瞼（まぶた）が重い", "まぶたが重い"),
+    ("*優しく*してね", "優しくしてね"),
+    ("*小さく*見えるよ", "小さく見えるよ"),
+])
+def test_direction_prefix_without_following_verb_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（電話越しに？）", "電話越しに？"),
+    ("（えっ、翌朝？）", "えっ、翌朝？"),
+    ("*翌日*また会おうね", "翌日また会おうね"),
+    ("*内心*すごく嬉しいよ", "内心すごく嬉しいよ"),
+])
+def test_punctuated_or_emphasized_scene_label_words_stay_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（意味深？）", "意味深？"),
+    ("（棒読み！）", "棒読み！"),
+    ("*棒読み*だよ！", "棒読みだよ！"),
+    ("*寝顔*が可愛い", "寝顔が可愛い"),
+])
+def test_punctuated_or_emphasized_look_cues_stay_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+

@@ -60,6 +60,56 @@ STAGE_CUE_ACTION_PATTERN = re.compile(
     r'(?:心の声|心の叫び|心のつぶやき|独り言|ナレーション|効果音|雷鳴)$',
     re.IGNORECASE
 )
+_RE_JA_SCENE_LABEL = re.compile(
+    r'(?:心の中で|内心|独白|モノローグ|回想|場面転換|翌朝|翌日|数分後|数時間後|数日後|電話越しに)$'
+)
+
+# （頬を赤らめて） （そっと手を握る） （耳元で囁く） （恥ずかしそうに目を伏せて）: a body part, a
+# manner word or a mimetic one like くるっと, or a step like 駆け寄, then a verb that ends the bracket.
+# Spoken brackets either start otherwise （待って） （行かないで） or carry a comma or a sentence end
+# （少しだけでいいから、そばにいて）.
+_RE_JA_DIRECTION_START = re.compile(
+    r'^(?:頬|頭|耳|肩|胸|髪|唇|指|腕|背中|額|鼻|瞼|まぶた|涙|袖|身を|体を|そっぽ|ドア|扉|窓|抱き|上目遣い|立ち止ま|駆け寄|歩み寄|そっと|少し|小さく|ぎゅっと|優しく|静かに|軽く|(?:くるっ|くるり|ぷくっ|ぷくー|ぷうっ|ぷいっ|ちらっ|ちらり|じっ|じーっ|ぱっ|ぱあっ|ぺこっ|ぺこり|ふわっ|すっ|こくっ|こくり|びくっ|びくり|ぴくっ|きゅっ|むすっ|ぽん)と(?!し)|[^、。！？!?…]{1,6}そうに)'
+)
+_RE_JA_DIRECTION_END = re.compile(r'(?:[てでるくむすぐぶつうた]|ながら)$')
+_RE_ONE_KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
+# A short look on the face: （真顔） （ドヤ顔） （困り顔） （涙目） （遠い目） （ふくれっ面）.
+_RE_JA_FACE_LOOK = re.compile(r'^[^、。！？!?…]{0,4}(?:顔|っ面|[い白半涙]目)$')
+# Looks and tones said with げ / and short net-speak marks: （得意げ） （ドヤ） （てへぺろ） （棒読み）.
+_JA_LOOK_CUES = frozenset({
+    "得意げ", "不満げ", "自慢げ", "満足げ", "不安げ", "寂しげ", "悲しげ", "楽しげ", "嬉しげ",
+    "ドヤ", "どや", "ドヤァ", "てへぺろ", "テヘペロ",
+    "半泣き", "号泣", "泣き笑い", "意味深", "棒読み", "うるうる", "ウルウル",
+})
+# A bracket that is only a manner adverb: （ぼそっと） （ぽつりと） （にっこり） （そっと） （ボソリ）.
+# Short mimetic words need their と, since （はっ） and （ほっ） are voiced gasps; ちょっと, きっと,
+# ずっと and やっと are spoken words and are not listed.
+_RE_JA_MANNER_ADVERB = re.compile(
+    r'(?:(?:ぼそっ|ぽつっ|にこっ|にやっ|くすっ|ちらっ|じっ|じーっ|そっ|さらっ|しれっ|ぎゅっ|きゅっ|ぷいっ|むすっ'
+    r'|くるっ|ぺこっ|こくっ|びくっ|ぴくっ|ふわっ|くすり)と'
+    r'|(?:ぼそり|ぼそぼそ|ぽつり|ぽつりぽつり|にこり|にっこり|にやり|ちらり|くるり|ぺこり|こくり|びくり'
+    r'|こっそり|ゆっくり|きっぱり|しみじみ|おずおず|もごもご)と?'
+    r'|穏やかに|淡々と|ぶっきらぼうに)'
+)
+_RE_JA_SHORT_MIMETIC_TO = re.compile(r'(?:はっ|ほっ|すっ|ぱっ|ふっ)と')
+_RE_PURE_KATAKANA = re.compile(r'^[\u30a1-\u30fa\u30fc]+$')
+# A short bracket that ends in a manner phrase: （からかうように） （呆れたように） （いたずらっぽく）
+# （真剣な表情で） （甘えた声で）. 会えますように (a wish) and 忘れないように (a reminder) stay voiced.
+_RE_JA_MANNER_PHRASE_END = re.compile(r'(?:[たうるく]ように|っぽく|(?:表情|顔|声|目|口調|笑顔|様子)で)$')
+# A short bracket that ends in smiling or laughing: （くすっと笑う） （にこっと笑って） （小さく微笑みながら）.
+_RE_JA_SMILE_ACTION_END = re.compile(r'(?:笑う|笑って|笑った|笑いながら|微笑む|微笑んで|微笑みながら)$')
+# A Chinese manner adverb in a bracket with no kana: （轻轻地笑了） （慢慢地伸出手） （小声地说）.
+# Japanese words with 地 (意地悪, 地図) neither double the char before it nor go on to one of these verbs.
+_RE_ZH_MANNER_DIRECTION = re.compile(
+    r'(.)\1地|地(?:说|笑|看|点头|摇头|低下|抬起|走|转|望|叹|眨|伸|拉|握|抱|摸|靠|凑)'
+)
+# Simplified-only characters that Japanese never writes (你, 这, 们, 说, 吗 ...), and the ones
+# a Chinese narration line uses: （她揉了揉眼睛） （他看向窗外） （轻轻闭上眼）.
+_RE_ZH_ONLY_CHAR = re.compile(
+    r'[你们这说么吗呢吧啊呀嘛话谢请欢对让给爱还过时见觉该样现实为东认识关开问题发头种车书买卖电脑网译'
+    r'她窗睛脸轻叹闭睁紧视线边进动两从门气摇转显难应记别听讲红]'
+)
+_RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa]')
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
 STAGE_CUE_EXACT_SET = {
@@ -152,6 +202,7 @@ _RE_BRACKET_STRIP_EDGES = re.compile(r"^[（(【\[〖〔*]+|[)）】\]〖〔*]+$
 _RE_PUNCT_ELLIPSIS_STRIP = re.compile(r'[。！？!?….~〜 　\-\*]+')
 _RE_EMOTION_CANDIDATE_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 _RE_TERMINAL_PUNCT_CHECK = re.compile(r'[。！？!?…]')
+_RE_SENTENCE_END_PUNCT = re.compile(r'[。！？!?]')
 _RE_ACTION_ASTERISK = re.compile(r'(?<!\*)\*([^*]{1,35})\*(?!\*)')
 _RE_BRACKET_CUES = re.compile(r'[（\(\[【〖〔\*]([^）\)\]】〗〕\*]{1,30})[）\)\]】〗〕\*]')
 VOCAL_CHAR_PATTERN = re.compile(
@@ -236,7 +287,7 @@ def _is_bracket_laugh(text: str) -> bool:
     return _RE_BRACKET_LAUGH.fullmatch(_fold_katakana_to_hiragana(text)) is not None
 
 
-def is_spoken_dialogue_inside_brackets(content: str) -> bool:
+def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = False) -> bool:
     """
     Determines if bracketed content is actually spoken dialogue or character thought (which should be voiced)
     rather than a silent stage direction or action cue (which should be stripped).
@@ -257,11 +308,33 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     # Bare string without surrounding punctuation / ellipses / whitespace
     c_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', c).strip()
 
+    # One kanji alone in brackets is a mood mark like （照） （焦） （驚）, never a spoken line.
+    if not is_asterisk and not _RE_SENTENCE_END_PUNCT.search(c) and _RE_ONE_KANJI.fullmatch(c_bare):
+        return False
+    if not is_asterisk and (
+        (not _RE_SENTENCE_END_PUNCT.search(c) and c_bare in _JA_LOOK_CUES)
+        or _RE_JA_FACE_LOOK.fullmatch(c)
+    ):
+        return False
+    if not is_asterisk and not _RE_TERMINAL_PUNCT_CHECK.search(c):
+        c_hira = _fold_katakana_to_hiragana(c_bare)
+        if _RE_JA_MANNER_ADVERB.fullmatch(c_hira) or (
+            not _RE_PURE_KATAKANA.fullmatch(c_bare) and _RE_JA_SHORT_MIMETIC_TO.fullmatch(c_hira)
+        ):
+            return False
+
     # Strip exact action cue nouns/phrases across Japanese and Chinese.
     # Longer laughs (わははっ, うふふっと, フフフ, うふふっ…) are cues too, in any position.
     if c in STAGE_CUE_EXACT_SET or c_bare in STAGE_CUE_EXACT_SET:
         return False
     if _is_bracket_laugh(c) or _is_bracket_laugh(c_bare):
+        return False
+    if (
+        len(c_bare) <= 12
+        and "、" not in c
+        and not _RE_TERMINAL_PUNCT_CHECK.search(c)
+        and (_RE_JA_SMILE_ACTION_END.search(c_bare) or _RE_JA_MANNER_PHRASE_END.search(c_bare))
+    ):
         return False
     if _is_bracket_onomatopoeia_cue(c) or _is_bracket_onomatopoeia_cue(c_bare):
         return False
@@ -277,6 +350,30 @@ def is_spoken_dialogue_inside_brackets(content: str) -> bool:
     if (STAGE_CUE_ACTION_PATTERN.search(c) or STAGE_CUE_ACTION_PATTERN.search(c_bare)) and (
         len(c_bare) < 20 and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or "心の声" in c_bare or len(c_bare) <= 8)
     ):
+        return False
+
+    if (
+        not is_asterisk
+        and "、" not in c
+        and not _RE_SENTENCE_END_PUNCT.search(c)
+        and len(c_bare) <= 8
+        and _RE_JA_SCENE_LABEL.search(c_bare)
+    ):
+        return False
+
+    if (
+        len(c_bare) < 20
+        and "、" not in c
+        and not _RE_TERMINAL_PUNCT_CHECK.search(c)
+        and (m_dir := _RE_JA_DIRECTION_START.search(c_bare))
+        and _RE_JA_DIRECTION_END.search(c_bare, m_dir.end())
+    ):
+        return False
+
+    if len(c_bare) <= 15 and not _RE_KANA.search(c_bare) and _RE_ZH_MANNER_DIRECTION.search(c_bare):
+        return False
+    # A Chinese gloss in a Japanese line: こんにちは（你好）, ありがとう（中文：谢谢）.
+    if not _RE_KANA.search(c_bare) and _RE_ZH_ONLY_CHAR.search(normalize_galgame_names_and_readings(c_bare)):
         return False
 
     # If it matches common Chinese stage direction action verbs and modifier suffixes
@@ -383,7 +480,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
         if _RE_INNER_VOICE_LABEL_START.match(inside):
             monologue = _RE_INNER_VOICE_LABEL_START.sub('', inside).strip()
             return monologue if has_vocal_text(monologue) else ""
-        if is_spoken_dialogue_inside_brackets(inside):
+        if is_spoken_dialogue_inside_brackets(inside, is_asterisk=True):
             return inside
         return ""
 
