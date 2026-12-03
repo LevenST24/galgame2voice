@@ -301,6 +301,17 @@ for (const [label, profile, speed] of [
   });
 }
 
+test('home newWith does not bind a character deleted after the draft picked it', async t => {
+  storedState.sessions = [{ id: 'old_home', settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 7 }, messages: [] }];
+  storedState.activeId = 'old_home';
+  const h = setup(t, { callbacks: { state: storedState, getActive: storedActive, getSession: storedSession,
+    getVoiceProfiles: () => [{ id: 7, name: '角色甲' }] } });
+  const created = h.app.actions.startNewWith({ voiceProfileId: 8, advBackground: 'fake/sea', advBgTime: 'evening' });
+  assert.equal(created.settings.voiceProfileId, null);
+  assert.equal(created.settings.advBackground, 'fake/sea'); assert.equal(created.settings.advBgTime, 'evening');
+  await tick();
+});
+
 test('real startup wiring silences both startup switches and all-session entry retries with an ADV status action', async t => {
   // Fixed times keep 全部会话 in this order; times filled in at load can land a millisecond apart.
   const sessions = [{ id: 'startup_home', title: '假启动会话', updatedAt: 2000, settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 },
@@ -2595,7 +2606,7 @@ for (const c of [
         ? Response.json({ profiles: c.profiles, active_profile_id: c.activeProfileId })
         : Response.json({ backgrounds: [] }),
     });
-    await tick();
+    await fetchVoiceProfiles();
     const created = h.app.actions.startNew();
     for (const [k, v] of Object.entries(c.expected)) assert.equal(created.settings[k], v, k);
     if (c.switchTo) {
