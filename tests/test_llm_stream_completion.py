@@ -452,7 +452,7 @@ async def test_json_200_transient_read_error_retries_before_yielding(monkeypatch
 
     class _FailingStream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            raise httpx.ReadTimeout("timed out reading json body")
+            raise httpx.RemoteProtocolError("Server disconnected while sending the json body")
             yield b""
 
     attempts = 0
