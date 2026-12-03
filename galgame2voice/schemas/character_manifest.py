@@ -160,7 +160,9 @@ def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
     # Imported here: the character manager imports this module.
     from galgame2voice.services.character_manager import CharacterManager
 
-    pkg = CharacterManager(char_dir.parent)._load_and_validate_package(char_dir, manifest_path)
+    pkg = CharacterManager(char_dir.parent)._load_and_validate_package(
+        char_dir, manifest_path, package_only=True
+    )
     return pkg.is_valid, pkg.validation_errors
 
 

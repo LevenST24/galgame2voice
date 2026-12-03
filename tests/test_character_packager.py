@@ -54,3 +54,32 @@ def test_validate_rejects_a_package_the_app_would_reject(tmp_path, monkeypatch, 
     assert cmd_validate(pkg) == 1
     assert "内容重复" in capsys.readouterr().err
     assert cmd_pack(pkg, tmp_path / "dist" / "pkg.zip") == 1
+
+
+@pytest.mark.parametrize("audio_rel,place_in_audio_dir", [
+    ("gentle.wav", True),
+    ("characters/pkg/gentle.wav", False),
+])
+def test_validate_rejects_audio_outside_the_package_folder(
+    tmp_path, monkeypatch, capsys, audio_rel, place_in_audio_dir
+):
+    from galgame2voice.config import get_settings
+
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    pkg = tmp_path / "characters" / "pkg"
+    pkg.mkdir(parents=True)
+    if place_in_audio_dir:
+        audio_dir = get_settings().audio_dir
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        _wav(audio_dir / "gentle.wav")
+    else:
+        _wav(pkg / "gentle.wav")
+    (pkg / "manifest.json").write_text(json.dumps({
+        "id": "pkg", "name": "Pkg",
+        "emotions": {"gentle": {"audio": audio_rel, "text": "x", "lang": "ja"}},
+    }), encoding="utf-8")
+
+    assert cmd_validate(pkg) == 1
+    assert "参考音频不存在" in capsys.readouterr().err
+    assert cmd_pack(pkg, tmp_path / "dist" / "pkg.zip") == 1
