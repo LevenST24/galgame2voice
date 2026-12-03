@@ -62,7 +62,7 @@ function setupView() {
   view.setModel(model);
   const motion = spriteLayer.children[0].children[0];
   return {
-    view, model, spriteLayer, fxLayer, faceSlot, imageOptions, flushRaf, waitForRaf, motion,
+    view, model, spriteLayer, fxLayer, faceSlot, imageOptions, flushRaf, waitForRaf, rafQueue, motion,
     stage: [motion.children[0], motion.children[1]],
     face: [faceSlot.children[0], faceSlot.children[1]],
     async commit(input, options) {
