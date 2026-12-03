@@ -1363,6 +1363,10 @@ async function handleSaveSessionSettings() {
   try {
     // Saving now would cancel the page's re-read after the player came back and post its old copy.
     await _callbacks.waitForSessionRefresh?.();
+    if (!state.sessions.includes(s)) {
+      showToast('当前会话已不存在，设置未保存。', 'error');
+      return;
+    }
     if (_dom.sVoice.value === '__custom__') {
       const isFirstUseUntouchedCustom = !voiceProfiles.length
         && !s.settings?.voiceProfileId

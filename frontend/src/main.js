@@ -394,11 +394,37 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           const entry = (data?.characters || []).find(c => Number(c?.id) === Number(id));
           return entry?.affection?.affection_level ?? null;
         },
-        saveSettings: function saveSettings(patch, { confirm = false } = {}) {
+        saveSettings: (patch, { confirm = false } = {}) => {
+          const session = getActive();
+          if (!session) throw new Error('当前没有可保存的会话。');
+          const apply = () => {
+            if (!state.sessions.includes(session)) {
+              throw new Error('当前会话已不存在，设置未保存。');
+            }
+            ++_syncSessionsGen;
+            session.settings = pickSettings({ ...session.settings, ...patch }, DEFAULT_SESSION_SETTINGS);
+            session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
+            const version = (session.unconfirmedSettingsVersion || 0) + 1;
+            session.unconfirmedSettingsVersion = version;
+            saveState();
+            if (storageChangedByAnotherPage()) {
+              if (confirm) return Promise.reject(new Error(getStorageStatus().message));
+              return;
+            }
+            const confirmation = persistSession(session).then((res) => {
+              if (session.unconfirmedSettingsVersion === version) {
+                delete session.unconfirmedSettingsVersion;
+                saveState();
+              }
+              return res;
+            });
+            if (confirm) return confirmation;
+            confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
+          };
           // A save now would cancel the return refresh and post this page's old copy of the session.
           if (returnRefresh) {
             const later = returnRefresh.then(() => {
-              const result = saveSettings(patch, { confirm });
+              const result = apply();
               updateControls();
               return result;
             });
@@ -406,27 +432,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             later.catch(error => showToast(error?.message || String(error), 'error'));
             return;
           }
-          const session = getActive();
-          if (!session) throw new Error('当前没有可保存的会话。');
-          ++_syncSessionsGen;
-          session.settings = pickSettings({ ...session.settings, ...patch }, DEFAULT_SESSION_SETTINGS);
-          session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
-          const version = (session.unconfirmedSettingsVersion || 0) + 1;
-          session.unconfirmedSettingsVersion = version;
-          saveState();
-          if (storageChangedByAnotherPage()) {
-            if (confirm) return Promise.reject(new Error(getStorageStatus().message));
-            return;
-          }
-          const confirmation = persistSession(session).then((res) => {
-            if (session.unconfirmedSettingsVersion === version) {
-              delete session.unconfirmedSettingsVersion;
-              saveState();
-            }
-            return res;
-          });
-          if (confirm) return confirmation;
-          confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
+          return apply();
         },
         onSettingsSaveError: (error, origin) => showToast(`会话「${origin?.title || '原会话'}」的聊天体验尚未确认保存：${error?.message || error}。请重新打开聊天体验并保存。`, 'error'),
         toggleVoice: () => toggleVoiceMode(),
@@ -1018,13 +1024,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
 
   let recordingsPruned = false;
   // 同步后端 SQLite 会话列表及历史消息（generation counter 防止过期结果覆盖用户新建会话）
-  function syncSessionsFromBackend() {
+  function syncSessionsFromBackend(options) {
     const gen = ++_syncSessionsGen;
-    const promise = runSyncSessions(gen);
+    const promise = runSyncSessions(gen, options);
     sessionSyncInFlight = { gen, promise };
     return promise;
   }
-  async function runSyncSessions(gen) {
+  async function runSyncSessions(gen, { fromReturn = false } = {}) {
     const isStale = () => gen !== _syncSessionsGen;
     try {
       const backendSessions = await fetchAllSessions();
@@ -1036,6 +1042,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         return false;
       }
       const prevActiveId = state.activeId;
+      const prevVoiceId = state.sessions.find((s) => s.id === prevActiveId)?.settings?.voiceProfileId ?? null;
       // 保存设置尚未确认时本机已记录标记。刷新后保留本机设置并补发，不要用服务端旧设置盖掉它。
       const unconfirmedLocalSessions = [];
       const markInterruptedPrompt = (session, serverCount = 0) => {
@@ -1168,8 +1175,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       if (carryDraft && advApp && !advApp.textbox.draft) {
         advApp.textbox.setDraft(carryDraft);
       }
-      ensureSessionVoice(getActive(), { silent: true });
-      if (!homeOpen && window.innerWidth > 820) advApp?.textbox.inputElement?.focus();
+      const active = getActive();
+      const voiceChanged = prevActiveId !== state.activeId
+        || prevVoiceId !== (active?.settings?.voiceProfileId ?? null);
+      if (!fromReturn || voiceChanged) ensureSessionVoice(active, { silent: true });
+      if (!fromReturn && !homeOpen && window.innerWidth > 820) advApp?.textbox.inputElement?.focus();
       Promise.resolve(ensureProvidersLoaded()).catch(() => {});
       return true;
     } catch (err) {
@@ -1201,7 +1211,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // Another device (its own browser storage) may have changed this session while the page was
   // away. Re-read the server on return, or the next save posts this page's old copy of every setting.
   const RETURN_REFRESH_AFTER_MS = 5000;
-  let awaySince = 0;
+  let awaySince = document.visibilityState === 'hidden' ? Date.now() : 0;
   const leavePage = () => { if (!awaySince) awaySince = Date.now(); };
   const returnToPage = () => {
     const away = awaySince ? Date.now() - awaySince : 0;
@@ -1209,7 +1219,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
     // A reply in progress, an open editor or another tab of this browser keeps its own handling.
     if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen || storageChangedByAnotherPage()) return;
-    const refresh = syncSessionsFromBackend().catch(() => false)
+    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
       .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
     returnRefresh = refresh;
   };
