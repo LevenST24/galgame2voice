@@ -87,7 +87,10 @@ def _rmtree_force(path: Path) -> None:
 
     def _clear_ro(func: Any, target: str, _exc: Any) -> None:
         try:
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            st = os.lstat(target)
+            if not stat.S_ISLNK(st.st_mode):
+                needed = stat.S_IRWXU if stat.S_ISDIR(st.st_mode) else (stat.S_IRUSR | stat.S_IWUSR)
+                os.chmod(target, stat.S_IMODE(st.st_mode) | needed)
             func(target)
         except OSError:
             pass

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import tarfile
 import wave
 import zipfile
@@ -339,6 +340,34 @@ async def test_failed_overwrite_keeps_backup_and_cleans_temp_when_folder_cannot_
     assert json.loads((backups[0] / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
     assert not list(pkg_dir.glob("natsume-*"))
     _assert_temp_empty()
+
+
+def test_rmtree_force_keeps_directory_execute_bit_when_removal_fails(tmp_path, monkeypatch):
+    """On POSIX, stripping +x from a directory that cannot be removed breaks subsequent scans with EACCES."""
+    pkg_dir = tmp_path / "natsume"
+    pkg_dir.mkdir()
+    (pkg_dir / "held.pth").write_bytes(b"z")
+
+    real_unlink, real_chmod = os.unlink, os.chmod
+    dir_modes: list[int] = []
+
+    def held_unlink(path, *args, **kwargs):
+        if Path(path).name == "held.pth":
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real_unlink(path, *args, **kwargs)
+
+    def record_chmod(path, mode, *args, **kwargs):
+        if Path(path).resolve() == pkg_dir.resolve():
+            dir_modes.append(mode)
+        return real_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", held_unlink)
+    monkeypatch.setattr(os, "chmod", record_chmod)
+    monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)
+
+    cpi._rmtree_force(pkg_dir)
+
+    assert dir_modes and all(mode & stat.S_IRWXU == stat.S_IRWXU for mode in dir_modes)
 
 
 @pytest.mark.asyncio
