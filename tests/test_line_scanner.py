@@ -683,6 +683,21 @@ def test_markdown_bold_adjacent_to_digits_and_multiple_spans():
     line, _ = validate_line({"zh": "用**Python**3，还有**重点**！", "ja": "x", "emotion": "happy"})
     assert line.zh == "用**Python**3，还有重点！"
 
+    # Same when the ambiguous alnum**alnum boundary is on the opening side of the first span.
+    line, _ = validate_line(
+        {
+            "zh": "跑了5**km**，**真的**好累！",
+            "ja": "今日は3**D**映画で、**本当**に楽しみ！",
+            "emotion": "happy",
+        }
+    )
+    assert line.zh == "跑了5**km**，真的好累！"
+    assert line.ja == "今日は3**D**映画で、本当に楽しみ！"
+
+    line, _ = validate_line({"zh": "PS**5**，**好想玩**，**真的**！", "ja": "2**3是**8**！", "emotion": "happy"})
+    assert line.zh == "PS**5**，好想玩，真的！"
+    assert line.ja == "2**3是8！"
+
 
 @pytest.mark.parametrize(
     "raw",
