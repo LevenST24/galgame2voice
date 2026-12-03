@@ -47,7 +47,10 @@ def _has_unnegated_keyword(text: str, keywords: list[str]) -> bool:
 # even one whose name merely contains 夏目 (夏目贵志, "Natsume Rin").
 _LORE_CHARACTER_KEYS = frozenset(
     identity_key(name)
-    for name in ("四季夏目", "夏目", "四季ナツメ", "ナツメ", "四季なつめ", "なつめ", "Natsume", "Shiki Natsume")
+    for name in (
+        "四季夏目", "夏目", "四季ナツメ", "ナツメ", "四季なつめ", "なつめ",
+        "Natsume", "Shiki Natsume", "Natsume Shiki",
+    )
 )
 
 

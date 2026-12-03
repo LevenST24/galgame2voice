@@ -354,7 +354,13 @@ class TestCharacterLoreKeywords:
             1, ["base_turn", "base_interaction (+1)"],
         )
 
-    @pytest.mark.parametrize("name", ["四季夏目", "夏目", "四季ナツメ", "Natsume", "四季なつめ", "Shiki Natsume", "四季夏目（Natsume）"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "四季夏目", "夏目", "四季ナツメ", "Natsume", "四季なつめ",
+            "Shiki Natsume", "Natsume Shiki", "四季夏目（Natsume）", "四季夏目（Natsume Shiki）",
+        ],
+    )
     def test_natsume_keeps_her_keyword_bonus(self, affection_service, name):
         points, reasons = affection_service.calculate_turn_points("今天去兼职了", character_name=name)
         assert points == 1 + 3
