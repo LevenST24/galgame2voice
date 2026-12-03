@@ -425,8 +425,10 @@ def _is_portrait_manifest(cur_dir: Path, manifest_file: Path, depth: int) -> boo
 
 def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
+    saw_background_pack = False
 
     def _walk(cur_dir: Path, depth: int) -> None:
+        nonlocal saw_background_pack
         manifest_file = cur_dir / "manifest.json"
         if manifest_file.is_file() and not _is_portrait_manifest(cur_dir, manifest_file, depth):
             try:
@@ -434,10 +436,8 @@ def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> lis
             except Exception:
                 raw = None
             if isinstance(raw, dict) and isinstance(raw.get("backgrounds"), list) and "emotions" not in raw:
-                raise HTTPException(
-                    422,
-                    "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
-                )
+                saw_background_pack = True
+                return
             found.append(
                 (_resolve_folder_name(filename, cur_dir) if depth == 0 else _resolve_folder_name(cur_dir.name), cur_dir)
             )
@@ -449,6 +449,11 @@ def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> lis
                 _walk(child, depth + 1)
 
     _walk(extract_dir, 0)
+    if not found and saw_background_pack:
+        raise HTTPException(
+            422,
+            "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
+        )
     if not found:
         raise HTTPException(422, _missing_package_detail(filename))
     seen: set[str] = set()
