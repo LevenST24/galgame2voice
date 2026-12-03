@@ -181,3 +181,29 @@ async def test_rescan_of_a_hand_copied_package_keeps_the_own_voice(tmp_path, mon
         saved = await client.put(f"/api/characters/{own_id}/system-prompt", json={"system_prompt": "再改一次"})
         assert saved.status_code == 200, saved.text
         assert saved.json()["manifest_path"] is None
+
+
+@pytest.mark.asyncio
+async def test_replace_only_marks_the_replaced_voice_not_other_alias_own_voices(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        id_name = await _create_own_voice(client, tmp_path, "爱丽丝")
+        id_alias = await _create_own_voice(client, tmp_path, "alice")
+        res = await _import(client, same_name="replace")
+        assert res.status_code == 200, res.text
+        assert res.json()["imported"][0]["profile_id"] == id_name
+        async with get_db() as conn:
+            alias_row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (id_alias,))).fetchone()
+        assert alias_row["package_id"] is None
+
+        # When the package later renames itself, the untouched alias own voice must not be overwritten as the package's row.
+        manifest_path = tmp_path / "characters" / "a" / "manifest.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["name"] = "爱丽丝·新"
+        manifest_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        rescan = await client.post("/api/characters/rescan")
+        assert rescan.status_code == 200, rescan.text
+        profiles = await _profiles(client)
+        assert profiles[id_name]["name"] == "爱丽丝·新"
+        assert profiles[id_alias]["name"] == "alice（自建）"
+        assert profiles[id_alias]["system_prompt"] == "我自己写的人设"

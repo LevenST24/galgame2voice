@@ -890,6 +890,16 @@ async def import_character_archive_file(
                                 "missing_voice_weights": await asyncio.to_thread(_package_missing_voice_weights, pkg),
                             }
                         )
+                    if same_name == "replace" and clashes:
+                        taken_ids = {item["profile_id"] for item in imported_items}
+                        unclaimed = [c for c in clashes if c["profile_id"] not in taken_ids]
+                        for clash in unclaimed:
+                            await conn.execute(
+                                "UPDATE voice_profiles SET package_id = ? WHERE id = ?;",
+                                (clash["snap"].get("package_id"), clash["profile_id"]),
+                            )
+                        if unclaimed:
+                            await conn.commit()
             except (_ImportValidationError, DuplicateCharacterId, HTTPException) as exc:
                 await await_protected(_undo())
                 raise HTTPException(422, str(getattr(exc, "detail", exc))) from exc
