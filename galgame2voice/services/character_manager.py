@@ -75,6 +75,24 @@ def format_invalid_package_warning(invalid_packages: list[CharacterPackage]) -> 
     return "".join(items)
 
 
+def format_shared_name_warning(valid_packages: list[CharacterPackage]) -> str | None:
+    """Chinese notice for valid packages whose display names collide; only one of them can be listed."""
+    groups: dict[str, list[CharacterPackage]] = {}
+    for pkg in sorted(valid_packages, key=lambda p: p.folder.name):
+        key = identity_key(pkg.name)
+        if key:
+            groups.setdefault(key, []).append(pkg)
+    items = []
+    for group in groups.values():
+        if len(group) > 1:
+            folders = "".join(f"「{pkg.folder.name}」" for pkg in group)
+            items.append(
+                f"角色包{folders}的角色名都是「{group[0].name}」，请修改其中一个 manifest.json 中的 name，"
+                "然后到「设置中心 → 角色与会话」点「扫描」。"
+            )
+    return "".join(items) or None
+
+
 class CharacterManager:
     """
     Singleton service that discovers character packages, validates manifests
@@ -185,7 +203,11 @@ class CharacterManager:
         invalid_packages: list[CharacterPackage],
     ) -> None:
         identity_index = CharacterIndex(packages.values())
-        catalog_warning = format_invalid_package_warning(invalid_packages)
+        warnings = (
+            format_invalid_package_warning(invalid_packages),
+            format_shared_name_warning([pkg for pkg in packages.values() if pkg.is_valid]),
+        )
+        catalog_warning = "".join(w for w in warnings if w) or None
         with self._catalog_lock:
             self.characters_dir = characters_dir
             self._packages = packages
