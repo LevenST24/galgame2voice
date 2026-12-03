@@ -108,10 +108,12 @@ class TestRenderLinesContract:
     def test_fewer_than_two_poses_keep_exact_contract(self, poses):
         expected = (
             "【输出格式】请始终只输出如下 JSON，不要包含 Markdown 标记或多余文字：\n"
-            '{"tts": {"speed": 1.05, "temp": 0.95, "emotion": "gentle"}, "lines": ['
+            '{"lines": ['
             '{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
             '"emotion": "gentle", "act": {"face": "表情标签"}}]}\n'
             f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {'|'.join(EMOTIONS)}。\n"
+            "tts 可省略：省略时每句按自己的情绪自动调节语速和语气；只有整段需要统一语气时才写在 lines 前，"
+            '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。\n'
             "act 可省略；不要输出 index、audio、outfit 或 pose。\n"
             "face 通常每行都给出，只能取：微笑、生气。\n"
             f"motion 很少使用，大多数行不写；允许值：{'、'.join(MOTIONS)}。\n"
@@ -179,7 +181,6 @@ class TestFormatLinesTurn:
 
         payload = json.loads(raw)
         assert payload == {
-            "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
             "lines": [
                 {"zh": "早上好。", "ja": "おはよう。", "emotion": "happy", "act": {"face": "微笑", "motion": "nod"}},
                 {"zh": "再见。", "ja": "さようなら。", "emotion": "gentle", "act": {}},
@@ -204,8 +205,12 @@ class TestFormatLinesTurn:
         assert all(line["act"] == {} for line in payload["lines"])
 
     def test_tts_emotion_falls_back_to_the_turn_emotion(self):
-        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None)
+        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts={"speed": 0.9})
         assert json.loads(raw)["tts"]["emotion"] == "shy"
+
+    def test_no_stored_tts_replays_no_tts(self):
+        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None)
+        assert "tts" not in json.loads(raw)
 
 
 class TestDefaultAndOldAliasUseLinesMode:
@@ -355,7 +360,6 @@ class TestLinesModeWiring:
 
         payload = json.loads(messages[1]["content"])
         assert payload == {
-            "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
             "lines": [{"zh": "早上好呀", "ja": "おはようございます", "emotion": "happy", "act": {"face": "微笑"}}],
         }
 
