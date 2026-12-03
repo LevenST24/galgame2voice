@@ -43,6 +43,26 @@ TRANSIENT_NETWORK_EXCEPTIONS = (
     ConnectionError,
 )
 
+# Streaming chat waits this long for the next byte. A local model loading its weights or a
+# relay holding a reasoning model's reply can stay silent for minutes; the timeout message must
+# still reach the page before the browser stops waiting (frontend/src/ai.js idleTimeoutMs).
+STREAM_READ_TIMEOUT_S = 110.0
+
+
+def stream_request_timeout(timeout_s: float | None = None) -> httpx.Timeout:
+    """Per-request timeout for a streaming chat call; an explicit timeout_s keeps its flat meaning."""
+    if timeout_s is not None:
+        return httpx.Timeout(timeout_s)
+    return httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT_S, write=30.0, pool=30.0)
+
+
+def should_retry_network_error(exc: BaseException) -> bool:
+    """A read timeout means the provider has the request and is still working on it.
+
+    Sending it again only pays for the same reply again and outlasts the browser's wait.
+    """
+    return not isinstance(exc, httpx.ReadTimeout)
+
 
 def parse_retry_after(headers: Any | None) -> float | None:
     """

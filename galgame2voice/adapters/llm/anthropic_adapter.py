@@ -17,6 +17,8 @@ from galgame2voice.adapters.base import (
     TestResult,
     TRANSIENT_STATUS_CODES,
     TRANSIENT_NETWORK_EXCEPTIONS,
+    should_retry_network_error,
+    stream_request_timeout,
     configured_reasoning_effort,
     parse_retry_after,
     calculate_backoff_delay,
@@ -330,7 +332,8 @@ class AnthropicAdapter(BaseLLMAdapter):
         )
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
-        timeout_s = float(self.extra_config.get("timeout_s", kwargs.get("timeout_s", 60.0)))
+        timeout_s = self.extra_config.get("timeout_s", kwargs.get("timeout_s"))
+        timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
 
         max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
         client_override = kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
@@ -370,11 +373,11 @@ class AnthropicAdapter(BaseLLMAdapter):
             client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
             stream_ctx = None
             try:
-                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout_s)
+                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout)
                 response = await stream_ctx.__aenter__()
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
                 await aclose_stream_context(stream_ctx)
-                if attempt < max_retries:
+                if attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
@@ -428,7 +431,7 @@ class AnthropicAdapter(BaseLLMAdapter):
                     yield token
                 return
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if not yielded_any and attempt < max_retries:
+                if not yielded_any and attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Anthropic streaming read error from %s (%s). Retrying (%d/%d) in %.2fs...",
