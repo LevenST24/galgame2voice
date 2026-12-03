@@ -101,10 +101,12 @@ def test_multiple_poses_are_optional_named_choices(faces):
 def test_fewer_than_two_poses_keep_exact_contract(poses):
     expected = (
         "【输出格式】请始终只输出如下 JSON，不要包含 Markdown 标记或多余文字：\n"
-        '{"tts": {"speed": 1.05, "temp": 0.95, "emotion": "gentle"}, "lines": ['
+        '{"lines": ['
         '{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
         '"emotion": "gentle", "act": {"face": "表情标签"}}]}\n'
         f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {'|'.join(EMOTIONS)}。\n"
+        "tts 可省略：省略时每句按自己的情绪自动调节语速和语气；只有整段需要统一语气时才写在 lines 前，"
+        '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。\n'
         "act 可省略；不要输出 index、audio、outfit 或 pose。\n"
         "face 通常每行都给出，只能取：微笑、生气。\n"
         f"motion 很少使用，大多数行不写；允许值：{'、'.join(MOTIONS)}。\n"
@@ -148,7 +150,6 @@ def test_stored_lines_are_replayed_without_index_or_audio():
     ]
     raw = format_lines_turn(lines, chinese="早上好。再见。", japanese="おはよう。さようなら。", emotion="happy", tts=None)
     assert json.loads(raw) == {
-        "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
         "lines": [
             {"zh": "早上好。", "ja": "おはよう。", "emotion": "happy", "act": {"face": "微笑", "motion": "nod"}},
             {"zh": "再见。", "ja": "さようなら。", "emotion": "gentle", "act": {}},
@@ -164,8 +165,9 @@ def test_old_message_without_lines_is_built_from_text():
     assert [line["zh"] for line in payload["lines"]] == ["你好。", "再见。"]
     assert [line["ja"] for line in payload["lines"]] == ["こんにちは。", "さようなら。"]
     assert all(line["act"] == {} for line in payload["lines"])
-    # The tts emotion falls back to the turn emotion.
-    assert json.loads(format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None))["tts"]["emotion"] == "shy"
+    # The tts emotion falls back to the turn emotion; a turn with no stored tts replays none.
+    assert json.loads(format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts={"speed": 0.9}))["tts"]["emotion"] == "shy"
+    assert "tts" not in json.loads(format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None))
 
 
 def test_format_llm_messages_uses_lines_turn_by_default_and_for_old_alias(temp_db_path):
@@ -184,7 +186,7 @@ async def test_build_chat_context_uses_lines_contract_by_default_and_for_old_ali
     for session_id, extra in (("lines-default", {}), ("lines-old-alias", {"reply_format": "old"})):
         messages = await _build_ctx(temp_db_path, session_id, active_profile=profile, **extra)
         assert [message.role for message in messages] == ["system", "user"]
-        assert messages[0].content == "你是测试角色。\n\n" + render_lines_contract(None)
+        assert messages[0].content == "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
         assert messages[1].content == "你好"
 
 
@@ -199,6 +201,21 @@ async def test_default_persona_keeps_the_contract_example_valid_json(temp_db_pat
     contract = render_lines_contract(menu)
     assert system.endswith(contract)
     json.loads(contract.splitlines()[1])
+
+
+@pytest.mark.parametrize("persona", [
+    '你是{character_name}。输出示例：\n{"lines": [{"zh": "早", "act": {"face": "微笑"}}]}',
+    "你是{character_name}。请称呼玩家为{{user}}",
+    "{{char}}是{{user}}的青梅竹马。",
+])
+async def test_saved_persona_reaches_the_model_with_its_braces(temp_db_path, monkeypatch, persona):
+    """A persona saved in 角色人设 used to lose a brace of every {{ / }}: with {character_name}
+    they were collapsed, without it the whole text went through str.format."""
+    _patch_menu(monkeypatch, None)
+    messages = await _build_ctx(temp_db_path, "persona-braces", active_profile=_profile(name="小夜", system_prompt=persona))
+    system = messages[0].content
+    assert system.startswith(persona.replace("{character_name}", "小夜") + "\n\n")
+    assert system.endswith(render_lines_contract(None))
 
 
 def test_helper_builds_the_menu_from_the_character_portrait(monkeypatch):
@@ -239,7 +256,7 @@ async def test_build_chat_context_lines_mode_without_a_menu(temp_db_path, monkey
     _patch_menu(monkeypatch, None)
     messages = await _build_ctx(temp_db_path, "lines-mode-no-menu", system_prompt_override="你是测试角色。",
                                 session=SimpleNamespace(user_id="user-1", voice_profile_id=None), reply_format="lines")
-    assert messages[0].content == "你是测试角色。\n\n" + render_lines_contract(None)
+    assert messages[0].content == "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
 
 
 def test_format_llm_messages_lines_mode_replays_stored_lines(temp_db_path):
@@ -248,7 +265,6 @@ def test_format_llm_messages_lines_mode_replays_stored_lines(temp_db_path):
     messages = SessionManager(temp_db_path).format_llm_messages(
         "测试角色", history, system_template="你是{character_name}。", reply_format="lines")
     assert json.loads(messages[1]["content"]) == {
-        "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
         "lines": [{"zh": "早上好呀", "ja": "おはようございます", "emotion": "happy", "act": {"face": "微笑"}}],
     }
 
@@ -365,7 +381,7 @@ def test_the_contract_example_is_a_reply_the_parser_and_scanner_accept():
     parser.finalize()
     assert scanner.finish().format == "lines"
     assert [(line.zh, line.ja, line.emotion) for line in lines] == [("给玩家看的中文台词", "意思相同的口语化日语台词", "gentle")]
-    assert parser.tts_emotion == "gentle"
+    assert parser.tts_emotion is None
 
 
 async def test_hand_written_personas_and_legacy_packaged_prompts_receive_lines_contract(tmp_path):

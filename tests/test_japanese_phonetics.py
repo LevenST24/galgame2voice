@@ -97,6 +97,31 @@ def test_other_yuzusoft_heroines_phonetics():
     assert normalize_japanese_for_tts("風莉ちゃん") == "ふうりちゃん"
 
 
+@pytest.mark.parametrize("line", ["将来海外で働きたいな。", "本来海は苦手なの。", "未来海岸ってどこ？"])
+def test_kurumi_name_is_not_read_inside_words_ending_in_rai(line):
+    """将来/本来/未来 followed by 海 must not be voiced as 将くるみ外 etc."""
+    assert normalize_japanese_for_tts(line) == line
+
+
+def test_kurumi_name_is_still_read_on_its_own():
+    assert normalize_japanese_for_tts("来海ちゃん、おはよう！") == "くるみちゃん、おはよう！"
+    assert normalize_japanese_for_tts("来海、待って") == "くるみ、待って"
+    assert normalize_japanese_for_tts("ねえ来海") == "ねえくるみ"
+    assert normalize_japanese_for_tts("小雲雀来海です") == "こひばりくるみです"
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("今日来海ちゃんと遊んだ", "今日くるみちゃんと遊んだ"),
+    ("今来海と話してる", "今くるみと話してる"),
+    ("最近来海ちゃん元気？", "最近くるみちゃん元気？"),
+    ("将来来海と結婚したい", "将来くるみと結婚したい"),
+    ("昨日（ため息）来海と喧嘩しちゃった", "昨日くるみと喧嘩しちゃった"),
+])
+def test_kurumi_name_after_kanji_adverb_is_still_read(line, expected):
+    """Kanji adverbs/time nouns before 来海 (not forming a 〜来 word) must still normalize to くるみ."""
+    assert normalize_japanese_for_tts(line) == expected
+
+
 def test_vocatives_and_kinship():
     """Verifies honorifics and vocatives: お兄様, お兄, お姉様, お姉."""
     # お兄様 -> おにいさま
@@ -113,6 +138,36 @@ def test_vocatives_and_kinship():
     # お姉様 -> おねえさま
     assert normalize_japanese_for_tts("お姉様、ごきげんよう") == "おねえさま、ごきげんよう"
     assert normalize_japanese_for_tts("お姉、ちょっと聞いて！") == "おねえ、ちょっと聞いて！"
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("お兄のバカ！", "おにいのバカ！"),
+    ("お兄の部屋、入っていい？", "おにいの部屋、入っていい？"),
+    ("お兄だって知ってるでしょ？", "おにいだって知ってるでしょ？"),
+    ("お兄なんて知らない！", "おにいなんて知らない！"),
+    ("お兄へ。", "おにいへ。"),
+    ("お兄まで来たの？", "おにいまで来たの？"),
+    ("お姉の服、借りたよ。", "おねえの服、借りたよ。"),
+    ("お姉だって怒るよ？", "おねえだって怒るよ？"),
+])
+def test_onii_and_onee_are_read_before_any_particle(line, expected):
+    """お兄の / お兄だって / お兄なんて / お兄へ must not be voiced as オアニ…."""
+    assert normalize_japanese_for_tts(line) == expected
+
+
+@pytest.mark.parametrize("line", [
+    "お兄ちゃん、大好き！",
+    "お兄さん、こんにちは",
+    "お兄貴、行くぞ",
+    "お兄上はお元気ですか",
+    "お兄ぃ！",
+    "お姉ちゃんの服",
+    "お姉さん、ありがとう",
+    "お姉ぇ！",
+    "お姉ぇちゃん、待って！",
+])
+def test_onii_and_onee_leave_compound_forms_alone(line):
+    assert normalize_japanese_for_tts(line) == line
 
 
 def test_inline_furigana_resolution():

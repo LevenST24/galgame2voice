@@ -38,6 +38,7 @@ from galgame2voice.services.character_identity import (
 )
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.voice_manager import VoiceManager, get_voice_manager
+from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MAX_SECONDS,
@@ -70,17 +71,22 @@ def _package_folder(char_mgr: Any, profile: Any, profiles: list[Any]) -> Path | 
     folder = Path(folder)
     if folder.parent != Path(char_mgr.characters_dir).resolve() or not folder.is_dir():
         return None
-    # Another voice (a custom voice made from this package's model or audio) would lose
-    # its files if the folder moved, so delete only the row then.
+    return folder
+
+
+def _voices_using_folder(folder: Path, profile: Any, profiles: list[Any]) -> list[str]:
+    """Names of the other voices (custom voices made from this package's model or audio) using files in it."""
     profile_id = _field(profile, "id")
+    names: list[str] = []
     for other in profiles:
         if _field(other, "id") == profile_id:
             continue
         for key in ("gpt_weights_path", "sovits_weights_path", "ref_audio_path"):
             used = _resolved_path(_field(other, key))
             if used is not None and used.is_relative_to(folder):
-                return None
-    return folder
+                names.append(str(_field(other, "name")))
+                break
+    return names
 
 
 def _field(item: Any, key: str) -> Any:
@@ -110,18 +116,57 @@ def _move_folder(source: Path, target: Path) -> None:
         shutil.move(str(source), str(target))
 
 
+_PICKABLE_AUDIO_SUFFIXES = (".wav", ".ogg", ".mp3", ".flac")
+
+
+def _starts_like_audio(head: bytes) -> bool:
+    """True when the first bytes are a WAV, Ogg, FLAC or MP3 header (the engine reads by content)."""
+    if head[:4] in (b"RIFF", b"RF64") and head[8:12] == b"WAVE":
+        return True
+    if head[:4] in (b"OggS", b"fLaC") or head[:3] == b"ID3":
+        return True
+    # MPEG audio frame sync; layer bits 00 (AAC ADTS) are not MP3.
+    return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0 and (head[1] & 0x06) != 0
+
+
+def _refuse_if_not_audio(found: Path) -> None:
+    """A video or m4a renamed to .wav cannot be measured; say what it is instead of saving it."""
+    suffix = found.suffix.lower()
+    if suffix not in _PICKABLE_AUDIO_SUFFIXES:
+        return
+    try:
+        with found.open("rb") as audio:
+            head = audio.read(12)
+    except OSError:
+        return
+    if _starts_like_audio(head) or probe_audio_duration_seconds(str(found)) is not None:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=(
+            f"这个文件不是真正的 {suffix} 音频（可能是改了扩展名的视频或其他格式），"
+            "请先转换成 wav/ogg/mp3/flac 再选择。"
+        ),
+    )
+
+
 def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     """GPT-SoVITS refuses reference audio outside 3~10 s on every line; say so when saving.
 
-    A file that is missing or whose length cannot be read is left for the engine to judge.
+    A file that is missing or whose length cannot be read is left for the engine to judge,
+    unless it is not audio at all (a video or m4a renamed to .wav).
     """
     if not ref_audio_path or not ref_audio_path.strip():
         return
     found = Path(resolve_reference_audio_path(ref_audio_path.strip()))
     if not found.is_file():
         return
+    _refuse_if_not_audio(found)
     duration = probe_audio_duration_seconds(str(found))
-    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
+    # An MP3 without a gapless header is measured with the encoder's start delay and end padding,
+    # which some decoders trim: let a clip just over the limit through rather than refuse a good one.
+    slack = 0.15 if found.suffix.lower() == ".mp3" else 0.0
+    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS + slack:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -185,7 +230,7 @@ def _stage_manifest_system_prompt(
 ) -> Path:
     """Parses manifest.json and writes updated system_prompt to manifest.json.tmp only."""
     try:
-        data = json.loads(original_manifest.decode("utf-8-sig"))
+        data = json.loads(decode_text(original_manifest))
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
         raise HTTPException(
@@ -513,6 +558,17 @@ class CharacterVoiceCatalog:
             folder = await asyncio.to_thread(_package_folder, char_mgr, profile, profiles)
             moved: Path | None = None
             if folder is not None:
+                # Moving the folder would break those voices, and deleting only the row
+                # would not stick, so ask for them to be deleted first.
+                users = await asyncio.to_thread(_voices_using_folder, folder, profile, profiles)
+                if users:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"{'、'.join(f'「{name}」' for name in users)}还在用这个角色包里的模型或参考音频，"
+                            f"请先删除{'它' if len(users) == 1 else '它们'}，再删除「{_field(profile, 'name')}」。"
+                        ),
+                    )
                 backup = get_settings().data_dir / "deleted_characters" / f"{folder.name}-{time.strftime('%Y%m%d-%H%M%S')}"
                 try:
                     await asyncio.to_thread(_move_folder, folder, backup)
