@@ -456,18 +456,40 @@ test('retry after a dropped stream adopts the reply the server already saved', a
   assert.deepEqual(events.find(event => event.type === 'line_audio').chunks.map(chunk => chunk.audio_url), ['/audio/saved.wav']);
 });
 
-test('retry after a dropped stream resends once when the server has no reply yet', async () => {
+test('retry after a dropped stream resends once when the server has no reply yet', async (t) => {
   const { app, user, reads } = await droppedAfterTurnStarted(async () => ({ messages: [
     { id: 41, role: 'user', content_chinese: '今天去哪里玩？', content_japanese: '', audio_url: '' },
   ] }));
+  t.after(() => app.conversation.stop());
   assert.equal(app.conversation.retry(user), true);
   await tick(); await tick();
   assert.equal(reads.length, 1);
   assert.equal(app.stream.requests.length, 2);
   assert.equal(app.stream.requests[1].prompt, '今天去哪里玩？');
+  assert.equal(app.stream.requests[1].retry_of_message_id, 41);
   await app.stream.requests[1].onEnd('去海边吧。');
   assert.deepEqual(app.session.messages.map(message => message.content), ['今天去哪里玩？', '去海边吧。']);
   assert.equal(app.stream.requests.length, 2);
+});
+
+test('retry adopts a reply saved while the resent stream waited on the server turn lock', async (t) => {
+  const savedLine = { index: 0, zh: '去海边吧。', ja: '海に行こう。', emotion: 'happy', act: {},
+    audio: { status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/audio/saved.wav' }] } };
+  const { app, events, user } = await droppedAfterTurnStarted(async () => ({ messages: [
+    { id: 41, role: 'user', content_chinese: '今天去哪里玩？', content_japanese: '', audio_url: '' },
+  ] }));
+  t.after(() => app.conversation.stop());
+  assert.equal(app.conversation.retry(user), true);
+  await tick(); await tick();
+  assert.equal(app.stream.requests.length, 2);
+  assert.equal(app.stream.requests[1].retry_of_message_id, 41);
+  await app.stream.requests[1].onEnd('去海边吧。', {
+    japanese: '海に行こう。', lines: [savedLine], message_id: 42,
+  });
+  const reply = app.session.messages[1];
+  assert.equal(reply.serverMessageId, 42);
+  assert.deepEqual(reply.lines, [savedLine]);
+  assert.deepEqual(events.filter(event => event.type !== 'error').map(event => event.type), ['line', 'line_audio', 'done']);
 });
 
 test('retry while still offline keeps the question failed instead of resending blindly', async () => {

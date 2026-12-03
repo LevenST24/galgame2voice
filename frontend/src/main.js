@@ -629,7 +629,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         if (incoming[incoming.length - 1] === serverTail && serverTail.role === 'user') {
           const matchedLocal = pairedServer.get(serverTail);
           const oldId = serverTail.id;
+          const serverQuestionId = extractServerId(serverTail);
           delete serverTail.serverMessageId;
+          if (serverQuestionId) serverTail.serverQuestionId = serverQuestionId;
           serverTail.id = matchedLocal && extractServerId(matchedLocal) === null ? matchedLocal.id : uid('m');
           if (audioStore && serverTail.id !== oldId && audioStore.has(oldId) && !audioStore.has(serverTail.id)) {
             audioStore.set(serverTail.id, audioStore.get(oldId));

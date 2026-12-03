@@ -85,6 +85,7 @@ class ChatRequest(BaseModel):
     presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0, description="Per-request presence penalty override")
     ai_adaptive_voice: bool | None = Field(default=True, description="Whether AI-driven dynamic voice inference is enabled")
     outfit: str | None = Field(default=None, description="Active character outfit override")
+    retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
 
     @field_validator("outfit", mode="before")
     @classmethod
@@ -238,6 +239,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         ai_adaptive_voice=req.ai_adaptive_voice,
         reply_format="lines",
         outfit=req.outfit,
+        retry_of_message_id=req.retry_of_message_id,
     )
 
     return ChatStreamingResponse(

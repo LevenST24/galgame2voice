@@ -150,9 +150,11 @@ export function createConversation({
     emit('turnstart', { userMessage, assistantMessage, originId, retryOf });
     // A listener may stop the turn before the request starts.
     if (!busy || turn !== current) return true;
+    const askedId = retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
       preset: state.global.ttsPreset || '', fetch: fetchRequest,
+      ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
       onChunk: (full, delta) => {
         lastFull = full;
         assistantMessage.content = full;
@@ -254,7 +256,6 @@ export function createConversation({
     });
     // The server may have saved a reply to this question after the connection
     // dropped. Adopt that reply instead of asking the question a second time.
-    const askedId = retryOf?.serverQuestionId;
     if (Number.isSafeInteger(askedId) && askedId > 0) {
       const reading = new AbortController();
       cancelStream = () => { reading.abort(); finish('', { cancelled: true }); };

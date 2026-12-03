@@ -2461,6 +2461,7 @@ for (const [slug, label, messages, expectedId] of [
     assert.equal(session.messages.length, 2);
     const question = session.messages.at(-1);
     assert.equal(question.serverMessageId, undefined);
+    assert.equal(question.serverQuestionId, 11);
     if (expectedId) assert.equal(question.id, expectedId); else assert.doesNotMatch(question.id, /^m_\d+$/);
     assert.ok(question.failed, 'the cut-off question keeps a failed note');
     assert.equal(app.conversation.canRetry(question), true);

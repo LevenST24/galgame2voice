@@ -55,7 +55,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -155,6 +155,9 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   };
 
   const body = { prompt, session_id: sessionId, stream: true };
+  if (typeof retryOfMessageId === 'number' && Number.isSafeInteger(retryOfMessageId) && retryOfMessageId > 0) {
+    body.retry_of_message_id = retryOfMessageId;
+  }
   if (settings) {
     if (settings.voiceProfileId) {
       body.voice_profile_id = settings.voiceProfileId;
