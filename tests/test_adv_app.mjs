@@ -306,6 +306,133 @@ test('opening the input box stops AUTO and SKIP so the box stays open before typ
   }
 });
 
+const inputOpen = h => {
+  const q = selector => h.app.stage.stage.querySelector(selector).classList.contains('is-hidden');
+  return !q('.adv-player-input-wrap') && q('.adv-speech-view');
+};
+
+test('the input box stays open when the line it was opened over gets its voice', t => {
+  const h = setup(t); h.start(); h.line();
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.audioEvent();
+  assert.equal(h.audio.played.length, 1, 'the line goes on underneath');
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '我');
+  assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), true);
+  // The line was shown under the box, so a click on the stage only goes back to it, with its speaker.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.state, 'revealing');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「你好世界。」');
+  assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), false);
+});
+
+test('the input box stays open when the next streamed line arrives', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.line(1, { zh: '第二句。' });
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」', 'the line is shown underneath');
+  // The first click shows the line that arrived under the box; it is not skipped.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」');
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line', 'the second click advances');
+});
+
+test('the input box stays open through a window resize', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.viewport.dispatchEvent({ type: 'resize' });
+  assert.equal(inputOpen(h), true, 'the box is still open');
+});
+
+test('the input box stays open when an advance queued behind the voice runs', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0, advInterruptVoice: false } });
+  h.start(); h.line(0); h.line(1); h.audioEvent(0); h.audioEvent(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('advance');
+  assert.equal(h.app.player.currentIndex, 0, 'the advance waits for the voice');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1, 'line 1 is shown, not skipped');
+});
+
+test('closing an input box opened over a line already read advances as one click', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); h.viewport.dispatchEvent({ type: 'resize' });
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
+});
+
+test('sending from a reopened input box closes it for the reply', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.done(); h.app.action('advance');
+  assert.equal(h.app.player.state, 'input');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.start('turn_1');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+});
+
+test('starting AUTO, SKIP or voice replay closes a held input box', t => {
+  for (const mode of ['auto', 'skip', 'skip-hold-start']) {
+    const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+    h.start(); h.line(0); h.line(1, { zh: '第二句。' });
+    assert.equal(h.app.player.state, 'waiting_advance');
+    h.app.action('input'); assert.equal(inputOpen(h), true);
+    h.app.action(mode);
+    assert.equal(inputOpen(h), false, `${mode}: box closes immediately`);
+    assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色', mode);
+    h.clock.tick(3000);
+    assert.equal(h.app.player.currentIndex, 1, `${mode}: advances to line 1`);
+    assert.equal(inputOpen(h), false, `${mode}: box stays closed on line 1`);
+  }
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0); h.endVoice('ended'); h.done();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.app.action('replay_voice');
+  assert.equal(inputOpen(h), false, 'replay_voice closes the held input box');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+});
+
+test('closing a held input box restores the click-wait glyph when still waiting to advance', t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0, advInterruptVoice: false } });
+  h.start(); h.line(0); h.line(1); h.audioEvent(0); h.audioEvent(1);
+  const glyph = h.app.stage.stage.querySelector('.adv-click-glyph');
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false);
+  h.app.action('input');
+  assert.equal(inputOpen(h), true);
+  assert.equal(glyph.classList.contains('is-hidden'), true);
+  // Clicking the stage while the voice is still playing closes the box but keeps line 0 on screen.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 0);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false, 'click-wait glyph returns with the line');
+});
+
 test('typing away keeps queued/future history, cancels voice/AUTO/SKIP and preserves IME draft', t => {
   const h = setup(t); h.start(); h.line(); h.line(1); h.audioEvent(); h.app.action('auto');
   h.app.action('input'); assert.equal(h.app.player.state, 'revealing', 'focus alone retains queue');

@@ -630,9 +630,20 @@ export function mountAdv(dom, deps) {
   function action(name) {
     if (destroyed) return;
     switch (name) {
-      case 'advance': stopStageReplay(); flushRelayout(); player.advance(); break;
+      case 'advance':
+        stopStageReplay(); flushRelayout();
+        // Advancing the stage closes an input box opened over the line before any typing.
+        // A line that reached the stage under the box is shown first, not skipped.
+        if (player.isPresenting() && player.state !== 'suspended' && textbox.releaseInput()) break;
+        player.advance(); break;
       case 'toggle_auto':
-      case 'auto': if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) player.setAuto(!player.auto); break;
+      case 'auto':
+        if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) {
+          const next = !player.auto;
+          if (next) textbox.releaseInput();
+          player.setAuto(next);
+        }
+        break;
       case 'toggle_skip':
       case 'skip':
         if (player.hidden) break;
@@ -640,6 +651,7 @@ export function mountAdv(dom, deps) {
         if (!['input', 'error', 'suspended'].includes(player.state)) {
           temporarySkip = false;
           const next = !player.skip;
+          if (next) textbox.releaseInput();
           player.setSkip(next);
           if (next) sprite.suspend();
           else restoreSprite();
@@ -650,6 +662,7 @@ export function mountAdv(dom, deps) {
         stopStageReplay();
         if (!['input', 'error', 'suspended'].includes(player.state) && !player.skip) {
           temporarySkip = true;
+          textbox.releaseInput();
           player.setSkip(true);
           sprite.suspend();
         }
@@ -725,6 +738,7 @@ export function mountAdv(dom, deps) {
         // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
         if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
           && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
+          textbox.releaseInput();
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
@@ -965,7 +979,7 @@ export function mountAdv(dom, deps) {
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
-    textbox.setDraft(''); textbox.clearError();
+    textbox.releaseInput(); textbox.setDraft(''); textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     player.startTurn(turnId); stopStageReplay({ fadeMs: 0 }); syncControls();
     // Sending hides the input or removes the retry button that had focus. Focus
