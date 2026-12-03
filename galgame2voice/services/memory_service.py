@@ -32,14 +32,14 @@ _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
 # with a particle, pronoun or verb, is not a name.
 _NICKNAME_NEGATIONS = ("别", "不", "没", "谁", "什么", "啥", "干嘛", "怎么")
 _NICKNAME_NON_NAME_STARTS = (
-    "了", "过", "着", "我", "你", "您", "他", "她", "它", "们", "大家", "的", "是", "不", "没", "一声", "一下",
+    "了", "过", "着", "我", "你", "您", "他", "她", "它", "们", "大家", "的", "得", "是", "不", "没", "一声", "一下",
     "起", "去", "来", "回", "吃", "喝", "做", "干", "帮", "给", "买", "拿", "看", "听", "睡",
     "什么", "啥", "谁", "怎么",
     # 你叫我出来就行. Whole words, so 我叫上官 still starts with 上 and is kept.
     "出来", "出去", "进来", "进去", "上来", "上去", "下来", "下去", "上楼", "下楼",
-    # 我叫醒你了, 我叫个车, 叫我早点睡, 叫我明天去学校. Time words are whole words, so
+    # 我叫醒你了, 我叫个车, 我的名字叫错了, 叫我早点睡, 叫我明天去学校. Time words are whole words, so
     # 早苗 and 明日香 are still names.
-    "醒", "个", "早点", "晚点", "早上", "晚上", "中午", "下午", "今天", "明天", "后天",
+    "醒", "错", "个", "早点", "晚点", "早上", "晚上", "中午", "下午", "今天", "明天", "后天",
     "待会", "等会", "一会",
     # 你叫我有事吗: asks why the player was called. Whole words, so 有希 is still a name.
     "有事", "有什么",
@@ -89,7 +89,7 @@ _MAX_FACTS_PER_PATTERN = 5
 def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
     """Tells a name ("我叫昂晴", "叫我昂晴就好") apart from phrases that share the trigger."""
     clause = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
-    if any(word in clause[-4:] for word in _NICKNAME_NEGATIONS):
+    if clause.endswith("把") or any(word in clause[-4:] for word in _NICKNAME_NEGATIONS):
         return False
     if _RE_ONLY_NICKNAME_ENDINGS.fullmatch(text, match.start(1), match.end()):
         return False

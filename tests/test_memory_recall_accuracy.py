@@ -35,6 +35,7 @@ def _learned_name(service, text):
     "我叫外卖了", "我叫个车", "我叫车了", "我叫醒你了", "叫我早点睡", "叫我明天去学校", "叫我晚上去接你",
     "叫我名字就好", "叫我全名", "叫我小名就行", "叫我小名可以吗", "我叫外卖去了", "你叫我有事吗？", "叫我有什么事",
     "你喊我名字叫我干嘛", "她喊我的名字叫我过去",
+    "你把我名字叫错了", "你把我的名字叫成小红了", "我的名字叫错了", "我的名字叫得很好听",
 ])
 def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
@@ -62,6 +63,7 @@ def test_words_after_a_name_are_not_part_of_it(memory_service, text, name):
 
 @pytest.mark.parametrize("text,name", [
     ("我叫小明，你叫我出来就行", "小明"), ("我叫昂晴，有事你叫我哈", "昂晴"), ("你可以叫我小明了吗？", "小明"),
+    ("我叫小明，你把我名字叫错了", "小明"),
 ])
 def test_a_nearby_call_me_phrase_keeps_the_name(memory_service, text, name):
     assert _learned_name(memory_service, text) == name
