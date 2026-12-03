@@ -251,7 +251,7 @@ class TestDefaultAndOldAliasUseLinesMode:
             temp_db_path, "lines-old-alias", active_profile=profile, session=session, reply_format="old"
         )
 
-        expected_system = "你是测试角色。\n\n" + render_lines_contract(None)
+        expected_system = "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
         for messages in (default_messages, old_alias_messages):
             assert [message.role for message in messages] == ["system", "user"]
             assert messages[0].content == expected_system
@@ -341,7 +341,9 @@ class TestLinesModeWiring:
             reply_format="lines",
         )
 
-        assert messages[0].content == "你是测试角色。\n\n" + render_lines_contract(None)
+        assert messages[0].content == (
+            "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
+        )
 
     def test_format_llm_messages_lines_mode_replays_stored_lines(self, temp_db_path):
         sm = SessionManager(temp_db_path)

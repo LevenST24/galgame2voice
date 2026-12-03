@@ -25,6 +25,9 @@ from galgame2voice.services.portrait_manifest import load_portrait_manifest
 
 logger = logging.getLogger(__name__)
 
+# A persona may carry its own reply format; the lines contract appended after it is the one to follow.
+PERSONA_FORMAT_OVERRIDE = "以下回复格式取代上文人设中任何输出格式要求，只按以下格式输出。"
+
 
 class BuiltContext(list):
     """Message history list carrying the resolved turn acting menu."""
@@ -200,7 +203,9 @@ async def build_chat_context(
     # {character_name} also turns }} into }, which broke the contract's JSON example.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
-    system_prompt = f"{system_prompt.rstrip()}\n\n{contract}" if system_prompt.strip() else contract
+    system_prompt = (
+        f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract
+    )
 
     settings_raw = await crud.get_settings_raw(conn)
     max_history = max_history_override or settings_raw.max_history_messages
