@@ -102,6 +102,7 @@ _PREFERENCE_POINTING_WORDS = (
     "这么多", "那么多", "他", "她", "它", "他们", "她们", "它们", "自己", "大家",
     "这里", "那里", "这儿", "那儿", "现在", "一切", "这一切", "这些东西", "那些东西",
 )
+_PREFERENCE_ABOUT_THE_CHARACTER = frozenset({"你", "您"})
 # 吧 is the particle in 猫吧 / 绿茶吧 / 喝酒吧. It stays when it belongs to the word:
 # 去酒吧, 正统酒吧, 网吧, 泡吧, and a place such as 茶吧 or 旁边的咖啡吧.
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
@@ -110,14 +111,22 @@ _BA_PLACE_BOUNDARY = "去到来在进的家个"
 # 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
 # (我可能喜欢, 我才不喜欢) would store a like the player did not state.
 _PREFERENCE_ADVERB = r"(?:现在|还是|也)"
+# 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了 / 我喜欢过你: 上 (after 喜欢),
+# 死 and 过 belong to the verb. They do only before 了 or a pronoun, so 我喜欢上海,
+# 我喜欢上网, 我讨厌上你的当, 我讨厌死亡, 我喜欢过年 and 我喜欢过山车 keep theirs.
+_PREFERENCE_STOP = r"\s,，。！!？?~～〜…"
+_OBJECT_AHEAD = r"(?=[ \t]*[^" + _PREFERENCE_STOP + r"])"
+_DIE_OR_GUO = r"死了" + _OBJECT_AHEAD + r"|死(?=[你您他她它了])|过(?=[你您他她它])"
+_LIKE_COMPLEMENT = r"(?:上了" + _OBJECT_AHEAD + r"|上(?=[你您他她它了])|" + _DIE_OR_GUO + r")?"
+_DISLIKE_COMPLEMENT = r"(?:" + _DIE_OR_GUO + r")?"
 _LIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢(?:上了)?"
-    r"|我超爱|我的爱好是|我平时喜欢(?:上了)?)"
+    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _LIKE_COMPLEMENT
+    + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_COMPLEMENT + r")"
 )
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌"
-    r"|我吃不了|我受不了)"
+    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌" + _DISLIKE_COMPLEMENT
+    + r"|我吃不了|我受不了)"
 )
 
 
@@ -136,6 +145,14 @@ def _trailing_ba_is_the_word(value: str) -> bool:
     return False
 
 
+# 我喜欢猫很多年了 / 其实我喜欢你很久了: how long it has lasted, not part of the like.
+# Only with 了, so 我讨厌等很久 keeps what it says.
+_RE_PREFERENCE_DURATION_TAIL = re.compile(
+    r"(?:很久很久|好久好久|很久|好久|好多年|很多年|好几年|很长时间|好长时间|很长一段时间|这么久|这么多年)"
+    r"[了啦][" + _PREFERENCE_TRAILING_PARTICLES + r"吧]*$"
+)
+
+
 def _preference_value(value: str) -> str | None:
     """The liked or disliked thing in a statement, or None when the clause is a question."""
     if value.startswith("的是"):
@@ -144,6 +161,7 @@ def _preference_value(value: str) -> str | None:
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
+    value = _RE_PREFERENCE_DURATION_TAIL.sub("", value)
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
@@ -225,14 +243,14 @@ class MemoryService:
         {
             "category": "preference",
             "key_prefix": "like_",
-            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _PREFERENCE_STOP + r']+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3. Dislikes / Taboos
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _PREFERENCE_STOP + r']+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
@@ -335,7 +353,9 @@ class MemoryService:
             return None
         if pat["category"] in ("preference", "taboo"):
             sanitized_val = _preference_value(sanitized_val)
-            if not sanitized_val:
+            # 我喜欢上你了 / 我讨厌死你了 is said to the character, often as teasing. Affection
+            # tracks it; saved as a dislike it would read as the player hating them for good.
+            if not sanitized_val or sanitized_val in _PREFERENCE_ABOUT_THE_CHARACTER:
                 return None
         if pat["category"] == "promise":
             sanitized_val = _promise_value(text, match, sanitized_val)
@@ -349,6 +369,8 @@ class MemoryService:
             # keeps the old key, so a row already stored under it still replaces.
             # A longer fact keeps the rest, so it no longer overwrites a different one.
             sanitized_key_suffix = _RE_KEY_SUFFIX_CHARS.sub("", sanitized_val)
+            if pat["category"] in ("preference", "taboo") and sanitized_key_suffix in _PREFERENCE_ABOUT_THE_CHARACTER:
+                return None
             if not sanitized_key_suffix:
                 sanitized_key_suffix = "item"
             key = f"{pat.get('key_prefix', 'fact_')}{sanitized_key_suffix}"
