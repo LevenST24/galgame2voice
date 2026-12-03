@@ -158,6 +158,10 @@
   font-size: 14px;
   box-shadow: none;
 }
+/* iOS zooms in on a field under 16px when it gets focus. */
+@media (pointer: coarse) {
+  :is(#globalModal, #sessionModal, #tokenModal) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) { font-size: 16px; }
+}
 :is(#globalModal, #sessionModal, #tokenModal) :is(input, select, textarea):hover:not(:disabled) { border-color: rgba(255, 255, 255, .26); }
 :is(#globalModal, #sessionModal, #tokenModal) :is(input, select, textarea):focus {
   outline: none;
