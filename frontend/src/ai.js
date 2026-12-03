@@ -4,6 +4,10 @@
 import { getErrorMessage, connectionMessage } from './request.js';
 
 const MAX_VOICE_WAIT_MS = 600000;
+// Chrome/Edge on Windows keep timers counting while the PC sleeps, so on wake a
+// pending timer fires long overdue. Hidden-tab throttling delays one by at most
+// a minute; a timer later than this means the machine was asleep.
+const SLEEP_GAP_MS = 60000;
 const KEPT_LINES = '已收到的台词保留在「对话记录」里。';
 
 const pickText = value => (typeof value === 'string' ? value.trim() : '');
@@ -112,6 +116,7 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
       throw error;
     }
     let timer;
+    let armedAt = performance.now();
     /** @type {any} */
     let abort;
     const cancelled = new Promise((_, reject) => {
@@ -119,13 +124,37 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
       if (controller.signal.aborted) abort();
       else controller.signal.addEventListener('abort', abort, { once: true });
     });
+    /** @param {number} elapsed */
+    const shiftDeadlines = (elapsed) => {
+      progressDeadline += elapsed;
+      for (const [index, due] of voiceJobs) voiceJobs.set(index, due + elapsed);
+    };
     try {
-      return await Promise.race([operation(), cancelled, new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(idleTimeoutError());
-          controller.abort();
-        }, remaining);
+      const result = await Promise.race([operation(), cancelled, new Promise((_, reject) => {
+        const arm = () => {
+          armedAt = performance.now();
+          timer = setTimeout(() => {
+            const elapsed = performance.now() - armedAt;
+            if (elapsed - remaining > SLEEP_GAP_MS) {
+              // Slept, not stalled: the backend slept too. Move the deadlines past
+              // the gap and give the stream the same window again after wake.
+              shiftDeadlines(elapsed);
+              arm();
+              return;
+            }
+            reject(idleTimeoutError());
+            controller.abort();
+          }, remaining);
+        };
+        arm();
       })]);
+      const elapsed = performance.now() - armedAt;
+      if (elapsed - remaining > SLEEP_GAP_MS) {
+        // A wake-up keep-alive can resolve the read before the overdue timer
+        // runs; shift the deadlines here too so the next read stays alive.
+        shiftDeadlines(elapsed);
+      }
+      return result;
     } finally {
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', abort);
