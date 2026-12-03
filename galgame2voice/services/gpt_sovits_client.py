@@ -200,6 +200,7 @@ class GptSovitsClient:
         self._model_state_revision = 0
         self.current_refer_audio: str | None = None
         self._loaded_refer_source: SourceFile | None = None
+        self._prompt_refer_source: SourceFile | None = None
         self.current_refer_text: str | None = None
         self.current_refer_language: str | None = None
         self.last_switch_error: str | None = None
@@ -267,7 +268,7 @@ class GptSovitsClient:
         self._model_state_uncertain = True
         self.active_profile = None
         self.current_gpt_weights = self.current_sovits_weights = None
-        self._loaded_gpt_source = self._loaded_sovits_source = self._loaded_refer_source = None
+        self._loaded_gpt_source = self._loaded_sovits_source = self._loaded_refer_source = self._prompt_refer_source = None
         self.current_refer_audio = self.current_refer_text = self.current_refer_language = None
         self.last_switch_error = None
 
@@ -560,6 +561,7 @@ class GptSovitsClient:
             if resp.status_code == 200:
                 self.current_refer_audio = refer_audio_path
                 self._loaded_refer_source = source
+                self._prompt_refer_source = source
                 self.current_refer_text = refer_text
                 self.current_refer_language = refer_language
                 return True
@@ -600,9 +602,13 @@ class GptSovitsClient:
                 self._loaded_gpt_source = source
         if rollback_refer and prev_spec.refer_audio_path:
             rollback_ref = resolve_reference_audio_path(prev_spec.refer_audio_path)
+            source = await asyncio.to_thread(SourceFile.capture, rollback_ref, audio=True)
             response = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: rollback_ref}, generation)
             if response.status_code != 200:
                 raise RuntimeError("参考音频回滚失败，请重新选择音色。")
+            self.current_refer_audio = rollback_ref
+            self._loaded_refer_source = source
+            self._prompt_refer_source = source
         self._model_state_uncertain = False
 
     async def switch_voice_profile(self, target: Any, force: bool = False) -> bool:
@@ -682,6 +688,7 @@ class GptSovitsClient:
                     logger.error("Switch to '%s' failed at Step 3 (Refer Audio %s): %s. Initiating rollback...", spec.name, resolved_ref_audio, r3.text)
                     await self._rollback_weights(prev_spec, spec, rollback_sovits=True, rollback_gpt=True, rollback_refer=True)
                     return False
+                self._prompt_refer_source = refer_source
 
             self.current_refer_audio = resolved_ref_audio
             self._loaded_refer_source = refer_source
@@ -831,7 +838,14 @@ class GptSovitsClient:
             return True
         return isinstance(exc, RuntimeError) and "status 5" in str(exc)
 
-    async def _validate_audio_options(self, opts: dict[str, Any]) -> None:
+    def _record_prompt_refer(self, source: SourceFile) -> None:
+        if not source.path:
+            return
+        self._prompt_refer_source = source
+        if self._loaded_refer_source is not None and self._loaded_refer_source.path == source.path:
+            self._loaded_refer_source = source
+
+    async def _validate_audio_options(self, opts: dict[str, Any], ref_audio_path: str | None = None) -> None:
         identity = opts["_audio_identity"]
         preparation = opts.get('_voice_preparation')
         if isinstance(preparation, VoicePreparation):
@@ -856,14 +870,16 @@ class GptSovitsClient:
         # Hot URL swaps do not wait for the potentially long inference mutex.
         if identity.engine_url and identity.engine_url != self.base_url.rstrip("/"):
             raise ValueError("语音引擎地址已改变，请重新选择音色后重试。")
-        # /tts reuses the engine's cached prompt for the same path, so reload a clip saved over the loaded one.
-        loaded = self._loaded_refer_source
-        if loaded is not None and identity.reference.path == loaded.path and identity.reference != loaded:
-            resp = await self._request_model_state(
-                ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: self.current_refer_audio}, self._endpoint_generation)
-            if resp.status_code != 200:
-                raise ValueError(describe_sovits_api_error(resp.text) or "参考音频重新加载失败，请重新选择音色后重试。")
-            self._loaded_refer_source = identity.reference
+        # /tts reuses the engine's cached prompt for the same path, so reload a clip saved over the cached one.
+        prompt_source = self._prompt_refer_source
+        if prompt_source is not None and identity.reference.path == prompt_source.path and identity.reference != prompt_source:
+            reload_path = ref_audio_path or self.current_refer_audio
+            if reload_path:
+                resp = await self._request_model_state(
+                    ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: reload_path}, self._endpoint_generation)
+                if resp.status_code != 200:
+                    raise ValueError(describe_sovits_api_error(resp.text) or "参考音频重新加载失败，请重新选择音色后重试。")
+                self._record_prompt_refer(identity.reference)
 
     async def synthesize(
         self,
@@ -890,7 +906,8 @@ class GptSovitsClient:
             while True:
                 attempt += 1
                 try:
-                    await self._validate_audio_options(opts)
+                    await self._validate_audio_options(opts, payload.get("ref_audio_path"))
+                    generation = self._endpoint_generation
                     t_synth_start = time.perf_counter()
                     req_client = None if (self.server is not None and hasattr(self.server, "handle_request")) else self._get_http_client()
                     self._inc_inflight(req_client)
@@ -905,6 +922,8 @@ class GptSovitsClient:
                         raise RuntimeError("TTS synthesis returned empty audio payload")
                     if not _is_wav_payload(resp.content):
                         raise RuntimeError(NON_AUDIO_RESPONSE_ERROR)
+                    if generation == self._endpoint_generation:
+                        self._record_prompt_refer(opts["_audio_identity"].reference)
                     if wav_is_silent(resp.content):
                         raise RuntimeError(SILENT_AUDIO_ERROR)
 
@@ -938,10 +957,13 @@ class GptSovitsClient:
         """Streams synthesis from in-process mock server (used in test suite stubs)."""
         async with self.lock:
             if options is not None:
-                await self._validate_audio_options(options)
+                await self._validate_audio_options(options, payload.get("ref_audio_path"))
+            generation = self._endpoint_generation
             resp = await self._request("POST", ENDPOINT_TTS, json_data=payload)
             if resp.status_code != 200:
                 raise RuntimeError(f"TTS synthesis failed with status {resp.status_code}: {resp.text}")
+            if options is not None and generation == self._endpoint_generation:
+                self._record_prompt_refer(options["_audio_identity"].reference)
             audio_bytes = resp.content
             if wav_is_silent(audio_bytes):
                 raise RuntimeError(SILENT_AUDIO_ERROR)
@@ -963,7 +985,7 @@ class GptSovitsClient:
         try:
             async with self.lock:
                 if options is not None:
-                    await self._validate_audio_options(options)
+                    await self._validate_audio_options(options, payload.get("ref_audio_path"))
                 base_url = url.removesuffix(ENDPOINT_TTS)
                 before_launch = get_managed_launch_for_url(base_url)
                 generation = self._endpoint_generation
@@ -978,6 +1000,8 @@ class GptSovitsClient:
                             raise RuntimeError(
                                 f"TTS synthesis failed with status {resp.status_code}: {err_bytes.decode('utf-8', errors='ignore')[:300]}"
                             )
+                        if options is not None and generation == self._endpoint_generation:
+                            self._record_prompt_refer(options["_audio_identity"].reference)
                         first_upstream_chunk = True
                         async for chunk in resp.aiter_bytes(chunk_size=chunk_size):
                             if chunk:

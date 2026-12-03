@@ -73,3 +73,45 @@ async def test_unchanged_clip_is_not_resent(loaded_voice):
     assert manager.is_active_profile(profile)
     assert await manager.client.switch_voice_profile(profile)
     assert _refer_calls(server) == ["/tts"]
+
+
+@pytest.mark.parametrize("mode", ["synthesize", "stream"])
+async def test_overwritten_clip_cached_by_tts_reloads_before_next_line(loaded_voice, mode):
+    manager, server, _, reference = loaded_voice
+    other_clip = reference.parent / "happy.wav"
+    _write_wav(other_clip, 5.0, 100)
+    opts = {"ref_audio_path": str(other_clip), "prompt_text": "やった！", "prompt_lang": "ja"}
+
+    async def speak(text):
+        if mode == "synthesize":
+            return await manager.client.synthesize(text, options=opts)
+        return b"".join([chunk async for chunk in manager.client.stream_tts(text, options=opts)])
+
+    # /tts switches GPT-SoVITS's prompt cache to other_clip even when weights stay the same.
+    assert await speak("おはよう。")
+    assert _refer_calls(server) == ["/tts"]
+
+    _write_wav(other_clip, 6.0, 2000)
+
+    assert await speak("おやすみ。")
+    assert _refer_calls(server) == ["/tts", "/set_refer_audio", "/tts"]
+    reload_call = next(call for call in server.call_history if call["endpoint"] == "/set_refer_audio")
+    assert reload_call["payload"]["refer_audio_path"] == str(other_clip.resolve())
+
+    # Unchanged on the following line: do not resend.
+    assert await speak("またね。")
+    assert _refer_calls(server) == ["/tts", "/set_refer_audio", "/tts", "/tts"]
+
+
+async def test_rollback_records_reloaded_reference_revision(loaded_voice):
+    manager, server, profile, reference = loaded_voice
+    _write_wav(reference, 6.0, 2000)
+    bad_profile = {**profile, "id": 8, "name": "坏音色", "ref_audio_path": "invalid_ref.wav"}
+
+    # Step 3 fails on bad_profile and rolls back by sending /set_refer_audio for the active clip.
+    assert not await manager.client.switch_voice_profile(bad_profile)
+    assert manager.is_active_profile(profile)
+
+    server.call_history.clear()
+    assert await manager.client.synthesize("おはよう。")
+    assert _refer_calls(server) == ["/tts"]
