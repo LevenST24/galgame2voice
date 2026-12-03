@@ -810,6 +810,72 @@ test('closing the settings window over the background panel keeps the stage paus
   assert.ok(h.app.player.currentIndex > index, 'AUTO goes on once the panel closes');
 });
 
+test('closing settings or its reading tab over the background panel keeps sprite suspended and stage controls inert', async t => {
+  const h = setup(t, { art: true, voice: false, settings: { advTextIntervalMs: 0 } });
+  await microtasks();
+  h.start();
+  h.line(0, { zh: '第一句。', act: { face: 'smile' } });
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  const faceShown = () => h.app.textbox.faceSlot.children.some(el => el.classList.contains('is-visible'));
+  const tools = h.app.stage.stage.querySelector('.adv-app-tools');
+  assert.equal(faceShown(), true);
+
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(faceShown(), false);
+  assert.equal(h.app.stage.textbox.inert, true);
+  assert.equal(h.app.stage.quickmenu.inert, true);
+  assert.equal(tools.inert, true);
+
+  // Opening and closing the settings window over the background panel must not restore the face crop.
+  h.overlay(true);
+  h.overlay(false);
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  assert.equal(faceShown(), false, 'face crop stays hidden while the background panel is still open');
+
+  // Opening and leaving the reading-settings tab inside settings must keep stage controls inert behind the background panel.
+  h.overlay(true);
+  h.app.configPanel.open();
+  h.app.configPanel.close({ revert: false });
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.stage.textbox.inert, true);
+  assert.equal(h.app.stage.quickmenu.inert, true);
+  assert.equal(tools.inert, true);
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.equal(faceShown(), true);
+  assert.equal(h.app.stage.textbox.inert, false);
+  assert.equal(h.app.stage.quickmenu.inert, false);
+  assert.equal(tools.inert, false);
+});
+
+test('changing the session voice profile in settings over the background panel keeps the stage paused until the panel closes', async t => {
+  const h = setup(t, { voice: false, settings: { voiceProfileId: 1 } });
+  h.start();
+  h.line(0, { zh: '第一句。' });
+  h.clock.tick(1000);
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+
+  // Voice-error toast opens settings; saving another character resets the turn while the panel is still open.
+  h.overlay(true);
+  h.sessions[0].settings.voiceProfileId = 2;
+  h.switchCharacter(2);
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.equal(h.app.player.state, 'input');
+});
+
 test('typing in input, turning off voice, starting a turn, or returning home stops stage replay', async t => {
   const h = setup(t, { settings: { advTextIntervalMs: 0 } });
   const stage = h.app.stage.stage;
