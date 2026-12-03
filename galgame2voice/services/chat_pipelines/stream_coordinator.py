@@ -147,6 +147,8 @@ class _StreamRun:
         self.reply_complete: bool = False
         # Text of a kept stopped reply whose affection teardown still has to settle.
         self.kept_reply_affection_due: tuple[str, str] | None = None
+        # A cut-short reply's error, sent once the voice of the lines already shown is settled.
+        self.held_error: dict[str, Any] | None = None
 
 
 class StreamCoordinator:
@@ -792,7 +794,13 @@ class StreamCoordinator:
                     self.adapter, "api_key_configured", bool(str(getattr(self.adapter, "api_key", "") or "").strip())
                 ),
             )
-            await self._put_with_cancel(event_queue, {"event": "error", "data": payload}, cancel_event, run.shutdown_event)
+            if run.truncation_error is not None and run.lines:
+                # The lines on the stage are complete and kept. Let their voice finish first.
+                run.held_error = {"event": "error", "data": payload}
+            else:
+                await self._put_with_cancel(
+                    event_queue, {"event": "error", "data": payload}, cancel_event, run.shutdown_event,
+                )
         finally:
             reset_stream_progress_hook(hook_token)
             await self._put_with_cancel(tts_queue, None, cancel_event, run.shutdown_event)
@@ -1278,6 +1286,13 @@ class StreamCoordinator:
                 if run.cancel_event and run.cancel_event.is_set():
                     break
                 yield event
+
+            if run.held_error is not None and not run.error_seen and not (
+                run.cancel_event and run.cancel_event.is_set()
+            ):
+                await asyncio.gather(run.producer_task, run.worker_task, return_exceptions=True)
+                run.error_seen = True
+                yield run.held_error
 
             if run.error_seen or (run.cancel_event and run.cancel_event.is_set()):
                 async for event in self._finalize_early_exit(run, error_seen=run.error_seen):

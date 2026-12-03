@@ -756,3 +756,41 @@ async def test_cancel_after_orphan_close_retains_shown_line_text(coordinator_fac
     async with get_db(database) as conn:
         history = await crud.get_recent_messages(conn, "lines")
     assert history[-1].content_chinese == "你好呀" and history[-1].content_japanese == "こんにちは"
+
+
+@pytest.mark.asyncio
+async def test_lines_before_a_length_cut_keep_their_voice(coordinator_factory):
+    from galgame2voice.adapters.base import validate_stream_completion
+
+    lines = [{"zh": f"第{i}句。", "ja": f"{i}番目の台詞です。", "emotion": "gentle"} for i in range(6)]
+    raw = json.dumps({"lines": lines}, ensure_ascii=False)
+    raw = raw[: raw.rindex('{"zh"') + 12]  # max_tokens cuts inside the last line
+
+    async def tokens(*args, **kwargs):
+        for i in range(0, len(raw), 8):
+            yield raw[i:i + 8]
+            await asyncio.sleep(0)
+        validate_stream_completion(yielded_any=True, saw_terminal=True, finish_reason="length")
+
+    coordinator, tts, database = coordinator_factory(tokens=tokens)
+    synthesize = tts.synthesize_to_file.side_effect
+
+    async def slower_than_the_text(sentence, **kwargs):
+        await asyncio.sleep(0.05)
+        return await synthesize(sentence, **kwargs)
+
+    tts.synthesize_to_file.side_effect = slower_than_the_text
+    events = [event async for event in coordinator]
+    kinds = [event["event"] for event in events]
+    shown = [event["data"]["index"] for event in events if event["event"] == "line"]
+    assert shown == [0, 1, 2, 3, 4]
+    assert [event["data"]["line"] for event in events if event["event"] == "audio_chunk"] == shown
+    assert [event["data"]["status"] for event in events if event["event"] == "line_audio"] == ["ready"] * 5
+    # The error comes once the shown lines' voice is settled, then the kept reply.
+    error_at = kinds.index("error")
+    assert events[error_at]["data"]["error_code"] == "stream_truncated_on_length"
+    assert error_at > max(i for i, kind in enumerate(kinds) if kind == "line_audio")
+    assert kinds[error_at + 1:] == ["done"] and events[-1]["data"]["truncated"] is True
+    async with get_db(database) as conn:
+        saved = (await crud.get_recent_messages(conn, "lines"))[-1].lines
+    assert [line["audio"]["status"] for line in saved] == ["ready"] * 5
