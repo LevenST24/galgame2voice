@@ -1475,8 +1475,17 @@ def _run_main(parsed: argparse.Namespace):
             print(f"      [OK] 浏览器将在后台探测到 /api/health 返回 200 后自动打开: http://{display_host}:{active_port}/")
         else:
             print(f"      [提示] 已开启 --no-browser，跳过自动打开浏览器。访问地址: http://{display_host}:{active_port}/")
-        for lan_url in lan_urls(bind_host, active_port):
-            print(f"      手机/平板在同一 Wi-Fi 下打开 {lan_url} （首次需要输入 data{os.sep}.console_token 里的访问令牌）")
+        lan_list = lan_urls(bind_host, active_port)
+        if lan_list:
+            from galgame2voice.security.auth import ENV_TOKEN_VAR, get_env_console_token
+
+            token_hint = (
+                f"{ENV_TOKEN_VAR} 里设置的访问令牌"
+                if get_env_console_token()
+                else f"data{os.sep}.console_token 里的访问令牌"
+            )
+            for lan_url in lan_list:
+                print(f"      手机/平板在同一 Wi-Fi 下打开 {lan_url} （首次需要输入 {token_hint}）")
         print("      关闭此窗口即可退出并释放资源。")
         try:
             import uvicorn
