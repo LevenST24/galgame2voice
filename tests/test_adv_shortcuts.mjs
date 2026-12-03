@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mountAdv } from '../frontend/src/adv/adv_app.js';
 import { decide, createShortcuts } from '../frontend/src/adv/shortcuts.js';
-import { fakeDocument } from './helpers/adv_dom.mjs';
+import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
+import { fakeDocument, fakeClock, Element } from './helpers/adv_dom.mjs';
 
 test('hidden restore precedes player input exclusion for stage click, Enter, H and right-click', () => {
   for (const event of [{ type: 'click', button: 0 }, { type: 'keydown', key: 'Enter' }, { type: 'keydown', key: 'h' }, { type: 'contextmenu' }]) {
@@ -364,3 +366,87 @@ test('shortcuts DOM: clicks on letterbox, quick menu, and editor never advance; 
   shortcuts.destroy();
 });
 
+
+test('shortcuts decide: a held toggle key acts once per press', () => {
+  const ctx = { stageFocused: true };
+  for (const key of ['a', 'f', 'h', 'x', 'F5', 'F6', 'F7', 'F9']) {
+    assert.notEqual(decide({ type: 'keydown', key }, ctx), null, key);
+    let prevented = false;
+    const repeat = { type: 'keydown', key, repeat: true, preventDefault: () => { prevented = true; } };
+    assert.equal(decide(repeat, ctx), null, `${key} repeat`);
+    assert.equal(prevented, true, `${key} repeat still swallowed`);
+  }
+  // Once F5 opens LOG, overlayOpen turns true while the key is still held.
+  let overlayF5Prevented = false;
+  assert.equal(
+    decide(
+      { type: 'keydown', key: 'F5', repeat: true, preventDefault: () => { overlayF5Prevented = true; } },
+      { stageFocused: true, overlayOpen: true },
+    ),
+    null,
+  );
+  assert.equal(overlayF5Prevented, true, 'F5 repeat under overlay still swallowed when stageFocused');
+  let unfocusedPrevented = false;
+  assert.equal(
+    decide(
+      { type: 'keydown', key: 'F5', repeat: true, preventDefault: () => { unfocusedPrevented = true; } },
+      { stageFocused: false, overlayOpen: true },
+    ),
+    null,
+  );
+  assert.equal(unfocusedPrevented, false, 'F5 repeat without stageFocused keeps native reload');
+  assert.equal(decide({ type: 'keydown', key: 'h', repeat: true }, { hidden: true }), null);
+  // Holding Esc to close the LOG must not then stop the reply.
+  assert.equal(decide({ type: 'keydown', key: 'Escape', repeat: true }, {}), null);
+  // Holding Enter still reads ahead line by line.
+  assert.equal(decide({ type: 'keydown', key: 'Enter', repeat: true }, {}), 'advance');
+});
+
+test('holding F5 on the focused stage opens LOG once and swallows repeats without blocking fresh F5 reload', t => {
+  const doc = fakeDocument();
+  globalThis.document = doc;
+  const clock = fakeClock();
+  const session = { id: 's_0', settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true }, messages: [] };
+  const dom = Object.fromEntries(
+    ['root', 'sidebar', 'messages', 'input', 'micBtn'].map(k => [k, doc.createElement(k === 'input' ? 'textarea' : 'div')]),
+  );
+  for (const el of Object.values(dom)) doc.body.appendChild(el);
+  class Image extends Element {
+    constructor() { super('img', doc); }
+    decode() { return Promise.resolve(); }
+  }
+  const controller = {
+    busy: false, on() { return () => {}; }, send() { return true; }, canRetry() { return false; }, retry() {}, stop() {},
+  };
+  const audio = { playLine() { return Promise.resolve('ended'); }, stopLine() {} };
+  const app = mountAdv(dom, {
+    controller, audio, clock,
+    getSession: () => session,
+    voiceEnabled: () => true,
+    toggleVoice: () => {},
+    getCharacter: () => ({ id: 1, name: '角色' }),
+    ImageClass: Image,
+    loadPortrait: async () => null,
+    raf: () => 1,
+    cancelRaf: () => {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  t.after(() => app.unmount());
+
+  app.stage.stage.focus();
+  const pressF5 = (target, repeat) => {
+    let prevented = false;
+    target.dispatchEvent({
+      type: 'keydown', key: 'F5', repeat, bubbles: true, cancelable: true,
+      preventDefault() { prevented = true; },
+    });
+    return prevented;
+  };
+
+  assert.equal(pressF5(app.stage.stage, false), true, 'first F5 opens LOG');
+  assert.ok(app.stage.overlay.querySelector('.adv-log-overlay'));
+  assert.equal(doc.activeElement?.className, 'adv-log-close-btn');
+  assert.equal(pressF5(doc.activeElement, true), true, 'held F5 repeat on backlog closeButton swallowed');
+  assert.equal(pressF5(app.stage.stage, true), true, 'held F5 repeat on stage swallowed');
+  assert.equal(pressF5(doc.activeElement, false), false, 'fresh F5 in LOG keeps native reload');
+});

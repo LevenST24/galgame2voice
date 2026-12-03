@@ -854,6 +854,10 @@ export function createBacklog(container, deps = {}) {
   function handleKeydown(e) {
     // Native dialog controls keep their defaults; stage shortcuts never own these events.
     e.stopPropagation();
+    if (e.key === 'F5' && e.repeat) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
