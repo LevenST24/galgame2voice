@@ -443,12 +443,13 @@ class CharacterVoiceCatalog:
 
         open_db = self._resolve_db_factory(db_factory)
         async with open_db() as conn:
-            await _raise_if_name_identity_taken(conn, profile.name)
-            try:
-                return await crud.create_voice_profile(conn, profile)
-            except sqlite3.IntegrityError as exc:
-                _raise_if_duplicate_name(exc, profile.name)
-                raise
+            async with immediate_transaction(conn):
+                await _raise_if_name_identity_taken(conn, profile.name)
+                try:
+                    return await crud.create_voice_profile(conn, profile)
+                except sqlite3.IntegrityError as exc:
+                    _raise_if_duplicate_name(exc, profile.name)
+                    raise
 
     async def update_profile(
         self,
@@ -495,12 +496,16 @@ class CharacterVoiceCatalog:
 
         open_db = self._resolve_db_factory(db_factory)
         async with open_db() as conn:
-            await _raise_if_name_identity_taken(conn, updates.name, exclude_id=profile_id)
-            try:
-                return await crud.update_voice_profile(conn, profile_id, updates)
-            except sqlite3.IntegrityError as exc:
-                _raise_if_duplicate_name(exc, updates.name)
-                raise
+            async with immediate_transaction(conn):
+                if updates.name is not None:
+                    if await crud.get_voice_profile(conn, profile_id) is None:
+                        return None
+                    await _raise_if_name_identity_taken(conn, updates.name, exclude_id=profile_id)
+                try:
+                    return await crud.update_voice_profile(conn, profile_id, updates)
+                except sqlite3.IntegrityError as exc:
+                    _raise_if_duplicate_name(exc, updates.name)
+                    raise
 
     async def delete_profile(
         self,
