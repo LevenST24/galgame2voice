@@ -143,6 +143,10 @@ class _StreamRun:
         self.tts_generated_chunks: int = 0
         self.error_seen: bool = False
         self.truncation_error: BaseException | None = None
+        # The model finished the reply text; only its voice may still be pending.
+        self.reply_complete: bool = False
+        # Text of a kept stopped reply whose affection teardown still has to settle.
+        self.kept_reply_affection_due: tuple[str, str] | None = None
 
 
 class StreamCoordinator:
@@ -753,6 +757,7 @@ class StreamCoordinator:
                         async with run.line_audio_lock:
                             self._line_audio_state(run, 0)["sealed"] = True
                         await self._try_emit_line_audio(run)
+                run.reply_complete = True
                 await self._note_voice_tail(run)
         except Exception as exc:
             if getattr(exc, "is_truncation", False):
@@ -857,6 +862,7 @@ class StreamCoordinator:
         partial_ja: str | None,
         t_start: float,
         lines: list[dict[str, Any]] | None = None,
+        on_committed: Callable[[], None] | None = None,
     ) -> None:
         """Persist the interrupted turn once, before its stream teardown finishes."""
         try:
@@ -869,6 +875,8 @@ class StreamCoordinator:
                         reply_to_message_id=getattr(self.user_msg, "id", None),
                     ))
                     after_commit(conn, lambda: self._mark_persisted(stored_message.id))
+                    if on_committed is not None:
+                        after_commit(conn, on_committed)
         except TurnUnavailableError:
             logger.info("Discarded partial reply for deleted or cleared session %s", self.session_id)
         except Exception as persist_err:
@@ -911,6 +919,29 @@ class StreamCoordinator:
                 partial_ja = "".join(line.get("ja") or "" for line in kept)
         return partial_ch, partial_ja
 
+    @staticmethod
+    def _stopped_reply_complete(run: _StreamRun) -> bool:
+        """True when a stop came while only the voice was pending, not mid-text or after an error."""
+        return bool(
+            getattr(run, "reply_complete", False)
+            and not getattr(run, "error_seen", False)
+            and getattr(run, "truncation_error", None) is None
+        )
+
+    def _note_kept_reply_affection(self, run: _StreamRun, policy: Mapping[str, Any]) -> None:
+        """Leaves a just-kept finished reply's affection for the shielded teardown to settle once."""
+        if policy.get("settle_affection") and self.persisted_assistant:
+            run.kept_reply_affection_due = (policy["content_chinese"] or "", policy["content_japanese"] or "")
+
+    async def _settle_kept_reply_affection(self, run: _StreamRun) -> None:
+        due = getattr(run, "kept_reply_affection_due", None)
+        if due is None:
+            return
+        run.kept_reply_affection_due = None
+        chinese, japanese = due
+        emotion = classify_emotion(chinese, japanese, run.parser.emotion_extracted)
+        await self._update_turn_affection(chinese, emotion)
+
     async def _finalize_early_exit(
         self,
         run: _StreamRun,
@@ -938,6 +969,7 @@ class StreamCoordinator:
             is_truncation=getattr(run, "truncation_error", None) is not None,
             persisted_assistant=self.persisted_assistant,
             has_user_message=self.user_msg is not None,
+            reply_complete=self._stopped_reply_complete(run),
         )
         run.persisted_lines = policy["persisted_lines"]
 
@@ -948,6 +980,7 @@ class StreamCoordinator:
                     policy["content_japanese"],
                     run.t_start,
                     lines=policy["persisted_lines"],
+                    on_committed=lambda: self._note_kept_reply_affection(run, policy),
                 )
             reply_format = (
                 "lines"
@@ -1184,6 +1217,7 @@ class StreamCoordinator:
             persisted_assistant=self.persisted_assistant,
             has_user_message=self.user_msg is not None,
             persisted_lines=getattr(run, "persisted_lines", None),
+            reply_complete=self._stopped_reply_complete(run),
         )
         if teardown_policy["db_action"] == "persist_partial":
             await self._persist_partial_message(
@@ -1191,9 +1225,12 @@ class StreamCoordinator:
                 teardown_policy["content_japanese"],
                 run.t_start,
                 lines=teardown_policy["lines"],
+                on_committed=lambda: self._note_kept_reply_affection(run, teardown_policy),
             )
         elif teardown_policy["db_action"] == "prune_user":
             await self._prune_orphaned_user_message()
+        # A stopped reply the model had finished counts like a completed turn.
+        await self._settle_kept_reply_affection(run)
 
         run.profiler.print_waterfall()
 

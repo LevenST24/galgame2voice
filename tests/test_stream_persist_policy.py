@@ -515,3 +515,21 @@ async def test_coordinator_concat_audio_chunks_delegates_to_plan(tmp_path: Path)
     coord_exc = make_coord(raise_err)
     assert await coord_exc._concat_audio_chunks(multi) == "/audio/0.wav"
 
+
+
+def test_stopped_reply_with_finished_text_settles_affection_once():
+    """A reply stopped while only its voice was pending is kept and counted once."""
+    announced_lines, states, _ = _sample_lines_and_states()
+    common = dict(announced_lines=announced_lines, line_audio_states=states,
+                  partial_chinese="第一句。", partial_japanese="一番です。", reply_complete=True)
+
+    stopped = decide_early_exit_policy(**common, cancel_flagged=True, is_truncation=False,
+                                       persisted_assistant=False, has_user_message=True)
+    assert stopped["db_action"] == "persist_partial"
+    assert stopped["settle_affection"] is True
+    after_stop = decide_teardown_policy(**common, persisted_assistant=True, has_user_message=True)
+    assert after_stop["settle_affection"] is False
+
+    disconnected = decide_teardown_policy(**common, persisted_assistant=False, has_user_message=True)
+    assert disconnected["db_action"] == "persist_partial"
+    assert disconnected["settle_affection"] is True
