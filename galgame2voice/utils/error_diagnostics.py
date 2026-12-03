@@ -1102,7 +1102,13 @@ def _diagnose_provider_specific(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    if p_id == "gemini" or "generativelanguage.googleapis.com" in raw_lower or "googleapis.com" in raw_lower:
+    if (
+        p_id == "gemini"
+        or "generativelanguage.googleapis.com" in raw_lower
+        or "googleapis.com" in raw_lower
+        or "ai.google.dev" in raw_lower
+        or "resource_exhausted" in raw_lower
+    ):
         diag = _diagnose_gemini(raw_lower, status_code, sanitized_raw)
         if diag:
             return diag

@@ -54,6 +54,30 @@ def test_free_tier_wait_falls_back_to_retry_delay():
     assert "约 17 秒后重试" in payload["error"]
 
 
+@pytest.mark.parametrize(("body", "expected_wait"), [
+    (
+        '[{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}]',
+        "请稍候重试",
+    ),
+    (
+        '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. '
+        'For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\\n'
+        'Please retry in 25.4s.","status":"RESOURCE_EXHAUSTED"}}',
+        "约 26 秒后重试",
+    ),
+])
+def test_custom_provider_gemini_429_without_googleapis_host_stays_rate_limit(body, expected_wait):
+    payload = chat_error_payload(
+        RuntimeError(f"Rate limit exceeded (429): {body}"),
+        provider_id="custom",
+        api_key_configured=True,
+    )
+    assert payload["diagnostic_code"] == "RATE_LIMIT"
+    assert payload["retryable"] is True
+    assert "充值" not in payload["error"]
+    assert expected_wait in payload["error"]
+
+
 @pytest.mark.parametrize(("provider_id", "body"), [
     ("openai", OPENAI_NO_QUOTA),
     ("custom", OPENAI_NO_QUOTA),
