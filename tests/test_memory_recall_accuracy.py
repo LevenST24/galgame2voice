@@ -224,6 +224,16 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     assert keys == {"dislike_狗"}
 
 
+@pytest.mark.parametrize("text", ["我喜欢这样", "我讨厌那样子", "我喜欢这个！", "我不喜欢那种", "我吃不了这么多", "我喜欢他", "我受不了她了", "我最讨厌自己了", "我喜欢这里", "我讨厌那儿", "我喜欢这一切"])
+def test_a_like_that_only_points_at_something_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+def test_a_like_that_names_what_it_points_at_is_stored(memory_service):
+    facts = memory_service.extract_facts_heuristic("我喜欢这个游戏")
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_这个游戏", "这个游戏")]
+
+
 @pytest.mark.parametrize("text,value", [
     ("我是一名程序员，每天都在写代码。", "程序员"), ("我是学生哦", "学生"), ("我是大学生了！", "大学生"), ("我是老师", "老师"),
     ("我是一个学生", "学生"), ("我是个程序员", "程序员"), ("我是一位老师", "老师"), ("我是名医生", "医生"),
