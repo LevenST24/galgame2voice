@@ -425,6 +425,12 @@ INLINE_FURIGANA_PATTERN = re.compile(
 # Furigana over a word with okurigana: 待って（まって）, 行こう（いこう）. The reading covers the
 # kana after the kanji too, so it ends with them.
 INLINE_OKURIGANA_FURIGANA_PATTERN = re.compile(r'([一-龥々]+)([ぁ-ん]{1,4})[（\(]([ぁ-ん]+)[）\)]')
+# Particles that follow a kanji noun and must not be mistaken for okurigana before a parenthetical aside.
+_OKURIGANA_PARTICLES = frozenset({
+    "は", "が", "を", "と", "の", "で", "へ", "や", "に", "も",
+    "から", "まで", "より", "だけ", "でも", "ほど", "など", "こそ", "さえ", "すら",
+    "には", "では", "とは", "にも", "への",
+})
 # Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
 # base is the kanji run before 《.
 INLINE_RUBY_PATTERN = re.compile(r'[|｜]([^|｜《》\s]{1,20})《([ぁ-んァ-ヶー]+)》|([一-龥々]+)《([ぁ-んァ-ヶー]+)》')
@@ -604,7 +610,7 @@ def normalize_japanese_furigana(text: str) -> str:
     def _replace_okurigana_furigana(match: re.Match) -> str:
         # 待って（まって） is まって, not 待ってまって. Anything else is left for the bracket cleaner.
         kanji, okurigana, reading = match.group(1), match.group(2), match.group(3)
-        if okurigana in {"は", "が", "を", "と", "の", "で", "へ", "や"} or not is_spoken_dialogue_inside_brackets(reading):
+        if okurigana in _OKURIGANA_PARTICLES or not is_spoken_dialogue_inside_brackets(reading):
             return match.group(0)
         if reading.endswith(okurigana) and len(kanji) <= len(reading) - len(okurigana):
             return reading

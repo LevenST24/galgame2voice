@@ -386,6 +386,10 @@ def test_stage_cue_after_okurigana_keeps_preceding_word(text, spoken):
 @pytest.mark.parametrize("text,spoken", [
     ("私と（ずっと）いてね", "私とずっといてね"),
     ("本当は（じつは）嬉しかった", "本当はじつは嬉しかった"),
+    ("先生に（ほんとに）感謝してる", "先生にほんとに感謝してる"),
+    ("今日も（いつも）ありがとう", "今日もいつもありがとう"),
+    ("今日から（これから）よろしくね", "今日からこれからよろしくね"),
+    ("駅まで（ここまで）来てくれたの？", "駅までここまで来てくれたの？"),
 ])
-def test_single_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
+def test_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
