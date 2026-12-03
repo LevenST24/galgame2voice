@@ -524,12 +524,19 @@ def test_configured_reasoning_effort_forwards_only_known_levels():
         assert configured_reasoning_effort(SimpleNamespace(reasoning_effort=level)) == level
 
 
-@pytest.mark.parametrize("finish_reason", list(CONTENT_FILTER_FINISH_REASONS))
+@pytest.mark.parametrize(
+    "finish_reason",
+    list(dict.fromkeys([*CONTENT_FILTER_FINISH_REASONS, "sensitive", "insufficient_system_resource", "network_error"])),
+)
 def test_validate_stream_completion_content_filter(finish_reason):
-    """Verifies validate_stream_completion raises StreamTruncatedError on all content filter finish reasons."""
+    """Verifies validate_stream_completion flags content-filter and interrupted finish reasons as cut short."""
     from galgame2voice.adapters.base import validate_stream_completion
-    from galgame2voice.utils.error_diagnostics import StreamTruncatedError
+    from galgame2voice.utils.error_diagnostics import StreamIncompleteError, StreamTruncatedError
 
+    if finish_reason in ("insufficient_system_resource", "network_error"):
+        with pytest.raises(StreamIncompleteError):
+            validate_stream_completion(yielded_any=True, saw_terminal=True, finish_reason=finish_reason)
+        return
     with pytest.raises(StreamTruncatedError) as exc_info:
         validate_stream_completion(
             yielded_any=True,
@@ -706,15 +713,15 @@ async def test_openai_gpt6_payload_and_probe_rules():
 def test_xai_payload_reasoning_and_penalty_rules():
     xai = get_llm_adapter("xai", api_key="xai-test")
     msgs = [{"role": "user", "content": "hi"}]
-    r_extra = {"frequency_penalty": 0, "presence_penalty": 0, "stop": ["。"], "reasoning_effort": "none"}
+    r_extra = {"frequency_penalty": 0.5, "presence_penalty": 0.5, "stop": ["。"], "reasoning_effort": "none"}
     r_payload = xai._build_payload(msgs, model="grok-4.7", extra=r_extra)
     assert r_payload.get("reasoning_effort") == "low"
     for forbidden in ("frequency_penalty", "presence_penalty", "stop"):
         assert forbidden not in r_payload
     assert xai._build_payload(msgs, model="grok-4.7", extra={"reasoning_effort": "high"})["reasoning_effort"] == "high"
-    nr_extra = {"frequency_penalty": 0, "presence_penalty": 0, "stop": ["。"], "reasoning_effort": "high"}
+    nr_extra = {"frequency_penalty": 0.5, "presence_penalty": 0.5, "stop": ["。"], "reasoning_effort": "high"}
     nr_payload = xai._build_payload(msgs, model="grok-4.20-0309-non-reasoning", extra=nr_extra)
-    assert (nr_payload["frequency_penalty"], nr_payload["presence_penalty"]) == (0, 0)
+    assert (nr_payload["frequency_penalty"], nr_payload["presence_penalty"]) == (0.5, 0.5)
     assert nr_payload["stop"] == ["。"]
     assert "reasoning_effort" not in nr_payload
 
@@ -735,7 +742,7 @@ async def test_moonshot_k3_payload_and_probe_rules():
     kimi = get_llm_adapter("moonshot", api_key="sk-test", reasoning_effort="none")
     assert isinstance(kimi, MoonshotLLMAdapter)
     msgs = [{"role": "user", "content": "hi"}]
-    extra = {"top_p": 1.0, "frequency_penalty": 0, "presence_penalty": 0, "max_tokens": 1024}
+    extra = {"top_p": 1.0, "frequency_penalty": 0.5, "presence_penalty": 0.5, "max_tokens": 1024}
 
     p_none = kimi._build_payload(msgs, "kimi-k3.1-pro", temperature=0.7, extra={**extra, "reasoning_effort": "none"})
     for dropped in ("temperature", "top_p", "frequency_penalty", "presence_penalty", "max_tokens"):
@@ -749,7 +756,7 @@ async def test_moonshot_k3_payload_and_probe_rules():
 
     p_k26 = kimi._build_payload(msgs, "kimi-k2.6", temperature=0.7, extra={**extra, "reasoning_effort": "none"})
     assert (p_k26["temperature"], p_k26["top_p"], p_k26["max_tokens"]) == (0.7, 1.0, 1024)
-    assert (p_k26["frequency_penalty"], p_k26["presence_penalty"], p_k26["reasoning_effort"]) == (0, 0, "none")
+    assert (p_k26["frequency_penalty"], p_k26["presence_penalty"], p_k26["reasoning_effort"]) == (0.5, 0.5, "none")
     assert "max_completion_tokens" not in p_k26
 
     async with _mock_probe_client() as (client, probed):

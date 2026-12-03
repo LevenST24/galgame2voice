@@ -25,6 +25,9 @@ from galgame2voice.services.portrait_manifest import load_portrait_manifest
 
 logger = logging.getLogger(__name__)
 
+# A persona may carry its own reply format; the lines contract appended after it is the one to follow.
+PERSONA_FORMAT_OVERRIDE = "以下回复格式取代上文人设中任何输出格式要求，只按以下格式输出。"
+
 
 class BuiltContext(list):
     """Message history list carrying the resolved turn acting menu."""
@@ -63,19 +66,36 @@ def clear_acting_menu_cache() -> None:
     _ACTING_MENU_CACHE.clear()
 
 
+def _dir_file_names(path: str | os.PathLike[str]) -> tuple[str, ...]:
+    with os.scandir(path) as entries:
+        return tuple(sorted(entry.name for entry in entries if entry.is_file()))
+
+
 def _portrait_menu_cache_key(portrait_dir: Path, outfit: str | None) -> tuple[Any, ...] | None:
-    """Key on the folder, the outfit and each top-level manifest's name, mtime and size; None if unreadable."""
+    """Key on the folder, the outfit, each top-level manifest's name, mtime and size, and the file names
+    present in each image folder (costume folders and layers/<canvas>); None if unreadable."""
     try:
         json_files: list[tuple[str, int, int]] = []
+        image_dirs: list[tuple[str, tuple[str, ...]]] = []
         with os.scandir(portrait_dir) as entries:
             for entry in entries:
                 if entry.name.lower().endswith(".json") and entry.is_file():
                     stat = entry.stat()
                     json_files.append((entry.name, stat.st_mtime_ns, stat.st_size))
+                elif entry.is_dir():
+                    if entry.name == "layers":
+                        with os.scandir(entry.path) as canvases:
+                            image_dirs.extend(
+                                (f"layers/{canvas.name}", _dir_file_names(canvas.path))
+                                for canvas in canvases if canvas.is_dir()
+                            )
+                    else:
+                        image_dirs.append((entry.name, _dir_file_names(entry.path)))
     except OSError:
         return None
     json_files.sort()
-    return (os.fspath(portrait_dir), outfit, tuple(json_files))
+    image_dirs.sort()
+    return (os.fspath(portrait_dir), outfit, tuple(json_files), tuple(image_dirs))
 
 
 def _build_acting_menu(character_name: str | None, outfit: str | None = None) -> dict | None:
@@ -179,11 +199,12 @@ async def build_chat_context(
     char_name = character_name or (active_profile.name if active_profile else "Character")
 
     menu = _build_acting_menu(char_name, outfit)
-    # Fill in the persona before the reply contract joins it: rendering
-    # {character_name} also turns }} into }, which broke the contract's JSON example.
+    # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
-    system_prompt = f"{system_prompt.rstrip()}\n\n{contract}" if system_prompt.strip() else contract
+    system_prompt = (
+        f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract
+    )
 
     settings_raw = await crud.get_settings_raw(conn)
     max_history = max_history_override or settings_raw.max_history_messages

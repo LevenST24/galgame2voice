@@ -586,6 +586,11 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
     await _add_column_if_missing(conn, "messages", "reply_to_message_id", "INTEGER DEFAULT NULL")
     await _add_column_if_missing(conn, "providers", "reasoning_effort", "TEXT DEFAULT NULL")
     await _add_column_if_missing(conn, "voice_profiles", "package_id", "TEXT DEFAULT NULL")
+    # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;
+    # the voiced lines are always Japanese.
+    await conn.execute(
+        "UPDATE voice_profiles SET text_lang = 'ja' WHERE text_lang <> 'ja' AND text_lang = prompt_lang;"
+    )
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:
@@ -733,10 +738,11 @@ _VOICE_PROFILE_PATH_COLUMNS = ("ref_audio_path", "gpt_weights_path", "sovits_wei
 
 
 def _portable_voice_path(raw: str, root: Path) -> str | None:
-    """Root-relative path of an absolute path into this install or a copied old one."""
+    """Root-relative path of an absolute path into this install or a copied old one,
+    or the same file in the engine folder after it moved."""
     path = Path(raw)
     if not path.is_absolute():
-        return None
+        return _moved_engine_voice_path(raw, root)
     # data/ and characters/ copied from an old install keep their tails.
     candidates = [path] + [
         root.joinpath(*path.parts[i:])
@@ -750,7 +756,24 @@ def _portable_voice_path(raw: str, root: Path) -> str | None:
                 return resolved.relative_to(root).as_posix()
         except OSError:
             continue
-    return None
+    return _moved_engine_voice_path(raw, root)
+
+
+def _moved_engine_voice_path(raw: str, root: Path) -> str | None:
+    """A missing path into an engine folder that moved, re-pointed at the current one."""
+    from galgame2voice.utils.path_guard import find_moved_engine_file
+
+    path = Path(raw)
+    try:
+        if not raw or (path if path.is_absolute() else root / path).is_file():
+            return None
+        moved = find_moved_engine_file(raw)
+        if moved is None:
+            return None
+        moved = moved.resolve()
+        return moved.relative_to(root).as_posix() if moved.is_relative_to(root) else str(moved)
+    except OSError:
+        return None
 
 
 async def auto_heal_voice_profiles(conn: aiosqlite.Connection) -> int:
@@ -758,7 +781,8 @@ async def auto_heal_voice_profiles(conn: aiosqlite.Connection) -> int:
     Make existing in-project voice files portable without changing identity.
 
     External audio, files outside this install and missing files keep their
-    value; missing package files are repaired by CharacterManager.sync_with_db
+    value (a missing engine-folder file follows the engine folder if it moved);
+    missing package files are repaired by CharacterManager.sync_with_db
     only after a unique package/profile match.
     """
     from galgame2voice.config import get_settings

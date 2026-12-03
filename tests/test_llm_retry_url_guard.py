@@ -249,7 +249,7 @@ class TestLlmRetryEdgeCases:
                 await _collect_stream(adapter, prompt="hi")
             assert transport_401.attempt_count == 1
 
-    async def test_stream_chat_early_read_timeout_retries_successfully(self):
+    async def test_stream_chat_early_disconnect_retries_successfully(self):
         adapter = _openai_adapter(api_key="sk-test")
         attempt_count = 0
 
@@ -261,7 +261,7 @@ class TestLlmRetryEdgeCases:
                 nonlocal attempt_count
                 attempt_count += 1
                 if attempt_count == 1:
-                    raise httpx.ReadTimeout("Server timed out before first byte")
+                    raise httpx.RemoteProtocolError("Server disconnected before first byte")
                 yield 'data: {"choices": [{"delta": {"content": "RecoveredStream"}}]}'
                 yield 'data: [DONE]'
 
@@ -282,7 +282,7 @@ class TestLLMRetryPolicies:
     """Tests for standardized exponential backoff, jitter, and Retry-After parsing."""
 
     def test_transient_status_codes(self):
-        expected_codes = {408, 429, 500, 502, 503, 504}
+        expected_codes = {408, 429, 500, 502, 503, 504, 529}
         for code in expected_codes:
             assert code in TRANSIENT_STATUS_CODES
 

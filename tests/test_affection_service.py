@@ -371,11 +371,24 @@ class TestCharacterLoreKeywords:
             1, ["base_turn", "base_interaction (+1)"],
         )
 
-    @pytest.mark.parametrize("name", ["四季夏目", "夏目", "四季ナツメ", "Natsume"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "四季夏目", "夏目", "四季ナツメ", "Natsume", "四季なつめ",
+            "Shiki Natsume", "Natsume Shiki", "四季夏目（Natsume）", "四季夏目（Natsume Shiki）",
+        ],
+    )
     def test_natsume_keeps_her_keyword_bonus(self, affection_service, name):
         points, reasons = affection_service.calculate_turn_points("今天去兼职了", character_name=name)
         assert points == 1 + 3
         assert "character_preference" in reasons
+
+    @pytest.mark.parametrize("name", ["夏目贵志", "夏目藍", "Natsume Rin"])
+    def test_another_character_sharing_her_name_gets_none_of_her_lore(self, affection_service, name):
+        assert affection_service.calculate_turn_points("今天去兼职了", character_name=name) == (
+            1, ["base_turn", "base_interaction (+1)"],
+        )
+        assert affection_service.check_easter_eggs("女仆装", 5, character_name=name) is None
 
     def test_natsume_keeps_her_compliment_keyword(self, affection_service):
         points, reasons = affection_service.calculate_turn_points("我其实更喜欢夏目", character_name="四季夏目")

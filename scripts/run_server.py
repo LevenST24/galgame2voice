@@ -45,6 +45,110 @@ def _print_python_recovery_command(arguments: list[str]) -> None:
         print(f"    {shlex.join(command)}")
 
 
+def check_python_environment() -> bool:
+    """
+    Validates Python runtime version and production core dependencies upfront.
+    If dependencies are missing, offers automated installation or friendly guidance.
+    """
+    if sys.version_info < (3, 10):
+        print("\n" + "=" * 60)
+        print(f"[错误] 当前 Python 版本为 {sys.version.split()[0]}，低于最低要求 (3.10+)")
+        print("常见解决办法:")
+        print("1. 前往官网下载安装最新 Python: https://www.python.org/downloads/")
+        print("2. 安装时请务必勾选底部 'Add python.exe to PATH'")
+        print("=" * 60 + "\n")
+        return False
+
+    core_deps = [
+        ("fastapi", "fastapi"),
+        ("uvicorn", "uvicorn"),
+        ("aiosqlite", "aiosqlite"),
+        ("pydantic", "pydantic"),
+        ("httpx", "httpx"),
+        ("pydantic_settings", "pydantic-settings"),
+        ("psutil", "psutil"),
+        ("cryptography", "cryptography"),
+    ]
+    if getattr(sys, "frozen", False):
+        core_deps.append(("tkinter", "tkinter"))
+    missing = []
+    for mod_name, pkg_name in core_deps:
+        try:
+            __import__(mod_name)
+        except ImportError:
+            missing.append(pkg_name)
+
+    if missing:
+        print(f"\n[提示] 正在检查运行依赖... 发现缺少核心运行库: {', '.join(missing)}")
+        if getattr(sys, "frozen", False):
+            print("[错误] 便携包缺少运行组件。请重新解压完整的 Windows 便携包，保留 _internal 目录。")
+            return False
+        req_file = PROJECT_ROOT / "requirements.txt"
+        if req_file.exists():
+            print(f"[提示] 正在尝试自动安装依赖: {req_file.name} ...")
+            try:
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-r", str(req_file)],
+                    check=True,
+                )
+            except Exception as e:
+                print("\n" + "=" * 60)
+                print(f"[错误] 核心运行依赖安装失败: {e}")
+                print("请在命令行手动执行安装:")
+                _print_python_recovery_command(["-m", "pip", "install", "-r", str(req_file)])
+                print("如提示没有 pip，可先运行：")
+                _print_python_recovery_command(["-m", "ensurepip", "--upgrade"])
+                print("=" * 60 + "\n")
+                return False
+            importlib.invalidate_caches()
+            still_missing = []
+            for mod_name, pkg_name in core_deps:
+                if pkg_name not in missing:
+                    continue
+                try:
+                    __import__(mod_name)
+                except ImportError:
+                    still_missing.append(pkg_name)
+            if still_missing:
+                print(f"[错误] 安装命令已结束，但当前 Python 仍无法加载: {', '.join(still_missing)}")
+                print("请检查 pip 安装位置及 PIP_TARGET、PIP_PREFIX；也可在项目目录运行 uv sync --frozen。")
+                return False
+            print("[OK] 运行依赖自动安装成功。")
+        else:
+            print("\n" + "=" * 60)
+            print(f"[错误] 缺少核心运行库: {', '.join(missing)}")
+            print("请手动运行：")
+            _print_python_recovery_command(["-m", "pip", "install", *missing])
+            print("=" * 60 + "\n")
+            return False
+
+    return True
+
+
+# Third-party runtime packages imported while this module loads (via config,
+# services/__init__.py, engine_supervisor, database, and crypto), before main()
+# can run check_python_environment().
+_STARTUP_IMPORT_DEPS = (
+    "pydantic",
+    "pydantic_settings",
+    "fastapi",
+    "httpx",
+    "aiosqlite",
+    "cryptography",
+    "anyio",
+)
+
+if __name__ == "__main__" and not getattr(sys, "frozen", False) and (PROJECT_ROOT / "requirements.txt").is_file():
+    # App imports below need these runtime packages before main() runs, so a
+    # plain Python missing any of them gets the automatic install here. If that
+    # cannot help, the import below still prints the recovery commands.
+    try:
+        for _mod in _STARTUP_IMPORT_DEPS:
+            __import__(_mod)
+    except ImportError:
+        check_python_environment()
+
+
 # E402: these imports must follow the sys.path bootstrap above, otherwise the
 # script cannot find the package when it is executed directly from a checkout.
 try:
@@ -82,14 +186,15 @@ try:
     )
     from galgame2voice.utils.active_turns import stop_active_turns  # noqa: E402
     from galgame2voice.utils.windows_runtime import disable_console_quick_edit, kernel32  # noqa: E402
-    from scripts.launcher_address import browser_hosts  # noqa: E402
+    from scripts.launcher_address import browser_hosts, lan_urls  # noqa: E402
     from scripts import desktop_instance  # noqa: E402
 except ImportError as exc:
-    # Config imports Pydantic before main() can run the ordinary dependency
-    # check. Give source-checkout users a recovery path, but keep missing local
-    # modules and frozen/imported launcher failures visible to their callers.
+    # App imports above need third-party runtime packages before main() can run
+    # the ordinary dependency check. Give source-checkout users a recovery path,
+    # but keep missing local modules and frozen/imported launcher failures
+    # visible to their callers.
     if (__name__ != "__main__" or getattr(sys, "frozen", False)
-            or exc.name not in {"pydantic", "pydantic_settings"}):
+            or (exc.name or "").split(".")[0] not in _STARTUP_IMPORT_DEPS):
         raise
     print(f"[错误] 当前 Python 环境的运行依赖缺少或版本不兼容：{exc.name}。")
     print("请在项目目录打开终端，运行：uv sync --frozen")
@@ -421,86 +526,6 @@ def build_gpt_sovits_env(
     return _build_gpt_sovits_env(sovits_dir, is_half=is_half, project_root=root)
 
 
-def check_python_environment() -> bool:
-    """
-    Validates Python runtime version and production core dependencies upfront.
-    If dependencies are missing, offers automated installation or friendly guidance.
-    """
-    if sys.version_info < (3, 10):
-        print("\n" + "=" * 60)
-        print(f"[错误] 当前 Python 版本为 {sys.version.split()[0]}，低于最低要求 (3.10+)")
-        print("常见解决办法:")
-        print("1. 前往官网下载安装最新 Python: https://www.python.org/downloads/")
-        print("2. 安装时请务必勾选底部 'Add python.exe to PATH'")
-        print("=" * 60 + "\n")
-        return False
-
-    core_deps = [
-        ("fastapi", "fastapi"),
-        ("uvicorn", "uvicorn"),
-        ("aiosqlite", "aiosqlite"),
-        ("pydantic", "pydantic"),
-        ("httpx", "httpx"),
-        ("pydantic_settings", "pydantic-settings"),
-        ("psutil", "psutil"),
-        ("cryptography", "cryptography"),
-    ]
-    if getattr(sys, "frozen", False):
-        core_deps.append(("tkinter", "tkinter"))
-    missing = []
-    for mod_name, pkg_name in core_deps:
-        try:
-            __import__(mod_name)
-        except ImportError:
-            missing.append(pkg_name)
-
-    if missing:
-        print(f"\n[提示] 正在检查运行依赖... 发现缺少核心运行库: {', '.join(missing)}")
-        if getattr(sys, "frozen", False):
-            print("[错误] 便携包缺少运行组件。请重新解压完整的 Windows 便携包，保留 _internal 目录。")
-            return False
-        req_file = PROJECT_ROOT / "requirements.txt"
-        if req_file.exists():
-            print(f"[提示] 正在尝试自动安装依赖: {req_file.name} ...")
-            try:
-                subprocess.run(
-                    [sys.executable, "-m", "pip", "install", "-r", str(req_file)],
-                    check=True,
-                )
-            except Exception as e:
-                print("\n" + "=" * 60)
-                print(f"[错误] 核心运行依赖安装失败: {e}")
-                print("请在命令行手动执行安装:")
-                _print_python_recovery_command(["-m", "pip", "install", "-r", str(req_file)])
-                print("如提示没有 pip，可先运行：")
-                _print_python_recovery_command(["-m", "ensurepip", "--upgrade"])
-                print("=" * 60 + "\n")
-                return False
-            importlib.invalidate_caches()
-            still_missing = []
-            for mod_name, pkg_name in core_deps:
-                if pkg_name not in missing:
-                    continue
-                try:
-                    __import__(mod_name)
-                except ImportError:
-                    still_missing.append(pkg_name)
-            if still_missing:
-                print(f"[错误] 安装命令已结束，但当前 Python 仍无法加载: {', '.join(still_missing)}")
-                print("请检查 pip 安装位置及 PIP_TARGET、PIP_PREFIX；也可在项目目录运行 uv sync --frozen。")
-                return False
-            print("[OK] 运行依赖自动安装成功。")
-        else:
-            print("\n" + "=" * 60)
-            print(f"[错误] 缺少核心运行库: {', '.join(missing)}")
-            print("请手动运行：")
-            _print_python_recovery_command(["-m", "pip", "install", *missing])
-            print("=" * 60 + "\n")
-            return False
-
-    return True
-
-
 def get_system_ram_gb() -> tuple[float, float]:
     """
     Returns (total_ram_gb, avail_ram_gb) for the host system.
@@ -633,7 +658,9 @@ def _find_custom_voice_ref_audio(
 
         # 只读查询 SQLite (优先使用 mode=ro URI，失败则普通连接)
         try:
-            conn = sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+            from galgame2voice.database.backups import sqlite_readonly_uri
+
+            conn = sqlite3.connect(sqlite_readonly_uri(db_file.resolve()), uri=True, timeout=2.0)
         except Exception:
             conn = sqlite3.connect(str(db_file), timeout=2.0)
 
@@ -1083,6 +1110,8 @@ def ensure_gpt_sovits_running(
             print(f"      [推理精度] 使用已验证的校准结果: {prec_str} (来源: data/precision.json)")
         elif precision_source == "yaml":
             print(f"      [推理精度] 使用现有引擎配置文件: {prec_str} (来源: tts_infer.yaml)")
+        elif device == "cpu":
+            print("      [推理精度] 未检测到 NVIDIA 显卡，语音引擎使用 CPU 模式（较慢）。")
         else:
             print("      [推理精度] 未指定固定精度，进入自动校准模式 (初始 FP16，就绪后验证发声)。")
     try:
@@ -1476,6 +1505,17 @@ def _run_main(parsed: argparse.Namespace):
             print(f"      [OK] 浏览器将在后台探测到 /api/health 返回 200 后自动打开: http://{display_host}:{active_port}/")
         else:
             print(f"      [提示] 已开启 --no-browser，跳过自动打开浏览器。访问地址: http://{display_host}:{active_port}/")
+        lan_list = lan_urls(bind_host, active_port)
+        if lan_list:
+            from galgame2voice.security.auth import ENV_TOKEN_VAR, get_env_console_token
+
+            token_hint = (
+                f"{ENV_TOKEN_VAR} 里设置的访问令牌"
+                if get_env_console_token()
+                else f"data{os.sep}.console_token 里的访问令牌"
+            )
+            for lan_url in lan_list:
+                print(f"      手机/平板在同一 Wi-Fi 下打开 {lan_url} （首次需要输入 {token_hint}）")
         print("      关闭此窗口即可退出并释放资源。")
         try:
             import uvicorn
