@@ -834,6 +834,8 @@ class StreamingBilingualParser:
             lead_emo, cl_ch = extract_bracketed_emotion(self.chinese_extracted)
             if lead_emo and cl_ch:
                 self.chinese_extracted = cl_ch
+                if self.japanese_from_chinese:
+                    self.japanese_extracted = cl_ch
         if not lead_emo and self.japanese_extracted:
             lead_emo, cl_ja = extract_bracketed_emotion(self.japanese_extracted)
             if lead_emo and cl_ja:

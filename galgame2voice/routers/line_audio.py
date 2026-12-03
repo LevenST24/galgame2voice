@@ -134,14 +134,21 @@ async def regenerate_line(req: LineAudioRequest, request: Request, manager: Anno
             raise HTTPException(404, "所选音色已不存在，请在角色与会话中重新选择。")
         previous_audio = None
         legacy_snapshot = None
+        stored_lines = None
         if req.message_id is not None:
-            _, line, legacy_snapshot = await _stored_line(conn, req)
+            stored_lines, line, legacy_snapshot = await _stored_line(conn, req)
             previous_audio = copy.deepcopy(line["audio"])
 
     options = req.options.model_dump(exclude_unset=True) if req.options else {}
     options.update(voice_profile_id=req.voice_profile_id, emotion=req.emotion,
                    ai_adaptive_voice=req.ai_adaptive_voice, _priority=0)
-    if legacy_snapshot is not None and line["zh"] == line["ja"] and not has_kana(line["ja"]):
+    is_legacy_line = legacy_snapshot is not None or (
+        stored_lines is not None
+        and len(stored_lines) == 1
+        and line["emotion"] == "neutral"
+        and not line.get("act")
+    )
+    if is_legacy_line and line["zh"] == line["ja"] and not has_kana(line["ja"]):
         # A plain-Chinese reply saved its Chinese as the voiced text; read it as Chinese.
         options["text_lang"] = "zh"
     try:

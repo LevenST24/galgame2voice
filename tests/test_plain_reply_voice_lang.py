@@ -39,3 +39,21 @@ async def test_kanji_only_japanese_line_stays_japanese(isolate_test_database, co
     )
     payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
     assert [p["text_lang"] for p in payloads] == ["ja", "ja"]
+
+
+@pytest.mark.asyncio
+async def test_plain_chinese_reply_with_stage_cue_persists_matching_zh_and_ja(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    from galgame2voice.database import crud
+    from galgame2voice.database.session import get_db
+
+    payloads = await _tts_payloads(
+        isolate_test_database, configured_voice, mock_gpt_sovits, ["（微笑）你好呀，今天过得怎么样？"]
+    )
+    assert payloads and [p["text_lang"] for p in payloads] == ["zh"] * len(payloads)
+    async with get_db(isolate_test_database) as conn:
+        messages = await crud.get_recent_messages(conn, "s1", limit=2)
+    assistant = next(m for m in messages if m.role == "assistant")
+    assert assistant.content_chinese == "你好呀，今天过得怎么样？"
+    assert assistant.content_japanese == assistant.content_chinese
