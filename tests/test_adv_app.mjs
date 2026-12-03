@@ -1206,6 +1206,41 @@ test('holding Ctrl alone still skips, and a zoom chord during the hold ends the 
   assert.equal(h.app.player.skip, false);
 });
 
+test('Ctrl+wheel zoom over the letterbox outside the stage cancels pending and active Ctrl skip', t => {
+  const h = playingWithAuto(t);
+  const { stage, shell } = h.app.stage, stopped = h.audio.stopped.length;
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(100);
+  shell.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  h.clock.tick(500);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(350);
+  assert.equal(h.app.player.skip, true, 'holding Ctrl alone skips');
+  shell.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  assert.equal(h.app.player.skip, false, 'Ctrl+wheel over the letterbox ends active hold-skip');
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+});
+
+test('Shift/Alt/Meta held before Ctrl does not start hold-skip', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  for (const mod of [{ shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true, ...mod });
+    h.clock.tick(400);
+    stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  }
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+});
+
 function mountConversationAdv(t, options = {}) {
   const doc = fakeDocument(); globalThis.document = doc;
   const clock = fakeClock(), requests = [], voiceEnabled = options.voiceEnabled ?? true;

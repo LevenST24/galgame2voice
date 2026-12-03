@@ -237,7 +237,7 @@ export function decide(event, context = {}) {
 /**
  * Creates shortcut and gesture event listeners on a target element (e.g. window or stage).
  *
- * @param {EventTarget & { querySelector?: (selector: string) => Element | null }} target
+ * @param {EventTarget & { querySelector?: (selector: string) => Element | null, ownerDocument?: EventTarget | null }} target
  * @param {object} [options]
  * @param {() => any} [options.getContext]
  * @param {(action: string, event: Event) => void} [options.onAction]
@@ -328,13 +328,15 @@ export function createShortcuts(target, { getContext, onAction,
     let action = decide(event, context);
     if (action === 'skip-hold-start') {
       stopCtrlTimer();
-      ctrlTimer = clock.setTimeout(() => {
-        ctrlTimer = null;
-        if (decide(event, contextFor(event)) !== 'skip-hold-start') return;
-        ctrlSkipping = true;
-        onAction?.('skip-hold-start', event);
-      }, CTRL_SKIP_DELAY_MS);
-      event.preventDefault?.();
+      if (!event.shiftKey && !event.altKey && !event.metaKey) {
+        ctrlTimer = clock.setTimeout(() => {
+          ctrlTimer = null;
+          if (decide(event, contextFor(event)) !== 'skip-hold-start') return;
+          ctrlSkipping = true;
+          onAction?.('skip-hold-start', event);
+        }, CTRL_SKIP_DELAY_MS);
+        event.preventDefault?.();
+      }
       action = null;
     }
     if (action) {
@@ -363,6 +365,18 @@ export function createShortcuts(target, { getContext, onAction,
   if (windowBlurHandler) {
     globalThis.addEventListener('blur', windowBlurHandler);
   }
+  // Catch Ctrl+wheel zoom even when the pointer is over the letterbox outside target.
+  const ctrlWheelTarget = target === globalThis
+    ? null
+    : (typeof target.ownerDocument?.addEventListener === 'function'
+      ? target.ownerDocument
+      : (typeof globalThis.addEventListener === 'function' ? globalThis : null));
+  const ctrlWheelHandler = ctrlWheelTarget
+    ? (/** @type {any} */ event) => { if (event.ctrlKey) cancelCtrlSkip(event); }
+    : null;
+  if (ctrlWheelTarget && ctrlWheelHandler) {
+    ctrlWheelTarget.addEventListener('wheel', ctrlWheelHandler, { capture: true, passive: true });
+  }
 
   function destroy() {
     cancelHold();
@@ -374,6 +388,9 @@ export function createShortcuts(target, { getContext, onAction,
     }
     if (windowBlurHandler) {
       globalThis.removeEventListener('blur', windowBlurHandler);
+    }
+    if (ctrlWheelTarget && ctrlWheelHandler) {
+      ctrlWheelTarget.removeEventListener('wheel', ctrlWheelHandler, { capture: true });
     }
   }
 

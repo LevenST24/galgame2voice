@@ -390,3 +390,25 @@ test('shortcuts DOM: Ctrl starts hold-skip only when held alone; a chord, wheel,
   ctrl(); shortcuts.destroy(); clock.tick(1000);
   assert.ok(!actions.includes('skip-hold-start'));
 });
+
+test('shortcuts DOM: Shift/Alt/Meta held before Ctrl never starts hold-skip, and Ctrl+wheel on ownerDocument cancels it', () => {
+  const doc = fakeDocument(), shell = doc.createElement('div'), stage = doc.createElement('div');
+  shell.appendChild(stage); doc.body.appendChild(shell);
+  const clock = fakeClock(), actions = [];
+  const shortcuts = createShortcuts(stage, { clock,
+    getContext: () => ({ inInput: false, stageFocused: true, overlayOpen: false }),
+    onAction: act => actions.push(act) });
+  for (const mod of [{ shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    const prevented = dispatch(stage, 'keydown', { key: 'Control', ctrlKey: true, ...mod });
+    assert.equal(prevented, false);
+    clock.tick(1000);
+  }
+  assert.deepEqual(actions, []);
+  dispatch(stage, 'keydown', { key: 'Control', ctrlKey: true });
+  clock.tick(100);
+  dispatch(shell, 'wheel', { deltaY: 100, ctrlKey: true });
+  clock.tick(1000);
+  assert.deepEqual(actions, []);
+  shortcuts.destroy();
+  assert.equal(doc.listeners.get('wheel:c')?.size || 0, 0, 'document wheel listener removed on destroy');
+});
