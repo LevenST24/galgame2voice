@@ -236,6 +236,20 @@ def test_chinese_gloss_in_brackets_is_not_read(text, expected):
     assert normalize_japanese_for_tts(text) == expected
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("（中文：早上好！）", ""),
+    ("「ばか（笨蛋）」", "「ばか」"),
+    ("（おはよう）（早上好）", "おはよう"),
+    ("「（大丈夫）」", "「大丈夫」"),
+    ("（微笑んで）（秘密）", "秘密"),
+    ("【ため息】（大丈夫）", "大丈夫"),
+    ("[sigh]（誰？）", "誰？"),
+])
+def test_gloss_drop_only_applies_after_spoken_text_unless_labeled(text, expected):
+    """Leading stage cues and quotes do not turn a standalone kanji bracket into a gloss."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     """Laugh w cleaning handles trailing kaomoji, long vowel/punctuation boundaries, and preserves www domains."""
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
