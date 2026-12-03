@@ -56,6 +56,9 @@ export function mountAdv(dom, deps) {
   const stage = createStage(dom.root);
   const disposers = [];
   let destroyed = false, sessionId, characterKey, boundProfileId, outfit, turnId = null;
+  /** @type {symbol | null} */
+  let idleTurn = null;
+  let idleErrorShown = false;
   let settings, model = null, resolved = null, currentLine = null, failedUser = null, liveMessage = null;
   // The controller stores a finished reply under a new id; LOG must still know it is this turn.
   let storedTurnId = null;
@@ -972,6 +975,9 @@ export function mountAdv(dom, deps) {
             player.settle(idle, { kind: 'error', error: {
               message: '已重新选择角色音色，可以重新发送上一条问题。', code: 'VOICE_PROFILE_CHANGED',
             } });
+            idleErrorShown = true;
+          } else {
+            failedUser = null;
           }
         }
       }
@@ -1003,6 +1009,7 @@ export function mountAdv(dom, deps) {
         }
       }
     }
+    syncUnansweredQuestion();
     if (changedLanguage && currentLine && player.isPresenting()) {
       if (player.hidden) {
         relayoutLine = currentLine;
@@ -1034,9 +1041,42 @@ export function mountAdv(dom, deps) {
     player.reset();
     stopStageReplay({ fadeMs: 0 });
     const idle = Symbol('session input');
+    idleTurn = idle;
+    idleErrorShown = false;
     player.startTurn(idle); player.settle(idle, { ok: true });
     textbox.enterInput({ canSend: !controller.busy });
     return idle;
+  }
+  // A question that got no reply stays open: offer 重新发送 again whenever the
+  // stage comes back to its chat or async history loads it, unless the player
+  // has started a new draft; clear a stale offer if sync reconciled the reply.
+  function syncUnansweredQuestion() {
+    if (turnId !== null || idleTurn === null) return;
+    const last = deps.getSession?.()?.messages?.at(-1);
+    const retryable = last?.role === 'user' && Boolean(last.failed) && Boolean(controller.canRetry(last));
+    if (!retryable) {
+      if (failedUser && last !== failedUser) {
+        failedUser = null;
+        if (idleErrorShown) {
+          idleErrorShown = false;
+          player.settle(idleTurn, { kind: 'cancelled' });
+        }
+      }
+      return;
+    }
+    if (textbox.draft.trim()) {
+      if (idleErrorShown) {
+        idleErrorShown = false;
+        failedUser = null;
+        player.settle(idleTurn, { kind: 'cancelled' });
+      }
+      return;
+    }
+    if (last === failedUser) return;
+    failedUser = last;
+    idleErrorShown = true;
+    const failed = typeof last.failed === 'string' ? { error: last.failed } : last.failed;
+    player.settle(idleTurn, { kind: 'error', error: { message: failed.error || '回复失败', code: failed.code } });
   }
   disposers.push(controller.on('turnstart', event => {
     update();
@@ -1045,6 +1085,7 @@ export function mountAdv(dom, deps) {
     liveMessage = { ...event.assistantMessage, lines: [...event.assistantMessage.lines || []] };
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
+    idleTurn = null; idleErrorShown = false;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
     textbox.releaseInput();
@@ -1155,6 +1196,7 @@ export function mountAdv(dom, deps) {
   disposers.push(player.on('state', syncControls));
   disposers.push(player.on('state', state => {
     if (state === 'suspended') return;
+    if (state === 'input') idleErrorShown = false;
     activeState = state;
     if (!relayoutLine) return;
     // Let resume() finish restoring the line before the page is laid out again.
@@ -1176,7 +1218,8 @@ export function mountAdv(dom, deps) {
       configPanel.close({ revert: true }); closeBgPanel(); closeLog(); closeDrawer();
       renewBackgroundsIfExpiring();
       temporarySkip = false;
-      resetInput(); ++replayToken; turnId = null; currentLine = null;
+      resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
+      syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },
     backgroundUrl: (id, time, work) => {

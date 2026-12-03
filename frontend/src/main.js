@@ -1251,6 +1251,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       fullRender();
       if (carryDraft && advApp && !advApp.textbox.draft) {
         advApp.textbox.setDraft(carryDraft);
+        advApp.update();
       }
       const active = getActive();
       const voiceChanged = prevActiveId !== state.activeId
