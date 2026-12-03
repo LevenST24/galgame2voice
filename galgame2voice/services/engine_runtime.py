@@ -68,6 +68,12 @@ class EngineGuardMiddleware:
                 return await PlainTextResponse("语音引擎只接受本程序自己的请求。", status_code=403)(scope, recv, send)
         await self.app(scope, recv, send)
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     _orig_init = FastAPI.__init__
     def _guarded_init(self, *a, **kw):
         _orig_init(self, *a, **kw)
