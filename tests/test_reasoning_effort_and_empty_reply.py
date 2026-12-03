@@ -524,12 +524,19 @@ def test_configured_reasoning_effort_forwards_only_known_levels():
         assert configured_reasoning_effort(SimpleNamespace(reasoning_effort=level)) == level
 
 
-@pytest.mark.parametrize("finish_reason", list(CONTENT_FILTER_FINISH_REASONS))
+@pytest.mark.parametrize(
+    "finish_reason",
+    list(dict.fromkeys([*CONTENT_FILTER_FINISH_REASONS, "sensitive", "insufficient_system_resource", "network_error"])),
+)
 def test_validate_stream_completion_content_filter(finish_reason):
-    """Verifies validate_stream_completion raises StreamTruncatedError on all content filter finish reasons."""
+    """Verifies validate_stream_completion flags content-filter and interrupted finish reasons as cut short."""
     from galgame2voice.adapters.base import validate_stream_completion
-    from galgame2voice.utils.error_diagnostics import StreamTruncatedError
+    from galgame2voice.utils.error_diagnostics import StreamIncompleteError, StreamTruncatedError
 
+    if finish_reason in ("insufficient_system_resource", "network_error"):
+        with pytest.raises(StreamIncompleteError):
+            validate_stream_completion(yielded_any=True, saw_terminal=True, finish_reason=finish_reason)
+        return
     with pytest.raises(StreamTruncatedError) as exc_info:
         validate_stream_completion(
             yielded_any=True,
