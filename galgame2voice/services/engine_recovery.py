@@ -1,8 +1,19 @@
 """User-facing guidance from engine logs, without exposing tracebacks or keys."""
 
+import re
 from pathlib import Path
 
 ENGINE_LOG_START = "=== Galgame2Voice engine start ==="
+
+
+def _decode_log_tail(raw: bytes) -> str:
+    lines = []
+    for line in raw.splitlines():
+        try:
+            lines.append(line.decode("utf-8"))
+        except UnicodeDecodeError:
+            lines.append(line.decode("gb18030", errors="replace"))
+    return "\n".join(lines)
 
 
 def engine_failure_message(log_path: Path) -> str:
@@ -11,10 +22,14 @@ def engine_failure_message(log_path: Path) -> str:
             handle.seek(0, 2)
             size = handle.tell()
             handle.seek(max(0, size - 8192))
-            tail = handle.read(8192).decode("utf-8", errors="replace")
-            tail = tail.rsplit(ENGINE_LOG_START, 1)[-1].lower()
+            raw = handle.read(8192).rsplit(ENGINE_LOG_START.encode("ascii"), 1)[-1]
+            tail = _decode_log_tail(raw).lower()
     except OSError:
         tail = ""
+    if "winerror 1455" in tail or "paging file" in tail or "页面文件" in tail:
+        return "语音引擎因内存或虚拟内存不足未能启动。请关闭占用内存的程序，或在 Windows 的虚拟内存设置中调大页面文件，再在「运行状态」页启动引擎。文字聊天可继续使用。"
+    if "defaultcpuallocator" in tail or "not enough memory" in tail or re.search(r"(?<![a-z])memoryerror", tail):
+        return "语音引擎因系统内存不足停止。请关闭占用内存的程序，再在「运行状态」页启动引擎。文字聊天可继续使用。"
     if "out of memory" in tail or "cuda oom" in tail:
         return "语音引擎因内存或显存不足停止。请关闭占用内存的程序，在「语音服务」把「计算方式」改为「CPU 模式」，再在「运行状态」页启动引擎。文字聊天可继续使用。"
     if "modulenotfounderror" in tail or "no module named" in tail or "dll load failed" in tail:

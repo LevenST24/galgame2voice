@@ -48,6 +48,7 @@ def engine(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("log, keyword", [
     ("RuntimeError: CUDA out of memory", "CPU"),
+    ("torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB", "CPU"),
     ("ModuleNotFoundError: no module named torch", "runtime"),
     ("DLL load failed", "runtime"),
     ("FileNotFoundError: private-file.ckpt", "角色与会话"),
@@ -61,6 +62,40 @@ def test_engine_log_guidance_hides_raw_errors(tmp_path, log, keyword):
     assert keyword in message
     assert "sk-secret-value" not in message
     assert "private-file.ckpt" not in message
+
+
+@pytest.mark.parametrize("log, virtual_memory", [
+    ('OSError: [WinError 1455] 页面文件太小，无法完成操作。 Error loading '
+     '"runtime\\lib\\site-packages\\torch\\lib\\cufft64_10.dll" or one of its dependencies.', True),
+    ('OSError: [WinError 1455] The paging file is too small for this operation to complete. Error loading '
+     '"runtime\\lib\\site-packages\\torch\\lib\\cufft64_10.dll" or one of its dependencies.', True),
+    ("RuntimeError: [enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: "
+     "not enough memory: you tried to allocate 268435456 bytes.", False),
+    ('  File "TTS.py", line 300, in init_vits_weights\nMemoryError', False),
+], ids=["winerror-1455-zh", "winerror-1455-en", "cpu-allocator", "memory-error"])
+def test_engine_memory_shortage_does_not_suggest_cpu_mode(tmp_path, log, virtual_memory):
+    """A paging-file shortage hits while torch loads, whatever the device; the CPU allocator
+    failure is already in CPU mode. Either way the player needs memory, not CPU mode."""
+    file = tmp_path / "engine.log"
+    file.write_text(f"=== Galgame2Voice engine start ===\n{log}\n", encoding="utf-8")
+    message = engine_failure_message(file)
+    assert "内存" in message
+    assert ("虚拟内存" in message) is virtual_memory
+    assert "CPU 模式" not in message
+
+
+def test_engine_gbk_paging_file_dll_load_error_reports_virtual_memory(tmp_path):
+    """Engine subprocesses run with `python -I`, which ignores PYTHONIOENCODING on Windows
+    and writes localized DLL load errors (without '[WinError 1455]') in GBK."""
+    file = tmp_path / "engine.log"
+    file.write_bytes(
+        b"=== Galgame2Voice engine start ===\n"
+        + "ImportError: DLL load failed while importing _C: 页面文件太小，无法完成操作。\n".encode("gbk")
+    )
+    message = engine_failure_message(file)
+    assert "虚拟内存" in message
+    assert "运行环境不完整" not in message
+    assert "CPU 模式" not in message
 
 
 def test_engine_failure_ignores_errors_from_previous_launch(tmp_path):
