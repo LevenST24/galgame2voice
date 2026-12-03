@@ -1053,6 +1053,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
               if (bs.title && bs.title !== '新对话') local.title = bs.title;
               if (bs.voice_profile_id && !local.settings.voiceProfileId) local.settings.voiceProfileId = bs.voice_profile_id;
               if (bs.settings && Object.keys(bs.settings).length > 0) local.settings = pickSettings({ ...local.settings, ...bs.settings }, DEFAULT_SESSION_SETTINGS);
+              if (local.settings.voiceProfileId !== null) delete local.characterName;
             }
             markInterruptedPrompt(local, bs.message_count);
             const localOnlyMessages = retainLocalOnlyMessages(local.messages);
