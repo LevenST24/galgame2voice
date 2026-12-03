@@ -134,12 +134,14 @@ STAGE_CUE_EMOTION_MAP: dict[str, str] = {
 }
 
 
-_RE_BRACKET_STRIP_EDGES = re.compile(r"^[（(【\[〖〔*]+|[)）】\]〖〔*]+$")
-_RE_PUNCT_ELLIPSIS_STRIP = re.compile(r'[。！？!?….~〜 　\-\*]+')
+_RE_BRACKET_STRIP_EDGES = re.compile(r"^[（(【\[〖〔*＊]+|[)）】\]〖〔*＊]+$")
+_RE_PUNCT_ELLIPSIS_STRIP = re.compile(r'[。！？!?….~〜 　\-\*＊]+')
 _RE_EMOTION_CANDIDATE_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 _RE_TERMINAL_PUNCT_CHECK = re.compile(r'[。！？!?…]')
-_RE_ACTION_ASTERISK = re.compile(r'(?<!\*)\*([^*]{1,35})\*(?!\*)')
-_RE_BRACKET_CUES = re.compile(r'[（\(\[【〖〔\*]([^）\)\]】〗〕\*]{1,30})[）\)\]】〗〕\*]')
+_RE_ACTION_ASTERISK = re.compile(r'(?<![*＊])([*＊])([^*＊]{1,35})\1(?![*＊])')
+_RE_BRACKET_CUES = re.compile(
+    r'[（\(\[【〖〔]([^）\)\]】〗〕]{1,30})[）\)\]】〗〕]|(?<![*＊])([*＊])([^*＊]{1,30})\2(?![*＊])'
+)
 VOCAL_CHAR_PATTERN = re.compile(
     r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]'
 )
@@ -158,7 +160,7 @@ def widen_halfwidth_katakana(text: str) -> str:
 _RE_LATIN_WORD_OR_NUM = re.compile(r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]{2,}')
 _RE_MARKDOWN_LINK = re.compile(r'\[([^\[\]]+)\]\(\s*https?://[^)\s]+\s*\)', re.IGNORECASE)
 _RE_URL = re.compile(r'https?://[^\s<>()（）\[\]【】「」『』、。，！？!?]+', re.IGNORECASE)
-_RE_MARKDOWN_DECORATION = re.compile(r'\*\*|__|'+r'`+')
+_RE_MARKDOWN_DECORATION = re.compile(r'\*\*|＊＊|__|'+r'`+')
 _RE_JAPANESE_LAUGH_W = re.compile(
     r'(?:(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005\u3007。！？!?…～〜~、，,」』])|(?<=^))'
     r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,}|(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005])[wｗ])'
@@ -335,7 +337,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     cleaned = strip_reasoning_tags(text)
     if not cleaned:
         return ""
-    cleaned = widen_halfwidth_katakana(cleaned).replace("＊", "*")
+    cleaned = widen_halfwidth_katakana(cleaned)
 
     # 0. Clean Markdown links, bare URLs, and Markdown decoration wrappers
     cleaned = _RE_MARKDOWN_LINK.sub(r'\1', cleaned)
@@ -344,7 +346,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
 
     # 1. Clean Markdown action asterisks e.g. *sighs*, *blushes*, *叹气*, *脸红*, and unwrap *emphasis*
     def _replace_asterisk(m: re.Match) -> str:
-        inside = m.group(1).strip()
+        inside = m.group(2).strip()
         if _RE_INNER_VOICE_LABEL_START.match(inside):
             monologue = _RE_INNER_VOICE_LABEL_START.sub('', inside).strip()
             return monologue if has_vocal_text(monologue) else ""
@@ -392,9 +394,9 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 
     inferred_emotion: str | None = None
 
-    # Scan bracketed contents and asterisks to infer emotion; a Chinese keyboard types ＊ for *.
-    bracket_cues = _RE_BRACKET_CUES.findall(text.replace("＊", "*"))
-    for raw_cue in bracket_cues:
+    # Scan bracketed contents and asterisks (half-width or full-width) to infer emotion
+    for match in _RE_BRACKET_CUES.finditer(text):
+        raw_cue = match.group(1) if match.group(1) is not None else match.group(3)
         cue = _RE_BRACKET_STRIP_EDGES.sub('', raw_cue.strip()).strip()
         cue_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', cue).strip()
         # Direct match in map
