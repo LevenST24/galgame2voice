@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initApp } from '../frontend/src/main.js';
-import { state, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL } from '../frontend/src/store.js';
+import { state, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL, GREETING } from '../frontend/src/store.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
@@ -29,8 +29,8 @@ const OLD_ID = 's_mx1old_abc123';
 // New install: two freshly imported characters, ids restart at 1. Id 2 is now 茉子.
 const NEW_PROFILES = [{ id: 1, name: '丛雨', system_prompt: '' }, { id: 2, name: '茉子', system_prompt: '' }];
 
-function fakeServer({ sessions = [], failImport = false } = {}) {
-  const server = { sessions: new Map(), nextId: 1, failImport, imports: [], switches: [] };
+function fakeServer({ sessions = [], failImport = false, delaySessions = false } = {}) {
+  const server = { sessions: new Map(), nextId: 1, failImport, delaySessions, imports: [], switches: [] };
   for (const s of sessions) server.sessions.set(s.id, { voice_profile_id: null, settings: {}, messages: [], ...s });
   server.addMessage = (sessionId, row) => {
     if (!server.sessions.has(sessionId)) server.sessions.set(sessionId, { id: sessionId, title: '新对话', voice_profile_id: null, settings: {}, messages: [] });
@@ -68,6 +68,7 @@ function install(t, storage, server) {
       return Response.json({ status: 'ok', count: body.sessions.length, restored_sessions: [], message_ids: messageIds });
     }
     if (target.includes('/api/chat/sessions') && method === 'GET') {
+      if (server.delaySessions) { for (let i = 0; i < 5; i++) await tick(); }
       const list = [...server.sessions.values()].map(s => ({ id: s.id, title: s.title, voice_profile_id: s.voice_profile_id,
         created_at: TS, updated_at: TS, message_count: s.messages.length, last_message: s.messages.at(-1)?.content_chinese ?? null, settings: s.settings }));
       return Response.json({ sessions: list, has_more: false, count: list.length });
@@ -176,4 +177,69 @@ test('an old browser chat the server refuses to import stays in the browser, unb
   assert.deepEqual(old.messages.map(m => m.id), ['m_3', 'm_4', 'm_5', 'm_6']);
   assert.equal(old.settings.voiceProfileId, null);
   assert.ok(!server.sessions.has(OLD_ID), 'no empty copy is started on the server');
+});
+
+test('a live-chatted old session keeps its user messages (which have no serverMessageId) and interrupted replies', async (t) => {
+  cleanup(t);
+  const ts = Date.now() - 3600_000;
+  // Normal live chatting gives user messages local uids without serverMessageId, while
+  // assistant replies carry serverMessageId (or only serverUserMessageId if interrupted).
+  const liveOld = {
+    sessions: [
+      {
+        id: OLD_ID, title: '和芳乃的约定', createdAt: ts, updatedAt: ts,
+        settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 2, advOutfit: 'yukata' },
+        messages: [
+          { id: 'm_greet', role: 'assistant', content: GREETING, noVoice: true, ts },
+          { id: 'm_live_u1', role: 'user', content: '芳乃，明天一起去神社吧', ts, voiceKey: 'user_m_live_u1' },
+          { id: 'm_live_a1', role: 'assistant', content: '好的，我等你。', serverMessageId: 4, serverUserMessageId: 3,
+            lines: [{ index: 0, zh: '好的，我等你。', ja: 'はい、待っています。', emotion: 'gentle', act: {}, audio: { status: 'skipped', chunks: [] } }], ts },
+          { id: 'm_live_u2', role: 'user', content: '记得穿浴衣哦', ts },
+          { id: 'm_live_a2', role: 'assistant', content: '嗯，一定。', serverMessageId: 6, serverUserMessageId: 5,
+            lines: [{ index: 0, zh: '嗯，一定。', ja: 'うん、必ず。', emotion: 'gentle', act: {}, audio: { status: 'skipped', chunks: [] } }], ts },
+        ],
+      },
+      {
+        id: 's_mx1old_interrupted', title: '中断的对话', createdAt: ts, updatedAt: ts,
+        settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 2, advOutfit: 'uniform' },
+        messages: [
+          { id: 'm_int_u1', role: 'user', content: '今天天气真好', ts },
+          { id: 'm_int_a1', role: 'assistant', content: '是呀，阳光很暖——', serverUserMessageId: 9,
+            lines: [{ index: 0, zh: '是呀，阳光很暖——', ja: 'そうだね', emotion: 'gentle', act: {}, audio: { status: 'skipped', chunks: [] } }], ts },
+        ],
+      },
+    ],
+    activeId: OLD_ID, global: { ...DEFAULT_GLOBAL },
+  };
+  const storage = new Map([[KEY, JSON.stringify(liveOld)]]);
+  const server = fakeServer();
+  const first = await boot(t, storage, server);
+  const expectedHistory = ['芳乃，明天一起去神社吧', '好的，我等你。', '记得穿浴衣哦', '嗯，一定。'];
+  assert.deepEqual(server.sessions.get(OLD_ID)?.messages.map(m => m.content_chinese), expectedHistory,
+    'live-sent user messages must be imported along with assistant replies (excluding starter greeting)');
+  assert.deepEqual(server.sessions.get('s_mx1old_interrupted')?.messages.map(m => m.content_chinese),
+    ['今天天气真好', '是呀，阳光很暖——'],
+    'an old chat whose only reply was interrupted must also be unbound and imported');
+  assert.equal(state.sessions.find(s => s.id === 's_mx1old_interrupted')?.settings.voiceProfileId, null);
+  first.stop();
+
+  // Force a history reload on the next boot by adding a turn on the server (e.g. from another device).
+  server.addMessage(OLD_ID, { role: 'user', content_chinese: '到神社了吗' });
+  const second = await boot(t, storage, server);
+  const kept = state.sessions.find(s => s.id === OLD_ID).messages;
+  assert.deepEqual(kept.map(m => m.content), [...expectedHistory, '到神社了吗'],
+    'reloading history after migration must keep every earlier user message');
+  assert.equal(kept[0].voiceKey, 'user_m_live_u1', 'recording stays on the migrated live-sent user message');
+  second.stop();
+});
+
+test('startup does not load the wrong character voice when /api/voice/profiles resolves before /api/chat/sessions', async (t) => {
+  cleanup(t);
+  const storage = new Map([[KEY, JSON.stringify(oldBrowserCopy())]]);
+  const server = fakeServer({ delaySessions: true });
+  const app = await boot(t, storage, server);
+  assert.ok(!server.switches.includes(2), '启动时 /api/chat/sessions 稍慢也不应先切换到新库 id 2（茉子）');
+  const old = state.sessions.find(s => s.id === OLD_ID);
+  assert.equal(old.settings.voiceProfileId, null);
+  app.stop();
 });

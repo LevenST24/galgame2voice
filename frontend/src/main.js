@@ -180,6 +180,26 @@ function isUnpersistedLocalReply(msg) {
   );
 }
 
+/** @param {import('./session_data.js').ChatSession | null | undefined} session */
+function hasPersistedServerState(session) {
+  return Boolean(
+    session?.hasServerMessages ||
+    session?.messages?.some((m) =>
+      extractServerId(m) !== null ||
+      (Number.isSafeInteger(m?.serverUserMessageId) && /** @type {number} */ (m.serverUserMessageId) > 0)
+    )
+  );
+}
+
+/** @param {Record<string, any> | null | undefined} msg */
+function isImportableHistoryMessage(msg) {
+  return Boolean(
+    msg &&
+    !isLocalStarterGreeting(msg) &&
+    !(msg.role === 'user' && msg.failed && extractServerId(msg) === null)
+  );
+}
+
 // 可注入存储、流和渲染器，测试无需启动鉴权或麦克风。
 /** @param {Record<string, any>} [options] */
 export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = {}) {
@@ -999,7 +1019,14 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   fullRender();
   updateControls();
-  ensureSessionVoice(getActive());
+  const initialActive = getActive();
+  if (hasPersistedServerState(initialActive)) {
+    // Wait for syncSessionsFromBackend to verify this database owns the session before switching
+    // voice weights: on a new install folder, the saved voiceProfileId may name a different character.
+    fetchVoiceProfiles({ silent: true }).then(() => renderHeader()).catch(() => {});
+  } else {
+    ensureSessionVoice(initialActive);
+  }
   if (window.innerWidth > 820) /** @type {ReturnType<typeof mountAdv> | null} */ (advApp)?.textbox.inputElement?.focus();
 
   let recordingsPruned = false;
@@ -1016,7 +1043,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // the chat over empty there (the next sync would then replace the browser copy with that).
   /** @param {import('./session_data.js').ChatSession} session @returns {Promise<boolean>} whether this server now has the history */
   async function importChatFromAnotherDatabase(session) {
-    const saved = session.messages.filter((m) => extractServerId(m) !== null);
+    // Live-sent user messages carry local uids without serverMessageId, so keep every
+    // non-starter, non-failed-local message rather than filtering only by extractServerId.
+    const saved = (session.messages || []).filter(isImportableHistoryMessage);
+    if (saved.length === 0) return false;
     let release = null;
     try {
       release = reserveSessionImport([session.id]);
@@ -1030,15 +1060,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       forgetDeletedSessions([session.id]);
       // Swap the other database's ids for this one's, so paging, retries and the next history
       // read pair each message (and its recording) with its own row.
-      const newIds = new Map();
       saved.forEach((m, i) => {
-        newIds.set(extractServerId(m), ids[i]);
         if (/^m_\d+$/.test(m.id)) m.id = `m_${ids[i]}`;
         m.serverMessageId = ids[i];
+        delete m.serverUserMessageId;
+        delete m.turnConflict;
       });
-      for (const m of session.messages) {
-        if (isUnpersistedLocalReply(m) && newIds.has(m.serverUserMessageId)) m.serverUserMessageId = newIds.get(m.serverUserMessageId);
-      }
+      session.hasServerMessages = saved.some((m) => m.role === 'user');
       session.hasMoreHistory = false;
       session.oldestMessageId = ids[0] ?? null;
       saveState();
@@ -1157,11 +1185,22 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         for (const rem of state.sessions) { markInterruptedPrompt(rem); if (rem.unconfirmedSettingsVersion) unconfirmedLocalSessions.push(rem); }
       }
       const listedIds = new Set(backendSessions.map((bs) => bs.id));
-      for (const session of state.sessions) {
-        if (listedIds.has(session.id) || !session.messages?.some((m) => extractServerId(m) !== null)) continue;
+      const chatsFromOtherDb = state.sessions.filter(
+        (session) => !listedIds.has(session.id) && hasPersistedServerState(session),
+      );
+      for (const session of chatsFromOtherDb) {
         // Character ids are per database too: the saved id may now name a different character.
         session.settings.voiceProfileId = null;
         session.settings.advOutfit = '';
+      }
+      if (chatsFromOtherDb.length > 0) saveState();
+      for (const session of chatsFromOtherDb) {
+        if (storageChangedByAnotherPage()) break;
+        if (!(session.messages || []).some(isImportableHistoryMessage)) {
+          session.hasServerMessages = false;
+          session.lastLine = '';
+          continue;
+        }
         if (!(await importChatFromAnotherDatabase(session))) {
           // Not on this server: a settings save now would start it there empty.
           const index = unconfirmedLocalSessions.indexOf(session);
