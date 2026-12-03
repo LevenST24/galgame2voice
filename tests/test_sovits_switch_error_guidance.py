@@ -47,8 +47,18 @@ def test_unrelated_errno_is_not_reported_as_missing_file():
 @pytest.mark.parametrize("exc_text,expected", [
     ("Error opening '/x/ref.wav': Format not recognised.", "读不出这段参考音频"),
     ("Error opening '/x/ref.wav': Unsupported encoding.", "读不出这段参考音频"),
+    ("Error opening '/x/ref.wav': Malformed file.", "读不出这段参考音频"),
     ("Error opening '/x/ref.wav': System error.", "移动、改名或删除"),
 ])
 def test_unreadable_reference_format_is_not_reported_as_missing_file(exc_text, expected):
     body = json.dumps({"message": "tts failed", "Exception": exc_text})
     assert expected in describe_sovits_api_error(body)
+
+
+@pytest.mark.parametrize("message,exc_text", [
+    ("change gpt weights failed", "ValueError: unsupported pickle protocol: 5"),
+    ("tts failed", "TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'"),
+])
+def test_unrelated_unsupported_error_is_not_reported_as_bad_audio(message, exc_text):
+    body = json.dumps({"message": message, "Exception": exc_text})
+    assert describe_sovits_api_error(body) is None
