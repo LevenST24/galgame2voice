@@ -226,9 +226,12 @@ _RE_LATIN_WORD_OR_NUM = re.compile(r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-
 _RE_MARKDOWN_LINK = re.compile(r'\[([^\[\]]+)\]\(\s*https?://[^)\s]+\s*\)', re.IGNORECASE)
 _RE_URL = re.compile(r'https?://[^\s<>()（）\[\]【】「」『』、。，！？!?]+', re.IGNORECASE)
 _RE_MARKDOWN_DECORATION = re.compile(r'\*\*|__|'+r'`+')
+_JA_WORD = r'[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005]'
 _RE_JAPANESE_LAUGH_W = re.compile(
     r'(?:(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005\u3007。！？!?…～〜~、，,」』])|(?<=^))'
-    r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,}|(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005])[wｗ])'
+    r'[ \t]*(?:[wｗ]{2,}|[zZｚＺ]{3,}|'
+    # A single w is laughter right after a Japanese word, or after its ？ or ！ (マジ？ｗ).
+    rf'(?:(?<={_JA_WORD})|(?<={_JA_WORD}[？！?!])|(?<={_JA_WORD}[？！?!][？！?!]))[wｗ])'
     r'(?![A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a.])'
     r'(?=[ \t]*(?:[。！？!?、，,…～〜~」』"\'）\)】\]]|$)|[ \t]+)'
 )
