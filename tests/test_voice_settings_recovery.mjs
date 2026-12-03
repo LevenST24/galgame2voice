@@ -326,6 +326,31 @@ for (const [packSpeed, expected] of [[0.85, 0.85], [undefined, DEFAULT_SESSION_S
   assert.equal(first.settings.ttsSpeed, expected);
   passed++;
 }
+// When refreshing the voice list fails (__unavailable__), 恢复默认 still falls back to the bound pack's cached speed.
+{
+  const { first, dom } = setup();
+  dom.sTitle = element();
+  first.settings.voiceProfileId = 3; first.settings.ttsSpeed = 1.3;
+  const profile = { id: 3, name: '丛雨', system_prompt: '人设', default_tts_speed: 0.85 };
+  let failProfiles = false;
+  globalThis.fetch = async url => {
+    if (url === '/api/voice/profiles') {
+      if (failProfiles) return response({ detail: 'offline' }, 500);
+      return response({ profiles: [profile], active_profile_id: 3 });
+    }
+    return response({});
+  };
+  await loadSessionVoiceSelect(first);
+  failProfiles = true;
+  await openSessionSettings();
+  await tick();
+  assert.equal(dom.sVoice.value, '__unavailable__');
+  await dom.sReset.click();
+  assert.equal(Number(dom.sTtsSpeed.value), 0.85);
+  await dom.sSave.click();
+  assert.equal(first.settings.ttsSpeed, 0.85);
+  passed++;
+}
 for (const draft of ['', 'Custom persona draft']) {
   const { dom } = await setupWithProfiles();
   if (draft) { dom.sVoice.value = '__custom__'; await dom.sVoice.fire('change'); }
@@ -1539,6 +1564,23 @@ await testSaveUnlocksWhileVoiceSwitchPending();
   await openSessionSettings();
   await dom.sReset.click(); await dom.sSave.click();
   assert.equal(first.settings.ttsSpeed, DEFAULT_SESSION_SETTINGS.ttsSpeed);
+  // Off-step pack default (0.875) must not be rounded to 0.88 by 恢复默认 + 保存,
+  // while an explicit slider drag afterwards still saves the dragged value.
+  globalThis.fetch = async url => (url === '/api/voice/profiles'
+    ? response({ profiles: [{ id: 1, name: '高楯欧丽叶', system_prompt: 'P', default_tts_speed: 0.875 }], active_profile_id: 1 })
+    : response({}));
+  first.settings.ttsSpeed = 1.23;
+  await loadSessionVoiceSelect(first);
+  await openSessionSettings();
+  await dom.sReset.click();
+  assert.equal(dom.sTtsSpeed.value, '0.88');
+  await dom.sSave.click();
+  assert.equal(first.settings.ttsSpeed, 0.875);
+  await openSessionSettings();
+  await dom.sReset.click();
+  dom.sTtsSpeed.value = '0.88'; await dom.sTtsSpeed.fire('input');
+  await dom.sSave.click();
+  assert.equal(first.settings.ttsSpeed, 0.88);
   passed++;
 }
 

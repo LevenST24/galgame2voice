@@ -22,6 +22,10 @@ let _promptSelection = '';
 let _ttsSpeedDirty = false;
 /** @type {string | null} */
 let _ttsSpeedBaseline = null;
+/** @type {number | null} */
+let _ttsSpeedResetValue = null;
+/** @type {string | null} */
+let _ttsSpeedResetSnapped = null;
 let editorRevision = 0;
 let activeProfileId = null;
 let lastSwitchFailed = false;
@@ -80,6 +84,8 @@ export function initVoiceSettings(dom, callbacks = {}) {
   _promptSelection = '';
   _ttsSpeedDirty = false;
   _ttsSpeedBaseline = null;
+  _ttsSpeedResetValue = null;
+  _ttsSpeedResetSnapped = null;
   lastSwitchFailed = false;
   lastShownCatalogWarning = '';
   failedSwitchProfileId = null;
@@ -120,7 +126,11 @@ export function initVoiceSettings(dom, callbacks = {}) {
   sliders.forEach((r) => {
     if (r) r.addEventListener('input', syncRangeLabels);
   });
-  const markTtsSpeedDirty = () => { _ttsSpeedDirty = true; };
+  const markTtsSpeedDirty = () => {
+    _ttsSpeedDirty = true;
+    _ttsSpeedResetValue = null;
+    _ttsSpeedResetSnapped = null;
+  };
   _dom.sTtsSpeed?.addEventListener('input', markTtsSpeedDirty);
   _dom.sTtsSpeed?.addEventListener('change', markTtsSpeedDirty);
 
@@ -135,9 +145,15 @@ export function initVoiceSettings(dom, callbacks = {}) {
       _dom.sCtx.value = DEFAULT_SESSION_SETTINGS.maxContext;
       _dom.sAiAdaptiveVoice.value = String(DEFAULT_SESSION_SETTINGS.aiAdaptiveVoice !== false);
       // 语速回到所选角色包的默认语速（新会话也是从它起步），角色包没写时才用全局默认
-      const packSpeed = Number(voiceProfiles.find((p) => String(p.id) === String(_dom.sVoice?.value))?.default_tts_speed);
-      _dom.sTtsSpeed.value = Number.isFinite(packSpeed) && packSpeed > 0 ? packSpeed : DEFAULT_SESSION_SETTINGS.ttsSpeed;
+      const selectedVoiceId = _dom.sVoice?.value === VOICE_LIST_UNAVAILABLE
+        ? getActive()?.settings?.voiceProfileId
+        : _dom.sVoice?.value;
+      const packSpeed = Number(voiceProfiles.find((p) => String(p.id) === String(selectedVoiceId))?.default_tts_speed);
+      const resetSpeed = Number.isFinite(packSpeed) && packSpeed > 0 ? packSpeed : DEFAULT_SESSION_SETTINGS.ttsSpeed;
+      _dom.sTtsSpeed.value = resetSpeed;
       _ttsSpeedDirty = true;
+      _ttsSpeedResetValue = resetSpeed;
+      _ttsSpeedResetSnapped = String(_dom.sTtsSpeed.value);
       _dom.sTtsTopK.value = DEFAULT_SESSION_SETTINGS.ttsTopK;
       _dom.sTtsTopP.value = DEFAULT_SESSION_SETTINGS.ttsTopP;
       _dom.sTtsTemp.value = DEFAULT_SESSION_SETTINGS.ttsTemperature;
@@ -228,6 +244,8 @@ export async function openSessionSettings() {
     _ttsSpeedBaseline = null;
   }
   _ttsSpeedDirty = false;
+  _ttsSpeedResetValue = null;
+  _ttsSpeedResetSnapped = null;
   if (_dom.sTtsTopK) _dom.sTtsTopK.value = s.settings.ttsTopK;
   if (_dom.sTtsTopP) _dom.sTtsTopP.value = s.settings.ttsTopP;
   if (_dom.sTtsTemp) _dom.sTtsTemp.value = s.settings.ttsTemperature;
@@ -1410,6 +1428,9 @@ async function handleSaveSessionSettings() {
     const ttsSpeedChanged = _ttsSpeedDirty
       || _ttsSpeedBaseline === null
       || String(_dom.sTtsSpeed.value) !== _ttsSpeedBaseline;
+    const nextTtsSpeed = _ttsSpeedResetValue !== null && String(_dom.sTtsSpeed.value) === _ttsSpeedResetSnapped
+      ? _ttsSpeedResetValue
+      : Number(_dom.sTtsSpeed.value);
     s.settings = {
       ...s.settings,
       voiceProfileId: profileId,
@@ -1420,7 +1441,7 @@ async function handleSaveSessionSettings() {
       presPenalty: Number(_dom.sPres.value),
       maxContext: Number(_dom.sCtx.value),
       aiAdaptiveVoice: _dom.sAiAdaptiveVoice.value === 'true',
-      ttsSpeed: ttsSpeedChanged ? Number(_dom.sTtsSpeed.value) : s.settings.ttsSpeed,
+      ttsSpeed: ttsSpeedChanged ? nextTtsSpeed : s.settings.ttsSpeed,
       ttsTopK: Math.round(Number(_dom.sTtsTopK.value)),
       ttsTopP: Number(_dom.sTtsTopP.value),
       ttsTemperature: Number(_dom.sTtsTemp.value),
