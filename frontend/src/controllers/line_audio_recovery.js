@@ -87,12 +87,15 @@ export function createLineAudioRecovery({
         request,
       });
       checkCurrent();
-      if (!Number.isSafeInteger(identity?.messageId) || identity.messageId <= 0) {
-        throw new Error('未获取到有效的回复编号，原记录未修改。');
+      // The server never saved this reply and no turn will: repair it in this browser only.
+      if (identity?.status !== 'unanswered') {
+        if (!Number.isSafeInteger(identity?.messageId) || identity.messageId <= 0) {
+          throw new Error('未获取到有效的回复编号，原记录未修改。');
+        }
+        message.serverMessageId = identity.messageId;
+        serverId = identity.messageId;
+        saveState();
       }
-      message.serverMessageId = identity.messageId;
-      serverId = identity.messageId;
-      saveState();
     }
     const emotion = (isLegacy ? 'neutral' : line.emotion) || 'neutral';
     const body = {
