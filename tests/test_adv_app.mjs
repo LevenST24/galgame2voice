@@ -549,7 +549,8 @@ function expiringArt(t) {
     await settle(false); await settle(refreshOk);
     h.done(); h.app.action('advance');
   };
-  return { requests, pump, settle, status, morning };
+  const setNight = n => { night = n; };
+  return { h, requests, pump, settle, status, morning, setNight };
 }
 
 test('expired portrait art renews itself again on the second morning', async t => {
@@ -561,6 +562,49 @@ test('expired portrait art renews itself again on the second morning', async t =
   await morning(2);
   assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'the second expiry is renewed too');
   assert.equal(status.hidden, true, 'no retry prompt on the second morning');
+});
+
+test('a renewal whose first paint is superseded by the next line still renews on a later expiry', async t => {
+  const { h, requests, pump, settle, status, morning, setNight } = expiringArt(t);
+  await pump(); await settle(true);
+  // Morning 1: line 0 fails and triggers a renewal, then line 1 supersedes its apply before decode finishes.
+  setNight(1); h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  await settle(false);
+  assert.deepEqual(requests, ['load', 'refresh']);
+  // Advance to line 1 before the renewal's own sprite.apply resolves, making that apply stale.
+  h.app.action('advance');
+  await settle(true);
+  assert.match(h.app.sprite.getLastCommitted().faceUrl, /sig=s1/);
+  h.done(); h.app.action('advance');
+  assert.equal(status.hidden, true);
+  // Morning 2: renewed art was shown on line 1, so the next expiry must still renew automatically.
+  await morning(2);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'second expiry still renews after superseded apply');
+  assert.equal(status.hidden, true);
+});
+
+test('a paint from the old manifest while renewal is in flight does not clear the loop guard', async t => {
+  let requests = 0, releaseRefresh;
+  const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
+    requests++;
+    if (!refresh) return portrait('/old.png?exp=2000000000');
+    return new Promise(resolve => { releaseRefresh = () => resolve(portrait('/bad.png?exp=2000000001')); });
+  } });
+  const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
+  const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
+  await pump(); await settle(true);
+  // Line 0 fails and starts a renewal that is still awaiting the manifest.
+  h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  await settle(false);
+  assert.equal(requests, 2);
+  // Line 1 paints cleanly from the still-installed old manifest before the renewal arrives.
+  h.app.action('advance');
+  await settle(true);
+  // Renewal arrives with broken art; failing it must still stop without triggering another refresh.
+  releaseRefresh(); await pump();
+  await settle(false);
+  assert.equal(requests, 2, 'in-flight old-manifest paint must not reset refreshAttempted');
+  assert.equal(h.app.stage.stage.querySelector('.adv-art-status').hidden, false);
 });
 
 test('a renewal whose new art also fails stops after one try, even after an earlier renewal worked', async t => {

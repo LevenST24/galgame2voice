@@ -61,7 +61,7 @@ export function mountAdv(dom, deps) {
   let storedTurnId = null;
   let turnLines = [];
   let pendingOutfit = null;
-  let portraitRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
+  let portraitRevision = 0, modelRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
   // The shown character's affection level (1-5). Higher levels let lines blush
   // without an explicit act.blush, as the resolver's affection fallback says.
   let affectionLevel = 1, affectionRevision = 0, affectionRequest = null;
@@ -442,8 +442,16 @@ export function mountAdv(dom, deps) {
   }
   listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'visible') renewBackgroundsIfExpiring(); });
 
+  // Once art from the current portrait manifest shows, a later expiry may renew it again.
+  function applySprite(state, options, revision = modelRevision) {
+    return sprite.apply(state, options).then(result => {
+      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) refreshAttempted = false;
+      return result;
+    });
+  }
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
     if (!line || !model) return;
+    const revision = modelRevision;
     const costume = options.costume !== undefined ? options.costume : (settings.advOutfit || model.defaultCostume);
     const next = resolveSpriteState(model, resolved, line, { costume, affectionLevel });
     if (pendingOutfit && pendingOutfit !== next?.state.outfit) {
@@ -453,10 +461,10 @@ export function mountAdv(dom, deps) {
     const apply = () => {
       pendingOutfit = null;
       resolved = next;
-      if (resolved) return sprite.apply(resolved, {
+      if (resolved) return applySprite(resolved, {
         ...options, reducedMotion, skipping: player.skip,
         motion: line.act?.motion || null,
-      });
+      }, revision);
     };
     if (changed) { pendingOutfit = next.state.outfit; return spriteTransition.change(apply); }
     return apply();
@@ -472,7 +480,7 @@ export function mountAdv(dom, deps) {
   function restoreSprite() {
     if (!resolved || !currentLine || ['input', 'error', 'idle'].includes(player.state)) return;
     // Resume the already resolved face. Overlay and OS changes never act again.
-    sprite.apply({ ...resolved, state: { ...resolved.state, fx: null } }, { reducedMotion, skipping: player.skip });
+    applySprite({ ...resolved, state: { ...resolved.state, fx: null } }, { reducedMotion, skipping: player.skip });
   }
   function animationOptions(values) {
     return { advBlink: values.advBlink !== false, advLipSync: values.advLipSync !== false };
@@ -802,7 +810,7 @@ export function mountAdv(dom, deps) {
     const character = deps.getCharacter?.();
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
-      model = null; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
+      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
@@ -822,7 +830,7 @@ export function mountAdv(dom, deps) {
           }, { costume: resolved.state.outfit, affectionLevel });
           if (next && next.state.blush !== resolved.state.blush) {
             resolved = next;
-            sprite.apply(resolved, { reducedMotion, skipping: player.skip });
+            applySprite(resolved, { reducedMotion, skipping: player.skip });
           }
         }
         preloadNextLine();
@@ -835,17 +843,14 @@ export function mountAdv(dom, deps) {
       const nextModel = normalizePortrait(payload);
       if (!nextModel && refresh && model) throw new Error('立绘刷新失败');
       const previous = resolved;
-      model = nextModel; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
+      model = nextModel; modelRevision = model ? revision : 0; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
       status.hidden = Boolean(model); status.textContent = model ? '' : '此角色暂无立绘';
       if (model && refresh && previous) {
         // Renewal changes signed URLs, not the current facial choice or acting.
         resolved = resolveSpriteState(model, previous, { emotion: currentLine?.emotion || 'gentle', act: {
           face: previous.state.face, blush: previous.state.blush, fx: null,
         } }, { costume: previous.state.outfit });
-        // Once the renewed art shows, a later expiry may renew it again.
-        if (resolved) sprite.apply(resolved, { reducedMotion, skipping: true }).then(result => {
-          if (!result.stale && !result.error && revision === portraitRevision) refreshAttempted = false;
-        });
+        if (resolved) applySprite(resolved, { reducedMotion, skipping: true }, revision);
       } else if (model) {
         painted = paint();
         preloadNextLine();
@@ -917,7 +922,7 @@ export function mountAdv(dom, deps) {
         }
       }
       const swap = () => {
-        model = null; resolved = null; sprite.setModel(null); refreshAttempted = false;
+        model = null; modelRevision = 0; resolved = null; sprite.setModel(null); refreshAttempted = false;
         return loadPortrait();
       };
       if (mounted) spriteTransition.change(swap);
