@@ -815,8 +815,13 @@ class StreamingBilingualParser:
                     self.japanese_extracted = ja_bracket.group(1).strip()
                 self.chinese_extracted = _RE_BRACKETED_JAPANESE_STRIP.sub('', self.chinese_extracted).strip()
 
+        # A plain-text reply often marks words in bold; the dialogue box shows the stars as written.
+        # Strip before mirroring into japanese_extracted so zh == ja suppresses the duplicate subtitle line.
+        self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
         if not self.japanese_extracted:
             self.japanese_extracted = self.chinese_extracted
+        elif self.emitted_japanese_len == 0:
+            self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
     def _extract_trailing_bracketed_emotion(self) -> None:
         """Extracts and strips bracketed emotion from extracted Chinese or Japanese text if emotion is unset."""
@@ -878,8 +883,6 @@ class StreamingBilingualParser:
             self._apply_parsed_json_dict(parsed)
         else:
             self._apply_fallback_buffer_parsing(sanitized)
-            # A plain-text reply often marks words in bold; the dialogue box shows the stars as written.
-            self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
 
         self._extract_trailing_bracketed_emotion()
         self.emotion_extracted = classify_emotion(self.chinese_extracted, self.japanese_extracted, self.emotion_extracted)
@@ -891,6 +894,8 @@ class StreamingBilingualParser:
             # beyond the monotone emitted-sentence cursor so feed_chunk and
             # finalize stay aligned (no duplicated or skipped sentences).
             remaining_sentences = self._extract_new_ja_sentences(self.japanese_extracted, is_closed=True)
+            if parsed is None:
+                self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
         return self.chinese_extracted, self.japanese_extracted, remaining_sentences
 
