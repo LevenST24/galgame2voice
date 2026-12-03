@@ -265,7 +265,8 @@ def test_a_w_that_starts_or_ends_a_latin_word_is_kept(text):
 
 def test_fullwidth_alphanumeric_and_ideographic_zero_inside_brackets_are_preserved():
     assert normalize_japanese_for_tts("（ＯＫ！）") == "ＯＫ！"
-    assert normalize_japanese_for_tts("（１２３！）") == "１２３！"
+    # Kept, as half-width digits: the engine reads ０ as a symbol, not a digit.
+    assert normalize_japanese_for_tts("（１２３！）") == "123！"
     assert normalize_japanese_for_tts("（〇）") == "〇"
 
 

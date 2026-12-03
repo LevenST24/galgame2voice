@@ -7,6 +7,8 @@ and parses inline Japanese furigana brackets before sending text to GPT-SoVITS.
 import re
 import unicodedata
 
+from galgame2voice.utils.japanese_numbers import spell_out_japanese_numbers
+
 # ============================================================================
 # Japanese Parentheses Cleaner (Stage Direction Stripper)
 # ============================================================================
@@ -750,6 +752,7 @@ def normalize_japanese_for_tts(text: str) -> str:
         return ""
     # The engine's Japanese front end only knows full-width kana.
     s = widen_halfwidth_katakana(s)
+    s = spell_out_japanese_numbers(s)
     # 2. Furigana first before brackets might get touched
     s = normalize_japanese_furigana(s)
     # 3. Stage cues & bracket cleaner
