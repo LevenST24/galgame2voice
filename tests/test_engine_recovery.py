@@ -84,6 +84,20 @@ def test_engine_memory_shortage_does_not_suggest_cpu_mode(tmp_path, log, virtual
     assert "CPU 模式" not in message
 
 
+def test_engine_gbk_paging_file_dll_load_error_reports_virtual_memory(tmp_path):
+    """Engine subprocesses run with `python -I`, which ignores PYTHONIOENCODING on Windows
+    and writes localized DLL load errors (without '[WinError 1455]') in GBK."""
+    file = tmp_path / "engine.log"
+    file.write_bytes(
+        b"=== Galgame2Voice engine start ===\n"
+        + "ImportError: DLL load failed while importing _C: 页面文件太小，无法完成操作。\n".encode("gbk")
+    )
+    message = engine_failure_message(file)
+    assert "虚拟内存" in message
+    assert "运行环境不完整" not in message
+    assert "CPU 模式" not in message
+
+
 def test_engine_failure_ignores_errors_from_previous_launch(tmp_path):
     log = tmp_path / "engine.log"
     log.write_text("CUDA out of memory\n=== Galgame2Voice engine start ===\nFileNotFoundError: missing.ckpt\n")

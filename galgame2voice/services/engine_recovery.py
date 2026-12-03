@@ -6,14 +6,24 @@ from pathlib import Path
 ENGINE_LOG_START = "=== Galgame2Voice engine start ==="
 
 
+def _decode_log_tail(raw: bytes) -> str:
+    lines = []
+    for line in raw.splitlines():
+        try:
+            lines.append(line.decode("utf-8"))
+        except UnicodeDecodeError:
+            lines.append(line.decode("gb18030", errors="replace"))
+    return "\n".join(lines)
+
+
 def engine_failure_message(log_path: Path) -> str:
     try:
         with log_path.open("rb") as handle:
             handle.seek(0, 2)
             size = handle.tell()
             handle.seek(max(0, size - 8192))
-            tail = handle.read(8192).decode("utf-8", errors="replace")
-            tail = tail.rsplit(ENGINE_LOG_START, 1)[-1].lower()
+            raw = handle.read(8192).rsplit(ENGINE_LOG_START.encode("ascii"), 1)[-1]
+            tail = _decode_log_tail(raw).lower()
     except OSError:
         tail = ""
     if "winerror 1455" in tail or "paging file" in tail or "页面文件" in tail:
