@@ -18,7 +18,7 @@ function setup(t, options = {}) {
   const viewport = doc.createElement('div');
   let frameId = 0, voiceEnd, overlayChange, subscription;
   const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [...options.messages?.[n] || []] }));
-  let active = sessions[0], character = { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
+  let active = sessions[0], character = options.character ?? { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
   class Image extends Element {
     constructor() { super('img', doc); }
     decode() {
@@ -801,6 +801,30 @@ test('a renewal whose new art also fails stops after one try, even after an earl
   assert.equal(status.textContent, '立绘暂时无法显示，点击重试');
   await settle(false);
   assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'no refresh loop');
+});
+
+test('a chat with no character yet points the stage button to 角色与会话 instead of a missing portrait', async t => {
+  let requests = 0;
+  const h = setup(t, { character: { id: null, name: '角色' }, loadPortrait: async () => { requests++; return null; } });
+  await microtasks();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, false);
+  assert.doesNotMatch(status.textContent, /此角色暂无立绘/);
+  assert.match(status.textContent, /选/);
+  status.click(); await microtasks();
+  assert.equal(h.calls.settings, 1, 'the button opens 角色与会话');
+  assert.equal(requests, 0);
+});
+
+test('a character without a portrait keeps its notice and the button reloads the portrait', async t => {
+  let requests = 0;
+  const h = setup(t, { loadPortrait: async () => { requests++; return null; } });
+  await microtasks();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, false); assert.equal(status.textContent, '此角色暂无立绘');
+  status.click(); await microtasks();
+  assert.equal(requests, 2); assert.equal(h.calls.settings, 0);
+  assert.equal(status.textContent, '此角色暂无立绘');
 });
 
 test('missing primary falls back to the available text for typewriter and AUTO without duplication', t => {

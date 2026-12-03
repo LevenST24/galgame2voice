@@ -815,7 +815,12 @@ export function mountAdv(dom, deps) {
   listen(dom.sidebar, 'click', event => {
     if (event.target.closest?.('.session-item, #sidebarClose, #newChatBtn')) { event.stopPropagation(); closeDrawer(); }
   });
-  listen(status, 'click', event => { event.stopPropagation(); refreshAttempted = false; loadPortrait(true); });
+  listen(status, 'click', event => {
+    event.stopPropagation();
+    // No character chosen yet: the button leads to 角色与会话 rather than re-running the same check.
+    if (!deps.getCharacter?.()?.id) { deps.onSettings?.(); return; }
+    refreshAttempted = false; loadPortrait(true);
+  });
   const motionChange = event => {
     reducedMotion = Boolean(event.matches);
     if (reducedMotion) spriteTransition.cancel();
@@ -844,7 +849,8 @@ export function mountAdv(dom, deps) {
     const character = deps.getCharacter?.();
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
-      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
+      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false;
+      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择'; return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
