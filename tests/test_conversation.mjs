@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConversation } from '../frontend/src/conversation.js';
+import { mergeChatBackup } from '../frontend/src/chat_backup.js';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
 function presentationEvents(app) {
@@ -139,7 +140,7 @@ test('final reply: listeners cannot start another request before final presentat
   assert.equal(app.conversation.busy, false);
 });
 
-function setup({ voiceMode = false } = {}) {
+function setup({ voiceMode = false, fetchHistory } = {}) {
   const session = { id: 's', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
   const state = { activeId: 's', global: { voiceMode, ttsPreset: 'balanced' } };
   const stream = fakeChatStream(); let deleting = false;
@@ -164,7 +165,7 @@ function setup({ voiceMode = false } = {}) {
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
-    fetch: stream.fetch,
+    fetch: stream.fetch, ...(fetchHistory ? { fetchHistory } : {}),
   });
   return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer,
     get voice() { return currentVoice; }, set control(value) { control = value; }, setDeleting: value => { deleting = value; } };
@@ -415,6 +416,98 @@ test('retry resends only the last failed message, keeping its position and recor
   assert.equal(app.stream.requests.length, 2);
 });
 
+// The phone loses Wi-Fi after the server started the turn but before any line
+// arrived. The server never saw the drop and saved its reply.
+async function droppedAfterTurnStarted(history) {
+  const reads = [];
+  const app = setup({ fetchHistory: (sessionId, options) => { reads.push({ sessionId, options }); return history(); } });
+  const events = presentationEvents(app);
+  app.conversation.send('今天去哪里玩？');
+  await app.stream.requests[0].event('turn_started', { session_id: 's', user_message_id: 41 });
+  await app.stream.requests[0].drop();
+  const user = app.session.messages[0];
+  assert.match(user.failed.error, /无法连接本机服务/);
+  assert.equal(app.conversation.canRetry(user), true);
+  return { app, events, user, reads };
+}
+
+test('retry after a dropped stream adopts the reply the server already saved', async () => {
+  const savedLine = { index: 0, zh: '去海边吧。', ja: '海に行こう。', emotion: 'happy', act: {},
+    audio: { status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/audio/saved.wav' }] } };
+  const { app, events, user, reads } = await droppedAfterTurnStarted(async () => ({ messages: [
+    { id: 41, role: 'user', content_chinese: '今天去哪里玩？', content_japanese: '', audio_url: '' },
+    { id: 42, role: 'assistant', content_chinese: '去海边吧。', content_japanese: '海に行こう。', audio_url: '',
+      lines: [savedLine], reply_to_message_id: 41 },
+  ] }));
+  assert.equal(app.conversation.retry(user), true);
+  await tick(); await tick();
+  assert.deepEqual(reads.map(read => read.sessionId), ['s']);
+  assert.equal(app.stream.requests.length, 1, 'the saved reply is adopted without sending the question again');
+  assert.equal(user.failed, undefined);
+  assert.equal(app.conversation.busy, false);
+  assert.equal(app.session.messages.length, 2);
+  const reply = app.session.messages[1];
+  assert.equal(reply.role, 'assistant');
+  assert.equal(reply.serverMessageId, 42);
+  assert.equal(reply.content, '去海边吧。');
+  assert.equal(reply.japanese, '海に行こう。');
+  assert.deepEqual(reply.lines, [savedLine]);
+  assert.deepEqual(events.filter(event => event.type !== 'error').map(event => event.type), ['line', 'line_audio', 'done']);
+  assert.equal(events.at(-1).message, reply);
+  assert.deepEqual(events.find(event => event.type === 'line_audio').chunks.map(chunk => chunk.audio_url), ['/audio/saved.wav']);
+});
+
+test('retry after a dropped stream resends once when the server has no reply yet', async (t) => {
+  const { app, user, reads } = await droppedAfterTurnStarted(async () => ({ messages: [
+    { id: 41, role: 'user', content_chinese: '今天去哪里玩？', content_japanese: '', audio_url: '' },
+  ] }));
+  t.after(() => app.conversation.stop());
+  assert.equal(app.conversation.retry(user), true);
+  await tick(); await tick();
+  assert.equal(reads.length, 1);
+  assert.equal(app.stream.requests.length, 2);
+  assert.equal(app.stream.requests[1].prompt, '今天去哪里玩？');
+  assert.equal(app.stream.requests[1].retry_of_message_id, 41);
+  await app.stream.requests[1].onEnd('去海边吧。');
+  assert.deepEqual(app.session.messages.map(message => message.content), ['今天去哪里玩？', '去海边吧。']);
+  assert.equal(app.stream.requests.length, 2);
+});
+
+test('retry adopts a reply saved while the resent stream waited on the server turn lock', async (t) => {
+  const savedLine = { index: 0, zh: '去海边吧。', ja: '海に行こう。', emotion: 'happy', act: {},
+    audio: { status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/audio/saved.wav' }] } };
+  const { app, events, user } = await droppedAfterTurnStarted(async () => ({ messages: [
+    { id: 41, role: 'user', content_chinese: '今天去哪里玩？', content_japanese: '', audio_url: '' },
+  ] }));
+  t.after(() => app.conversation.stop());
+  assert.equal(app.conversation.retry(user), true);
+  await tick(); await tick();
+  assert.equal(app.stream.requests.length, 2);
+  assert.equal(app.stream.requests[1].retry_of_message_id, 41);
+  await app.stream.requests[1].onEnd('去海边吧。', {
+    japanese: '海に行こう。', lines: [savedLine], message_id: 42,
+  });
+  const reply = app.session.messages[1];
+  assert.equal(reply.serverMessageId, 42);
+  assert.deepEqual(reply.lines, [savedLine]);
+  assert.deepEqual(events.filter(event => event.type !== 'error').map(event => event.type), ['line', 'line_audio', 'done']);
+});
+
+test('retry while still offline keeps the question failed instead of resending blindly', async () => {
+  const { app, events, user } = await droppedAfterTurnStarted(async () => {
+    throw new Error('无法连接本机服务。请保留启动窗口；若已关闭，请双击「启动.bat」，然后刷新网页再试。');
+  });
+  assert.equal(app.conversation.retry(user), true);
+  await tick(); await tick();
+  assert.equal(app.stream.requests.length, 1);
+  assert.equal(app.conversation.busy, false);
+  assert.match(user.failed.error, /无法连接本机服务/);
+  assert.equal(events.filter(event => event.type === 'error').length, 2);
+  assert.equal(events.at(-1).failedInline, true);
+  assert.equal(app.session.messages.length, 1);
+  assert.equal(app.conversation.canRetry(user), true);
+});
+
 test('audio arrival only caches; ADV owns output, including early chunks', async () => {
   const app = setup({ voiceMode: true });
   app.conversation.send('语音'); const request = app.stream.requests[0];
@@ -596,4 +689,54 @@ test('a voice progress frame tells the stage that the reply text is final', asyn
   assert.ok(received[0].messageId, 'the event names the reply it belongs to');
   assert.deepEqual(progress, [{ stage: 'thinking' }]);
   await request.onEnd('说完了');
+});
+
+const spokenLine = (index, zh, ja) => ({ index, zh, ja, emotion: 'gentle', act: {} });
+
+async function twoLinesFirstVoiced(app) {
+  app.conversation.send('你好');
+  const request = app.stream.requests[0];
+  await request.event('text', { delta_chinese: '早上好。' });
+  await request.event('line', spokenLine(0, '早上好。', 'おはよう。'));
+  await request.event('text', { delta_chinese: '今天也要加油哦。' });
+  await request.event('line', spokenLine(1, '今天也要加油哦。', '今日も頑張ってね。'));
+  await request.event('progress', { stage: 'voice' });
+  await request.event('audio_chunk', { index: 0, line: 0, audio_url: '/audio/a.wav', sentence: 'おはよう。', emotion: 'gentle' });
+  return request;
+}
+
+test('a reply stopped while its voice is made keeps the Japanese of every received line', async () => {
+  const app = setup({ voiceMode: true });
+  await twoLinesFirstVoiced(app);
+  app.conversation.stop();
+  await tick();
+  const reply = app.session.messages.at(-1);
+  assert.equal(reply.japanese, 'おはよう。今日も頑張ってね。');
+  // The server saved every completed line's Japanese for this stopped turn.
+  const serverExport = { format: 'galgame2voice.chat', version: 1, sessions: [{
+    id: 's', title: '你好', createdAt: 1, updatedAt: 2, settings: {}, messages: [
+      { id: 'm_101', role: 'user', content: '你好', japanese: '', ts: 1 },
+      { id: 'm_102', role: 'assistant', content: '早上好。今天也要加油哦。', japanese: 'おはよう。今日も頑張ってね。', ts: 1,
+        lines: [spokenLine(0, '早上好。', 'おはよう。'), spokenLine(1, '今天也要加油哦。', '今日も頑張ってね。')] },
+    ] }] };
+  const merged = mergeChatBackup(serverExport, { sessions: [app.session], activeId: 's', global: app.state.global });
+  assert.equal(merged.browserCopies, 0);
+});
+
+test('a reply that errors while its voice is made keeps the Japanese of every received line', async () => {
+  const app = setup({ voiceMode: true });
+  const request = await twoLinesFirstVoiced(app);
+  await request.onEnd('', { error: '回复连接提前结束' });
+  assert.equal(app.session.messages.at(-1).japanese, 'おはよう。今日も頑張ってね。');
+});
+
+test('a stopped reply without lines keeps the Japanese of its voiced sentences', async () => {
+  const app = setup({ voiceMode: true });
+  app.conversation.send('旧格式');
+  const request = app.stream.requests[0];
+  await request.onChunk('早上好。');
+  await request.event('audio_chunk', { index: 0, audio_url: '/audio/a.wav', sentence: 'おはよう。' });
+  app.conversation.stop();
+  await tick();
+  assert.equal(app.session.messages.at(-1).japanese, 'おはよう。');
 });

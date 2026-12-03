@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSpriteView, planLayers, LIP_SYNC } from '../frontend/src/adv/sprite.js';
 import { normalizePortrait, resolveSpriteState, resolveLookLayers } from '../frontend/src/sprite_state.js';
-import { Element, fakeDocument, fakeClock, microtasks } from './helpers/adv_dom.mjs';
+import { Element, fakeDocument, fakeClock, fakeFades, microtasks } from './helpers/adv_dom.mjs';
 
 const CROP = { left: 100, top: 50, width: 800, height: 1600 };
 const FACE_RECT = { x: 200, y: 100, width: 400, height: 360 };
@@ -562,4 +562,35 @@ test('suspend hides the face window and source fx while the stage keeps blinking
   assert.ok(!painted(stage).includes('fx_sweat'));
   h.clock.tick(2000);
   assert.equal(h.view.getVisibleFace(), 'smile_half');
+});
+
+test('the same look, face, blush and fx keep the frame on stage; a new face fades in over it', async () => {
+  const h = setup();
+  await h.commit(v3('smile'));
+  const { stage, face } = h.active();
+  const created = h.created();
+  await h.commit(v3('smile'));
+  assert.equal(h.created(), created, 'nothing is decoded or swapped again');
+  assert.equal(h.active().stage, stage);
+  for (const el of [stage, face]) assert.equal(el.classList.contains('is-hidden'), false);
+  assert.ok(h.stageBuffers().every(el => el === stage || el.classList.contains('is-hidden')));
+  assert.equal(h.clock.timers.size, 1, 'the kept frame blinks again');
+
+  h.view.suspend();
+  await h.commit(v3('smile'));
+  assert.equal(h.created(), created);
+  assert.equal(face.classList.contains('is-visible'), true, 'the face window returns after LOG or config');
+  assert.equal(face.style.visibility, 'visible');
+
+  const fades = fakeFades([...h.stageBuffers(), ...h.faceBuffers()]);
+  await h.commit(v3('smile', { blush: true }));
+  const next = h.active();
+  assert.notEqual(next.stage, stage, 'a blush change is a new frame');
+  for (const el of [stage, face]) {
+    assert.equal(el.classList.contains('is-hidden'), false, 'the old frame stays opaque under the fade');
+    assert.equal(el.classList.contains('is-leaving'), true);
+  }
+  fades.finish();
+  await microtasks();
+  for (const el of [stage, face]) assert.equal(el.classList.contains('is-hidden'), true);
 });

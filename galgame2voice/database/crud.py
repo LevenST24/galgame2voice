@@ -52,6 +52,7 @@ from galgame2voice.database.crud_modules.sessions import (
     delete_session,
     get_or_create_session,
     get_recent_messages,
+    get_reply_for_user_message,
     get_session,
     list_sessions,
     list_sessions_overview,
@@ -149,6 +150,7 @@ __all__ = [
     "delete_message",
     "lookup_turn_reply",
     "get_recent_messages",
+    "get_reply_for_user_message",
     "count_session_messages",
     # Memory & Affection
     "create_memory",

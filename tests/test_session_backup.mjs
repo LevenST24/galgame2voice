@@ -5,7 +5,8 @@ import { state, loadState, saveState, getStorageStatus, onStorageStatus, getDama
 import { deletePersistedSession, persistSession } from '../frontend/src/session_api.js';
 import { normalizeSnapshot } from '../frontend/src/session_data.js';
 import { initSessionBackup } from '../frontend/src/controllers/session_backup.js';
-import { fetchVoiceProfiles } from '../frontend/src/controllers/voice_settings.js';
+import { fetchVoiceProfiles, initVoiceSettings, loadSessionVoiceSelect } from '../frontend/src/controllers/voice_settings.js';
+import { mergeChatBackup } from '../frontend/src/chat_backup.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const KEY = 'gal2voice.chat.v1';
@@ -186,6 +187,21 @@ for (const malformed of [{ sessions: [null] }, { sessions: [{ ...saved().session
   assert.equal(result.count, 1);
   assert.equal(state.sessions.length, 2);
   assert.equal(state.sessions[1].id, 's_old'); passed++;
+}
+{
+  // New PC: no character is installed yet, so the server binds nothing; the name must stay for later backups.
+  const backup = JSON.stringify({ format: 'galgame2voice.chat', version: 1, sessions: [
+    { id: 's_web_1', title: '今天去哪？', characterName: '绫地宁宁', createdAt: 1, updatedAt: 2, settings: {},
+      messages: [{ id: 'm_1', role: 'user', content: '今天去哪？', ts: 1 }] },
+    { id: 's_web_2', title: '早上好', characterName: '夏目', createdAt: 1, updatedAt: 2, settings: {},
+      messages: [{ id: 'm_2', role: 'user', content: '早上好', ts: 1 }] }] });
+  const incoming = prepareSessionImport(backup);
+  applySessionImport(incoming, [{ id: incoming.sessions[1].id, voice_profile_id: 4 }]);
+  assert.equal(getSession(incoming.sessions[0].id).characterName, '绫地宁宁');
+  assert.equal(getSession(incoming.sessions[1].id).characterName, undefined);
+  const exported = JSON.parse(exportSessionData([{ id: 3, name: '绫地宁宁' }, { id: 4, name: '夏目' }]));
+  assert.equal(exported.sessions.find(s => s.title === '今天去哪？').characterName, '绫地宁宁');
+  assert.equal(exported.sessions.find(s => s.title === '早上好').characterName, '夏目'); passed++;
 }
 for (const invalid of ['{broken', 'null', '{"format":"other"}', JSON.stringify({ format: 'galgame2voice.chat', version: 2, ...saved() })]) {
   const before = JSON.stringify(state.sessions);
@@ -1077,6 +1093,102 @@ function setupImportScenario() {
   assert.equal(savedActive.messages.at(-1).id, 'local_fail', '未同步的失败消息绝不能被裁掉');
   assert.equal(savedActive.oldestMessageId, Number(savedActive.messages[0].id.slice(2)));
   localStorage.limit = Infinity;
+  passed++;
+}
+
+// Once an unbound imported session is bound in session settings, later unbinding or deleting that voice must not revive the old backup characterName
+{
+  const el = (value = '') => {
+    const listeners = {};
+    return {
+      value, disabled: false, children: [],
+      classList: { toggle() {}, contains() { return false; } },
+      style: { setProperty() {} },
+      addEventListener(name, fn) { (listeners[name] ||= []).push(fn); },
+      async fire(name) { for (const fn of listeners[name] || []) await fn(); },
+      async click() { await this.fire('click'); },
+      appendChild(child) { this.children.push(child); },
+      querySelectorAll() { return []; },
+      set innerHTML(_html) { this.children = []; },
+    };
+  };
+  const selectEl = () => {
+    const field = el();
+    let value = '';
+    Object.defineProperty(field, 'innerHTML', {
+      set(html) { this.children = html.includes('option value=""') ? [{ value: '' }] : []; value = ''; },
+    });
+    Object.defineProperty(field, 'value', {
+      get() { return value; },
+      set(next) { value = this.children.some((c) => String(c.value) === String(next)) ? String(next) : ''; },
+    });
+    return field;
+  };
+  loadSessions([], null);
+  const backup = JSON.stringify({
+    format: 'galgame2voice.chat', version: 1,
+    sessions: [{
+      id: 's_orig_nene', title: '和宁宁的约会', characterName: '绫地宁宁', createdAt: 1, updatedAt: 2, settings: {},
+      messages: [{ id: 'm_1', role: 'user', content: '今天去哪？', ts: 1 }],
+    }],
+  });
+  const incoming = prepareSessionImport(backup);
+  applySessionImport(incoming, []);
+  const session = getSession(incoming.sessions[0].id);
+  assert.equal(session.characterName, '绫地宁宁');
+
+  const dom = Object.fromEntries(Object.entries({
+    sVoice: '', sSystem: '', sSave: '', sTemp: '.7', sTopP: '1', sMaxTokens: '1024',
+    sFreq: '0', sPres: '0', sCtx: '20', sAiAdaptiveVoice: 'true',
+    sTtsSpeed: '1', sTtsTopK: '15', sTtsTopP: '1', sTtsTemp: '1',
+    sVoiceDelete: '', sCustomVoiceBox: '',
+  }).map(([k, v]) => [k, el(v)]));
+  dom.sVoice = selectEl();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = { getElementById: () => null, createElement: () => el() };
+  globalThis.window = { confirm: () => true };
+  const profiles = [{ id: 4, name: '夏目', system_prompt: '' }];
+  globalThis.fetch = async (url) => {
+    if (url === '/api/voice/profiles') {
+      return { ok: true, status: 200, json: async () => ({ profiles, active_profile_id: profiles[0]?.id ?? null }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+  };
+  try {
+    initVoiceSettings(dom, {});
+    await loadSessionVoiceSelect(session);
+    // Changing temperature while still unbound must keep the imported characterName.
+    dom.sTemp.value = '.9';
+    await dom.sSave.click();
+    assert.equal(session.settings.voiceProfileId, null);
+    assert.equal(session.characterName, '绫地宁宁');
+    // Binding to 夏目 must clear the stale imported characterName.
+    dom.sVoice.value = '4';
+    await dom.sVoice.fire('change');
+    await dom.sSave.click();
+    assert.equal(session.settings.voiceProfileId, 4);
+    assert.equal(session.characterName, undefined);
+    // Unbinding back to none must not revive 绫地宁宁 in either browser-only or complete backup.
+    dom.sVoice.value = '';
+    await dom.sVoice.fire('change');
+    await dom.sSave.click();
+    assert.equal(session.settings.voiceProfileId, null);
+    const localExport = JSON.parse(exportSessionData(profiles));
+    assert.equal(localExport.sessions.find((s) => s.id === session.id).characterName, undefined);
+    const merged = JSON.parse(mergeChatBackup({
+      format: 'galgame2voice.chat', version: 1,
+      sessions: [{
+        id: session.id, title: session.title, createdAt: 1, updatedAt: session.updatedAt - 500,
+        settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null },
+        messages: [{ id: 'm_1', role: 'user', content: '今天去哪？', ts: 1 }],
+      }],
+    }, localExport).content);
+    assert.equal(merged.sessions.find((s) => s.id === session.id).characterName, undefined);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
   passed++;
 }
 
