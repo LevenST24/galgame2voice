@@ -8,6 +8,9 @@ from dataclasses import dataclass
 import html
 import re
 from typing import Any
+from urllib.parse import urlsplit
+
+from galgame2voice.utils.http_client import environment_proxy_for, is_local_or_lan_url
 from galgame2voice.utils.logger import MaskingFilter
 
 
@@ -359,14 +362,22 @@ def _diagnose_local_configuration(
 
 
 def _unwrap_exception_chain(exc: BaseException) -> list[BaseException]:
-    """Traverses __cause__ and __context__ to collect all chained exceptions."""
+    """Traverses __cause__, __context__, and ExceptionGroup sub-exceptions."""
     chain: list[BaseException] = []
-    curr: BaseException | None = exc
+    stack: list[BaseException] = [exc]
     visited: set[int] = set()
-    while curr is not None and id(curr) not in visited:
+    while stack:
+        curr = stack.pop()
+        if id(curr) in visited:
+            continue
         visited.add(id(curr))
         chain.append(curr)
-        curr = curr.__cause__ or curr.__context__
+        sub_exceptions = getattr(curr, "exceptions", None)
+        if isinstance(sub_exceptions, tuple):
+            stack.extend(e for e in reversed(sub_exceptions) if isinstance(e, BaseException))
+        nxt = curr.__cause__ or curr.__context__
+        if nxt is not None:
+            stack.append(nxt)
     return chain
 
 
@@ -501,6 +512,33 @@ _RESET_TEXT_RE = re.compile(
 )
 
 
+def _refusing_environment_proxy(exc_chain: list[BaseException]) -> str | None:
+    """Names the ambient/system proxy (host:port) a refused remote request went through, if any."""
+    for exc in exc_chain:
+        if type(exc).__name__ != "ConnectError":
+            continue
+        try:
+            url = str(exc.request.url)  # type: ignore[attr-defined]
+        except Exception:
+            continue
+        if is_local_or_lan_url(url):
+            return None
+        proxy = environment_proxy_for(url)
+        if not proxy:
+            return None
+        try:
+            parts = urlsplit(proxy)
+            host = parts.hostname
+            if not host:
+                return None
+            if ":" in host:
+                host = f"[{host}]"
+            return f"{host}:{parts.port}" if parts.port else host
+        except ValueError:
+            return None
+    return None
+
+
 def _diagnose_transport_fault(
     exc_type: str,
     raw_lower: str,
@@ -585,6 +623,15 @@ def _diagnose_transport_fault(
         or "connection refused" in raw_lower
         or "refused" in raw_lower
     ):
+        proxy = _refusing_environment_proxy(exc_chain)
+        if proxy:
+            return DiagnosticResult(
+                error_code="NETWORK_CONNECTION_FAILED",
+                message="代理连接失败",
+                guidance=f"系统代理（或代理环境变量）指向 {proxy}，但该端口拒绝连接。请检查 Clash / v2rayN 是否在运行，或关闭残留的系统代理后直接重试（无需重启程序）。",
+                status_code=status_code or 502,
+                raw_error=sanitized_raw,
+            )
         return DiagnosticResult(
             error_code="CONNECTION_REFUSED",
             message="网络连接被拒绝",
