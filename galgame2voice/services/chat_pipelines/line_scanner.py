@@ -69,12 +69,24 @@ class ScanResult:
 
 
 # *脸红* or *照れ*: an action in Markdown asterisks, which the textbox would show as typed.
-_RE_ASTERISK_SPAN = re.compile(r"(?<![*A-Za-z0-9])\*([^*\s](?:[^*\n]{0,28}[^*\s])?)\*(?![*A-Za-z0-9])")
+# The first branch consumes ambiguous alnum*alnum...* spans unchanged so their closing * cannot bridge into a later span.
+_RE_ASTERISK_SPAN = re.compile(
+    r"(?<!\*)\*(?=[^\s*])"
+    r"(?:"
+    r"(?<=[A-Za-z0-9]\*)[A-Za-z0-9]+(?: [A-Za-z0-9]+)*\*(?!\*)"
+    r"|"
+    r"(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r"([^*\s](?:[^*\n]{0,28}[^*\s])?)"
+    r"\*(?!\*)(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r")"
+)
 
 
 def _show_asterisk_span(match: re.Match) -> str:
     """An action the voice leaves out is shown in brackets; emphasis like *真的* keeps only its words."""
     inside = match.group(1)
+    if inside is None:
+        return match.group(0)
     return inside if is_spoken_dialogue_inside_brackets(inside) else f"（{inside}）"
 
 

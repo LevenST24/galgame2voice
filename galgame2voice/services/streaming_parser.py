@@ -888,6 +888,10 @@ class StreamingBilingualParser:
             # finalize stay aligned (no duplicated or skipped sentences).
             remaining_sentences = self._extract_new_ja_sentences(self.japanese_extracted, is_closed=True)
 
+        from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
+        self.chinese_extracted = show_asterisk_actions(self.chinese_extracted)
+        self.japanese_extracted = show_asterisk_actions(self.japanese_extracted)
         return self.chinese_extracted, self.japanese_extracted, remaining_sentences
 
     def normalized_lines(self, *, with_audio: bool = False, start_index: int = 0) -> list[dict[str, Any]]:
