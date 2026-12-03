@@ -634,6 +634,90 @@ def test_one_line_with_an_unpaired_quote_or_brace_keeps_the_lines_after_it() -> 
     assert result.truncated is True
     assert [line.zh for line in result.lines] == ["早上好。"]
 
+
+def test_open_line_recovery_handles_pretty_json_trailing_tts_chatter_and_key_order() -> None:
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    odd_quote = '{"zh": "他说“明天见"就走了。", "ja": "彼は帰った。", "emotion": "gentle"}'
+    open_act = '{"zh": "嗯。", "ja": "うん。", "emotion": "shy", "act": {"face": "smile"}'
+    last = '{"zh": "我们也走吧。", "ja": "私たちも行こう。", "emotion": "gentle"}'
+
+    # Pretty-printed JSON (newlines/spaces between }, ], }), trailing comma, and top-level array
+    for raw, expected_zh in (
+        (
+            '{\n  "tts": {"emotion": "happy"},\n  "lines": [\n'
+            f"    {first},\n    {odd_quote},\n    {last}\n  ]\n}}",
+            ["早上好。", '他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        (
+            '{\n  "lines": [\n'
+            f"    {first},\n    {open_act},\n    {last},\n  ]\n}}",
+            ["早上好。", "嗯。", "我们也走吧。"],
+        ),
+        (
+            f"[\n  {odd_quote},\n  {last}\n]",
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Missing } on the last line itself
+        (
+            '{"lines": [' + ", ".join((first, open_act)) + "]}",
+            ["早上好。", "嗯。"],
+        ),
+        # Next line starts with "emotion" instead of "zh"/"ja"
+        (
+            '{"lines": ['
+            + odd_quote
+            + ', {"emotion": "happy", "zh": "我们也走吧。", "ja": "私たちも行こう。"}]}',
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Trailing chatter after ]}
+        (
+            '{"lines": [' + ", ".join((odd_quote, last)) + "]}\n希望这个回答对您有帮助！",
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Two lines with unpaired quotes must not be merged into one hybrid line
+        (
+            '{"lines": ['
+            + ", ".join(
+                (
+                    odd_quote,
+                    '{"zh": "她说“再见"就哭了。", "ja": "彼女は泣いた。", "emotion": "sad"}',
+                    last,
+                )
+            )
+            + "]}",
+            ['他说“明天见"就走了。', '她说“再见"就哭了。', "我们也走吧。"],
+        ),
+    ):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [line.zh for line in result.lines] == expected_zh
+            assert result.truncated is False
+
+    # tts block after lines is preserved alongside recovered lines
+    tts_after = (
+        '{"lines": ['
+        + ", ".join((odd_quote, last))
+        + '], "tts": {"speed": 1.1, "emotion": "happy"}}'
+    )
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(tts_after, step)
+        assert [line.zh for line in result.lines] == ['他说“明天见"就走了。', "我们也走吧。"]
+        assert result.tts == {"speed": 1.1, "emotion": "happy"}
+        assert result.truncated is False
+
+
+def test_open_line_recovery_does_not_clear_truncation_on_bracket_inside_cut_string() -> None:
+    # A normal stream cut off right after ']' or ']}' inside a string must stay truncated.
+    for cut in (
+        '{"lines": [{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "[happy]',
+        '{"lines": [{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "dict = {k: [1]}',
+        '[{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "[happy]',
+    ):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(cut, step)
+            assert result.truncated is True
+            assert [line.zh for line in result.lines] == ["早上好。"]
+
 def test_quotes_in_the_last_japanese_field_keep_that_line_and_the_next() -> None:
     first = '{"zh": "你好。", "ja": "こんにちは。"}'
     quoted = '{"zh": "早上好。", "ja": "彼は"おはよう"と言った。"}'

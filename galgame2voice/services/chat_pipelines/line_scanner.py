@@ -183,7 +183,9 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
 
 
 # Where the next reply line starts inside an element that never closed.
-_RE_NEXT_LINE_START = re.compile(r',\s*(?=\{\s*"(?:zh|ja)"\s*:)')
+_RE_NEXT_LINE_START = re.compile(r',\s*(?=\{\s*"(?:zh|ja|emotion|act)"\s*:)')
+_RE_ARRAY_CLOSE = re.compile(r"\]")
+_RE_LINES_ROOT_CLOSE = re.compile(r'\](?:\s*,\s*"tts"\s*:\s*(\{[^{}]*\}))?\s*\}')
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
 _RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
@@ -243,11 +245,36 @@ def loads_line_json(raw_json: str) -> Any:
 
 
 def _parses_as_line(raw_json: str) -> bool:
+    """True only if raw_json is already one valid JSON object (without quote-repair merging lines)."""
     try:
-        loads_line_json(raw_json)
+        json.loads(_drop_trailing_commas(raw_json), strict=False)
     except ValueError:
         return False
     return True
+
+
+def _has_unmatched_array_close(raw_json: str) -> bool:
+    """True when raw_json contains a ']' outside strings with no matching '[' inside it."""
+    in_str = False
+    escaped = False
+    arr_depth = 0
+    for ch in raw_json:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "[":
+            arr_depth += 1
+        elif ch == "]":
+            if arr_depth == 0:
+                return True
+            arr_depth -= 1
+    return False
 
 
 def _escape_inner_quotes(inner: str) -> str:
@@ -734,9 +761,15 @@ class LineScanner:
                     self._elem_obj_depth -= 1
                     if self._elem_obj_depth == 0:
                         raw_json = "".join(self._elem_chars)
-                        if _RE_NEXT_LINE_START.search(raw_json) and not _parses_as_line(raw_json):
+                        if (
+                            (
+                                _RE_NEXT_LINE_START.search(raw_json)
+                                or ("]" in raw_json and _has_unmatched_array_close(raw_json))
+                            )
+                            and not _parses_as_line(raw_json)
+                        ):
                             # A } went missing, so this "element" swallowed the lines after it
-                            # and the lines' own ]}. finish() splits it back into lines.
+                            # or the lines' own ]}. finish() splits it back into lines.
                             return
                         self._in_line_elem = False
                         self._elem_chars = []
@@ -982,34 +1015,70 @@ class LineScanner:
 
         One line like {"zh": "他说“明天见"就走了。"} leaves the quotes unpaired for the rest of
         the reply, so every later line lands in the same open element. Splitting it where the
-        next line starts keeps those lines. Only a reply that visibly ended (]} last) is
+        next line starts keeps those lines. Only a reply that visibly ended (] or ]}) is
         salvaged: one that was cut off keeps just the lines that closed. Returns True if salvaged.
         """
-        raw = "".join(self._elem_chars).strip()
-        tail = raw.rstrip("`").rstrip()
-        if not (tail.endswith("]") or re.search(r"\]\s*\}$", tail)):
+        raw = "".join(self._elem_chars)
+        close_re = _RE_ARRAY_CLOSE if self._root_is_array else _RE_LINES_ROOT_CLOSE
+        matches = list(close_re.finditer(raw))
+        if not matches:
             return False
-        self._in_line_elem = False
-        self._elem_chars = []
-        for piece in _RE_NEXT_LINE_START.split(raw):
-            piece = piece.strip().rstrip("`").rstrip().rstrip("]}").rstrip()
-            obj = None
-            for closing in ("}", "}}"):
-                try:
-                    obj = loads_line_json(piece + closing)
-                    break
-                except ValueError:
-                    continue
-            if obj is None:
-                self.issues.append(f"JSON decode error in line {self._line_ordinal}: element never closed")
-                self._line_ordinal += 1
+
+        for match in reversed(matches[-8:]):
+            trailing = raw[match.end() :]
+            if trailing.startswith('"'):
                 continue
-            line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
-            self._line_ordinal += 1
-            if line is not None:
-                self.lines.append(line)
-            self.issues.extend(line_issues)
-        return True
+            body = raw[: match.start()].strip()
+            if body.endswith(","):
+                body = body[:-1].rstrip()
+            if not body:
+                continue
+            if trailing.strip().rstrip("`").strip() and not body.endswith("}"):
+                continue
+
+            parsed_objs: list[Any | None] = []
+            for piece in _RE_NEXT_LINE_START.split(body):
+                piece = piece.strip()
+                obj = None
+                for closing in ("", "}", "}}"):
+                    try:
+                        obj = loads_line_json(piece + closing)
+                        break
+                    except ValueError:
+                        continue
+                parsed_objs.append(obj)
+
+            # The last piece before the closing ] / ]} must parse; otherwise this ] / ]}
+            # was inside an unclosed string of a truncated reply.
+            if not parsed_objs or parsed_objs[-1] is None:
+                continue
+
+            tts_raw = None if self._root_is_array else match.group(1)
+            if tts_raw is not None and self.tts is None:
+                try:
+                    tts_obj = loads_line_json(tts_raw)
+                    if isinstance(tts_obj, dict):
+                        self.tts = tts_obj
+                    else:
+                        self.issues.append(f"tts must be a dict, got {type(tts_obj).__name__}")
+                except Exception as e:
+                    self.issues.append(f"failed to parse tts JSON: {e}")
+
+            self._in_line_elem = False
+            self._elem_chars = []
+            self.trailing_text = trailing
+            for obj in parsed_objs:
+                if obj is None:
+                    self.issues.append(f"JSON decode error in line {self._line_ordinal}: element never closed")
+                    self._line_ordinal += 1
+                    continue
+                line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
+                self._line_ordinal += 1
+                if line is not None:
+                    self.lines.append(line)
+                self.issues.extend(line_issues)
+            return True
+        return False
 
     def finish(self) -> ScanResult:
         """
