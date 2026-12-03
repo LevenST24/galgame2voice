@@ -59,10 +59,7 @@ from galgame2voice.utils.prosody import (
     clamp_dynamic_temperature,
 )
 from galgame2voice.services.streaming_parser import StreamingBilingualParser
-from galgame2voice.services.chat_pipelines import (
-    StreamCoordinator,
-    SseKeepAlive,
-)
+from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAlive, StreamCoordinator
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn

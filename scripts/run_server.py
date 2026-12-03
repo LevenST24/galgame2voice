@@ -48,6 +48,8 @@ def _print_python_recovery_command(arguments: list[str]) -> None:
 # E402: these imports must follow the sys.path bootstrap above, otherwise the
 # script cannot find the package when it is executed directly from a checkout.
 try:
+    # Config first: it imports Pydantic, the dependency a broken source checkout usually lacks.
+    from galgame2voice.config import get_settings, require_settings  # noqa: E402
     from galgame2voice.utils.precision import (  # noqa: E402, F401
         read_precision_cache,
         write_precision_cache,
@@ -78,7 +80,6 @@ try:
         setup_windows_job_object as _setup_windows_job_object,
         terminate_process_tree,
     )
-    from galgame2voice.config import get_settings, require_settings  # noqa: E402
     from galgame2voice.utils.active_turns import stop_active_turns  # noqa: E402
     from galgame2voice.utils.windows_runtime import disable_console_quick_edit, kernel32  # noqa: E402
     from scripts.launcher_address import browser_hosts  # noqa: E402
