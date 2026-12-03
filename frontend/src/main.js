@@ -342,12 +342,30 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // Home opens after the startup sync; a voice result that arrives earlier belongs to it too.
   let homeStarting = true;
   let startupSessionSwitched = false;
+  let privacyConfigSynced = false;
+  /** @type {Promise<void> | null} */
+  let privacyConfigInFlight = null;
+  function syncPrivacyConfig() {
+    if (privacyConfigSynced) return Promise.resolve();
+    if (!privacyConfigInFlight) {
+      privacyConfigInFlight = requestJson('/api/config').then(cfg => {
+        if (cfg && typeof cfg === 'object') {
+          setPrivacyMode(cfg.privacy_mode);
+          privacyConfigSynced = true;
+        }
+      }).catch(() => {}).finally(() => { privacyConfigInFlight = null; });
+    }
+    return privacyConfigInFlight;
+  }
   const portraits = createPortraitCache(id => requestJson(`/api/characters/${encodeURIComponent(id)}/portrait`));
   const conversation = createConversation({
     state, getActive, getSession, addMessage, uid, saveState, persistSession,
     isSessionDeleting, audioStore, putCachedAudioBlob, fetchAndCacheAudio,
     audioPlayer: streamAudioController, getCurrentVoice, stopCurrentVoice,
-    clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => { ++_syncSessionsGen; },
+    clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => {
+      ++_syncSessionsGen;
+      if (initialize && !privacyConfigSynced) void syncPrivacyConfig();
+    },
     onBlocked: (message) => showToast(message, 'info'),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
   });
@@ -987,7 +1005,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   /* ---------- 启动同步与渲染 ---------- */
   loadState();
   // Privacy mode: generated voice must not stay in the browser's disk cache either.
-  requestJson('/api/config').then(cfg => setPrivacyMode(cfg?.privacy_mode)).catch(() => {});
+  void syncPrivacyConfig();
   initSessionBackup({
     isBusy: () => conversation.busy,
     onOpenBackupTab: () => openGlobalSettings('update'),
@@ -1013,6 +1031,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   }
   async function runSyncSessions(gen) {
     const isStale = () => gen !== _syncSessionsGen;
+    const privacySync = syncPrivacyConfig();
     try {
       const backendSessions = await fetchAllSessions();
       if (isStale()) {
@@ -1121,6 +1140,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       if (curActive && (!curActive.messages || curActive.messages.length === 0 || sessionsBehindServer.has(curActive.id))) {
         await loadSessionHistory(curActive);
       }
+      await privacySync;
       if (isStale()) {
         Promise.resolve(ensureProvidersLoaded()).catch(() => {});
         return false;

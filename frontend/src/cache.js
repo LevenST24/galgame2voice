@@ -177,6 +177,10 @@ function persistMutation(key, mutation) {
             if (desired !== writer.latest) continue;
             const request = toCacheRequest(key);
             if (desired.kind === 'put') {
+              if (privacyMode && isGeneratedAudioKey(key)) {
+                if (writer.latest === desired) writer.latest = null;
+                continue;
+              }
               await cache.put(request, new Response(desired.blob, { headers: {
                 'Content-Type': desired.blob.type || 'audio/wav',
                 'Content-Length': String(desired.blob.size),
@@ -326,7 +330,8 @@ export async function loadAudioBlob(url, options = {}) {
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     if (cached?.size) return cached;
     const state = stateForKey(url), revision = state.revision;
-    const res = await fetch(url, { signal, ...(bypassCache ? { cache: 'no-store' } : {}) });
+    const noStore = bypassCache || (privacyMode && isGeneratedAudioKey(url));
+    const res = await fetch(url, { signal, ...(noStore ? { cache: 'no-store' } : {}) });
     if (!res.ok) {
       const error = /** @type {AudioCacheError} */ (
         new Error('这句语音暂时读不出来，请检查语音引擎后重试，文字聊天仍可继续。')
