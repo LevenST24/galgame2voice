@@ -113,3 +113,37 @@ async def test_a_custom_voice_deletes_without_touching_packages(tmp_path: Path, 
     finally:
         CharacterManager.reset_instance()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_a_package_voice_a_custom_voice_borrows_from_is_kept(tmp_path: Path, isolate_test_database, monkeypatch):
+    await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
+    CharacterManager.reset_instance()
+    try:
+        pkg = _install_character_package(tmp_path, "ann", "Ann")
+        before_files = sorted(p.relative_to(pkg).as_posix() for p in pkg.rglob("*"))
+        from tests.test_character_voice_catalog import _create_voice_profile
+
+        async with _app_http() as http:
+            assert (await http.post("/api/characters/rescan")).status_code == 200
+            ann = await _ann(http)
+            assets = (str(pkg / "gpt.ckpt"), str(pkg / "sovits.pth"), str(pkg / "gentle.wav"))
+            custom = await _create_voice_profile(http, "Ann 温柔版", assets, "テスト")
+            assert custom.status_code in (200, 201), custom.text
+
+            res = await http.delete(f"/api/voice/profiles/{ann['id']}")
+            assert res.status_code == 409, res.text
+            assert res.json()["detail"] == "「Ann 温柔版」还在用这个角色包里的模型或参考音频，请先删除它，再删除「Ann」。"
+            assert (await _ann(http))["id"] == ann["id"]
+            assert sorted(p.relative_to(pkg).as_posix() for p in pkg.rglob("*")) == before_files
+            assert not (get_settings().data_dir / "deleted_characters").exists()
+
+            assert (await http.delete(f"/api/voice/profiles/{custom.json()['id']}")).status_code == 200
+            res = await http.delete(f"/api/voice/profiles/{ann['id']}")
+            assert res.status_code == 200, res.text
+            assert res.json()["moved_to"]
+            assert (await http.post("/api/characters/rescan")).status_code == 200
+            assert await _ann(http) is None
+    finally:
+        CharacterManager.reset_instance()
+        get_settings.cache_clear()

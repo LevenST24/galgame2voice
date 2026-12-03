@@ -70,17 +70,22 @@ def _package_folder(char_mgr: Any, profile: Any, profiles: list[Any]) -> Path | 
     folder = Path(folder)
     if folder.parent != Path(char_mgr.characters_dir).resolve() or not folder.is_dir():
         return None
-    # Another voice (a custom voice made from this package's model or audio) would lose
-    # its files if the folder moved, so delete only the row then.
+    return folder
+
+
+def _voices_using_folder(folder: Path, profile: Any, profiles: list[Any]) -> list[str]:
+    """Names of the other voices (custom voices made from this package's model or audio) using files in it."""
     profile_id = _field(profile, "id")
+    names: list[str] = []
     for other in profiles:
         if _field(other, "id") == profile_id:
             continue
         for key in ("gpt_weights_path", "sovits_weights_path", "ref_audio_path"):
             used = _resolved_path(_field(other, key))
             if used is not None and used.is_relative_to(folder):
-                return None
-    return folder
+                names.append(str(_field(other, "name")))
+                break
+    return names
 
 
 def _field(item: Any, key: str) -> Any:
@@ -516,6 +521,17 @@ class CharacterVoiceCatalog:
             folder = await asyncio.to_thread(_package_folder, char_mgr, profile, profiles)
             moved: Path | None = None
             if folder is not None:
+                # Moving the folder would break those voices, and deleting only the row
+                # would not stick, so ask for them to be deleted first.
+                users = await asyncio.to_thread(_voices_using_folder, folder, profile, profiles)
+                if users:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"{'、'.join(f'「{name}」' for name in users)}还在用这个角色包里的模型或参考音频，"
+                            f"请先删除{'它' if len(users) == 1 else '它们'}，再删除「{_field(profile, 'name')}」。"
+                        ),
+                    )
                 backup = get_settings().data_dir / "deleted_characters" / f"{folder.name}-{time.strftime('%Y%m%d-%H%M%S')}"
                 try:
                     await asyncio.to_thread(_move_folder, folder, backup)
