@@ -66,6 +66,43 @@ export function createConversation({
     return null;
   };
   const isBusy = () => busyReason() !== null;
+  // Warm the cache one clip at a time, in line order, so a warm-up does not take
+  // bandwidth from the line on stage and its deadline starts only when it runs.
+  // The stage loads its own clip directly and shares a download already running.
+  /** @type {{ url: string, line: number, turn: Record<string, any> | null }[]} */
+  const warmQueue = [];
+  let warming = false;
+  /** @type {AbortController | null} */
+  let warmAbort = null;
+  const clearWarmQueue = () => {
+    warmQueue.length = 0;
+    const active = warmAbort;
+    warmAbort = null;
+    warming = false;
+    active?.abort();
+  };
+  const warmNext = () => {
+    while (!warming && warmQueue.length) {
+      const next = /** @type {typeof warmQueue[number]} */ (warmQueue.shift());
+      if (next.turn !== turn) continue;
+      warming = true;
+      const controller = new AbortController();
+      warmAbort = controller;
+      Promise.resolve(fetchAndCacheAudio(next.url, { signal: controller.signal })).catch(() => {}).finally(() => {
+        if (warmAbort !== controller) return;
+        warmAbort = null;
+        warming = false;
+        warmNext();
+      });
+    }
+  };
+  /** @param {string} url @param {unknown} line */
+  const warmAudio = (url, line) => {
+    const order = typeof line === 'number' ? line : Infinity;
+    const at = warmQueue.findIndex(item => item.line > order);
+    warmQueue.splice(at < 0 ? warmQueue.length : at, 0, { url, line: order, turn });
+    warmNext();
+  };
 
   /**
    * @param {string} [rawText]
@@ -144,6 +181,7 @@ export function createConversation({
       turnConflict: false,
     };
     turn = current;
+    clearWarmQueue();
     busy = true;
     let lastFull = '';
     cancelStream = () => finish('', { cancelled: true });
@@ -181,6 +219,7 @@ export function createConversation({
             current.linesByLineIndex.clear();
             current.announcedLineAudio.clear();
             assistantMessage.lines = [];
+            clearWarmQueue();
           }
           current.hasReceivedLineEvents = true;
           if (!assistantMessage.lines) assistantMessage.lines = [];
@@ -248,9 +287,9 @@ export function createConversation({
         }
       },
       // ADV owns playback per line; arrival only warms the cache.
-      onAudio: url => {
+      onAudio: (url, _position, _sentence, meta) => {
         if (turn !== current || current.settled) return;
-        if (typeof url === 'string' && url.startsWith('/audio/')) fetchAndCacheAudio(url).catch(() => {});
+        if (typeof url === 'string' && url.startsWith('/audio/')) warmAudio(url, meta?.line);
       },
       onEnd: (finalText, meta = {}) => finish(finalText, meta),
     });
@@ -376,6 +415,7 @@ export function createConversation({
   }
 
   function stop() {
+    clearWarmQueue();
     if (cancelStream) {
       const cancel = cancelStream;
       cancelStream = null;
