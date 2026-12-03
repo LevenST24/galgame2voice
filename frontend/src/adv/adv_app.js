@@ -286,7 +286,7 @@ export function mountAdv(dom, deps) {
         stage.stage.style.setProperty('--adv-window-opacity', String(patch.advWindowOpacity));
       }
       if (patch.advOutfit !== undefined && model) {
-        paint(currentLine, { costume: patch.advOutfit || model.defaultCostume });
+        paint(currentLine, { costume: patch.advOutfit || model.defaultCostume, redress: true });
       }
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
@@ -303,7 +303,7 @@ export function mountAdv(dom, deps) {
         stage.stage.style.setProperty('--adv-window-opacity', String(baselineSettings.advWindowOpacity));
       }
       if (model) {
-        paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume });
+        paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume, redress: true });
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
       if (currentLine && player.isPresenting()) {
@@ -448,8 +448,13 @@ export function mountAdv(dom, deps) {
 
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
     if (!line || !model) return;
+    const { redress = false, ...applyOptions } = options;
     const costume = options.costume !== undefined ? options.costume : (settings.advOutfit || model.defaultCostume);
-    const next = resolveSpriteState(model, resolved, line, { costume, affectionLevel });
+    // An outfit change dresses the shown face again; it never acts the line again.
+    const intent = redress && resolved ? { ...line, act: {
+      face: resolved.state.face, pose: resolved.state.pose, blush: resolved.state.blush || line.act?.blush,
+    } } : line;
+    const next = resolveSpriteState(model, resolved, intent, { costume, affectionLevel });
     if (pendingOutfit && pendingOutfit !== next?.state.outfit) {
       spriteTransition.abort(); pendingOutfit = null;
     }
@@ -458,8 +463,8 @@ export function mountAdv(dom, deps) {
       pendingOutfit = null;
       resolved = next;
       if (resolved) return sprite.apply(resolved, {
-        ...options, reducedMotion, skipping: player.skip,
-        motion: line.act?.motion || null,
+        ...applyOptions, reducedMotion, skipping: player.skip,
+        motion: redress ? null : line.act?.motion || null,
       });
     };
     if (changed) { pendingOutfit = next.state.outfit; return spriteTransition.change(apply); }
@@ -939,7 +944,9 @@ export function mountAdv(dom, deps) {
       };
       if (mounted) spriteTransition.change(swap);
       else swap();
-    } else if (changedOutfit) paint();
+    } else if (changedOutfit && (pendingOutfit || resolved?.state.outfit) !== (settings.advOutfit || model?.defaultCostume)) {
+      paint(undefined, { redress: true });
+    }
     if (changedLanguage && currentLine && player.isPresenting()) {
       // Reflow presentation only; no activate/live announcement/acting/voice replay.
       player.repaginate();
