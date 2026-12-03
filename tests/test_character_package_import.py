@@ -11,6 +11,7 @@ import tarfile
 import wave
 import zipfile
 
+from fastapi import HTTPException
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -146,6 +147,24 @@ async def test_import_rejects_traversal_absolute_and_symlinks(tmp_path, monkeypa
     assert not (root / "characters").exists() or list((root / "characters").iterdir()) == []
     assert not (root / "escaped.txt").exists()
     _assert_temp_empty()
+
+
+def test_extract_rejects_names_windows_cannot_create(tmp_path):
+    """A pack zipped on macOS may hold refs/x?.wav; Windows can't create that name, so say which file to rename."""
+    archive = tmp_path / "a.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a/manifest.json", "{}")
+        zf.writestr("a/refs/x?.wav", b"RIFF")
+    with pytest.raises(HTTPException) as caught:
+        cpi.extract_archive_safely(archive, "zip", tmp_path / "out")
+    assert caught.value.status_code == 400
+    assert "「x?.wav」" in caught.value.detail and "Windows 不允许的字符" in caught.value.detail
+    # Names that are fine on Windows still extract.
+    ok = tmp_path / "ok.zip"
+    with zipfile.ZipFile(ok, "w") as zf:
+        zf.writestr("a/refs/温柔 (1)？ボイス.wav", b"RIFF")
+    cpi.extract_archive_safely(ok, "zip", tmp_path / "ok_out")
+    assert (tmp_path / "ok_out" / "a" / "refs" / "温柔 (1)？ボイス.wav").is_file()
 
 
 @pytest.mark.asyncio
@@ -482,6 +501,31 @@ async def test_import_reports_bad_manifest_and_background_pack_in_chinese(
     for leak in ("validation error", "Field required", "Expecting", "JSONDecodeError", "http://", "https://"):
         assert leak.lower() not in detail.lower()
     assert not (root / "characters").exists() or list((root / "characters").iterdir()) == []
+    _assert_temp_empty()
+
+
+@pytest.mark.asyncio
+async def test_import_program_folder_zip_skips_background_pack(tmp_path, monkeypatch):
+    """A zip laid out like the program folder holds characters/ and backgrounds/ side by side.
+
+    The background pack used to refuse the whole import, so the character in it was never added.
+    """
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    bg_manifest = {"version": 1, "work": "senren", "backgrounds": [{"id": "room", "name": "房间", "variants": {}}]}
+    payload = _make_package_bytes(
+        "zip",
+        "yoshino",
+        "芳乃",
+        prefix="characters/芳乃/",
+        extra_entries={"backgrounds/senren/manifest.json": json.dumps(bg_manifest, ensure_ascii=False).encode("utf-8")},
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        res = await client.post("/api/characters/import", params={"filename": "senren_pack.zip"}, content=payload)
+    assert res.status_code == 200, res.text
+    assert [item["name"] for item in res.json()["imported"]] == ["芳乃"]
+    assert (root / "characters" / "芳乃" / "manifest.json").is_file()
+    assert not (root / "characters" / "senren").exists()
     _assert_temp_empty()
 
 

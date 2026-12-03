@@ -160,11 +160,11 @@ function isManagedEngineUrl(url) {
   }
 }
 
+// 服务端会删掉没得到回复的提问，所以每条失败提问都只在本地；只有末尾那条提供「重新发送」。
 function retainLocalOnlyMessages(messages = []) {
-  const lastIdx = messages.length - 1;
-  return messages.filter((m, idx) =>
+  return messages.filter((m) =>
     isLocalStarterGreeting(m) ||
-    (idx === lastIdx && m.role === 'user' && m.failed && extractServerId(m) === null)
+    (m.role === 'user' && m.failed && extractServerId(m) === null)
   );
 }
 
@@ -335,6 +335,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   let sessionListReadFailed = false;
   /** @type {{ gen: number, promise: Promise<boolean> } | null} */
   let sessionSyncInFlight = null;
+  // Set while the page re-reads the server after the player comes back to it.
+  /** @type {Promise<unknown> | null} */
+  let returnRefresh = null;
   const sessionsBehindServer = new Set();
   /** @type {ReturnType<typeof mountAdv> | null} */
   let advApp = null;
@@ -349,6 +352,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     audioPlayer: streamAudioController, getCurrentVoice, stopCurrentVoice,
     clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => { ++_syncSessionsGen; },
     onBlocked: (message) => showToast(message, 'info'),
+    fetchHistory: (sessionId, opts) => fetchSessionHistoryPage(sessionId, opts),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
   });
 
@@ -394,25 +398,42 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         saveSettings: (patch, { confirm = false } = {}) => {
           const session = getActive();
           if (!session) throw new Error('当前没有可保存的会话。');
-          ++_syncSessionsGen;
-          session.settings = pickSettings({ ...session.settings, ...patch }, DEFAULT_SESSION_SETTINGS);
-          session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
-          const version = (session.unconfirmedSettingsVersion || 0) + 1;
-          session.unconfirmedSettingsVersion = version;
-          saveState();
-          if (storageChangedByAnotherPage()) {
-            if (confirm) return Promise.reject(new Error(getStorageStatus().message));
+          const apply = () => {
+            if (!state.sessions.includes(session)) {
+              throw new Error('当前会话已不存在，设置未保存。');
+            }
+            ++_syncSessionsGen;
+            session.settings = pickSettings({ ...session.settings, ...patch }, DEFAULT_SESSION_SETTINGS);
+            session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
+            const version = (session.unconfirmedSettingsVersion || 0) + 1;
+            session.unconfirmedSettingsVersion = version;
+            saveState();
+            if (storageChangedByAnotherPage()) {
+              if (confirm) return Promise.reject(new Error(getStorageStatus().message));
+              return;
+            }
+            const confirmation = persistSession(session).then((res) => {
+              if (session.unconfirmedSettingsVersion === version) {
+                delete session.unconfirmedSettingsVersion;
+                saveState();
+              }
+              return res;
+            });
+            if (confirm) return confirmation;
+            confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
+          };
+          // A save now would cancel the return refresh and post this page's old copy of the session.
+          if (returnRefresh) {
+            const later = returnRefresh.then(() => {
+              const result = apply();
+              updateControls();
+              return result;
+            });
+            if (confirm) return later;
+            later.catch(error => showToast(error?.message || String(error), 'error'));
             return;
           }
-          const confirmation = persistSession(session).then((res) => {
-            if (session.unconfirmedSettingsVersion === version) {
-              delete session.unconfirmedSettingsVersion;
-              saveState();
-            }
-            return res;
-          });
-          if (confirm) return confirmation;
-          confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
+          return apply();
         },
         onSettingsSaveError: (error, origin) => showToast(`会话「${origin?.title || '原会话'}」的聊天体验尚未确认保存：${error?.message || error}。请重新打开聊天体验并保存。`, 'error'),
         toggleVoice: () => toggleVoiceMode(),
@@ -537,6 +558,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         if (session.messages && session.messages.length > 0) {
           const usedIndices = new Set();
           const pairedLocal = new Set();
+          /** @type {Map<any, number>} local message -> matched server message id */
+          const pairedLocalId = new Map();
 
           // 1. 本地消息有已知服务端 ID（serverMessageId 或 m_<数字> 形式的 id）时，只和同 ID 的服务端消息配对。
           const incomingById = new Map();
@@ -557,6 +580,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
                 if (serverMsg.role === localMsg.role) {
                   usedIndices.add(j);
                   pairedLocal.add(localMsg);
+                  pairedLocalId.set(localMsg, sid);
                   pairedServer.set(serverMsg, localMsg);
                   if (localMsg.voiceKey) {
                     serverMsg.voiceKey = localMsg.voiceKey;
@@ -573,18 +597,38 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           }
 
           // 2. 没有已知 ID 的本地用户消息才按正文配对，而且只配给没被 ID 占用的服务端用户消息，保持从后往前的顺序。
-          const lastKnownId = Math.max(0, ...session.messages.map(extractServerId).filter(Number.isInteger));
+          /** @param {number} fromIndex */
+          const minLaterServerId = (fromIndex) => {
+            let ceiling = Infinity;
+            for (let k = fromIndex + 1; k < session.messages.length; k++) {
+              const sid = extractServerId(session.messages[k]) ?? pairedLocalId.get(session.messages[k]) ?? null;
+              if (sid !== null && sid < ceiling) ceiling = sid;
+            }
+            return ceiling;
+          };
 
           for (let i = session.messages.length - 1; i >= 0; i--) {
             const localMsg = session.messages[i];
             if (localMsg && localMsg.role === 'user' && extractServerId(localMsg) === null) {
+              // 本地提问只能配给它前面已知消息之后、后面已知/已配对消息之前的服务端提问。
+              const floorId = Math.max(
+                0,
+                ...session.messages
+                  .slice(0, i)
+                  .flatMap((m) => [extractServerId(m), m.serverUserMessageId])
+                  .filter(Number.isSafeInteger)
+              );
+              const ceilingId = minLaterServerId(i);
               for (let j = incoming.length - 1; j >= 0; j--) {
                 if (usedIndices.has(j)) continue;
                 const serverMsg = incoming[j];
-                if (localMsg.failed && !(/** @type {number} */ (extractServerId(serverMsg)) > lastKnownId)) continue;
+                const serverSid = extractServerId(serverMsg);
+                if (localMsg.failed && !(serverSid !== null && serverSid > floorId)) continue;
+                if (serverSid !== null && (serverSid <= floorId || serverSid >= ceilingId)) continue;
                 if (serverMsg.role === 'user' && serverMsg.content === localMsg.content) {
                   usedIndices.add(j);
                   pairedLocal.add(localMsg);
+                  if (serverSid !== null) pairedLocalId.set(localMsg, serverSid);
                   pairedServer.set(serverMsg, localMsg);
                   if (localMsg.voiceKey) {
                     serverMsg.voiceKey = localMsg.voiceKey;
@@ -599,6 +643,24 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
                 }
               }
             }
+          }
+
+          // 服务端已删掉的较早失败提问按原顺序留下，插在本地下一条已配对消息（或更晚窗口）之前；末尾那条由下一步处理。
+          for (let i = 0; i < session.messages.length - 1; i++) {
+            const localMsg = session.messages[i];
+            if (localMsg.role !== 'user' || !localMsg.failed || extractServerId(localMsg) !== null || pairedLocal.has(localMsg)) continue;
+            const nextPaired = session.messages.slice(i + 1).find((m) => pairedLocal.has(m));
+            let at = nextPaired ? incoming.findIndex((m) => pairedServer.get(m) === nextPaired) : -1;
+            if (at === -1) {
+              const ceilingId = minLaterServerId(i);
+              if (ceilingId < Infinity) {
+                at = incoming.findIndex((m) => {
+                  const sid = extractServerId(m);
+                  return sid !== null && sid >= ceilingId;
+                });
+              }
+            }
+            incoming.splice(at === -1 ? incoming.length : at, 0, localMsg);
           }
 
           // 3. 本地最后一条是带 failed 或尚无服务端 ID 的用户消息，且没有配上任何服务端消息时，补标 failed 并接到新列表末尾。
@@ -628,7 +690,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         if (incoming[incoming.length - 1] === serverTail && serverTail.role === 'user') {
           const matchedLocal = pairedServer.get(serverTail);
           const oldId = serverTail.id;
+          const serverQuestionId = extractServerId(serverTail);
           delete serverTail.serverMessageId;
+          if (serverQuestionId) serverTail.serverQuestionId = serverQuestionId;
           serverTail.id = matchedLocal && extractServerId(matchedLocal) === null ? matchedLocal.id : uid('m');
           if (audioStore && serverTail.id !== oldId && audioStore.has(oldId) && !audioStore.has(serverTail.id)) {
             audioStore.set(serverTail.id, audioStore.get(oldId));
@@ -948,6 +1012,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
+    waitForSessionRefresh: () => returnRefresh,
   });
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
@@ -1003,13 +1068,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
 
   let recordingsPruned = false;
   // 同步后端 SQLite 会话列表及历史消息（generation counter 防止过期结果覆盖用户新建会话）
-  function syncSessionsFromBackend() {
+  function syncSessionsFromBackend(options) {
     const gen = ++_syncSessionsGen;
-    const promise = runSyncSessions(gen);
+    const promise = runSyncSessions(gen, options);
     sessionSyncInFlight = { gen, promise };
     return promise;
   }
-  async function runSyncSessions(gen) {
+  async function runSyncSessions(gen, { fromReturn = false } = {}) {
     const isStale = () => gen !== _syncSessionsGen;
     try {
       const backendSessions = await fetchAllSessions();
@@ -1021,6 +1086,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         return false;
       }
       const prevActiveId = state.activeId;
+      const prevVoiceId = state.sessions.find((s) => s.id === prevActiveId)?.settings?.voiceProfileId ?? null;
       // 保存设置尚未确认时本机已记录标记。刷新后保留本机设置并补发，不要用服务端旧设置盖掉它。
       const unconfirmedLocalSessions = [];
       const markInterruptedPrompt = (session, serverCount = 0) => {
@@ -1053,6 +1119,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
               if (bs.title && bs.title !== '新对话') local.title = bs.title;
               if (bs.voice_profile_id && !local.settings.voiceProfileId) local.settings.voiceProfileId = bs.voice_profile_id;
               if (bs.settings && Object.keys(bs.settings).length > 0) local.settings = pickSettings({ ...local.settings, ...bs.settings }, DEFAULT_SESSION_SETTINGS);
+              if (local.settings.voiceProfileId !== null) delete local.characterName;
             }
             markInterruptedPrompt(local, bs.message_count);
             const localOnlyMessages = retainLocalOnlyMessages(local.messages);
@@ -1153,8 +1220,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       if (carryDraft && advApp && !advApp.textbox.draft) {
         advApp.textbox.setDraft(carryDraft);
       }
-      ensureSessionVoice(getActive(), { silent: true });
-      if (!homeOpen && window.innerWidth > 820) advApp?.textbox.inputElement?.focus();
+      const active = getActive();
+      const voiceChanged = prevActiveId !== state.activeId
+        || prevVoiceId !== (active?.settings?.voiceProfileId ?? null);
+      if (!fromReturn || voiceChanged) ensureSessionVoice(active, { silent: true });
+      if (!fromReturn && !homeOpen && window.innerWidth > 820) advApp?.textbox.inputElement?.focus();
       Promise.resolve(ensureProvidersLoaded()).catch(() => {});
       return true;
     } catch (err) {
@@ -1182,6 +1252,28 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     }
   });
   app.ready = startTitleSync().finally(() => { homeStarting = false; });
+
+  // Another device (its own browser storage) may have changed this session while the page was
+  // away. Re-read the server on return, or the next save posts this page's old copy of every setting.
+  const RETURN_REFRESH_AFTER_MS = 5000;
+  let awaySince = document.visibilityState === 'hidden' ? Date.now() : 0;
+  const leavePage = () => { if (!awaySince) awaySince = Date.now(); };
+  const returnToPage = () => {
+    const away = awaySince ? Date.now() - awaySince : 0;
+    awaySince = 0;
+    if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
+    // A reply in progress, an open editor or another tab of this browser keeps its own handling.
+    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen || storageChangedByAnotherPage()) return;
+    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
+      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
+    returnRefresh = refresh;
+  };
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') leavePage();
+    else returnToPage();
+  });
+  window.addEventListener?.('blur', leavePage);
+  window.addEventListener?.('focus', returnToPage);
 
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get('settings') === '1' || window.location.hash === '#settings') {

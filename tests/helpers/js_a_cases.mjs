@@ -4,7 +4,7 @@ import { fakeChatStream } from './chat_stream.mjs';
 import { fakeDocument } from './adv_dom.mjs';
 
 // A conversation controller over a fake chat stream that records saves, persists, cache fetches and audio calls.
-export function conversationHarness({ voiceMode = false, takePendingVoice } = {}) {
+export function conversationHarness({ voiceMode = false, takePendingVoice, fetchHistory } = {}) {
   const session = { id: 's', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
   const state = { activeId: 's', global: { voiceMode, ttsPreset: 'balanced' } };
   const stream = fakeChatStream(); let deleting = false;
@@ -29,7 +29,7 @@ export function conversationHarness({ voiceMode = false, takePendingVoice } = {}
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
-    fetch: stream.fetch,
+    fetch: stream.fetch, ...(fetchHistory ? { fetchHistory } : {}),
   });
   return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer, audioStore,
     get voice() { return currentVoice; }, set control(value) { control = value; }, setDeleting: value => { deleting = value; } };

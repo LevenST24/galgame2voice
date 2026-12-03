@@ -39,6 +39,17 @@ let voiceSelectLoadedFor = null;
 
 // 服务端响应里带中文说明时直接显示它（规则同 getErrorMessage）；否则返回空串，由调用处用默认文案。
 const serverMessage = e => (e?.data ? getErrorMessage(e.data, '') : '');
+const RESCAN_ERROR_PREFIX = /^扫描角色包失败\s*[:：]\s*/;
+// /api/characters/rescan wraps every 500 detail with "扫描角色包失败: <err>".
+// Check the reason after that prefix so raw English or OS errors still fall back.
+const rescanServerMessage = (e) => {
+  const detail = e?.data?.detail;
+  if (typeof detail === 'string' && RESCAN_ERROR_PREFIX.test(detail)) {
+    const reason = getErrorMessage({ detail: detail.replace(RESCAN_ERROR_PREFIX, '') }, '');
+    return reason ? `扫描角色包失败：${reason}` : '';
+  }
+  return serverMessage(e);
+};
 // Value of the only option left when the voice list fails to load. It is not a choice:
 // saving keeps the session's binding instead of treating it as "no character".
 const VOICE_LIST_UNAVAILABLE = '__unavailable__';
@@ -747,6 +758,7 @@ export async function createCustomVoice() {
     if (origin && state.sessions.includes(origin)) {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
+      delete origin.characterName;
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -802,7 +814,7 @@ export async function handleRescanCharacters() {
     }
   } catch (e) {
     console.error('扫描角色包失败:', e);
-    showToast('扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
+    showToast(rescanServerMessage(e) || '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
   } finally {
     if (_dom.sVoiceRescan && !isImporting) _dom.sVoiceRescan.disabled = false;
   }
@@ -965,6 +977,7 @@ async function finishCharacterImport(data, filename) {
       if (shouldAutoBind && active) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
+        delete active.characterName;
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
@@ -1322,7 +1335,10 @@ export async function deleteVoiceProfile() {
       // The server unbinds its copies in the same delete and keeps their order,
       // so only the local copies change here; touching updatedAt would move
       // every old chat of this voice to the top of the recents.
-      for (const sess of cleared) sess.settings.voiceProfileId = null;
+      for (const sess of cleared) {
+        sess.settings.voiceProfileId = null;
+        delete sess.characterName;
+      }
       _callbacks.invalidateSessionSync?.();
       saveState();
       bindingNote = `，并解除了 ${cleared.length} 个会话的绑定`;
@@ -1361,6 +1377,12 @@ async function handleSaveSessionSettings() {
   const sameEditor = () => getActive() === s && editor === editorRevision;
   if (_dom.sSave) _dom.sSave.disabled = true;
   try {
+    // Saving now would cancel the page's re-read after the player came back and post its old copy.
+    await _callbacks.waitForSessionRefresh?.();
+    if (!state.sessions.includes(s)) {
+      showToast('当前会话已不存在，设置未保存。', 'error');
+      return;
+    }
     if (_dom.sVoice.value === '__custom__') {
       const isFirstUseUntouchedCustom = !voiceProfiles.length
         && !s.settings?.voiceProfileId
@@ -1423,6 +1445,7 @@ async function handleSaveSessionSettings() {
       ttsTopP: Number(_dom.sTtsTopP.value),
       ttsTemperature: Number(_dom.sTtsTemp.value),
     };
+    if (profileId !== null || previousProfileId !== null) delete s.characterName;
     s.updatedAt = Math.max(Date.now(), (s.updatedAt || 0) + 1);
     const version = (s.unconfirmedSettingsVersion || 0) + 1;
     s.unconfirmedSettingsVersion = version;
@@ -1452,7 +1475,7 @@ async function handleSaveSessionSettings() {
         }
       } catch (err) {
         syncErr = String(err?.message || err).replace(/[。.]$/, '');
-        syncNote = `；本机服务尚未确认保存：${err.message}`;
+        syncNote = `；本机服务尚未确认保存：${syncErr}`;
       }
     }
 
@@ -1467,7 +1490,12 @@ async function handleSaveSessionSettings() {
     if (_callbacks.renderHeader) _callbacks.renderHeader();
     const draftNote = sameEditor() && !editorUnchanged ? '；保存期间新增的修改已保留在面板中，请再次保存' : '';
     const nextName = voiceProfiles.find((p) => p.id === profileId)?.name;
-    const lead = nextName && profileId !== previousProfileId ? `已换上「${nextName}」。` : '设置已保存。';
+    // A note-free save ends with 。; notes start with ；, so the lead drops its 。 before them.
+    const lead = nextName && profileId !== previousProfileId ? `已换上「${nextName}」`
+      : !syncNote ? '设置已保存' : localSaved && !pausedByOtherPage ? '设置已在本页保存' : '设置已在本页生效';
+    const notes = `${promptNote}${syncNote}${draftNote}`;
+    // With a usable binding, a confirmed persona note can only be a successful write-back.
+    const personaSaved = promptConfirmed && !missingBinding;
     if (promptFailed) {
       const msg = (pausedByOtherPage || !localSaved)
         ? (syncErr && syncErr === promptFailed
@@ -1480,7 +1508,8 @@ async function handleSaveSessionSettings() {
         : `人设没有保存：${promptFailed}${syncNote}`;
       showToast(`${msg}${draftNote}`, 'error');
     } else {
-      showToast(`${lead}${promptNote}${syncNote}${draftNote}`, promptNote || syncNote || draftNote ? 'info' : 'success');
+      showToast(notes ? `${lead}${notes}` : `${lead}。`,
+        syncNote || draftNote || (promptNote && !personaSaved) ? 'info' : 'success');
     }
     if (getActive() === s) ensureSessionVoice(s, { silent: true });
   } finally {

@@ -61,3 +61,9 @@ test('a name in the wrong case is shown the spelling that passes', async (t) => 
   assert.equal((await shown(t, 'Qwen3', ['qwen3:latest'])).title, '模型名称应写成「qwen3:latest」');
   assert.equal((await shown(t, 'Gemini-3.8-Flash', ['models/gemini-3.8-flash'])).title, '模型名称应写成「gemini-3.8-flash」');
 });
+
+test('a model name pasted with a zero-width space is checked without it', async (t) => {
+  const view = await shown(t, 'deepseek-flash\u200b', ['deepseek-flash']);
+  assert.equal(view.title, '连通性测试通过');
+  assert.match(view.body, /模型 deepseek-flash 就绪/);
+});

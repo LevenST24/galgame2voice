@@ -76,7 +76,9 @@ def create_database_backup(path: Path, *, required: bool = False) -> Path | None
             pass
     # Retention must never turn a completed, valid backup into a failed upgrade.
     try:
-        snapshots = sorted(backup_dir.glob(f"{path.name}.bak_*"))
+        # Names dated after this snapshot came from a clock that was wrong at some
+        # point; prune them first so the snapshot just made is always kept.
+        snapshots = sorted(backup_dir.glob(f"{path.name}.bak_*"), key=lambda p: (p.name <= backup.name, p.name))
         for obsolete in snapshots[:-5]:
             obsolete.unlink()
     except OSError as exc:

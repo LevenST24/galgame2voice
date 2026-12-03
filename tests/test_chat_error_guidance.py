@@ -538,6 +538,10 @@ def test_body_reason_wins_over_a_bare_500():
     ("siliconflow", '{"code":20015,"message":"length of prompt_tokens (40000) must be less than max_seq_len (32768).",'
                     '"data":null}'),
     ("glm", '{"error":{"code":"1261","message":"Prompt 超长"}}'),
+    ("xai", '{"code":"Client specified an invalid argument","error":"This model\'s maximum prompt length is 131072 '
+            'but the request contains 136973 tokens."}'),
+    ("anthropic", '{"type":"error","error":{"type":"invalid_request_error","message":"input length and `max_tokens` '
+                  'exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again"}}'),
 ])
 def test_a_long_chat_is_reported_as_too_long_for_the_model(provider_id, body):
     # Each provider words a full context its own way; all of them need the player to trim the history.
@@ -597,3 +601,36 @@ def test_a_request_blocked_by_content_review_does_not_blame_the_key_or_address(p
 def test_a_bad_key_is_still_reported_as_a_bad_key():
     body = '{"error":{"message":"Authentication Fails, Your api key is invalid"}}'
     assert diagnose_llm_error(body, provider_id="deepseek", status_code=401, raw_body=body).error_code != "CONTENT_FILTERED"
+
+
+# Bodies as one-api and new-api relays (中转站) send them, from their Go sources.
+@pytest.mark.parametrize(("status_code", "body"), [
+    (401, '{"error":{"message":"该令牌额度已用尽 (request id: 20261202)","type":"one_api_error"}}'),
+    (403, '{"error":{"message":"令牌额度不足 (request id: 20261202)","type":"one_api_error",'
+          '"code":"pre_consume_token_quota_failed"}}'),
+    (403, '{"error":{"message":"token quota is not enough, token remain quota: ＄0.01, need quota: ＄0.05",'
+          '"type":"new_api_error","code":"pre_consume_token_quota_failed"}}'),
+    (403, '{"error":{"message":"user quota is not enough (request id: 20261202)","type":"one_api_error",'
+          '"code":"insufficient_user_quota"}}'),
+])
+def test_a_relay_token_out_of_quota_is_not_reported_as_a_bad_key(status_code, body):
+    diag = diagnose_llm_error(body, provider_id="custom", status_code=status_code, raw_body=body)
+    assert diag.error_code == "QUOTA_EXCEEDED"
+
+
+@pytest.mark.parametrize(("status_code", "body"), [
+    (503, '{"error":{"message":"当前分组 default 下对于模型 gpt-4o 无可用渠道 (request id: 20261202)",'
+          '"type":"one_api_error"}}'),
+    (503, '{"error":{"message":"分组 default 下模型 gpt-4o 无可用渠道（distributor） (request id: 20261202)",'
+          '"type":"new_api_error","code":"model_not_found"}}'),
+    (404, '{"error":{"message":"当前请求可用的分组中未配置模型 gpt-4o (request id: 20261202)",'
+          '"type":"new_api_error","code":"model_not_found"}}'),
+])
+def test_a_model_the_relay_does_not_serve_is_reported_as_the_model_name(status_code, body):
+    diag = diagnose_llm_error(body, provider_id="custom", status_code=status_code, raw_body=body)
+    assert diag.error_code == "MODEL_NOT_FOUND"
+
+
+def test_a_relay_that_is_really_busy_is_still_reported_as_busy():
+    body = '{"error":{"message":"当前分组上游负载已饱和，请稍后再试 (request id: 20261202)","type":"one_api_error"}}'
+    assert diagnose_llm_error(body, provider_id="custom", status_code=503, raw_body=body).error_code == "SERVER_OVERLOADED"
