@@ -326,7 +326,7 @@ _RE_PARTIAL_GLOSSED_JAPANESE_LABEL = re.compile(
 )
 # A list marker, heading hashes, or bold stars at the tail that may precede a 日文： label.
 _RE_TRAILING_LABEL_MARKER = re.compile(
-    r"(?:^|\n)[ \t]*(?:[-*•·]+|#{1,6}|\d{1,2}[.、)）]?)[ \t]*$|[ \t]*\*+[ \t]*$"
+    r"(?:^|\n)[ \t]*(?:[-*•·]+|#{1,6}|\d{1,2}[.、)）]?)[ \t]*\Z|[ \t]*\*+[ \t]*\Z"
 )
 
 
@@ -355,7 +355,21 @@ def _trim_partial_japanese_label(text: str) -> str:
     return _RE_TRAILING_LABEL_MARKER.sub("", text)
 
 
-def _visible_fallback_chinese(text: str) -> str:
+def _strip_streaming_bold(text: str, *, is_closed: bool = False) -> str:
+    """Strips closed **bold** spans; while streaming, holds back a trailing * or unclosed ** on the last line."""
+    text = _RE_BOLD_SPAN.sub(r"\1", text)
+    if is_closed:
+        return text
+    line_start = text.rfind("\n") + 1
+    open_bold = text.find("**", line_start)
+    if open_bold != -1:
+        return text[:open_bold]
+    if text.endswith("*"):
+        return text[:-1]
+    return text
+
+
+def _visible_fallback_chinese(text: str, *, is_closed: bool = False) -> str:
     """
     The part of a non-JSON reply that finalize() keeps as Chinese, so far.
     A JSON object after a preamble is left to the JSON path, 【日文】 blocks
@@ -368,7 +382,7 @@ def _visible_fallback_chinese(text: str) -> str:
     unclosed = text.find('【')
     if unclosed != -1:
         text = text[:unclosed]
-    return text.strip()
+    return _strip_streaming_bold(text, is_closed=is_closed).strip()
 
 
 class StreamingBilingualParser:
@@ -761,7 +775,7 @@ class StreamingBilingualParser:
                 if still_open:
                     # No 日文： label yet, and its first characters must not be shown as Chinese.
                     current_ch = _trim_partial_japanese_label(current_ch).rstrip(" \t*-•·#")
-                current_ch = _visible_fallback_chinese(current_ch)
+                current_ch = _visible_fallback_chinese(current_ch, is_closed=not still_open)
                 if current_ch and current_ch != self.chinese_extracted:
                     new_chinese_delta = self._advance_chinese(current_ch)
             elif not sanitized.lstrip().startswith(("{", "```")):
@@ -807,7 +821,7 @@ class StreamingBilingualParser:
         elif self.is_plain_text_fallback:
             ja_fallback = _fallback_sections(labelled, chinese=False)
             if ja_fallback:
-                current_ja = ja_fallback[0].lstrip()
+                current_ja = _strip_streaming_bold(ja_fallback[0], is_closed=not ja_fallback[1]).lstrip()
                 self.japanese_extracted = current_ja
                 new_sentences = self._extract_new_ja_sentences(current_ja, is_closed=False)
 
@@ -938,7 +952,7 @@ class StreamingBilingualParser:
         self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
         if not self.japanese_extracted:
             self.japanese_extracted = self.chinese_extracted
-        elif self.emitted_japanese_len == 0:
+        elif (not ch_match and not ja_match) or self.emitted_japanese_len == 0:
             self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
     def _extract_trailing_bracketed_emotion(self) -> None:

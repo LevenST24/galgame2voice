@@ -340,7 +340,6 @@ def build_gpt_sovits_env(
     env["PATH"] = os.pathsep.join(
         [str(sovits_dir / "runtime"), str(runtime_scripts), env.get("PATH", "")]
     )
-    env["PYTHONIOENCODING"] = "utf-8"
     env["no_proxy"] = "localhost, 127.0.0.1, ::1"
     env["NO_PROXY"] = "localhost, 127.0.0.1, ::1"
     env["all_proxy"] = ""

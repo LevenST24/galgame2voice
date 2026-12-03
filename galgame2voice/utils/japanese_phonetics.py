@@ -238,16 +238,18 @@ _RE_JAPANESE_LAUGH_W = re.compile(
 _RE_INNER_VOICE_LABEL = re.compile(r'(?:心の声|心声)\s*[:：]\s*')
 _RE_INNER_VOICE_LABEL_START = re.compile(r'^(?:心の声|心声)\s*[:：]\s*')
 # A bracket that glosses the line rather than says it: 「ばか（笨蛋）」, 「おはよう（中文：早上好）」.
-# Spoken Japanese inside brackets has kana; kanji alone would be read in Japanese readings.
+# Unlabeled kanji-only brackets only gloss preceding text; standalone kanji words like （大丈夫） or （誰？） stay voiced.
 _RE_GLOSS_LABEL = re.compile(r'^\s*(?:中文|中译|汉语|漢語|翻译|翻譯|翻訳|译文|譯文|译|訳|Chinese)\s*[:：]', re.IGNORECASE)
 _RE_GLOSS_PUNCT = re.compile(r'[。！？!?…、，,.~〜～\s]+')
 _RE_KANJI_ONLY = re.compile(r'^[\u3400-\u4dbf\u4e00-\u9fff]+$')
 
 
-def _is_bracket_gloss(content: str) -> bool:
-    """True for a bracket of kanji only, or one labeled 中文： / 翻译：."""
+def _is_bracket_gloss(content: str, *, has_preceding_text: bool = False) -> bool:
+    """True for a bracket labeled 中文： / 翻译：, or a kanji-only gloss following spoken text."""
     if _RE_GLOSS_LABEL.match(content):
         return True
+    if not has_preceding_text:
+        return False
     return bool(_RE_KANJI_ONLY.match(_RE_GLOSS_PUNCT.sub('', content)))
 
 
@@ -268,9 +270,17 @@ def _strip_japanese_laugh_w(text: str) -> str:
         cleaned = updated
 _RE_MULTI_SPACE = re.compile(r'[ \t]{2,}')
 
+_BRACKET_OPEN_CLOSE = [('（', '）'), ('(', ')'), ('【', '】'), ('[', ']'), ('〖', '〗'), ('〔', '〕')]
+_ALL_BRACKET_CHARS = ''.join(o + cl for o, cl in _BRACKET_OPEN_CLOSE)
+_RE_INNERMOST_BRACKET = re.compile(
+    '|'.join(
+        re.escape(o) + r'([^' + re.escape(_ALL_BRACKET_CHARS) + r']*)' + re.escape(cl)
+        for o, cl in _BRACKET_OPEN_CLOSE
+    )
+)
 BRACKET_REGEX_PAIRS = [
     re.compile(re.escape(o) + r'([^' + re.escape(o) + re.escape(cl) + r']*)' + re.escape(cl))
-    for o, cl in [('（', '）'), ('(', ')'), ('【', '】'), ('[', ']'), ('〖', '〗'), ('〔', '〕')]
+    for o, cl in _BRACKET_OPEN_CLOSE
 ]
 
 
@@ -470,6 +480,44 @@ def _strip_kaomoji_with_arms(text: str) -> str:
     return _RE_KAOMOJI_WITH_ARMS.sub(_replace, text)
 
 
+def _replace_brackets_in_pass(text: str, pat: re.Pattern) -> str:
+    """Replaces matched brackets left-to-right while tracking whether vocal text precedes each bracket."""
+    parts: list[str] = []
+    last_end = 0
+    preceded_by_vocal = False
+
+    for m in pat.finditer(text):
+        gap = text[last_end:m.start()]
+        if gap:
+            parts.append(gap)
+            if not preceded_by_vocal and has_vocal_text(gap):
+                preceded_by_vocal = True
+
+        inside = next(g for g in m.groups() if g is not None)
+        stripped = inside.strip()
+        if _RE_INNER_VOICE_LABEL_START.match(stripped):
+            monologue = _RE_INNER_VOICE_LABEL_START.sub('', stripped).strip()
+            replacement = monologue if has_vocal_text(monologue) else ""
+        elif _is_bracket_gloss(stripped, has_preceding_text=preceded_by_vocal):
+            replacement = ""
+        elif is_spoken_dialogue_inside_brackets(inside):
+            replacement = inside
+        else:
+            replacement = ""
+
+        if replacement:
+            parts.append(replacement)
+            if not preceded_by_vocal and has_vocal_text(replacement):
+                preceded_by_vocal = True
+        last_end = m.end()
+
+    if last_end == 0:
+        return text
+    if last_end < len(text):
+        parts.append(text[last_end:])
+    return "".join(parts)
+
+
 def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     """
     Strips stage cues and action directions enclosed in fullwidth （...）, ASCII (...),
@@ -507,20 +555,10 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     # 2. Clean parenthetical brackets (preserve inner-voice monologues before stage-cue heuristics)
     for _ in range(max_passes):
         prev = cleaned
-        for pat in BRACKET_REGEX_PAIRS:
-            def _replace_bracket(m: re.Match) -> str:
-                inside = m.group(1)
-                stripped = inside.strip()
-                if _RE_INNER_VOICE_LABEL_START.match(stripped):
-                    monologue = _RE_INNER_VOICE_LABEL_START.sub('', stripped).strip()
-                    return monologue if has_vocal_text(monologue) else ""
-                if _is_bracket_gloss(stripped):
-                    return ""
-                if is_spoken_dialogue_inside_brackets(inside):
-                    return inside
-                return ""
-
-            cleaned = pat.sub(_replace_bracket, cleaned)
+        cleaned = _replace_brackets_in_pass(cleaned, _RE_INNERMOST_BRACKET)
+        if cleaned == prev:
+            for pat in BRACKET_REGEX_PAIRS:
+                cleaned = _replace_brackets_in_pass(cleaned, pat)
         if cleaned == prev:
             break
 

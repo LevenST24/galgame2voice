@@ -17,7 +17,7 @@ function setup(t, options = {}) {
   const clock = fakeClock(), frames = new Map(), loads = [], listeners = new Map(), mediaListeners = new Set();
   const viewport = doc.createElement('div');
   let frameId = 0, voiceEnd, overlayChange, subscription;
-  const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [] }));
+  const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [...options.messages?.[n] || []] }));
   let active = sessions[0], character = { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
   class Image extends Element {
     constructor() { super('img', doc); }
@@ -306,6 +306,133 @@ test('opening the input box stops AUTO and SKIP so the box stays open before typ
   }
 });
 
+const inputOpen = h => {
+  const q = selector => h.app.stage.stage.querySelector(selector).classList.contains('is-hidden');
+  return !q('.adv-player-input-wrap') && q('.adv-speech-view');
+};
+
+test('the input box stays open when the line it was opened over gets its voice', t => {
+  const h = setup(t); h.start(); h.line();
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.audioEvent();
+  assert.equal(h.audio.played.length, 1, 'the line goes on underneath');
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '我');
+  assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), true);
+  // The line was shown under the box, so a click on the stage only goes back to it, with its speaker.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.state, 'revealing');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「你好世界。」');
+  assert.equal(h.app.stage.stage.querySelector('.adv-click-glyph').classList.contains('is-hidden'), false);
+});
+
+test('the input box stays open when the next streamed line arrives', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.line(1, { zh: '第二句。' });
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」', 'the line is shown underneath');
+  // The first click shows the line that arrived under the box; it is not skipped.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「第二句。」');
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line', 'the second click advances');
+});
+
+test('the input box stays open through a window resize', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.viewport.dispatchEvent({ type: 'resize' });
+  assert.equal(inputOpen(h), true, 'the box is still open');
+});
+
+test('the input box stays open when an advance queued behind the voice runs', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0, advInterruptVoice: false } });
+  h.start(); h.line(0); h.line(1); h.audioEvent(0); h.audioEvent(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('advance');
+  assert.equal(h.app.player.currentIndex, 0, 'the advance waits for the voice');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(inputOpen(h), true, 'the box is still open');
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1, 'line 1 is shown, not skipped');
+});
+
+test('closing an input box opened over a line already read advances as one click', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); h.viewport.dispatchEvent({ type: 'resize' });
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 1);
+});
+
+test('sending from a reopened input box closes it for the reply', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.done(); h.app.action('advance');
+  assert.equal(h.app.player.state, 'input');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.start('turn_1');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+});
+
+test('starting AUTO, SKIP or voice replay closes a held input box', t => {
+  for (const mode of ['auto', 'skip', 'skip-hold-start']) {
+    const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+    h.start(); h.line(0); h.line(1, { zh: '第二句。' });
+    assert.equal(h.app.player.state, 'waiting_advance');
+    h.app.action('input'); assert.equal(inputOpen(h), true);
+    h.app.action(mode);
+    assert.equal(inputOpen(h), false, `${mode}: box closes immediately`);
+    assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色', mode);
+    h.clock.tick(3000);
+    assert.equal(h.app.player.currentIndex, 1, `${mode}: advances to line 1`);
+    assert.equal(inputOpen(h), false, `${mode}: box stays closed on line 1`);
+  }
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0); h.endVoice('ended'); h.done();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.app.action('replay_voice');
+  assert.equal(inputOpen(h), false, 'replay_voice closes the held input box');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+});
+
+test('closing a held input box restores the click-wait glyph when still waiting to advance', t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0, advInterruptVoice: false } });
+  h.start(); h.line(0); h.line(1); h.audioEvent(0); h.audioEvent(1);
+  const glyph = h.app.stage.stage.querySelector('.adv-click-glyph');
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false);
+  h.app.action('input');
+  assert.equal(inputOpen(h), true);
+  assert.equal(glyph.classList.contains('is-hidden'), true);
+  // Clicking the stage while the voice is still playing closes the box but keeps line 0 on screen.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 0);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false, 'click-wait glyph returns with the line');
+});
+
 test('typing away keeps queued/future history, cancels voice/AUTO/SKIP and preserves IME draft', t => {
   const h = setup(t); h.start(); h.line(); h.line(1); h.audioEvent(); h.app.action('auto');
   h.app.action('input'); assert.equal(h.app.player.state, 'revealing', 'focus alone retains queue');
@@ -533,6 +660,92 @@ test('live art refresh retains decoded art through replacement failure without a
   assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/old.png?exp=10000');
 });
 
+function expiringArt(t) {
+  // The renewal timer does not run while the PC sleeps, so each morning the next line's image is refused.
+  const requests = [];
+  let night = 0;
+  const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
+    requests.push(refresh ? 'refresh' : 'load');
+    return portrait(`/art.png?exp=${2000000000 + night}&sig=s${night}`);
+  } });
+  const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
+  const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  const morning = async (n, refreshOk = true) => {
+    night = n; h.start(`t${n}`); h.line(0); h.audioEvent(0, 'ready', `t${n}`);
+    await settle(false); await settle(refreshOk);
+    h.done(); h.app.action('advance');
+  };
+  const setNight = n => { night = n; };
+  return { h, requests, pump, settle, status, morning, setNight };
+}
+
+test('expired portrait art renews itself again on the second morning', async t => {
+  const { requests, pump, settle, status, morning } = expiringArt(t);
+  await pump(); await settle(true);
+  await morning(1);
+  assert.deepEqual(requests, ['load', 'refresh']);
+  assert.equal(status.hidden, true);
+  await morning(2);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'the second expiry is renewed too');
+  assert.equal(status.hidden, true, 'no retry prompt on the second morning');
+});
+
+test('a renewal whose first paint is superseded by the next line still renews on a later expiry', async t => {
+  const { h, requests, pump, settle, status, morning, setNight } = expiringArt(t);
+  await pump(); await settle(true);
+  // Morning 1: line 0 fails and triggers a renewal, then line 1 supersedes its apply before decode finishes.
+  setNight(1); h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  await settle(false);
+  assert.deepEqual(requests, ['load', 'refresh']);
+  // Advance to line 1 before the renewal's own sprite.apply resolves, making that apply stale.
+  h.app.action('advance');
+  await settle(true);
+  assert.match(h.app.sprite.getLastCommitted().faceUrl, /sig=s1/);
+  h.done(); h.app.action('advance');
+  assert.equal(status.hidden, true);
+  // Morning 2: renewed art was shown on line 1, so the next expiry must still renew automatically.
+  await morning(2);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'second expiry still renews after superseded apply');
+  assert.equal(status.hidden, true);
+});
+
+test('a paint from the old manifest while renewal is in flight does not clear the loop guard', async t => {
+  let requests = 0, releaseRefresh;
+  const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
+    requests++;
+    if (!refresh) return portrait('/old.png?exp=2000000000');
+    return new Promise(resolve => { releaseRefresh = () => resolve(portrait('/bad.png?exp=2000000001')); });
+  } });
+  const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
+  const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
+  await pump(); await settle(true);
+  // Line 0 fails and starts a renewal that is still awaiting the manifest.
+  h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  await settle(false);
+  assert.equal(requests, 2);
+  // Line 1 paints cleanly from the still-installed old manifest before the renewal arrives.
+  h.app.action('advance');
+  await settle(true);
+  // Renewal arrives with broken art; failing it must still stop without triggering another refresh.
+  releaseRefresh(); await pump();
+  await settle(false);
+  assert.equal(requests, 2, 'in-flight old-manifest paint must not reset refreshAttempted');
+  assert.equal(h.app.stage.stage.querySelector('.adv-art-status').hidden, false);
+});
+
+test('a renewal whose new art also fails stops after one try, even after an earlier renewal worked', async t => {
+  const { requests, pump, settle, status, morning } = expiringArt(t);
+  await pump(); await settle(true);
+  await morning(1);
+  await morning(2, false);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh']);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, '立绘暂时无法显示，点击重试');
+  await settle(false);
+  assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'no refresh loop');
+});
+
 test('missing primary falls back to the available text for typewriter and AUTO without duplication', t => {
   const h = setup(t, { voice: false }); h.start(); h.line(0, { zh: '', ja: '日本語。' });
   assert.equal(h.app.player.state, 'revealing'); h.clock.tick(120);
@@ -690,6 +903,123 @@ test('stage replay stops and advances on stage click, Space, or SKIP', async t =
   assert.equal(h.app.player.skip, true);
   h.clock.tick(80);
   assert.equal(h.app.player.state, 'input');
+});
+
+for (const via of ['重播 button', 'F9']) {
+  test(`${via} replays a heard line while later lines are still being voiced`, async t => {
+    const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+    const stage = h.app.stage.stage;
+    h.start(); h.line(0); h.audioEvent(0); h.line(1);
+    h.endVoice('ended'); await microtasks();
+    assert.equal(h.controller.busy, true, 'the reply is still streaming');
+    assert.equal(h.app.player.state, 'waiting_advance');
+    if (via === 'F9') stage.dispatchEvent({ type: 'keydown', key: 'F9' });
+    else stage.querySelector('.adv-qm-btn-voice').click();
+    assert.equal(h.audio.played.length, 2);
+    assert.equal(h.audio.played[1].index, 0);
+    assert.equal(h.app.player.state, 'suspended');
+  });
+}
+
+test('a replay while the reply streams lets later lines and the end of the reply play on', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  h.audioEvent(1); h.line(2); h.audioEvent(2); h.done();
+  assert.equal(h.app.player.state, 'suspended');
+  assert.equal(h.audio.played.length, 2, 'later voices wait for the replay');
+  h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.player.currentIndex, 0);
+  for (const index of [1, 2]) {
+    h.app.action('advance');
+    assert.equal(h.app.player.currentIndex, index);
+    assert.equal(h.audio.played.at(-1).index, index);
+    h.endVoice('ended'); await microtasks();
+  }
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'input');
+});
+
+test('replay does nothing while the stream still owes the line its voice or the next line', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); const first = h.line(0);
+  h.app.action('advance');
+  // Part of the voice has arrived; the line's own voice result has not.
+  first.audio = { status: 'pending', chunks: [{ index: 0, line: 0, audio_url: '/audio/0.wav' }] };
+  const state = h.app.player.state;
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 0);
+  assert.equal(h.app.player.state, state);
+  h.audioEvent(0);
+  assert.equal(h.audio.played.length, 1, 'the late voice still plays');
+  h.endVoice('ended'); await microtasks();
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line');
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1, 'no replay over the wait for the next line');
+  h.line(1);
+  assert.equal(h.app.player.currentIndex, 1);
+});
+
+test('replay does nothing while the line is still waiting for its voice to start', async t => {
+  const h = setup(t, { startNotification: true, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0);
+  assert.equal(h.app.player.state, 'waiting_audio');
+  assert.equal(h.audio.played.length, 1);
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1, 'no replay before first playback starts');
+  assert.equal(h.audio.stopped.length, 0);
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.audio.played[0].opts.onStart();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2, 'replay works once the line is on screen');
+  assert.equal(h.app.player.state, 'suspended');
+});
+
+test('stream error or cancel during a mid-stream replay stops the replay and leaves error actions working', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  h.start(); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  assert.equal(h.app.player.state, 'suspended');
+  h.done('error');
+  assert.equal(h.audio.stopped.length, 1, 'error stops the active replay');
+  assert.equal(h.app.player.state, 'error');
+  assert.equal(stage.querySelector('.adv-qm-btn-voice').disabled, true);
+  const dismissBtn = [...stage.querySelectorAll('.adv-error-btn')].find(btn => btn.textContent === '继续');
+  assert.ok(dismissBtn);
+  dismissBtn.click();
+  assert.equal(h.app.player.state, 'input');
+
+  h.start('turn_1'); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  const stoppedBeforeCancel = h.audio.stopped.length;
+  h.done('cancelled');
+  assert.equal(h.audio.stopped.length, stoppedBeforeCancel + 1, 'cancel stops the active replay');
+  assert.equal(h.app.player.state, 'input');
+});
+
+test('new line 0 replacing a draft stops an active replay of the draft and shows the official line', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0, { zh: '草稿句。' }); h.audioEvent(0);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  assert.equal(h.app.player.state, 'suspended');
+  h.line(0, { zh: '正式第一句。' });
+  assert.equal(h.audio.stopped.length, 1, 'draft replacement stops the draft replay');
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.audioEvent(0);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「正式第一句。」');
 });
 
 test('stage replay lets AUTO toggle without cutting off replay and resumes naturally when replay ends', async t => {
@@ -883,6 +1213,48 @@ test('empty outfit immediately restores the pack default after a non-default out
   h.sessions[0].settings.advOutfit = ''; h.app.update();
   h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
   assert.equal(h.app.sprite.getLastCommitted().state.outfit, 'uniform');
+});
+
+const outfitPack = (faceIds = ['01']) => {
+  const costume = id => ({ id, faceRect: { x: 0, y: 0, width: 400, height: 450 }, headAnchor: { x: 200, y: 0 } });
+  const faces = id => Object.fromEntries(faceIds.map(f => [f, { file: `/${id}/${f}.png`, width: 800, height: 1600 }]));
+  return { enabled: true, defaultCostume: 'uniform', costumes: [costume('uniform'), costume('casual')],
+    sprites: { uniform: faces('uniform'), casual: faces('casual') },
+    faces: Object.fromEntries(faceIds.map(f => [f, { label: f }])),
+    expressionSets: { gentle: faceIds.map((id, i) => ({ id, strength: faceIds.length - i })) } };
+};
+const settlePortrait = async h => { for (let i = 0; i < 4; i++) { h.loads.forEach(l => l.resolve()); await microtasks(); h.flush(); } };
+const previewOutfit = (h, id) => {
+  h.app.stage.stage.querySelector('.adv-qm-btn-config').click();
+  const select = h.app.configPanel.controls.advOutfit;
+  select.value = id; select.dispatchEvent({ type: 'change' });
+};
+
+test('previewing an outfit in 设置 does not play the line\'s fx mark or motion again', async t => {
+  const h = setup(t, { loadPortrait: async () => outfitPack(), settings: { advTextIntervalMs: 0 } });
+  await microtasks(); await settlePortrait(h);
+  h.start(); h.line(0, { act: { motion: 'nod', fx: 'heart' } }); h.audioEvent(); await settlePortrait(h);
+  const walk = (el, out = []) => { out.push(el); el.children.forEach(c => walk(c, out)); return out; };
+  const marks = () => walk(h.app.stage.fx).filter(el => /adv-fx/.test(el.className) && !/staging/.test(el.className)).length;
+  const nods = () => walk(h.app.stage.sprite).filter(el => el.classList.contains('adv-motion-nod')).length;
+  assert.equal(marks(), 1); assert.equal(nods(), 1);
+  h.clock.tick(5000);
+  previewOutfit(h, 'casual'); await settlePortrait(h);
+  assert.equal(h.app.sprite.getLastCommitted().state.outfit, 'casual');
+  assert.equal(marks(), 0, 'the heart mark played again');
+  assert.equal(nods(), 0, 'the nod played again');
+});
+
+test('保存设置 keeps the face the outfit preview showed', async t => {
+  const h = setup(t, { loadPortrait: async () => outfitPack(['01', '02', '03']), settings: { advTextIntervalMs: 0 } });
+  await microtasks(); await settlePortrait(h);
+  h.start(); h.line(0); h.audioEvent(); await settlePortrait(h);
+  const shown = () => { const c = h.app.sprite.getLastCommitted(); return `${c.state.outfit}/${c.state.face}`; };
+  previewOutfit(h, 'casual'); await settlePortrait(h);
+  const previewed = shown();
+  assert.match(previewed, /^casual\//);
+  h.app.stage.stage.querySelector('.adv-config-btn-save').click(); await settlePortrait(h);
+  assert.equal(shown(), previewed, 'the same line changed its face when the outfit was saved');
 });
 
 for (const key of ['Enter', ' ']) test(`focused settings button retains native ${JSON.stringify(key)} activation`, t => {
@@ -1745,4 +2117,146 @@ test('new line 0 after unmatched close replaces draft stage text, voice, and ext
   assert.deepEqual(saved.lines.map(l => l.zh), ['你好呀']);
   app.action('advance');
   assert.equal(app.player.state, 'input');
+});
+
+test('a mouse click on a quick menu button hands focus back to the stage, so Space advances instead of pressing it again', async t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  const doc = globalThis.document;
+  const stage = h.app.stage.stage;
+  const autoBtn = stage.querySelector('.adv-qm-btn-auto');
+
+  h.start();
+  h.line(0, { zh: '第一句。' });
+  h.line(1, { zh: '第二句。' });
+  h.line(2, { zh: '第三句。' });
+  h.done();
+  await microtasks();
+  assert.equal(h.app.player.currentIndex, 0);
+
+  // A mouse press focuses the button, then clicks it (detail counts the clicks).
+  autoBtn.focus();
+  autoBtn.dispatchEvent({ type: 'click', button: 0, detail: 1 });
+  assert.equal(h.app.player.auto, true);
+  assert.equal(doc.activeElement, stage, 'focus goes back to the stage');
+
+  // Space now reaches the stage as an advance, not as a second press of AUTO.
+  doc.activeElement.dispatchEvent({ type: 'keydown', key: ' ' });
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.player.auto, true);
+
+  // A keyboard press (detail 0) keeps focus on the button the player tabbed to.
+  autoBtn.focus();
+  autoBtn.dispatchEvent({ type: 'click', button: 0, detail: 0 });
+  assert.equal(h.app.player.auto, false);
+  assert.equal(doc.activeElement, autoBtn);
+
+  // The voice switch beside the quick menu does the same.
+  const voiceSwitch = stage.querySelectorAll('button').find(button => button.dataset.action === 'voice_mode');
+  voiceSwitch.focus();
+  voiceSwitch.dispatchEvent({ type: 'click', button: 0, detail: 1 });
+  assert.equal(doc.activeElement, stage);
+});
+
+test('a mouse click on the quick menu model status button hands focus to the stage before opening model settings', async t => {
+  const focusWhenOpened = [];
+  const h = setup(t, {
+    voice: false,
+    settings: { advTextIntervalMs: 0 },
+    deps: doc => ({
+      onModelSettings: () => {
+        focusWhenOpened.push(doc.activeElement);
+      },
+    }),
+  });
+  const doc = globalThis.document;
+  const stage = h.app.stage.stage;
+  const statusBtn = stage.querySelector('.adv-qm-status');
+
+  h.start();
+  h.line(0, { zh: '第一句。' });
+  h.line(1, { zh: '第二句。' });
+  h.done();
+  await microtasks();
+
+  // Mouse click hands focus to the stage before the modal records previousFocus.
+  statusBtn.focus();
+  statusBtn.dispatchEvent({ type: 'click', button: 0, detail: 1 });
+  assert.ok(focusWhenOpened[0] === stage, 'focus moves to stage before opening model settings');
+  assert.ok(doc.activeElement === stage);
+
+  // Keyboard activation (detail 0) keeps focus on the model status button.
+  statusBtn.focus();
+  statusBtn.dispatchEvent({ type: 'click', button: 0, detail: 0 });
+  assert.ok(focusWhenOpened[1] === statusBtn);
+  assert.ok(doc.activeElement === statusBtn);
+});
+
+test('a pose stored in the session sticks after a reload and a session switch', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const stored = { id: 'reply_0', role: 'assistant', content: '哼。', lines: [
+    { index: 0, zh: '哼。', ja: 'ふん。', emotion: 'gentle', act: { pose: 'b' } },
+    { index: 1, zh: '才不是。', ja: '違う。', emotion: 'gentle', act: {} },
+  ] };
+  const h = setup(t, { voice: false, loadPortrait: async () => payload, messages: [[{ id: 'user_0', role: 'user', content: '问题' }, stored]] });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'the page opens in the pose the server carries');
+  h.start(); h.line(0, { act: { face: 'wink' } });
+  const reply = await shown();
+  assert.equal(reply.lookKey, 'b/uniform'); assert.equal(reply.state.face, 'wink', 'a face only pose b has is drawn');
+  h.done();
+  h.switchSession(1); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'a session without a stored pose opens in the default pose');
+  h.switchSession(0); await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'switching back restores the stored pose');
+});
+
+test('a stored pose loaded after the first paint updates the idle stage without overriding a live turn', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const stored = { id: 'reply_0', role: 'assistant', content: '哼。', lines: [
+    { index: 0, zh: '哼。', ja: 'ふん。', emotion: 'gentle', act: { pose: 'b' } },
+  ] };
+  const h = setup(t, { voice: false, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+
+  // Switch to a session whose history has not been fetched yet (main.js switchSession / sync).
+  h.switchSession(1); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'paints the default pose while history is still loading');
+
+  // Server history arrives and main.js calls fullRender() -> advApp.update().
+  h.sessions[1].messages = [{ id: 'user_0', role: 'user', content: '问题' }, stored];
+  h.app.update(); await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'late-arriving history restores the stored pose before the next reply');
+
+  // The next reply omits pose and uses a pose-b-only face; a later line switching back to a is not overwritten by update().
+  h.start(); h.line(0, { act: { face: 'wink' } });
+  const firstLine = await shown();
+  assert.equal(firstLine.lookKey, 'b/uniform'); assert.equal(firstLine.state.face, 'wink');
+  h.line(1, { act: { pose: 'a' } });
+  h.app.action('advance');
+  h.app.action('advance');
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.app.update(); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'update() during a live turn keeps the turn pose');
+  h.done();
 });
