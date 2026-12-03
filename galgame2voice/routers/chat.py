@@ -25,6 +25,7 @@ from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_S
 from galgame2voice.services.chat_backup import export_chat_backup, import_timestamp, is_valid_outfit_id, validate_adv_settings
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
+from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.sse import format_sse_frame
@@ -85,6 +86,7 @@ class ChatRequest(BaseModel):
     presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0, description="Per-request presence penalty override")
     ai_adaptive_voice: bool | None = Field(default=True, description="Whether AI-driven dynamic voice inference is enabled")
     outfit: str | None = Field(default=None, description="Active character outfit override")
+    retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
 
     @field_validator("outfit", mode="before")
     @classmethod
@@ -238,6 +240,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         ai_adaptive_voice=req.ai_adaptive_voice,
         reply_format="lines",
         outfit=req.outfit,
+        retry_of_message_id=req.retry_of_message_id,
     )
 
     return ChatStreamingResponse(
@@ -390,6 +393,9 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             char_key = identity_key(session.character_name or "")
             voice_profile_id = profiles_by_name.get(char_key) if char_key else None
             settings = {**session.settings, "voiceProfileId": voice_profile_id}
+            if voice_profile_id is None and session.character_name:
+                # Characters may be installed after the backup; keep the name so later backups still carry it.
+                settings[CHARACTER_NAME_HINT] = session.character_name
             system_prompt = settings.get("systemPrompt")
             if system_prompt is not None and not isinstance(system_prompt, str):
                 raise HTTPException(422, "人设提示词应为文字，当前记录未修改。")
@@ -440,6 +446,8 @@ async def list_chat_sessions(
             # and the browser merges the copy into its session on every sync.
             if "voiceProfileId" in settings_dict:
                 settings_dict["voiceProfileId"] = s.get("voice_profile_id")
+            if isinstance(settings_dict, dict):
+                settings_dict.pop(CHARACTER_NAME_HINT, None)
             results.append({
                 "id": s["id"],
                 "title": s.get("title") or "新对话",

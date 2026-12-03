@@ -758,6 +758,7 @@ export async function createCustomVoice() {
     if (origin && state.sessions.includes(origin)) {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
+      delete origin.characterName;
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -976,6 +977,7 @@ async function finishCharacterImport(data, filename) {
       if (shouldAutoBind && active) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
+        delete active.characterName;
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
@@ -1333,7 +1335,10 @@ export async function deleteVoiceProfile() {
       // The server unbinds its copies in the same delete and keeps their order,
       // so only the local copies change here; touching updatedAt would move
       // every old chat of this voice to the top of the recents.
-      for (const sess of cleared) sess.settings.voiceProfileId = null;
+      for (const sess of cleared) {
+        sess.settings.voiceProfileId = null;
+        delete sess.characterName;
+      }
       _callbacks.invalidateSessionSync?.();
       saveState();
       bindingNote = `，并解除了 ${cleared.length} 个会话的绑定`;
@@ -1372,6 +1377,12 @@ async function handleSaveSessionSettings() {
   const sameEditor = () => getActive() === s && editor === editorRevision;
   if (_dom.sSave) _dom.sSave.disabled = true;
   try {
+    // Saving now would cancel the page's re-read after the player came back and post its old copy.
+    await _callbacks.waitForSessionRefresh?.();
+    if (!state.sessions.includes(s)) {
+      showToast('当前会话已不存在，设置未保存。', 'error');
+      return;
+    }
     if (_dom.sVoice.value === '__custom__') {
       const isFirstUseUntouchedCustom = !voiceProfiles.length
         && !s.settings?.voiceProfileId
@@ -1434,6 +1445,7 @@ async function handleSaveSessionSettings() {
       ttsTopP: Number(_dom.sTtsTopP.value),
       ttsTemperature: Number(_dom.sTtsTemp.value),
     };
+    if (profileId !== null || previousProfileId !== null) delete s.characterName;
     s.updatedAt = Math.max(Date.now(), (s.updatedAt || 0) + 1);
     const version = (s.unconfirmedSettingsVersion || 0) + 1;
     s.unconfirmedSettingsVersion = version;

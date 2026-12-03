@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSpriteView, FRAMING, preload } from '../frontend/src/adv/sprite.js';
+import { fakeFades, microtasks } from './helpers/adv_dom.mjs';
 
 class FakeElement {
   constructor(tagName = 'div') {
@@ -524,4 +525,113 @@ test('staging and acting use separate transforms and fx follows the stage', asyn
   assert.equal(staging.style.transition, 'none');
   assert.equal(motion.classList.contains('adv-motion-nod'), true);
   view.destroy();
+});
+
+async function show(harness, face, options) {
+  const result = harness.view.apply({ state: { outfit: 'uniform', face }, faceUrl: `/uniform/${face}.webp` }, options);
+  await Promise.race([result, harness.waitForRaf()]);
+  harness.flushRaf();
+  await result;
+  await microtasks();
+  return result;
+}
+
+test('a line or a closed LOG with the face already on stage leaves the stage untouched', async () => {
+  const h = setupView();
+  h.view.setModel(createTestModel());
+  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
+  const [faceA, faceB] = h.faceSlot.children;
+  await show(h, '01');
+  assert.equal(stageB.classList.contains('is-visible'), true);
+  await show(h, '01');
+  assert.equal(h.rafQueue.length, 0);
+  assert.equal(h.view.getActiveSlot(), 'B', 'no second copy is swapped in');
+  for (const el of [stageB, faceB]) {
+    assert.equal(el.classList.contains('is-visible'), true);
+    assert.equal(el.classList.contains('is-hidden'), false, 'the visible copy does not fade out');
+    assert.notEqual(el.style.opacity, '0');
+  }
+  assert.equal(stageA.classList.contains('is-visible'), false, 'the other buffer does not fade in');
+
+  // LOG, config and the drawer suspend the line: the face window returns,
+  // the stage stays as it is.
+  h.view.suspend();
+  assert.equal(faceB.classList.contains('is-hidden'), true);
+  await show(h, '01');
+  assert.equal(h.view.getActiveSlot(), 'B');
+  assert.equal(faceB.classList.contains('is-visible'), true);
+  assert.equal(faceB.style.visibility, 'visible');
+  assert.equal(faceA.classList.contains('is-visible'), false);
+  assert.equal(stageB.classList.contains('is-visible'), true);
+  assert.equal(h.view.getLastCommitted().revision, h.view.getRevision());
+});
+
+test('a SKIP swap is immediate: neither buffer runs the opacity transition', async () => {
+  const h = setupView();
+  h.view.setModel(createTestModel());
+  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
+  const [faceA, faceB] = h.faceSlot.children;
+  const fades = fakeFades([stageA, stageB, faceA, faceB]);
+  await show(h, '01');
+  fades.finish();
+  await microtasks();
+  await show(h, '02', { skipping: true });
+  for (const el of [stageA, faceA]) {
+    assert.equal(el.classList.contains('is-visible'), true);
+    assert.equal(el.style.transition, 'none', 'the incoming copy appears at once');
+  }
+  for (const el of [stageB, faceB]) {
+    assert.equal(el.classList.contains('is-hidden'), true);
+    assert.equal(el.style.transition, 'none', 'the outgoing copy goes at once');
+  }
+  // The next ordinary line fades again.
+  await show(h, '01');
+  assert.equal(stageB.style.transition, '');
+});
+
+test('a new face fades in over the old one, which stays opaque until the fade ends', async () => {
+  const h = setupView();
+  h.view.setModel(createTestModel());
+  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
+  const [faceA, faceB] = h.faceSlot.children;
+  const fades = fakeFades([stageA, stageB, faceA, faceB]);
+  await show(h, '01');
+  fades.finish();
+  await microtasks();
+
+  await show(h, '02');
+  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-visible'), true);
+  for (const el of [stageB, faceB]) {
+    assert.equal(el.classList.contains('is-hidden'), false, 'the old face stays under the fade');
+    assert.equal(el.classList.contains('is-leaving'), true);
+  }
+  fades.finish(stageA);
+  fades.finish(faceA);
+  await microtasks();
+  for (const el of [stageB, faceB]) {
+    assert.equal(el.classList.contains('is-hidden'), true, 'the old face goes once the new one is opaque');
+    assert.equal(el.classList.contains('is-leaving'), false);
+  }
+
+  // A line during a fade shows the fading face fully before reusing the old buffer.
+  await show(h, '01');
+  for (const el of [stageB, faceB]) assert.equal(el.classList.contains('is-visible'), true);
+  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-leaving'), true);
+  await show(h, '02');
+  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-visible'), true);
+  for (const el of [stageB, faceB]) {
+    assert.equal(el.classList.contains('is-leaving'), true);
+    assert.equal(el.style.transition, 'none', 'the interrupted fade ends opaque at once');
+  }
+  fades.finish();
+  await microtasks();
+  assert.equal(stageB.classList.contains('is-hidden'), true);
+
+  // Clearing the stage drops a fade in progress.
+  await show(h, '01');
+  h.view.clear();
+  for (const el of [stageA, stageB]) {
+    assert.equal(el.classList.contains('is-leaving'), false);
+    assert.equal(el.classList.contains('is-hidden'), true);
+  }
 });

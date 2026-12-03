@@ -259,6 +259,11 @@ export function createSpriteView({
   let blinkPhase = null;
   let speech = null;
   let speechToken = 0;
+  // What the active slot shows, so a line with the same art keeps it in place,
+  // and the slot still opaque under a fade in progress.
+  let onStage = null;
+  let leaving = null;
+  let swapToken = 0;
 
   // Build stage DOM
   const stagingWrapper = documentObj.createElement('div');
@@ -386,27 +391,87 @@ export function createSpriteView({
   }
 
   function hideAllBuffers() {
-    stageImgA.classList.remove('is-visible');
-    stageImgA.classList.add('is-hidden');
-    stageImgB.classList.remove('is-visible');
-    stageImgB.classList.add('is-hidden');
-    faceImgA.classList.remove('is-visible');
-    faceImgA.classList.add('is-hidden');
-    faceImgB.classList.remove('is-visible');
-    faceImgB.classList.add('is-hidden');
-    for (const container of layerContainers()) {
-      container.classList.remove('is-visible');
-      container.classList.add('is-hidden');
-    }
+    leaving = null;
+    hideSlot('A');
+    hideSlot('B');
+  }
+
+  function stageElements(slot) {
+    const elements = [slot === 'A' ? stageImgA : stageImgB];
+    if (layerBuffers) elements.push(layerBuffers.stage[slot]);
+    return elements;
+  }
+  function faceElements(slot) {
+    const elements = [slot === 'A' ? faceImgA : faceImgB];
+    if (layerBuffers) elements.push(layerBuffers.face[slot]);
+    return elements;
   }
 
   function hideSlot(slot) {
-    const elements = slot === 'A' ? [stageImgA, faceImgA] : [stageImgB, faceImgB];
-    if (layerBuffers) elements.push(layerBuffers.stage[slot], layerBuffers.face[slot]);
-    for (const element of elements) {
+    for (const element of [...stageElements(slot), ...faceElements(slot)]) {
+      element.classList.remove('is-visible', 'is-leaving');
+      element.classList.add('is-hidden');
+    }
+  }
+
+  // Ends a fade: the old slot fades out under the now opaque incoming one.
+  // A new line during a fade first shows the incoming slot fully, at once,
+  // because its old buffer is about to be reused.
+  function settleSwap(interrupted) {
+    if (!leaving) return;
+    const { slot } = leaving;
+    leaving = null;
+    if (interrupted) for (const element of [...stageElements(activeSlot), ...faceElements(activeSlot)]) element.style.transition = 'none';
+    hideSlot(slot);
+  }
+
+  // Two stacked half-faded copies let the background through, so the
+  // outgoing slot stays opaque under the incoming one until its fade has
+  // finished. SKIP, reduced motion and a hidden tab swap at once.
+  function swapIn(stageBack, faceBack, faceShown, instant) {
+    const front = activeSlot;
+    showBack(stageBack, true, instant);
+    showBack(faceBack, faceShown, instant);
+    activeSlot = front === 'A' ? 'B' : 'A';
+    const shown = [...stageElements(front), ...(faceShown ? faceElements(front) : [])]
+      .filter(element => element.classList.contains('is-visible'));
+    const fades = instant || !shown.length ? [] : [stageBack, faceBack]
+      .flatMap(element => element.getAnimations?.() || [])
+      .filter(animation => /** @type {any} */ (animation).transitionProperty === 'opacity');
+    if (!fades.length) {
+      if (instant) for (const element of [...stageElements(front), ...faceElements(front)]) element.style.transition = 'none';
+      hideSlot(front);
+      return;
+    }
+    if (!faceShown) for (const element of faceElements(front)) {
       element.classList.remove('is-visible');
       element.classList.add('is-hidden');
     }
+    for (const element of shown) {
+      element.classList.remove('is-visible');
+      element.classList.add('is-leaving');
+    }
+    const token = ++swapToken;
+    leaving = { slot: front, token };
+    // A cancelled fade (the face window closing) must not end the stage's fade early.
+    Promise.allSettled(fades.map(animation => animation.finished)).then(() => {
+      if (leaving?.token === token) settleSwap(false);
+    });
+  }
+
+  // The committed art is already on stage: a line with the same face, or the
+  // line coming back after LOG, config or the drawer. Swapping in a second
+  // copy would fade the body see-through, so only the face window returns.
+  function keepStage(state, options, rev) {
+    const face = (onStage.layered ? layerBuffers.face : { A: faceImgA, B: faceImgB })[activeSlot];
+    if (onStage.faceShown && !face.classList.contains('is-visible')) showBack(face, true, instantSwap(options));
+    lastCommitted = { ...lastCommitted, state, revision: rev };
+    if (onStage.layered) {
+      showSourceFx(false);
+      refreshAnimation();
+    }
+    startActing(state, options, onStage.anchor, onStage.sourceFx);
+    return Promise.resolve({ stale: false, revision: rev });
   }
 
   function invalidate() {
@@ -448,6 +513,7 @@ export function createSpriteView({
     }
     clearLayers();
     lastCommitted = null;
+    onStage = null;
   }
 
   // Player input retains the stage, but exits the line and hides its crop.
@@ -460,7 +526,7 @@ export function createSpriteView({
     if (layerBuffers) faces.push(layerBuffers.face.A, layerBuffers.face.B);
     for (const image of faces) {
       image.style.visibility = 'hidden';
-      image.classList.remove('is-visible');
+      image.classList.remove('is-visible', 'is-leaving');
       image.classList.add('is-hidden');
     }
     showSourceFx(false);
@@ -599,6 +665,12 @@ export function createSpriteView({
     return Boolean(options.skipping || options.reducedMotion || options.suppressActing || documentObj.hidden);
   }
 
+  // A swap without the 300 ms fade, docs/design/adv-ui.md §2.3: SKIP shows
+  // a line every 80 ms and would keep the body half faded.
+  function instantSwap(options) {
+    return Boolean(options.skipping || options.reducedMotion || documentObj.hidden);
+  }
+
   // Finish any fade on a buffer before changing its source or framing. Flush
   // the hidden base once so restoring the transition starts a fresh fade.
   function prepareBack(image) {
@@ -608,9 +680,9 @@ export function createSpriteView({
     image.classList.remove('is-visible');
     image.classList.add('is-hidden');
   }
-  function showBack(image, visible) {
+  function showBack(image, visible, instant = false) {
     void image.offsetWidth;
-    image.style.transition = '';
+    image.style.transition = instant ? 'none' : '';
     image.style.opacity = '';
     image.style.visibility = 'visible';
     if (visible) {
@@ -686,6 +758,9 @@ export function createSpriteView({
     const costumeId = typeof costume === 'string' ? costume : (costume?.id || state?.outfit);
     const currentCostume = (typeof costume === 'object' && costume) ||
       model.costumes?.find(c => c.id === costumeId) || model.costumes?.[0] || null;
+    if (onStage && !onStage.layered && onStage.faceUrl === faceUrl && onStage.costume === currentCostume) {
+      return keepStage(state, options, rev);
+    }
     const { request, promise, current } = createRequest(rev);
     try {
       for (let i = 0; i < 2; i++) request.loads.push(loadImage(ImageClass, faceUrl));
@@ -706,6 +781,7 @@ export function createSpriteView({
         const stageBack = activeSlot === 'A' ? stageImgB : stageImgA;
         const faceBack = activeSlot === 'A' ? faceImgB : faceImgA;
         setReducedMotion(Boolean(options.reducedMotion));
+        settleSwap(true);
         prepareBack(stageBack);
         prepareBack(faceBack);
         stageBack.src = faceUrl;
@@ -714,11 +790,9 @@ export function createSpriteView({
         setPortraitCenter(centerX);
         if (faceStyle) Object.assign(faceBack.style, faceStyle);
         faceBack.style.display = faceStyle ? '' : 'none';
-        showBack(stageBack, true);
-        showBack(faceBack, Boolean(faceStyle));
-        hideSlot(activeSlot);
-        activeSlot = activeSlot === 'A' ? 'B' : 'A';
+        swapIn(stageBack, faceBack, Boolean(faceStyle), instantSwap(options));
         lastCommitted = { state, faceUrl, costume: currentCostume, revision: rev };
+        onStage = { layered: false, faceUrl, costume: currentCostume, anchor, faceShown: Boolean(faceStyle), sourceFx: null };
         if (frame) clearLayers();
 
         startActing(state, options, anchor, null);
@@ -743,6 +817,10 @@ export function createSpriteView({
     }
     // The old frame stays until the new one is decoded; end its blink now.
     cancelBlink();
+    if (onStage?.layered && frame && onStage.look === plan.look && onStage.base === plan.base &&
+      onStage.blush === plan.blush && onStage.fxName === plan.fxName) {
+      return keepStage(state, options, rev);
+    }
     const { request, promise, current } = createRequest(rev);
     try {
       // Two decoded copies of every layer: one for the stage, one for the face window.
@@ -814,6 +892,7 @@ export function createSpriteView({
     const stageBack = buffers.stage[back];
     const faceBack = buffers.face[back];
     setReducedMotion(Boolean(options.reducedMotion));
+    settleSwap(true);
     prepareBack(stageBack);
     prepareBack(faceBack);
     const count = plan.items.length;
@@ -823,12 +902,11 @@ export function createSpriteView({
     setPortraitCenter(centerX);
     if (faceStyle) Object.assign(faceBack.style, faceStyle);
     faceBack.style.display = faceStyle ? '' : 'none';
-    showBack(stageBack, true);
-    showBack(faceBack, Boolean(faceStyle));
-    hideSlot(activeSlot);
-    activeSlot = back;
+    swapIn(stageBack, faceBack, Boolean(faceStyle), instantSwap(options));
     frame = { plan, stage, face, shown: plan.base };
     lastCommitted = { state, lookKey: plan.lookKey, costume: plan.look, revision: rev };
+    onStage = { layered: true, look: plan.look, base: plan.base, blush: plan.blush, fxName: plan.fxName,
+      anchor, faceShown: Boolean(faceStyle), sourceFx: plan.fxName };
     pending = null;
     // Show the current mouth level on the new face and schedule its blink.
     refreshAnimation();

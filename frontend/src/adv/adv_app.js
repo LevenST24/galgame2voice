@@ -326,11 +326,12 @@ export function mountAdv(dom, deps) {
       syncControls();
     },
     onClose: () => {
-      stage.textbox.inert = false;
-      stage.quickmenu.inert = false;
-      tools.inert = false;
+      const panelOpen = Boolean(drawer || backlog || bgPanel?.isOpen);
+      stage.textbox.inert = panelOpen;
+      stage.quickmenu.inert = panelOpen;
+      tools.inert = panelOpen;
       if (!externalOverlay) player.resume('dialog');
-      if (!drawer && !backlog && !externalOverlay) restoreSprite();
+      if (!panelOpen && !externalOverlay) restoreSprite();
       syncControls();
       deps.onReadingSettingsClose?.();
     },
@@ -372,7 +373,7 @@ export function mountAdv(dom, deps) {
     },
     onOpen: () => {
       deps.cancelMic?.();
-      player.suspend('dialog');
+      player.suspend('background');
       stopStageReplay();
       sprite.suspend();
       textbox.completeReveal();
@@ -383,11 +384,12 @@ export function mountAdv(dom, deps) {
       syncControls();
     },
     onClose: () => {
-      stage.textbox.inert = false;
-      stage.quickmenu.inert = false;
-      tools.inert = false;
-      player.resume('dialog');
-      if (!drawer && !backlog && !externalOverlay && !configPanel?.isOpen) restoreSprite();
+      const panelOpen = Boolean(drawer || backlog || configPanel?.isOpen);
+      stage.textbox.inert = panelOpen;
+      stage.quickmenu.inert = panelOpen;
+      tools.inert = panelOpen;
+      player.resume('background');
+      if (!panelOpen && !externalOverlay) restoreSprite();
       syncControls();
     },
     documentObj: doc,
@@ -506,9 +508,9 @@ export function mountAdv(dom, deps) {
     textbox.setCanSend(!controller.busy);
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive);
-    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     const voiceOn = Boolean(deps.voiceEnabled?.());
+    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || voiceOn));
+    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     voiceModeButton.setAttribute('aria-pressed', String(voiceOn));
     voiceModeButton.textContent = voiceOn ? '语音：开' : '语音：关';
     voiceModeButton.setAttribute('aria-label', voiceOn ? '语音已开启，点击关闭' : '语音已关闭，点击开启');
@@ -756,7 +758,7 @@ export function mountAdv(dom, deps) {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
         // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
-        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
+        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && deps.voiceEnabled?.() && !player.hidden && !overlayActive
           && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
           textbox.releaseInput();
           const key = turnId, token = ++replayToken;
@@ -813,7 +815,12 @@ export function mountAdv(dom, deps) {
   listen(dom.sidebar, 'click', event => {
     if (event.target.closest?.('.session-item, #sidebarClose, #newChatBtn')) { event.stopPropagation(); closeDrawer(); }
   });
-  listen(status, 'click', event => { event.stopPropagation(); refreshAttempted = false; loadPortrait(true); });
+  listen(status, 'click', event => {
+    event.stopPropagation();
+    // No character chosen yet: the button leads to 角色与会话 rather than re-running the same check.
+    if (!deps.getCharacter?.()?.id) { deps.onSettings?.(); return; }
+    refreshAttempted = false; loadPortrait(true);
+  });
   const motionChange = event => {
     reducedMotion = Boolean(event.matches);
     if (reducedMotion) spriteTransition.cancel();
@@ -831,7 +838,7 @@ export function mountAdv(dom, deps) {
   function setOverlay(open) {
     externalOverlay = open;
     if (open) { ++bgPanelOpenToken; deps.cancelMic?.(); player.suspend('dialog'); stopStageReplay(); sprite.suspend(); textbox.completeReveal(); textbox.glyph(false); }
-    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen) restoreSprite(); }
+    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen && !bgPanel?.isOpen) restoreSprite(); }
     syncControls();
   }
   if (deps.subscribeOverlay) disposers.push(deps.subscribeOverlay(setOverlay));
@@ -842,7 +849,8 @@ export function mountAdv(dom, deps) {
     const character = deps.getCharacter?.();
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
-      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
+      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false;
+      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择'; return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
@@ -999,6 +1007,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
+    if (bgPanel?.isOpen) player.suspend('background');
     syncControls();
   }
   function resetInput() {
@@ -1035,6 +1044,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
+    if (bgPanel?.isOpen) player.suspend('background');
   }));
   disposers.push(controller.on('text', () => { /* Legacy streaming text remains in controller/history. */ }));
   disposers.push(controller.on('line', event => {

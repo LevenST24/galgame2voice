@@ -173,3 +173,73 @@ async def test_import_chat_does_not_populate_reply_to_link(lookup_db, client):
         )).fetchall()
     assert len(rows) == 2
     assert (rows[1]["role"], rows[1]["reply_to_message_id"]) == ("assistant", None)
+
+
+async def test_retry_while_first_turn_in_flight_adopts_saved_reply(tmp_path):
+    """
+    When a dropped client resends with retry_of_message_id while the original
+    turn is still running, the retry waits on the session turn lock and adopts
+    the reply saved by the first turn instead of duplicating the question.
+    """
+    database = tmp_path / "retry_in_flight.db"
+    await init_db(database)
+
+    release_first = asyncio.Event()
+    calls = 0
+
+    async def fake_stream_tokens(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await release_first.wait()
+        yield f'{{"chinese": "第{calls}次回答", "japanese": "返答{calls}", "lines": [{{"zh": "第{calls}次回答", "ja": "返答{calls}", "emotion": "happy"}}]}}'
+
+    service = ChatService(db_path=database)
+    service._get_active_llm_adapter = AsyncMock(return_value=(
+        SimpleNamespace(stream_chat=fake_stream_tokens, api_key="synthetic"), "test", "custom",
+    ))
+    service._extract_memory_safe = AsyncMock()
+
+    async def drain(gen):
+        return [ev async for ev in gen]
+
+    first = service.stream_chat("今天去哪里玩？", session_id="race_sess")
+    first_task = None
+    try:
+        started = await asyncio.wait_for(first.__anext__(), 2)
+        assert started["event"] == "turn_started"
+        user_msg_id = started["data"]["user_message_id"]
+
+        first_task = asyncio.create_task(drain(first))
+        retry_task = asyncio.create_task(drain(service.stream_chat(
+            "今天去哪里玩？",
+            session_id="race_sess",
+            retry_of_message_id=user_msg_id,
+        )))
+        await asyncio.sleep(0.05)
+
+        release_first.set()
+        _, retry_events = await asyncio.gather(first_task, retry_task)
+
+        assert calls == 1
+        assert [ev["event"] for ev in retry_events] == ["done"]
+        done_data = retry_events[0]["data"]
+        assert done_data["chinese"] == "第1次回答"
+        assert done_data["japanese"] == "返答1"
+        assert isinstance(done_data["message_id"], int) and done_data["message_id"] > user_msg_id
+        assert isinstance(done_data["lines"], list) and len(done_data["lines"]) == 1
+
+        async with get_db(database) as conn:
+            rows = await (await conn.execute(
+                "SELECT id, role, content_chinese, reply_to_message_id FROM messages WHERE session_id='race_sess' ORDER BY id"
+            )).fetchall()
+        assert [(r["role"], r["content_chinese"], r["reply_to_message_id"]) for r in rows] == [
+            ("user", "今天去哪里玩？", None),
+            ("assistant", "第1次回答", user_msg_id),
+        ]
+    finally:
+        release_first.set()
+        if first_task is not None and not first_task.done():
+            await first_task
+        await first.aclose()
+        await service.aclose()

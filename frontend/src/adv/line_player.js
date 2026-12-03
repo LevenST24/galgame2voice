@@ -245,7 +245,7 @@ export function createLinePlayer({
     }
 
     if (auto && !hidden && state === 'waiting_advance' && autoTimerId === null
-      && settings.autoMode === 'voice-priority' && page === pages.length - 1) {
+      && settings.autoMode === 'voice-priority') {
       startAutoTimer();
     }
   }
@@ -377,8 +377,10 @@ export function createLinePlayer({
     }
 
     const isFinalPage = page === pages.length - 1;
-    if (isFinalPage && settings.autoMode === 'voice-priority' && voicePlaying) {
-      // In voice-priority mode on final page, delay starts after voice ends
+    if (settings.autoMode === 'voice-priority' && voicePlaying
+      && (isFinalPage || typeof voice?.progress === 'function')) {
+      // In voice-priority mode the final page's delay starts after the voice
+      // ends, and earlier pages turn when the voice reaches them (followVoice).
       return;
     }
     if (isFinalPage && settings.autoMode === 'voice-priority' && settings.voiceEnabled
@@ -898,7 +900,8 @@ export function createLinePlayer({
         const onScreen = state === 'revealing' || state === 'waiting_advance';
         if (onScreen && playable && !skip && settings.voiceEnabled && !voicePlaying) {
           playVoice(index, chunkList);
-          if (auto && autoTimerId !== null && settings.autoMode === 'voice-priority' && page === pages.length - 1) {
+          if (auto && autoTimerId !== null && settings.autoMode === 'voice-priority'
+            && (page === pages.length - 1 || typeof voice?.progress === 'function')) {
             clock.clearTimeout(autoTimerId);
             autoTimerId = null;
           }
