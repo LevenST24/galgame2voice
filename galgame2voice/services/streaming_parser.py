@@ -62,6 +62,8 @@ _JAPANESE_FALLBACK_LABELS = tuple(
 )
 _MAX_JAPANESE_FALLBACK_LABEL_LEN = max(len(label) for label in _JAPANESE_FALLBACK_LABELS)
 _PLAIN_TEXT_MIN_CHARS = 15
+# **你好呀** in a plain-text reply; a lone * (2*3=6) stays.
+_RE_BOLD_SPAN = re.compile(r"\*\*([^*\n]+?)\*\*")
 
 _RE_MD_CODE_BLOCK = re.compile(r'```(?:json)?\s*', flags=re.IGNORECASE)
 _RE_MD_LEADING_BACKTICK = re.compile(r'^`\s*', flags=re.MULTILINE)
@@ -931,8 +933,13 @@ class StreamingBilingualParser:
                     self.japanese_extracted = ja_bracket.group(1).strip()
                 self.chinese_extracted = _RE_BRACKETED_JAPANESE_STRIP.sub('', self.chinese_extracted).strip()
 
+        # A plain-text reply often marks words in bold; the dialogue box shows the stars as written.
+        # Strip before mirroring into japanese_extracted so zh == ja suppresses the duplicate subtitle line.
+        self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
         if not self.japanese_extracted:
             self.japanese_extracted = self.chinese_extracted
+        elif self.emitted_japanese_len == 0:
+            self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
     def _extract_trailing_bracketed_emotion(self) -> None:
         """Extracts and strips bracketed emotion from extracted Chinese or Japanese text if emotion is unset."""
@@ -1005,6 +1012,8 @@ class StreamingBilingualParser:
             # beyond the monotone emitted-sentence cursor so feed_chunk and
             # finalize stay aligned (no duplicated or skipped sentences).
             remaining_sentences = self._extract_new_ja_sentences(self.japanese_extracted, is_closed=True)
+            if parsed is None:
+                self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
         return self.chinese_extracted, self.japanese_extracted, remaining_sentences
 
