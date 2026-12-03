@@ -20,6 +20,12 @@ class _ErrorSovitsServer:
 @pytest.mark.parametrize("fail_path,exc_text,expected", [
     ("/set_gpt_weights", "CUDA out of memory. Tried to allocate 1.2 GiB", "显存不足"),
     ("/set_sovits_weights", "Error(s) in loading state_dict for SynthesizerTrn: size mismatch", "版本不匹配"),
+    # Engine older than the weights: api_v2 reports str(KeyError(head)) or a pickle error.
+    ("/set_sovits_weights", str(KeyError(b"05")), "版本不匹配"),
+    ("/set_sovits_weights", str(KeyError(b"06")), "版本不匹配"),
+    ("/set_sovits_weights", str(KeyError(b"04")), "版本不匹配"),
+    ("/set_sovits_weights", "unpickling stack underflow", "版本不匹配"),
+    ("/set_sovits_weights", "GPT_SoVITS/pretrained_models/s2Gv3.pthSoVITS v3 底模缺失，无法加载相应 LoRA 权重", "底模"),
     ("/set_refer_audio", "Reference audio is outside the 3-10 second range, please choose another one!", "3–10 秒"),
     ("/set_refer_audio", "[Errno 2] No such file or directory: 'ref.wav'", "找不到"),
 ])

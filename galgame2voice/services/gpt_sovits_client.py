@@ -14,6 +14,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any, AsyncGenerator
 
@@ -118,8 +119,14 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
         return None
     if "out of memory" in text:
         return "语音引擎显存不足。请关闭其他占用显存的程序，或在「设置中心 → 语音服务 → 计算方式」改选「CPU 模式」后到「运行状态」重启引擎。"
-    if any(k in text for k in ("size mismatch", "loading state_dict", "missing key(s) in state_dict", "unexpected key(s) in state_dict")):
-        return "角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用）。请在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。"
+    if "底模缺失" in text:
+        return "语音引擎目录缺少 v3/v4 底模，无法加载该角色的 v3/v4 模型。请重新完整解压 GPT-SoVITS 整合包，或在「设置中心 → 语音服务」改选完整的引擎目录。"
+    # Engines older than the weights fail on the 2-byte version head (KeyError b'05')
+    # or, before heads existed, while unpickling the file.
+    if (any(k in text for k in ("size mismatch", "loading state_dict", "missing key(s) in state_dict", "unexpected key(s) in state_dict",
+                                "unpickling", "invalid load key", "head2version"))
+            or re.search(r"b'0\d'", text)):
+        return "角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用，或引擎版本过旧）。请升级 GPT-SoVITS 整合包，或在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。"
     if any(k in text for k in ("3-10 second", "3~10", "3-10秒", "3～10")):
         return "参考音频时长不在 3–10 秒范围内，语音引擎已拒绝。请在「设置中心 → 角色与会话」更换 3–10 秒的参考音频或切换其他音色。"
     if any(k in text for k in ("no such file or directory", "filenotfounderror", "error opening", "cannot find the path")):
