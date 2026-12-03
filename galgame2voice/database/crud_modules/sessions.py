@@ -356,6 +356,25 @@ async def delete_message(conn: aiosqlite.Connection, message_id: int) -> None:
         await conn.execute("DELETE FROM messages WHERE id = ?;", (message_id,))
 
 
+async def get_reply_for_user_message(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    user_message_id: int,
+) -> MessageResponse | None:
+    """Returns the saved assistant reply linked to a user message in this session, if any."""
+    conn.row_factory = aiosqlite.Row
+    cursor = await conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE session_id = ? AND role = 'assistant' AND reply_to_message_id = ?
+        ORDER BY id ASC LIMIT 1;
+        """,
+        (session_id, user_message_id),
+    )
+    row = await cursor.fetchone()
+    return MessageResponse(**dict(row)) if row else None
+
+
 async def lookup_turn_reply(
     conn: aiosqlite.Connection,
     session_id: str,
