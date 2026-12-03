@@ -537,6 +537,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         if (session.messages && session.messages.length > 0) {
           const usedIndices = new Set();
           const pairedLocal = new Set();
+          /** @type {Map<any, number>} local message -> matched server message id */
+          const pairedLocalId = new Map();
 
           // 1. 本地消息有已知服务端 ID（serverMessageId 或 m_<数字> 形式的 id）时，只和同 ID 的服务端消息配对。
           const incomingById = new Map();
@@ -557,6 +559,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
                 if (serverMsg.role === localMsg.role) {
                   usedIndices.add(j);
                   pairedLocal.add(localMsg);
+                  pairedLocalId.set(localMsg, sid);
                   pairedServer.set(serverMsg, localMsg);
                   if (localMsg.voiceKey) {
                     serverMsg.voiceKey = localMsg.voiceKey;
@@ -573,21 +576,32 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           }
 
           // 2. 没有已知 ID 的本地用户消息才按正文配对，而且只配给没被 ID 占用的服务端用户消息，保持从后往前的顺序。
-          const lastKnownId = Math.max(0, ...session.messages.map(extractServerId).filter(Number.isInteger));
+          /** @param {number} fromIndex */
+          const minLaterServerId = (fromIndex) => {
+            let ceiling = Infinity;
+            for (let k = fromIndex + 1; k < session.messages.length; k++) {
+              const sid = extractServerId(session.messages[k]) ?? pairedLocalId.get(session.messages[k]) ?? null;
+              if (sid !== null && sid < ceiling) ceiling = sid;
+            }
+            return ceiling;
+          };
 
           for (let i = session.messages.length - 1; i >= 0; i--) {
             const localMsg = session.messages[i];
             if (localMsg && localMsg.role === 'user' && extractServerId(localMsg) === null) {
-              // 失败提问只可能是它前面已知消息之后的服务端提问。
-              const floorId = i === session.messages.length - 1 ? lastKnownId
-                : Math.max(0, ...session.messages.slice(0, i).map(extractServerId).filter(Number.isInteger));
+              // 本地提问只能配给它前面已知消息之后、后面已知/已配对消息之前的服务端提问。
+              const floorId = Math.max(0, ...session.messages.slice(0, i).map(extractServerId).filter(Number.isInteger));
+              const ceilingId = minLaterServerId(i);
               for (let j = incoming.length - 1; j >= 0; j--) {
                 if (usedIndices.has(j)) continue;
                 const serverMsg = incoming[j];
-                if (localMsg.failed && !(/** @type {number} */ (extractServerId(serverMsg)) > floorId)) continue;
+                const serverSid = extractServerId(serverMsg);
+                if (localMsg.failed && !(serverSid !== null && serverSid > floorId)) continue;
+                if (serverSid !== null && (serverSid <= floorId || serverSid >= ceilingId)) continue;
                 if (serverMsg.role === 'user' && serverMsg.content === localMsg.content) {
                   usedIndices.add(j);
                   pairedLocal.add(localMsg);
+                  if (serverSid !== null) pairedLocalId.set(localMsg, serverSid);
                   pairedServer.set(serverMsg, localMsg);
                   if (localMsg.voiceKey) {
                     serverMsg.voiceKey = localMsg.voiceKey;
@@ -604,12 +618,21 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             }
           }
 
-          // 服务端已删掉的较早失败提问按原顺序留下，插在本地下一条已配对消息之前；末尾那条由下一步处理。
+          // 服务端已删掉的较早失败提问按原顺序留下，插在本地下一条已配对消息（或更晚窗口）之前；末尾那条由下一步处理。
           for (let i = 0; i < session.messages.length - 1; i++) {
             const localMsg = session.messages[i];
             if (localMsg.role !== 'user' || !localMsg.failed || extractServerId(localMsg) !== null || pairedLocal.has(localMsg)) continue;
             const nextPaired = session.messages.slice(i + 1).find((m) => pairedLocal.has(m));
-            const at = nextPaired ? incoming.findIndex((m) => pairedServer.get(m) === nextPaired) : -1;
+            let at = nextPaired ? incoming.findIndex((m) => pairedServer.get(m) === nextPaired) : -1;
+            if (at === -1) {
+              const ceilingId = minLaterServerId(i);
+              if (ceilingId < Infinity) {
+                at = incoming.findIndex((m) => {
+                  const sid = extractServerId(m);
+                  return sid !== null && sid >= ceilingId;
+                });
+              }
+            }
             incoming.splice(at === -1 ? incoming.length : at, 0, localMsg);
           }
 

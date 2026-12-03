@@ -2063,6 +2063,60 @@ test('history merge does not duplicate an earlier failed question the server did
   assert.equal(msgs[0].failed, undefined);
 });
 
+test('history merge keeps an earlier failed question when a later server turn repeats its text', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_failed_repeated_later', title: '你好', updatedAt: 1_700_000_004_000,
+    messages: [
+      localMsg('m_fail_1', 'user', '你好', { failed: missingKeyFailure, voiceKey: 'user_m_fail_1', dur: 1.1, ts: 1_700_000_002_000 }),
+      localMsg('m_retry', 'user', '你好', { voiceKey: 'user_m_retry', dur: 2.2, ts: 1_700_000_003_000 }),
+      localMsg('m_reply', 'assistant', '你好呀。', { serverMessageId: 3, serverUserMessageId: 2, ts: 1_700_000_004_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:05', message_count: 4, last_message: '又见面啦～',
+    mode: 'window',
+    historyMessages: [
+      srv(2, 'user', '你好'),
+      srv(3, 'assistant', '你好呀。', '', '2024-06-01 00:00:03'),
+      srv(4, 'user', '你好', '', '2024-06-01 00:00:04'),
+      srv(5, 'assistant', '又见面啦～', '', '2024-06-01 00:00:05'),
+    ],
+  });
+  const msgs = storedActive().messages;
+  assert.deepEqual(msgs.map(m => m.content), ['你好', '你好', '你好呀。', '你好', '又见面啦～']);
+  assert.equal(msgs[0].id, 'm_fail_1');
+  assert.ok(msgs[0].failed);
+  assert.equal(msgs[0].voiceKey, 'user_m_fail_1');
+  assert.equal(msgs[1].id, 'm_2');
+  assert.equal(msgs[1].voiceKey, 'user_m_retry');
+  assert.equal(msgs[3].voiceKey, undefined);
+  assert.equal(app.conversation.canRetry(msgs[0]), false);
+});
+
+test('history merge keeps earlier failed questions before a newer paginated window instead of moving them to the tail', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_failed_before_window', title: '你好', updatedAt: 1_700_000_004_000,
+    messages: [
+      localMsg('m_fail_1', 'user', '你好', { failed: missingKeyFailure, ts: 1_700_000_001_000 }),
+      localMsg('m_fail_2', 'user', '有人吗', { failed: missingKeyFailure, ts: 1_700_000_002_000 }),
+      localMsg('m_retry', 'user', '在吗？', { ts: 1_700_000_003_000 }),
+      localMsg('m_reply', 'assistant', '在呀。', { serverMessageId: 2, serverUserMessageId: 1, ts: 1_700_000_004_000 }),
+    ],
+    updated_at: '2024-06-01 00:10:00', message_count: 102, last_message: '晚安～',
+    mode: 'window', has_more: true,
+    historyMessages: [
+      srv(3, 'user', '今天怎么样', '', '2024-06-01 00:05:00'),
+      srv(4, 'assistant', '很好呀', '', '2024-06-01 00:05:01'),
+      srv(101, 'user', '你好', '', '2024-06-01 00:09:59'),
+      srv(102, 'assistant', '晚安～', '', '2024-06-01 00:10:00'),
+    ],
+  });
+  const msgs = storedActive().messages;
+  assert.deepEqual(msgs.map(m => m.content), ['你好', '有人吗', '今天怎么样', '很好呀', '你好', '晚安～']);
+  assert.equal(msgs[0].id, 'm_fail_1');
+  assert.equal(msgs[1].id, 'm_fail_2');
+  assert.equal(app.conversation.canRetry(msgs[0]), false);
+  assert.equal(app.conversation.canRetry(msgs[1]), false);
+});
+
 test('deleting the active session loads history for the newly active fallback session', async t => {
   const { root, toasts } = mountAdvDocument();
   installChatStorage();
