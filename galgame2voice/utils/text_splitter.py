@@ -144,7 +144,12 @@ def _join_quoted_speech(text: str, sentences: list[str]) -> list[str]:
         if start < 0:
             return sentences
         end = pos = start + len(sentence)
-        if joined and _RE_ENDS_WITH_QUOTE.search(joined[-1]) and _RE_QUOTATIVE_START.match(sentence):
+        if (
+            joined
+            and not text[spans[-1][1]:start].strip(" \t\u3000")
+            and _RE_ENDS_WITH_QUOTE.search(joined[-1])
+            and _RE_QUOTATIVE_START.match(sentence)
+        ):
             spans[-1] = (spans[-1][0], end)
             joined[-1] = text[spans[-1][0]:end]
         else:

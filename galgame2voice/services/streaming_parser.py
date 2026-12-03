@@ -200,7 +200,23 @@ def _extract_numeric_param(
     return None
 
 
+_QUOTE_PAIRS = (("「", "」"), ("『", "』"), ("“", "”"))
 _QUOTE_CLOSERS = ("」", "』", "”", '"')
+
+
+def _has_unclosed_quote(sentences: list[str]) -> bool:
+    """True when streamed sentences end inside an open quote still waiting for its closer."""
+    text = "".join(sentences)
+    for opener, closer in _QUOTE_PAIRS:
+        depth = 0
+        for ch in text:
+            if ch == opener:
+                depth += 1
+            elif ch == closer and depth > 0:
+                depth -= 1
+        if depth > 0:
+            return True
+    return text.count('"') % 2 == 1
 
 
 def _trim_unclosed_sentence(sentences: list[str], is_first: bool) -> list[str]:
@@ -208,7 +224,7 @@ def _trim_unclosed_sentence(sentences: list[str], is_first: bool) -> list[str]:
     if not sentences:
         return sentences
     last_sent = sentences[-1]
-    if last_sent.endswith(_QUOTE_CLOSERS) or last_sent.count("「") > last_sent.count("」"):
+    if last_sent.endswith(_QUOTE_CLOSERS) or _has_unclosed_quote(sentences):
         # 「待って！ is still waiting for its 」, and 「待って！」 may go on with って言ったのに.
         return sentences[:-1]
     if is_first and len(sentences) == 1:

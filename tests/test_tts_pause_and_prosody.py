@@ -73,6 +73,7 @@ class TestDialogueProsodyNormalization:
     ("「えっ？」 ってなるよね", ["「えっ？」 ってなるよね"]),
     ("「ありがとう！」とても嬉しかった。", ["「ありがとう！」", "とても嬉しかった。"]),
     ("「おはよう！」「今日もいい天気だね。」", ["「おはよう！」", "「今日もいい天気だね。」"]),
+    ("「おはよう！」\nともだちが来たよ。", ["「おはよう！」", "ともだちが来たよ。"]),
 ])
 def test_quoted_speech_stays_with_its_verb(text, expected, is_first_chunk):
     # 「待って！」と言った is one sentence; voicing と言った on its own sounds cut off.

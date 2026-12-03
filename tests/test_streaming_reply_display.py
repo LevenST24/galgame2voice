@@ -178,9 +178,27 @@ def test_plain_text_with_embedded_non_reply_json_is_preserved(raw, chunk_size):
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
-def test_quoted_speech_is_voiced_with_its_verb(chunk_size):
-    reply = json.dumps({"chinese": "你说了「等等！」，可还是走了。", "japanese": "「待って！」って言ったのに、行っちゃった。"},
+@pytest.mark.parametrize(
+    "japanese_text",
+    [
+        "「待って！」って言ったのに、行っちゃった。",
+        "『待って！』って言ったのに、行っちゃった。",
+        "“待って！”って言ったのに、行っちゃった。",
+        '"待って！"って言ったのに、行っちゃった。',
+        "「ねえ！待って！」って言ったのに、行っちゃった。",
+    ],
+)
+def test_quoted_speech_is_voiced_with_its_verb(japanese_text, chunk_size):
+    reply = json.dumps({"chinese": "你说了「等等！」，可还是走了。", "japanese": japanese_text},
                        ensure_ascii=False)
     _, _, japanese, voiced = _stream(reply, chunk_size)
     assert "".join(voiced) == japanese
-    assert not any(sentence.startswith("って") for sentence in voiced)
+    assert not any(sentence.startswith(("って", "」", "』", "”", '"って')) for sentence in voiced)
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_multi_sentence_quote_does_not_emit_orphan_closing_bracket(chunk_size):
+    reply = json.dumps({"chinese": "「早上好！你好吗？」", "japanese": "「おはよう！元気？」"}, ensure_ascii=False)
+    _, _, japanese, voiced = _stream(reply, chunk_size)
+    assert "".join(voiced) == japanese
+    assert voiced == ["「おはよう！", "元気？」"]
