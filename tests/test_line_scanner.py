@@ -687,3 +687,37 @@ def test_a_note_after_a_line_does_not_swallow_the_next_line() -> None:
     result = scanner.finish()
 
     assert [(line.zh, line.ja) for line in result.lines] == [("你好", "こんにちは"), ("嗯", "うん")]
+
+
+def test_a_line_with_the_long_field_names_is_kept() -> None:
+    text = '{"lines":[{"chinese":"你好呀","japanese":"こんにちは","emotion":"happy"},{"zh":"嗯","ja":"うん"}]}'
+    scanner = LineScanner()
+    for i in range(0, len(text), 3):
+        scanner.feed(text[i:i + 3])
+    result = scanner.finish()
+
+    assert [(line.zh, line.ja, line.emotion) for line in result.lines] == [
+        ("你好呀", "こんにちは", "happy"),
+        ("嗯", "うん", None),
+    ]
+
+
+def test_unescaped_quotes_in_long_field_names_are_repaired() -> None:
+    wrapped = (
+        '{"lines":[{"chinese":"他说"早上好"就走了。",'
+        '"japanese":"彼は「おはよう」と言って行った。","emotion":"happy"}]}'
+    )
+    _, res_cn = _feed_by_step(wrapped, 3)
+    assert [(line.zh, line.ja, line.emotion) for line in res_cn.lines] == [
+        ('他说"早上好"就走了。', "彼は「おはよう」と言って行った。", "happy")
+    ]
+
+    top_array = '[{"chinese":"他说早上好。","japanese":"彼は"おはよう"と言って行った。","act":{"face":"smile"}}]'
+    _, res_ja = _feed_by_step(top_array, 3)
+    assert [(line.zh, line.ja, line.act) for line in res_ja.lines] == [
+        ("他说早上好。", '彼は"おはよう"と言って行った。', {"face": "smile"})
+    ]
+
+    _, broken = _feed_by_step('{"lines":[{"chinese":"他说"早上好"就走了。","japanese" "「おはよう」"}]}', None)
+    assert broken.lines == []
+    assert any("JSON decode error in line 0" in issue for issue in broken.issues)
