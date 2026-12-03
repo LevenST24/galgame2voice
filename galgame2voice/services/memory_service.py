@@ -120,9 +120,15 @@ _PREFERENCE_ABOUT_THE_CHARACTER = frozenset({"你", "您"})
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
 _BA_PLACE = ("咖啡吧", "茶吧", "书吧", "水吧", "氧吧", "清吧", "迪吧", "冰吧")
 _BA_PLACE_BOUNDARY = "去到来在进的家个"
-# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜. Only these adverbs: a wider gap
-# (我可能喜欢, 我才不喜欢) would store a like the player did not state.
-_PREFERENCE_ADVERB = r"(?:现在|还是|也)"
+# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫. Only these adverbs, at
+# most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
+_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|也|还){1,2})"
+# 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜 / 我有点喜欢猫: how much, not whether.
+_PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真|有点|有一点|有些)"
+# 我爱吃草莓 / 我不爱喝咖啡: 爱 before what one does with the thing. 爱 alone stays out,
+# so 我爱你 is not stored as a like.
+_LOVE_TO_VERBS = "吃喝玩看听唱逛画"
+_LOVE_TO = r"(?=[" + _LOVE_TO_VERBS + r"])"
 # 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了 / 我喜欢过你: 上 (after 喜欢),
 # 死 and 过 belong to the verb. They do only before 了 or a pronoun, so 我喜欢上海,
 # 我喜欢上网, 我讨厌上你的当, 我讨厌死亡, 我喜欢过年 and 我喜欢过山车 keep theirs.
@@ -132,14 +138,21 @@ _DIE_OR_GUO = r"死了" + _OBJECT_AHEAD + r"|死(?=[你您他她它了])|过(?=[
 _LIKE_COMPLEMENT = r"(?:上了" + _OBJECT_AHEAD + r"|上(?=[你您他她它了])|" + _DIE_OR_GUO + r")?"
 _DISLIKE_COMPLEMENT = r"(?:" + _DIE_OR_GUO + r")?"
 _LIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?(?:最)?喜欢" + _LIKE_COMPLEMENT
+    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?喜欢" + _LIKE_COMPLEMENT
+    + r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?爱" + _LOVE_TO
     + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_COMPLEMENT + r")"
 )
+# 我不太喜欢猫 / 我不是很喜欢香菜 / 我一点也不喜欢: a softer or stronger 不, still a dislike.
+# 我不是不喜欢 says the opposite and matches none of these.
+_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不)"
 _DISLIKE_TRIGGER = (
-    r"(?:我" + _PREFERENCE_ADVERB + r"?不喜欢"
-    r"|我" + _PREFERENCE_ADVERB + r"?(?:最)?讨厌" + _DISLIKE_COMPLEMENT
+    r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"喜欢"
+    + r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"爱" + _LOVE_TO
+    + r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?讨厌" + _DISLIKE_COMPLEMENT
     + r"|我吃不了|我受不了)"
 )
+_ALLERGY_MODIFIER = r"(?:" + _PREFERENCE_DEGREE + r"|还是|也|还|一直|其实|会|严重)"
+_ALLERGY_HEDGES = ("可能", "好像", "似乎", "大概", "应该", "也许", "或许")
 
 
 def _trailing_ba_is_the_word(value: str) -> bool:
@@ -165,10 +178,19 @@ _RE_PREFERENCE_DURATION_TAIL = re.compile(
 )
 
 
-def _preference_value(value: str) -> str | None:
-    """The liked or disliked thing in a statement, or None when the clause is a question."""
+def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
+    """The liked or disliked thing in a statement, or None when the clause is a question.
+
+    closes_with_de: the trigger said 挺 or 蛮, so a final 的 closes 我挺喜欢猫的 and is not the thing.
+    """
     if value.startswith("的是"):
         value = value[2:]
+    elif len(value) >= 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
+        # 我喜欢吃的是草莓: the thing is 吃草莓.
+        value = value[0] + value[3:]
+    elif len(value) >= 2 and value[0] in _LOVE_TO_VERBS and value[1] == "的":
+        # 我喜欢吃的不是草莓 / 我爱吃的草莓卖完了: a relative clause, not the liked thing.
+        return None
     elif value.startswith(("的", "是")):
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
@@ -177,7 +199,12 @@ def _preference_value(value: str) -> str | None:
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
+    if closes_with_de and len(value) > 1 and value.endswith("的"):
+        value = value[:-1]
     if value in _PREFERENCE_POINTING_WORDS:
+        return None
+    # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
+    if len(value) == 1 and value in _LOVE_TO_VERBS:
         return None
     return value or None
 
@@ -263,6 +290,18 @@ class MemoryService:
             "category": "taboo",
             "key_prefix": "dislike_",
             "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _PREFERENCE_STOP + r']+)', re.IGNORECASE),
+            "confidence": 0.95,
+        },
+        # 3b. Allergies: 我对猫毛过敏 / 我对花粉有点过敏. Stored with the dislikes, which the
+        # prompt already labels 忌口.
+        {
+            "category": "taboo",
+            "key_prefix": "dislike_",
+            "regex": re.compile(
+                r'我对\s*([^\s,，。！!？?~对不没；;：:]+?)'
+                + _ALLERGY_MODIFIER
+                + r'{0,2}过敏(?![^\s,，。！!？?~；;：:]*吗)'
+            ),
             "confidence": 0.95,
         },
         # 4. Promises / Appointments
@@ -364,7 +403,10 @@ class MemoryService:
         if pat["category"] == "nickname" and not _is_plausible_nickname(text, match, sanitized_val):
             return None
         if pat["category"] in ("preference", "taboo"):
-            sanitized_val = _preference_value(sanitized_val)
+            trigger = text[match.start():match.start(1)]
+            if trigger.startswith("我对") and any(word in sanitized_val for word in _ALLERGY_HEDGES):
+                return None
+            sanitized_val = _preference_value(sanitized_val, closes_with_de=("挺" in trigger or "蛮" in trigger))
             # 我喜欢上你了 / 我讨厌死你了 is said to the character, often as teasing. Affection
             # tracks it; saved as a dislike it would read as the player hating them for good.
             if not sanitized_val or sanitized_val in _PREFERENCE_ABOUT_THE_CHARACTER:
