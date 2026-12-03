@@ -5,6 +5,8 @@ let listening = false;
 let listenGen = 0;
 let recorder = null;
 let recStream = null;
+/** @type {(() => void) | null} */
+let skipPendingRecording = null;
 
 /** 语音转写是否可用 */
 export function voiceSupported() {
@@ -45,6 +47,14 @@ export function startListening({ onInterim, onText, onRecorded, onRecordingSkipp
   const myGen = ++listenGen;
   let recogOk = false;
   let ended = false;
+  let recordingPending = hasRecorder;
+  const notifyRecordingSkipped = () => {
+    if (!recordingPending || myGen !== listenGen) return;
+    recordingPending = false;
+    if (skipPendingRecording === notifyRecordingSkipped) skipPendingRecording = null;
+    if (typeof onRecordingSkipped === 'function') onRecordingSkipped();
+  };
+  skipPendingRecording = hasRecorder ? notifyRecordingSkipped : null;
   // `stopListening` clears `listening` immediately so the UI can leave the listening
   // state. The recognizer still owes us `onend` (and often the final result) after
   // `stop()`, so ending is this callback, not that flag.
@@ -66,7 +76,7 @@ export function startListening({ onInterim, onText, onRecorded, onRecordingSkipp
         if (!listening || myGen !== listenGen) {
           stream.getTracks().forEach((t) => t.stop());
           // Stopped before capture began: nothing will be recorded for this round.
-          if (myGen === listenGen && typeof onRecordingSkipped === 'function') onRecordingSkipped();
+          notifyRecordingSkipped();
           return;
         }
         if (recStream && recStream !== stream) {
@@ -98,15 +108,17 @@ export function startListening({ onInterim, onText, onRecorded, onRecordingSkipp
           else if (!blob && typeof onRecordingSkipped === 'function') onRecordingSkipped();
         };
         myRecorder.start();
+        recordingPending = false;
+        if (skipPendingRecording === notifyRecordingSkipped) skipPendingRecording = null;
       })
       .catch(() => {
         if (myGen !== listenGen) return;
         if (!recogOk) {
           if (typeof onError === 'function') onError('无法访问麦克风，请在浏览器中允许麦克风权限');
           finishRecognition();
-        } else if (typeof onRecordingSkipped === 'function') {
+        } else {
           // Transcription can continue after capture is denied. Tell the UI not to wait for a blob.
-          onRecordingSkipped();
+          notifyRecordingSkipped();
         }
       });
   }
@@ -174,6 +186,7 @@ export function startListening({ onInterim, onText, onRecorded, onRecordingSkipp
     // 换代并清掉聆听状态，让还在等麦克风权限的录音拿到流后立即关掉。
     ++listenGen;
     listening = false;
+    skipPendingRecording = null;
     setAudioSession('auto');
     return {
       ok: false,
@@ -211,6 +224,8 @@ function stopRecorder() {
   } else {
     cleanupRecorder();
   }
+  const skip = skipPendingRecording;
+  if (skip) skip();
 }
 
 function cleanupRecorder() {
