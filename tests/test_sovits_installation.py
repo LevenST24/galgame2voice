@@ -483,3 +483,27 @@ async def test_engine_directory_and_restart_report_disk_full_as_507(tmp_path, mo
 
         supervisor.spawn_process.side_effect = RuntimeError("unexpected")
         assert (await client.post("/api/system/restart_sovits", json={})).status_code == 500
+
+
+@pytest.mark.parametrize("venv", [".venv", "venv"])
+def test_git_cloned_engine_uses_its_own_virtualenv_python_off_windows(tmp_path, monkeypatch, venv):
+    # A GPT-SoVITS cloned from git on Linux/macOS has its own venv instead of runtime/.
+    engine = make_engine(tmp_path / "GPT-SoVITS")
+    shutil.rmtree(engine / "runtime")
+    python = engine / venv / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"test interpreter marker, never executed")
+    monkeypatch.setattr(installation.sys, "platform", "linux")
+    assert installation.find_engine_python(engine) == python
+    installation.save_sovits_directory(tmp_path, str(engine))
+    assert installation.inspect_sovits_directory(tmp_path)["runtime_available"] is True
+
+
+def test_engine_without_own_python_off_windows_is_not_told_to_get_the_windows_package(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path / "GPT-SoVITS")
+    shutil.rmtree(engine / "runtime")
+    monkeypatch.setattr(installation.sys, "platform", "linux")
+    installation.save_sovits_directory(tmp_path, str(engine))
+    message = installation.inspect_sovits_directory(tmp_path)["message"]
+    assert "runtime" not in message and "集成包" not in message
+    assert "「python api_v2.py -a 127.0.0.1 -p 9880」" in message and "语音服务地址" in message

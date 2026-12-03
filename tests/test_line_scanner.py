@@ -595,6 +595,53 @@ def test_one_flat_object_per_line_keeps_every_line() -> None:
     assert after_wrapped.trailing_text == "\n" + second
 
 
+def test_a_tts_object_on_its_own_line_keeps_the_lines_after_it() -> None:
+    # Some models write the tts settings as their own object before the lines; the lines after it
+    # were shown, voiced and saved as raw JSON.
+    tts = json.dumps({"tts": {"speed": 1.0, "emotion": "happy"}}, ensure_ascii=False)
+    first = json.dumps({"zh": "你好。", "ja": "こんにちは。", "emotion": "happy"}, ensure_ascii=False)
+    second = json.dumps({"zh": "再见。", "ja": "またね。", "emotion": "sad"}, ensure_ascii=False)
+    wrapped = json.dumps({"lines": [json.loads(first), json.loads(second)]}, ensure_ascii=False)
+    array = json.dumps([json.loads(first), json.loads(second)], ensure_ascii=False)
+    for raw in (
+        tts + "\n" + first + "\n" + second,
+        tts + "\n" + wrapped,
+        tts + ",\n" + first + ",\n" + second,
+        tts + "\n" + array,
+        tts + ",\n" + array,
+    ):
+        for step in (None, 1, 7):
+            emitted, result = _feed_by_step(raw, step)
+            assert result.format == "lines"
+            assert result.truncated is False
+            assert emitted == result.lines
+            assert [line.zh for line in result.lines] == ["你好。", "再见。"]
+            assert result.tts == {"speed": 1.0, "emotion": "happy"}
+            assert result.trailing_text == ""
+
+
+def test_only_a_lone_tts_root_reopens_the_next_object() -> None:
+    # A legacy reply carries tts alongside chinese/japanese and must still close the root cleanly.
+    legacy = FIXTURES["legacy_format"]
+    _, legacy_broken = _feed_by_step(legacy + '\n{"note": "cut', 1)
+    assert legacy_broken.format == "unknown"
+    assert legacy_broken.truncated is False
+    assert legacy_broken.trailing_text == '\n{"note": "cut'
+
+    _, legacy_brace = _feed_by_step(legacy + "\n{笑}", 1)
+    assert legacy_brace.format == "unknown"
+    assert legacy_brace.truncated is False
+    assert legacy_brace.trailing_text == "\n{笑}"
+
+    # An earlier tts root must not keep a later non-line object reopening the stream.
+    tts = json.dumps({"tts": {"speed": 1.0}}, ensure_ascii=False)
+    first = json.dumps({"zh": "你好。", "ja": "こんにちは。"}, ensure_ascii=False)
+    second = json.dumps({"zh": "再见。", "ja": "またね。"}, ensure_ascii=False)
+    _, after_note = _feed_by_step(tts + "\n" + first + '\n{"note": "done"}\n' + second, 1)
+    assert [line.zh for line in after_note.lines] == ["你好。"]
+    assert after_note.trailing_text == "\n" + second
+
+
 def test_a_flat_line_that_does_not_parse_keeps_it_or_the_lines_after() -> None:
     # 他说"早上好"就走了。 gets the quote repair a lines element gets; a line that still does not
     # parse no longer swallows the lines after it.

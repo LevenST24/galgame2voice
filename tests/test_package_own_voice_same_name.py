@@ -2,13 +2,15 @@
 
 import io
 import json
+import zipfile
 import wave
 from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from galgame2voice.database.session import init_db
+from galgame2voice.database.session import get_db, init_db
+from galgame2voice.services import character_package_import
 from test_character_package_import import _make_package_bytes, _setup_app
 
 
@@ -102,6 +104,25 @@ async def test_replace_lets_the_package_take_over_the_own_voice(tmp_path, monkey
         assert own["ref_audio_path"] == "characters/a/refs/gentle.wav"
 
 
+
+@pytest.mark.asyncio
+async def test_failed_replace_gives_the_own_voice_back(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        own_id = await _create_own_voice(client, tmp_path)
+
+        def fail_after_takeover(_pkg):
+            raise character_package_import._ImportValidationError("导入中途失败")
+
+        monkeypatch.setattr(character_package_import, "_package_missing_voice_weights", fail_after_takeover)
+        res = await _import(client, same_name="replace")
+        assert res.status_code == 422, res.text
+        own = (await _profiles(client))[own_id]
+        assert own["name"] == "爱丽丝" and own["system_prompt"] == "我自己写的人设"
+        async with get_db() as conn:
+            row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (own_id,))).fetchone()
+        assert row["package_id"] is None
+
 @pytest.mark.asyncio
 async def test_keep_both_renames_name_and_alias_own_voices(tmp_path, monkeypatch):
     async with _client(tmp_path, monkeypatch) as client:
@@ -138,3 +159,51 @@ async def test_reimporting_an_installed_package_does_not_ask(tmp_path, monkeypat
         assert (await _import(client)).status_code == 200
         res = await _import(client, overwrite="1")
         assert res.status_code == 200, res.text
+
+
+@pytest.mark.asyncio
+async def test_rescan_of_a_hand_copied_package_keeps_the_own_voice(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        own_id = await _create_own_voice(client, tmp_path)
+        # The README also lets players unzip a package into characters/ and click 扫描.
+        pkg = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="角色包的人设")
+        with zipfile.ZipFile(io.BytesIO(pkg)) as zf:
+            zf.extractall(tmp_path / "characters" / "爱丽丝")
+        res = await client.post("/api/characters/rescan")
+        assert res.status_code == 200, res.text
+        profiles = await _profiles(client)
+        own = profiles[own_id]
+        assert own["name"] == "爱丽丝（自建）" and own["system_prompt"] == "我自己写的人设"
+        package_rows = [p for p in profiles.values() if p["name"] == "爱丽丝"]
+        assert len(package_rows) == 1 and package_rows[0]["id"] != own_id
+        assert package_rows[0]["system_prompt"] == "角色包的人设"
+        saved = await client.put(f"/api/characters/{own_id}/system-prompt", json={"system_prompt": "再改一次"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["manifest_path"] is None
+
+
+@pytest.mark.asyncio
+async def test_replace_only_marks_the_replaced_voice_not_other_alias_own_voices(tmp_path, monkeypatch):
+    async with _client(tmp_path, monkeypatch) as client:
+        await init_db()
+        id_name = await _create_own_voice(client, tmp_path, "爱丽丝")
+        id_alias = await _create_own_voice(client, tmp_path, "alice")
+        res = await _import(client, same_name="replace")
+        assert res.status_code == 200, res.text
+        assert res.json()["imported"][0]["profile_id"] == id_name
+        async with get_db() as conn:
+            alias_row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (id_alias,))).fetchone()
+        assert alias_row["package_id"] is None
+
+        # When the package later renames itself, the untouched alias own voice must not be overwritten as the package's row.
+        manifest_path = tmp_path / "characters" / "a" / "manifest.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["name"] = "爱丽丝·新"
+        manifest_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        rescan = await client.post("/api/characters/rescan")
+        assert rescan.status_code == 200, rescan.text
+        profiles = await _profiles(client)
+        assert profiles[id_name]["name"] == "爱丽丝·新"
+        assert profiles[id_alias]["name"] == "alice（自建）"
+        assert profiles[id_alias]["system_prompt"] == "我自己写的人设"

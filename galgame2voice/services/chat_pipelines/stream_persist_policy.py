@@ -111,8 +111,13 @@ def decide_early_exit_policy(
     is_truncation: bool,
     persisted_assistant: bool,
     has_user_message: bool,
+    reply_complete: bool = False,
 ) -> dict[str, Any]:
-    """Decides persistence and truncated-done emission policy on stream truncation, error, or cancel."""
+    """Decides persistence and truncated-done emission policy on stream truncation, error, or cancel.
+
+    A reply whose text the model finished (only its voice was still pending) settles
+    affection when it is kept; a reply the provider or the player cut short does not.
+    """
     early = compute_early_exit_snapshot(
         announced_lines=announced_lines, line_audio_states=line_audio_states,
         partial_chinese=partial_chinese, partial_japanese=partial_japanese,
@@ -131,7 +136,7 @@ def decide_early_exit_policy(
         "lines": snapshot_lines,
         "persisted_lines": snapshot_lines or None,
         "emit_truncated_done": emit_truncated_done,
-        "settle_affection": False,
+        "settle_affection": bool(should_persist_now and reply_complete),
     }
 
 
@@ -226,6 +231,7 @@ def decide_teardown_policy(
     persisted_assistant: bool,
     has_user_message: bool,
     persisted_lines: list[dict[str, Any]] | None = None,
+    reply_complete: bool = False,
 ) -> dict[str, Any]:
     """Decides fallback DB persistence or user-message pruning during stream finally teardown."""
     if persisted_assistant or not has_user_message:
@@ -246,7 +252,7 @@ def decide_teardown_policy(
             "content_japanese": disconnect_snap["partial_japanese"],
             "audio_url": "",
             "lines": disconnect_snap["snapshot_lines"],
-            "settle_affection": False,
+            "settle_affection": bool(reply_complete),
         }
     return {
         "db_action": "prune_user", "content_chinese": partial_chinese, "content_japanese": partial_japanese,

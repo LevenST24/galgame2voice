@@ -19,6 +19,7 @@ on:
       - "galgame2voice/main.py"
       - "galgame2voice/config.py"
       - "galgame2voice/runtime_paths.py"
+      - "galgame2voice/text_encoding.py"
       - "galgame2voice/utils/audio_converter.py"
       - "galgame2voice/database/**"
       - "docs/WINDOWS_PORTABLE.md"

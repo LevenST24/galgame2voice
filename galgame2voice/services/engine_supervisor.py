@@ -10,14 +10,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import Request
 
-from galgame2voice.services.engine_recovery import ENGINE_LOG_START
+from galgame2voice.services.engine_recovery import ENGINE_LOG_START, ENGINE_ON_HOST_PYTHON
 from galgame2voice.services.engine_runtime import EngineLaunch, prepare_engine_entrypoint, write_engine_guard
 from galgame2voice.services.sovits_endpoint import SovitsEndpoint, parse_sovits_endpoint
-from galgame2voice.services.sovits_installation import find_engine_python
+from galgame2voice.services.sovits_installation import SOURCE_ENGINE_HINT, find_engine_python
 from galgame2voice.utils.precision import write_sovits_yaml_config
 from galgame2voice.utils.windows_runtime import kernel32
 
@@ -376,12 +376,16 @@ def _launch_sovits_process(
     host_sys = getattr(runtime_host, "sys", sys)
     root = _resolve_project_root(project_root)
     python_exe = getattr(runtime_host, "find_engine_python", find_engine_python)(sovits_dir)
+    on_host_python = python_exe is None and host_sys.platform != "win32"
     if python_exe is None:
         if getattr(host_sys, "frozen", False):
             raise RuntimeError(
                 "GPT-SoVITS 目录缺少 runtime/python.exe。请选择包含运行环境的完整引擎包，或连接已启动的引擎。"
             )
-        if warn_missing_runtime:
+        if warn_missing_runtime and on_host_python:
+            print("      [提示] 未找到 GPT-SoVITS 自己的 Python 环境（.venv 或 venv），将改用当前 Python 启动引擎；")
+            print(f"             若报缺少 GPT-SoVITS 依赖，{SOURCE_ENGINE_HINT}")
+        elif warn_missing_runtime:
             print("      [提示] 该 GPT-SoVITS 集成包缺少内置 runtime/python 解释器；")
             print("             将改用当前 Python 启动引擎，若报缺少 GPT-SoVITS 依赖，")
             print("             请下载官方完整集成包 (含 runtime 目录) 或手动安装其 requirements。")
@@ -434,6 +438,8 @@ def _launch_sovits_process(
         env = build_env_fn(sovits_dir, is_half=is_half)
     log_fp = open(log_file, "a", encoding="utf-8")
     log_fp.write(f"\n{ENGINE_LOG_START}\n")
+    if on_host_python:
+        log_fp.write(f"{ENGINE_ON_HOST_PYTHON}: {python_exe}\n")
     log_fp.flush()
     extra_popen_kwargs: dict[str, Any] = {}
     if host_sys.platform != "win32":
@@ -491,7 +497,8 @@ class EngineSupervisor(Protocol):
     def is_restarting(self, endpoint: SovitsEndpoint) -> bool: ...
     def get_managed_launch(self, endpoint: SovitsEndpoint) -> Any | None: ...
     def get_managed_precision(self, endpoint: SovitsEndpoint | None) -> str | None: ...
-    async def probe_endpoint(self, base_url: str) -> bool: ...
+    # True when the engine answers, "busy" when it took the connection but is synthesizing.
+    async def probe_endpoint(self, base_url: str) -> bool | Literal["busy"]: ...
     def monotonic(self) -> float: ...
     def engine_log_path(self) -> Path: ...
     def is_port_in_use(self, port: int, host: str = "127.0.0.1") -> bool: ...
@@ -536,10 +543,11 @@ class DefaultEngineSupervisor:
     def get_managed_precision(self, endpoint: SovitsEndpoint | None) -> str | None:
         return _host().get_managed_engine_precision(endpoint)
 
-    async def probe_endpoint(self, base_url: str) -> bool:
+    async def probe_endpoint(self, base_url: str) -> bool | Literal["busy"]:
         from galgame2voice.routers import health
 
-        return (await health._probe_gpt_sovits(base_url)).status == "reachable"
+        probe_status = (await health._probe_gpt_sovits(base_url)).status
+        return "busy" if probe_status == "busy" else probe_status == "reachable"
 
     def monotonic(self) -> float:
         return _host().time.monotonic()

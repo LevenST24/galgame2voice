@@ -413,6 +413,8 @@ def _scan_models_sync() -> dict[str, Any]:
         settings.audio_dir / "cache",
         settings.data_dir / "engine_cache",
         settings.data_dir / "deleted_characters",
+        # Backups of overwritten packs; the next overwrite of that pack deletes them.
+        settings.data_dir / "replaced_characters",
     ):
         try:
             excluded_cache_dirs.add(p.resolve())
