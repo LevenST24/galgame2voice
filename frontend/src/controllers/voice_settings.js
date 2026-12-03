@@ -39,6 +39,17 @@ let voiceSelectLoadedFor = null;
 
 // 服务端响应里带中文说明时直接显示它（规则同 getErrorMessage）；否则返回空串，由调用处用默认文案。
 const serverMessage = e => (e?.data ? getErrorMessage(e.data, '') : '');
+const RESCAN_ERROR_PREFIX = /^扫描角色包失败\s*[:：]\s*/;
+// /api/characters/rescan wraps every 500 detail with "扫描角色包失败: <err>".
+// Check the reason after that prefix so raw English or OS errors still fall back.
+const rescanServerMessage = (e) => {
+  const detail = e?.data?.detail;
+  if (typeof detail === 'string' && RESCAN_ERROR_PREFIX.test(detail)) {
+    const reason = getErrorMessage({ detail: detail.replace(RESCAN_ERROR_PREFIX, '') }, '');
+    return reason ? `扫描角色包失败：${reason}` : '';
+  }
+  return serverMessage(e);
+};
 // Value of the only option left when the voice list fails to load. It is not a choice:
 // saving keeps the session's binding instead of treating it as "no character".
 const VOICE_LIST_UNAVAILABLE = '__unavailable__';
@@ -802,7 +813,7 @@ export async function handleRescanCharacters() {
     }
   } catch (e) {
     console.error('扫描角色包失败:', e);
-    showToast('扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
+    showToast(rescanServerMessage(e) || '扫描角色包失败：现有角色包列表保持不变，请检查角色包目录后重试', 'error');
   } finally {
     if (_dom.sVoiceRescan && !isImporting) _dom.sVoiceRescan.disabled = false;
   }
