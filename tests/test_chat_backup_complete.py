@@ -268,9 +268,14 @@ async def test_backup_from_before_a_pack_rename_finds_the_character_by_its_alias
         response = await client.post("/api/chat/import", json={"sessions": [
             backup_session("s_import_old_name", "丛雨"),
             backup_session("s_import_ambiguous", "Anna"),
+            backup_session("s_import_default_name", "Default"),
         ]})
     assert response.status_code == 200, response.text
     assert response.json()["restored_sessions"] == [{"id": "s_import_old_name", "voice_profile_id": murasame.id}]
     with closing(sqlite3.connect(db)) as conn:
         rows = dict(conn.execute("SELECT id, voice_profile_id FROM sessions WHERE id LIKE 's_import_%'").fetchall())
-    assert rows == {"s_import_old_name": murasame.id, "s_import_ambiguous": None}
+    assert rows == {
+        "s_import_old_name": murasame.id,
+        "s_import_ambiguous": None,
+        "s_import_default_name": None,
+    }

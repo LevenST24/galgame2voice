@@ -370,6 +370,9 @@ class ChatImportRequest(BaseModel):
 
 async def _profile_id_for_backup_character(profile_rows: list[Any], character_name: str) -> int | None:
     """A backup made before a pack rename names the character by a name the pack now keeps in ``aliases``."""
+    # CharacterManager.get_character treats "default" as the default-pack sentinel, not an alias.
+    if identity_key(character_name) == "default":
+        return None
     try:
         profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, profile_rows, character_name)
     except AmbiguousProfileName:
