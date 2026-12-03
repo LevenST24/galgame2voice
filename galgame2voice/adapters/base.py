@@ -413,6 +413,20 @@ def clean_api_key(api_key: str | None) -> str:
     return "".join(_BEARER_PREFIX_RE.sub("", key, count=1).split())
 
 
+# Copied along with an address or model name from a doc page or chat app: zero-width characters.
+_ZERO_WIDTH_RE = re.compile("[\u200b-\u200d\u2060\ufeff]")
+
+
+def clean_base_url(base_url: str | None) -> str:
+    """Drop invisible zero-width characters, then surrounding whitespace, from a pasted base URL."""
+    return _ZERO_WIDTH_RE.sub("", str(base_url or "")).strip()
+
+
+def clean_model_name(model: str | None) -> str:
+    """Drop invisible zero-width characters, then surrounding whitespace, from a pasted model name."""
+    return _ZERO_WIDTH_RE.sub("", str(model or "")).strip()
+
+
 def has_invalid_api_key_chars(api_key: str | None) -> bool:
     """Returns True when a cleaned API key still contains non-ASCII or control characters."""
     return any(ord(ch) < 32 or ord(ch) >= 127 for ch in str(api_key or ""))
@@ -432,7 +446,7 @@ class BaseLLMAdapter(ABC):
         **kwargs: Any,
     ):
         self.api_key = clean_api_key(api_key)
-        self.base_url = str(base_url).rstrip("/") if base_url else ""
+        self.base_url = clean_base_url(base_url).rstrip("/")
         self.extra_config: dict[str, Any] = kwargs
         self.reasoning_effort: str | None = kwargs.get("reasoning_effort")
         self.last_finish_reason: str | None = None

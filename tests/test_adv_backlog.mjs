@@ -696,6 +696,9 @@ test('LOG: R, F5 and wheel open it; Esc closes it; wheel-down at bottom closes i
   listEl.scrollHeight = 200;
   listEl.clientHeight = 100;
   listEl.scrollTop = 100; // at bottom
+  // Ctrl+wheel (or a touchpad pinch) zooms the page and leaves the log open
+  listEl.dispatchEvent({ type: 'wheel', deltaY: 50, ctrlKey: true });
+  assert.ok(h.app.backlog, 'Ctrl+wheel down does not close LOG');
   listEl.dispatchEvent({ type: 'wheel', deltaY: 50 });
   assert.equal(h.app.backlog, null, 'Wheel down at bottom closes LOG');
 });

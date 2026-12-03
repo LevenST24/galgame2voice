@@ -11,7 +11,7 @@ import { createBacklog } from './backlog.js';
 import { createConfigPanel } from './config_panel.js';
 import { createBackgroundView, effectiveBackgroundKey, normalizeBackgroundSelection, selectionUrl } from './background.js';
 import { createBgPanel } from './bg_panel.js';
-import { normalizePortrait, resolveSpriteState } from '../sprite_state.js';
+import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
@@ -61,7 +61,9 @@ export function mountAdv(dom, deps) {
   let storedTurnId = null;
   let turnLines = [];
   let pendingOutfit = null;
-  let portraitRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
+  /** @type {string | null | undefined} */
+  let seededPose;
+  let portraitRevision = 0, modelRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
   // The shown character's affection level (1-5). Higher levels let lines blush
   // without an explicit act.blush, as the resolver's affection fallback says.
   let affectionLevel = 1, affectionRevision = 0, affectionRequest = null;
@@ -243,11 +245,15 @@ export function mountAdv(dom, deps) {
   let voiceModeButton;
   stage.stage.appendChild(tools);
   listen(tools, 'click', event => event.stopPropagation());
+  // As in the quick menu: after a mouse click the next Enter or Space should advance, not press 语音开关 again.
+  const focusStageAfterPointer = (event, button) => {
+    if (event?.detail > 0 && doc.activeElement === button) stage.stage.focus?.({ preventScroll: true });
+  };
   for (const [label, name] of [['会话', 'sessions'], ['输入', 'input'], ['语音开关', 'voice_mode'], ['停止', 'stop']]) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
     button.setAttribute('aria-label', label); button.dataset.action = name;
     if (name === 'voice_mode') voiceModeButton = button;
-    listen(button, 'click', () => action(name)); tools.appendChild(button);
+    listen(button, 'click', event => { focusStageAfterPointer(event, button); action(name); }); tools.appendChild(button);
   }
   if (deps.onHome) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = '首页';
@@ -282,7 +288,7 @@ export function mountAdv(dom, deps) {
         stage.stage.style.setProperty('--adv-window-opacity', String(patch.advWindowOpacity));
       }
       if (patch.advOutfit !== undefined && model) {
-        paint(currentLine, { costume: patch.advOutfit || model.defaultCostume });
+        paint(currentLine, { costume: patch.advOutfit || model.defaultCostume, redress: true });
       }
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
@@ -299,7 +305,7 @@ export function mountAdv(dom, deps) {
         stage.stage.style.setProperty('--adv-window-opacity', String(baselineSettings.advWindowOpacity));
       }
       if (model) {
-        paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume });
+        paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume, redress: true });
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
       if (currentLine && player.isPresenting()) {
@@ -442,10 +448,28 @@ export function mountAdv(dom, deps) {
   }
   listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'visible') renewBackgroundsIfExpiring(); });
 
+  // Once art from the current portrait manifest shows, a later expiry may renew it again.
+  function applySprite(state, options, revision = modelRevision) {
+    return sprite.apply(state, options).then(result => {
+      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) refreshAttempted = false;
+      return result;
+    });
+  }
+  /** @param {any} [line] @param {Record<string, any>} [options] */
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
     if (!line || !model) return;
+    const revision = modelRevision;
+    const { redress = false, reseedPose = false, ...applyOptions } = options;
     const costume = options.costume !== undefined ? options.costume : (settings.advOutfit || model.defaultCostume);
-    const next = resolveSpriteState(model, resolved, line, { costume, affectionLevel });
+    // A reload or session switch starts from the pose the server still carries.
+    const reseed = !resolved || Boolean(reseedPose);
+    const pose = reseed ? storedPose(deps.getSession()?.messages) : null;
+    if (reseed) seededPose = pose;
+    // An outfit change dresses the shown face again; it never acts the line again.
+    const intent = redress && resolved && !reseed ? { ...line, act: {
+      face: resolved.state.face, pose: resolved.state.pose, blush: resolved.state.blush || line.act?.blush,
+    } } : line;
+    const next = resolveSpriteState(model, reseed ? null : resolved, intent, { costume, affectionLevel, pose });
     if (pendingOutfit && pendingOutfit !== next?.state.outfit) {
       spriteTransition.abort(); pendingOutfit = null;
     }
@@ -453,10 +477,10 @@ export function mountAdv(dom, deps) {
     const apply = () => {
       pendingOutfit = null;
       resolved = next;
-      if (resolved) return sprite.apply(resolved, {
-        ...options, reducedMotion, skipping: player.skip,
-        motion: line.act?.motion || null,
-      });
+      if (resolved) return applySprite(resolved, {
+        ...applyOptions, reducedMotion, skipping: player.skip,
+        motion: redress ? null : line.act?.motion || null,
+      }, revision);
     };
     if (changed) { pendingOutfit = next.state.outfit; return spriteTransition.change(apply); }
     return apply();
@@ -472,7 +496,7 @@ export function mountAdv(dom, deps) {
   function restoreSprite() {
     if (!resolved || !currentLine || ['input', 'error', 'idle'].includes(player.state)) return;
     // Resume the already resolved face. Overlay and OS changes never act again.
-    sprite.apply({ ...resolved, state: { ...resolved.state, fx: null } }, { reducedMotion, skipping: player.skip });
+    applySprite({ ...resolved, state: { ...resolved.state, fx: null } }, { reducedMotion, skipping: player.skip });
   }
   function animationOptions(values) {
     return { advBlink: values.advBlink !== false, advLipSync: values.advLipSync !== false };
@@ -626,9 +650,20 @@ export function mountAdv(dom, deps) {
   function action(name) {
     if (destroyed) return;
     switch (name) {
-      case 'advance': stopStageReplay(); flushRelayout(); player.advance(); break;
+      case 'advance':
+        stopStageReplay(); flushRelayout();
+        // Advancing the stage closes an input box opened over the line before any typing.
+        // A line that reached the stage under the box is shown first, not skipped.
+        if (player.isPresenting() && player.state !== 'suspended' && textbox.releaseInput()) break;
+        player.advance(); break;
       case 'toggle_auto':
-      case 'auto': if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) player.setAuto(!player.auto); break;
+      case 'auto':
+        if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) {
+          const next = !player.auto;
+          if (next) textbox.releaseInput();
+          player.setAuto(next);
+        }
+        break;
       case 'toggle_skip':
       case 'skip':
         if (player.hidden) break;
@@ -636,6 +671,7 @@ export function mountAdv(dom, deps) {
         if (!['input', 'error', 'suspended'].includes(player.state)) {
           temporarySkip = false;
           const next = !player.skip;
+          if (next) textbox.releaseInput();
           player.setSkip(next);
           if (next) sprite.suspend();
           else restoreSprite();
@@ -646,6 +682,7 @@ export function mountAdv(dom, deps) {
         stopStageReplay();
         if (!['input', 'error', 'suspended'].includes(player.state) && !player.skip) {
           temporarySkip = true;
+          textbox.releaseInput();
           player.setSkip(true);
           sprite.suspend();
         }
@@ -718,7 +755,10 @@ export function mountAdv(dom, deps) {
       case 'replay_voice': {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-        if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
+        // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
+        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
+          && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
+          textbox.releaseInput();
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
@@ -802,7 +842,7 @@ export function mountAdv(dom, deps) {
     const character = deps.getCharacter?.();
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
-      model = null; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
+      model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false; status.textContent = '此角色暂无立绘'; return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
@@ -822,7 +862,7 @@ export function mountAdv(dom, deps) {
           }, { costume: resolved.state.outfit, affectionLevel });
           if (next && next.state.blush !== resolved.state.blush) {
             resolved = next;
-            sprite.apply(resolved, { reducedMotion, skipping: player.skip });
+            applySprite(resolved, { reducedMotion, skipping: player.skip });
           }
         }
         preloadNextLine();
@@ -835,14 +875,14 @@ export function mountAdv(dom, deps) {
       const nextModel = normalizePortrait(payload);
       if (!nextModel && refresh && model) throw new Error('立绘刷新失败');
       const previous = resolved;
-      model = nextModel; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
+      model = nextModel; modelRevision = model ? revision : 0; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
       status.hidden = Boolean(model); status.textContent = model ? '' : '此角色暂无立绘';
       if (model && refresh && previous) {
         // Renewal changes signed URLs, not the current facial choice or acting.
         resolved = resolveSpriteState(model, previous, { emotion: currentLine?.emotion || 'gentle', act: {
           face: previous.state.face, blush: previous.state.blush, fx: null,
         } }, { costume: previous.state.outfit });
-        if (resolved) sprite.apply(resolved, { reducedMotion, skipping: true });
+        if (resolved) applySprite(resolved, { reducedMotion, skipping: true }, revision);
       } else if (model) {
         painted = paint();
         preloadNextLine();
@@ -893,6 +933,7 @@ export function mountAdv(dom, deps) {
     // Another session's artwork must not outlive a failed load of this session's.
     syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
+      seededPose = undefined;
       pendingOutfit = null;
       // A character imported after the list loaded can bring its own work's backgrounds.
       if (mounted && character?.work && !works.some(entry => entry?.id === character.work)) loadBackgrounds();
@@ -914,12 +955,33 @@ export function mountAdv(dom, deps) {
         }
       }
       const swap = () => {
-        model = null; resolved = null; sprite.setModel(null); refreshAttempted = false;
+        model = null; modelRevision = 0; resolved = null; sprite.setModel(null); refreshAttempted = false;
         return loadPortrait();
       };
       if (mounted) spriteTransition.change(swap);
       else swap();
-    } else if (changedOutfit) paint();
+    } else {
+      // Session history can arrive asynchronously after the first paint.
+      const canReseedPose = !turnId && !currentLine && Boolean(model && resolved) && seededPose !== undefined;
+      const nextStoredPose = canReseedPose ? storedPose(session?.messages) : seededPose;
+      const reseedPose = canReseedPose && nextStoredPose !== seededPose;
+      if (changedOutfit && (pendingOutfit || resolved?.state.outfit) !== (settings.advOutfit || model?.defaultCostume)) {
+        paint(undefined, { redress: true, reseedPose });
+      } else if (reseedPose) {
+        if (pendingOutfit) {
+          paint(undefined, { redress: true, reseedPose: true, costume: pendingOutfit });
+        } else {
+          seededPose = nextStoredPose;
+          const next = resolveSpriteState(model, null, { emotion: 'gentle', act: {} }, {
+            costume: resolved.state.outfit, affectionLevel, pose: nextStoredPose,
+          });
+          if (next && next.state.pose !== resolved.state.pose) {
+            resolved = next;
+            applySprite(resolved, { reducedMotion, skipping: player.skip });
+          }
+        }
+      }
+    }
     if (changedLanguage && currentLine && player.isPresenting()) {
       // Reflow presentation only; no activate/live announcement/acting/voice replay.
       player.repaginate();
@@ -959,7 +1021,9 @@ export function mountAdv(dom, deps) {
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
-    textbox.setDraft(''); textbox.clearError();
+    textbox.releaseInput();
+    if (!event.retryOf) textbox.setDraft('');
+    textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     player.startTurn(turnId); stopStageReplay({ fadeMs: 0 }); syncControls();
     // Sending hides the input or removes the retry button that had focus. Focus
@@ -988,6 +1052,7 @@ export function mountAdv(dom, deps) {
         liveMessage.lines.sort((a, b) => a.index - b.index);
       }
       player.pushLine(turnId, event.line);
+      if (replacedDraft) stopStageReplay({ fadeMs: 0 });
       if (replacedDraft && backlog) backlog.renderAll();
       preloadNextLine();
     }
@@ -1040,6 +1105,7 @@ export function mountAdv(dom, deps) {
       }
     }
     player.settle(turnId, kind === 'done' ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
+    if (kind !== 'done') stopStageReplay();
     syncControls();
   }));
   // A resize while an overlay or replay holds the player is applied once it resumes,

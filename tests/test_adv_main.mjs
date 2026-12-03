@@ -141,6 +141,22 @@ test('real empty done offers retry while LOG stays open and reconciles the faile
   h.app.conversation.stop();
 });
 
+test('retrying a failed message from LOG keeps the new message the player is typing', async t => {
+  const h = setup(t); h.app.sendMessage('第一句');
+  await h.stream.requests[0].onEnd('', { error: '网络连接失败', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  assert.ok(h.getActive().messages.at(-1).failed);
+  h.app.adv.action('input');
+  const input = h.app.adv.textbox.inputElement, draft = '我想换个说法再问一次';
+  input.value = draft; input.dispatchEvent({ type: 'input' });
+  h.app.adv.action('log');
+  const retryBtn = h.app.adv.backlog.element.querySelectorAll('button').find(b => b.textContent === '重新发送');
+  assert.ok(retryBtn, 'LOG offers 重新发送'); retryBtn.click();
+  assert.equal(h.stream.requests.length, 2);
+  assert.equal(h.stream.requests[1].prompt, '第一句', 'the retry resends the failed message');
+  assert.equal(h.app.adv.textbox.draft, draft, 'the draft was not sent, so the retry keeps it');
+  h.app.conversation.stop();
+});
+
 test('stored advEnabled false opens in ADV and all session switches reuse the stage', async t => {
   const h = setup(t);
   const original = h.app.adv;
@@ -1946,6 +1962,35 @@ test('startup sync preserves failed local prompt at end when content matches ear
   assert.equal(tailMsg.content, repeatedPrompt);
   assert.ok(tailMsg.failed, '未入库的新提问必须保持 failed 状态');
   assert.equal(app.conversation.canRetry(tailMsg), true, '末尾失败提问必须支持重试');
+});
+
+test('startup sync keeps a failed repeat of a prompt whose reply was stopped', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_failed_repeat_after_stop', title: '停止后再次继续失败', updatedAt: 1_700_000_999_000,
+    messages: [
+      { id: 'm_1', serverMessageId: 1, role: 'user', content: '你好', ts: 1_700_000_000_000 },
+      { id: 'm_2', serverMessageId: 2, role: 'assistant', content: '你好呀', ts: 1_700_000_001_000 },
+      localMsg('m_local_u3', 'user', '继续', { ts: 1_700_000_002_000 }),
+      localMsg('m_local_a4', 'assistant', '那我接着说', { serverUserMessageId: 3, ts: 1_700_000_003_000 }),
+      localMsg('m_local_u5', 'user', '继续', {
+        failed: { error: '网络连接失败', code: 'NETWORK_CONNECTION_FAILED' }, ts: 1_700_000_004_000,
+      }),
+    ],
+    updated_at: '2024-06-01 00:00:04', message_count: 4, last_message: '那我接着说……',
+    mode: 'window',
+    historyMessages: [
+      srv(1, 'user', '你好'),
+      srv(2, 'assistant', '你好呀'),
+      srv(3, 'user', '继续'),
+      srv(4, 'assistant', '那我接着说……', '', '2024-06-01 00:00:04'),
+    ],
+  });
+
+  const tailMsg = storedActive().messages.at(-1);
+  assert.equal(tailMsg.id, 'm_local_u5', '第二次失败的「继续」必须留在末尾');
+  assert.equal(tailMsg.role, 'user');
+  assert.ok(tailMsg.failed, '第二次「继续」必须保持 failed 状态');
+  assert.equal(app.conversation.canRetry(tailMsg), true, '第二次「继续」必须仍可重新发送');
 });
 
 test('startup sync reconciles multiple unpersisted failed prompts correctly when only a subset was persisted on server', async t => {

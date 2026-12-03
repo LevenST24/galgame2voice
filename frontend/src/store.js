@@ -381,7 +381,7 @@ export function exportSessionData(profiles = []) {
     version: 1,
     exportedAt: new Date().toISOString(),
     ...portable,
-  }, null, 2);
+  });
 }
 
 // Ids come from the raw text of the chosen file (before parsing fills in missing times) plus the

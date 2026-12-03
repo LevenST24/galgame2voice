@@ -9,6 +9,14 @@ import { describeProviderModelCheck, formatProviderDiagnostic, BUILTIN_PRESETS, 
 import { showToast } from '../ui.js';
 import { saveConfirmedProvider, activateConfirmedProvider } from './provider_recovery.js';
 
+// An address or model name copied from a doc page or chat app can carry zero-width characters that trim() keeps.
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/g;
+
+/** @param {HTMLInputElement | null | undefined} input */
+function pastedFieldValue(input) {
+  return input ? input.value.replace(ZERO_WIDTH_RE, '').trim() : '';
+}
+
 const PROVIDER_FIELDS = ['gApiKey', 'gBaseUrl', 'gChatModel', 'gChatModelSelect', 'gReasoningEffort', 'gCustomName'];
 
 const API_KEY_PAGES = Object.freeze({
@@ -198,8 +206,8 @@ export class ProviderSettingsController {
     if (revision !== this.providerTestRevision) return false;
     if (this.coordinator.settingsVisible && !this.coordinator.settingsVisible()) return false;
     if (!this.dom.gProvider || this.dom.gProvider.value !== snapshot.rawPid) return false;
-    if ((this.dom.gBaseUrl?.value.trim() || '') !== snapshot.baseUrl) return false;
-    if ((this.dom.gChatModel?.value.trim() || '') !== snapshot.chatModel) return false;
+    if (pastedFieldValue(this.dom.gBaseUrl) !== snapshot.baseUrl) return false;
+    if (pastedFieldValue(this.dom.gChatModel) !== snapshot.chatModel) return false;
     if ((this.dom.gApiKey?.value.trim() || '') !== snapshot.apiKey) return false;
     if ((this.dom.gReasoningEffort?.value || '') !== snapshot.reasoningEffort) return false;
     return true;
@@ -596,7 +604,7 @@ export class ProviderSettingsController {
     this.invalidateActiveProviderTest();
     const rawPid = this.dom.gProvider.value;
     const pid = rawPid === '__custom__' ? 'custom' : rawPid;
-    const baseUrl = this.dom.gBaseUrl ? this.dom.gBaseUrl.value.trim() : '';
+    const baseUrl = pastedFieldValue(this.dom.gBaseUrl);
     if (this.dom.gBaseUrl && !baseUrl) {
       const guidance = pid === 'custom'
         ? '请先填写「接口地址」（例如 http://127.0.0.1:11434/v1 或服务商提供的 API 地址），再测试连通性。'
@@ -625,7 +633,7 @@ export class ProviderSettingsController {
     const controller = new AbortController();
     this.providerTestController = controller;
 
-    const chatModel = this.dom.gChatModel ? this.dom.gChatModel.value.trim() : '';
+    const chatModel = pastedFieldValue(this.dom.gChatModel);
     const apiKey = this.dom.gApiKey ? this.dom.gApiKey.value.trim() : '';
     const reasoningEffort = this.dom.gReasoningEffort ? this.dom.gReasoningEffort.value : '';
 
@@ -734,8 +742,8 @@ export class ProviderSettingsController {
       const isCustom = selected === '__custom__' || selected === 'custom';
       const pid = isCustom ? 'custom' : selected;
 
-      const baseUrl = this.dom.gBaseUrl ? this.dom.gBaseUrl.value.trim() : '';
-      const chatModel = this.dom.gChatModel ? this.dom.gChatModel.value.trim() : '';
+      const baseUrl = pastedFieldValue(this.dom.gBaseUrl);
+      const chatModel = pastedFieldValue(this.dom.gChatModel);
       const apiKey = this.dom.gApiKey ? this.dom.gApiKey.value.trim() : '';
       const reasoningEffort = this.dom.gReasoningEffort ? this.dom.gReasoningEffort.value : null;
       const customName = this.dom.gCustomName ? this.dom.gCustomName.value.trim() : '';
