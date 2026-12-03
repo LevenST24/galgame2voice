@@ -112,6 +112,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
       throw error;
     }
     let timer;
+    let armedAt = performance.now();
     /** @type {any} */
     let abort;
     const cancelled = new Promise((_, reject) => {
@@ -119,17 +120,21 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
       if (controller.signal.aborted) abort();
       else controller.signal.addEventListener('abort', abort, { once: true });
     });
+    /** @param {number} elapsed */
+    const shiftDeadlines = (elapsed) => {
+      progressDeadline += elapsed;
+      for (const [index, due] of voiceJobs) voiceJobs.set(index, due + elapsed);
+    };
     try {
-      return await Promise.race([operation(), cancelled, new Promise((_, reject) => {
+      const result = await Promise.race([operation(), cancelled, new Promise((_, reject) => {
         const arm = () => {
-          const armedAt = performance.now();
+          armedAt = performance.now();
           timer = setTimeout(() => {
             const elapsed = performance.now() - armedAt;
             if (elapsed - remaining > SLEEP_GAP_MS) {
               // Slept, not stalled: the backend slept too. Move the deadlines past
               // the gap and give the stream the same window again after wake.
-              progressDeadline += elapsed;
-              for (const [index, due] of voiceJobs) voiceJobs.set(index, due + elapsed);
+              shiftDeadlines(elapsed);
               arm();
               return;
             }
@@ -139,6 +144,13 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
         };
         arm();
       })]);
+      const elapsed = performance.now() - armedAt;
+      if (elapsed - remaining > SLEEP_GAP_MS) {
+        // A wake-up keep-alive can resolve the read before the overdue timer
+        // runs; shift the deadlines here too so the next read stays alive.
+        shiftDeadlines(elapsed);
+      }
+      return result;
     } finally {
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', abort);

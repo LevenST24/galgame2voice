@@ -4,9 +4,9 @@ import { streamChat } from '../frontend/src/ai.js';
 import { fakeClock, microtasks } from './helpers/adv_dom.mjs';
 
 async function setup(t, { policy = true, voiceBudget = 1000, idleTimeoutMs = 100 } = {}) {
-  const clock = fakeClock(), ends = [], chunks = [];
+  const clock = fakeClock(), ends = [], chunks = [], cleared = new Set();
   t.mock.method(globalThis, 'setTimeout', clock.setTimeout);
-  t.mock.method(globalThis, 'clearTimeout', clock.clearTimeout);
+  t.mock.method(globalThis, 'clearTimeout', id => { cleared.add(id); clock.clearTimeout(id); });
   t.mock.method(globalThis.performance, 'now', clock.now);
   let pending, signal, cancelled = 0, released = 0;
   const reader = {
@@ -33,12 +33,15 @@ async function setup(t, { policy = true, voiceBudget = 1000, idleTimeoutMs = 100
     tick: async ms => { clock.tick(ms); await microtasks(); },
     // The PC sleeps: no timer runs, then on wake the clock has jumped and every
     // overdue timer fires at once (Chrome/Edge on Windows keep counting in sleep).
-    sleep: async ms => {
+    sleep: async (ms, { beforeTimers } = {}) => {
       const overdue = [...clock.timers].filter(([, timer]) => timer.due <= clock.now() + ms)
         .sort((a, b) => a[1].due - b[1].due);
       for (const [id] of overdue) clock.timers.delete(id);
       clock.tick(ms);
-      for (const [, timer] of overdue) timer.fn();
+      if (beforeTimers) await beforeTimers();
+      for (const [id, timer] of overdue) {
+        if (!cleared.has(id)) timer.fn();
+      }
       await microtasks();
     },
     get signal() { return signal; }, get cancelled() { return cancelled; }, get released() { return released; },
@@ -205,6 +208,37 @@ test('a connection that died during the sleep still ends one idle window after w
   assert.equal(h.ends.length, 1);
   assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
   assert.equal(h.signal.aborted, true);
+});
+
+test('a wake-up keep-alive arriving before the overdue timer still shifts the reply deadline', async t => {
+  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
+  await h.sleep(240000, { beforeTimers: () => h.raw(': keep-alive\n\n') });
+  assert.equal(h.ends.length, 0, h.ends[0]?.error);
+  await h.tick(1000); await h.event('text', { delta_chinese: '醒了' });
+  await h.event('done', { chinese: '醒了' });
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].error, null);
+});
+
+test('a wake-up keep-alive arriving before the overdue timer preserves the active voice job lease', async t => {
+  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+  await h.event('voice_job', { index: 0, status: 'started' });
+  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
+  await h.sleep(240000, { beforeTimers: () => h.raw(': keep-alive\n\n') });
+  assert.equal(h.ends.length, 0, h.ends[0]?.error);
+  // 420s more awake work (450s total awake < 600s lease, but 690s wall clock > 600s).
+  for (let i = 0; i < 14; i++) {
+    await h.tick(30000);
+    assert.equal(h.ends.length, 0, h.ends[0]?.error);
+    await h.raw(': keep-alive\n\n');
+  }
+  await h.event('voice_job', { index: 0, status: 'finished' });
+  await h.event('audio_chunk', { line: 0, index: 0, audio_url: '/audio/cache/a.wav' });
+  await h.event('done', { chinese: '你好' });
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].error, null);
+  assert.equal(h.ends[0].audioUrls.length, 1);
 });
 
 test('a completed voice job releases the model budget and cannot be finished again to renew it', async t => {
