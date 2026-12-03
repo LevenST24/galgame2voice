@@ -508,6 +508,74 @@ async def test_failed_update_restores_the_old_folder_after_keeping_a_custom_voic
 
 
 @pytest.mark.asyncio
+async def test_overwrite_with_escaped_or_unc_weight_paths_does_not_probe_fs(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        v1 = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="第一版人设")
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        touched: list[str] = []
+        for method in ("is_file", "exists", "resolve"):
+            orig = getattr(Path, method)
+            def _spy(self, *a, _m=method, _orig=orig, **kw):
+                if any(tok in str(self).lower() for tok in ("attacker", "win.ini", "external_secret")):
+                    touched.append(f"{_m}:{self}")
+                    return self if _m == "resolve" else False
+                return _orig(self, *a, **kw)
+            monkeypatch.setattr(Path, method, _spy)
+
+        for bad_gpt in (r" \\attacker\share\x.ckpt", '"\\\\attacker\\share\\x.ckpt"', r"C:\Windows\win.ini", "../external_secret/evil.pth"):
+            upd = _make_package_bytes("zip", "alice", "爱丽丝", include_weights=False, weights=(bad_gpt, "sovits.pth"))
+            res = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=upd)
+            assert res.status_code == 422, res.text
+        assert touched == []
+    assert json.loads((root / "characters" / "爱丽丝" / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+
+
+@pytest.mark.asyncio
+async def test_batch_update_keeps_other_packages_voice_on_carried_weights(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    alice_v1 = _make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/", weights=("alice-e10.ckpt", "alice-e10.pth"))
+    bob_v1 = _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", weights=("bob.ckpt", "bob.pth"))
+    batch = io.BytesIO()
+    with zipfile.ZipFile(batch, "w") as out:
+        for payload in (
+            _make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/", weights=("alice-e15.ckpt", "alice-e15.pth")),
+            _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", system_prompt="新版鲍勃", weights=("bob.ckpt", "bob.pth")),
+        ):
+            with zipfile.ZipFile(io.BytesIO(payload)) as src:
+                for entry in src.namelist():
+                    out.writestr(entry, src.read(entry))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "alice.zip"}, content=alice_v1)).status_code == 200
+        assert (await client.post("/api/characters/import", params={"filename": "bob.zip"}, content=bob_v1)).status_code == 200
+        profiles = (await client.get("/api/voice/profiles")).json()["profiles"]
+        bob_id = next(p["id"] for p in profiles if p["name"] == "鲍勃")
+        put = await client.put(
+            f"/api/voice/profiles/{bob_id}",
+            json={
+                "gpt_weights_path": str(root / "characters" / "alice" / "alice-e10.ckpt"),
+                "sovits_weights_path": str(root / "characters" / "alice" / "alice-e10.pth"),
+            },
+        )
+        assert put.status_code == 200, put.text
+        res = await client.post("/api/characters/import", params={"filename": "both.zip", "overwrite": "1"}, content=batch.getvalue())
+        assert res.status_code == 200, res.text
+        profiles = {p["name"]: p for p in (await client.get("/api/voice/profiles")).json()["profiles"]}
+
+    assert (profiles["爱丽丝"]["gpt_weights_path"], profiles["爱丽丝"]["sovits_weights_path"]) == (
+        "characters/alice/alice-e15.ckpt", "characters/alice/alice-e15.pth",
+    )
+    assert (profiles["鲍勃"]["gpt_weights_path"], profiles["鲍勃"]["sovits_weights_path"]) == (
+        "characters/alice/alice-e10.ckpt", "characters/alice/alice-e10.pth",
+    )
+    assert (root / "characters" / "alice" / "alice-e10.ckpt").is_file()
+    assert (root / "characters" / "alice" / "alice-e10.pth").is_file()
+
+
+@pytest.mark.asyncio
 async def test_import_exceeding_size_limit_returns_413(tmp_path, monkeypatch):
     root, app = _setup_app(tmp_path, monkeypatch)
     await init_db()

@@ -46,6 +46,7 @@ from galgame2voice.services.character_manager import (
 from galgame2voice.services.character_voice_catalog import _move_folder, _resolved_path, get_character_voice_catalog
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.logger import describe_storage_error, sanitize_error_detail
+from galgame2voice.utils.path_guard import contains_traversal_payload
 
 MAX_IMPORT_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
 MAX_IMPORT_MEMBERS = 50000
@@ -536,6 +537,18 @@ async def _files_other_voices_use(folder_names: list[str], chars_dir: Path, char
     return await asyncio.to_thread(_scan)
 
 
+def _safe_relative_package_path(value: str) -> str | None:
+    """Return a clean package-relative POSIX path, or None before touching the filesystem."""
+    clean = re.sub(r"^[\s\"']+|[\s\"']+$", "", value)
+    if not clean or contains_traversal_payload(clean):
+        return None
+    norm = clean.replace("\\", "/")
+    path = Path(norm)
+    if path.is_absolute() or path.anchor or ":" in norm or not path.parts or ".." in path.parts:
+        return None
+    return path.as_posix()
+
+
 def _keep_left_out_files(target: Path, backup: Path, used_elsewhere: set[str], carried: set[Path]) -> None:
     """Link back from the backup the files the update left out that are still needed.
 
@@ -550,10 +563,12 @@ def _keep_left_out_files(target: Path, backup: Path, used_elsewhere: set[str], c
     named = set()
     if isinstance(raw, dict):
         for key in ("gpt_weights", "sovits_weights"):
-            if isinstance(value := raw.get(key), str) and (value := value.strip().strip("\"'")):
-                named.add(value)
+            if isinstance(value := raw.get(key), str) and (safe_rel := _safe_relative_package_path(value)):
+                named.add(safe_rel)
     root, old_root = target.resolve(), backup.resolve()
     for rel in named | used_elsewhere:
+        if _safe_relative_package_path(rel) is None:
+            continue
         dest, src = target / rel, backup / rel
         try:
             dest_path, src_path = dest.resolve(), src.resolve()
@@ -954,7 +969,11 @@ async def import_character_archive_file(
                                 ),
                             )
                         # Old files kept only for a custom voice must not hold the character on its old model.
-                        stale = [k for k in _VOICE_FILE_COLUMNS if _resolved_path(getattr(prof, k, None)) in carried]
+                        stale = [
+                            k for k in _VOICE_FILE_COLUMNS
+                            if (resolved := _resolved_path(getattr(prof, k, None))) in carried
+                            and resolved.is_relative_to(pkg.folder)
+                        ]
                         if stale:
                             d = await asyncio.to_thread(CharacterManager._resolve_package_profile_defaults, pkg)
                             fresh = {
