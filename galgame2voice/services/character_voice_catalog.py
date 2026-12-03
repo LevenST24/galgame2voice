@@ -121,7 +121,10 @@ def _check_reference_audio_length(ref_audio_path: str | None) -> None:
     if not found.is_file():
         return
     duration = probe_audio_duration_seconds(str(found))
-    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS:
+    # An MP3 without a gapless header is measured with the encoder's start delay and end padding,
+    # which some decoders trim: let a clip just over the limit through rather than refuse a good one.
+    slack = 0.15 if found.suffix.lower() == ".mp3" else 0.0
+    if duration is None or REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS + slack:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
