@@ -208,8 +208,11 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     assert pairs("我可能喜欢猫") == []
     assert pairs("我现在不喜欢猫了") == [("dislike_猫", "猫")]
     assert pairs("我喜欢上了布丁") == [("like_布丁", "布丁")]
+    assert pairs("我喜欢上了 Python") == [("like_Python", "Python")]
     assert pairs("这首歌太好听了，我喜欢上了！") == []
+    assert pairs("我喜欢上了……") == []
     assert pairs("我喜欢上你了") == []
+    assert pairs("我喜欢上你了……") == []
     assert pairs("我平时喜欢上她的歌") == [("like_她的歌", "她的歌")]
     assert pairs("我讨厌上你的当") == [("dislike_上你的当", "上你的当")]
     assert pairs("我讨厌上了年纪") == [("dislike_上了年纪", "上了年纪")]
@@ -220,10 +223,13 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
     assert pairs("我喜欢上海") == [("like_上海", "上海")]
     assert pairs("我喜欢上网") == [("like_上网", "上网")]
     assert pairs("我讨厌死你了") == []
+    assert pairs("我讨厌死你了～") == []
     assert pairs("我讨厌死了你") == []
     assert pairs("我讨厌死了下雨天") == [("dislike_下雨天", "下雨天")]
+    assert pairs("我讨厌死了 下雨天") == [("dislike_下雨天", "下雨天")]
     assert pairs("我喜欢死你了") == []
     assert pairs("我讨厌死了") == []
+    assert pairs("我讨厌死了……") == []
     assert pairs("我讨厌死亡") == [("dislike_死亡", "死亡")]
     assert pairs("我喜欢去学校旁边那家面馆吃面，我喜欢去学校旁边那家面馆吃粉") == [
         ("like_去学校旁边那家面馆吃面", "去学校旁边那家面馆吃面"),
@@ -232,8 +238,8 @@ def test_wording_around_a_like_does_not_change_the_thing(memory_service):
 
 
 @pytest.mark.parametrize("text", [
-    "我讨厌你啦", "我讨厌你！", "我讨厌你……", "我讨厌你～",
-    "我喜欢你", "我最喜欢您了", "其实我喜欢你很久了", "其实我喜欢你很久了吧", "我喜欢你好久了",
+    "我讨厌你啦", "我讨厌你啦……", "我讨厌你！", "我讨厌你……", "我讨厌你～",
+    "我喜欢你", "我最喜欢您了", "其实我喜欢你很久了", "其实我喜欢你很久了……", "其实我喜欢你很久了吧", "我喜欢你很久啦", "我喜欢你好久了",
 ])
 def test_feelings_about_the_character_are_not_saved_as_a_preference(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
@@ -246,6 +252,8 @@ def test_a_like_about_something_of_the_character_is_still_saved(memory_service):
 
 @pytest.mark.parametrize("text,expected", [
     ("我喜欢猫很多年了", [("like_猫", "猫")]),
+    ("我喜欢猫很多年了……", [("like_猫", "猫")]),
+    ("我喜欢猫很多年啦", [("like_猫", "猫")]),
     ("我喜欢猫很多年了吧", [("like_猫", "猫")]),
     ("我讨厌香菜好多年了", [("dislike_香菜", "香菜")]),
     ("我喜欢这首歌很久了", [("like_这首歌", "这首歌")]),
