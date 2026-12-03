@@ -90,6 +90,31 @@ def test_snapshots_in_one_clock_tick_keep_both(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("required", [False, True])
+# A clock once set ahead and then corrected; or a correct clock that falls back (CMOS reset).
+@pytest.mark.parametrize("earlier, later", [(datetime(2027, 6, 1, 12), datetime(2026, 12, 3, 12)),
+                                            (datetime(2026, 11, 1, 12), datetime(2020, 1, 1, 12))])
+def test_new_snapshot_survives_snapshots_dated_after_it(tmp_path, monkeypatch, required, earlier, later):
+    database = tmp_path / "chat.db"
+    database_fixture(database).close()
+
+    class Clock(datetime):
+        current = earlier
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(backups, "datetime", Clock)
+    for day in range(5):
+        Clock.current = earlier + timedelta(days=day)
+        assert backups.create_database_backup(database, required=True)
+    for day in range(3):
+        Clock.current = later + timedelta(days=day)
+        assert backups.create_database_backup(database, required=required).exists()
+    assert len(backups.list_database_backups(database)) == 5
+
+
+@pytest.mark.parametrize("required", [False, True])
 def test_failed_backup_does_not_prune_valid_snapshots(tmp_path, monkeypatch, required):
     database = tmp_path / "chat.db"
     database_fixture(database).close()
