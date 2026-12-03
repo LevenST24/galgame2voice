@@ -29,16 +29,8 @@ class SessionTurn(BaseModel):
 
 
 def render_system_template(tpl: str, character_name: str) -> str:
-    """Renders a system template string with character_name substitution."""
-    if "{character_name}" in tpl:
-        rendered = tpl.replace("{character_name}", character_name)
-        return rendered.replace("{{", "{").replace("}}", "}")
-    if "{" in tpl:
-        try:
-            return tpl.format(character_name=character_name)
-        except Exception:
-            return tpl.replace("{character_name}", character_name)
-    return tpl
+    """Fills in {character_name} and leaves every other brace as the player wrote it."""
+    return tpl.replace("{character_name}", character_name)
 
 
 def _is_duplicate_user_prompt(last_msg: dict[str, str] | None, prompt: str) -> bool:

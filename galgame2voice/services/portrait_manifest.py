@@ -650,7 +650,88 @@ def _validate_v3(
     return True, ""
 
 
-def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any]:
+_warned_missing_layers: set[Path] = set()
+
+
+def _prune_partners(entry: dict[str, Any], faces: dict[str, Any]) -> dict[str, Any]:
+    """Drops blink, mouth and combined frames that point at a dropped face; the base face stays."""
+    entry = dict(entry)
+    for field, required in (("blink", ("closed",)), ("mouth", ("closed", "open"))):
+        frames = entry.get(field)
+        if isinstance(frames, dict):
+            if any(frames.get(phase) not in faces for phase in required):
+                del entry[field]
+            elif "half" in frames and frames["half"] not in faces:
+                entry[field] = {k: v for k, v in frames.items() if k != "half"}
+    combined = entry.get("combinedFrames")
+    if isinstance(combined, dict):
+        kept = {k: v for k, v in combined.items() if v in faces}
+        if kept:
+            entry["combinedFrames"] = kept
+        else:
+            del entry["combinedFrames"]
+    return entry
+
+
+def _drop_missing_layers(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Drops looks, faces and frames whose layer file is missing, as whole-image packs drop missing sprites."""
+    missing = set()
+    for lid, layer in data["layers"].items():
+        path = root / layer["file"]
+        if not path.is_file():
+            missing.add(lid)
+            if path not in _warned_missing_layers:
+                _warned_missing_layers.add(path)
+                logger.warning("Portrait layer file missing in %s: %s", root, layer["file"])
+    if not missing:
+        return data
+
+    looks = {}
+    for look_key, look in data["looks"].items():
+        if missing.intersection(look["body"]):
+            continue
+        faces = {fid: entry for fid, entry in look["faces"].items() if not missing.intersection(entry["layers"])}
+        faces = {fid: _prune_partners(entry, faces) for fid, entry in faces.items()}
+        for entry in faces.values():
+            if isinstance(entry.get("blush"), list):
+                entry["blush"] = [lid for lid in entry["blush"] if lid not in missing]
+        selectable = [fid for fid, entry in faces.items() if entry.get("frameOnly") is not True]
+        if not selectable:
+            continue
+        new_look = {
+            **look,
+            "faces": faces,
+            "defaultFace": look["defaultFace"] if look["defaultFace"] in selectable else selectable[0],
+        }
+        if isinstance(look.get("blush"), list):
+            new_look["blush"] = [lid for lid in look["blush"] if lid not in missing]
+        if isinstance(look.get("fx"), dict):
+            new_look["fx"] = {name: [lid for lid in ids if lid not in missing] for name, ids in look["fx"].items()}
+        looks[look_key] = new_look
+    if not looks:
+        logger.warning("No drawable layered portrait look left in %s", root)
+        return None
+
+    outfits = {oid: o for oid, o in data["outfits"].items() if any(lk["outfit"] == oid for lk in looks.values())}
+    poses = {pid: p for pid, p in data["poses"].items() if any(lk["pose"] == pid for lk in looks.values())}
+    default_outfit = data["defaultOutfit"] if data["defaultOutfit"] in outfits else next(iter(outfits))
+    default_pose = data["defaultPose"]
+    if f"{default_pose}/{default_outfit}" not in looks:
+        default_pose = next(lk["pose"] for lk in looks.values() if lk["outfit"] == default_outfit)
+    return {
+        **data,
+        "defaultOutfit": default_outfit,
+        "defaultPose": default_pose,
+        "outfits": outfits,
+        "poses": poses,
+        "looks": looks,
+    }
+
+
+def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+    data = _drop_missing_layers(root, data)
+    if data is None:
+        return None
     default_outfit = data["defaultOutfit"]
     default_pose = data["defaultPose"]
 

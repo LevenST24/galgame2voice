@@ -630,7 +630,9 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # 小雲雀来海 (Kohibari Kurumi) - MeCab reads 来海 as ライウミ (raiumi)!
     (re.compile(r'小[雲云]雀来海'), 'こひばりくるみ'),
     (re.compile(r'小[雲云]雀'), 'こひばり'),
-    (re.compile(r'来海'), 'くるみ'),
+    # Skip 〜来 + 海 compounds (将来海外, 本来海, 未来海岸, 以来海, etc.),
+    # while keeping 来海 after unrelated kanji adverbs like 今日来海 / 最近来海 / 将来来海.
+    (re.compile(r'(?<![将未以従古元旧爾渡伝舶到往再飛襲招由])(?<!(?<![一-龥々])[本生外在近])来海'), 'くるみ'),
     # 星河輝耶 (Hoshikawa Kaguya) - MeCab reads 輝耶 as テル (teru)!
     (re.compile(r'星河[輝辉]耶'), 'ほしかわかぐや'),
     (re.compile(r'星河'), 'ほしかわ'),
@@ -730,21 +732,23 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
 
     # --- Visual Novel Kinship & Honorific Vocatives ---
     # お兄様 (Oniisama) - MeCab reads as オアニサマ (oanisama)!
-    (re.compile(r'お兄[様さま]'), 'おにいさま'),
+    (re.compile(r'お兄(?:様|さま)'), 'おにいさま'),
     # お兄 (Onii standalone) - MeCab reads as オアニ (oani)!
-    # Matches お兄 followed by punctuation, particles, or line boundary, not by さん/ちゃん/様
+    # Any お兄 (お兄の, お兄だって, お兄なんて, お兄へ…), but not お兄ちゃん/さん/ぃ (MeCab reads
+    # them right), お兄様/さま (rule above) or the compounds お兄貴/お兄上.
     (
         re.compile(
-            r'(?<![ぁ-んァ-ヶー\w])お兄(?=[？!！、,\s\.\?…～~っってはがをにともでよし]|って|にして|とか|なら|じゃ|相手|のか|から|まで|ぜ|$)(?!さん|ちゃん|様|さま)'
+            r'(?<![ぁ-んァ-ヶー\w])お兄(?!ちゃん|さん|様|さま|貴|上|ぃ)'
         ),
         'おにい'
     ),
     # お姉様 (Oneesama) - MeCab reads as オアネサマ (oanesama)!
-    (re.compile(r'お姉[様さま]'), 'おねえさま'),
+    (re.compile(r'お姉(?:様|さま)'), 'おねえさま'),
     # お姉 (Onee standalone) - MeCab reads as オアネ (oane)!
+    # Same exclusions as お兄.
     (
         re.compile(
-            r'(?<![ぁ-んァ-ヶー\w])お姉(?=[？!！、,\s\.\?…～~っってはがをにともでよし]|って|にして|とか|なら|じゃ|相手|のか|から|まで|ぜ|$)(?!さん|ちゃん|様|さま)'
+            r'(?<![ぁ-んァ-ヶー\w])お姉(?!ちゃん|さん|様|さま|貴|上|ぇ)'
         ),
         'おねえ'
     ),

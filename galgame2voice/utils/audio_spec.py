@@ -5,7 +5,7 @@ Provides:
 - AudioSpec dataclass (duration_s, sample_rate, channels)
 - AudioSpecCache LRU cache keyed by (resolved_path, mtime_ns, size)
 - Singleton _AUDIO_SPEC_CACHE (and _GLOBAL_AUDIO_SPEC_CACHE alias)
-- probe_audio_spec(path_or_bytes) with soundfile/wave and raw WAV RIFF header fallback
+- probe_audio_spec(path_or_bytes) with soundfile/wave and raw WAV RIFF, FLAC and MP3 header fallbacks
 - probe_audio_duration_seconds(path_or_bytes)
 - async_probe_audio_duration_seconds(path_or_bytes)
 - validate_reference_audio(path_or_bytes) enforcing the 3.0s ~ 10.0s hard constraint
@@ -99,7 +99,8 @@ def _parse_wav_chunks(
             if chunk_id == b"fmt ":
                 fmt = data[pos + 8 : pos + 8 + chunk_size]
             elif chunk_id == b"data":
-                data_len = chunk_size
+                # A streaming encoder leaves the size as 0xFFFFFFFF: count only what is there.
+                data_len = min(chunk_size, max(0, len(data) - pos - 8))
                 if include_data_bytes:
                     data_bytes = data[pos + 8 : pos + 8 + chunk_size]
                 break
@@ -160,6 +161,105 @@ def _probe_ogg_granule(data: bytes, suffix: str = ".ogg") -> AudioSpec | None:
     return None
 
 
+def _probe_flac_streaminfo(header: bytes) -> AudioSpec | None:
+    """Reads a FLAC file's length from STREAMINFO, the metadata block that must come first."""
+    if len(header) < 42 or header[:4] != b"fLaC" or header[4] & 0x7F != 0:
+        return None
+    info = int.from_bytes(header[18:26], "big")
+    rate = info >> 44
+    channels = ((info >> 41) & 0x7) + 1
+    total_samples = info & 0xFFFFFFFFF
+    if rate <= 0 or total_samples <= 0:  # 0 samples means the encoder did not know
+        return None
+    return AudioSpec(duration_s=total_samples / rate, sample_rate=rate, channels=channels)
+
+
+_MP3_SAMPLE_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+_MP3_KBPS_MPEG1 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+_MP3_KBPS_MPEG2 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+_MP3_MAX_PROBE_BYTES = 64 * 1024 * 1024
+_MP3_TRAILING_TAGS = (b"TAG", b"APETAGEX", b"LYRICS", b"ID3")
+
+
+def _mp3_frame(data: bytes, pos: int) -> tuple[int, int, int, int] | None:
+    """(frame_bytes, samples, sample_rate, channels) of an MPEG Layer III frame header at pos."""
+    if pos + 4 > len(data):
+        return None
+    h = int.from_bytes(data[pos : pos + 4], "big")
+    version = (h >> 19) & 3
+    bitrate_index = (h >> 12) & 15
+    rate_index = (h >> 10) & 3
+    if h >> 21 != 0x7FF or (h >> 17) & 3 != 1 or version == 1 or bitrate_index in (0, 15) or rate_index == 3:
+        return None
+    rate = _MP3_SAMPLE_RATES[version][rate_index]
+    samples = 1152 if version == 3 else 576
+    kbps = (_MP3_KBPS_MPEG1 if version == 3 else _MP3_KBPS_MPEG2)[bitrate_index]
+    size = samples // 8 * kbps * 1000 // rate + ((h >> 9) & 1)
+    return size, samples, rate, 1 if (h >> 6) & 3 == 3 else 2
+
+
+def _mp3_vbr_header_samples(data: bytes, pos: int, mpeg1: bool, channels: int, samples: int) -> int | None:
+    """Sample count from a Xing/Info or VBRI header in the first frame, encoder delay removed."""
+    side_info = (32 if channels == 2 else 17) if mpeg1 else (17 if channels == 2 else 9)
+    xing = pos + 4 + side_info
+    if data[xing : xing + 4] in (b"Xing", b"Info"):
+        flags = int.from_bytes(data[xing + 4 : xing + 8], "big")
+        if not flags & 1:
+            return None
+        total = int.from_bytes(data[xing + 8 : xing + 12], "big") * samples
+        lame = xing + 8 + 4 * bool(flags & 1) + 4 * bool(flags & 2) + 100 * bool(flags & 4) + 4 * bool(flags & 8)
+        if data[lame : lame + 4] in (b"LAME", b"Lavf", b"Lavc") and lame + 24 <= len(data):
+            delay_padding = int.from_bytes(data[lame + 21 : lame + 24], "big")
+            total -= (delay_padding >> 12) + (delay_padding & 0xFFF)
+        return total if total > 0 else None
+    vbri = pos + 4 + 32
+    if data[vbri : vbri + 4] == b"VBRI":
+        total = int.from_bytes(data[vbri + 14 : vbri + 18], "big") * samples
+        return total if total > 0 else None
+    return None
+
+
+def _probe_mp3_frames(data: bytes) -> AudioSpec | None:
+    """
+    Reads an MP3's length from a Xing/Info/VBRI header, or by walking its Layer III frames.
+    Gives up (None) when the stream does not parse cleanly to the end.
+    """
+    pos = 0
+    if data[:3] == b"ID3" and len(data) >= 10:
+        size = 0
+        for b in data[6:10]:
+            size = (size << 7) | (b & 0x7F)
+        pos = 10 + size + (10 if data[5] & 0x10 else 0)
+    # Skip leading padding to the first frame that is followed by another frame.
+    limit = min(len(data), pos + 64 * 1024)
+    while pos < limit:
+        first = _mp3_frame(data, pos)
+        if first is not None and (pos + first[0] >= len(data) or _mp3_frame(data, pos + first[0]) is not None):
+            break
+        pos += 1
+    else:
+        return None
+    _, samples, rate, channels = first
+    vbr_samples = _mp3_vbr_header_samples(data, pos, samples == 1152, channels, samples)
+    if vbr_samples is not None:
+        return AudioSpec(duration_s=vbr_samples / rate, sample_rate=rate, channels=channels)
+
+    total = 0
+    while True:
+        frame = _mp3_frame(data, pos)
+        if frame is None or frame[2] != rate:
+            break
+        if pos + frame[0] > len(data):  # last frame cut short
+            pos = len(data)
+            break
+        total += frame[1]
+        pos += frame[0]
+    rest = data[pos:]
+    if len(rest) >= 4 and not rest.startswith(_MP3_TRAILING_TAGS) and rest.strip(b"\x00"):
+        return None  # stopped in the middle of the stream: unsure how long it is
+    return AudioSpec(duration_s=total / rate, sample_rate=rate, channels=channels) if total else None
+
+
 def _spec_from_wave(w: Any) -> AudioSpec | None:
     """Constructs AudioSpec from an opened stdlib wave reader."""
     framerate = w.getframerate()
@@ -172,6 +272,20 @@ def _spec_from_wave(w: Any) -> AudioSpec | None:
             channels=channels,
         )
     return None
+
+
+def _spec_from_wave_within(w: Any, data_bytes: int) -> AudioSpec | None:
+    """Like _spec_from_wave, but counts only the frames the file holds after the data header.
+
+    ffmpeg writing to a pipe leaves the RIFF and data sizes as 0xFFFFFFFF; libsndfile then reads
+    to the end of the file, so do the same instead of reporting hours.
+    """
+    spec = _spec_from_wave(w)
+    block = w.getsampwidth() * w.getnchannels()
+    if spec is None or block <= 0 or w.getnframes() * block <= data_bytes:
+        return spec
+    frames = max(0, data_bytes) // block
+    return AudioSpec(duration_s=frames / spec.sample_rate, sample_rate=spec.sample_rate, channels=spec.channels)
 
 
 def _probe_soundfile(source: Any) -> AudioSpec | None:
@@ -201,8 +315,9 @@ def _probe_from_bytes(data: bytes) -> AudioSpec | None:
 
     # 2. Try stdlib wave
     try:
-        with wave.open(io.BytesIO(data), "rb") as w:
-            spec = _spec_from_wave(w)
+        buf = io.BytesIO(data)
+        with wave.open(buf, "rb") as w:
+            spec = _spec_from_wave_within(w, len(data) - buf.tell())
             if spec is not None:
                 return spec
     except (wave.Error, EOFError, struct.error, OSError):
@@ -277,11 +392,24 @@ class AudioSpecCache:
         suffix = p.suffix.lower()
         if suffix == ".wav":
             try:
-                with wave.open(str(p), "rb") as w:
-                    spec = _spec_from_wave(w)
+                with p.open("rb") as f, wave.open(f, "rb") as w:
+                    spec = _spec_from_wave_within(w, p.stat().st_size - f.tell())
                     if spec is not None:
                         return spec
             except (wave.Error, EOFError, struct.error, OSError):
+                pass
+
+        if suffix in (".flac", ".mp3"):
+            try:
+                with p.open("rb") as f:
+                    if suffix == ".flac":
+                        spec = _probe_flac_streaminfo(f.read(42))
+                    else:
+                        data = f.read(_MP3_MAX_PROBE_BYTES + 1)
+                        spec = _probe_mp3_frames(data) if len(data) <= _MP3_MAX_PROBE_BYTES else None
+                if spec is not None:
+                    return spec
+            except OSError:
                 pass
 
         if suffix in (".ogg", ".opus"):
@@ -356,12 +484,19 @@ async def async_probe_audio_duration_seconds(
 def _locate_reference_file(path: str | Path) -> Path | None:
     """
     Locates existing reference audio file. Prioritizes project_file() over current
-    working directory for relative paths to avoid dependency on process workdir.
+    working directory for relative paths to avoid dependency on process workdir,
+    and falls back to a moved GPT-SoVITS engine folder for missing engine clips.
     """
     p = Path(path)
     if p.is_absolute():
-        return p if p.is_file() else None
-    return project_file(p) or (p if p.is_file() else None)
+        found = p if p.is_file() else None
+    else:
+        found = project_file(p) or (p if p.is_file() else None)
+    if found is not None:
+        return found
+    from galgame2voice.utils.path_guard import find_moved_engine_file
+
+    return find_moved_engine_file(path)
 
 
 def validate_reference_audio(

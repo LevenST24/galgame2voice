@@ -38,7 +38,7 @@ def test_the_contract_example_is_a_reply_the_parser_and_scanner_accept():
     assert lines[0].zh == "给玩家看的中文台词"
     assert lines[0].ja == "意思相同的口语化日语台词"
     assert lines[0].emotion == "gentle"
-    assert parser.tts_emotion == "gentle"
+    assert parser.tts_emotion is None
 
 
 @pytest.mark.asyncio

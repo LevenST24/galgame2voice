@@ -37,5 +37,45 @@ python scripts/tools/compose_portrait_layers.py --coordinates coordinates.json -
 保留 `composition.json`，并将 `manifest.json` 或 `expressions.json` 中的宽高与导出结果对应。
 角色包中的图片仍是用户素材，单独分发；不随程序仓库或普通便携包发布。
 
+## `expressions.json` 写法
+
+导出的表情图放在 `portrait/<服装 id>/` 下，再在 `portrait/expressions.json` 中登记。最小可用示例：
+
+```json
+{
+  "default_costume": "uniform",
+  "costumes": {
+    "uniform": {
+      "name": "制服",
+      "icon": "🎒",
+      "sprites": {
+        "01": { "file": "01.png", "width": 351, "height": 1080 },
+        "02": { "file": "02.png", "width": 351, "height": 1080 },
+        "03": { "file": "03.png", "width": 351, "height": 1080 }
+      }
+    }
+  },
+  "faces": {
+    "01": { "label": "平常", "parts": [{ "romaji": "eyes_open" }], "blush": "03" },
+    "02": { "label": "微笑", "parts": [{ "romaji": "eyes_open" }] },
+    "03": { "label": "脸红", "parts": [{ "romaji": "eyes_open" }] }
+  },
+  "expression_sets": {
+    "gentle": [{ "id": "01", "strength": 2 }],
+    "happy": [{ "id": "02", "strength": 2 }, { "id": "01", "strength": 1 }],
+    "shy": [{ "id": "03", "strength": 2 }]
+  }
+}
+```
+
+- `costumes` 是对象，键为服装 id，也就是 `portrait/` 下的文件夹名；`name` 是显示名称，`icon` 可省略。
+  `sprites` 的键是表情编号，`file` 是该文件夹中的图片文件名，`width`/`height` 填导出结果的宽高。
+- `faces` 为每个表情编号写中文 `label`。`parts` 可省略，每项为 `{ "romaji": "部件名" }`，换表情时优先选部件相近的；
+  `blush` 可省略，指定好感度高时换用的脸红差分编号。
+- `expression_sets` 按情绪（`gentle`、`happy`、`shy`、`tsundere`、`cool`、`sad`、`angry`）列出表情编号，
+  `strength` 越大越优先。缺少的情绪退回 `gentle`，所以 `gentle` 最好写上。
+- `costumes`、`faces`、`expression_sets` 必须都是对象。缺少任意一项，或把 `costumes` 写成数组，
+  整个文件会被忽略，角色不显示立绘；图片不存在的编号会被跳过。
+
 图片接口的 URL 带有文件版本参数。重新导出后，新加载的角色清单会使用新的 URL，
 避免浏览器和预加载逻辑继续沿用同名旧 PNG。已经打开的网页需要重新加载角色或刷新页面。

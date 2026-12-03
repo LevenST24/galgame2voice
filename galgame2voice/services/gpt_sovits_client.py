@@ -14,6 +14,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any, AsyncGenerator
 
@@ -23,7 +24,7 @@ from galgame2voice.config import get_settings
 from galgame2voice.services.audio_identity import SourceFile, VoicePreparation, bind_audio_options, database_scope
 from galgame2voice.services.voice_resources import VoiceResourceGuard
 from galgame2voice.services.engine_supervisor import get_managed_launch_for_url, mark_engine_launch_ready
-from galgame2voice.utils.path_guard import resolve_existing_audio_path
+from galgame2voice.utils.path_guard import find_moved_engine_file, resolve_existing_audio_path
 
 from galgame2voice.utils.audio_spec import (
     PCM_32KHZ_16BIT_MONO_BYTE_RATE,
@@ -92,6 +93,8 @@ HEALTH_TIMEOUT = httpx.Timeout(connect=1.0, read=2.5, write=2.5, pool=2.5)
 # Failures of the connection itself. They depend on the address, not the path, so a
 # health probe that hits one does not try another path on the same address.
 HEALTH_CONNECTION_ERRORS = (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+# The player-engine watch only opens a TCP connection; see forget_models_if_engine_stopped.
+ENGINE_WATCH_CONNECT_TIMEOUT = 1.0
 
 ENDPOINT_SET_GPT_WEIGHTS = "/set_gpt_weights"
 ENDPOINT_SET_SOVITS_WEIGHTS = "/set_sovits_weights"
@@ -116,14 +119,37 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
     text = (detail or "").lower()
     if not text:
         return None
+    if any(k in text for k in ("defaultcpuallocator", "not enough memory", "can't allocate memory", "std::bad_alloc")):
+        return "电脑内存不足，语音没能合成。请关闭占用内存的程序，或缩短这句台词后再试。"
     if "out of memory" in text:
         return "语音引擎显存不足。请关闭其他占用显存的程序，或在「设置中心 → 语音服务 → 计算方式」改选「CPU 模式」后到「运行状态」重启引擎。"
-    if any(k in text for k in ("size mismatch", "loading state_dict", "missing key(s) in state_dict", "unexpected key(s) in state_dict")):
-        return "角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用）。请在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。"
+    if "底模缺失" in text:
+        return "语音引擎目录缺少 v3/v4 底模，无法加载该角色的 v3/v4 模型。请重新完整解压 GPT-SoVITS 整合包，或在「设置中心 → 语音服务」改选完整的引擎目录。"
+    # Engines older than the weights fail on the 2-byte version head (KeyError b'05')
+    # or, before heads existed, while unpickling the file.
+    if (any(k in text for k in ("size mismatch", "loading state_dict", "missing key(s) in state_dict", "unexpected key(s) in state_dict",
+                                "unpickling", "invalid load key", "head2version"))
+            or re.search(r"b'0\d'", text)):
+        return "角色模型权重与当前 GPT-SoVITS 引擎版本不匹配（常见于 v2、v2Pro、v3、v4 混用，或引擎版本过旧）。请升级 GPT-SoVITS 整合包，或在「设置中心 → 语音服务」改选与模型匹配的引擎目录，或在「角色与会话」切换兼容音色。"
     if any(k in text for k in ("3-10 second", "3~10", "3-10秒", "3～10")):
         return "参考音频时长不在 3–10 秒范围内，语音引擎已拒绝。请在「设置中心 → 角色与会话」更换 3–10 秒的参考音频或切换其他音色。"
+    if any(
+        k in text
+        for k in (
+            "format not recognised",
+            "unsupported encoding",
+            "unsupported format",
+            "unsupported audio",
+            "malformed file",
+            "unknown format",
+            "unimplemented format",
+        )
+    ):
+        return "语音引擎读不出这段参考音频（格式不受支持或文件已损坏），请转成 wav 后重新创建音色。"
     if any(k in text for k in ("no such file or directory", "filenotfounderror", "error opening", "cannot find the path")):
         return "语音引擎找不到所选音色的模型或参考音频文件（可能被移动、改名或删除）。请在「设置中心 → 角色与会话」重新选择音色、重新导入角色包，或重新创建自定义音色。"
+    if "is not supported" in text and "lang" in text:
+        return "语音引擎不认识这个音色的语言代码。请检查角色包 manifest.json 里情感的语言字段（lang），改为 ja、zh 或 en 后，在「设置中心 → 角色与会话」点「扫描」。"
     return None
 
 
@@ -199,6 +225,8 @@ class GptSovitsClient:
         self._endpoint_generation = 0
         self._model_state_revision = 0
         self.current_refer_audio: str | None = None
+        self._loaded_refer_source: SourceFile | None = None
+        self._prompt_refer_source: SourceFile | None = None
         self.current_refer_text: str | None = None
         self.current_refer_language: str | None = None
         self.last_switch_error: str | None = None
@@ -266,7 +294,7 @@ class GptSovitsClient:
         self._model_state_uncertain = True
         self.active_profile = None
         self.current_gpt_weights = self.current_sovits_weights = None
-        self._loaded_gpt_source = self._loaded_sovits_source = None
+        self._loaded_gpt_source = self._loaded_sovits_source = self._loaded_refer_source = self._prompt_refer_source = None
         self.current_refer_audio = self.current_refer_text = self.current_refer_language = None
         self.last_switch_error = None
 
@@ -416,6 +444,11 @@ class GptSovitsClient:
                 resp = await probe(ENDPOINT_CONTROL)
             except connection_errors:
                 raise
+            except httpx.ReadTimeout:
+                # Connected, but silent: api_v2 synthesizes on its only event loop and
+                # answers nothing else until the line is done. The engine is there.
+                return {"connected": False, "status": "busy", "url": base_url,
+                        "error": "ReadTimeout: engine accepted the connection but is busy"}
             except Exception:
                 resp = await probe("/")
 
@@ -445,6 +478,38 @@ class GptSovitsClient:
                 "url": base_url,
                 "error": f"{type(exc).__name__}: {exc}",
             }
+
+    async def forget_models_if_engine_stopped(self) -> None:
+        """Notice a player-run engine that holds a voice going away.
+
+        A package started on the same port answers /tts with its own default model,
+        so only a lost connection can tell the next line to load the character's
+        weights again. A bare TCP connect sends no HTTP request, so the engine's
+        console stays quiet. As in check_health, two failed connects in a row forget
+        the models. The app watches the engines it starts itself.
+        """
+        if self.server is not None or self.lock.locked():
+            return
+        if not (self.current_gpt_weights or self.current_sovits_weights):
+            return
+        base_url = self.base_url
+        if get_managed_launch_for_url(base_url) is not None:
+            return
+        generation = self._endpoint_generation
+        revision = self._model_state_revision
+        url = httpx.URL(base_url)
+        port = url.port or (443 if url.scheme == "https" else 80)
+        for _ in range(2):
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(url.host, port, happy_eyeballs_delay=0.25),
+                    ENGINE_WATCH_CONNECT_TIMEOUT,
+                )
+            except (OSError, asyncio.TimeoutError):
+                continue
+            writer.close()
+            return
+        self._observe_connection_loss(generation, revision)
 
     async def control(self, command: str = "restart") -> dict[str, Any]:
         """Sends control command to GPT-SoVITS service."""
@@ -521,10 +586,11 @@ class GptSovitsClient:
             return False
 
     def models_unchanged(self) -> bool:
-        """Whether local model files still match the revisions loaded by this client."""
-        return not self._model_state_uncertain and all(source is None or source == SourceFile.capture(path) for source, path in (
-            (self._loaded_gpt_source, self.current_gpt_weights),
-            (self._loaded_sovits_source, self.current_sovits_weights),
+        """Whether local model and reference files still match the revisions loaded by this client."""
+        return not self._model_state_uncertain and all(source is None or source == SourceFile.capture(path, audio=audio) for source, path, audio in (
+            (self._loaded_gpt_source, self.current_gpt_weights, False),
+            (self._loaded_sovits_source, self.current_sovits_weights, False),
+            (self._loaded_refer_source, self.current_refer_audio, True),
         ))
 
     def loads_new_weights(self, target: Any, force: bool = False) -> bool:
@@ -553,9 +619,12 @@ class GptSovitsClient:
         async with self.lock:
             generation = self._endpoint_generation
             refer_audio_path = await asyncio.to_thread(resolve_reference_audio_path, refer_audio_path)
+            source = await asyncio.to_thread(SourceFile.capture, refer_audio_path, audio=True)
             resp = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: refer_audio_path}, generation)
             if resp.status_code == 200:
                 self.current_refer_audio = refer_audio_path
+                self._loaded_refer_source = source
+                self._prompt_refer_source = source
                 self.current_refer_text = refer_text
                 self.current_refer_language = refer_language
                 return True
@@ -596,9 +665,13 @@ class GptSovitsClient:
                 self._loaded_gpt_source = source
         if rollback_refer and prev_spec.refer_audio_path:
             rollback_ref = resolve_reference_audio_path(prev_spec.refer_audio_path)
+            source = await asyncio.to_thread(SourceFile.capture, rollback_ref, audio=True)
             response = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: rollback_ref}, generation)
             if response.status_code != 200:
                 raise RuntimeError("参考音频回滚失败，请重新选择音色。")
+            self.current_refer_audio = rollback_ref
+            self._loaded_refer_source = source
+            self._prompt_refer_source = source
         self._model_state_uncertain = False
 
     async def switch_voice_profile(self, target: Any, force: bool = False) -> bool:
@@ -662,9 +735,12 @@ class GptSovitsClient:
 
             # Step 3: Reference Audio
             resolved_ref_audio = resolve_reference_audio_path(spec.refer_audio_path)
+            refer_source = await asyncio.to_thread(SourceFile.capture, resolved_ref_audio, audio=True)
+            # The engine caches the prompt by path, so a clip saved over the same file is sent again.
             is_same_refer = bool(
                 self.current_refer_audio
                 and self.current_refer_audio == resolved_ref_audio
+                and self._loaded_refer_source == refer_source
                 and self.current_refer_text == spec.refer_text
                 and self.current_refer_language == spec.refer_language
             )
@@ -675,8 +751,10 @@ class GptSovitsClient:
                     logger.error("Switch to '%s' failed at Step 3 (Refer Audio %s): %s. Initiating rollback...", spec.name, resolved_ref_audio, r3.text)
                     await self._rollback_weights(prev_spec, spec, rollback_sovits=True, rollback_gpt=True, rollback_refer=True)
                     return False
+                self._prompt_refer_source = refer_source
 
             self.current_refer_audio = resolved_ref_audio
+            self._loaded_refer_source = refer_source
             self.current_refer_text = spec.refer_text
             self.current_refer_language = spec.refer_language
             self.active_profile = target
@@ -720,10 +798,8 @@ class GptSovitsClient:
                 return ""
             try:
                 p = Path(raw)
-                if p.is_absolute():
-                    if p.is_file():
-                        return str(_safe_resolve_path(p))
-                    return raw
+                if p.is_absolute() and p.is_file():
+                    return str(_safe_resolve_path(p))
 
                 settings = get_settings()
                 char_dir = getattr(settings, "characters_dir", None)
@@ -738,6 +814,9 @@ class GptSovitsClient:
                     cand = base / p
                     if cand.is_file():
                         return str(_safe_resolve_path(cand))
+                moved = find_moved_engine_file(raw)
+                if moved is not None:
+                    return str(_safe_resolve_path(moved))
             except (OSError, ValueError):
                 pass
             return raw
@@ -823,13 +902,20 @@ class GptSovitsClient:
             return True
         return isinstance(exc, RuntimeError) and "status 5" in str(exc)
 
-    async def _validate_audio_options(self, opts: dict[str, Any]) -> None:
+    def _record_prompt_refer(self, source: SourceFile) -> None:
+        if not source.path:
+            return
+        self._prompt_refer_source = source
+        if self._loaded_refer_source is not None and self._loaded_refer_source.path == source.path:
+            self._loaded_refer_source = source
+
+    async def _validate_audio_options(self, opts: dict[str, Any], ref_audio_path: str | None = None) -> None:
         identity = opts["_audio_identity"]
         preparation = opts.get('_voice_preparation')
         if isinstance(preparation, VoicePreparation):
             await asyncio.to_thread(identity.validate_sources, opts, self)
             if not await asyncio.to_thread(identity.models_match, self):
-                await asyncio.to_thread(VoiceResourceGuard().check)
+                await asyncio.to_thread(VoiceResourceGuard(engine_url=self.base_url).check)
                 if identity.engine_url and identity.engine_url != self.base_url.rstrip('/'):
                     raise ValueError('语音引擎地址已改变，请重新选择音色后重试。')
                 target = {
@@ -848,6 +934,16 @@ class GptSovitsClient:
         # Hot URL swaps do not wait for the potentially long inference mutex.
         if identity.engine_url and identity.engine_url != self.base_url.rstrip("/"):
             raise ValueError("语音引擎地址已改变，请重新选择音色后重试。")
+        # /tts reuses the engine's cached prompt for the same path, so reload a clip saved over the cached one.
+        prompt_source = self._prompt_refer_source
+        if prompt_source is not None and identity.reference.path == prompt_source.path and identity.reference != prompt_source:
+            reload_path = ref_audio_path or self.current_refer_audio
+            if reload_path:
+                resp = await self._request_model_state(
+                    ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: reload_path}, self._endpoint_generation)
+                if resp.status_code != 200:
+                    raise ValueError(describe_sovits_api_error(resp.text) or "参考音频重新加载失败，请重新选择音色后重试。")
+                self._record_prompt_refer(identity.reference)
 
     async def synthesize(
         self,
@@ -874,7 +970,8 @@ class GptSovitsClient:
             while True:
                 attempt += 1
                 try:
-                    await self._validate_audio_options(opts)
+                    await self._validate_audio_options(opts, payload.get("ref_audio_path"))
+                    generation = self._endpoint_generation
                     t_synth_start = time.perf_counter()
                     req_client = None if (self.server is not None and hasattr(self.server, "handle_request")) else self._get_http_client()
                     self._inc_inflight(req_client)
@@ -889,6 +986,8 @@ class GptSovitsClient:
                         raise RuntimeError("TTS synthesis returned empty audio payload")
                     if not _is_wav_payload(resp.content):
                         raise RuntimeError(NON_AUDIO_RESPONSE_ERROR)
+                    if generation == self._endpoint_generation:
+                        self._record_prompt_refer(opts["_audio_identity"].reference)
                     if wav_is_silent(resp.content):
                         raise RuntimeError(SILENT_AUDIO_ERROR)
 
@@ -906,8 +1005,8 @@ class GptSovitsClient:
                 except Exception as exc:
                     if attempt <= retries and self._is_transient(exc):
                         logger.warning(
-                            "TTS transient failure (attempt %d/%d) for '%s...': %s — retrying",
-                            attempt, attempt + retries, cleaned_text[:20], exc,
+                            "TTS transient failure (attempt %d/%d, %d chars): %s — retrying",
+                            attempt, attempt + retries, len(cleaned_text), exc,
                         )
                         await asyncio.sleep(0.8 * attempt)
                         continue
@@ -922,10 +1021,13 @@ class GptSovitsClient:
         """Streams synthesis from in-process mock server (used in test suite stubs)."""
         async with self.lock:
             if options is not None:
-                await self._validate_audio_options(options)
+                await self._validate_audio_options(options, payload.get("ref_audio_path"))
+            generation = self._endpoint_generation
             resp = await self._request("POST", ENDPOINT_TTS, json_data=payload)
             if resp.status_code != 200:
                 raise RuntimeError(f"TTS synthesis failed with status {resp.status_code}: {resp.text}")
+            if options is not None and generation == self._endpoint_generation:
+                self._record_prompt_refer(options["_audio_identity"].reference)
             audio_bytes = resp.content
             if wav_is_silent(audio_bytes):
                 raise RuntimeError(SILENT_AUDIO_ERROR)
@@ -947,7 +1049,7 @@ class GptSovitsClient:
         try:
             async with self.lock:
                 if options is not None:
-                    await self._validate_audio_options(options)
+                    await self._validate_audio_options(options, payload.get("ref_audio_path"))
                 base_url = url.removesuffix(ENDPOINT_TTS)
                 before_launch = get_managed_launch_for_url(base_url)
                 generation = self._endpoint_generation
@@ -962,6 +1064,8 @@ class GptSovitsClient:
                             raise RuntimeError(
                                 f"TTS synthesis failed with status {resp.status_code}: {err_bytes.decode('utf-8', errors='ignore')[:300]}"
                             )
+                        if options is not None and generation == self._endpoint_generation:
+                            self._record_prompt_refer(options["_audio_identity"].reference)
                         first_upstream_chunk = True
                         async for chunk in resp.aiter_bytes(chunk_size=chunk_size):
                             if chunk:
@@ -1125,6 +1229,25 @@ async def reload_gpt_sovits_client_base_url(new_url: str) -> None:
     """Hot-updates the singleton's endpoint (called when settings console saves gpt_sovits_url)."""
     client = get_gpt_sovits_client()
     await client.set_base_url(new_url)
+
+
+ENGINE_WATCH_INTERVAL_SECONDS = 5.0
+
+
+async def watch_player_engine(
+    interval: float = ENGINE_WATCH_INTERVAL_SECONDS,
+    client: GptSovitsClient | None = None,
+) -> None:
+    """Runs for the app's lifetime; see GptSovitsClient.forget_models_if_engine_stopped."""
+    while True:
+        await asyncio.sleep(interval)
+        target = client if client is not None else _global_gpt_sovits_client
+        if target is None:
+            continue
+        try:
+            await target.forget_models_if_engine_stopped()
+        except Exception as exc:
+            logger.debug("Engine watch probe failed: %s", exc)
 
 
 async def close_gpt_sovits_client() -> None:

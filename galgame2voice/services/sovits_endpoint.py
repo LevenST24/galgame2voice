@@ -196,9 +196,11 @@ def _read_db_sovits_url_sync(db_path: str | None) -> str | None:
     try:
         if not os.path.isfile(db_path):
             return None
+        from galgame2voice.database.backups import sqlite_readonly_uri
+
         # Read-only open: never creates or mutates the database file.
         conn = sqlite3.connect(
-            f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0
+            sqlite_readonly_uri(Path(db_path).resolve()), uri=True, timeout=5.0
         )
         try:
             conn.row_factory = sqlite3.Row

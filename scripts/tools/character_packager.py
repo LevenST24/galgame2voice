@@ -35,6 +35,8 @@ if str(PROJECT_ROOT) not in sys.path:
 # E402: this import must follow the sys.path bootstrap above, otherwise the
 # script cannot find the package when it is executed directly from a checkout.
 from galgame2voice.schemas.character_manifest import (  # noqa: E402
+    manifest_json_error,
+    read_manifest_text,
     validate_character_package,
 )
 from galgame2voice.services.character_package_import import _resolve_folder_name  # noqa: E402
@@ -66,7 +68,7 @@ def cmd_validate(character_dir: Path) -> int:
     is_valid, errors = validate_character_package(char_dir)
     if is_valid:
         manifest_path = char_dir / "manifest.json"
-        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        data = json.loads(read_manifest_text(manifest_path))
         name = data.get("name", "Unknown")
         emotions_count = len(data.get("emotions", {}))
         print("[OK] 角色包验证通过!")
@@ -135,9 +137,6 @@ def cmd_install(zip_path: Path, target_dir: Path, force: bool = False) -> int:
             print("[ERROR] 压缩包内缺少根目录 manifest.json", file=sys.stderr)
             return 1
 
-        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-        char_name = data.get("name") or data.get("id") or "unnamed_character"
-
         if not force:
             is_valid, errors = validate_character_package(tmp_path)
             if not is_valid:
@@ -145,6 +144,13 @@ def cmd_install(zip_path: Path, target_dir: Path, force: bool = False) -> int:
                 for err in errors:
                     print(f"  - {err}", file=sys.stderr)
                 return 1
+
+        try:
+            data = json.loads(read_manifest_text(manifest_path))
+        except Exception as exc:
+            print(f"[ERROR] {manifest_json_error(exc)}", file=sys.stderr)
+            return 1
+        char_name = data.get("name") or data.get("id") or "unnamed_character"
 
         # The same folder name the in-app importer uses: no separators, .. or reserved names.
         final_dest = dest_base / _resolve_folder_name(str(char_name))
