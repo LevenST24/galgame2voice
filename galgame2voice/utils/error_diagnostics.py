@@ -903,14 +903,22 @@ def _diagnose_insufficient_balance(
     return None
 
 
+_GEMINI_429_MARKERS = (
+    "quota exceeded for metric",
+    "resource_exhausted",
+    "google.rpc.quotafailure",
+    "ai.google.dev/gemini-api/docs/rate-limits",
+)
+
+
 def _diagnose_gemini(
     raw_lower: str,
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    # Gemini words its per-minute and per-day request limits as "You exceeded your current quota";
-    # the money is fine, and the quotaId says which limit it was.
-    if status_code == 429 and "quota exceeded for metric" in raw_lower:
+    # Gemini words its per-minute and per-day request limits as "You exceeded your current quota"
+    # or "Resource has been exhausted"; the money is fine, and the quotaId says which limit it was.
+    if status_code == 429 and any(marker in raw_lower for marker in _GEMINI_429_MARKERS):
         if "perday" in raw_lower:
             return DiagnosticResult(
                 error_code="GEMINI_DAILY_LIMIT",
@@ -1096,7 +1104,9 @@ def _diagnose_provider_specific(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    if p_id == "gemini" or "generativelanguage.googleapis.com" in raw_lower or "googleapis.com" in raw_lower:
+    if p_id == "gemini" or any(
+        host in raw_lower for host in ("generativelanguage.googleapis.com", "googleapis.com", "ai.google.dev")
+    ):
         diag = _diagnose_gemini(raw_lower, status_code, sanitized_raw)
         if diag:
             return diag

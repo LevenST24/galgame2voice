@@ -50,6 +50,36 @@ PER_MINUTE_AND_DAY = _body(
 )
 NO_DETAILS = _body("generate_content_free_tier_requests", 10, [], details=False)
 
+SHORT_MESSAGE = (
+    "You exceeded your current quota, please check your plan and billing details. "
+    "For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits."
+)
+SHORT_NO_DETAILS = json.dumps(
+    [{"error": {"code": 429, "message": SHORT_MESSAGE, "status": "RESOURCE_EXHAUSTED"}}],
+    ensure_ascii=False,
+)
+SHORT_PER_DAY_DETAILS = json.dumps(
+    [{
+        "error": {
+            "code": 429,
+            "message": SHORT_MESSAGE,
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [{
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                "violations": [{
+                    "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                    "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                }],
+            }],
+        },
+    }],
+    ensure_ascii=False,
+)
+CLASSIC_RESOURCE_EXHAUSTED = json.dumps(
+    [{"error": {"code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED"}}],
+    ensure_ascii=False,
+)
+
 
 def _payload(body, provider_id):
     return chat_error_payload(
@@ -86,3 +116,35 @@ def test_openai_running_out_of_quota_still_says_top_up():
     payload = _payload(body, "openai")
     assert payload["diagnostic_code"] == "QUOTA_EXCEEDED"
     assert payload["retryable"] is False
+
+
+@pytest.mark.parametrize("provider_id", ["gemini", "custom"])
+@pytest.mark.parametrize(
+    ("body", "expected_code", "expected_retryable"),
+    [
+        (SHORT_NO_DETAILS, "GEMINI_RATE_LIMIT", True),
+        (SHORT_PER_DAY_DETAILS, "GEMINI_DAILY_LIMIT", False),
+    ],
+    ids=["short_no_details", "short_per_day_details"],
+)
+def test_gemini_resource_exhausted_without_metric_line_is_not_empty_balance(
+    body, provider_id, expected_code, expected_retryable,
+):
+    payload = _payload(body, provider_id)
+    assert payload["diagnostic_code"] == expected_code
+    assert payload["retryable"] is expected_retryable
+    assert "充值" not in payload["error"]
+
+
+def test_gemini_classic_resource_exhausted_and_relay_billing_429():
+    classic = _payload(CLASSIC_RESOURCE_EXHAUSTED, "gemini")
+    assert classic["diagnostic_code"] == "GEMINI_RATE_LIMIT"
+    assert classic["retryable"] is True
+    assert "充值" not in classic["error"]
+
+    relay_empty = _payload(
+        '{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}}',
+        "gemini",
+    )
+    assert relay_empty["diagnostic_code"] == "QUOTA_EXCEEDED"
+    assert relay_empty["retryable"] is False
