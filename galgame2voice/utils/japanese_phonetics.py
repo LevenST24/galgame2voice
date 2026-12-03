@@ -767,6 +767,30 @@ def normalize_galgame_names_and_readings(text: str) -> str:
     return result
 
 
+# Marks with no reading (♪, ☆, ♡, the blush mark ///, emoji) reach the engine as unknown
+# tokens and can come out as a glitch. Between two words they become a short pause.
+_UNSPOKEN_DECORATION_UNIT = (
+    r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?'
+    r'(?:\u200d[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?)*|\ufe0f)'
+)
+_RE_UNSPOKEN_DECORATION = re.compile(
+    rf'{_UNSPOKEN_DECORATION_UNIT}(?:[ \t]*{_UNSPOKEN_DECORATION_UNIT})*'
+)
+_WORD_TRAILING_MARKS = "ー々〜～"
+
+
+def _drop_unspoken_decoration(text: str) -> str:
+    def _replace(m: re.Match) -> str:
+        before = text[:m.start()].rstrip()
+        after = text[m.end():].lstrip()
+        before_stem = before.rstrip(_WORD_TRAILING_MARKS)
+        if before_stem and after and has_vocal_text(before_stem[-1]) and has_vocal_text(after[0]):
+            return "、"
+        return ""
+
+    return _RE_UNSPOKEN_DECORATION.sub(_replace, text)
+
+
 def normalize_japanese_for_tts(text: str) -> str:
     """
     Complete pre-synthesis Japanese text normalization pipeline:
@@ -787,6 +811,11 @@ def normalize_japanese_for_tts(text: str) -> str:
     # 3. Stage cues & bracket cleaner
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics
+    s = normalize_galgame_names_and_readings(s)
+    # 5. Symbols nobody reads aloud
+    s = _drop_unspoken_decoration(s)
+    s = _strip_japanese_laugh_w(s)
+    s = _RE_MULTI_SPACE.sub(" ", s)
     s = normalize_galgame_names_and_readings(s)
     return s.strip()
 
