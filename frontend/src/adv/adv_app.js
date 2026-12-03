@@ -286,7 +286,7 @@ export function mountAdv(dom, deps) {
       }
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
-        if (currentLine && player.isPresenting()) {
+        if (currentLine && player.isPresenting() && !player.hidden) {
           player.repaginate();
           textbox.reflow({ pageIndex: player.page });
         }
@@ -302,7 +302,7 @@ export function mountAdv(dom, deps) {
         paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume });
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
-      if (currentLine && player.isPresenting()) {
+      if (currentLine && player.isPresenting() && !player.hidden) {
         player.repaginate();
         textbox.reflow({ pageIndex: player.page });
       }
@@ -924,10 +924,13 @@ export function mountAdv(dom, deps) {
       else swap();
     } else if (changedOutfit) paint();
     if (changedLanguage && currentLine && player.isPresenting()) {
-      // Reflow presentation only; no activate/live announcement/acting/voice replay.
-      player.repaginate();
-      textbox.reflow({ pageIndex: player.page });
-      if (player.hidden) relayoutLine = currentLine;
+      if (player.hidden) {
+        relayoutLine = currentLine;
+      } else {
+        // Reflow presentation only; no activate/live announcement/acting/voice replay.
+        player.repaginate();
+        textbox.reflow({ pageIndex: player.page });
+      }
     }
     textbox.refreshSettings();
     if (backlog) {

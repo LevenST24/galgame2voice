@@ -396,6 +396,47 @@ for (const flow of ['resize', 'line_arrives', 'language']) {
     assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
   });
 }
+test('hidden window: opening and closing config panel without changing language keeps the page within the column', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const stage = h.app.stage.stage;
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: 'うん。' });
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  stage.querySelector('.adv-config-btn-cancel').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after cancel: ${primary.textContent}`);
+
+  // Previewing a language change, switching back, and saving must also keep the real width.
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  const sub = h.app.configPanel.controls.advSubtitleLanguage;
+  sub.value = 'ja'; sub.dispatchEvent({ type: 'change' });
+  sub.value = 'none'; sub.dispatchEvent({ type: 'change' });
+  stage.querySelector('.adv-config-btn-save').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after preview-and-save: ${primary.textContent}`);
+});
+test('hidden window: changing subtitle language on a later page keeps the current page on unhide', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const sub = h.app.stage.stage.querySelector('.adv-subtitle-text');
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: '今日はケーキを食べに行こう。美味しいらしいよ。' });
+  h.app.action('advance');
+  assert.equal(h.app.player.page, 1);
+  h.app.action('hide');
+  h.sessions[0].settings.advSubtitleLanguage = 'ja';
+  h.voiceMode(false);
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.equal(h.app.player.page, 1);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
+  assert.ok(sub.textContent.length > 0, 'subtitle should be rendered after unhide');
+});
 for (const flow of ['log', 'settings', 'log_to_settings']) {
   test(`resize under ${flow} reflows to normal pages once closed`, async t => {
     const { h, column, primary, sub } = setupResize(t);
