@@ -275,6 +275,25 @@ class TestDefaultAndOldAliasUseLinesMode:
         assert system.endswith(contract)
         json.loads(contract.splitlines()[1])
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("persona", [
+        '你是{character_name}。输出示例：\n{"lines": [{"zh": "早", "act": {"face": "微笑"}}]}',
+        "你是{character_name}。请称呼玩家为{{user}}",
+        "{{char}}是{{user}}的青梅竹马。",
+    ])
+    async def test_saved_persona_reaches_the_model_with_its_braces(self, temp_db_path, monkeypatch, persona):
+        """A persona saved in 角色人设 used to lose a brace of every {{ / }}: with {character_name}
+        they were collapsed, without it the whole text went through str.format."""
+        monkeypatch.setattr(context_builder, "_build_acting_menu", lambda name, outfit=None: None)
+        profile = SimpleNamespace(id=1, name="小夜", system_prompt=persona)
+        session = SimpleNamespace(user_id="user-1")
+
+        messages = await _build_ctx(temp_db_path, "persona-braces", active_profile=profile, session=session)
+
+        system = messages[0].content
+        assert system.startswith(persona.replace("{character_name}", "小夜") + "\n\n")
+        assert system.endswith(render_lines_contract(None))
+
 
 class TestLinesModeWiring:
     def test_helper_builds_the_menu_from_the_character_portrait(self, monkeypatch):
