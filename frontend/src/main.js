@@ -766,7 +766,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       saveState();
     } catch (e) {
       if (getSession(session.id) !== session || getActive() !== session) return;
-      showToast('加载更早消息失败：请恢复连接后向上滚动重试。', 'error');
+      showToast('加载更早消息失败：请恢复连接后点「加载更早的记录」重试。', 'error');
     } finally {
       session.loadingOlder = false;
       updateControls();
