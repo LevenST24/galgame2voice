@@ -143,3 +143,18 @@ test('pairSubtitle: a page does not open with the closing mark of the previous o
     assert.ok(!/^[」』）)！!？?]/u.test(pages[1]), pages[1]);
   }
 });
+
+test('paginate: 〜 is a break point like ～, so a word is not cut across pages', () => {
+  const fits = candidate => countGraphemes(candidate) <= 8;
+  for (const dash of ['〜', '～']) {
+    const text = `ねえねえ、聞いてよ${dash}もう本当に大変だったんだから${dash}！`;
+    const pages = paginate(text, fits);
+    assert.equal(pages.join(''), text);
+    assert.equal(pages[1], `聞いてよ${dash}`);
+  }
+});
+
+test('paginate: a run of 〜 is not left as a page of its own', () => {
+  const pages = paginate('あのね〜〜〜、今日はね〜', candidate => countGraphemes(candidate) <= 6);
+  assert.ok(pages.every(page => /[^〜、]/u.test(page)), JSON.stringify(pages));
+});
