@@ -1784,3 +1784,37 @@ test('a mouse click on a quick menu button hands focus back to the stage, so Spa
   voiceSwitch.dispatchEvent({ type: 'click', button: 0, detail: 1 });
   assert.equal(doc.activeElement, stage);
 });
+
+test('a mouse click on the quick menu model status button hands focus to the stage before opening model settings', async t => {
+  const focusWhenOpened = [];
+  const h = setup(t, {
+    voice: false,
+    settings: { advTextIntervalMs: 0 },
+    deps: doc => ({
+      onModelSettings: () => {
+        focusWhenOpened.push(doc.activeElement);
+      },
+    }),
+  });
+  const doc = globalThis.document;
+  const stage = h.app.stage.stage;
+  const statusBtn = stage.querySelector('.adv-qm-status');
+
+  h.start();
+  h.line(0, { zh: '第一句。' });
+  h.line(1, { zh: '第二句。' });
+  h.done();
+  await microtasks();
+
+  // Mouse click hands focus to the stage before the modal records previousFocus.
+  statusBtn.focus();
+  statusBtn.dispatchEvent({ type: 'click', button: 0, detail: 1 });
+  assert.ok(focusWhenOpened[0] === stage, 'focus moves to stage before opening model settings');
+  assert.ok(doc.activeElement === stage);
+
+  // Keyboard activation (detail 0) keeps focus on the model status button.
+  statusBtn.focus();
+  statusBtn.dispatchEvent({ type: 'click', button: 0, detail: 0 });
+  assert.ok(focusWhenOpened[1] === statusBtn);
+  assert.ok(doc.activeElement === statusBtn);
+});
