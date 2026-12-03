@@ -29,6 +29,8 @@ MODAL_PARTICLES_PATTERN = re.compile(
 )
 
 CLOSING_BRACKETS = set("」』\"'”’）)】]")
+_OPEN_CUE_BRACKETS = frozenset("（(【[〖〔")
+_CLOSE_CUE_BRACKETS = frozenset("）)】]〗〕")
 
 
 # Formulaic opening greetings in Japanese dialogue.
@@ -128,6 +130,20 @@ def ends_inside_number(text: str) -> bool:
     return bool(stripped) and _is_number_comma(stripped, len(stripped) - 1)
 
 
+def has_unclosed_cue_brackets(text: str) -> bool:
+    """True when a stage-cue bracket or paired '*' opened in text has not closed yet."""
+    bracket_depth = 0
+    in_asterisk = False
+    for ch in text:
+        if ch in _OPEN_CUE_BRACKETS:
+            bracket_depth += 1
+        elif ch in _CLOSE_CUE_BRACKETS and bracket_depth > 0:
+            bracket_depth -= 1
+        elif ch == "*":
+            in_asterisk = not in_asterisk
+    return bracket_depth > 0 or in_asterisk
+
+
 def split_japanese_sentences(
     text: str,
     is_first_chunk: bool = False,
@@ -177,19 +193,28 @@ def split_japanese_sentences(
         return [first_chunk] + subsequent
 
     curr = []
+    bracket_depth = 0
+    in_asterisk = False
     i = 0
     n = len(text)
     while i < n:
         c = text[i]
         curr.append(c)
-        if c in terminal_punct:
+        if c in _OPEN_CUE_BRACKETS:
+            bracket_depth += 1
+        elif c in _CLOSE_CUE_BRACKETS:
+            if bracket_depth > 0:
+                bracket_depth -= 1
+        elif c == "*":
+            in_asterisk = not in_asterisk
+        elif c in terminal_punct:
             while i + 1 < n and (text[i + 1] in terminal_punct or text[i + 1] in CLOSING_BRACKETS):
                 i += 1
                 curr.append(text[i])
             first_sent = "".join(curr).strip()
             if first_sent:
                 return _emit_first_and_remainder(first_sent, i + 1)
-        elif c in clause_punct and not _is_number_comma(text, i):
+        elif c in clause_punct and not bracket_depth and not in_asterisk and not _is_number_comma(text, i):
             while i + 1 < n and (text[i + 1] in clause_punct or text[i + 1] in CLOSING_BRACKETS):
                 i += 1
                 curr.append(text[i])
@@ -214,4 +239,5 @@ __all__ = [
     "is_short_salutation",
     "is_natural_clause_boundary",
     "ends_inside_number",
+    "has_unclosed_cue_brackets",
 ]
