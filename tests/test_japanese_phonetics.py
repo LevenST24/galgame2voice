@@ -318,6 +318,38 @@ def test_halfwidth_prolonged_mark_and_stage_cues_are_not_voiced():
     assert not TtsStreamPipeline.is_vocal_sentence("｡www")
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("よろしくね(・∀・)ノ", "よろしくね"),
+        ("おはようヽ(✿ﾟ▽ﾟ)ノ", "おはよう"),
+        ("ありがと(*ﾉωﾉ)", "ありがと"),
+        ("了解(｀・ω・´)ゞ", "了解"),
+        ("やったーヾ(≧▽≦*)o", "やったー"),
+        ("わーい＼(^o^)／", "わーい"),
+        ("(・∀・)ノートを見て", "ノートを見て"),
+        ("Σ(ﾟДﾟ)えっ", "えっ"),
+        ("∑(ﾟДﾟ)", ""),
+        ("えっ(゜ロ゜)", "えっ"),
+        ("Σ(゜ロ゜;)マジで", "マジで"),
+        ("(ロボ)が来た", "ロボが来た"),
+        ("おやすみ(っ´ω`c)", "おやすみ"),
+        ("(あっ)そうだ", "あっそうだ"),
+        ("ありがとう！( ´∀｀ )b", "ありがとう！"),
+        ("OK！d(^_^o)", "OK！"),
+        ("えへ(*´艸`*)", "えへ"),
+        ("m(_ _)m ごめんね", "ごめんね"),
+        ("ごめんなさいm(_ _;)m", "ごめんなさい"),
+        ("3m(メートル)", "3mメートル"),
+        ("and(^_^)", "and"),
+        ("(・∀・)bike", "bike"),
+    ],
+)
+def test_kaomoji_arms_are_not_read_aloud(text, expected):
+    # ノ / ゞ / ヾ around a kaomoji are its arms, not words for the engine to read.
+    assert normalize_japanese_for_tts(text) == expected
+
+
 def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     assert normalize_japanese_for_tts("お兄ちゃん（はぁと）") == "お兄ちゃん"
     assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "「知らない！」"
