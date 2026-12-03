@@ -32,6 +32,10 @@ def _learned_name(service, text):
     "我叫了个外卖", "我叫你别闹了。", "别叫我笨蛋！", "明天早上叫我起床", "你叫我干嘛？",
     "谁叫我是你哥呢", "你不可以叫我笨蛋", "以后别再叫我小鬼了", "再叫我一声哥哥", "叫我去买东西",
     "有事你叫我就行", "到了叫我就好。", "你叫我好了", "你叫我什么", "叫我怎么了",
+    "我叫外卖了", "我叫个车", "我叫车了", "我叫醒你了", "叫我早点睡", "叫我明天去学校", "叫我晚上去接你",
+    "叫我名字就好", "叫我全名", "叫我小名就行", "叫我小名可以吗", "我叫外卖去了", "你叫我有事吗？", "叫我有什么事",
+    "你喊我名字叫我干嘛", "她喊我的名字叫我过去",
+    "你把我名字叫错了", "你把我的名字叫成小红了", "我的名字叫错了", "我的名字叫得很好听",
 ])
 def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
@@ -40,7 +44,8 @@ def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
 @pytest.mark.parametrize("text,name", [
     ("我叫昂晴", "昂晴"), ("初次见面，我叫昂晴。", "昂晴"), ("以后你可以叫我昂晴店长。", "昂晴店长"),
     ("叫我翔太吧", "翔太"), ("以后叫我主人", "主人"), ("我叫做小明", "小明"),
-    ("别叫我笨蛋，我叫昂晴。", "昂晴"), ("我叫小明，有事你叫我就行", "小明"),
+    ("我叫早苗", "早苗"), ("我叫明日香", "明日香"), ("我叫车晓", "车晓"),
+    ("别叫我笨蛋，我叫昂晴。", "昂晴"), ("我叫小明，有事你叫我就行", "小明"), ("我叫有希", "有希"),
 ])
 def test_names_are_still_learned(memory_service, text, name):
     assert _learned_name(memory_service, text) == name
@@ -58,6 +63,7 @@ def test_words_after_a_name_are_not_part_of_it(memory_service, text, name):
 
 @pytest.mark.parametrize("text,name", [
     ("我叫小明，你叫我出来就行", "小明"), ("我叫昂晴，有事你叫我哈", "昂晴"), ("你可以叫我小明了吗？", "小明"),
+    ("我叫小明，你把我名字叫错了", "小明"),
 ])
 def test_a_nearby_call_me_phrase_keeps_the_name(memory_service, text, name):
     assert _learned_name(memory_service, text) == name
@@ -281,6 +287,18 @@ def test_a_like_that_only_points_at_something_is_not_stored(memory_service, text
 def test_a_like_that_names_what_it_points_at_is_stored(memory_service):
     facts = memory_service.extract_facts_heuristic("我喜欢这个游戏")
     assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("like_这个游戏", "这个游戏")]
+
+
+@pytest.mark.parametrize("text,name", [
+    ("我的名字叫小明", "小明"), ("我名字叫小明", "小明"), ("我的名字叫做林晓。", "林晓"), ("我名字是阿杰", "阿杰"),
+])
+def test_my_name_is_said_with_jiao(memory_service, text, name):
+    assert _learned_name(memory_service, text) == name
+
+
+@pytest.mark.parametrize("text", ["你知道我的名字叫什么吗", "我的名字叫什么来着"])
+def test_asking_what_my_name_is_learns_no_name(memory_service, text):
+    assert _learned_name(memory_service, text) is None
 
 
 @pytest.mark.parametrize("text,value", [
