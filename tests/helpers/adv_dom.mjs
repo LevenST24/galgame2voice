@@ -133,3 +133,21 @@ export function fakeClock() {
   };
 }
 export const microtasks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+// The fake DOM runs no CSS. A browser starts an opacity transition when a
+// sprite buffer turns visible; these stand in for those CSSTransitions and
+// finish when the test says so.
+export function fakeFades(elements) {
+  const fades = [];
+  for (const element of elements) {
+    element.getAnimations = () => {
+      if (element.style.transition === 'none' || !element.classList.contains('is-visible')) return [];
+      let resolve;
+      const fade = { element, transitionProperty: 'opacity', cancel() {} };
+      fade.finished = new Promise(done => { resolve = done; });
+      fade.finish = () => resolve(fade);
+      fades.push(fade);
+      return [fade];
+    };
+  }
+  return { finish(element) { for (const fade of fades) if (!element || fade.element === element) fade.finish(); } };
+}

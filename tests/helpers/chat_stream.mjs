@@ -23,6 +23,11 @@ export function fakeChatStream() {
         text = full;
         await this.event('text', { delta_chinese: delta });
       },
+      // The connection drops: the page's read fails the way a lost network does.
+      async drop() {
+        output.error(new TypeError('network error'));
+        await tick();
+      },
       async onEnd(full, meta = {}) {
         if (meta.error) {
           await this.event('error', { error: meta.error, error_code: meta.errorCode });

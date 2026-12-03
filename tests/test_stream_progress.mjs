@@ -8,9 +8,9 @@ async function setup(t, { policy = true, voiceBudget = 1000 } = {}) {
   t.mock.method(globalThis, 'setTimeout', clock.setTimeout);
   t.mock.method(globalThis, 'clearTimeout', clock.clearTimeout);
   t.mock.method(globalThis.performance, 'now', clock.now);
-  let pending, signal, cancelled = 0, released = 0;
+  let pending, fail, signal, cancelled = 0, released = 0;
   const reader = {
-    read: () => new Promise(resolve => { pending = resolve; }),
+    read: () => new Promise((resolve, reject) => { pending = resolve; fail = reject; }),
     async cancel() { cancelled++; pending?.({ done: true }); pending = null; },
     releaseLock() { released++; },
   };
@@ -28,7 +28,13 @@ async function setup(t, { policy = true, voiceBudget = 1000 } = {}) {
     complete({ done: false, value: new TextEncoder().encode(text) });
     await microtasks();
   };
-  return { clock, ends, chunks, stop, raw,
+  const drop = async error => {
+    const reject = fail; pending = null; fail = null;
+    assert.ok(reject, 'a reader owns the next packet');
+    reject(error);
+    await microtasks();
+  };
+  return { clock, ends, chunks, stop, raw, drop,
     event: (name, value) => raw(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`),
     tick: async ms => { clock.tick(ms); await microtasks(); },
     get signal() { return signal; }, get cancelled() { return cancelled; }, get released() { return released; },
@@ -108,6 +114,24 @@ test('timeout after partial text preserves the received reply despite continuing
   assert.match(h.ends[0].error, /已收到的台词保留在「对话记录」/);
   assert.doesNotMatch(h.ends[0].error, /重新发送/);
   assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
+});
+
+test('a dropped connection after lines arrived says the lines are kept, without asking to retry', async t => {
+  const h = await setup(t);
+  await h.event('line', { index: 0, zh: '早上好呀。', ja: 'おはよう。', emotion: 'happy' });
+  await h.drop(new TypeError('network error'));
+  assert.equal(h.ends.length, 1);
+  assert.match(h.ends[0].error, /已收到的台词保留在「对话记录」/);
+  assert.match(h.ends[0].error, /启动\.bat/);
+  assert.doesNotMatch(h.ends[0].error, /再试|重新发送/);
+  assert.equal(h.ends[0].cancelled, false);
+});
+
+test('a dropped connection before any line keeps the reconnect-and-retry guidance', async t => {
+  const h = await setup(t);
+  await h.drop(new TypeError('network error'));
+  assert.equal(h.ends.length, 1);
+  assert.equal(h.ends[0].error, '无法连接本机服务。请保留启动窗口；若已关闭，请双击「启动.bat」，然后刷新网页再试。');
 });
 
 test('manual stop during heartbeat-only waiting stays cancellation, with no timeout or retry', async t => {

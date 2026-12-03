@@ -90,6 +90,8 @@ export function createBacklog(container, deps = {}) {
   let replaySequence = 0;
   let activeReplayKey = null;
   let activeReplayButton = null;
+  // Line index of a replay started on the streaming reply, whose saved copy gets a new id.
+  let activeReplayLiveIndex = null;
   let activeRegeneration = null;
   const regenerationFeedback = new Map();
   const regenerationKey = (messageId, lineIndex) => `${messageId}:${lineIndex}`;
@@ -158,6 +160,7 @@ export function createBacklog(container, deps = {}) {
     activeReplayButton?.classList.remove('is-playing');
     activeReplayButton = null;
     activeReplayKey = null;
+    activeReplayLiveIndex = null;
     deps.stopOtherVoice?.();
     deps.audio?.stopLine?.({ fadeMs: 0 });
   }
@@ -205,6 +208,11 @@ export function createBacklog(container, deps = {}) {
       btn.title = '语音已过期或不可用';
       btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('aria-label', btn.title);
+    } else if (!hasPlayableChunks && status === 'pending') {
+      btn.disabled = true;
+      btn.title = '语音生成中';
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('aria-label', '语音生成中');
     } else if (!hasPlayableChunks) {
       btn.disabled = true;
       btn.title = '无语音';
@@ -244,7 +252,9 @@ export function createBacklog(container, deps = {}) {
     function refreshRepairButton(storedMessages) {
       const generating = activeRegeneration?.key === lineKey;
       const isExplicitEmpty = Array.isArray(msg.lines) && msg.lines.length === 0;
-      const needsRepair = !isExplicitEmpty && (replayBtn.disabled || getStatus() === 'failed') && isVoiceEnabled();
+      const status = getStatus();
+      const needsRepair = !isExplicitEmpty && status !== 'pending'
+        && (replayBtn.disabled || status === 'failed') && isVoiceEnabled();
       regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair);
       const voice = deps.getRecoveryVoice?.();
       regenerateBtn.textContent = generating ? '取消生成' : voice ? '用当前音色重新生成' : '选择音色';
@@ -390,6 +400,7 @@ export function createBacklog(container, deps = {}) {
       const thisReplay = replaySequence;
       activeReplayKey = lineKey;
       activeReplayButton = replayBtn;
+      activeReplayLiveIndex = msg === deps.getLiveMessage?.() ? line.index : null;
 
       replayBtn.classList.add('is-playing');
       let result;
@@ -413,6 +424,7 @@ export function createBacklog(container, deps = {}) {
         currentBtn.classList.remove('is-playing');
         activeReplayButton = null;
         activeReplayKey = null;
+        activeReplayLiveIndex = null;
         if (result === 'failed') {
           failedAudio.add(key);
           loadNotes.delete(key);
@@ -957,6 +969,11 @@ export function createBacklog(container, deps = {}) {
           const prevScrollHeight = listEl.scrollHeight;
           const prevScrollTop = listEl.scrollTop;
           const wasAtBottom = prevScrollHeight - prevScrollTop - listEl.clientHeight <= 20;
+          // The saved reply replaces the streaming one under a new id; keep its replay marked.
+          if (activeReplayLiveIndex !== null && event.message?.id != null) {
+            activeReplayKey = regenerationKey(event.message.id, activeReplayLiveIndex);
+          }
+          activeReplayLiveIndex = null;
 
           renderAll();
 
