@@ -13,9 +13,9 @@ from typing import Any
 from galgame2voice.services.tts_options import resolve_default_text_split_method
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.utils.audio_spec import describe_silent_audio_error
-from galgame2voice.utils.japanese_phonetics import has_vocal_text
+from galgame2voice.utils.japanese_phonetics import has_vocal_text, normalize_japanese_for_tts
 from galgame2voice.utils.logger import sanitize_error_detail
-from galgame2voice.services.gpt_sovits_client import SWITCH_TIMEOUT, TTS_TIMEOUT, clean_japanese_parentheses, describe_tts_synthesis_error
+from galgame2voice.services.gpt_sovits_client import SWITCH_TIMEOUT, TTS_TIMEOUT, describe_tts_synthesis_error
 from galgame2voice.utils.async_tasks import cancel_and_drain
 from galgame2voice.utils.profiler import ChatTurnProfiler
 
@@ -47,7 +47,7 @@ class TtsStreamPipeline:
         """Determines if a sentence contains speakable phonetic content."""
         if not sentence or not sentence.strip():
             return False
-        cleaned = clean_japanese_parentheses(sentence).strip()
+        cleaned = normalize_japanese_for_tts(sentence)
         return has_vocal_text(cleaned)
 
     def prepare_chunk_options(
