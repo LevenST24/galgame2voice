@@ -40,16 +40,29 @@ const ROWS = [
   ['.adv-title-screen .home-popover', 'font-size', 24, 12],
   ['.adv-title-screen .home-dropdown', 'font-size', 24, 12],
   ['.adv-title-screen .home-label', 'font-size', 22, 11],
+  ['.adv-title-screen .home-primary', 'font-size', 30, 13],
+  ['.home-recent-text', 'font-size', 26, 12],
   ['.home-recent-text > span', 'font-size', 22, 11],
+  ['.adv-title-screen .adv-title-slot-meta', 'font-size', 24, 12],
   ['.adv-title-slot-title', 'font-size', 21, 11],
   ['.adv-title-slot-date', 'font-size', 21, 11],
   ['.adv-title-screen .home-link', 'font-size', 26, 12],
   ['.adv-title-screen .home-option', 'font-size', 26, 12],
+  ['.home-step-copy b', 'font-size', 32, 13],
   ['.home-step-copy p', 'font-size', 23, 12],
   ['.adv-title-screen .home-step-button', 'font-size', 24, 12],
+  ['.adv-title-screen .home-text-only', 'font-size', 23, 12],
   ['.adv-title-screen .home-pill', 'height', 44, 32],
   ['.adv-title-screen .home-gear', 'height', 44, 32],
   ['.adv-title-screen .home-gear', 'width', 44, 32],
+];
+
+const HIERARCHY_PAIRS = [
+  ['.adv-title-screen .home-primary', '.adv-title-screen .home-link'],
+  ['.home-recent-text', '.home-recent-text > span'],
+  ['.adv-title-screen .adv-title-slot-meta', '.adv-title-slot-title'],
+  ['.adv-title-screen .adv-title-slot-meta', '.adv-title-slot-date'],
+  ['.home-step-copy b', '.home-step-copy p'],
 ];
 
 test('home screen text and buttons stay readable and tappable on a phone held sideways', () => {
@@ -63,6 +76,20 @@ test('home screen text and buttons stay readable and tappable on a phone held si
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test('phone floors keep primary titles and actions at least as large as paired secondary text', () => {
+  const inversions = [];
+  for (const [phone, u] of Object.entries(PHONES)) {
+    for (const [primary, secondary] of HIERARCHY_PAIRS) {
+      const primarySize = px(decls(primary)['font-size'], u);
+      const secondarySize = px(decls(secondary)['font-size'], u);
+      if (primarySize < secondarySize) {
+        inversions.push(`${phone}: ${primary} (${primarySize.toFixed(1)}px) < ${secondary} (${secondarySize.toFixed(1)}px)`);
+      }
+    }
+  }
+  assert.deepEqual(inversions, []);
 });
 
 test('home screen keeps its desktop sizes at 1920x1080', () => {
