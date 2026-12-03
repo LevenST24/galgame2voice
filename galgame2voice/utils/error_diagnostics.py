@@ -4,8 +4,9 @@ Intercepts provider HTTP errors, authentication failures, and network transport 
 translating them into user-friendly Chinese diagnostic recommendations.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import html
+import math
 import re
 from typing import Any
 from urllib.parse import urlsplit
@@ -140,6 +141,14 @@ class StreamTruncatedError(RuntimeError):
     ):
         super().__init__(message)
         self.stopped_on_length = stopped_on_length
+
+
+class RateLimitedError(RuntimeError):
+    """An HTTP 429 from the model provider, with the wait it asked for when it sent one."""
+
+    def __init__(self, message: str, *, retry_after_s: float | None = None):
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
 
 
 class ConfigurationSelectionError(ValueError):
@@ -287,6 +296,7 @@ def chat_error_payload(
             "retryable": is_retryable_diagnostic_code(diagnostic_code),
         }
     diag = diagnose_llm_error(exc, provider_id=provider_id, api_key_configured=api_key_configured)
+    diag = _with_retry_wait(diag, exc)
     diag_dict = diag.to_dict()
     return {
         "error": f"{diag.message}：{diag.guidance}",
@@ -297,6 +307,23 @@ def chat_error_payload(
         "action_zh": diag_dict["action_zh"],
         "retryable": diag_dict["retryable"],
     }
+
+
+def _with_retry_wait(diag: DiagnosticResult, exc: Exception | str | None) -> DiagnosticResult:
+    """Names the wait a rate-limited provider asked for, so the player knows when to resend."""
+    if not isinstance(exc, BaseException) or not normalize_diagnostic_code(diag.error_code).endswith("RATE_LIMIT"):
+        return diag
+    wait_s = next(
+        (e.retry_after_s for e in _unwrap_exception_chain(exc) if isinstance(e, RateLimitedError) and e.retry_after_s),
+        None,
+    )
+    if not wait_s:
+        return diag
+    wait = f"约 {math.ceil(wait_s)} 秒后重试"
+    guidance = diag.guidance.replace("请稍候重试", f"请{wait}", 1)
+    if wait not in guidance:
+        guidance = f"请{wait}。{guidance}"
+    return replace(diag, guidance=guidance)
 
 
 def _provider_display_name(provider_id: str | None) -> str:

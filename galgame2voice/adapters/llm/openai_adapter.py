@@ -19,6 +19,7 @@ from galgame2voice.adapters.base import (
     should_retry_network_error,
     stream_request_timeout,
     parse_retry_after,
+    retry_wait_outlasts_page,
     calculate_backoff_delay,
     parse_sse_lines,
     aclose_stream_context,
@@ -26,7 +27,7 @@ from galgame2voice.adapters.base import (
     is_html_response,
     is_json_response,
 )
-from galgame2voice.utils.error_diagnostics import WebpageEndpointError, is_out_of_balance
+from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError, is_out_of_balance
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
@@ -284,6 +285,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         from galgame2voice.security.url_guard import assert_llm_url_safe
         await assert_llm_url_safe(url, allow_private=allow_private)
 
+        retry_wait_s = 0.0
         for attempt in range(max_retries + 1):
             if attempt:
                 await assert_llm_url_safe(url, allow_private=allow_private)
@@ -323,8 +325,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 out_of_balance = response.status_code == 429 and is_out_of_balance(
                     error_body.decode("utf-8", errors="ignore")
                 )
-                if attempt < max_retries and not out_of_balance:
-                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                if attempt < max_retries and not out_of_balance and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
+                    retry_wait_s += delay
                     logger.warning(
                         "Streaming endpoint %s returned HTTP %d. Retrying (%d/%d) in %.2fs...",
                         url, response.status_code, attempt + 1, max_retries, delay
@@ -332,7 +335,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     await asyncio.sleep(delay)
                     continue
                 if response.status_code == 429:
-                    raise RuntimeError(f"Rate limit exceeded (429): {error_body.decode('utf-8', errors='ignore')}")
+                    raise RateLimitedError(
+                        f"Rate limit exceeded (429): {error_body.decode('utf-8', errors='ignore')}",
+                        retry_after_s=retry_after,
+                    )
                 raise RuntimeError(f"API returned status {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
 
             if response.status_code != 200:

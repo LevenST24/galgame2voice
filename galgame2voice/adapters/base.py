@@ -108,6 +108,18 @@ def calculate_backoff_delay(
     return min(max_delay, exp_backoff + jitter)
 
 
+# The page stops waiting for a silent reply after idleTimeoutMs (frontend/src/ai.js, 120 s).
+# A provider asking for a longer wait than this, or retries adding up past the total, are
+# reported at once so the player sees the rate-limit hint instead of a reply timeout.
+MAX_RETRY_AFTER_WAIT_S = 20.0
+MAX_TOTAL_RETRY_WAIT_S = 100.0
+
+
+def retry_wait_outlasts_page(retry_after: float | None, total_wait_s: float) -> bool:
+    """True when a streaming retry should not sleep: the provider asks too long, or the waits add up too far."""
+    return (retry_after is not None and retry_after > MAX_RETRY_AFTER_WAIT_S) or total_wait_s > MAX_TOTAL_RETRY_WAIT_S
+
+
 def extract_stream_token(chunk: dict[str, Any]) -> str | None:
     """
     Extracts delta text token from raw OpenAI or Anthropic streaming SSE JSON chunks.
