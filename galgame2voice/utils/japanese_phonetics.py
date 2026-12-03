@@ -556,7 +556,7 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # Same exclusions as お兄.
     (
         re.compile(
-            r'(?<![ぁ-んァ-ヶー\w])お姉(?!ちゃん|さん|様|さま|貴|上)'
+            r'(?<![ぁ-んァ-ヶー\w])お姉(?!ちゃん|さん|様|さま|貴|上|ぇ)'
         ),
         'おねえ'
     ),

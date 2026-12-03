@@ -138,6 +138,8 @@ def test_onii_and_onee_are_read_before_any_particle(line, expected):
     "お兄ぃ！",
     "お姉ちゃんの服",
     "お姉さん、ありがとう",
+    "お姉ぇ！",
+    "お姉ぇちゃん、待って！",
 ])
 def test_onii_and_onee_leave_compound_forms_alone(line):
     assert normalize_japanese_for_tts(line) == line
