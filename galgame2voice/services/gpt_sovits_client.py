@@ -148,6 +148,8 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
         return "语音引擎读不出这段参考音频（格式不受支持或文件已损坏），请转成 wav 后重新创建音色。"
     if any(k in text for k in ("no such file or directory", "filenotfounderror", "error opening", "cannot find the path")):
         return "语音引擎找不到所选音色的模型或参考音频文件（可能被移动、改名或删除）。请在「设置中心 → 角色与会话」重新选择音色、重新导入角色包，或重新创建自定义音色。"
+    if "is not supported" in text and "lang" in text:
+        return "语音引擎不认识这个音色的语言代码。请检查角色包 manifest.json 里情感的语言字段（lang），改为 ja、zh 或 en 后，在「设置中心 → 角色与会话」点「扫描」。"
     return None
 
 

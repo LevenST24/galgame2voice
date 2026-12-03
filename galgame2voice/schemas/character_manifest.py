@@ -23,6 +23,15 @@ from galgame2voice.text_encoding import decode_text
 CHARACTER_WORK_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CHARACTER_IDENTITY_MAX_LENGTH = 100
 
+# GPT-SoVITS api_v2 answers any other language with HTTP 400 on every line.
+SOVITS_LANGUAGES = frozenset({"auto", "auto_yue", "en", "zh", "ja", "yue", "ko", "all_zh", "all_ja", "all_yue", "all_ko"})
+_LANGUAGE_ALIASES = {
+    "jp": "ja", "japanese": "ja", "日文": "ja", "日语": "ja",
+    "cn": "zh", "zh-cn": "zh", "chinese": "zh", "中文": "zh",
+    "english": "en", "英文": "en", "英语": "en",
+}
+UNSUPPORTED_LANG_ERROR = "语言只能填 ja（日语）、zh（中文）、en（英语）等 GPT-SoVITS 支持的代码"
+
 
 def _forward_slashes(value: object) -> object:
     """Accept Windows-style separators ("refs\\gentle.wav") on every platform."""
@@ -53,6 +62,18 @@ class EmotionConfig(BaseModel):
     voice_params: VoiceParamsConfig | None = Field(default=None, description="Optional custom voice parameters for this emotion")
 
     _audio_separators = field_validator("audio", mode="before")(_forward_slashes)
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _engine_language(cls, value: object) -> object:
+        """Accept hand-written spellings ("jp", "日文", "JA") and refuse codes the engine would reject."""
+        if not isinstance(value, str):
+            return value
+        lang = value.strip().lower() or "ja"
+        lang = _LANGUAGE_ALIASES.get(lang, lang)
+        if lang not in SOVITS_LANGUAGES:
+            raise ValueError(UNSUPPORTED_LANG_ERROR)
+        return lang
 
 
 class CharacterManifest(BaseModel):
@@ -122,6 +143,9 @@ def manifest_schema_error(exc: Exception) -> str:
         for err in exc.errors():
             field = ".".join(str(part) for part in err.get("loc", ()))
             if field and field not in missing and field not in invalid:
+                reason = (err.get("ctx") or {}).get("error")
+                if str(reason) == UNSUPPORTED_LANG_ERROR:
+                    field = f"{field}（{reason}）"
                 (missing if err.get("type") == "missing" else invalid).append(field)
         parts = [
             *([f"缺少 {'、'.join(missing)}"] if missing else []),
