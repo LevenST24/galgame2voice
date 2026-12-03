@@ -31,6 +31,7 @@ from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.schemas.character_manifest import read_manifest_text
 from galgame2voice.services.character_identity import AmbiguousProfileName, DuplicateCharacterId, identity_key, select_profile
+from galgame2voice.services.character_identity import OWN_VOICE_SUFFIX, own_voice_name
 from galgame2voice.services.character_manager import (
     CharacterManager,
     CharacterPackage,
@@ -672,13 +673,9 @@ async def _rollback_and_rescan(
         pass
 
 
-# Appended to the user's own voice when a character package with the same name is kept beside it.
-OWN_VOICE_SUFFIX = "（自建）"
-
-
-def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, list[str]]]:
-    """Name, id and aliases from each staged manifest; a broken manifest is left to validation."""
-    found: list[tuple[str, list[str]]] = []
+def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, str, list[str]]]:
+    """Name, id, and id plus aliases from each staged manifest; a broken manifest is left to validation."""
+    found: list[tuple[str, str, list[str]]] = []
     for _folder, src_dir in staged:
         try:
             data = json.loads(read_manifest_text(src_dir / "manifest.json"))
@@ -689,7 +686,7 @@ def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, list[s
         raw_aliases = data.get("aliases")
         aliases = [a for a in raw_aliases if isinstance(a, str) and a.strip()] if isinstance(raw_aliases, list) else []
         package_id = data.get("id") if isinstance(data.get("id"), str) else ""
-        found.append((data["name"].strip(), [x for x in (package_id, *aliases) if x]))
+        found.append((data["name"].strip(), package_id, [x for x in (package_id, *aliases) if x]))
     return found
 
 
@@ -703,7 +700,7 @@ async def _own_voice_clashes(staged: list[tuple[str, Path]], char_mgr: Any) -> l
         rows = await cursor.fetchall()
     own_rows = [row for row in rows if char_mgr.get_character(row["name"]) is None]
     clashes: list[dict[str, Any]] = []
-    for name, aliases in identities:
+    for name, package_id, aliases in identities:
         if char_mgr.get_character(name) is not None:
             continue  # An update of an installed package keeps its own voice.
         rest = list(own_rows)
@@ -717,7 +714,10 @@ async def _own_voice_clashes(staged: list[tuple[str, Path]], char_mgr: Any) -> l
             rest = [r for r in rest if r["id"] != row["id"]]
             if all(c["profile_id"] != row["id"] for c in clashes):
                 clashes.append(
-                    {"package": name, "profile_id": row["id"], "profile_name": row["name"], "snap": dict(row)}
+                    {
+                        "package": name, "package_id": package_id,
+                        "profile_id": row["id"], "profile_name": row["name"], "snap": dict(row),
+                    }
                 )
     return clashes
 
@@ -730,11 +730,7 @@ async def _rename_own_voices(clashes: list[dict[str, Any]]) -> list[tuple[int, s
         taken = {identity_key(row["name"]) for row in await cursor.fetchall()}
         taken.update(identity_key(c["package"]) for c in clashes)
         for clash in clashes:
-            base = f"{clash['profile_name']}{OWN_VOICE_SUFFIX}"
-            new_name, n = base, 2
-            while identity_key(new_name) in taken:
-                new_name, n = f"{clash['profile_name']}（自建{n}）", n + 1
-            taken.add(identity_key(new_name))
+            new_name = own_voice_name(clash["profile_name"], taken)
             await conn.execute(
                 "UPDATE voice_profiles SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;",
                 (new_name, clash["profile_id"]),
@@ -743,6 +739,16 @@ async def _rename_own_voices(clashes: list[dict[str, Any]]) -> list[tuple[int, s
             clash["renamed_to"] = new_name
         await conn.commit()
     return renamed
+
+
+async def _claim_own_voices(clashes: list[dict[str, Any]]) -> None:
+    """Mark each clashing voice as the package's, so the rescan takes it over instead of keeping both."""
+    async with get_db() as conn:
+        for clash in clashes:
+            await conn.execute(
+                "UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (clash["package_id"], clash["profile_id"])
+            )
+        await conn.commit()
 
 
 _OWN_VOICE_COLS = (
@@ -762,6 +768,8 @@ async def _restore_own_voices(snapshots: list[dict[str, Any]]) -> None:
                 )
             except sqlite3.IntegrityError:
                 logger.warning("导入失败后无法恢复音色原名：%s", snap["name"])
+            await conn.execute("UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (snap.get("package_id"), snap["id"]))
+        await conn.commit()
 
 
 def _validate_placed_packages(mgr: Any, placed: list[Path], out_pkgs: list[CharacterPackage]) -> None:
@@ -854,6 +862,8 @@ async def import_character_archive_file(
                     snapshots.extend(c["snap"] for c in clashes)
                     if same_name == "keep_both":
                         await _rename_own_voices(clashes)
+                    else:
+                        await _claim_own_voices(clashes)
                 backup_root = settings.data_dir / "replaced_characters"
                 if occupants:
                     await asyncio.to_thread(
@@ -917,6 +927,16 @@ async def import_character_archive_file(
                                 "missing_voice_weights": await asyncio.to_thread(_package_missing_voice_weights, pkg),
                             }
                         )
+                    if same_name == "replace" and clashes:
+                        taken_ids = {item["profile_id"] for item in imported_items}
+                        unclaimed = [c for c in clashes if c["profile_id"] not in taken_ids]
+                        for clash in unclaimed:
+                            await conn.execute(
+                                "UPDATE voice_profiles SET package_id = ? WHERE id = ?;",
+                                (clash["snap"].get("package_id"), clash["profile_id"]),
+                            )
+                        if unclaimed:
+                            await conn.commit()
             except (_ImportValidationError, DuplicateCharacterId, HTTPException) as exc:
                 await await_protected(_undo())
                 raise HTTPException(422, str(getattr(exc, "detail", exc))) from exc
