@@ -717,19 +717,34 @@ test('live art refresh retains decoded art through replacement failure without a
   assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/old.png?exp=10000');
 });
 
+const multiFacePortrait = (prefix, query) => ({
+  enabled: true, defaultCostume: 'uniform',
+  costumes: [{ id: 'uniform', faceRect: { x: 0, y: 0, width: 400, height: 450 }, headAnchor: { x: 200, y: 0 } }],
+  sprites: {
+    uniform: {
+      smile: { file: `${prefix}-smile.png?${query}`, width: 800, height: 1600 },
+      happy: { file: `${prefix}-happy.png?${query}`, width: 800, height: 1600 },
+      shy: { file: `${prefix}-shy.png?${query}`, width: 800, height: 1600 },
+    },
+  },
+  faces: { smile: { primary: 'gentle' }, happy: { primary: 'happy' }, shy: { primary: 'shy' } },
+  expressionSets: { gentle: [{ id: 'smile' }], happy: [{ id: 'happy' }], shy: [{ id: 'shy' }] },
+});
+
 function expiringArt(t) {
-  // The renewal timer does not run while the PC sleeps, so each morning the next line's image is refused.
+  // The renewal timer does not run while the PC sleeps, so each morning the next expression's image is refused.
   const requests = [];
-  let night = 0;
+  let night = 0, lastEmotion = 'gentle';
+  const nextEmotion = () => (lastEmotion = lastEmotion === 'gentle' ? 'happy' : 'gentle');
   const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
     requests.push(refresh ? 'refresh' : 'load');
-    return portrait(`/art.png?exp=${2000000000 + night}&sig=s${night}`);
+    return multiFacePortrait('/art', `exp=${2000000000 + night}&sig=s${night}`);
   } });
   const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
   const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
   const status = h.app.stage.stage.querySelector('.adv-art-status');
   const morning = async (n, refreshOk = true) => {
-    night = n; h.start(`t${n}`); h.line(0); h.audioEvent(0, 'ready', `t${n}`);
+    night = n; h.start(`t${n}`); h.line(0, { emotion: nextEmotion() }); h.audioEvent(0, 'ready', `t${n}`);
     await settle(false); await settle(refreshOk);
     h.done(); h.app.action('advance');
   };
@@ -752,7 +767,9 @@ test('a renewal whose first paint is superseded by the next line still renews on
   const { h, requests, pump, settle, status, morning, setNight } = expiringArt(t);
   await pump(); await settle(true);
   // Morning 1: line 0 fails and triggers a renewal, then line 1 supersedes its apply before decode finishes.
-  setNight(1); h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  setNight(1);
+  h.start('t1'); h.line(0, { emotion: 'happy' }); h.audioEvent(0, 'ready', 't1');
+  h.line(1, { emotion: 'shy' }); h.audioEvent(1, 'ready', 't1');
   await settle(false);
   assert.deepEqual(requests, ['load', 'refresh']);
   // Advance to line 1 before the renewal's own sprite.apply resolves, making that apply stale.
@@ -771,14 +788,15 @@ test('a paint from the old manifest while renewal is in flight does not clear th
   let requests = 0, releaseRefresh;
   const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
     requests++;
-    if (!refresh) return portrait('/old.png?exp=2000000000');
-    return new Promise(resolve => { releaseRefresh = () => resolve(portrait('/bad.png?exp=2000000001')); });
+    if (!refresh) return multiFacePortrait('/old', 'exp=2000000000');
+    return new Promise(resolve => { releaseRefresh = () => resolve(multiFacePortrait('/bad', 'exp=2000000001')); });
   } });
   const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
   const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
   await pump(); await settle(true);
   // Line 0 fails and starts a renewal that is still awaiting the manifest.
-  h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  h.start('t1'); h.line(0, { emotion: 'happy' }); h.audioEvent(0, 'ready', 't1');
+  h.line(1, { emotion: 'shy' }); h.audioEvent(1, 'ready', 't1');
   await settle(false);
   assert.equal(requests, 2);
   // Line 1 paints cleanly from the still-installed old manifest before the renewal arrives.
