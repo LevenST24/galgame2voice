@@ -24,7 +24,7 @@ from typing import Any, AsyncGenerator
 import aiosqlite
 from anyio import CancelScope
 
-from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter, configured_reasoning_effort
+from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter, clean_model_name, configured_reasoning_effort
 from galgame2voice.adapters.registry import PROVIDER_PRESETS, get_llm_adapter, get_provider_preset
 from galgame2voice.database import crud
 from galgame2voice.database.models import MessageCreate
@@ -198,7 +198,7 @@ class ChatService:
             openai_default = PROVIDER_PRESETS["openai"]["default_chat_model"]
             if provider:
                 adapter = get_llm_adapter(provider, allow_private=allow_private)
-                chat_model = (provider.chat_model or "").strip()
+                chat_model = clean_model_name(provider.chat_model)
                 if not chat_model:
                     preset = get_provider_preset(provider.id)
                     chat_model = (
