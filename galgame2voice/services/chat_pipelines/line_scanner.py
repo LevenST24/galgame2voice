@@ -67,6 +67,24 @@ class ScanResult:
     trailing_text: str
 
 
+# Markdown bold (**真的**) is not part of a line: the textbox and the LOG would show the asterisks.
+# The first branch consumes ambiguous alnum**alnum...** spans unchanged so their closing ** cannot bridge into a later span.
+_RE_MARKDOWN_BOLD = re.compile(
+    r"(?<!\*)\*\*(?=[^\s*])"
+    r"(?:"
+    r"(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9]+(?: [A-Za-z0-9]+)*\*\*(?!\*)"
+    r"|"
+    r"(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+    r"((?:(?!\*\*).)+?)"
+    r"(?<=[^\s*])\*\*(?!\*)(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+    r")"
+)
+
+
+def _strip_markdown_bold(text: str) -> str:
+    return _RE_MARKDOWN_BOLD.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), text)
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -77,14 +95,15 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
         issues.append(f"non-object element at ordinal {ordinal} skipped: {type(obj).__name__}")
         return None, issues
 
-    raw_zh = obj.get("zh")
-    raw_ja = obj.get("ja")
+    # Some models keep the legacy field names inside a line; read them rather than drop the line.
+    raw_zh = obj.get("zh") if obj.get("zh") is not None else obj.get("chinese")
+    raw_ja = obj.get("ja") if obj.get("ja") is not None else obj.get("japanese")
 
     # Validate zh
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = raw_zh.strip()
+        zh = _strip_markdown_bold(raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -97,7 +116,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = raw_ja.strip()
+        ja = _strip_markdown_bold(raw_ja).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""
@@ -182,11 +201,13 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
-_RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
-_RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
+_RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|chinese|japanese|emotion)"\s*:\s*"')
+_RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
 _RE_BROKEN_NEXT_FIELD = re.compile(
-    r'\s*(?:,\s*"(?:zh|ja|emotion|act)"\s*(?!:)|,\s*(?:zh|ja|emotion|act)\s*:|"(?:zh|ja|emotion|act)"\s*:|,\s*\}\s*$)'
+    r'\s*(?:,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*(?!:)'
+    r'|,\s*(?:zh|ja|chinese|japanese|emotion|act)\s*:'
+    r'|"(?:zh|ja|chinese|japanese|emotion|act)"\s*:|,\s*\}\s*$)'
 )
 
 
@@ -381,9 +402,13 @@ class LineScanner:
         self._root_is_array: bool = False
         self._saw_lines_key: bool = False
         self._saw_flat_line_key: bool = False
-        # The root that just closed was one flat line object, so another '{' right after it
-        # (one object per line, without the lines wrapper) is the next line, not trailing text.
+        self._saw_tts_key: bool = False
+        self._saw_other_key: bool = False
+        # The root that just closed was one flat line object (or a lone tts object), so another '{'
+        # right after it is the next object, not trailing text.
         self._after_flat_line_root: bool = False
+        # The root that just closed held only tts, so a '[' right after it may open a lines array.
+        self._after_tts_root: bool = False
         self._root_chars: list[str] = []
 
         # String / escape tracking
@@ -462,13 +487,26 @@ class LineScanner:
         self._root_is_array = False
         self._saw_lines_key = False
         self._saw_flat_line_key = False
+        self._saw_tts_key = False
+        self._saw_other_key = False
         self._after_flat_line_root = False
+        self._after_tts_root = False
         self._root_chars = ["{"]
         self._phase = 1
 
     def _finish_flat_root_if_needed(self, emitted_lines: list[ScannedLine]) -> None:
         raw_chars = self._root_chars
         self._root_chars = []
+        if (
+            self._saw_tts_key
+            and not self._saw_lines_key
+            and not self._saw_flat_line_key
+            and not self._saw_other_key
+        ):
+            # {"tts": {...}} on its own, with the lines as the next object(s) or array.
+            self._after_flat_line_root = True
+            self._after_tts_root = True
+            return
         if self._saw_lines_key or not self._saw_flat_line_key:
             return
         raw_json = "".join(raw_chars)
@@ -518,6 +556,16 @@ class LineScanner:
                 ):
                     self.trailing_text = ""
                     self._enter_root_object()
+                    continue
+                if (
+                    c == "["
+                    and self._after_tts_root
+                    and not self.trailing_text.strip(" \t\r\n,")
+                ):
+                    self.trailing_text = ""
+                    self._after_flat_line_root = False
+                    self._after_tts_root = False
+                    self._phase = 4
                     continue
                 self.trailing_text += c
                 continue
@@ -896,6 +944,10 @@ class LineScanner:
                         self._saw_lines_key = True
                         self._root_chars = []
                         self.format = "lines"
+                    elif key == "tts":
+                        self._saw_tts_key = True
+                    elif key not in ("zh", "ja"):
+                        self._saw_other_key = True
                     self._waiting_colon = True
                 else:
                     self._key_chars.append(c)
@@ -945,6 +997,8 @@ class LineScanner:
                 if key in ("zh", "ja") and c == '"':
                     self._saw_flat_line_key = True
                     self.format = "lines"
+                elif key in ("zh", "ja"):
+                    self._saw_other_key = True
                 self._in_other_val = True
                 self._other_obj_depth = 1 if c == "{" else 0
                 self._other_arr_depth = 1 if c == "[" else 0

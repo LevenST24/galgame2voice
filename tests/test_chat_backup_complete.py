@@ -225,3 +225,62 @@ async def test_import_sanitizes_invalid_act_values_without_dropping_lines(tmp_pa
         backup = (await client.get("/api/chat/export")).json()
         session = next(s for s in backup["sessions"] if s["id"] == "s_import_invalid_act")
         assert session["messages"][1]["lines"] == expected_lines
+
+
+@pytest.mark.asyncio
+async def test_character_name_survives_import_before_characters_are_installed(tmp_path, monkeypatch):
+    # New PC: the chat backup goes in before the character packs, so no voice matches yet.
+    db = await _init_backup_db(tmp_path, monkeypatch, "fresh.db")
+    session_id = "s_import_0123456789abcdef_0"
+    backup_session = {
+        "id": session_id, "title": "和宁宁的约会", "characterName": "绫地宁宁",
+        "settings": {"temperature": 0.7, "voiceProfileId": None},
+        "messages": [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好呀。"}],
+    }
+    async with _app_client() as client:
+        imported = await client.post("/api/chat/import", json={"sessions": [backup_session]})
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["restored_sessions"] == []
+        # Opening the chat saves the browser's settings, which know nothing of the name.
+        saved = await client.post("/api/chat/sessions", json={
+            "id": session_id, "title": "和宁宁的约会", "voice_profile_id": None,
+            "settings": {"temperature": 0.9, "voiceProfileId": None}})
+        assert saved.status_code == 200, saved.text
+        listed = (await client.get("/api/chat/sessions")).json()["sessions"]
+        assert "characterName" not in next(s for s in listed if s["id"] == session_id)["settings"]
+        async with get_db(db) as conn, immediate_transaction(conn):
+            await conn.execute(
+                "INSERT INTO voice_profiles (name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text) "
+                "VALUES ('绫地宁宁', 'g.ckpt', 's.pth', 'r.wav', 'x')")
+        exported = (await client.get("/api/chat/export")).json()
+    session = next(s for s in exported["sessions"] if s["id"] == session_id)
+    assert session.get("characterName") == "绫地宁宁"
+    assert "characterName" not in session["settings"]
+    assert session["settings"]["temperature"] == 0.9
+
+
+@pytest.mark.asyncio
+async def test_binding_without_settings_clears_character_name_hint(tmp_path, monkeypatch):
+    db = await _init_backup_db(tmp_path, monkeypatch, "bind_no_settings.db")
+    session_id = "s_import_fedcba9876543210_0"
+    backup_session = {
+        "id": session_id, "title": "和宁宁的约会", "characterName": "绫地宁宁",
+        "settings": {"temperature": 0.7, "voiceProfileId": None},
+        "messages": [{"role": "user", "content": "你好"}],
+    }
+    async with _app_client() as client:
+        assert (await client.post("/api/chat/import", json={"sessions": [backup_session]})).status_code == 200
+        async with get_db(db) as conn, immediate_transaction(conn):
+            cur = await conn.execute(
+                "INSERT INTO voice_profiles (name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text) "
+                "VALUES ('夏目', 'g.ckpt', 's.pth', 'r.wav', 'x')")
+            natsume_id = cur.lastrowid
+        # Bind the session to another character without resending settings, then delete that voice.
+        bound = await client.post("/api/chat/sessions", json={"id": session_id, "voice_profile_id": natsume_id})
+        assert bound.status_code == 200, bound.text
+        async with get_db(db) as conn:
+            assert await crud.delete_voice_profile(conn, natsume_id)
+        exported = (await client.get("/api/chat/export")).json()
+    session = next(s for s in exported["sessions"] if s["id"] == session_id)
+    assert "characterName" not in session
+

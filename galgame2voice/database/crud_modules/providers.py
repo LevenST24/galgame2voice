@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import aiosqlite
 
+from galgame2voice.adapters.base import clean_base_url
 from galgame2voice.database.models import (
     ProviderCreate,
     ProviderInDB,
@@ -75,7 +76,7 @@ def same_url_origin(url_a: str | None, url_b: str | None) -> bool:
     origins = []
     for raw in (url_a, url_b):
         try:
-            p = urlparse(str(raw or "").strip())
+            p = urlparse(clean_base_url(raw))
             port = p.port
         except ValueError:
             return False

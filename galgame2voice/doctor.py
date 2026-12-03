@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from galgame2voice.config import Settings, get_settings, require_settings
+from galgame2voice.database.backups import sqlite_readonly_uri
 from galgame2voice.database.session import get_database_path
 from galgame2voice.security.auth import LOCAL_ONLY_HOSTS, is_auth_disabled, is_local_only_host
 from galgame2voice.services.sovits_endpoint import resolve_sovits_url
@@ -175,7 +176,7 @@ def check_database(settings: Settings) -> List[Check]:
 
     try:
         connection = sqlite3.connect(
-            f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True
+            sqlite_readonly_uri(Path(db_path).resolve()), uri=True
         )
     except sqlite3.Error as exc:
         return [

@@ -21,6 +21,10 @@ from galgame2voice.database.session import immediate_transaction
 
 logger = logging.getLogger("galgame2voice.database.crud_modules.sessions")
 
+# settings_json key holding an imported backup's character name while no installed voice matched it.
+# The browser never sends it, so a settings save carries it over until the session is bound.
+CHARACTER_NAME_HINT = "characterName"
+
 __all__ = [
     "DEFAULT_TOKEN_BUDGET",
     "get_or_create_session",
@@ -109,6 +113,28 @@ async def get_session(conn: aiosqlite.Connection, session_id: str) -> SessionRes
     return SessionResponse(**dict(row))
 
 
+def _keep_character_name_hint(old_json: str | None, new_json: str) -> str:
+    try:
+        old, new = json.loads(old_json or "{}"), json.loads(new_json)
+    except (TypeError, ValueError):
+        return new_json
+    hint = old.get(CHARACTER_NAME_HINT) if isinstance(old, dict) else None
+    if not isinstance(hint, str) or not isinstance(new, dict) or CHARACTER_NAME_HINT in new:
+        return new_json
+    return json.dumps({**new, CHARACTER_NAME_HINT: hint}, ensure_ascii=False)
+
+
+def _drop_character_name_hint(raw_json: str | None) -> str | None:
+    try:
+        data = json.loads(raw_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or CHARACTER_NAME_HINT not in data:
+        return None
+    data.pop(CHARACTER_NAME_HINT)
+    return json.dumps(data, ensure_ascii=False)
+
+
 async def upsert_session(
     conn: aiosqlite.Connection,
     session_id: str,
@@ -143,9 +169,19 @@ async def upsert_session(
         if custom_system_prompt is not None:
             updates.append("custom_system_prompt = ?")
             params.append(custom_system_prompt)
+        bound = voice_profile_id if voice_profile_id is not None or update_voice_binding else row["voice_profile_id"]
         if settings_json is not None:
+            if bound is None:
+                settings_json = _keep_character_name_hint(row["settings_json"], settings_json)
+            else:
+                settings_json = _drop_character_name_hint(settings_json) or settings_json
             updates.append("settings_json = ?")
             params.append(settings_json)
+        elif bound is not None:
+            cleaned = _drop_character_name_hint(row["settings_json"])
+            if cleaned is not None:
+                updates.append("settings_json = ?")
+                params.append(cleaned)
         params.append(session_id)
         async with immediate_transaction(conn):
             await conn.execute(f"UPDATE sessions SET {', '.join(updates)} WHERE id = ?;", params)
@@ -318,6 +354,25 @@ async def delete_message(conn: aiosqlite.Connection, message_id: int) -> None:
     """Deletes a message by its ID."""
     async with immediate_transaction(conn):
         await conn.execute("DELETE FROM messages WHERE id = ?;", (message_id,))
+
+
+async def get_reply_for_user_message(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    user_message_id: int,
+) -> MessageResponse | None:
+    """Returns the saved assistant reply linked to a user message in this session, if any."""
+    conn.row_factory = aiosqlite.Row
+    cursor = await conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE session_id = ? AND role = 'assistant' AND reply_to_message_id = ?
+        ORDER BY id ASC LIMIT 1;
+        """,
+        (session_id, user_message_id),
+    )
+    row = await cursor.fetchone()
+    return MessageResponse(**dict(row)) if row else None
 
 
 async def lookup_turn_reply(

@@ -90,6 +90,31 @@ def test_snapshots_in_one_clock_tick_keep_both(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("required", [False, True])
+# A clock once set ahead and then corrected; or a correct clock that falls back (CMOS reset).
+@pytest.mark.parametrize("earlier, later", [(datetime(2027, 6, 1, 12), datetime(2026, 12, 3, 12)),
+                                            (datetime(2026, 11, 1, 12), datetime(2020, 1, 1, 12))])
+def test_new_snapshot_survives_snapshots_dated_after_it(tmp_path, monkeypatch, required, earlier, later):
+    database = tmp_path / "chat.db"
+    database_fixture(database).close()
+
+    class Clock(datetime):
+        current = earlier
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(backups, "datetime", Clock)
+    for day in range(5):
+        Clock.current = earlier + timedelta(days=day)
+        assert backups.create_database_backup(database, required=True)
+    for day in range(3):
+        Clock.current = later + timedelta(days=day)
+        assert backups.create_database_backup(database, required=required).exists()
+    assert len(backups.list_database_backups(database)) == 5
+
+
+@pytest.mark.parametrize("required", [False, True])
 def test_failed_backup_does_not_prune_valid_snapshots(tmp_path, monkeypatch, required):
     database = tmp_path / "chat.db"
     database_fixture(database).close()
@@ -109,6 +134,27 @@ def test_failed_backup_does_not_prune_valid_snapshots(tmp_path, monkeypatch, req
     assert backups.list_database_backups(database) == [original]
     assert original.read_bytes() == before
     assert not list(original.parent.glob(".pending_*"))
+
+
+def test_snapshot_and_restore_copies_left_by_a_closed_window_are_removed(tmp_path):
+    """Closing the window mid-snapshot leaves a full database copy nothing else removes."""
+    database = tmp_path / "chat.db"
+    database_fixture(database).close()
+    assert backups.create_database_backup(database)
+    hour_ago = datetime.now().timestamp() - 3700
+    stale = [tmp_path / "backups" / ".pending_deadbeef", tmp_path / ".restore_deadbeef"]
+    for leftover in stale:
+        leftover.write_bytes(b"x" * 1024)
+        os.utime(leftover, (hour_ago, hour_ago))
+    # A copy still being written by another snapshot or restore is left alone.
+    running = [tmp_path / "backups" / ".pending_running", tmp_path / ".restore_running"]
+    for copy in running:
+        copy.write_bytes(b"x")
+    # Today's snapshot already exists, so this is the daily check that takes no new one.
+    assert backups.create_database_backup(database) is None
+    assert [p for p in stale if p.exists()] == []
+    assert all(copy.exists() for copy in running)
+    assert len(backups.list_database_backups(database)) == 1
 
 
 def test_corrupt_database_never_becomes_a_published_backup(tmp_path):

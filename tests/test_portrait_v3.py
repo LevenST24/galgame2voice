@@ -782,6 +782,146 @@ class TestActingMenuV3:
         assert sanitize_act({"pose": "a", "face": "平常"}, menu, line_index=0, character="测试") == {"face": "平常"}
 
 
+class TestMissingLayerFiles:
+    """A layer file missing on disk drops what needs it, as whole-image packs drop a missing sprite."""
+
+    @staticmethod
+    def _write(root, data):
+        (root / "layers.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_face_with_missing_layer_is_dropped_and_another_face_serves_its_emotion(self, tmp_path, caplog):
+        root, data = make_valid_v3(tmp_path)
+        data["faces"]["03"] = {"label": "开心", "emotion": "happy", "weights": {"happy": 2}}
+        data["looks"]["a/uniform"]["faces"]["03"] = {"layers": ["A/1511", "A/1490"], "eyesClosed": False}
+        self._write(root, data)
+        (root / "layers" / "A" / "1512.webp").unlink()  # face 02 (微笑), also 01's mouth.open partner
+
+        with caplog.at_level(logging.WARNING):
+            payload = load_portrait_manifest(root)
+
+        assert payload["version"] == 3
+        faces = payload["looks"]["a/uniform"]["faces"]
+        assert "02" not in faces
+        assert "mouth" not in faces["01"]  # 01 stays, without lip sync
+        assert faces["01"]["blink"] == {"half": "16", "closed": "14"}
+        assert "02" not in payload["faces"]
+        assert [e["id"] for e in payload["expression_sets"]["happy"]] == ["03"]
+        menu = build_acting_menu(payload, "uniform")
+        assert "微笑" not in menu["look_faces"]["a"]
+        assert "开心" in menu["look_faces"]["a"]
+        assert "layers/A/1512.webp" in caplog.text
+
+    def test_missing_blink_partner_keeps_base_face_without_blink(self, tmp_path):
+        root, data = make_valid_v3(tmp_path)
+        self._write(root, data)
+        (root / "layers" / "A" / "1531.webp").unlink()  # face 14, 01's blink.closed partner
+
+        payload = load_portrait_manifest(root)
+
+        look = payload["looks"]["a/uniform"]
+        assert "14" not in look["faces"]
+        assert look["defaultFace"] == "01"
+        assert "blink" not in look["faces"]["01"]
+        assert look["faces"]["01"]["combinedFrames"] == {"half:open": "16"}
+        assert look["faces"]["01"]["mouth"] == {"closed": "01", "open": "02"}
+        assert "01" in payload["faces"] and "14" not in payload["faces"]
+        # The input manifest is not changed.
+        assert "14" in data["looks"]["a/uniform"]["faces"]
+
+    def test_missing_body_layer_drops_the_look(self, tmp_path):
+        root, data = make_valid_v3(tmp_path)
+        self._write(root, data)
+        (root / "layers" / "A" / "1301.webp").unlink()  # body of a/uniform only
+
+        payload = load_portrait_manifest(root)
+
+        assert set(payload["looks"]) == {"b/uniform", "a/casual"}
+        assert payload["defaultOutfit"] == "uniform"
+        assert payload["defaultPose"] == "b"
+        assert payload["default_pose"] == "b"
+        assert "02" not in payload["faces"]
+        menu = build_acting_menu(payload, "uniform")
+        assert menu["poses"] == ["b"]
+        assert menu["faces"] == ["惊讶"]
+
+    @pytest.mark.parametrize("with_legacy", [True, False])
+    def test_nothing_drawable_falls_back_to_whole_image_manifest(self, tmp_path, with_legacy):
+        root, data = make_valid_v3(tmp_path)
+        self._write(root, data)
+        if with_legacy:
+            write_legacy_pack(root)
+        (root / "layers" / "A" / "1278.webp").unlink()  # body of every look
+
+        payload = load_portrait_manifest(root)
+
+        if with_legacy:
+            assert "looks" not in payload
+            assert "01" in payload["sprites"]["uniform"]
+        else:
+            assert payload is None
+
+    def test_layer_deleted_after_first_load_is_picked_up_by_next_load(self, tmp_path, monkeypatch):
+        from galgame2voice.services.chat_pipelines import context_builder
+
+        root, data = make_valid_v3(tmp_path)
+        data["looks"]["a/casual"]["faces"]["02"] = {"layers": ["A/1512"], "eyesClosed": False}
+        self._write(root, data)
+        package = SimpleNamespace(folder=root.parent)
+        manager = SimpleNamespace(get_character=lambda name: package)
+        monkeypatch.setattr(context_builder, "get_character_manager", lambda: manager)
+        monkeypatch.setattr(context_builder, "_ACTING_MENU_CACHE", {})
+
+        assert "02" in load_portrait_manifest(root)["looks"]["a/casual"]["faces"]
+        assert "微笑" in context_builder._build_acting_menu("角色", "casual")["faces"]
+
+        (root / "layers" / "A" / "1512.webp").unlink()
+
+        assert "02" not in load_portrait_manifest(root)["looks"]["a/casual"]["faces"]
+        assert "微笑" not in context_builder._build_acting_menu("角色", "casual")["faces"]
+
+    def test_acting_menu_cache_hits_when_unchanged_and_invalidates_directly_on_layer_change(
+        self, tmp_path, monkeypatch
+    ):
+        from galgame2voice.services.chat_pipelines import context_builder
+
+        root, data = make_valid_v3(tmp_path)
+        data["looks"]["a/casual"]["faces"]["02"] = {"layers": ["A/1512"], "eyesClosed": False}
+        self._write(root, data)
+        package = SimpleNamespace(folder=root.parent)
+        manager = SimpleNamespace(get_character=lambda name: package)
+        monkeypatch.setattr(context_builder, "get_character_manager", lambda: manager)
+        monkeypatch.setattr(context_builder, "_ACTING_MENU_CACHE", {})
+
+        load_calls = 0
+        real_load = context_builder.load_portrait_manifest
+
+        def counting_load(folder):
+            nonlocal load_calls
+            load_calls += 1
+            return real_load(folder)
+
+        monkeypatch.setattr(context_builder, "load_portrait_manifest", counting_load)
+
+        first = context_builder._build_acting_menu("角色", "casual")
+        second = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" in first["faces"]
+        assert second == first
+        assert load_calls == 1
+
+        # Deleting a layer invalidates the cache on the next turn without any intermediate manifest load.
+        layer_file = root / "layers" / "A" / "1512.webp"
+        layer_file.unlink()
+        after_delete = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" not in after_delete["faces"]
+        assert load_calls == 2
+
+        # Restoring the layer file restores the face on the next turn.
+        layer_file.write_bytes(TINY_WEBP)
+        after_restore = context_builder._build_acting_menu("角色", "casual")
+        assert "微笑" in after_restore["faces"]
+        assert after_restore == first
+
+
 def test_v3_load_portrait_manifest_resolves_root_once_outside_layer_loop(tmp_path, monkeypatch):
     root, data = make_valid_v3(tmp_path)
     canvas_b_dir = root / "layers" / "B"

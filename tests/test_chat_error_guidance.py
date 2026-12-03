@@ -538,6 +538,10 @@ def test_body_reason_wins_over_a_bare_500():
     ("siliconflow", '{"code":20015,"message":"length of prompt_tokens (40000) must be less than max_seq_len (32768).",'
                     '"data":null}'),
     ("glm", '{"error":{"code":"1261","message":"Prompt 超长"}}'),
+    ("xai", '{"code":"Client specified an invalid argument","error":"This model\'s maximum prompt length is 131072 '
+            'but the request contains 136973 tokens."}'),
+    ("anthropic", '{"type":"error","error":{"type":"invalid_request_error","message":"input length and `max_tokens` '
+                  'exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again"}}'),
 ])
 def test_a_long_chat_is_reported_as_too_long_for_the_model(provider_id, body):
     # Each provider words a full context its own way; all of them need the player to trim the history.
@@ -579,6 +583,53 @@ async def test_gemini_reverse_proxy_passes_connectivity_and_strips_chat_penaltie
         assert chat.status_code == 200 and "event: done" in chat.text and "event: error" not in chat.text
 
 
+@pytest.mark.asyncio
+async def test_gemini_proxy_saved_as_a_custom_model_strips_default_chat_penalties(
+    monkeypatch, isolate_test_database, configured_voice, mock_gpt_sovits,
+):
+    import json
+    from galgame2voice.adapters.llm import openai_adapter
+
+    proxy_url = "https://gemini-proxy.example.com/v1beta/openai"
+    chat_bodies: list[dict] = []
+
+    def upstream(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "models/gemini-3.8-flash"}]})
+        body = json.loads(req.content)
+        chat_bodies.append(body)
+        if openai_adapter._GEMINI_UNSUPPORTED_PARAMS & body.keys():
+            err = {"error": {"code": 400, "message": "Unknown name frequency_penalty", "status": "INVALID_ARGUMENT"}}
+            return httpx.Response(400, json=err)
+        sse = 'data: {"choices":[{"delta":{"content":"{\\"lines\\":[{\\"zh\\":\\"你好\\",\\"ja\\":\\"こんにちは\\"}]}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        openai_adapter, "create_async_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(upstream), trust_env=False),
+    )
+    voice_manager = VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=isolate_test_database)
+    set_chat_service(ChatService(tts_service=voice_manager.tts_service, db_path=isolate_test_database))
+    cfg = {"id": "custom", "api_key": "AIzaSyTestKey12345", "api_base_url": proxy_url, "chat_model": "gemini-3.8-flash"}
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
+        probe = await c.post("/api/providers/test", json=cfg)
+        assert probe.status_code == 200 and probe.json()["success"] is True
+        save = await c.post("/api/providers", json={**cfg, "is_active": True})
+        assert save.status_code == 200
+        chat = await c.post("/api/chat/stream", json={"session_id": "custom_gm_proxy", "prompt": "你好", "frequency_penalty": 0, "presence_penalty": 0})
+        assert chat.status_code == 200 and "event: done" in chat.text and "event: error" not in chat.text
+    assert chat_bodies and all(not {"frequency_penalty", "presence_penalty"} & b.keys() for b in chat_bodies)
+
+
+def test_non_zero_chat_penalties_are_still_sent_to_openai_compatible_providers():
+    adapter = OpenAICompatibleLLMAdapter(api_key="sk-test", base_url="https://relay.example.com/v1")
+    messages = [ChatMessage(role="user", content="你好")]
+    payload = adapter._build_payload(messages, "gpt-x", extra={"frequency_penalty": 0.4, "presence_penalty": -0.3})
+    assert payload["frequency_penalty"] == 0.4 and payload["presence_penalty"] == -0.3
+    payload = adapter._build_payload(messages, "gpt-x", extra={"frequency_penalty": 0, "presence_penalty": 0.0})
+    assert "frequency_penalty" not in payload and "presence_penalty" not in payload
+
+
 @pytest.mark.parametrize("provider_id,body", [
     ("deepseek", '{"error":{"message":"Content Exists Risk","type":"invalid_request_error"}}'),
     ("moonshot", '{"error":{"message":"The request was rejected because it was considered high risk","type":"content_filter"}}'),
@@ -597,3 +648,36 @@ def test_a_request_blocked_by_content_review_does_not_blame_the_key_or_address(p
 def test_a_bad_key_is_still_reported_as_a_bad_key():
     body = '{"error":{"message":"Authentication Fails, Your api key is invalid"}}'
     assert diagnose_llm_error(body, provider_id="deepseek", status_code=401, raw_body=body).error_code != "CONTENT_FILTERED"
+
+
+# Bodies as one-api and new-api relays (中转站) send them, from their Go sources.
+@pytest.mark.parametrize(("status_code", "body"), [
+    (401, '{"error":{"message":"该令牌额度已用尽 (request id: 20261202)","type":"one_api_error"}}'),
+    (403, '{"error":{"message":"令牌额度不足 (request id: 20261202)","type":"one_api_error",'
+          '"code":"pre_consume_token_quota_failed"}}'),
+    (403, '{"error":{"message":"token quota is not enough, token remain quota: ＄0.01, need quota: ＄0.05",'
+          '"type":"new_api_error","code":"pre_consume_token_quota_failed"}}'),
+    (403, '{"error":{"message":"user quota is not enough (request id: 20261202)","type":"one_api_error",'
+          '"code":"insufficient_user_quota"}}'),
+])
+def test_a_relay_token_out_of_quota_is_not_reported_as_a_bad_key(status_code, body):
+    diag = diagnose_llm_error(body, provider_id="custom", status_code=status_code, raw_body=body)
+    assert diag.error_code == "QUOTA_EXCEEDED"
+
+
+@pytest.mark.parametrize(("status_code", "body"), [
+    (503, '{"error":{"message":"当前分组 default 下对于模型 gpt-4o 无可用渠道 (request id: 20261202)",'
+          '"type":"one_api_error"}}'),
+    (503, '{"error":{"message":"分组 default 下模型 gpt-4o 无可用渠道（distributor） (request id: 20261202)",'
+          '"type":"new_api_error","code":"model_not_found"}}'),
+    (404, '{"error":{"message":"当前请求可用的分组中未配置模型 gpt-4o (request id: 20261202)",'
+          '"type":"new_api_error","code":"model_not_found"}}'),
+])
+def test_a_model_the_relay_does_not_serve_is_reported_as_the_model_name(status_code, body):
+    diag = diagnose_llm_error(body, provider_id="custom", status_code=status_code, raw_body=body)
+    assert diag.error_code == "MODEL_NOT_FOUND"
+
+
+def test_a_relay_that_is_really_busy_is_still_reported_as_busy():
+    body = '{"error":{"message":"当前分组上游负载已饱和，请稍后再试 (request id: 20261202)","type":"one_api_error"}}'
+    assert diagnose_llm_error(body, provider_id="custom", status_code=503, raw_body=body).error_code == "SERVER_OVERLOADED"

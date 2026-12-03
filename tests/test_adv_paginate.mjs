@@ -136,3 +136,43 @@ test('pairSubtitle: a fits check caps each cut at the box width', () => {
   assert.ok(countGraphemes(pages[0]) <= 12, pages[0]);
   assert.ok(countGraphemes(pages[1]) <= 12, pages[1]);
 });
+
+test('pairSubtitle: a page does not open with the closing mark of the previous one', () => {
+  assert.deepEqual(pairSubtitle('他说：「真的吗？」我点了点头。', 2), ['他说：「真的吗？」', '我点了点头。']);
+  for (const pages of [pairSubtitle('彼は「本当なの？」って何度も聞いてきた。', 2), pairSubtitle('真的？！我还是不敢相信呢。', 2)]) {
+    assert.ok(!/^[」』）)！!？?]/u.test(pages[1]), pages[1]);
+  }
+});
+
+test('paginate: 〜 is a break point like ～, so a word is not cut across pages', () => {
+  const fits = candidate => countGraphemes(candidate) <= 8;
+  for (const dash of ['〜', '～']) {
+    const text = `ねえねえ、聞いてよ${dash}もう本当に大変だったんだから${dash}！`;
+    const pages = paginate(text, fits);
+    assert.equal(pages.join(''), text);
+    assert.equal(pages[1], `聞いてよ${dash}`);
+  }
+});
+
+test('paginate: a run of 〜 is not left as a page of its own', () => {
+  const pages = paginate('あのね〜〜〜、今日はね〜', candidate => countGraphemes(candidate) <= 6);
+  assert.ok(pages.every(page => /[^〜、]/u.test(page)), JSON.stringify(pages));
+});
+
+test('pairSubtitle: a short line that fits is never split down to a lone mark', () => {
+  const fits = candidate => countGraphemes(candidate) <= 36;
+  assert.deepEqual(pairSubtitle('バカ。', 2, fits), ['バカ。', '']);
+  assert.deepEqual(pairSubtitle('はい。', 3, fits), ['はい。', '', '']);
+  assert.deepEqual(pairSubtitle('笨蛋。', 2, fits), ['笨蛋。', '']);
+});
+
+test('pairSubtitle: leading pauses and punctuation runs never become a mark-only page', () => {
+  const fits = candidate => countGraphemes(candidate) <= 36;
+  assert.deepEqual(pairSubtitle('……バカ。', 2, fits), ['……バカ。', '']);
+  assert.deepEqual(pairSubtitle('……嗯。', 3, fits), ['……嗯。', '', '']);
+  assert.deepEqual(pairSubtitle('「……バカ。」', 2, fits), ['「……バカ。」', '']);
+  assert.deepEqual(pairSubtitle('嗯……はい。', 3, fits), ['嗯……', 'はい。', '']);
+  assert.deepEqual(pairSubtitle('什么？！好。', 3, fits), ['什么？！', '好。', '']);
+  assert.deepEqual(pairSubtitle('「好。」嗯。', 3, fits), ['「好。」', '嗯。', '']);
+  assert.deepEqual(pairSubtitle('那个，……没事。', 3, fits), ['那个，', '……没事。', '']);
+});

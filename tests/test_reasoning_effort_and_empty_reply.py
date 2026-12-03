@@ -331,7 +331,7 @@ def test_configured_reasoning_effort_forwards_only_known_levels():
 
 
 @pytest.mark.parametrize(("finish_reason", "on_length"), [
-    *[(reason, False) for reason in CONTENT_FILTER_FINISH_REASONS],
+    *[(reason, False) for reason in dict.fromkeys([*CONTENT_FILTER_FINISH_REASONS, "sensitive"])],
     ("length", True), ("MAX_TOKENS", True), ("max_tokens", True),
 ])
 def test_validate_stream_completion_truncation(finish_reason, on_length):
@@ -343,6 +343,12 @@ def test_validate_stream_completion_truncation(finish_reason, on_length):
         assert STREAM_TRUNCATED_ON_LENGTH == "模型输出达到最大长度限制，回复未能完整生成。建议调大「最大生成长度」或降低「思考强度」。"
     else:
         assert STREAM_TRUNCATED_CONTENT_FILTERED in str(exc_info.value)
+
+
+@pytest.mark.parametrize("finish_reason", ["insufficient_system_resource", "network_error"])
+def test_validate_stream_completion_interrupted_finish_reasons(finish_reason):
+    with pytest.raises(StreamIncompleteError):
+        validate_stream_completion(yielded_any=True, saw_terminal=True, finish_reason=finish_reason)
 
 
 def test_validate_stream_completion_edge_cases():
@@ -434,14 +440,14 @@ async def test_openai_gpt6_payload_and_probe_rules():
 
 def test_xai_and_gemini_payload_reasoning_rules():
     xai = get_llm_adapter("xai", api_key="xai-test")
-    penalties = {"frequency_penalty": 0, "presence_penalty": 0, "stop": ["。"]}
+    penalties = {"frequency_penalty": 0.5, "presence_penalty": 0.5, "stop": ["。"]}
     r_payload = xai._build_payload(MSGS, model="grok-4.7", extra={**penalties, "reasoning_effort": "none"})
     assert r_payload.get("reasoning_effort") == "low"
     for forbidden in penalties:
         assert forbidden not in r_payload
     assert xai._build_payload(MSGS, model="grok-4.7", extra={"reasoning_effort": "high"})["reasoning_effort"] == "high"
     nr_payload = xai._build_payload(MSGS, model="grok-4.20-0309-non-reasoning", extra={**penalties, "reasoning_effort": "high"})
-    assert (nr_payload["frequency_penalty"], nr_payload["presence_penalty"], nr_payload["stop"]) == (0, 0, ["。"])
+    assert (nr_payload["frequency_penalty"], nr_payload["presence_penalty"], nr_payload["stop"]) == (0.5, 0.5, ["。"])
     assert "reasoning_effort" not in nr_payload
 
     gemini = get_llm_adapter("gemini", api_key="gm-test")
@@ -452,7 +458,7 @@ def test_xai_and_gemini_payload_reasoning_rules():
 async def test_moonshot_k3_payload_and_probe_rules():
     kimi = get_llm_adapter("moonshot", api_key="sk-test", reasoning_effort="none")
     assert isinstance(kimi, MoonshotLLMAdapter)
-    extra = {"top_p": 1.0, "frequency_penalty": 0, "presence_penalty": 0, "max_tokens": 1024}
+    extra = {"top_p": 1.0, "frequency_penalty": 0.5, "presence_penalty": 0.5, "max_tokens": 1024}
 
     p_none = kimi._build_payload(MSGS, "kimi-k3.1-pro", temperature=0.7, extra={**extra, "reasoning_effort": "none"})
     for dropped in ("temperature", "top_p", "frequency_penalty", "presence_penalty", "max_tokens"):
@@ -463,7 +469,7 @@ async def test_moonshot_k3_payload_and_probe_rules():
 
     p_k26 = kimi._build_payload(MSGS, "kimi-k2.6", temperature=0.7, extra={**extra, "reasoning_effort": "none"})
     assert (p_k26["temperature"], p_k26["top_p"], p_k26["max_tokens"]) == (0.7, 1.0, 1024)
-    assert (p_k26["frequency_penalty"], p_k26["presence_penalty"], p_k26["reasoning_effort"]) == (0, 0, "none")
+    assert (p_k26["frequency_penalty"], p_k26["presence_penalty"], p_k26["reasoning_effort"]) == (0.5, 0.5, "none")
     assert "max_completion_tokens" not in p_k26
 
     async with _mock_probe_client() as (client, probed):

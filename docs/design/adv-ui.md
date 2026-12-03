@@ -379,8 +379,10 @@ Defaults are `baseMs=1500`, `perCharMs=45`; these follow the approved plan.
 interrupt-on-advance is off. `voice-priority` starts D after both reveal and the
 line's voice end; this is the default and matches the plan's post-voice wait.
 With no voice, skipped/failed audio, or voice mode off, both use reveal end + D.
-For nonfinal display pages, use text timing; do not wait for/replay the full voice
-on every page. Voice-priority gates the final page on voice completion.
+For nonfinal display pages, do not wait for/replay the full voice on every page.
+In `voice-priority`, while the voice plays they turn when the voice reaches the
+next page (below) instead of on D; otherwise, and once the voice has ended or
+failed, they use text timing. Voice-priority gates the final page on voice completion.
 A line's voice is one recording for all its pages, so while it plays, a nonfinal
 page also turns by itself once the voice has played that page's share of the
 line's graphemes, with or without AUTO. A click can still turn it earlier; the
@@ -724,6 +726,8 @@ All paths are relative to the character's `portrait/` folder. Coordinate values 
   }
 }
 ```
+
+The `layers` map above is abbreviated to one entry. A real pack must define every layer id that `body`, `blush`, `fx` and the face `layers` reference (here also `A/1301`, `A/1490`, `A/1600`, `A/1511`, `A/1402`, `A/1512`, `A/1531` and `A/1533`), or the app rejects the whole `layers.json` and falls back to whole-image mode.
 
 - **`canvases`:** source canvases. A pose draws on exactly one canvas, and a layer belongs to exactly one canvas. A look may only reference layers on its pose's canvas.
 - **`outfits`:** display data for every outfit id used by any look: a Chinese `name`, and an optional one-emoji `icon`.

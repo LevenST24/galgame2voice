@@ -2,7 +2,8 @@ import json
 import httpx
 import pytest
 from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
-from galgame2voice.services.gpt_sovits_client import GptSovitsClient, NON_AUDIO_RESPONSE_ERROR, describe_tts_synthesis_error
+from galgame2voice.services.gpt_sovits_client import (GptSovitsClient, NON_AUDIO_RESPONSE_ERROR, describe_sovits_api_error,
+                                                       describe_tts_synthesis_error)
 from galgame2voice.services.tts_service import TtsService
 from tests.test_line_audio_regeneration import repair  # noqa: F401
 
@@ -11,6 +12,8 @@ from tests.test_line_audio_regeneration import repair  # noqa: F401
     ("CUDA out of memory. Tried to allocate 512 MiB", "显存不足"),
     ("Reference audio is outside the 3-10 second range, please choose another one!", "3–10 秒"),
     ("Error opening 'missing_ref.wav': System error.", "找不到"),
+    ("[enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: not enough memory: "
+     "you tried to allocate 268435456 bytes.", "电脑内存不足"),
 ])
 async def test_chat_tts_pipeline_surfaces_sovits_api_error(tmp_path, exc_text, expected):
     for name in ("a.ckpt", "a.pth", "ref.wav"):
@@ -38,3 +41,14 @@ async def test_regenerate_line_surfaces_tts_api_error(repair, monkeypatch, err_t
     resp = await repair.client.post("/api/voice/regenerate-line", json=repair.body)
     assert resp.status_code == 502 and expected in resp.json()["detail"] and "原音频与文字已保留" in resp.json()["detail"]
     assert describe_tts_synthesis_error(OSError(2, "No such file or directory")) is None and describe_tts_synthesis_error(OSError(28, "No space left on device")) is None
+
+
+@pytest.mark.parametrize("exc_text", [
+    "[enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: not enough memory: you tried to allocate 268435456 bytes.",
+    "[enforce fail at alloc_cpu.cpp:83] DefaultCPUAllocator: can't allocate memory: you tried to allocate 268435456 bytes. Error code 12",
+    "std::bad_alloc",
+])
+def test_cpu_ram_shortage_asks_for_memory_not_cpu_mode(exc_text):
+    """CPU-mode players who run out of RAM are already on CPU; telling them to switch to it is a dead end."""
+    message = describe_sovits_api_error(json.dumps({"message": "tts failed", "Exception": exc_text}))
+    assert message and "电脑内存不足" in message and "CPU" not in message and "显存" not in message

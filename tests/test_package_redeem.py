@@ -95,7 +95,7 @@ def _publish(env: dict, folder: str, name: str, pkg_id: str, *, downloads: int =
 
 def _no_parts() -> None:
     root = get_settings().data_dir / "character_import"
-    assert not root.exists() or list(root.glob("*.part")) == []
+    assert not root.exists() or list(root.glob("*.part*")) == []
 
 
 def test_parse_matches_dist_and_rejects_public_http() -> None:
@@ -388,6 +388,95 @@ async def test_dropped_download_resumes_on_retry_without_another_count(
     _no_parts()
 
 
+@pytest.mark.parametrize("downloads", [1, 3])
+async def test_dropped_download_resumes_after_restart(
+    api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch, downloads: int
+) -> None:
+    monkeypatch.setattr(package_redeem, "_KEPT", {})
+    monkeypatch.setattr(package_redeem, "_PARTIAL", {})
+    code = _publish(dist_env, "flaky", "断网", "flaky", downloads=downloads)
+    state = {"drop": True, "ranges": []}
+    _drop_package_reads(monkeypatch, state)
+    body = {"code": code, "package_id": "flaky", "overwrite": False}
+    assert (await api.post("/api/characters/redeem/download", json=body)).status_code == 502
+    root = get_settings().data_dir / "character_import"
+    assert all(parse_redeem_code(code).code_secret not in p.read_text("utf-8") for p in root.glob("*.json"))
+
+    def restart() -> None:  # closing the program loses what was in memory; the files stay
+        package_redeem._PARTIAL.clear()
+        package_redeem._KEPT.clear()
+
+    restart()
+    listed = (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"]
+    assert [(p["id"], p["remaining"], p.get("resumable")) for p in listed] == [("flaky", downloads - 1, True)]
+    restart()
+    state.update(drop=False, ranges=[])
+    saved = await api.post("/api/characters/redeem/download", json=body)
+    assert saved.status_code == 200, saved.text
+    assert state["ranges"] == ["bytes=256-"], "the retry after a restart resumes instead of spending another download"
+    _no_parts()
+
+
+async def test_list_during_resumed_download_does_not_leak_partial_files(
+    api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(package_redeem, "_KEPT", {})
+    monkeypatch.setattr(package_redeem, "_PARTIAL", {})
+    code = _publish(dist_env, "flaky", "断网", "flaky", downloads=1)
+    orig, state = httpx.Response.aiter_bytes, {"drop": True, "listed": False}
+
+    async def aiter_bytes(self, chunk_size=None):
+        if "/v1/packages/" not in str(self.request.url):
+            async for chunk in orig(self, chunk_size):
+                yield chunk
+            return
+        async for chunk in orig(self, chunk_size):
+            if state["drop"]:
+                yield chunk[:64]
+                raise httpx.RemoteProtocolError("drop")
+            if not state["listed"]:
+                state["listed"] = True
+                assert (await api.post("/api/characters/redeem/list", json={"code": code})).status_code == 200
+            yield chunk
+
+    monkeypatch.setattr(httpx.Response, "aiter_bytes", aiter_bytes)
+    body = {"code": code, "package_id": "flaky", "overwrite": False}
+    assert (await api.post("/api/characters/redeem/download", json=body)).status_code == 502
+    package_redeem._PARTIAL.clear()
+    package_redeem._KEPT.clear()
+    state["drop"] = False
+    saved = await api.post("/api/characters/redeem/download", json=body)
+    assert saved.status_code == 200, saved.text
+    assert state["listed"]
+    assert "flaky" not in package_redeem._PARTIAL
+    _no_parts()
+    package_redeem._PARTIAL.clear()
+    package_redeem._KEPT.clear()
+    assert (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"] == []
+
+
+async def test_other_code_denied_after_restart_keeps_saved_partial(
+    api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(package_redeem, "_KEPT", {})
+    monkeypatch.setattr(package_redeem, "_PARTIAL", {})
+    code = _publish(dist_env, "flaky", "断网", "flaky", downloads=1)
+    other = _publish(dist_env, "other", "其他", "other", downloads=1)
+    state = {"drop": True, "ranges": []}
+    _drop_package_reads(monkeypatch, state)
+    body = {"code": code, "package_id": "flaky", "overwrite": False}
+    assert (await api.post("/api/characters/redeem/download", json=body)).status_code == 502
+    package_redeem._PARTIAL.clear()
+    package_redeem._KEPT.clear()
+    denied = await api.post("/api/characters/redeem/download", json={"code": other, "package_id": "flaky"})
+    assert denied.status_code == 400
+    state.update(drop=False, ranges=[])
+    saved = await api.post("/api/characters/redeem/download", json=body)
+    assert saved.status_code == 200, saved.text
+    assert state["ranges"] == ["bytes=256-"]
+    _no_parts()
+
+
 async def test_dropped_download_starts_over_when_the_server_refuses_to_resume(
     api: AsyncClient, dist_env: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -444,6 +533,7 @@ async def test_same_display_name_keeps_zip_and_overwrite_replaces_other_folder(
     assert (await api.post("/api/characters/import", params={"filename": "alice-old.zip"}, content=old.read_bytes())).status_code == 200
     clash = await api.post("/api/characters/redeem/download", json=body)
     assert clash.status_code == 409 and clash.json()["names"] == ["alice-old"]
+    package_redeem._KEPT.clear()  # the player restarts the program before confirming the overwrite
     listed = (await api.post("/api/characters/redeem/list", json={"code": code})).json()["packages"]
     other, _ = dist_env["store"].create_code(server_url=dist_env["base"], packages=["bob"], max_downloads=1)
     others = (await api.post("/api/characters/redeem/list", json={"code": other})).json()["packages"]

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_database_path, get_db
+from galgame2voice.services.character_identity import _bilingual_parts, identity_key
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS, EMOTION_NAME_MAP
 from galgame2voice.services.emotion_references import EMOTION_SYNONYMS
 
@@ -18,40 +19,71 @@ logger = logging.getLogger("galgame2voice.services.affection_service")
 
 _CLAUSE_SPLIT_RE = re.compile(r"[\s,，。！!?？~、；;：:…]+")
 # A keyword right after one of these in the same clause is negated ("不喜欢你", "真不可爱", "谈不上好看",
-# "并不是很可爱", "不是特别喜欢"); a negated negation ("不是不可爱", "不得不喜欢你") is not, and neither is
-# "特别" ("especially"), whose 别 is not "don't".
+# "并不是很可爱", "不是特别喜欢", "不觉得你可爱", "不会再喜欢你", "不是那么喜欢你", "不够温柔"); a negated
+# negation ("不是不可爱", "不得不喜欢你") is not, and neither is "特别" ("especially"), whose 别 is not
+# "don't". 那么/这么 only follow 不: "从来没这么喜欢你" is "never liked you this much".
 _NEGATED_PREFIX_RE = re.compile(
     r"(?:(?<!不)(?<!并非)(?<!不是)(?<!不得)(?<!不能)"
-    r"(?:不|没|没有|(?<!特)别|莫|勿|未|甭)"
-    r"(?:是|算|觉得|喜欢|爱|太|很|真|挺|怎么|会|能|想|肯|配|要|许|准|特别){0,3}"
+    r"(?:不(?:是|太)?(?:那么|这么)|不|没|没有|(?<!特)别|莫|勿|未|甭)"
+    r"(?:是|算|(?:觉得|认为)[你您她他]?|喜欢|爱|太|很|真|挺|怎么|会|能|想|肯|配|要|许|准|特别|再|够){0,3}"
     r"|算不上|谈不上|称不上|谁说(?:你|她|他|我)?|讨厌|最烦|恨透(?:了)?)$"
 )
+# Teasing compliments ask it back ("你哪里可爱了", "别以为你很可爱") or mock right after ("你可爱个鬼",
+# "可爱什么啊"). Kept off preference topics so "你在哪里兼职" or "星光咖啡馆什么时候开门" still count, and
+# "什么" only mocks at the end or before a particle/slur so "谢谢你什么事都帮我" still thanks.
+_TEASING_PREFIX_RE = re.compile(r"(?:哪里|哪儿|以为(?:你|您|她|他|自己)?(?:很|真|挺|有多|多)?)$")
+_MOCKING_SUFFIX_RE = re.compile(r"(?:个(?:鬼|屁|头|毛)|什么(?:$|[啊呀嘛呢啦吧哦哈鬼屁]|玩意|东西))")
 
 
-def _has_unnegated_keyword(text: str, keywords: list[str]) -> bool:
+def _has_unnegated_keyword(text: str, keywords: list[str], *, check_teasing: bool = False) -> bool:
     """Whether a keyword appears in ``text`` without a negation right before it in the same clause."""
     for clause in _CLAUSE_SPLIT_RE.split(text):
+        blocked_spans: list[tuple[int, int]] = []
+        unnegated_spans: list[tuple[int, int]] = []
         for keyword in keywords:
             keyword = keyword.lower()
             pos = clause.find(keyword)
             while pos != -1:
-                if not _NEGATED_PREFIX_RE.search(clause[max(0, pos - 10) : pos]):
-                    return True
-                pos = clause.find(keyword, pos + len(keyword))
+                end = pos + len(keyword)
+                prefix = clause[max(0, pos - 10) : pos]
+                negated = bool(_NEGATED_PREFIX_RE.search(prefix)) or (
+                    check_teasing
+                    and bool(_TEASING_PREFIX_RE.search(prefix) or _MOCKING_SUFFIX_RE.match(clause, end))
+                )
+                if negated:
+                    blocked_spans.append((pos, end))
+                else:
+                    unnegated_spans.append((pos, end))
+                pos = clause.find(keyword, end)
+        if any(
+            not any(pos < b_end and b_pos < end for b_pos, b_end in blocked_spans)
+            for pos, end in unnegated_spans
+        ):
+            return True
     return False
 
 
 # The preference keywords and easter eggs below come from one character's story (四季夏目 of
-# 喫茶ステラ). Another character gets no bonus for "兼职" or "喝一杯" and no 女仆装 easter egg.
-_LORE_CHARACTER_NAMES = ("夏目", "ナツメ", "natsume")
+# 喫茶ステラ). Another character gets no bonus for "兼职" or "喝一杯" and no 女仆装 easter egg,
+# even one whose name merely contains 夏目 (夏目贵志, "Natsume Rin").
+_LORE_CHARACTER_KEYS = frozenset(
+    identity_key(name)
+    for name in (
+        "四季夏目", "夏目", "四季ナツメ", "ナツメ", "四季なつめ", "なつめ",
+        "Natsume", "Shiki Natsume", "Natsume Shiki",
+    )
+)
 
 
 def _uses_character_lore(character_name: str | None) -> bool:
     """Whether the Natsume-specific keywords apply. ``None`` means the caller doesn't know the character."""
     if character_name is None:
         return True
-    name = character_name.strip().lower()
-    return any(lore_name in name for lore_name in _LORE_CHARACTER_NAMES)
+    if identity_key(character_name) in _LORE_CHARACTER_KEYS:
+        return True
+    # A legacy bilingual label such as "四季夏目（Natsume）" names her only when both parts do.
+    parts = _bilingual_parts(character_name)
+    return bool(parts) and all(part in _LORE_CHARACTER_KEYS for part in parts)
 
 
 class AffectionService:
@@ -186,8 +218,8 @@ class AffectionService:
         uses_lore = _uses_character_lore(character_name)
 
         # Check compliments
-        has_compliment = _has_unnegated_keyword(combined, self.COMPLIMENT_KEYWORDS) or (
-            uses_lore and _has_unnegated_keyword(combined, self.CHARACTER_COMPLIMENT_KEYWORDS)
+        has_compliment = _has_unnegated_keyword(combined, self.COMPLIMENT_KEYWORDS, check_teasing=True) or (
+            uses_lore and _has_unnegated_keyword(combined, self.CHARACTER_COMPLIMENT_KEYWORDS, check_teasing=True)
         )
         if has_compliment:
             points += 2

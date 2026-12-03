@@ -166,7 +166,7 @@ async def test_stream_chat_retries_429_before_yielding_and_fails_fast_on_401(ada
     assert attempt_count == attempts
 
 
-async def test_stream_chat_early_read_timeout_retries_successfully():
+async def test_stream_chat_early_disconnect_retries_successfully():
     attempt_count = 0
 
     class MockStreamResponse:
@@ -177,7 +177,7 @@ async def test_stream_chat_early_read_timeout_retries_successfully():
             nonlocal attempt_count
             attempt_count += 1
             if attempt_count == 1:
-                raise httpx.ReadTimeout("Server timed out before first byte")
+                raise httpx.RemoteProtocolError("Server disconnected before first byte")
             yield 'data: {"choices": [{"delta": {"content": "RecoveredStream"}}]}'
             yield 'data: [DONE]'
 
@@ -195,7 +195,7 @@ async def test_stream_chat_early_read_timeout_retries_successfully():
 
 
 def test_transient_status_codes_and_retry_after_parsing():
-    assert {408, 429, 500, 502, 503, 504} <= set(TRANSIENT_STATUS_CODES)
+    assert {408, 429, 500, 502, 503, 504, 529} <= set(TRANSIENT_STATUS_CODES)
     assert parse_retry_after({"retry-after": "5"}) == 5.0
     assert parse_retry_after({"Retry-After": "2.5"}) == 2.5
     for headers in (None, {}, {"retry-after": "invalid_val"}):

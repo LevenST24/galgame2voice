@@ -8,7 +8,7 @@ import { splitGraphemes } from './graphemes.js';
 /**
  * Sentence and clause punctuation marks that are preferred break points.
  */
-const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?]/u;
+const SENTENCE_PUNCT_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?]/u;
 
 /**
  * Ellipsis and em dash can open the next clause (，…… / 。…… / ，——)
@@ -23,7 +23,17 @@ const LEADING_PAUSE_PUNCT = /^[…—]/u;
  * Opening brackets and quotes are strictly excluded to avoid violating line-end prohibition (行末禁则).
  * Breaks occur after the punctuation/whitespace cluster.
  */
-const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
+const PUNCT_OR_SPACE_BREAK = /^[，。！？；：、…—～〜~·」』）)】》〉”’!?,;:\.\s\-\/\\|]$/u;
+
+/**
+ * Opening quotes and brackets cannot stand alone as words on a page.
+ */
+const OPENING_PUNCT = /^[「『（(【《〈“‘"'\[{]$/u;
+
+/** @param {string} cluster */
+function isWordCluster(cluster) {
+  return !PUNCT_OR_SPACE_BREAK.test(cluster) && !OPENING_PUNCT.test(cluster);
+}
 
 
 /**
@@ -146,6 +156,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
   const totalClusters = clusters.length;
 
   if (totalClusters <= count) {
+    if (typeof fits === 'function' && fits(subtitle)) return [subtitle, ...Array(count - 1).fill('')];
     const pages = [];
     for (let i = 0; i < count; i++) {
       pages.push(clusters[i] ?? '');
@@ -153,37 +164,50 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     return pages;
   }
 
+  // A cut right before another mark (「…吗？」 → 吗？ | 」…) would open the next page with that mark,
+  // except …… or —— that opens the next clause.
+  const opensWithMark = i => {
+    const next = clusters[i] ?? '';
+    return SENTENCE_PUNCT_BREAK.test(next) && !(LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(clusters[i - 1]));
+  };
+
   const cutIndices = [];
   let prevCut = 0;
+  // A cut after the last word would leave a page of nothing but marks (「バカ」 | 「。」).
+  const lastWordIndex = clusters.findLastIndex(isWordCluster);
 
   for (let p = 1; p < count; p++) {
     const idealTarget = Math.round((totalClusters * p) / count);
     const minCut = prevCut + 1;
-    let maxCut = totalClusters - (count - p);
+    let maxCut = Math.min(totalClusters - (count - p), lastWordIndex);
+    if (minCut > maxCut) break;
     if (typeof fits === 'function') {
       let fitEnd = minCut;
       while (fitEnd < maxCut && fits(clusters.slice(prevCut, fitEnd + 1).join(''))) fitEnd++;
       maxCut = fitEnd;
     }
 
+    // A cut before the first word on this page would leave a page of nothing but marks (「……」 | 「バカ。」).
+    let firstWordIndex = -1;
+    for (let i = prevCut; i < totalClusters; i++) {
+      if (isWordCluster(clusters[i])) {
+        firstWordIndex = i;
+        break;
+      }
+    }
+    if (firstWordIndex >= lastWordIndex && (typeof fits !== 'function' || fits(clusters.slice(prevCut).join('')))) {
+      break;
+    }
+
     let bestCut = -1;
     let minDistance = Infinity;
 
-    // 1. Prioritize sentence/clause punctuation within [minCut, maxCut]
-    for (let i = minCut; i <= maxCut; i++) {
-      if (SENTENCE_PUNCT_BREAK.test(clusters[i - 1])) {
-        const dist = Math.abs(i - idealTarget);
-        if (dist < minDistance) {
-          minDistance = dist;
-          bestCut = i;
-        }
-      }
-    }
+    if (firstWordIndex >= 0 && firstWordIndex < maxCut) {
+      const breakStart = Math.max(minCut, firstWordIndex + 1);
 
-    // 2. Fall back to any punctuation or whitespace break within [minCut, maxCut]
-    if (bestCut === -1) {
-      for (let i = minCut; i <= maxCut; i++) {
-        if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1])) {
+      // 1. Prioritize sentence/clause punctuation within [breakStart, maxCut]
+      for (let i = breakStart; i <= maxCut; i++) {
+        if (SENTENCE_PUNCT_BREAK.test(clusters[i - 1]) && !opensWithMark(i)) {
           const dist = Math.abs(i - idealTarget);
           if (dist < minDistance) {
             minDistance = dist;
@@ -191,13 +215,17 @@ export function pairSubtitle(subtitle, pageCount, fits) {
           }
         }
       }
-    }
 
-    // 3. Fall back to search across valid range if no cut point was found in window
-    if (bestCut === -1) {
-      for (let i = 1; i < totalClusters; i++) {
-        if (i > prevCut && i <= maxCut) {
-          if (PUNCT_OR_SPACE_BREAK.test(clusters[i - 1])) {
+      // 2. Fall back to any punctuation or whitespace break within [breakStart, maxCut]
+      if (bestCut === -1) {
+        for (let i = breakStart; i <= maxCut; i++) {
+          const prev = clusters[i - 1];
+          const next = clusters[i] ?? '';
+          if (
+            PUNCT_OR_SPACE_BREAK.test(prev) &&
+            (!PUNCT_OR_SPACE_BREAK.test(next) ||
+              (LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(prev)))
+          ) {
             const dist = Math.abs(i - idealTarget);
             if (dist < minDistance) {
               minDistance = dist;
@@ -209,7 +237,11 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     }
 
     if (bestCut === -1) {
-      bestCut = Math.max(minCut, Math.min(maxCut, idealTarget));
+      // No break point: a rest that fits stays whole on this page (「バカ。」, not 「バ」 | 「カ。」).
+      if (typeof fits === 'function' && fits(clusters.slice(prevCut).join(''))) break;
+      const minWordCut = firstWordIndex >= 0 && firstWordIndex < maxCut ? firstWordIndex + 1 : minCut;
+      bestCut = Math.max(minWordCut, Math.min(maxCut, idealTarget));
+      while (bestCut > minWordCut && SENTENCE_PUNCT_BREAK.test(clusters[bestCut] ?? '')) bestCut--;
     }
 
     cutIndices.push(bestCut);
@@ -223,6 +255,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     start = cut;
   }
   pages.push(clusters.slice(start).join(''));
+  while (pages.length < count) pages.push('');
 
   return pages;
 }
@@ -258,7 +291,9 @@ export function pairToFit(text, pageCount, fits) {
       }
     });
     if (longest === -1) break;
-    pages.splice(longest, 1, ...pairSubtitle(pages[longest], 2));
+    const split = pairSubtitle(pages[longest], 2);
+    if (!split[1]) break;
+    pages.splice(longest, 1, ...split);
   }
   while (pages.length < count) pages.push('');
   return pages;

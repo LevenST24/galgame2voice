@@ -86,7 +86,7 @@ export function mergeChatBackup(serverData, localData) {
   }
   const data = { format: 'galgame2voice.chat', version: 1, exportedAt: new Date().toISOString(),
     ...server, activeId: local.activeId || server.activeId, global: local.global };
-  const content = JSON.stringify(data, null, 2);
+  const content = JSON.stringify(data);
   if (new Blob([content]).size > 20 * 1024 * 1024) {
     throw new Error('完整备份超过 20 MB 的导入上限，请关闭程序后备份整个数据目录（data 文件夹），并单独导出浏览器记录。');
   }

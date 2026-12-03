@@ -236,6 +236,32 @@ def sanitize_error_detail(exc_or_msg: Exception | str | None) -> str:
     return sanitized
 
 
+class _QuietRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Reports a failed log-file write once, as one Chinese line, instead of a traceback per record.
+
+    The stdlib handleError prints the traceback and the raw record arguments, which skip masking.
+    """
+
+    _failure_reported = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._emit_failed = False
+        super().emit(record)
+        if not self._emit_failed:
+            self._failure_reported = False
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        self._emit_failed = True
+        if self._failure_reported or not sys.stderr:
+            return
+        self._failure_reported = True
+        reason = describe_storage_error(sys.exc_info()[1]) or "日志文件暂时无法写入。"
+        try:
+            sys.stderr.write(f"[提示] 没能写入日志文件 {self.baseFilename}：{reason}程序会继续运行。\n")
+        except Exception:
+            pass
+
+
 _LOG_LEVEL_NAMES = {
     "DEBUG": logging.DEBUG,
     "INFO": logging.INFO,
@@ -300,7 +326,7 @@ def setup_logger(
         logs_dir = Path(logs_dir)
         logs_dir.mkdir(parents=True, exist_ok=True)
         log_file = logs_dir / "galgame2voice.log"
-        file_handler = logging.handlers.RotatingFileHandler(
+        file_handler = _QuietRotatingFileHandler(
             filename=str(log_file),
             maxBytes=10 * 1024 * 1024,  # 10 MB per file
             backupCount=5,
