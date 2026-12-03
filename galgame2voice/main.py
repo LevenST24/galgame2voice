@@ -29,7 +29,7 @@ from galgame2voice.routers import chat, config, health, voice, characters, metri
 from galgame2voice.security.auth import LOCAL_ONLY_HOSTS, is_local_only_host, require_auth
 from galgame2voice.security.rate_limit import RateLimitMiddleware
 from galgame2voice.services.engine_supervisor import DefaultEngineSupervisor, EngineSupervisor
-from galgame2voice.services.gpt_sovits_client import get_gpt_sovits_client, close_gpt_sovits_client
+from galgame2voice.services.gpt_sovits_client import get_gpt_sovits_client, close_gpt_sovits_client, watch_player_engine
 from galgame2voice.services.telemetry_jobs import TelemetryJobs
 from galgame2voice.services.audio_cleaner import _audio_cleanup_loop
 from galgame2voice.services.character_package_import import sweep_import_leftovers
@@ -427,6 +427,7 @@ async def lifespan(app: FastAPI):
             interval_seconds=settings.audio_cleanup_interval_seconds,
         )
     )
+    engine_watch_task = asyncio.create_task(watch_player_engine())
 
     logger.info(
         "Service startup complete. Listening on http://%s:%d",
@@ -437,6 +438,8 @@ async def lifespan(app: FastAPI):
     try:
         yield  # Application serving requests
     finally:
+        engine_watch_task.cancel()
+        await asyncio.gather(engine_watch_task, return_exceptions=True)
         # Release workers and connections even when the serving context raises.
         try:
             await app.state.telemetry_jobs.aclose()

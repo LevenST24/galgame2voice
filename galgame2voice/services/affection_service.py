@@ -11,6 +11,7 @@ from pathlib import Path
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_database_path, get_db
+from galgame2voice.services.character_identity import _bilingual_parts, identity_key
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS, EMOTION_NAME_MAP
 from galgame2voice.services.emotion_references import EMOTION_SYNONYMS
 
@@ -63,16 +64,26 @@ def _has_unnegated_keyword(text: str, keywords: list[str], *, check_teasing: boo
 
 
 # The preference keywords and easter eggs below come from one character's story (四季夏目 of
-# 喫茶ステラ). Another character gets no bonus for "兼职" or "喝一杯" and no 女仆装 easter egg.
-_LORE_CHARACTER_NAMES = ("夏目", "ナツメ", "natsume")
+# 喫茶ステラ). Another character gets no bonus for "兼职" or "喝一杯" and no 女仆装 easter egg,
+# even one whose name merely contains 夏目 (夏目贵志, "Natsume Rin").
+_LORE_CHARACTER_KEYS = frozenset(
+    identity_key(name)
+    for name in (
+        "四季夏目", "夏目", "四季ナツメ", "ナツメ", "四季なつめ", "なつめ",
+        "Natsume", "Shiki Natsume", "Natsume Shiki",
+    )
+)
 
 
 def _uses_character_lore(character_name: str | None) -> bool:
     """Whether the Natsume-specific keywords apply. ``None`` means the caller doesn't know the character."""
     if character_name is None:
         return True
-    name = character_name.strip().lower()
-    return any(lore_name in name for lore_name in _LORE_CHARACTER_NAMES)
+    if identity_key(character_name) in _LORE_CHARACTER_KEYS:
+        return True
+    # A legacy bilingual label such as "四季夏目（Natsume）" names her only when both parts do.
+    parts = _bilingual_parts(character_name)
+    return bool(parts) and all(part in _LORE_CHARACTER_KEYS for part in parts)
 
 
 class AffectionService:

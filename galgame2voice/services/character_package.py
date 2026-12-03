@@ -91,7 +91,9 @@ class CharacterPackage:
     def name(self) -> str:
         return self.manifest.name
 
-    def resolve_audio_path(self, relative_or_absolute: str) -> Path | None:
+    def resolve_audio_path(
+        self, relative_or_absolute: str, *, package_only: bool = False
+    ) -> Path | None:
         """
         Resolves an audio path relative to the character package directory.
         Strictly guarded against directory traversal and out-of-boundary references.
@@ -105,6 +107,14 @@ class CharacterPackage:
             return None
 
         p = Path(clean_str)
+        if package_only:
+            if not clean_str or p.is_absolute() or p.anchor or ":" in clean_str:
+                return None
+            cand = (self.folder_path / clean_str).resolve()
+            if cand.is_file() and (cand == self.folder_path or cand.is_relative_to(self.folder_path)):
+                return cand
+            return None
+
         settings = get_settings()
 
         if p.is_absolute():
