@@ -1811,6 +1811,23 @@ test('a reply that ends while a sessions drawer row or its armed 删除 has focu
   assert.equal(h.doc.activeElement.classList.contains('si-del-confirm'), false, 'a redraw still disarms 删除');
 });
 
+for (const how of ['button', 'H key']) test(`hiding the window with the quick menu ${how} keeps keyboard focus on the stage`, t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } }); h.start(); h.line(); h.line(1);
+  const hideBtn = h.app.stage.stage.querySelector('.adv-qm-btn-hide');
+  hideBtn.focus();
+  if (how === 'button') hideBtn.click(); // Enter/Space on the focused button
+  else hideBtn.dispatchEvent({ type: 'keydown', key: 'h' });
+  assert.equal(h.app.player.hidden, true);
+  // A browser drops focus from a display:none layer to <body>, where the stage's shortcuts never hear keys.
+  for (let n = h.doc.activeElement; n && n !== h.doc; n = n.parentNode) {
+    if (n.classList?.contains('is-hidden') || n.hidden) { h.doc.activeElement = h.doc.body; break; }
+  }
+  assert.ok(h.doc.activeElement === h.app.stage.stage);
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  assert.equal(h.app.player.hidden, false);
+  assert.equal(h.app.stage.stage.classList.contains('is-window-hidden'), false);
+});
+
 
 test('temporary hold-skip is cleared when playback stops skip or player toggles SKIP manually', t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
