@@ -30,6 +30,7 @@ __all__ = [
     "list_sessions_overview",
     "delete_session",
     "deleted_session_ids",
+    "SessionDeletedError",
     "clear_session_messages",
     "add_message",
     "delete_message",
@@ -39,6 +40,10 @@ __all__ = [
 ]
 
 DEFAULT_TOKEN_BUDGET: int = 4096
+
+
+class SessionDeletedError(LookupError):
+    """Raised when attempting to recreate a session that was deleted."""
 
 
 async def get_or_create_session(
@@ -124,37 +129,38 @@ async def upsert_session(
     """Persist metadata; update_voice_binding distinguishes explicit null from omission."""
     conn.row_factory = aiosqlite.Row
     clean_title = (title or "").strip()
-    if voice_profile_id is not None:
-        cursor = await conn.execute("SELECT 1 FROM voice_profiles WHERE id = ?;", (voice_profile_id,))
-        if await cursor.fetchone() is None:
-            # The voice was deleted (another tab, a package removal); the page still sends its id.
-            # Save the session unbound, as the delete already left it, instead of failing the foreign key.
-            voice_profile_id, update_voice_binding = None, True
-    cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
-    row = await cursor.fetchone()
-    if row:
-        updates = ["updated_at = CURRENT_TIMESTAMP"]
-        params: list[Any] = []
-        if title is not None:
-            updates.append("title = ?")
-            params.append(clean_title)
-        if voice_profile_id is not None or update_voice_binding:
-            updates.append("voice_profile_id = ?")
-            params.append(voice_profile_id)
-        if custom_system_prompt is not None:
-            updates.append("custom_system_prompt = ?")
-            params.append(custom_system_prompt)
-        if settings_json is not None:
-            updates.append("settings_json = ?")
-            params.append(settings_json)
-        params.append(session_id)
-        async with immediate_transaction(conn):
+    async with immediate_transaction(conn):
+        if voice_profile_id is not None:
+            cursor = await conn.execute("SELECT 1 FROM voice_profiles WHERE id = ?;", (voice_profile_id,))
+            if await cursor.fetchone() is None:
+                # The voice was deleted (another tab, a package removal); the page still sends its id.
+                # Save the session unbound, as the delete already left it, instead of failing the foreign key.
+                voice_profile_id, update_voice_binding = None, True
+        cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
+        row = await cursor.fetchone()
+        if row:
+            updates = ["updated_at = CURRENT_TIMESTAMP"]
+            params: list[Any] = []
+            if title is not None:
+                updates.append("title = ?")
+                params.append(clean_title)
+            if voice_profile_id is not None or update_voice_binding:
+                updates.append("voice_profile_id = ?")
+                params.append(voice_profile_id)
+            if custom_system_prompt is not None:
+                updates.append("custom_system_prompt = ?")
+                params.append(custom_system_prompt)
+            if settings_json is not None:
+                updates.append("settings_json = ?")
+                params.append(settings_json)
+            params.append(session_id)
             await conn.execute(f"UPDATE sessions SET {', '.join(updates)} WHERE id = ?;", params)
-    else:
-        if voice_profile_id is None and not update_voice_binding:
-            active_p = await get_active_voice_profile(conn)
-            voice_profile_id = active_p.id if active_p else None
-        async with immediate_transaction(conn):
+        else:
+            if await deleted_session_ids(conn, session_id):
+                raise SessionDeletedError("这个对话已经删除了，请刷新页面后新建对话。")
+            if voice_profile_id is None and not update_voice_binding:
+                active_p = await get_active_voice_profile(conn)
+                voice_profile_id = active_p.id if active_p else None
             await conn.execute("""
                 INSERT INTO sessions (id, channel, user_id, voice_profile_id, custom_system_prompt, title, settings_json, token_budget)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -167,9 +173,8 @@ async def upsert_session(
                     updated_at = CURRENT_TIMESTAMP;
             """, (session_id, channel, user_id, voice_profile_id, custom_system_prompt, clean_title,
                   settings_json, DEFAULT_TOKEN_BUDGET, update_voice_binding))
-
-    cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
-    new_row = await cursor.fetchone()
+        cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
+        new_row = await cursor.fetchone()
     return SessionResponse(**dict(new_row))
 
 

@@ -482,15 +482,21 @@ async def upsert_chat_session(req: SessionUpsertRequest) -> dict[str, Any]:
 
     settings_str = json.dumps(req.settings, ensure_ascii=False) if req.settings is not None else None
     async with get_db() as conn:
-        session_obj = await crud.upsert_session(
-            conn=conn,
-            session_id=sess_id,
-            title=req.title,
-            voice_profile_id=req.voice_profile_id,
-            custom_system_prompt=req.custom_system_prompt,
-            settings_json=settings_str,
-            update_voice_binding="voice_profile_id" in req.model_fields_set,
-        )
+        try:
+            session_obj = await crud.upsert_session(
+                conn=conn,
+                session_id=sess_id,
+                title=req.title,
+                voice_profile_id=req.voice_profile_id,
+                custom_system_prompt=req.custom_system_prompt,
+                settings_json=settings_str,
+                update_voice_binding="voice_profile_id" in req.model_fields_set,
+            )
+        except crud.SessionDeletedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from None
         return {
             "status": "ok",
             "session": session_obj.model_dump(),

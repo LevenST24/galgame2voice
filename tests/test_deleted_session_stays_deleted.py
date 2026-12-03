@@ -85,7 +85,32 @@ async def test_importing_a_backup_again_brings_a_deleted_chat_back(stack):
     assert (await stack.client.post("/api/chat/import", json=backup)).status_code == 200
 
     assert (await stack.client.get("/api/chat/sessions")).json()["deleted_session_ids"] == []
+    assert (await stack.client.post("/api/chat/sessions", json={
+        "id": "s_import_abc_0", "title": "重命名的旧对话",
+    })).status_code == 200
     assert any(e["event"] == "done" for e in await stack.turn("我叫什么？", "s_import_abc_0"))
     history = stack.seen[-1]
     assert [role for role, _ in history] == ["user", "assistant", "user"]
     assert history[0][1] == "我叫小明，记住哦" and "好的，小明" in history[1][1]
+
+
+async def test_saving_settings_on_chat_deleted_elsewhere_does_not_resurrect_it(stack):
+    assert any(e["event"] == "done" for e in await stack.turn("我叫小明，记住哦", "s_x"))
+    assert (await stack.client.delete("/api/chat/sessions/s_x")).json()["success"]
+    calls = len(stack.seen)
+
+    saved = await stack.client.post("/api/chat/sessions", json={
+        "id": "s_x", "title": "新标题", "settings": {"advBackground": "none"},
+    })
+
+    assert saved.status_code == 404
+    assert saved.json()["detail"] == "这个对话已经删除了，请刷新页面后新建对话。"
+    assert await stack.rows("s_x") == (False, [])
+    listing = (await stack.client.get("/api/chat/sessions")).json()
+    assert listing["sessions"] == []
+    assert listing["deleted_session_ids"] == ["s_x"]
+    # A subsequent turn must still be refused rather than restarting empty.
+    events = await stack.turn("我叫什么？", "s_x")
+    assert [e["data"]["error_code"] for e in events if e["event"] == "error"] == ["session_deleted"]
+    assert len(stack.seen) == calls
+    assert await stack.rows("s_x") == (False, [])
