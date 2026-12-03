@@ -1,7 +1,7 @@
 // @ts-check
 // Bounded JSON requests and actionable messages shared by settings controllers.
 
-import { pendingConsoleTokenPrompt } from './auth.js';
+import { onConsoleTokenPromptClose, pendingConsoleTokenPrompt } from './auth.js';
 
 /**
  * @typedef {Error & { status?: number, data?: any, code?: string }} RequestError
@@ -91,28 +91,37 @@ export async function requestJson(url, options = {}, { timeoutMs = 30000 } = {})
   /** @type {any} */
   let cancel;
   let settled = false;
+  let timerId = 0;
+  let unsubscribePrompt = () => {};
   const interrupted = new Promise((_, reject) => {
     cancel = () => {
+      settled = true;
+      clearTimeout(timer);
+      unsubscribePrompt();
       controller.abort();
       reject(new DOMException('操作已取消', 'AbortError'));
     };
     if (external?.aborted) cancel();
     else external?.addEventListener('abort', cancel, { once: true });
-    const onTimeout = () => {
-      const prompt = pendingConsoleTokenPrompt();
-      if (prompt) {
-        // Time spent typing the access token is not a server delay: wait, then allow the full time again.
-        prompt.finally(() => { if (!settled) timer = setTimeout(onTimeout, timeoutMs); });
-        return;
-      }
-      const error = /** @type {RequestError} */ (
-        new Error('等待服务响应超时。请打开「运行状态」检查；保存结果可能尚未确认，请刷新配置后再决定是否重试。')
-      );
-      error.code = 'REQUEST_TIMEOUT';
-      reject(error);
-      controller.abort();
+    const armTimer = () => {
+      clearTimeout(timer);
+      if (settled || timeoutMs <= 0) return;
+      const current = ++timerId;
+      timer = setTimeout(() => {
+        if (settled || current !== timerId) return;
+        if (pendingConsoleTokenPrompt()) return;
+        const error = /** @type {RequestError} */ (
+          new Error('等待服务响应超时。请打开「运行状态」检查；保存结果可能尚未确认，请刷新配置后再决定是否重试。')
+        );
+        error.code = 'REQUEST_TIMEOUT';
+        reject(error);
+        controller.abort();
+      }, timeoutMs);
     };
-    if (timeoutMs > 0) timer = setTimeout(onTimeout, timeoutMs);
+    if (timeoutMs > 0 && !settled) {
+      unsubscribePrompt = onConsoleTokenPromptClose(armTimer);
+      armTimer();
+    }
   });
   try {
     const operation = (async () => {
@@ -138,6 +147,7 @@ export async function requestJson(url, options = {}, { timeoutMs = 30000 } = {})
   } finally {
     settled = true;
     clearTimeout(timer);
+    unsubscribePrompt();
     external?.removeEventListener('abort', cancel);
   }
 }

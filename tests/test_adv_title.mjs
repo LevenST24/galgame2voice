@@ -1782,3 +1782,93 @@ test('typing the access token for longer than the request timeout still opens ho
   assert.equal(titles.length, 1, 'home opens once the token is saved');
   assert.deepEqual(titles[0].listSessions().map(s => s.title), ['电脑上的对话']);
 });
+
+test('saving the access token just before the initial deadline gives the retried startup request its full timeout', async t => {
+  const doc = fakeDocument();
+  doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
+  globalThis.document = doc;
+  const root = doc.body.appendChild(doc.createElement('div'));
+  root.id = 'advRoot';
+  const modal = doc.body.appendChild(doc.createElement('div'));
+  modal.id = 'tokenModal';
+  modal.hidden = true;
+  const input = modal.appendChild(doc.createElement('input'));
+  input.id = 'consoleTokenInput';
+  const save = modal.appendChild(doc.createElement('button'));
+  save.id = 'tokenModalSave';
+  const storage = new Map();
+  globalThis.localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  let nextId = 100000;
+  const longTimers = new Map();
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms >= 10000) {
+      const id = ++nextId;
+      longTimers.set(id, () => fn(...args));
+      return id;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = id => {
+    if (longTimers.delete(id)) return;
+    realClearTimeout(id);
+  };
+  const TOKEN = 'f3a9c0d2e4b64c1a9e8d7c6b5a4f3e2d';
+  let stored = '';
+  let releaseSessions;
+  let sessionsSignal;
+  const fetchMock = async (url, options = {}) => {
+    if (options.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    if (options.headers?.get?.('Authorization') !== `Bearer ${TOKEN}`) return new Response('{"detail":"Invalid or missing console token"}', { status: 401 });
+    const path = String(url);
+    if (path.startsWith('/api/chat/sessions')) {
+      sessionsSignal = options.signal;
+      await new Promise((resolve, reject) => {
+        releaseSessions = resolve;
+        options.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true });
+      });
+      return Response.json({ sessions: [{ id: 's_pc', title: '电脑上的对话', last_message: '你好', message_count: 2,
+        created_at: '2026-11-30T10:00:00Z', updated_at: '2026-11-30T10:00:00Z', voice_profile_id: null, settings: {} }], has_more: false });
+    }
+    if (path === '/api/voice/profiles') return Response.json({ profiles: [], active_profile_id: null });
+    return Response.json({ providers: [], backgrounds: [] });
+  };
+  const loc = { search: '', hash: '', origin: 'http://192.168.1.5:8080' };
+  globalThis.location = loc;
+  const sessionStorage = { getItem: () => stored, setItem: (_k, v) => { stored = String(v); }, removeItem: () => { stored = ''; } };
+  globalThis.window = { innerWidth: 400, location: loc, sessionStorage, fetch: fetchMock, prompt: () => null };
+  globalThis.fetch = (...args) => window.fetch(...args);
+  t.mock.method(console, 'debug', () => {});
+  const titles = [];
+  const app = initApp({ dom: { advRoot: root }, renderSessionList() {}, showTitle: actions => { titles.push(actions); } });
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    app.conversation.stop();
+    app.adv?.unmount();
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(modal.hidden, false, 'the token dialog asks for the access token');
+  const preSaveTimerIds = [...longTimers.keys()];
+  assert.ok(preSaveTimerIds.length > 0, 'startup requests armed their initial timers');
+  // Player saves the token shortly before the initial 30 s deadline; the retry is now in flight.
+  input.value = TOKEN;
+  save.click();
+  for (let i = 0; i < 10; i++) await tick();
+  assert.ok(releaseSessions, 'authenticated retry for /api/chat/sessions is in flight');
+  // The original 30 s mark passes right after save while the server is still answering the retry.
+  for (const id of preSaveTimerIds) {
+    const fire = longTimers.get(id);
+    if (fire) { longTimers.delete(id); fire(); }
+  }
+  await tick();
+  assert.equal(sessionsSignal.aborted, false, 'the retried request is not aborted by the pre-dialog deadline');
+  assert.ok(longTimers.size > 0, 'the retried request armed a fresh deadline after the dialog closed');
+  releaseSessions();
+  await app.ready;
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(titles.length, 1, 'home opens once the retried request answers');
+  assert.deepEqual(titles[0].listSessions().map(s => s.title), ['电脑上的对话']);
+});
