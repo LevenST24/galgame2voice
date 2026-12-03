@@ -43,9 +43,11 @@ STAGE_CUE_ACTION_PATTERN = re.compile(
     r'ためいき|うなず|頷|振り|視線|息|声|口|表情|沈黙|足音|動作|仕草|仕組|ウインク|ウィンク|ジト目|'
     r'元気|落ち着'
     r')|'
-    r'(?:心の声|心の叫び|心のつぶやき|心の中で|内心|独り言|独白|モノローグ|回想|ナレーション|効果音|雷鳴'
-    r'|場面転換|翌朝|翌日|数分後|数時間後|数日後|電話越しに)$',
+    r'(?:心の声|心の叫び|心のつぶやき|独り言|ナレーション|効果音|雷鳴)$',
     re.IGNORECASE
+)
+_RE_JA_SCENE_LABEL = re.compile(
+    r'(?:心の中で|内心|独白|モノローグ|回想|場面転換|翌朝|翌日|数分後|数時間後|数日後|電話越しに)$'
 )
 
 # （頬を赤らめて） （そっと手を握る） （耳元で囁く） （恥ずかしそうに目を伏せて）: a body part, a
@@ -295,7 +297,10 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     # One kanji alone in brackets is a mood mark like （照） （焦） （驚）, never a spoken line.
     if not is_asterisk and not _RE_SENTENCE_END_PUNCT.search(c) and _RE_ONE_KANJI.fullmatch(c_bare):
         return False
-    if c_bare in _JA_LOOK_CUES or _RE_JA_FACE_LOOK.fullmatch(c):
+    if not is_asterisk and (
+        (not _RE_SENTENCE_END_PUNCT.search(c) and c_bare in _JA_LOOK_CUES)
+        or _RE_JA_FACE_LOOK.fullmatch(c)
+    ):
         return False
     if not is_asterisk and not _RE_TERMINAL_PUNCT_CHECK.search(c):
         c_hira = _fold_katakana_to_hiragana(c_bare)
@@ -334,11 +339,20 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
         return False
 
     if (
+        not is_asterisk
+        and "、" not in c
+        and not _RE_SENTENCE_END_PUNCT.search(c)
+        and len(c_bare) <= 8
+        and _RE_JA_SCENE_LABEL.search(c_bare)
+    ):
+        return False
+
+    if (
         len(c_bare) < 20
         and "、" not in c
         and not _RE_TERMINAL_PUNCT_CHECK.search(c)
-        and _RE_JA_DIRECTION_START.search(c_bare)
-        and _RE_JA_DIRECTION_END.search(c_bare)
+        and (m_dir := _RE_JA_DIRECTION_START.search(c_bare))
+        and _RE_JA_DIRECTION_END.search(c_bare, m_dir.end())
     ):
         return False
 

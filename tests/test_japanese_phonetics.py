@@ -528,3 +528,32 @@ def test_manner_word_preserves_punctuated_speech_loanwords_furigana_and_emphasis
 def test_simplified_galgame_name_in_brackets_or_asterisks_stays_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
+
+@pytest.mark.parametrize("text,spoken", [
+    ("瞼（まぶた）が重い", "まぶたが重い"),
+    ("*優しく*してね", "優しくしてね"),
+    ("*小さく*見えるよ", "小さく見えるよ"),
+])
+def test_direction_prefix_without_following_verb_stays_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（電話越しに？）", "電話越しに？"),
+    ("（えっ、翌朝？）", "えっ、翌朝？"),
+    ("*翌日*また会おうね", "翌日また会おうね"),
+    ("*内心*すごく嬉しいよ", "内心すごく嬉しいよ"),
+])
+def test_punctuated_or_emphasized_scene_label_words_stay_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("（意味深？）", "意味深？"),
+    ("（棒読み！）", "棒読み！"),
+    ("*棒読み*だよ！", "棒読みだよ！"),
+    ("*寝顔*が可愛い", "寝顔が可愛い"),
+])
+def test_punctuated_or_emphasized_look_cues_stay_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
