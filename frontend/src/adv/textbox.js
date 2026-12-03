@@ -522,6 +522,7 @@ export function createTextbox(container, opts = {}) {
   function syncInputView() {
     speechViewEl.classList.toggle('is-hidden', inputHeld);
     inputWrapEl.classList.toggle('is-hidden', !inputHeld);
+    clickGlyphEl.classList.toggle('is-hidden', !glyphOn || inputHeld);
   }
 
   // Back to the line on stage, as it stands now. Returns true when that page reached
@@ -531,7 +532,6 @@ export function createTextbox(container, opts = {}) {
     inputHeld = false;
     syncInputView();
     updateSpeakerUI();
-    glyph(glyphOn);
     return pageRevealed && (!heldStage?.revealed || heldStage.line !== currentLine || heldStage.page !== currentPageIndex);
   }
 
@@ -688,7 +688,6 @@ export function createTextbox(container, opts = {}) {
   // invokes player_edit; the application can therefore preserve IME drafts.
   function prepareInput({ canSend = false } = {}) {
     clearError();
-    glyph(false);
     voicePendingInput = false;
     setCanSend(canSend);
     if (!inputHeld) heldStage = { line: currentLine, page: currentPageIndex, revealed: pageRevealed };

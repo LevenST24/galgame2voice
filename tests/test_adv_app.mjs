@@ -394,6 +394,45 @@ test('sending from a reopened input box closes it for the reply', t => {
   assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
 });
 
+test('starting AUTO, SKIP or voice replay closes a held input box', t => {
+  for (const mode of ['auto', 'skip', 'skip-hold-start']) {
+    const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+    h.start(); h.line(0); h.line(1, { zh: '第二句。' });
+    assert.equal(h.app.player.state, 'waiting_advance');
+    h.app.action('input'); assert.equal(inputOpen(h), true);
+    h.app.action(mode);
+    assert.equal(inputOpen(h), false, `${mode}: box closes immediately`);
+    assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色', mode);
+    h.clock.tick(3000);
+    assert.equal(h.app.player.currentIndex, 1, `${mode}: advances to line 1`);
+    assert.equal(inputOpen(h), false, `${mode}: box stays closed on line 1`);
+  }
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0); h.endVoice('ended'); h.done();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.app.action('input'); assert.equal(inputOpen(h), true);
+  h.app.action('replay_voice');
+  assert.equal(inputOpen(h), false, 'replay_voice closes the held input box');
+  assert.equal(h.app.stage.stage.querySelector('.adv-name-text').textContent, '测试角色');
+});
+
+test('closing a held input box restores the click-wait glyph when still waiting to advance', t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0, advInterruptVoice: false } });
+  h.start(); h.line(0); h.line(1); h.audioEvent(0); h.audioEvent(1);
+  const glyph = h.app.stage.stage.querySelector('.adv-click-glyph');
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false);
+  h.app.action('input');
+  assert.equal(inputOpen(h), true);
+  assert.equal(glyph.classList.contains('is-hidden'), true);
+  // Clicking the stage while the voice is still playing closes the box but keeps line 0 on screen.
+  h.app.action('advance');
+  assert.equal(inputOpen(h), false);
+  assert.equal(h.app.player.currentIndex, 0);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(glyph.classList.contains('is-hidden'), false, 'click-wait glyph returns with the line');
+});
+
 test('typing away keeps queued/future history, cancels voice/AUTO/SKIP and preserves IME draft', t => {
   const h = setup(t); h.start(); h.line(); h.line(1); h.audioEvent(); h.app.action('auto');
   h.app.action('input'); assert.equal(h.app.player.state, 'revealing', 'focus alone retains queue');

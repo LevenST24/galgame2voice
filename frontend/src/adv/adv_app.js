@@ -633,7 +633,13 @@ export function mountAdv(dom, deps) {
         if (player.isPresenting() && player.state !== 'suspended' && textbox.releaseInput()) break;
         player.advance(); break;
       case 'toggle_auto':
-      case 'auto': if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) player.setAuto(!player.auto); break;
+      case 'auto':
+        if (!player.hidden && (stageReplaying || !['input', 'error', 'suspended'].includes(player.state))) {
+          const next = !player.auto;
+          if (next) textbox.releaseInput();
+          player.setAuto(next);
+        }
+        break;
       case 'toggle_skip':
       case 'skip':
         if (player.hidden) break;
@@ -641,6 +647,7 @@ export function mountAdv(dom, deps) {
         if (!['input', 'error', 'suspended'].includes(player.state)) {
           temporarySkip = false;
           const next = !player.skip;
+          if (next) textbox.releaseInput();
           player.setSkip(next);
           if (next) sprite.suspend();
           else restoreSprite();
@@ -651,6 +658,7 @@ export function mountAdv(dom, deps) {
         stopStageReplay();
         if (!['input', 'error', 'suspended'].includes(player.state) && !player.skip) {
           temporarySkip = true;
+          textbox.releaseInput();
           player.setSkip(true);
           sprite.suspend();
         }
@@ -724,6 +732,7 @@ export function mountAdv(dom, deps) {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
         if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
+          textbox.releaseInput();
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
