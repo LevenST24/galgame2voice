@@ -35,3 +35,14 @@ def test_doc_expressions_json_example_loads(tmp_path):
     assert set(loaded["faces"]) == set(data["faces"])
     assert {e: [x["id"] for x in pool] for e, pool in loaded["expression_sets"].items()} == {
         e: [x["id"] for x in pool] for e, pool in data["expression_sets"].items()}
+
+
+def test_doc_expressions_json_parts_use_romaji_objects():
+    """sprite_state.js compares part.romaji; plain string parts all read undefined and collide."""
+    data = _expressions_example()
+    parts = [part for face in data["faces"].values() for part in face.get("parts", [])]
+    assert parts, "example should show the parts schema used by pickFace"
+    assert all(
+        isinstance(part, dict) and isinstance(part.get("romaji"), str) and part["romaji"]
+        for part in parts
+    )

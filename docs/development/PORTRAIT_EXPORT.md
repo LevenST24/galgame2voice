@@ -56,9 +56,9 @@ python scripts/tools/compose_portrait_layers.py --coordinates coordinates.json -
     }
   },
   "faces": {
-    "01": { "label": "平常", "parts": ["eyes_open"], "blush": "03" },
-    "02": { "label": "微笑", "parts": ["eyes_open"] },
-    "03": { "label": "脸红", "parts": ["eyes_open"] }
+    "01": { "label": "平常", "parts": [{ "romaji": "eyes_open" }], "blush": "03" },
+    "02": { "label": "微笑", "parts": [{ "romaji": "eyes_open" }] },
+    "03": { "label": "脸红", "parts": [{ "romaji": "eyes_open" }] }
   },
   "expression_sets": {
     "gentle": [{ "id": "01", "strength": 2 }],
@@ -70,7 +70,7 @@ python scripts/tools/compose_portrait_layers.py --coordinates coordinates.json -
 
 - `costumes` 是对象，键为服装 id，也就是 `portrait/` 下的文件夹名；`name` 是显示名称，`icon` 可省略。
   `sprites` 的键是表情编号，`file` 是该文件夹中的图片文件名，`width`/`height` 填导出结果的宽高。
-- `faces` 为每个表情编号写中文 `label`。`parts` 可省略，列出共用的部件，换表情时优先选部件相近的；
+- `faces` 为每个表情编号写中文 `label`。`parts` 可省略，每项为 `{ "romaji": "部件名" }`，换表情时优先选部件相近的；
   `blush` 可省略，指定好感度高时换用的脸红差分编号。
 - `expression_sets` 按情绪（`gentle`、`happy`、`shy`、`tsundere`、`cool`、`sad`、`angry`）列出表情编号，
   `strength` 越大越优先。缺少的情绪退回 `gentle`，所以 `gentle` 最好写上。
