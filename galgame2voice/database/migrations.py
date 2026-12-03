@@ -586,6 +586,11 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
     await _add_column_if_missing(conn, "messages", "reply_to_message_id", "INTEGER DEFAULT NULL")
     await _add_column_if_missing(conn, "providers", "reasoning_effort", "TEXT DEFAULT NULL")
     await _add_column_if_missing(conn, "voice_profiles", "package_id", "TEXT DEFAULT NULL")
+    # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;
+    # the voiced lines are always Japanese.
+    await conn.execute(
+        "UPDATE voice_profiles SET text_lang = 'ja' WHERE text_lang <> 'ja' AND text_lang = prompt_lang;"
+    )
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:
