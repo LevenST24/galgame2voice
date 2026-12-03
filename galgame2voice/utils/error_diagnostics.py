@@ -871,9 +871,16 @@ _OUT_OF_BALANCE_MARKERS = (
 )
 
 
+# DashScope reports its tokens-per-minute limit with code=insufficient_quota,
+# which is a transient rate limit rather than an empty account balance.
+_QWEN_TPM_LIMIT_MARKER = "allocated quota exceeded, please increase your quota limit"
+
+
 def is_out_of_balance(raw: str) -> bool:
     """Whether an error body says the account is out of money or quota."""
     lowered = raw.lower()
+    if _QWEN_TPM_LIMIT_MARKER in lowered:
+        return False
     return any(marker in lowered for marker in _OUT_OF_BALANCE_MARKERS)
 
 
@@ -1090,7 +1097,7 @@ def _diagnose_qwen_quota(
             raw_error=sanitized_raw,
         )
     # Throttling.AllocationQuota: the tokens-per-minute limit, worded as a quota.
-    if status_code == 429 and "allocated quota exceeded, please increase your quota limit" in raw_lower:
+    if status_code in (429, None) and _QWEN_TPM_LIMIT_MARKER in raw_lower:
         return DiagnosticResult(
             error_code="QWEN_RATE_LIMIT",
             message="每分钟处理的字数超出上限",
@@ -1107,10 +1114,6 @@ def _diagnose_provider_specific(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    diag = _diagnose_qwen_quota(raw_lower, status_code, sanitized_raw)
-    if diag:
-        return diag
-
     if p_id == "gemini" or "generativelanguage.googleapis.com" in raw_lower or "googleapis.com" in raw_lower:
         diag = _diagnose_gemini(raw_lower, status_code, sanitized_raw)
         if diag:
@@ -1277,6 +1280,7 @@ def diagnose_llm_error(
         or _diagnose_max_tokens_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_context_length_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_content_rejected(raw_lower, status_code, sanitized_raw)
+        or _diagnose_qwen_quota(raw_lower, status_code, sanitized_raw)
         or _diagnose_insufficient_balance(raw_lower, status_code, sanitized_raw)
         or _diagnose_provider_specific(p_id, raw_lower, status_code, sanitized_raw)
         or _diagnose_generic_http(raw_lower, status_code, sanitized_raw)
