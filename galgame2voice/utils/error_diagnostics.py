@@ -655,6 +655,9 @@ def _diagnose_overload(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    # A relay (one-api, new-api) answers 503 when no channel serves the model; that is the model name, not load.
+    if "model_not_found" in raw_lower or "无可用渠道" in raw_lower:
+        return None
     is_overload = (
         status_code in (503, 529)
         or any(kw in raw_lower for kw in (
@@ -701,6 +704,7 @@ def _diagnose_model_not_found(
             "找不到",
             "未找到",
             "无此模型",
+            "无可用渠道",
         )
     )
 
@@ -869,6 +873,12 @@ _OUT_OF_BALANCE_MARKERS = (
     "欠费",
     "充值",
     "资源包",
+    # one-api and new-api relays (中转站): the key works, its token or account quota ran out.
+    "额度已用尽",
+    "额度不足",
+    "quota is not enough",
+    "insufficient_user_quota",
+    "pre_consume_token_quota_failed",
 )
 
 
