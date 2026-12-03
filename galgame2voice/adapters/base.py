@@ -26,7 +26,8 @@ _stream_progress_hook: ContextVar[Callable[[str], None] | None] = ContextVar(
 )
 
 # HTTP status codes that indicate transient failure and can be retried with exponential backoff
-TRANSIENT_STATUS_CODES: set[int] = {408, 429, 500, 502, 503, 504}
+# (529 is Anthropic's overloaded_error)
+TRANSIENT_STATUS_CODES: set[int] = {408, 429, 500, 502, 503, 504, 529}
 
 # Network-level exceptions that indicate transient transport issues
 TRANSIENT_NETWORK_EXCEPTIONS = (

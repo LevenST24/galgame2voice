@@ -282,7 +282,7 @@ class TestLLMRetryPolicies:
     """Tests for standardized exponential backoff, jitter, and Retry-After parsing."""
 
     def test_transient_status_codes(self):
-        expected_codes = {408, 429, 500, 502, 503, 504}
+        expected_codes = {408, 429, 500, 502, 503, 504, 529}
         for code in expected_codes:
             assert code in TRANSIENT_STATUS_CODES
 
