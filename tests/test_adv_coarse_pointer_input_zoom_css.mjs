@@ -87,6 +87,40 @@ test('two rows of the reply box still fit above the quick menu on a sideways pho
   }
 });
 
+test('reply box and its send/mic buttons stay above the quick menu on portrait and short-landscape phones', () => {
+  const base = plain('.adv-player-textarea');
+  const touch = { ...base, ...coarse(s => s === '.adv-player-textarea') };
+  const rootVars = coarse(s => s === '.adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden))');
+  const colTouch = coarse(s => s === '.adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-text-column');
+  const nameTouch = coarse(s => s === '.adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-name-plate');
+  const resolveVars = value => value.replace(/var\((--[a-z0-9-]+)\)/g, (m, k) => (rootVars[k] ? `(${rootVars[k]})` : m));
+  const topExpr = resolveVars(colTouch.top || plain('.adv-text-column').top);
+  const nameTopExpr = resolveVars(nameTouch.top || plain('.adv-name-plate').top);
+  const menu = plain('.adv-quick-menu-strip').height;
+  const border = Number(/^([\d.]+)px/.exec(touch.border)[1]);
+  const [padTop, , padBottom = padTop] = touch.padding.match(/[a-z-]*\((?:[^()]|\([^()]*\))*\)|[^\s()]+/g);
+  const btnHeight = plain('.adv-player-send-btn').height;
+
+  // Portrait phones (375x667, 390x844, 430x932) and landscape phones with Safari toolbar (667x325, 844x330)
+  for (const u of [375 / 1920, 390 / 1920, 430 / 1920, 325 / 1080, 330 / 1080]) {
+    const topPx = px(topExpr, u);
+    const nameTopPx = px(nameTopExpr, u);
+    const lineHeight = px(touch['line-height'], u);
+    const box = 2 * lineHeight + px(padTop, u) + px(padBottom, u) + 2 * border;
+    const stripTop = 1080 * u - px(menu, u);
+    assert.ok(topPx + box <= stripTop, `reply box bottom ${(topPx + box).toFixed(1)}px > quick menu top ${stripTop.toFixed(1)}px at --u=${u.toFixed(3)}`);
+    const btnBottom = topPx + box / 2 + px(btnHeight, u) / 2;
+    assert.ok(btnBottom <= stripTop, `send/mic button bottom ${btnBottom.toFixed(1)}px > quick menu top ${stripTop.toFixed(1)}px at --u=${u.toFixed(3)}`);
+    assert.ok(nameTopPx + 48 * u <= topPx, `name plate overlaps reply box at --u=${u.toFixed(3)}`);
+  }
+
+  // Larger touch viewports keep the normal stage positions
+  for (const u of [375 / 1080, 820 / 1920, 1180 / 1920]) {
+    assert.ok(Math.abs(px(topExpr, u) - 884 * u) < 0.01, `expected unchanged text column top at --u=${u.toFixed(3)}`);
+    assert.ok(Math.abs(px(nameTopExpr, u) - 822 * u) < 0.01, `expected unchanged name plate top at --u=${u.toFixed(3)}`);
+  }
+});
+
 test('settings and token fields reach 16px on touch screens, check boxes and sliders untouched', () => {
   const field = s => s.startsWith(":is(#globalModal, #sessionModal, #tokenModal) :is(input:not(");
   const touch = coarse(field);

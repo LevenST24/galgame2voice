@@ -348,11 +348,24 @@
 }
 
 /* iOS zooms in on a field under 16px when it gets focus. Rows stay short enough that two
-   still fit above the quick menu on a phone held sideways. */
+   still fit above the quick menu on a phone held sideways, and on narrower portrait or
+   short-landscape phones the reply row shifts up so it and its buttons clear the quick menu. */
 @media (pointer: coarse) {
   .adv-player-textarea {
     font-size: max(16px, calc(24 * var(--u)));
     line-height: max(18px, calc(34 * var(--u)));
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) {
+    --adv-input-top: min(
+      calc(884 * var(--u)),
+      calc(1060 * var(--u) - max(20px, calc(60 * var(--u))) - max(36px, calc(68 * var(--u))) - 3px)
+    );
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-text-column {
+    top: var(--adv-input-top);
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-name-plate {
+    top: calc(var(--adv-input-top) - 62 * var(--u));
   }
 }
 
