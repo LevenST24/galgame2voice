@@ -9,6 +9,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import aiosqlite
 import pytest
 
 from galgame2voice.adapters.base import LLMResponse
@@ -178,3 +179,48 @@ async def test_reply_cut_short_by_provider_earns_no_affection(tmp_path):
     assert await _replies(database) == ["谢谢你～"]
     assert await _state(database) == ((0, 0), ["user", "assistant"])
     service.affection_service.handle_turn_affection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_stopped_reply_commit_still_settles_affection_once(tmp_path, monkeypatch):
+    """A disconnect cancelling the task right after the stopped reply commits still settles affection in teardown."""
+    database = tmp_path / "chat.db"
+    await init_db(database)
+    service = _voiced_service(database, tmp_path)
+    cancel = asyncio.Event()
+    real_add, real_commit = crud.add_message, aiosqlite.Connection.commit
+    assistant_pending = False
+    cancelled_after_commit = asyncio.Event()
+    consumer = None
+
+    async def add_and_arm(conn, message):
+        nonlocal assistant_pending
+        result = await real_add(conn, message)
+        if message.role == "assistant":
+            assistant_pending = True
+        return result
+
+    async def commit_and_cancel(conn):
+        nonlocal assistant_pending
+        await real_commit(conn)
+        if assistant_pending:
+            assistant_pending = False
+            cancelled_after_commit.set()
+            consumer.cancel()
+
+    monkeypatch.setattr(crud, "add_message", add_and_arm)
+    monkeypatch.setattr(aiosqlite.Connection, "commit", commit_and_cancel)
+
+    async def consume():
+        async for event in service.stream_chat(PROMPT, session_id="affection", cancel_event=cancel):
+            if event.get("event") == "progress" and event.get("data", {}).get("stage") == "voice":
+                cancel.set()
+
+    consumer = asyncio.create_task(consume())
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(consumer, timeout=10)
+    await service.aclose()
+    assert cancelled_after_commit.is_set()
+    assert await _replies(database) == ["谢谢你～我好开心。"]
+    assert await _state(database) == ((3, 3), ["user", "assistant"])
+    service.affection_service.handle_turn_affection.assert_awaited_once()

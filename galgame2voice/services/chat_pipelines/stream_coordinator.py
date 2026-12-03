@@ -862,6 +862,7 @@ class StreamCoordinator:
         partial_ja: str | None,
         t_start: float,
         lines: list[dict[str, Any]] | None = None,
+        on_committed: Callable[[], None] | None = None,
     ) -> None:
         """Persist the interrupted turn once, before its stream teardown finishes."""
         try:
@@ -874,6 +875,8 @@ class StreamCoordinator:
                         reply_to_message_id=getattr(self.user_msg, "id", None),
                     ))
                     after_commit(conn, lambda: self._mark_persisted(stored_message.id))
+                    if on_committed is not None:
+                        after_commit(conn, on_committed)
         except TurnUnavailableError:
             logger.info("Discarded partial reply for deleted or cleared session %s", self.session_id)
         except Exception as persist_err:
@@ -977,8 +980,8 @@ class StreamCoordinator:
                     policy["content_japanese"],
                     run.t_start,
                     lines=policy["persisted_lines"],
+                    on_committed=lambda: self._note_kept_reply_affection(run, policy),
                 )
-                self._note_kept_reply_affection(run, policy)
             reply_format = (
                 "lines"
                 if run.parser.line_scanner.format == "lines" or policy["persisted_lines"]
@@ -1222,8 +1225,8 @@ class StreamCoordinator:
                 teardown_policy["content_japanese"],
                 run.t_start,
                 lines=teardown_policy["lines"],
+                on_committed=lambda: self._note_kept_reply_affection(run, teardown_policy),
             )
-            self._note_kept_reply_affection(run, teardown_policy)
         elif teardown_policy["db_action"] == "prune_user":
             await self._prune_orphaned_user_message()
         # A stopped reply the model had finished counts like a completed turn.
