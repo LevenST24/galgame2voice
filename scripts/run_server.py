@@ -125,13 +125,26 @@ def check_python_environment() -> bool:
     return True
 
 
+# Third-party runtime packages imported while this module loads (via config,
+# services/__init__.py, engine_supervisor, database, and crypto), before main()
+# can run check_python_environment().
+_STARTUP_IMPORT_DEPS = (
+    "pydantic",
+    "pydantic_settings",
+    "fastapi",
+    "httpx",
+    "aiosqlite",
+    "cryptography",
+    "anyio",
+)
+
 if __name__ == "__main__" and not getattr(sys, "frozen", False) and (PROJECT_ROOT / "requirements.txt").is_file():
-    # Config imports Pydantic below, before main() runs, so a plain Python
-    # without it gets the automatic install here. If that cannot help, the
-    # import below still prints the recovery commands.
+    # App imports below need these runtime packages before main() runs, so a
+    # plain Python missing any of them gets the automatic install here. If that
+    # cannot help, the import below still prints the recovery commands.
     try:
-        import pydantic  # noqa: F401
-        import pydantic_settings  # noqa: F401
+        for _mod in _STARTUP_IMPORT_DEPS:
+            __import__(_mod)
     except ImportError:
         check_python_environment()
 
@@ -175,11 +188,12 @@ try:
     from scripts.launcher_address import browser_hosts  # noqa: E402
     from scripts import desktop_instance  # noqa: E402
 except ImportError as exc:
-    # Config imports Pydantic before main() can run the ordinary dependency
-    # check. Give source-checkout users a recovery path, but keep missing local
-    # modules and frozen/imported launcher failures visible to their callers.
+    # App imports above need third-party runtime packages before main() can run
+    # the ordinary dependency check. Give source-checkout users a recovery path,
+    # but keep missing local modules and frozen/imported launcher failures
+    # visible to their callers.
     if (__name__ != "__main__" or getattr(sys, "frozen", False)
-            or exc.name not in {"pydantic", "pydantic_settings"}):
+            or (exc.name or "").split(".")[0] not in _STARTUP_IMPORT_DEPS):
         raise
     print(f"[错误] 当前 Python 环境的运行依赖缺少或版本不兼容：{exc.name}。")
     print("请在项目目录打开终端，运行：uv sync --frozen")

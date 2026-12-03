@@ -148,21 +148,22 @@ def test_printed_powershell_recovery_command_runs_in_the_project_environment(tmp
 
 
 @pytest.mark.requires_piped_subprocess
+@pytest.mark.parametrize("missing_module", ["pydantic_settings", "fastapi"])
 @pytest.mark.parametrize("install_works", [True, False])
-def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tmp_path, install_works):
+def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tmp_path, missing_module, install_works):
     # 启动.bat runs scripts/run_server.py with the plain Python when there is no .venv, and the README
-    # promises that missing dependencies are installed. Config imports pydantic-settings while the
-    # launcher module loads, so the install has to happen before that import, not only in main().
+    # promises that missing dependencies are installed. Launcher module imports pull in pydantic-settings,
+    # fastapi, httpx, aiosqlite, and cryptography before main() runs, so the install has to happen first.
     root = Path(run_server.__file__).resolve().parents[1]
     shim = tmp_path / "shim"
-    stub = shim / "pydantic_settings"
+    stub = shim / missing_module
     stub.mkdir(parents=True)
     installed = tmp_path / "installed.json"
     # Missing until the stand-in pip has run; afterwards the real package loads.
     (stub / "__init__.py").write_text(
         "import importlib, os, sys\n"
         f"if not os.path.exists({str(installed)!r}):\n"
-        "    raise ModuleNotFoundError(\"No module named 'pydantic_settings'\", name='pydantic_settings')\n"
+        f"    raise ModuleNotFoundError({f'No module named {missing_module!r}'!r}, name={missing_module!r})\n"
         f"sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != {str(shim)!r}]\n"
         "del sys.modules[__name__]\n"
         "sys.modules[__name__] = importlib.import_module(__name__)\n",
@@ -185,7 +186,7 @@ def test_plain_python_without_pydantic_settings_reaches_the_automatic_install(tm
         # A failed install still ends with the recovery commands the launcher printed before.
         assert Path(f"{installed}.failed").is_file(), output
         assert result.returncode == 1, output
-        assert "pydantic_settings" in output and "uv sync --frozen" in output and "Traceback" not in output
+        assert missing_module in output and "uv sync --frozen" in output and "Traceback" not in output
         return
     assert installed.is_file(), output
     assert json.loads(installed.read_text()) == ["install", "-r", str(root / "requirements.txt")]
