@@ -32,17 +32,63 @@ VALID_EMOTIONS = {"gentle", "shy", "happy", "tsundere", "cool", "sad", "angry"}
 _RE_NEGATED_TAIL = re.compile(
     r"(?:(?:不|不要|没|没有|(?<!特)别再?|并不)(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?|(?<!是)并?不是)$"
 )
-# Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない.
+# Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない,
+# the tsundere 嬉しくなんかない / 嬉しくもない, and 泣くもんか ("I won't cry").
 _JA_NEGATION_SUFFIXES = (
-    "くない", "くなかった", "くなく", "くありません",
-    "しくない", "しくなかった", "しくなく", "しくありません",
-    "まない", "らない", "わない", "ってない", "っていない",
+    "くない", "くなかった", "くなく", "くありません", "くなんか", "くなんて", "くもない",
+    "しくない", "しくなかった", "しくなく", "しくありません", "しくなんか", "しくなんて", "しくもない",
+    "まない", "らない", "わない", "ってない", "っていない", "もんか", "ものか",
 )
-# 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 do not, and 微笑 belongs to gentle.
+# 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
+_NOT_BETSUNI = ("特", "格", "個", "区", "性", "差", "選", "判", "識", "分")
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
-    "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微"),
+    "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见", "玩"),
     "怒": ("愤", "恼"),
+    # 一个人 is "alone"; 每一个人 / 第一个人 / 另一个人 / 同一个人 are not.
+    "一个人": ("每", "第", "另", "同", "哪", "任何"),
+    # 甘辛い is a sweet and salty taste.
+    "辛い": ("甘",),
+    # 別に is a cold "whatever", but 特別に / 格別に / 個別に just say "specially" or "separately".
+    "別に": _NOT_BETSUNI,
+    "別にあんた": _NOT_BETSUNI,
+    # ふふん is a smug "heh", not a cold huff.
+    "ふん": ("ふ",),
+}
+# Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
+_KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "哼": ("哼", "着", "歌", "唱", "了一首"),
+    # 辛いもの / 辛いカレー is spicy food, not a hard time.
+    "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
+    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh"; 笑えない is "not funny",
+    # 笑い事じゃない "no laughing matter" and 笑われる "be laughed at".
+    "笑": ("わせないで", "わせるな", "えない", "えなかった", "えません", "い事", "いごと", "われ"),
+    # ばかり means "only" or "just now" (来たばかり), ばかばかしい "absurd" and ばかにする
+    # "make fun of"; 怒涛 is a surge.
+    "ばか": ("り", "しい", "ばかしい", "にし", "にする", "にされ"),
+    # 怒られた is "I got scolded", not anger.
+    "怒": ("涛", "られ"),
+    # 大丈夫じゃない is "not okay"; 最高気温 / 最高裁 are just "highest".
+    "大丈夫": ("じゃない", "じゃなかった", "ではない", "ではなかった"),
+    "最高": ("気温", "裁", "値", "速"),
+    # 勘違いしないでよね is the tsundere line; 勘違いしてた / 私の勘違いでした admit a mistake.
+    "勘違い": ("してた", "していた", "してました", "してしまった", "しちゃった", "しちゃって", "だった", "でした", "かも"),
+    # 何より is "above all"; ふんわり is "fluffy" and ふんばる "hang on".
+    "何よ": ("り",),
+    "ふん": ("ふん", "ふー", "♪", "わり", "ばる", "ばっ", "ばれ"),
+    "ふふ": ("ん",),
+    # やったことある / やったら: the verb "did", not the cheer.
+    "やった": ("こと", "ら"),
+}
+# 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
+# 我最讨厌虫子了 dislikes something and is not shy.
+# やった is a cheer only when it opens a clause (やった！ / よし、やった); 宿題やった？ / もうやったよ
+# use the verb "did".
+_CLAUSE_START_KEYWORDS: dict[str, str] = {
+    "やった": "、。！？!?…~〜「『（( \n　,，ー♪",
+}
+_STANDALONE_KEYWORDS: dict[str, str] = {
+    "讨厌": "啦啊呀嘛呢哦喔~～，,。！!？?…、 \n死",
 }
 
 EMOTION_NAME_MAP: dict[str, str] = {
@@ -235,12 +281,23 @@ def detect_emotion_cue(chinese: str = "", japanese: str = "") -> str | None:
 def _has_affirmed_keyword(text: str, keyword: str) -> bool:
     """True when keyword occurs at least once without a negator or a prefix that flips it."""
     excluded = _KEYWORD_EXCLUDED_PREFIXES.get(keyword, ())
+    excluded_after = _KEYWORD_EXCLUDED_SUFFIXES.get(keyword, ())
+    standalone_after = _STANDALONE_KEYWORDS.get(keyword)
+    clause_start_before = _CLAUSE_START_KEYWORDS.get(keyword)
     start = text.find(keyword)
     while start != -1:
         before = text[max(0, start - 6):start]
         after = text[start + len(keyword):]
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
-        if not negated and not (excluded and before.endswith(excluded)):
+        flipped = (excluded and before.endswith(excluded)) or (excluded_after and after.startswith(excluded_after))
+        # A repeated keyword (哼哼) is flipped by its own next copy, and also not affirmed by it.
+        if keyword in excluded_after and before.endswith(keyword):
+            flipped = True
+        if standalone_after is not None and after and after[0] not in standalone_after:
+            flipped = True
+        if clause_start_before is not None and before and before[-1] not in clause_start_before:
+            flipped = True
+        if not negated and not flipped:
             return True
         start = text.find(keyword, start + 1)
     return False
