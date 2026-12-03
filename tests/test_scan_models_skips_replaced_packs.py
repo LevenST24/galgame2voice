@@ -24,6 +24,7 @@ async def test_picker_skips_replaced_pack_backups(tmp_path: Path, isolate_test_d
     for name in ("old.ckpt", "old.pth", "old.wav"):
         (backup / name).write_bytes(b"x")
     monkeypatch.setattr(voice, "_scan_cache", {})
+    monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [])
 
     async with _app_http() as http:
         res = await http.get("/api/voice/scan-models")
