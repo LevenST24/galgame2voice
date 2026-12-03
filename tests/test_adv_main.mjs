@@ -270,6 +270,7 @@ test('switching to an unloaded chat whose server history ends in an unanswered q
   const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
   assert.ok(retry, '异步加载历史发现末尾提问未获回复时，舞台应显示重新发送');
   retry.click();
+  for (let i = 0; i < 5 && h.stream.requests.length === 0; i++) await tick();
   assert.equal(h.stream.requests.length, 1);
   assert.equal(h.stream.requests[0].prompt, '没收到回复的问题');
   h.app.conversation.stop();
