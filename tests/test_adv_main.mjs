@@ -2438,7 +2438,7 @@ for (const c of [
 
 // Updating the on-stage character's pack (同名覆盖 import, or 扫描角色包) shows the new
 // outfits, art and backgrounds without reloading the page.
-async function bootPackUpdate(t) {
+async function bootPackUpdate(t, { withWork = false } = {}) {
   const { doc, root, toasts } = mountAdvDocument();
   const session = localChatSession({ id: 's_pack', title: '对话', updatedAt: 2,
     settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101 }, messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
@@ -2450,6 +2450,19 @@ async function bootPackUpdate(t) {
     faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
   });
   let pack = portrait('old', ['uniform']);
+  let profileWork = null;
+  let bgPayload = { works: [], backgrounds: [] };
+  const applyNewPack = () => {
+    pack = portrait('new', ['uniform', 'summer']);
+    if (withWork) {
+      profileWork = 'senren_banka';
+      bgPayload = {
+        works: [{ id: 'senren_banka', name: '千恋万花', default: 'senren_banka/shrine' }],
+        backgrounds: [{ key: 'senren_banka/shrine', work: 'senren_banka', id: 'shrine', name: '神社',
+          variants: { day: '/api/media/background/senren_banka/shrine/day?v=new' } }],
+      };
+    }
+  };
   const reads = { portrait: 0, backgrounds: 0 };
   installAdvWindow(async (url, options = {}) => {
     const target = String(url);
@@ -2459,12 +2472,14 @@ async function bootPackUpdate(t) {
         message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
     }
     if (target.includes('/api/characters/rescan')) {
-      pack = portrait('new', ['uniform', 'summer']);
+      applyNewPack();
       return Response.json({ discovered_count: 1 });
     }
-    if (target.includes('/api/voice/profiles')) return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A' }], active_profile_id: 101 });
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A', work: profileWork }], active_profile_id: 101 });
+    }
     if (target.includes('/api/characters/101/portrait')) { reads.portrait++; return Response.json(pack); }
-    if (target.includes('/api/backgrounds')) { reads.backgrounds++; return Response.json({ backgrounds: [] }); }
+    if (target.includes('/api/backgrounds')) { reads.backgrounds++; return Response.json(bgPayload); }
     return startupApiFallback(target, { providers: 'empty', engineStatus: false });
   });
   globalThis.window.confirm = () => true;
@@ -2478,7 +2493,7 @@ async function bootPackUpdate(t) {
       this.responseText = JSON.stringify(overwrite
         ? { status: 'ok', imported: [{ name: '丛雨', profile_id: 101, missing_voice_weights: false }], active_profile_id: 101 }
         : { code: 'package_exists', names: ['丛雨'] });
-      if (overwrite) pack = portrait('new', ['uniform', 'summer']);
+      if (overwrite) applyNewPack();
       queueMicrotask(() => this.onload());
     }
   };
@@ -2516,7 +2531,49 @@ for (const [label, update] of [
     assert.deepEqual(app.adv.sprite.getModel().costumes.map(c => c.id), ['uniform', 'summer'], '设置 → 服装 offers the new outfit');
     assert.equal(painted.at(-1), '/api/media/portrait/101/uniform/gentle.png?v=new');
   });
+
+  test(`${label} that adds work and backgrounds applies the new default stage background`, async t => {
+    const { app, dom } = await bootPackUpdate(t, { withWork: true });
+    assert.equal(app.adv.stage.background.querySelector('.adv-bg-image.is-visible'), null);
+    await update(dom);
+    for (let i = 0; i < 40; i++) await tick();
+    const visibleBg = app.adv.stage.background.querySelector('.adv-bg-image.is-visible');
+    assert.equal(visibleBg?.src, '/api/media/background/senren_banka/shrine/day?v=new');
+  });
 }
+
+test('an open 聊天体验 panel refreshes 服装 options when a pack update finishes', async t => {
+  const { app, dom } = await bootPackUpdate(t, { withWork: true });
+  app.adv.configPanel.open();
+  assert.deepEqual(
+    app.adv.configPanel.controls.advOutfit.children.map(opt => opt.value),
+    ['', 'uniform'],
+  );
+  dom.sVoiceImportZipInput.files = [Object.assign(new Blob(['zip'], { type: 'application/zip' }), { name: 'murasame.zip' })];
+  dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(
+    app.adv.configPanel.controls.advOutfit.children.map(opt => opt.value),
+    ['', 'uniform', 'summer'],
+    'open 聊天体验 panel refreshes 服装 options after pack update',
+  );
+});
+
+test('an open 背景 panel rebuilds tiles when a pack update adds backgrounds', async t => {
+  const { app, dom } = await bootPackUpdate(t, { withWork: true });
+  app.adv.bgPanel.open();
+  assert.deepEqual(
+    app.adv.bgPanel.dialog.querySelectorAll('.adv-bg-tile').map(el => el.dataset.background),
+    ['', 'none'],
+  );
+  dom.sVoiceRescan.click();
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(
+    app.adv.bgPanel.dialog.querySelectorAll('.adv-bg-tile').map(el => el.dataset.background),
+    ['', 'none', 'senren_banka/shrine'],
+    'open 背景 panel rebuilds tiles when a pack update adds backgrounds',
+  );
+});
 
 // r67 recovery 1: the turn died with the process (启动窗口被关掉). The server kept the
 // question, but no reply; after reopening, the question must still offer 「重新发送」.
