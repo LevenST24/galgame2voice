@@ -538,6 +538,10 @@ def test_body_reason_wins_over_a_bare_500():
     ("siliconflow", '{"code":20015,"message":"length of prompt_tokens (40000) must be less than max_seq_len (32768).",'
                     '"data":null}'),
     ("glm", '{"error":{"code":"1261","message":"Prompt 超长"}}'),
+    ("xai", '{"code":"Client specified an invalid argument","error":"This model\'s maximum prompt length is 131072 '
+            'but the request contains 136973 tokens."}'),
+    ("anthropic", '{"type":"error","error":{"type":"invalid_request_error","message":"input length and `max_tokens` '
+                  'exceed context limit: 188240 + 21333 > 200000, decrease input length or `max_tokens` and try again"}}'),
 ])
 def test_a_long_chat_is_reported_as_too_long_for_the_model(provider_id, body):
     # Each provider words a full context its own way; all of them need the player to trim the history.
