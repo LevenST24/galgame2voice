@@ -747,6 +747,7 @@ export async function createCustomVoice() {
     if (origin && state.sessions.includes(origin)) {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
+      origin.settings.advOutfit = '';
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -965,6 +966,7 @@ async function finishCharacterImport(data, filename) {
       if (shouldAutoBind && active) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
+        active.settings.advOutfit = '';
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
