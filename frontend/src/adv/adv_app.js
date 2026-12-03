@@ -508,9 +508,9 @@ export function mountAdv(dom, deps) {
     textbox.setCanSend(!controller.busy);
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive);
-    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     const voiceOn = Boolean(deps.voiceEnabled?.());
+    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || voiceOn));
+    quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
     voiceModeButton.setAttribute('aria-pressed', String(voiceOn));
     voiceModeButton.textContent = voiceOn ? '语音：开' : '语音：关';
     voiceModeButton.setAttribute('aria-label', voiceOn ? '语音已开启，点击关闭' : '语音已关闭，点击开启');
@@ -758,7 +758,7 @@ export function mountAdv(dom, deps) {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
         // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
-        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
+        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && deps.voiceEnabled?.() && !player.hidden && !overlayActive
           && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
           textbox.releaseInput();
           const key = turnId, token = ++replayToken;

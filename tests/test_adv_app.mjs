@@ -912,7 +912,9 @@ for (const trigger of ['click', 'Enter']) test(`hidden queued line survives done
 for (const overlay of ['log', 'dialog']) test(`replay completion retains ${overlay} pause ownership`, async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   h.start(); h.line(); h.line(1); h.audioEvent(); h.done();
+  h.voiceMode(true);
   h.app.action('auto'); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   if (overlay === 'log') h.app.action('log');
   else if (overlay === 'dialog') h.overlay(true);
   else h.app.action('hide');
@@ -927,7 +929,8 @@ for (const overlay of ['log', 'dialog']) test(`replay completion retains ${overl
 
 test('stale replay cannot resume a different turn behind a dialog', async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
-  h.start(); h.line(); h.audioEvent(); h.done(); h.app.action('replay_voice');
+  h.start(); h.line(); h.audioEvent(); h.done(); h.voiceMode(true); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   h.start('new'); h.line(); h.line(1); h.overlay(true);
   h.endVoice('ended'); await microtasks();
   assert.equal(h.app.player.state, 'suspended');
@@ -2140,7 +2143,9 @@ test('a reply finishing leaves focus alone in the embedded experience settings p
 test('hiding the window lets a replay finish, then holds AUTO until it is shown again', async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   h.start(); h.line(); h.line(1); h.audioEvent(); h.done();
+  h.voiceMode(true);
   h.app.action('auto'); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   const stopped = h.audio.stopped.length;
   h.app.action('hide');
   assert.equal(h.audio.stopped.length, stopped, 'hiding does not stop the replay');
@@ -2259,6 +2264,28 @@ test('stage voice_mode button reflects current voice on/off state in visible tex
   btn.click();
   assert.equal(btn.textContent, '语音：开');
   assert.equal(btn.getAttribute('aria-pressed'), 'true');
+});
+
+test('重播 and F9 stay silent and disabled while voice is off, like LOG and home', async t => {
+  const h = setup(t);
+  const replayBtn = h.app.stage.stage.querySelector('.adv-qm-btn-voice');
+  h.start(); h.line(); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.audio.played.length, 1);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, true, 'stage 语音：关 disables 重播');
+  h.app.action('replay_voice'); await microtasks();
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'F9' }); await microtasks();
+  assert.equal(h.audio.played.length, 1, 'no replay while voice is off');
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, false);
+  h.voiceMode(false);
+  assert.equal(replayBtn.disabled, true, 'the global voice switch disables 重播 too');
+  h.voiceMode(true);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('replay_voice'); await microtasks();
+  assert.equal(h.audio.played.length, 2, 'voice back on replays the line');
 });
 
 test('new line 0 after unmatched close replaces draft stage text, voice, and extra lines', async t => {
