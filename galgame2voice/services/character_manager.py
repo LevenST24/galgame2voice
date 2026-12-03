@@ -211,7 +211,9 @@ class CharacterManager:
             has_manifest=False,
         )
 
-    def _load_and_validate_package(self, folder: Path, manifest_path: Path) -> CharacterPackage:
+    def _load_and_validate_package(
+        self, folder: Path, manifest_path: Path, *, package_only: bool = False
+    ) -> CharacterPackage:
         """Loads and thoroughly validates a single character package folder."""
         errors: list[str] = []
 
@@ -255,7 +257,9 @@ class CharacterManager:
                     elif not pkg_container.resolve_weight_path(wf):
                         errors.append(f"安全错误：「{wf}」路径超出允许目录：{wval}")
 
-            self._validate_package_emotions(pkg_container, manifest, errors)
+            self._validate_package_emotions(
+                pkg_container, manifest, errors, package_only=package_only
+            )
 
         return CharacterPackage(
             folder_path=folder,
@@ -301,6 +305,8 @@ class CharacterManager:
         pkg_container: CharacterPackage,
         manifest: CharacterManifest,
         errors: list[str],
+        *,
+        package_only: bool = False,
     ) -> None:
         """Validates package emotion audio references, paths, hashes, and durations."""
         from galgame2voice.utils.path_guard import contains_traversal_payload
@@ -314,7 +320,7 @@ class CharacterManager:
                 errors.append(f"安全错误：情感 '{emo_name}' 的音频路径包含路径穿越：{audio_rel}")
                 continue
 
-            resolved_audio = pkg_container.resolve_audio_path(audio_rel)
+            resolved_audio = pkg_container.resolve_audio_path(audio_rel, package_only=package_only)
             if not resolved_audio or not resolved_audio.is_file():
                 errors.append(emotion_audio_missing_error(emo_name, audio_rel))
                 continue

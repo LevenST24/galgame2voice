@@ -144,14 +144,11 @@ def emotion_audio_duration_error(emotion: str, duration: float, audio: str) -> s
 
 def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
     """
-    Validates a character package directory on disk:
-    1. Checks for presence of manifest.json
-    2. Parses and validates JSON against CharacterManifestV2
-    3. Verifies every emotion reference audio exists on disk
-    4. Probes audio duration and verifies it lies inside the inclusive [3.0s, 10.0s] range
+    Validates a character package directory on disk with the same checks the app
+    runs when it loads or imports the package, so a package that passes here is
+    one players can use.
     Returns (is_valid, list_of_errors).
     """
-    errors: list[str] = []
     char_dir = Path(character_dir).resolve()
     if not char_dir.is_dir():
         return False, [f"目录不存在: {char_dir}"]
@@ -160,37 +157,13 @@ def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
     if not manifest_path.is_file():
         return False, [f"缺少 manifest.json 配置文件: {manifest_path}"]
 
-    try:
-        data = json.loads(read_manifest_text(manifest_path))
-    except Exception as exc:
-        return False, [manifest_json_error(exc)]
+    # Imported here: the character manager imports this module.
+    from galgame2voice.services.character_manager import CharacterManager
 
-    try:
-        manifest = CharacterManifestV2.model_validate(data)
-    except Exception as exc:
-        return False, [manifest_schema_error(exc)]
-
-    if not manifest.emotions:
-        errors.append(no_emotions_error())
-
-    from galgame2voice.services.tts_service import TtsService
-
-    for emo_key, emo in manifest.emotions.items():
-        ref_path = char_dir / emo.audio
-        if not ref_path.is_file():
-            errors.append(emotion_audio_missing_error(emo_key, emo.audio))
-            continue
-
-        try:
-            duration = TtsService.get_audio_duration(ref_path)
-        except Exception:
-            duration = None
-        if duration is None or duration <= 0.0:
-            errors.append(emotion_audio_unreadable_error(emo_key, emo.audio))
-        elif not (REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS):
-            errors.append(emotion_audio_duration_error(emo_key, duration, emo.audio))
-
-    return not errors, errors
+    pkg = CharacterManager(char_dir.parent)._load_and_validate_package(
+        char_dir, manifest_path, package_only=True
+    )
+    return pkg.is_valid, pkg.validation_errors
 
 
 __all__ = [
