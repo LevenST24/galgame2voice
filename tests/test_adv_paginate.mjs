@@ -143,3 +143,14 @@ test('pairSubtitle: a short line that fits is never split down to a lone mark', 
   assert.deepEqual(pairSubtitle('はい。', 3, fits), ['はい。', '', '']);
   assert.deepEqual(pairSubtitle('笨蛋。', 2, fits), ['笨蛋。', '']);
 });
+
+test('pairSubtitle: leading pauses and punctuation runs never become a mark-only page', () => {
+  const fits = candidate => countGraphemes(candidate) <= 36;
+  assert.deepEqual(pairSubtitle('……バカ。', 2, fits), ['……バカ。', '']);
+  assert.deepEqual(pairSubtitle('……嗯。', 3, fits), ['……嗯。', '', '']);
+  assert.deepEqual(pairSubtitle('「……バカ。」', 2, fits), ['「……バカ。」', '']);
+  assert.deepEqual(pairSubtitle('嗯……はい。', 3, fits), ['嗯……', 'はい。', '']);
+  assert.deepEqual(pairSubtitle('什么？！好。', 3, fits), ['什么？！', '好。', '']);
+  assert.deepEqual(pairSubtitle('「好。」嗯。', 3, fits), ['「好。」', '嗯。', '']);
+  assert.deepEqual(pairSubtitle('那个，……没事。', 3, fits), ['那个，', '……没事。', '']);
+});
