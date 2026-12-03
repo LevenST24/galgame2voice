@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { createShortcuts } from '../frontend/src/adv/shortcuts.js';
+import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const advCss = readFileSync(new URL('../frontend/src/adv/adv.css', import.meta.url), 'utf8');
 const interfaceCss = readFileSync(new URL('../frontend/src/interface.css', import.meta.url), 'utf8');
@@ -64,5 +66,40 @@ test('two lines of the failed-reply message fit above the quick menu on a sidewa
     const box = shown + 2 * px(padY, u) + 2 * border;
     const room = 1080 * u - px(menu, u) - px(top, u);
     assert.ok(box <= room, `error box ${box.toFixed(1)}px > ${room.toFixed(1)}px at --u=${u.toFixed(3)}`);
+  }
+});
+
+test('wheeling up inside a scrollable failed-reply message scrolls it instead of opening LOG', () => {
+  const doc = fakeDocument();
+  const stage = doc.createElement('div'); stage.className = 'adv-stage';
+  const wrap = doc.createElement('div'); wrap.className = 'adv-error-wrap';
+  const msg = doc.createElement('span'); msg.className = 'adv-error-message';
+  wrap.appendChild(msg);
+  stage.appendChild(wrap);
+  const actions = [];
+  const shortcuts = createShortcuts(stage, {
+    getContext: () => ({ stage, overlayOpen: false, hidden: false }),
+    onAction: a => actions.push(a),
+  });
+  try {
+    // Overflowing message: wheeling up stays native whether scrolled down or at the top.
+    msg.clientHeight = 34; msg.scrollHeight = 85; msg.scrollTop = 30;
+    let prevented = false;
+    msg.dispatchEvent({ type: 'wheel', deltaY: -40, target: msg, preventDefault() { prevented = true; } });
+    assert.equal(prevented, false);
+    assert.deepEqual(actions, []);
+
+    msg.scrollTop = 0;
+    msg.dispatchEvent({ type: 'wheel', deltaY: -40, target: msg, preventDefault() { prevented = true; } });
+    assert.equal(prevented, false);
+    assert.deepEqual(actions, []);
+
+    // A short message that does not scroll still opens LOG on wheel-up.
+    msg.scrollHeight = 34;
+    msg.dispatchEvent({ type: 'wheel', deltaY: -40, target: msg, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.deepEqual(actions, ['log']);
+  } finally {
+    shortcuts.destroy();
   }
 });
