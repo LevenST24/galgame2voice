@@ -32,6 +32,8 @@
 .adv-title-screen .home-first-heading .home-label { margin-bottom: 0; }
 .adv-title-screen .home-meta { color: #ffffffcc; font-size: calc(28 * var(--u)); margin-bottom: calc(12 * var(--u)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home-meta b { color: white; }
+/* A long chat title gives way before the time does. */
+.adv-title-screen .home-chat-title { display: inline-block; max-width: 50%; padding-left: .25em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .adv-title-screen .home-you { color: #ffffff99; font-size: calc(26 * var(--u)); line-height: 1.4; margin-bottom: calc(26 * var(--u)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Keep the desktop excerpt inside its reading area, above actions and recents.
    The full line stays in the DOM and conversation history. */
@@ -52,7 +54,7 @@
 .home-avatar { width: calc(72 * var(--u)); height: calc(72 * var(--u)); border-radius: 50%; border: calc(2 * var(--u)) solid #ffffff66; background: #30364c; overflow: hidden; position: relative; display: grid; place-items: center; font-size: calc(32 * var(--u)); flex: none; }
 .home-avatar img { position: absolute; max-width: none; }
 .home-recent-text { display: flex; flex-direction: column; font-size: calc(26 * var(--u)); max-width: calc(220 * var(--u)); }
-.home-recent-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-text b, .home-recent-text .home-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-recent-text > span { color: #ffffff99; font-size: calc(22 * var(--u)); }
 .home-sentence { font-size: calc(44 * var(--u)); line-height: 1.85; }
 .home-pick-wrap { position: relative; display: inline-block; }

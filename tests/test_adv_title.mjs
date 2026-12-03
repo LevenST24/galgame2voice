@@ -146,6 +146,24 @@ test('continue uses current session even when another is newer; stage home class
   assert.deepEqual(h.calls.at(-1), ['load', 'c']); assert.equal(h.ui.isOpen, false);
   assert.equal(h.stage.classList.contains('is-home'), false); assert.equal(h.stage.querySelector('.adv-layer-textbox').inert, false);
 });
+test('several chats with the same character show their titles on home; a 新对话 placeholder is not shown', async t => {
+  const chat = (id, title, n) => ({ ...snapshot(id, n), title, characterName: '芳乃' });
+  const h = await fixture(t, { sessions: [chat('a', '周末去神社', 0), chat('b', '期末复习', 1), chat('c', '新对话', 2), { ...snapshot('d', 3), characterName: '' }] });
+  const meta = h.q('.home-meta');
+  assert.equal(meta.children[0].textContent, '芳乃');
+  assert.equal(textTree(meta), '芳乃 · 周末去神社 · 今天 22:30');
+  const recents = h.ui.element.querySelectorAll('.home-recent');
+  assert.deepEqual(recents.map(n => n.getAttribute('aria-label')), ['切换到芳乃：期末复习', '切换到芳乃', '切换到对话d']);
+  assert.deepEqual(recents.map(n => n.querySelector('.home-recent-text').children.map(c => c.textContent)),
+    [['芳乃', '期末复习', '昨天 22:30'], ['芳乃', formatHomeTime(NOW.getTime() - 2 * 86400000, NOW)], ['对话d', formatHomeTime(NOW.getTime() - 3 * 86400000, NOW)]]);
+});
+test('the legacy starter title 开始 · Gal2Voice 使用指南 from old saves is a placeholder too', async t => {
+  const legacy = id => ({ ...snapshot(id), title: '开始 · Gal2Voice 使用指南', characterName: '芳乃' });
+  const h = await fixture(t, { sessions: [legacy('a'), legacy('b')] });
+  assert.equal(textTree(h.q('.home-meta')), '芳乃 · 今天 22:30');
+  assert.equal(h.q('.home-recent').getAttribute('aria-label'), '切换到芳乃');
+  assert.equal(h.q('.home-recent-title'), null);
+});
 test('no active session previews the latest so the stage and excerpt agree', async t => {
   const h = await fixture(t, { active: null });
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'preview' && c[1] === 'a'));
@@ -1576,7 +1594,7 @@ test('home refresh reads the session list again after the first /api/chat/sessio
   t.after(() => home?.destroy());
   for (let i = 0; i < 10; i++) await tick();
   assert.equal(listCalls, 2);
-  assert.equal(textTree(home.element.querySelector('.home-meta')), `星野 · ${formatHomeTime(serverSession.updated_at)}`, 'home shows the session read from the server');
+  assert.equal(textTree(home.element.querySelector('.home-meta')), `星野 · 星夜的约定 · ${formatHomeTime(serverSession.updated_at)}`, 'home shows the session read from the server');
   await home.refresh(); for (let i = 0; i < 5; i++) await tick();
   assert.equal(listCalls, 2);
 });

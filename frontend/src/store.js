@@ -580,11 +580,20 @@ export function getSession(id) {
 }
 
 /**
+ * The title a chat has before its first message: 新对话, or the starter title old saves still hold.
+ * @param {string | null | undefined} title
+ * @returns {boolean}
+ */
+export function isPlaceholderTitle(title) {
+  return title === '新对话' || title === '开始 · Gal2Voice 使用指南';
+}
+
+/**
  * @param {ChatSession | null | undefined} session
  * @returns {boolean}
  */
 export function autoTitle(session) {
-  if (!session || (session.title && session.title !== '新对话' && session.title !== '开始 · Gal2Voice 使用指南')) return false;
+  if (!session || (session.title && !isPlaceholderTitle(session.title))) return false;
   const firstUser = session.messages.find((m) => m.role === 'user');
   if (!firstUser) return false;
   const t = firstUser.content.replace(/[\r\n\t]+/g, ' ').trim();
