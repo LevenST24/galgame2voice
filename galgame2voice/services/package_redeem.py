@@ -45,6 +45,7 @@ _KEPT: dict[str, tuple[ParsedCode, dict[str, Any]]] = {}
 _PARTIAL: dict[str, tuple[ParsedCode, dict[str, Any]]] = {}
 _LOCK: asyncio.Lock | None = None
 _LOCK_LOOP: asyncio.AbstractEventLoop | None = None
+_ACTIVE_ID: str | None = None
 
 
 class RedeemCodeError(ValueError):
@@ -198,12 +199,18 @@ def _saved_record(part: Path) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-def _restore(root: Path, parsed: ParsedCode) -> None:
+def _restore(root: Path, parsed: ParsedCode, *, skip_active: bool = False) -> None:
     """Load this code's records that an earlier run of the program left next to its files."""
     with suppress(OSError):
         for part in root.glob("dl-*.zip.part"):
             pid = part.name.removeprefix("dl-").removesuffix(".zip.part")
-            if pid in _PARTIAL or pid in _KEPT or (saved := _saved_record(part)) is None or saved[0] != _owner(parsed):
+            if (
+                (skip_active and pid == _ACTIVE_ID)
+                or pid in _PARTIAL
+                or pid in _KEPT
+                or (saved := _saved_record(part)) is None
+                or saved[0] != _owner(parsed)
+            ):
                 continue
             with suppress(OSError, ValueError, KeyError, TypeError):
                 table = _PARTIAL if part.stat().st_size < int(saved[1]["size"]) else _KEPT
@@ -218,7 +225,7 @@ async def redeem_list(code: str) -> dict[str, Any]:
         raise HTTPException(400, _BAD_CODE_DETAIL) from exc
     d, by_id = get_settings().data_dir / "character_import", {p["id"]: p for p in await _packages(parsed)}
     def _merge() -> list[dict[str, Any]]:
-        _restore(d, parsed)
+        _restore(d, parsed, skip_active=True)
         for pid, (owner, m) in list(_PARTIAL.items()):
             with suppress(OSError):
                 if owner == parsed and (p := d / f"dl-{pid}.zip.part").is_file() and 0 < p.stat().st_size < m["size"]:
@@ -392,12 +399,14 @@ async def redeem_download(
     if lock.locked():
         raise HTTPException(409, "已有角色包正在下载")
     async with lock:
+        global _ACTIVE_ID
         host = urlsplit(parsed.server_url).hostname or ""
         root = get_settings().data_dir / "character_import"
         part = root / f"dl-{package_id}.zip.part"
-        keep = False
-        await asyncio.to_thread(_restore, root, parsed)
+        keep = True
+        _ACTIVE_ID = package_id
         try:
+            await asyncio.to_thread(_restore, root, parsed)
             listed = next((item for item in await _packages(parsed) if item["id"] == package_id), None)
             await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
             await asyncio.to_thread(sweep_import_leftovers, root.parent)
@@ -407,6 +416,7 @@ async def redeem_download(
             if int(pkg["size"]) > MAX_IMPORT_BYTES:
                 raise HTTPException(413, SIZE_LIMIT_EXCEEDED_DETAIL)
             if action in ("download", "resume"):
+                keep = False
                 done = resume[1] if resume is not None else 0
                 _PROGRESS.update(phase="download", done=done, total=int(pkg["size"]), name=str(pkg["name"]))
                 await _save_package(parsed, host, pkg, part, resume)
@@ -444,4 +454,5 @@ async def redeem_download(
                 _KEPT.pop(package_id, None)
                 if package_id not in _PARTIAL:
                     await asyncio.to_thread(_drop_part, part)
+            _ACTIVE_ID = None
             _PROGRESS.update(phase="idle", done=0, total=0, name="")
