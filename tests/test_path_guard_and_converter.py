@@ -12,7 +12,7 @@ import struct
 import sys
 import tempfile
 import wave
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -101,6 +101,58 @@ def test_validate_path_containment_rejection():
 
     with pytest.raises(PathTraversalError):
         validate_path_containment("CON")
+
+
+class _NetworkInstallPath(PureWindowsPath):
+    """Windows path semantics on any OS; records what was resolved (which would reach the server)."""
+
+    resolved: list[str] = []
+
+    def resolve(self, strict=False):
+        type(self).resolved.append(str(self))
+        return self
+
+
+# An install on a mapped drive or \\NAS\share: every folder resolves to its UNC form.
+_NETWORK_ROOTS = [r"\\nas\games\g2v", r"\\nas\games\g2v\data", r"\\nas\games\GPT-SoVITS"]
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        r"\\nas\games\GPT-SoVITS\GPT_weights_v2\hero-e15.ckpt",
+        "//nas/games/GPT-SoVITS/SoVITS_weights_v2/hero_e8.pth",
+        r"\\NAS\Games\g2v\characters\hero\model.pth",
+    ],
+)
+def test_unc_path_inside_an_authorised_network_folder_is_allowed(monkeypatch, weights):
+    from galgame2voice.utils import path_guard
+
+    monkeypatch.setattr(path_guard, "Path", _NetworkInstallPath)
+
+    assert path_guard.validate_path_containment(weights, allowed_roots=_NETWORK_ROOTS) == PureWindowsPath(weights)
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        r"\\evil\share\payload.ckpt",
+        r"\\nas\games\g2v-other\model.pth",
+        r"\\nas\games\g2v\..\private\model.pth",
+        r"\\nas\games\g2v\%2e%2e\model.pth",
+        r'"\\nas\games\g2v\model.pth"',
+    ],
+)
+def test_unc_path_outside_authorised_folders_is_still_rejected(monkeypatch, outside):
+    from galgame2voice.utils import path_guard
+
+    monkeypatch.setattr(path_guard, "Path", _NetworkInstallPath)
+    _NetworkInstallPath.resolved = []
+
+    with pytest.raises(PathTraversalError):
+        path_guard.validate_path_containment(outside, allowed_roots=_NETWORK_ROOTS)
+    # Never resolved, so the app never contacts a server it was not installed on.
+    assert outside not in _NetworkInstallPath.resolved
 
 
 def test_validate_voice_profile_paths_rejection():

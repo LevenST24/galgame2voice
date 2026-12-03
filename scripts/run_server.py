@@ -633,7 +633,9 @@ def _find_custom_voice_ref_audio(
 
         # 只读查询 SQLite (优先使用 mode=ro URI，失败则普通连接)
         try:
-            conn = sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+            from galgame2voice.database.backups import sqlite_readonly_uri
+
+            conn = sqlite3.connect(sqlite_readonly_uri(db_file.resolve()), uri=True, timeout=2.0)
         except Exception:
             conn = sqlite3.connect(str(db_file), timeout=2.0)
 

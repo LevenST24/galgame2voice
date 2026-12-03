@@ -40,10 +40,10 @@ def is_windows_device_name(name: str) -> bool:
     return bool(_DEVICE_NAME_REGEX.match(clean_name))
 
 
-def contains_traversal_payload(raw_path: str) -> bool:
+def contains_traversal_payload(raw_path: str, *, allow_unc: bool = False) -> bool:
     """
     Detects directory traversal sequences, URL encoding tricks, null bytes,
-    and UNC paths in user-provided path strings.
+    and (unless allow_unc) UNC paths in user-provided path strings.
     """
     if not raw_path:
         return False
@@ -63,7 +63,7 @@ def contains_traversal_payload(raw_path: str) -> bool:
             return True
         clean = re.sub(r"^[\s\"']+|[\s\"']+$", "", test_str)
         # UNC paths (\\server\share or //server/share)
-        if clean.startswith((r"\\", "//", "/\\", r"\/")):
+        if not allow_unc and clean.startswith((r"\\", "//", "/\\", r"\/")):
             return True
         # .. segments
         if ".." in clean:
@@ -253,7 +253,7 @@ def validate_path_containment(
     if not str_path:
         raise PathTraversalError("Path cannot be empty")
 
-    if contains_traversal_payload(str_path):
+    if contains_traversal_payload(str_path, allow_unc=True):
         raise PathTraversalError(f"Directory traversal sequence detected in '{str_path}'")
 
     if is_windows_device_name(str_path):
@@ -261,6 +261,14 @@ def validate_path_containment(
 
     roots = [Path(r).resolve() for r in (allowed_roots or get_authorized_roots())]
     raw_p = Path(str_path)
+
+    # On a mapped network drive or \\NAS\share install every folder resolves to
+    # \\server\share\..., so a UNC path is fine when it already names a place in
+    # an authorised folder. Checked before resolve(), which contacts the server.
+    if contains_traversal_payload(str_path) and not (
+        raw_p.is_absolute() and any(raw_p == root or raw_p.is_relative_to(root) for root in roots)
+    ):
+        raise PathTraversalError(f"Directory traversal sequence detected in '{str_path}'")
 
     # If relative, anchor to base_dir (or audio_dir / project_root)
     if not raw_p.is_absolute():
