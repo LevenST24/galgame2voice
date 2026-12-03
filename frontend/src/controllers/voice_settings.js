@@ -747,6 +747,7 @@ export async function createCustomVoice() {
     if (origin && state.sessions.includes(origin)) {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
+      delete origin.characterName;
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -965,6 +966,7 @@ async function finishCharacterImport(data, filename) {
       if (shouldAutoBind && active) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
+        delete active.characterName;
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
@@ -1322,7 +1324,10 @@ export async function deleteVoiceProfile() {
       // The server unbinds its copies in the same delete and keeps their order,
       // so only the local copies change here; touching updatedAt would move
       // every old chat of this voice to the top of the recents.
-      for (const sess of cleared) sess.settings.voiceProfileId = null;
+      for (const sess of cleared) {
+        sess.settings.voiceProfileId = null;
+        delete sess.characterName;
+      }
       _callbacks.invalidateSessionSync?.();
       saveState();
       bindingNote = `，并解除了 ${cleared.length} 个会话的绑定`;
@@ -1423,6 +1428,7 @@ async function handleSaveSessionSettings() {
       ttsTopP: Number(_dom.sTtsTopP.value),
       ttsTemperature: Number(_dom.sTtsTemp.value),
     };
+    if (profileId !== null || previousProfileId !== null) delete s.characterName;
     s.updatedAt = Math.max(Date.now(), (s.updatedAt || 0) + 1);
     const version = (s.unconfirmedSettingsVersion || 0) + 1;
     s.unconfirmedSettingsVersion = version;
