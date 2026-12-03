@@ -11,7 +11,7 @@ import { createBacklog } from './backlog.js';
 import { createConfigPanel } from './config_panel.js';
 import { createBackgroundView, effectiveBackgroundKey, normalizeBackgroundSelection, selectionUrl } from './background.js';
 import { createBgPanel } from './bg_panel.js';
-import { normalizePortrait, resolveSpriteState } from '../sprite_state.js';
+import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
@@ -61,6 +61,8 @@ export function mountAdv(dom, deps) {
   let storedTurnId = null;
   let turnLines = [];
   let pendingOutfit = null;
+  /** @type {string | null | undefined} */
+  let seededPose;
   let portraitRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
   // The shown character's affection level (1-5). Higher levels let lines blush
   // without an explicit act.blush, as the resolver's affection fallback says.
@@ -446,15 +448,20 @@ export function mountAdv(dom, deps) {
   }
   listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'visible') renewBackgroundsIfExpiring(); });
 
+  /** @param {any} [line] @param {Record<string, any>} [options] */
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
     if (!line || !model) return;
-    const { redress = false, ...applyOptions } = options;
+    const { redress = false, reseedPose = false, ...applyOptions } = options;
     const costume = options.costume !== undefined ? options.costume : (settings.advOutfit || model.defaultCostume);
+    // A reload or session switch starts from the pose the server still carries.
+    const reseed = !resolved || Boolean(reseedPose);
+    const pose = reseed ? storedPose(deps.getSession()?.messages) : null;
+    if (reseed) seededPose = pose;
     // An outfit change dresses the shown face again; it never acts the line again.
-    const intent = redress && resolved ? { ...line, act: {
+    const intent = redress && resolved && !reseed ? { ...line, act: {
       face: resolved.state.face, pose: resolved.state.pose, blush: resolved.state.blush || line.act?.blush,
     } } : line;
-    const next = resolveSpriteState(model, resolved, intent, { costume, affectionLevel });
+    const next = resolveSpriteState(model, reseed ? null : resolved, intent, { costume, affectionLevel, pose });
     if (pendingOutfit && pendingOutfit !== next?.state.outfit) {
       spriteTransition.abort(); pendingOutfit = null;
     }
@@ -918,6 +925,7 @@ export function mountAdv(dom, deps) {
     // Another session's artwork must not outlive a failed load of this session's.
     syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
+      seededPose = undefined;
       pendingOutfit = null;
       // A character imported after the list loaded can bring its own work's backgrounds.
       if (mounted && character?.work && !works.some(entry => entry?.id === character.work)) loadBackgrounds();
@@ -944,8 +952,27 @@ export function mountAdv(dom, deps) {
       };
       if (mounted) spriteTransition.change(swap);
       else swap();
-    } else if (changedOutfit && (pendingOutfit || resolved?.state.outfit) !== (settings.advOutfit || model?.defaultCostume)) {
-      paint(undefined, { redress: true });
+    } else {
+      // Session history can arrive asynchronously after the first paint.
+      const canReseedPose = !turnId && !currentLine && Boolean(model && resolved) && seededPose !== undefined;
+      const nextStoredPose = canReseedPose ? storedPose(session?.messages) : seededPose;
+      const reseedPose = canReseedPose && nextStoredPose !== seededPose;
+      if (changedOutfit && (pendingOutfit || resolved?.state.outfit) !== (settings.advOutfit || model?.defaultCostume)) {
+        paint(undefined, { redress: true, reseedPose });
+      } else if (reseedPose) {
+        if (pendingOutfit) {
+          paint(undefined, { redress: true, reseedPose: true, costume: pendingOutfit });
+        } else {
+          seededPose = nextStoredPose;
+          const next = resolveSpriteState(model, null, { emotion: 'gentle', act: {} }, {
+            costume: resolved.state.outfit, affectionLevel, pose: nextStoredPose,
+          });
+          if (next && next.state.pose !== resolved.state.pose) {
+            resolved = next;
+            sprite.apply(resolved, { reducedMotion, skipping: player.skip });
+          }
+        }
+      }
     }
     if (changedLanguage && currentLine && player.isPresenting()) {
       // Reflow presentation only; no activate/live announcement/acting/voice replay.
