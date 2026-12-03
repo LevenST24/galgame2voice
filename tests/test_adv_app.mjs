@@ -1775,3 +1775,44 @@ test('a pose stored in the session sticks after a reload and a session switch', 
   h.switchSession(0); await microtasks();
   assert.equal((await shown()).lookKey, 'b/uniform', 'switching back restores the stored pose');
 });
+
+test('a stored pose loaded after the first paint updates the idle stage without overriding a live turn', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const stored = { id: 'reply_0', role: 'assistant', content: '哼。', lines: [
+    { index: 0, zh: '哼。', ja: 'ふん。', emotion: 'gentle', act: { pose: 'b' } },
+  ] };
+  const h = setup(t, { voice: false, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+
+  // Switch to a session whose history has not been fetched yet (main.js switchSession / sync).
+  h.switchSession(1); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'paints the default pose while history is still loading');
+
+  // Server history arrives and main.js calls fullRender() -> advApp.update().
+  h.sessions[1].messages = [{ id: 'user_0', role: 'user', content: '问题' }, stored];
+  h.app.update(); await microtasks();
+  assert.equal((await shown()).lookKey, 'b/uniform', 'late-arriving history restores the stored pose before the next reply');
+
+  // The next reply omits pose and uses a pose-b-only face; a later line switching back to a is not overwritten by update().
+  h.start(); h.line(0, { act: { face: 'wink' } });
+  const firstLine = await shown();
+  assert.equal(firstLine.lookKey, 'b/uniform'); assert.equal(firstLine.state.face, 'wink');
+  h.line(1, { act: { pose: 'a' } });
+  h.app.action('advance');
+  h.app.action('advance');
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.app.update(); await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform', 'update() during a live turn keeps the turn pose');
+  h.done();
+});
