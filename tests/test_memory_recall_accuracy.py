@@ -258,6 +258,8 @@ def test_an_occupation_word_inside_other_words_is_not_stored(memory_service, tex
     ("下次一起去看电影吧", "下次一起去看电影"), ("我们下次一起去海边", "下次一起去海边"),
     ("周末一起打游戏吧", "周末一起打游戏"), ("改天一起吃饭", "改天一起吃饭"), ("答应我，明天早点睡", "明天早点睡"),
     ("好，说好了明天一起去看海", "明天一起去看海"), ("以后一起吃饭吧～", "以后一起吃饭"),
+    ("别忘了这周末一起去看电影", "这周末一起去看电影"), ("不要忘了我们约好了明天见面", "明天见面"),
+    ("下周末一起去看海", "下周末一起去看海"),
 ])
 def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
     facts = memory_service.extract_facts_heuristic(text)
@@ -272,6 +274,9 @@ def test_a_promise_keeps_only_what_was_promised(memory_service, text, value):
     "我周末一起床就刷手机", "周末一起床发现下雨了",
     "如果你答应我，我就去", "你先答应我，我再告诉你",
     "说好了～", "答应我，好吗……",
+    "上周末一起去了公园", "上个周末一起吃了火锅",
+    "周末一起去看电影吧？", "我们约好了明天见面？", "说好了没", "周末一起干嘛呢",
+    "说好了～哦", "以后一起……吧", "说好了哈", "说好了就好",
 ])
 def test_words_that_promise_nothing_are_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []

@@ -25,7 +25,7 @@ _RE_DELIMITERS_TAGS = re.compile(r"[\r\n\t\[\]【】`'\"<>{}]")
 _RE_WHITESPACE_COLLAPSE = re.compile(r"\s+")
 _RE_KEY_SUFFIX_CHARS = re.compile(r"[^\w\u4e00-\u9fff]")
 _RE_KEY_PREFIX = re.compile(r"^(?:dislike_|like_|promise_)")
-_RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
+_RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~～…、；;：:]")
 
 # "我叫" and "叫我" also start everyday phrases (我叫了个外卖, 我叫你别闹, 别叫我笨蛋,
 # 明天叫我起床). A negation or question just before the trigger, or a capture that opens
@@ -143,35 +143,47 @@ def _preference_value(value: str) -> str | None:
     return value or None
 
 
-_PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
+_PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
 _PROMISE_KEPT_TRIGGERS = "|".join(w.replace("一起", "一起(?!床)") for w in _PROMISE_KEPT_TRIGGER_WORDS)
 _PROMISE_NEGATIONS = ("不", "没", "别", "如果", "要是", "只要", "先")
+_RE_PROMISE_REMINDER = re.compile(r"(?:千万|可)?(?:不要|别|没)忘记?了?")
+_PROMISE_PAST_PREFIXES = ("上", "上个", "每")
+_PROMISE_PAST_WORDS = ("以前", "之前", "去年", "上次", "前天")
 # 答应我好不好 / 以后一起吗 / 以后一起做什么呢 / 下次一起去哪呢 ask instead of promising.
-_PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "要不要", "什么", "去哪", "哪里", "哪儿")
-_PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "哦喔"
+_PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "要不要", "什么", "啥", "干嘛", "去哪", "哪里", "哪儿", "哪个", "哪些")
+_PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "喔噢哈哟呗"
+_PROMISE_TRAILING_PUNCT = "～…."
+_PROMISE_EMPTY_LEFTOVERS = ("一件事", "件事", "一个要求", "一个请求", "没", "没有", "就好", "就行", "了就好", "了就行")
 
 
 def _promise_value(text: str, match: re.Match, value: str) -> str | None:
     """What was promised, or None when the words after the trigger promise nothing."""
-    value = value.rstrip("～….")
+    value = value.rstrip(_PROMISE_TRAILING_PUNCT)
     if not value:
         return None
+    if text[match.end():].lstrip("~～…. ").startswith(("?", "？")):
+        return None
     clause = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
-    if any(word in clause for word in _PROMISE_NEGATIONS):
+    if value.startswith("周末一起") and (
+        clause.endswith(_PROMISE_PAST_PREFIXES) or any(word in clause for word in _PROMISE_PAST_WORDS)
+    ):
+        return None
+    if any(word in _RE_PROMISE_REMINDER.sub("", clause) for word in _PROMISE_NEGATIONS):
         return None
     # 你答应我的事呢 talks about a promise without saying it.
     if value.startswith("的"):
         return None
     if value.endswith(("吗", "么")) or any(word in value for word in _PROMISE_QUESTION_WORDS):
         return None
-    value = value.rstrip(_PROMISE_TRAILING_PARTICLES)
+    trailing = _PROMISE_TRAILING_PARTICLES + _PROMISE_TRAILING_PUNCT
+    value = value.rstrip(trailing)
     if value.endswith("吧") and not _trailing_ba_is_the_word(value):
-        value = value[:-1].rstrip(_PROMISE_TRAILING_PARTICLES)
+        value = value[:-1].rstrip(trailing)
     # 我们约定好了。 / 我们约定过的: the promise is not in this clause.
     if not value.strip("好了过的") or value in _PROMISE_KEPT_TRIGGER_WORDS:
         return None
-    # 答应我一件事: the promise itself comes in the next sentence.
-    if value in ("一件事", "件事", "一个要求", "一个请求"):
+    # 答应我一件事 / 说好了没 / 说好了就好: the promise is not in this clause.
+    if value in _PROMISE_EMPTY_LEFTOVERS:
         return None
     return value
 
@@ -223,7 +235,7 @@ class MemoryService:
             # 我们约好了明天见面 / 说好了明天一起去看海 promise the same way. 说好 needs 了,
             # so 你说好不好 asks instead. 答应我，明天早点睡: the promise may follow a comma.
             # 下次一起去看电影吧 / 周末一起打游戏 plan together like 以后一起.
-            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|我们说好了|(?<![^\s,，。！!？?~、；;：:])说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~]+)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|我们说好了|(?<![^\s,，。！!？?~～…、；;：:])说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~～…]+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
