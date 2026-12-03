@@ -29,6 +29,36 @@ function wholeReplyLine(message, meta) {
   };
 }
 
+/**
+ * Only tell the server to reuse its trailing unanswered user row when the
+ * latest assistant reply before this retry is not an unpersisted local reply
+ * to the same prompt (otherwise the server's trailing row belongs to that
+ * earlier reply, not to this failed new question).
+ * @param {any[]} messages
+ * @param {Record<string, any> | null} target
+ * @param {string} prompt
+ */
+function canReuseServerQuestion(messages, target, prompt) {
+  if (!target) return false;
+  const targetIdx = messages.lastIndexOf(target);
+  const start = (targetIdx === -1 ? messages.length : targetIdx) - 1;
+  for (let i = start; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== 'assistant') continue;
+    if (Number.isSafeInteger(msg.serverMessageId) && msg.serverMessageId > 0) return true;
+    if (Number.isSafeInteger(msg.serverUserMessageId) && msg.serverUserMessageId > 0) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (messages[j]?.role === 'user') {
+          return String(messages[j].content || '').trim() !== prompt;
+        }
+      }
+      return false;
+    }
+    if (typeof msg.id === 'string' && /^m_[1-9]\d*$/.test(msg.id)) return true;
+  }
+  return true;
+}
+
 export function createConversation({
   state, getActive, getSession, addMessage, uid, saveState, persistSession,
   isSessionDeleting, audioStore, putCachedAudioBlob, fetchAndCacheAudio,
@@ -150,7 +180,7 @@ export function createConversation({
     if (!busy || turn !== current) return true;
     const cancel = streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', resend: Boolean(retryOf), fetch: fetchRequest,
+      preset: state.global.ttsPreset || '', resend: canReuseServerQuestion(session.messages, retryOf, text), fetch: fetchRequest,
       onChunk: (full, delta) => {
         lastFull = full;
         assistantMessage.content = full;

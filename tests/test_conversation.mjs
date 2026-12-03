@@ -427,6 +427,27 @@ test('only 重新发送 asks the server to answer the unanswered question again'
   assert.deepEqual(app.stream.requests.map(request => request.resend), [undefined, true, undefined]);
 });
 
+test('retrying a failed repeated question after an unpersisted reply does not resend the earlier row', async () => {
+  const app = setup();
+  // Turn 1: server created row 11 and streamed text, then died before saving the reply.
+  app.conversation.send('继续');
+  await app.stream.requests[0].event('turn_started', { session_id: app.session.id, user_message_id: 11 });
+  await app.stream.requests[0].onChunk('她推开了门。');
+  await app.stream.requests[0].onEnd('她推开了门。', { error: '回复连接提前结束' });
+  // Turn 2: user sends the same short text as a new question, and it fails transiently.
+  app.conversation.send('继续');
+  await app.stream.requests[1].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  // Retrying Turn 2 must NOT set resend:true, otherwise the server reuses (or prunes) row 11.
+  app.conversation.retry(app.session.messages.at(-1));
+  await app.stream.requests[2].onEnd('门外有人。', { message_id: 14 });
+  // Once a persisted server reply lands, retrying a later question still sends resend:true.
+  app.conversation.send('继续');
+  await app.stream.requests[3].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  app.conversation.retry(app.session.messages.at(-1));
+  await app.stream.requests[4].onEnd('他开口了。', { message_id: 16 });
+  assert.deepEqual(app.stream.requests.map(request => request.resend), [undefined, undefined, undefined, undefined, true]);
+});
+
 test('audio arrival only caches; ADV owns output, including early chunks', async () => {
   const app = setup({ voiceMode: true });
   app.conversation.send('语音'); const request = app.stream.requests[0];
