@@ -177,6 +177,27 @@ test('AUTO still moves on when a long line\'s voice fails before reaching the ne
   assert.equal(h.app.player.page, 1, 'AUTO falls back to reading time once the voice is gone');
 });
 
+test('AUTO in voice-priority mode cancels the preview page timer when late voice arrives on a nonfinal page', t => {
+  const h = setup(t, { startNotification: true }); h.start();
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  let heard = 0;
+  h.audio.lineProgress = () => heard;
+  h.app.action('auto');
+  h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' });
+  h.app.action('advance'); // preview text while waiting for audio
+  h.clock.tick(500);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.player.page, 0);
+  h.audioEvent(); // late audio starts playing from page 0
+  heard = 0.2; h.clock.tick(4000);
+  assert.equal(h.app.player.page, 0, 'late voice takes over page turning from the pre-voice AUTO timer');
+  heard = 0.6; h.clock.tick(200);
+  assert.equal(h.app.player.page, 1, 'the page turns once the late voice reaches it');
+});
+
 test('replaying a multi-page line starts again from its first page and turns pages with the voice', async t => {
   const h = setup(t);
   for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {

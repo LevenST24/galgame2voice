@@ -900,7 +900,8 @@ export function createLinePlayer({
         const onScreen = state === 'revealing' || state === 'waiting_advance';
         if (onScreen && playable && !skip && settings.voiceEnabled && !voicePlaying) {
           playVoice(index, chunkList);
-          if (auto && autoTimerId !== null && settings.autoMode === 'voice-priority' && page === pages.length - 1) {
+          if (auto && autoTimerId !== null && settings.autoMode === 'voice-priority'
+            && (page === pages.length - 1 || typeof voice?.progress === 'function')) {
             clock.clearTimeout(autoTimerId);
             autoTimerId = null;
           }
