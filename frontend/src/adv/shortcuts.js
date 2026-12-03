@@ -5,7 +5,7 @@
  * Implements §3.4 shortcuts table and interaction gestures:
  * - Enter, Space, left click -> advance (or unhide if hidden)
  * - Right click -> toggle hide (except inside editor)
- * - Wheel up -> LOG (except over input/overlay)
+ * - Wheel up -> LOG (except over input/overlay, or with Ctrl held to zoom)
  * - Esc -> close overlay, unhide, or stop generation
  * - Ctrl+K -> new session
  * - Hold Ctrl -> skip-hold-start / skip-hold-end
@@ -26,6 +26,13 @@ function isInteractive(el) {
   return Boolean(el?.closest?.('button, a[href], input, textarea, select, [role="button"], [contenteditable]'));
 }
 
+// A held key repeats its keydown. These act once per press, so holding H or A does not flicker
+// the window or auto mode, and holding Esc to close the LOG does not then stop the reply.
+const ONCE_PER_PRESS = new Set([
+  'toggle_auto', 'toggle_skip', 'toggle_hide', 'unhide', 'swap_languages', 'replay_voice',
+  'log', 'settings', 'close_overlay', 'stop',
+]);
+
 /**
  * Pure decision function mapping an input event and state context to an action string or null.
  *
@@ -41,6 +48,16 @@ function isInteractive(el) {
  * @returns {string | null} Action name, or null if unhandled
  */
 export function decide(event, context = {}) {
+  const action = decideAction(event, context);
+  if (action && event.type === 'keydown' && event.repeat && ONCE_PER_PRESS.has(action)) {
+    // Still swallow the key, so a held F6 or F7 does not reach the browser.
+    event.preventDefault?.();
+    return null;
+  }
+  return action;
+}
+
+function decideAction(event, context) {
   if (!event) return null;
 
   const inInput = !!context.inInput || !!context.playerInput;
@@ -101,6 +118,11 @@ export function decide(event, context = {}) {
         return 'unhide';
       }
       return 'stop';
+    }
+
+    if (event.key === 'F5' && event.repeat && stageFocused) {
+      event.preventDefault?.();
+      return null;
     }
 
     if (overlayOpen) return null;
@@ -186,6 +208,8 @@ export function decide(event, context = {}) {
 
   // Wheel up -> LOG
   if (event.type === 'wheel') {
+    // Ctrl+wheel and a touchpad pinch (sent as a wheel with ctrlKey) zoom the page.
+    if (event.ctrlKey || event.metaKey) return null;
     if (event.deltaY < 0) {
       // Scrolled up
       if (context.inInput || overlayOpen) {

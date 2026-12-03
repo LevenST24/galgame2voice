@@ -16,14 +16,18 @@ from galgame2voice.adapters.base import (
     TestResult,
     TRANSIENT_STATUS_CODES,
     TRANSIENT_NETWORK_EXCEPTIONS,
+    should_retry_network_error,
+    stream_request_timeout,
     parse_retry_after,
+    retry_wait_outlasts_page,
     calculate_backoff_delay,
     parse_sse_lines,
     aclose_stream_context,
     validate_stream_completion,
     is_html_response,
+    is_json_response,
 )
-from galgame2voice.utils.error_diagnostics import WebpageEndpointError, is_out_of_balance
+from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError, is_out_of_balance
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
@@ -35,6 +39,7 @@ _GEMINI_UNSUPPORTED_PARAMS = frozenset({
     "frequency_penalty", "presence_penalty", "logit_bias",
     "logprobs", "top_logprobs", "n", "seed", "user",
 })
+_ZERO_DEFAULT_PENALTIES = frozenset({"frequency_penalty", "presence_penalty"})
 
 _AUTH_ERROR_KEYWORDS: tuple[str, ...] = (
     "api key",
@@ -180,6 +185,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         payload.update(self._reasoning_fields(reasoning_effort, model))
         if extra:
             for k, v in self._filter_payload_kwargs(extra).items():
+                # A zero penalty is the API default; omitting it lets relays that reject the field still work.
+                if k in _ZERO_DEFAULT_PENALTIES and v == 0:
+                    continue
                 if k != "reasoning_effort":
                     payload[k] = v
         return payload
@@ -268,7 +276,8 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         url = f"{self._endpoint_base_url()}/chat/completions"
         payload = self._build_payload(messages, model, temperature=temperature, stream=True, extra=kwargs)
 
-        timeout_s = float(self.extra_config.get("timeout_s", kwargs.get("timeout_s", 60.0)))
+        timeout_s = self.extra_config.get("timeout_s", kwargs.get("timeout_s"))
+        timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
 
@@ -276,17 +285,18 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         from galgame2voice.security.url_guard import assert_llm_url_safe
         await assert_llm_url_safe(url, allow_private=allow_private)
 
+        retry_wait_s = 0.0
         for attempt in range(max_retries + 1):
             if attempt:
                 await assert_llm_url_safe(url, allow_private=allow_private)
             client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
             stream_ctx = None
             try:
-                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout_s)
+                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout)
                 response = await stream_ctx.__aenter__()
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
                 await aclose_stream_context(stream_ctx)
-                if attempt < max_retries:
+                if attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
@@ -315,8 +325,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 out_of_balance = response.status_code == 429 and is_out_of_balance(
                     error_body.decode("utf-8", errors="ignore")
                 )
-                if attempt < max_retries and not out_of_balance:
-                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                if attempt < max_retries and not out_of_balance and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
+                    retry_wait_s += delay
                     logger.warning(
                         "Streaming endpoint %s returned HTTP %d. Retrying (%d/%d) in %.2fs...",
                         url, response.status_code, attempt + 1, max_retries, delay
@@ -324,7 +335,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     await asyncio.sleep(delay)
                     continue
                 if response.status_code == 429:
-                    raise RuntimeError(f"Rate limit exceeded (429): {error_body.decode('utf-8', errors='ignore')}")
+                    raise RateLimitedError(
+                        f"Rate limit exceeded (429): {error_body.decode('utf-8', errors='ignore')}",
+                        retry_after_s=retry_after,
+                    )
                 raise RuntimeError(f"API returned status {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
 
             if response.status_code != 200:
@@ -353,7 +367,37 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 if isinstance(choices, list) and choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
                     local_finish_reason = choices[0]["finish_reason"]
             try:
-                async for token in parse_sse_lines(response.aiter_lines(), _on_chunk, _on_done):
+                if is_json_response(response):
+                    # Some relays ignore stream:true and send one JSON body: an error, or the whole reply.
+                    body = (await response.aread()).decode("utf-8", errors="ignore")
+                    await aclose_stream_context(stream_ctx)
+                    stream_ctx = None
+                    try:
+                        data = response.json()
+                    except ValueError:
+                        # Not JSON: SSE sent under the wrong content type.
+                        lines = _mock_lines_iter(body)
+                    else:
+                        choices = data.get("choices") if isinstance(data, dict) and not data.get("error") else None
+                        first = choices[0] if isinstance(choices, list) and choices else None
+                        message = first.get("message") if isinstance(first, dict) else None
+                        if not isinstance(message, dict):
+                            raise RuntimeError(f"API returned status {response.status_code}: {body}")
+                        self._record_finish_reason(data)
+                        content = message.get("content") or ""
+                        if content:
+                            yielded_any = True
+                            yield content
+                        validate_stream_completion(
+                            yielded_any=yielded_any,
+                            saw_terminal=True,
+                            finish_reason=first.get("finish_reason"),
+                        )
+                        return
+                else:
+                    lines = response.aiter_lines()
+
+                async for token in parse_sse_lines(lines, _on_chunk, _on_done):
                     yielded_any = True
                     yield token
 
@@ -364,7 +408,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 )
                 return
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if not yielded_any and attempt < max_retries:
+                if not yielded_any and attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Transient network error reading stream from %s (%s). Retrying (%d/%d) in %.2fs...",

@@ -74,6 +74,21 @@ class TestAffectionLevelAndScoring:
             "你并不是很可爱",
             "我不太喜欢女仆装",
             "不是特别喜欢咖啡加糖",
+            "我才不觉得你可爱",
+            "我从来没觉得你好看",
+            "我不认为你漂亮",
+            "我不会再喜欢你了",
+            "你不再可爱了",
+            "我不是那么喜欢你",
+            "你不那么可爱",
+            "你不够温柔",
+            "你可爱个鬼",
+            "你哪里可爱了",
+            "可爱什么啊",
+            "你以为你很可爱吗",
+            "别以为你很可爱",
+            "你真好看个鬼",
+            "真好看什么啊",
         ],
     )
     def test_negated_compliments_and_preferences_earn_only_the_base_point(self, affection_service, text):
@@ -81,16 +96,18 @@ class TestAffectionLevelAndScoring:
 
     @pytest.mark.parametrize(
         "text",
-        ["你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "虽然今天心情不好，但夏目真可爱", "你今天特别可爱", "我特别喜欢你"],
+        ["你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "虽然今天心情不好，但夏目真可爱", "你今天特别可爱", "我特别喜欢你",
+         "谢谢你什么都帮我", "谢谢你什么事都帮我", "我好开心什么烦恼都没了", "我还以为你会生气，你真温柔"],
     )
     def test_double_negatives_and_positive_clauses_still_count_as_compliments(self, affection_service, text):
         points, reasons = affection_service.calculate_turn_points(user_text=text)
         assert points == 1 + 2
         assert "compliment" in reasons
 
-    def test_intensifier_before_a_preference_keeps_its_bonus(self, affection_service):
-        # 「特别」 ends in 「别」 ("don't"), but here it means "especially".
-        points, reasons = affection_service.calculate_turn_points(user_text="我特别喜欢女仆装")
+    @pytest.mark.parametrize("text", ["我特别喜欢女仆装", "星光咖啡馆什么时候开门？", "你在哪里兼职呀？"])
+    def test_intensifier_and_questions_before_a_preference_keep_its_bonus(self, affection_service, text):
+        # 「特别」 ends in 「别」 ("don't"), and questions about a lore topic are not teasing compliments.
+        points, reasons = affection_service.calculate_turn_points(user_text=text, character_name="四季夏目")
         assert points == 1 + 3
         assert "character_preference" in reasons
 
@@ -354,11 +371,24 @@ class TestCharacterLoreKeywords:
             1, ["base_turn", "base_interaction (+1)"],
         )
 
-    @pytest.mark.parametrize("name", ["四季夏目", "夏目", "四季ナツメ", "Natsume"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "四季夏目", "夏目", "四季ナツメ", "Natsume", "四季なつめ",
+            "Shiki Natsume", "Natsume Shiki", "四季夏目（Natsume）", "四季夏目（Natsume Shiki）",
+        ],
+    )
     def test_natsume_keeps_her_keyword_bonus(self, affection_service, name):
         points, reasons = affection_service.calculate_turn_points("今天去兼职了", character_name=name)
         assert points == 1 + 3
         assert "character_preference" in reasons
+
+    @pytest.mark.parametrize("name", ["夏目贵志", "夏目藍", "Natsume Rin"])
+    def test_another_character_sharing_her_name_gets_none_of_her_lore(self, affection_service, name):
+        assert affection_service.calculate_turn_points("今天去兼职了", character_name=name) == (
+            1, ["base_turn", "base_interaction (+1)"],
+        )
+        assert affection_service.check_easter_eggs("女仆装", 5, character_name=name) is None
 
     def test_natsume_keeps_her_compliment_keyword(self, affection_service):
         points, reasons = affection_service.calculate_turn_points("我其实更喜欢夏目", character_name="四季夏目")

@@ -31,6 +31,7 @@ from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.schemas.character_manifest import read_manifest_text
 from galgame2voice.services.character_identity import AmbiguousProfileName, DuplicateCharacterId, identity_key, select_profile
+from galgame2voice.services.character_identity import OWN_VOICE_SUFFIX, own_voice_name
 from galgame2voice.services.character_manager import (
     CharacterManager,
     CharacterPackage,
@@ -38,6 +39,7 @@ from galgame2voice.services.character_manager import (
     get_character_manager,
 )
 from galgame2voice.services.character_voice_catalog import _move_folder, get_character_voice_catalog
+from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.logger import describe_storage_error, sanitize_error_detail
 
@@ -151,8 +153,9 @@ def detect_archive_format(archive_path: Path) -> str:
 
 
 # Names without the UTF-8 flag are in the zipping computer's code page. Simplified
-# Chinese Windows (GBK) is the most common source, then Japanese Windows (cp932).
-_LEGACY_ZIP_ENCODINGS = ("utf-8", "gb18030", "cp932")
+# Chinese Windows (GBK) is the most common source, then Japanese Windows (cp932)
+# and Traditional Chinese Windows (cp950, Big5).
+_LEGACY_ZIP_ENCODINGS = ("utf-8", "gb18030", "cp932", "cp950")
 _MAX_MANIFEST_PROBE_BYTES = 1024 * 1024
 _MAX_MANIFEST_PROBE_COUNT = 8
 
@@ -172,8 +175,21 @@ def _raw_zip_member_name(info: zipfile.ZipInfo) -> bytes | None:
         return None
 
 
+def _add_portrait_sprite_paths(found: set[str], costume_id: str, entries: Any) -> None:
+    costume = unicodedata.normalize("NFC", costume_id.replace("\\", "/")).strip("/")
+    if not costume or not isinstance(entries, dict):
+        return
+    found.add(costume)
+    for sprite in entries.values():
+        if isinstance(sprite, dict) and isinstance(sprite.get("file"), str):
+            filename = unicodedata.normalize("NFC", sprite["file"].replace("\\", "/")).rsplit("/", 1)[-1]
+            if filename:
+                found.add(filename)
+                found.add(f"{costume}/{filename}")
+
+
 def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
-    """Every string in a manifest.json member, with forward slashes."""
+    """Every string and portrait costume/file path in a manifest.json or expressions.json member."""
     if info.file_size > _MAX_MANIFEST_PROBE_BYTES:
         return set()
     try:
@@ -181,10 +197,21 @@ def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
             raw = fh.read(_MAX_MANIFEST_PROBE_BYTES + 1)
         if len(raw) > _MAX_MANIFEST_PROBE_BYTES:
             return set()
-        data = json.loads(raw.decode("utf-8-sig"))
+        data = json.loads(decode_text(raw))
     except Exception:
         return set()
     found: set[str] = set()
+    if isinstance(data, dict):
+        costumes = data.get("costumes")
+        if isinstance(costumes, dict):
+            for cid, costume in costumes.items():
+                if isinstance(cid, str) and isinstance(costume, dict):
+                    _add_portrait_sprite_paths(found, cid, costume.get("sprites"))
+        sprites = data.get("sprites")
+        if isinstance(sprites, dict):
+            for cid, entries in sprites.items():
+                if isinstance(cid, str):
+                    _add_portrait_sprite_paths(found, cid, entries)
     stack: list[Any] = [data]
     while stack:
         item = stack.pop()
@@ -201,8 +228,9 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
     """Pick the one code page for the archive's unflagged names.
 
     UTF-8 wins when every name is valid UTF-8. Otherwise the candidate under
-    which most names match the paths its manifest.json refers to is used,
-    falling back to GBK, which decodes almost any byte string.
+    which most names match the paths its manifest.json and portrait
+    expressions.json files refer to is used, falling back to GBK, which
+    decodes almost any byte string.
     """
     raw_names = [(info, raw) for info in zf.infolist() if (raw := _raw_zip_member_name(info)) is not None]
     if not any(any(b >= 0x80 for b in raw) for _, raw in raw_names):
@@ -218,7 +246,7 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
     references: set[str] = set()
     probed = 0
     for info in zf.infolist():
-        if info.filename.replace("\\", "/").rsplit("/", 1)[-1] == "manifest.json":
+        if info.filename.replace("\\", "/").rsplit("/", 1)[-1] in ("manifest.json", "expressions.json"):
             if probed >= _MAX_MANIFEST_PROBE_COUNT:
                 break
             probed += 1
@@ -228,12 +256,14 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
         count = 0
         for name in names:
             parts = unicodedata.normalize("NFC", name.replace("\\", "/")).strip("/").split("/")
-            count += any("/".join(parts[i:]) in references for i in range(len(parts)))
+            count += max((len(parts) - i for i in range(len(parts)) if "/".join(parts[i:]) in references), default=0)
         return count
 
-    if "cp932" in decoded and matches(decoded["cp932"]) > matches(decoded.get("gb18030", [])):
-        return "cp932"
-    return "gb18030"
+    best, score = "gb18030", matches(decoded.get("gb18030", []))
+    for enc in ("cp932", "cp950"):
+        if enc in decoded and (enc_score := matches(decoded[enc])) > score:
+            best, score = enc, enc_score
+    return best
 
 
 def _decode_zip_member_name(info: zipfile.ZipInfo, encoding: str = "gb18030") -> str:
@@ -270,6 +300,12 @@ def _resolve_safe_extract_path(member_name: str, extract_root: Path) -> Path | N
             continue
         if part == ".." or part.endswith((" ", ".")) or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
             raise HTTPException(400, f"压缩包内包含不安全路径「{part}」，已拒绝导入。")
+        if _ILLEGAL_FOLDER_CHARS_RE.search(part):
+            raise HTTPException(
+                400,
+                f"压缩包内包含不安全路径「{part}」，已拒绝导入。文件名含有 Windows 不允许的字符"
+                '（\\ / : * ? " < > |），请在打包前改掉这些字符后重新打包。',
+            )
         parts.append(part)
     if not parts:
         return None
@@ -425,8 +461,10 @@ def _is_portrait_manifest(cur_dir: Path, manifest_file: Path, depth: int) -> boo
 
 def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
+    saw_background_pack = False
 
     def _walk(cur_dir: Path, depth: int) -> None:
+        nonlocal saw_background_pack
         manifest_file = cur_dir / "manifest.json"
         if manifest_file.is_file() and not _is_portrait_manifest(cur_dir, manifest_file, depth):
             try:
@@ -434,10 +472,8 @@ def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> lis
             except Exception:
                 raw = None
             if isinstance(raw, dict) and isinstance(raw.get("backgrounds"), list) and "emotions" not in raw:
-                raise HTTPException(
-                    422,
-                    "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
-                )
+                saw_background_pack = True
+                return
             found.append(
                 (_resolve_folder_name(filename, cur_dir) if depth == 0 else _resolve_folder_name(cur_dir.name), cur_dir)
             )
@@ -449,6 +485,11 @@ def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> lis
                 _walk(child, depth + 1)
 
     _walk(extract_dir, 0)
+    if not found and saw_background_pack:
+        raise HTTPException(
+            422,
+            "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
+        )
     if not found:
         raise HTTPException(422, _missing_package_detail(filename))
     seen: set[str] = set()
@@ -635,13 +676,9 @@ async def _rollback_and_rescan(
         pass
 
 
-# Appended to the user's own voice when a character package with the same name is kept beside it.
-OWN_VOICE_SUFFIX = "（自建）"
-
-
-def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, list[str]]]:
-    """Name, id and aliases from each staged manifest; a broken manifest is left to validation."""
-    found: list[tuple[str, list[str]]] = []
+def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, str, list[str]]]:
+    """Name, id, and id plus aliases from each staged manifest; a broken manifest is left to validation."""
+    found: list[tuple[str, str, list[str]]] = []
     for _folder, src_dir in staged:
         try:
             data = json.loads(read_manifest_text(src_dir / "manifest.json"))
@@ -652,7 +689,7 @@ def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, list[s
         raw_aliases = data.get("aliases")
         aliases = [a for a in raw_aliases if isinstance(a, str) and a.strip()] if isinstance(raw_aliases, list) else []
         package_id = data.get("id") if isinstance(data.get("id"), str) else ""
-        found.append((data["name"].strip(), [x for x in (package_id, *aliases) if x]))
+        found.append((data["name"].strip(), package_id, [x for x in (package_id, *aliases) if x]))
     return found
 
 
@@ -666,7 +703,7 @@ async def _own_voice_clashes(staged: list[tuple[str, Path]], char_mgr: Any) -> l
         rows = await cursor.fetchall()
     own_rows = [row for row in rows if char_mgr.get_character(row["name"]) is None]
     clashes: list[dict[str, Any]] = []
-    for name, aliases in identities:
+    for name, package_id, aliases in identities:
         if char_mgr.get_character(name) is not None:
             continue  # An update of an installed package keeps its own voice.
         rest = list(own_rows)
@@ -680,7 +717,10 @@ async def _own_voice_clashes(staged: list[tuple[str, Path]], char_mgr: Any) -> l
             rest = [r for r in rest if r["id"] != row["id"]]
             if all(c["profile_id"] != row["id"] for c in clashes):
                 clashes.append(
-                    {"package": name, "profile_id": row["id"], "profile_name": row["name"], "snap": dict(row)}
+                    {
+                        "package": name, "package_id": package_id,
+                        "profile_id": row["id"], "profile_name": row["name"], "snap": dict(row),
+                    }
                 )
     return clashes
 
@@ -693,11 +733,7 @@ async def _rename_own_voices(clashes: list[dict[str, Any]]) -> list[tuple[int, s
         taken = {identity_key(row["name"]) for row in await cursor.fetchall()}
         taken.update(identity_key(c["package"]) for c in clashes)
         for clash in clashes:
-            base = f"{clash['profile_name']}{OWN_VOICE_SUFFIX}"
-            new_name, n = base, 2
-            while identity_key(new_name) in taken:
-                new_name, n = f"{clash['profile_name']}（自建{n}）", n + 1
-            taken.add(identity_key(new_name))
+            new_name = own_voice_name(clash["profile_name"], taken)
             await conn.execute(
                 "UPDATE voice_profiles SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;",
                 (new_name, clash["profile_id"]),
@@ -706,6 +742,16 @@ async def _rename_own_voices(clashes: list[dict[str, Any]]) -> list[tuple[int, s
             clash["renamed_to"] = new_name
         await conn.commit()
     return renamed
+
+
+async def _claim_own_voices(clashes: list[dict[str, Any]]) -> None:
+    """Mark each clashing voice as the package's, so the rescan takes it over instead of keeping both."""
+    async with get_db() as conn:
+        for clash in clashes:
+            await conn.execute(
+                "UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (clash["package_id"], clash["profile_id"])
+            )
+        await conn.commit()
 
 
 _OWN_VOICE_COLS = (
@@ -725,6 +771,8 @@ async def _restore_own_voices(snapshots: list[dict[str, Any]]) -> None:
                 )
             except sqlite3.IntegrityError:
                 logger.warning("导入失败后无法恢复音色原名：%s", snap["name"])
+            await conn.execute("UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (snap.get("package_id"), snap["id"]))
+        await conn.commit()
 
 
 def _validate_placed_packages(mgr: Any, placed: list[Path], out_pkgs: list[CharacterPackage]) -> None:
@@ -817,6 +865,8 @@ async def import_character_archive_file(
                     snapshots.extend(c["snap"] for c in clashes)
                     if same_name == "keep_both":
                         await _rename_own_voices(clashes)
+                    else:
+                        await _claim_own_voices(clashes)
                 backup_root = settings.data_dir / "replaced_characters"
                 if occupants:
                     await asyncio.to_thread(
@@ -857,7 +907,7 @@ async def import_character_archive_file(
                                     name=pkg.name, description=pkg.manifest.description,
                                     gpt_weights_path=d["gpt_weights"], sovits_weights_path=d["sovits_weights"],
                                     ref_audio_path=d["ref_audio_str"], prompt_text=d["prompt_text"],
-                                    prompt_lang=d["prompt_lang"], text_lang=d["prompt_lang"],
+                                    prompt_lang=d["prompt_lang"], text_lang="ja",
                                     system_prompt=d["system_prompt"],
                                 ),
                             )
@@ -880,6 +930,16 @@ async def import_character_archive_file(
                                 "missing_voice_weights": await asyncio.to_thread(_package_missing_voice_weights, pkg),
                             }
                         )
+                    if same_name == "replace" and clashes:
+                        taken_ids = {item["profile_id"] for item in imported_items}
+                        unclaimed = [c for c in clashes if c["profile_id"] not in taken_ids]
+                        for clash in unclaimed:
+                            await conn.execute(
+                                "UPDATE voice_profiles SET package_id = ? WHERE id = ?;",
+                                (clash["snap"].get("package_id"), clash["profile_id"]),
+                            )
+                        if unclaimed:
+                            await conn.commit()
             except (_ImportValidationError, DuplicateCharacterId, HTTPException) as exc:
                 await await_protected(_undo())
                 raise HTTPException(422, str(getattr(exc, "detail", exc))) from exc

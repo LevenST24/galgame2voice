@@ -246,6 +246,34 @@ def _run_captured_ensure_running(monkeypatch):
     assert not created[0].is_alive()
 
 
+def test_cpu_only_pc_launch_line_says_cpu_not_fp16(tmp_path, monkeypatch, capsys):
+    """Auto precision on a PC without an NVIDIA card launches on CPU, so the console must say so."""
+    real_resolve = run_server.resolve_initial_device_and_half
+    _patch_run_server_endpoint(tmp_path, monkeypatch)
+    monkeypatch.setattr(run_server, "resolve_initial_device_and_half", real_resolve)
+    monkeypatch.setattr(run_server, "is_port_in_use", lambda *_a, **_k: False)
+    monkeypatch.setattr(
+        "galgame2voice.utils.hardware._get_all_detected_gpu_names",
+        lambda **_k: ["Intel(R) UHD Graphics 620"],
+    )
+    spawned = {}
+    exited = MagicMock(pid=1, returncode=1)
+    exited.poll.return_value = 1
+
+    def fake_spawn(_sovits_dir, _host, _port, is_half, device="cuda", **_k):
+        spawned.update(device=device, is_half=is_half)
+        return exited
+
+    monkeypatch.setattr(run_server, "_spawn_sovits_process", fake_spawn)
+
+    _run_captured_ensure_running(monkeypatch)
+
+    out = capsys.readouterr().out
+    assert spawned == {"device": "cpu", "is_half": False}
+    assert "FP16" not in out, out
+    assert "未检测到 NVIDIA 显卡，语音引擎使用 CPU 模式（较慢）" in out, out
+
+
 class TestSilenceCalibrationRestart:
     HOST = "127.0.0.1"
     PORT = 19231

@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复回复文字已经全部显示、本地语音还在合成时，点「停止」、切换或新建对话、回到主页或刷新页面后，回复会保留在对话记录里，这一轮好感度却不变（如说「你今天真可爱」本该加 3 分却是 0，冒犯的话也不扣分），而且没有「重新发送」可以补回的问题；现在这样保留下来的回复和听完语音一样结算一次好感度，画面上的好感度在下一条回复或重新打开对话时更新。模型因长度上限或连接中断没写完的回复仍不结算。
 
 ## [3.2.15] - 2026-11-30
 ### Fixed

@@ -40,10 +40,10 @@ def is_windows_device_name(name: str) -> bool:
     return bool(_DEVICE_NAME_REGEX.match(clean_name))
 
 
-def contains_traversal_payload(raw_path: str) -> bool:
+def contains_traversal_payload(raw_path: str, *, allow_unc: bool = False) -> bool:
     """
     Detects directory traversal sequences, URL encoding tricks, null bytes,
-    and UNC paths in user-provided path strings.
+    and (unless allow_unc) UNC paths in user-provided path strings.
     """
     if not raw_path:
         return False
@@ -63,7 +63,7 @@ def contains_traversal_payload(raw_path: str) -> bool:
             return True
         clean = re.sub(r"^[\s\"']+|[\s\"']+$", "", test_str)
         # UNC paths (\\server\share or //server/share)
-        if clean.startswith((r"\\", "//", "/\\", r"\/")):
+        if not allow_unc and clean.startswith((r"\\", "//", "/\\", r"\/")):
             return True
         # .. segments
         if ".." in clean:
@@ -253,7 +253,7 @@ def validate_path_containment(
     if not str_path:
         raise PathTraversalError("Path cannot be empty")
 
-    if contains_traversal_payload(str_path):
+    if contains_traversal_payload(str_path, allow_unc=True):
         raise PathTraversalError(f"Directory traversal sequence detected in '{str_path}'")
 
     if is_windows_device_name(str_path):
@@ -261,6 +261,14 @@ def validate_path_containment(
 
     roots = [Path(r).resolve() for r in (allowed_roots or get_authorized_roots())]
     raw_p = Path(str_path)
+
+    # On a mapped network drive or \\NAS\share install every folder resolves to
+    # \\server\share\..., so a UNC path is fine when it already names a place in
+    # an authorised folder. Checked before resolve(), which contacts the server.
+    if contains_traversal_payload(str_path) and not (
+        raw_p.is_absolute() and any(raw_p == root or raw_p.is_relative_to(root) for root in roots)
+    ):
+        raise PathTraversalError(f"Directory traversal sequence detected in '{str_path}'")
 
     # If relative, anchor to base_dir (or audio_dir / project_root)
     if not raw_p.is_absolute():
@@ -387,6 +395,31 @@ def _search_character_packages_for_audio(raw: str, filename: str) -> Path | None
     return None
 
 
+def find_moved_engine_file(path: str | Path) -> Path | None:
+    """
+    The file a missing path pointed at in a GPT-SoVITS engine folder that has since
+    moved: the engine folder (with the install beside it, or the old install it sits
+    in) was moved or the engine re-selected after an upgrade. Matches the part of the
+    path after a folder named like a current engine folder, so paths that never
+    pointed into an engine folder stay unresolved.
+    """
+    raw = str(path or "").strip().strip("\"'")
+    if not raw:
+        return None
+    parts = Path(raw).parts
+    if ".." in parts:
+        return None
+    try:
+        for root in discover_gpt_sovits_roots():
+            name = root.name.casefold()
+            for index in range(len(parts) - 2, -1, -1):
+                if parts[index].casefold() == name and (cand := root.joinpath(*parts[index + 1:])).is_file():
+                    return cand
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def resolve_existing_audio_path(
     path: str | Path,
     *,
@@ -395,7 +428,8 @@ def resolve_existing_audio_path(
     """
     Resolves a reference audio path across canonical bases and installed packages in order:
     absolute path, project_root-relative, audio_dir-relative, characters_dir-relative,
-    and fallback search across installed character packages.
+    the same file in a moved engine folder, and fallback search across installed
+    character packages.
     Returns the first existing file, or None if it cannot be resolved.
     Does not enforce containment: reference audio legitimately lives in
     external directories (e.g. game voice packs on another drive).
@@ -426,6 +460,10 @@ def resolve_existing_audio_path(
             if cand.is_file():
                 return cand
 
+        moved = find_moved_engine_file(raw)
+        if moved is not None:
+            return moved
+
         if not allow_package_search:
             return None
 
@@ -439,24 +477,30 @@ def resolve_weight_file_path(path: str) -> str:
     """
     Absolutizes a model-weight path so the engine can load it regardless of its own
     working directory. Tries, in order: absolute as-is, project_root-relative, any
-    authorized root (incl. the discovered GPT-SoVITS dir). Returns the original
-    string when nothing exists on disk (engine will attempt it relative to its cwd).
+    authorized root (incl. the discovered GPT-SoVITS dir), then the same file in a
+    moved engine folder. Returns the original string when nothing exists on disk
+    (engine will attempt it relative to its cwd).
     """
     raw = str(path or "").strip().strip("\"'")
     if not raw:
         return raw
     p = Path(raw)
-    if p.is_absolute():
-        return raw
     try:
-        settings = get_settings()
-        cand = settings.project_root / p
-        if cand.is_file():
-            return str(cand)
-        for root in get_authorized_roots(include_sovits=True):
-            cand = root / p
+        if p.is_absolute():
+            if p.is_file():
+                return raw
+        else:
+            settings = get_settings()
+            cand = settings.project_root / p
             if cand.is_file():
                 return str(cand)
+            for root in get_authorized_roots(include_sovits=True):
+                cand = root / p
+                if cand.is_file():
+                    return str(cand)
+        moved = find_moved_engine_file(raw)
+        if moved is not None:
+            return str(moved)
     except OSError:
         pass
     return raw
@@ -492,6 +536,7 @@ __all__ = [
     "get_authorized_roots",
     "validate_path_containment",
     "validate_voice_profile_paths",
+    "find_moved_engine_file",
     "resolve_existing_audio_path",
     "resolve_weight_file_path",
     "to_project_relative_path",

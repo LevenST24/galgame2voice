@@ -25,5 +25,7 @@ services:
       - ./logs:/app/logs
       # Character packages (models, reference audio, portraits); persona edits are written back here.
       - ./characters:/app/characters
+      # Background packs (backgrounds/<work>/); the app only reads them.
+      - ./backgrounds:/app/backgrounds:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"

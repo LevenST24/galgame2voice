@@ -4,10 +4,14 @@ Intercepts provider HTTP errors, authentication failures, and network transport 
 translating them into user-friendly Chinese diagnostic recommendations.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import html
+import math
 import re
 from typing import Any
+from urllib.parse import urlsplit
+
+from galgame2voice.utils.http_client import environment_proxy_for, is_local_or_lan_url
 from galgame2voice.utils.logger import MaskingFilter
 
 
@@ -18,8 +22,10 @@ RETRYABLE_DIAGNOSTIC_CODES = frozenset({
     "BAD_GATEWAY",
     "SERVER_OVERLOADED",
     "RATE_LIMIT",
+    "QWEN_RATE_LIMIT",
     "OPENAI_RATE_LIMIT",
     "ANTHROPIC_RATE_LIMIT",
+    "GEMINI_RATE_LIMIT",
     "STREAM_INCOMPLETE",
     "EMPTY_REPLY",
 })
@@ -87,6 +93,7 @@ CONTENT_FILTER_FINISH_REASONS = (
     "PROHIBITED_CONTENT",
     "SPII",
     "refusal",
+    "sensitive",
 )
 EMPTY_REPLY_CONTENT_FILTERED = "模型输出触发了服务商内容安全过滤，未能生成回复。可以调整表达后重试或更换模型。"
 STREAM_TRUNCATED_CONTENT_FILTERED = "模型输出触发了服务商内容安全过滤，回复未能完整生成。可以调整表达后重试或更换模型。"
@@ -134,6 +141,14 @@ class StreamTruncatedError(RuntimeError):
     ):
         super().__init__(message)
         self.stopped_on_length = stopped_on_length
+
+
+class RateLimitedError(RuntimeError):
+    """An HTTP 429 from the model provider, with the wait it asked for when it sent one."""
+
+    def __init__(self, message: str, *, retry_after_s: float | None = None):
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
 
 
 class ConfigurationSelectionError(ValueError):
@@ -281,6 +296,7 @@ def chat_error_payload(
             "retryable": is_retryable_diagnostic_code(diagnostic_code),
         }
     diag = diagnose_llm_error(exc, provider_id=provider_id, api_key_configured=api_key_configured)
+    diag = _with_retry_wait(diag, exc)
     diag_dict = diag.to_dict()
     return {
         "error": f"{diag.message}：{diag.guidance}",
@@ -291,6 +307,23 @@ def chat_error_payload(
         "action_zh": diag_dict["action_zh"],
         "retryable": diag_dict["retryable"],
     }
+
+
+def _with_retry_wait(diag: DiagnosticResult, exc: Exception | str | None) -> DiagnosticResult:
+    """Names the wait a rate-limited provider asked for, so the player knows when to resend."""
+    if not isinstance(exc, BaseException) or not normalize_diagnostic_code(diag.error_code).endswith("RATE_LIMIT"):
+        return diag
+    wait_s = next(
+        (e.retry_after_s for e in _unwrap_exception_chain(exc) if isinstance(e, RateLimitedError) and e.retry_after_s),
+        None,
+    )
+    if not wait_s:
+        return diag
+    wait = f"约 {math.ceil(wait_s)} 秒后重试"
+    guidance = diag.guidance.replace("请稍候重试", f"请{wait}", 1)
+    if wait not in guidance:
+        guidance = f"请{wait}。{guidance}"
+    return replace(diag, guidance=guidance)
 
 
 def _provider_display_name(provider_id: str | None) -> str:
@@ -356,14 +389,22 @@ def _diagnose_local_configuration(
 
 
 def _unwrap_exception_chain(exc: BaseException) -> list[BaseException]:
-    """Traverses __cause__ and __context__ to collect all chained exceptions."""
+    """Traverses __cause__, __context__, and ExceptionGroup sub-exceptions."""
     chain: list[BaseException] = []
-    curr: BaseException | None = exc
+    stack: list[BaseException] = [exc]
     visited: set[int] = set()
-    while curr is not None and id(curr) not in visited:
+    while stack:
+        curr = stack.pop()
+        if id(curr) in visited:
+            continue
         visited.add(id(curr))
         chain.append(curr)
-        curr = curr.__cause__ or curr.__context__
+        sub_exceptions = getattr(curr, "exceptions", None)
+        if isinstance(sub_exceptions, tuple):
+            stack.extend(e for e in reversed(sub_exceptions) if isinstance(e, BaseException))
+        nxt = curr.__cause__ or curr.__context__
+        if nxt is not None:
+            stack.append(nxt)
     return chain
 
 
@@ -498,6 +539,33 @@ _RESET_TEXT_RE = re.compile(
 )
 
 
+def _refusing_environment_proxy(exc_chain: list[BaseException]) -> str | None:
+    """Names the ambient/system proxy (host:port) a refused remote request went through, if any."""
+    for exc in exc_chain:
+        if type(exc).__name__ != "ConnectError":
+            continue
+        try:
+            url = str(exc.request.url)  # type: ignore[attr-defined]
+        except Exception:
+            continue
+        if is_local_or_lan_url(url):
+            return None
+        proxy = environment_proxy_for(url)
+        if not proxy:
+            return None
+        try:
+            parts = urlsplit(proxy)
+            host = parts.hostname
+            if not host:
+                return None
+            if ":" in host:
+                host = f"[{host}]"
+            return f"{host}:{parts.port}" if parts.port else host
+        except ValueError:
+            return None
+    return None
+
+
 def _diagnose_transport_fault(
     exc_type: str,
     raw_lower: str,
@@ -582,6 +650,15 @@ def _diagnose_transport_fault(
         or "connection refused" in raw_lower
         or "refused" in raw_lower
     ):
+        proxy = _refusing_environment_proxy(exc_chain)
+        if proxy:
+            return DiagnosticResult(
+                error_code="NETWORK_CONNECTION_FAILED",
+                message="代理连接失败",
+                guidance=f"系统代理（或代理环境变量）指向 {proxy}，但该端口拒绝连接。请检查 Clash / v2rayN 是否在运行，或关闭残留的系统代理后直接重试（无需重启程序）。",
+                status_code=status_code or 502,
+                raw_error=sanitized_raw,
+            )
         return DiagnosticResult(
             error_code="CONNECTION_REFUSED",
             message="网络连接被拒绝",
@@ -655,6 +732,9 @@ def _diagnose_overload(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    # A relay (one-api, new-api) answers 503 when no channel serves the model; that is the model name, not load.
+    if "model_not_found" in raw_lower or "无可用渠道" in raw_lower:
+        return None
     is_overload = (
         status_code in (503, 529)
         or any(kw in raw_lower for kw in (
@@ -701,6 +781,7 @@ def _diagnose_model_not_found(
             "找不到",
             "未找到",
             "无此模型",
+            "无可用渠道",
         )
     )
 
@@ -832,6 +913,8 @@ def _diagnose_context_length_exceeded(
         "range of input length",  # Qwen (DashScope)
         "max_seq_len",  # SiliconFlow
         "prompt 超长",  # Zhipu (GLM) code 1261
+        "maximum prompt length",  # xAI (Grok)
+        "exceed context limit",  # Anthropic, history plus the reply length over the window
     )
     is_context_exceeded = (
         any(kw in raw_lower for kw in context_keywords)
@@ -867,12 +950,25 @@ _OUT_OF_BALANCE_MARKERS = (
     "欠费",
     "充值",
     "资源包",
+    # one-api and new-api relays (中转站): the key works, its token or account quota ran out.
+    "额度已用尽",
+    "额度不足",
+    "quota is not enough",
+    "insufficient_user_quota",
+    "pre_consume_token_quota_failed",
 )
+
+
+# DashScope reports its tokens-per-minute limit with code=insufficient_quota,
+# which is a transient rate limit rather than an empty account balance.
+_QWEN_TPM_LIMIT_MARKER = "allocated quota exceeded, please increase your quota limit"
 
 
 def is_out_of_balance(raw: str) -> bool:
     """Whether an error body says the account is out of money or quota."""
     lowered = raw.lower()
+    if _QWEN_TPM_LIMIT_MARKER in lowered:
+        return False
     return any(marker in lowered for marker in _OUT_OF_BALANCE_MARKERS)
 
 
@@ -902,11 +998,38 @@ def _diagnose_insufficient_balance(
     return None
 
 
+_GEMINI_429_MARKERS = (
+    "quota exceeded for metric",
+    "resource_exhausted",
+    "google.rpc.quotafailure",
+    "ai.google.dev/gemini-api/docs/rate-limits",
+)
+
+
 def _diagnose_gemini(
     raw_lower: str,
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
+    # Gemini words its per-minute and per-day request limits as "You exceeded your current quota"
+    # or "Resource has been exhausted"; the money is fine, and the quotaId says which limit it was.
+    if status_code == 429 and any(marker in raw_lower for marker in _GEMINI_429_MARKERS):
+        if "perday" in raw_lower:
+            return DiagnosticResult(
+                error_code="GEMINI_DAILY_LIMIT",
+                message="Gemini 今天的请求次数已用完",
+                guidance="Google 给这个密钥的每日请求次数已用完（免费密钥通常每天几十到几百次），北京时间下午 3~4 点重置。可以等重置后再试，或在「设置中心 → 对话模型」换用其他模型（每个模型的次数分开计算）。",
+                status_code=429,
+                raw_error=sanitized_raw,
+            )
+        return DiagnosticResult(
+            error_code="GEMINI_RATE_LIMIT",
+            message="Gemini 请求太频繁",
+            guidance="Google 限制了这个密钥每分钟的请求次数和字数，免费密钥的上限较低。请等一分钟左右再试；如果一直出现，可能是今天的请求次数也已用完。",
+            status_code=429,
+            raw_error=sanitized_raw,
+        )
+
     if any(kw in raw_lower for kw in ("permission_denied", "has not been used in project", "api is disabled")):
         return DiagnosticResult(
             error_code="GEMINI_PERMISSION_DENIED",
@@ -1070,13 +1193,45 @@ def _diagnose_anthropic(
     return None
 
 
+def _diagnose_qwen_quota(
+    raw_lower: str,
+    status_code: int | None,
+    sanitized_raw: str,
+) -> DiagnosticResult | None:
+    # Alibaba Cloud Model Studio (百炼) quota answers that are not an empty balance.
+    if (
+        "freetieronly" in raw_lower
+        or "free tier of the model has been exhausted" in raw_lower
+        or "free allocated quota exceeded" in raw_lower
+    ):
+        return DiagnosticResult(
+            error_code="QWEN_FREE_TIER_EXHAUSTED",
+            message="这个模型的免费额度已用完",
+            guidance="阿里云百炼的免费额度按模型分开计算，这个模型的已经用完。可以在「设置中心 → 对话模型」换用其他模型；如果想继续付费使用这个模型，到百炼控制台的免费额度页面关闭它的「免费额度用完即停」。",
+            status_code=status_code or 403,
+            raw_error=sanitized_raw,
+        )
+    # Throttling.AllocationQuota: the tokens-per-minute limit, worded as a quota.
+    if status_code in (429, None) and _QWEN_TPM_LIMIT_MARKER in raw_lower:
+        return DiagnosticResult(
+            error_code="QWEN_RATE_LIMIT",
+            message="每分钟处理的字数超出上限",
+            guidance="阿里云百炼限制了这个模型每分钟能处理的字数（包括带上的历史对话）。请等一分钟左右再试；如果经常出现，可以在「角色与会话 → 对话高级参数」中调小「携带上下文条数」。",
+            status_code=429,
+            raw_error=sanitized_raw,
+        )
+    return None
+
+
 def _diagnose_provider_specific(
     p_id: str,
     raw_lower: str,
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    if p_id == "gemini" or "generativelanguage.googleapis.com" in raw_lower or "googleapis.com" in raw_lower:
+    if p_id == "gemini" or any(
+        host in raw_lower for host in ("generativelanguage.googleapis.com", "googleapis.com", "ai.google.dev")
+    ):
         diag = _diagnose_gemini(raw_lower, status_code, sanitized_raw)
         if diag:
             return diag
@@ -1242,6 +1397,7 @@ def diagnose_llm_error(
         or _diagnose_max_tokens_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_context_length_exceeded(raw_lower, status_code, sanitized_raw)
         or _diagnose_content_rejected(raw_lower, status_code, sanitized_raw)
+        or _diagnose_qwen_quota(raw_lower, status_code, sanitized_raw)
         or _diagnose_insufficient_balance(raw_lower, status_code, sanitized_raw)
         or _diagnose_provider_specific(p_id, raw_lower, status_code, sanitized_raw)
         or _diagnose_generic_http(raw_lower, status_code, sanitized_raw)

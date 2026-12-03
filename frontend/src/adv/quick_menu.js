@@ -40,6 +40,15 @@ export function createQuickMenu(container, { onAction } = {}) {
 
   const buttons = new Map();
 
+  function focusStageAfterPointer(e, btn) {
+    // A mouse or touch click leaves focus on the button, so the next Enter or Space would
+    // press it again (turning AUTO back off) instead of advancing. Keyboard presses
+    // (detail 0) keep focus where the player put it.
+    if (e.detail > 0 && btn.ownerDocument?.activeElement === btn) {
+      /** @type {HTMLElement | null} */ (btn.closest('.adv-stage'))?.focus?.({ preventScroll: true });
+    }
+  }
+
   function makeButton({ id, action, label, title, isToggle, iconSvg }) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -64,6 +73,7 @@ export function createQuickMenu(container, { onAction } = {}) {
 
     listen(btn, 'click', (e) => {
       e.stopPropagation();
+      focusStageAfterPointer(e, btn);
       onAction?.(action);
     });
 
@@ -113,6 +123,7 @@ export function createQuickMenu(container, { onAction } = {}) {
 
   listen(statusBtn, 'click', (e) => {
     e.stopPropagation();
+    focusStageAfterPointer(e, statusBtn);
     onAction?.('model_status');
   });
 

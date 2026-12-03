@@ -103,6 +103,22 @@ def test_engine_guard_wraps_fastapi_entrypoint_in_subprocess(tmp_path):
     assert res.returncode == 0 and res.stdout.splitlines() == [str(fake_entry), "1"], res.stderr
 
 
+@pytest.mark.requires_piped_subprocess
+def test_engine_guard_writes_utf8_log_under_non_utf8_locale(tmp_path):
+    guard = write_engine_guard(tmp_path / "bootstrap")
+    fake_entry = tmp_path / "fake_api.py"
+    fake_entry.write_text("import sys\nprint('ねぇ〜・♪‼')\nprint('ふふ♥', file=sys.stderr)\n", encoding="utf-8")
+    log = tmp_path / "gpt_sovits.log"
+    # -X utf8=0 with the C locale gives an ASCII stdout on POSIX, like cp936/cp1252 on Windows.
+    with open(log, "wb") as fp:
+        res = subprocess.run([sys.executable, "-I", "-X", "utf8=0", str(guard), str(fake_entry)],
+                             env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+                             stdout=fp, stderr=fp, timeout=10)
+    text = log.read_bytes().decode("utf-8")
+    assert res.returncode == 0, text
+    assert "ねぇ〜・♪‼" in text and "ふふ♥" in text
+
+
 def test_spawn_sovits_places_guard_before_entrypoint(tmp_path, monkeypatch):
     import scripts.run_server as rs
     (tmp_path / "api_v2.py").write_text("print('ok')\n", encoding="utf-8")

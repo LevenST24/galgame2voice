@@ -34,6 +34,15 @@
 .adv-sprite-buffer.is-visible,
 .adv-face-buffer.is-visible {
   opacity: 1;
+  z-index: 1;
+}
+
+/* The outgoing buffer stays opaque under the incoming one until that fade
+   ends; two half-faded copies would let the background through. */
+.adv-sprite-buffer.is-leaving,
+.adv-face-buffer.is-leaving {
+  opacity: 1;
+  transition: none;
 }
 
 .adv-sprite-buffer.is-hidden,

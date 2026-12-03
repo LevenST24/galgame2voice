@@ -414,9 +414,15 @@ def _damaged_database_error(path: Path) -> RuntimeError:
     )
 
 
+def _app_version_marker(resolved_path: Path) -> Path:
+    """Holds the app version that last finished starting on this database."""
+    return resolved_path.with_name(resolved_path.name + ".app_version")
+
+
 def _backup_database_sync(resolved_path: Path) -> None:
-    """Back up committed WAL contents before migration, or once per day."""
+    """Back up committed WAL contents before migration or a version upgrade, or once per day."""
     from contextlib import closing
+    from galgame2voice import __version__
     from galgame2voice.database.backups import _open_readonly, create_database_backup
     from galgame2voice.database.migrations import CURRENT_SCHEMA_VERSION
 
@@ -435,11 +441,17 @@ def _backup_database_sync(resolved_path: Path) -> None:
             f"数据库来自较新的版本（数据库版本 {version}，当前程序最高支持 {CURRENT_SCHEMA_VERSION}），"
             "请使用对应的新版本程序，原数据已保留。"
         )
-    create_database_backup(resolved_path, required=version < CURRENT_SCHEMA_VERSION)
+    # Most upgrades add columns without raising user_version, so also compare app versions.
+    try:
+        upgrading = _app_version_marker(resolved_path).read_text(encoding="utf-8").strip() != __version__
+    except OSError:
+        upgrading = True
+    create_database_backup(resolved_path, required=upgrading or version < CURRENT_SCHEMA_VERSION)
 
 
 async def init_db(db_path: str | Path | None = None) -> None:
     """Initialize schema with concurrency guards and a threaded pre-migration backup."""
+    from galgame2voice import __version__
     from galgame2voice.database.crud import init_schema_and_seeds
 
     async with _init_lock:
@@ -464,4 +476,8 @@ async def init_db(db_path: str | Path | None = None) -> None:
                 if type(exc) is not sqlite3.DatabaseError:
                     raise
                 raise _damaged_database_error(resolved_path) from exc
+        try:
+            _app_version_marker(resolved_path).write_text(__version__, encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Could not record the app version next to the database: %s", exc)
 
