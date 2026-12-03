@@ -440,8 +440,9 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # 小雲雀来海 (Kohibari Kurumi) - MeCab reads 来海 as ライウミ (raiumi)!
     (re.compile(r'小[雲云]雀来海'), 'こひばりくるみ'),
     (re.compile(r'小[雲云]雀'), 'こひばり'),
-    # Not after a kanji: 将来海外 / 本来海 / 未来海岸 are 将来・本来・未来 + 海.
-    (re.compile(r'(?<![一-龥々])来海'), 'くるみ'),
+    # Skip 〜来 + 海 compounds (将来海外, 本来海, 未来海岸, 以来海, etc.),
+    # while keeping 来海 after unrelated kanji adverbs like 今日来海 / 最近来海 / 将来来海.
+    (re.compile(r'(?<![将未以従古元旧爾渡伝舶到往再飛襲招由])(?<!(?<![一-龥々])[本生外在近])来海'), 'くるみ'),
     # 星河輝耶 (Hoshikawa Kaguya) - MeCab reads 輝耶 as テル (teru)!
     (re.compile(r'星河[輝辉]耶'), 'ほしかわかぐや'),
     (re.compile(r'星河'), 'ほしかわ'),

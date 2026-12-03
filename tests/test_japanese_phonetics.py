@@ -110,6 +110,18 @@ def test_kurumi_name_is_still_read_on_its_own():
     assert normalize_japanese_for_tts("小雲雀来海です") == "こひばりくるみです"
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("今日来海ちゃんと遊んだ", "今日くるみちゃんと遊んだ"),
+    ("今来海と話してる", "今くるみと話してる"),
+    ("最近来海ちゃん元気？", "最近くるみちゃん元気？"),
+    ("将来来海と結婚したい", "将来くるみと結婚したい"),
+    ("昨日（ため息）来海と喧嘩しちゃった", "昨日くるみと喧嘩しちゃった"),
+])
+def test_kurumi_name_after_kanji_adverb_is_still_read(line, expected):
+    """Kanji adverbs/time nouns before 来海 (not forming a 〜来 word) must still normalize to くるみ."""
+    assert normalize_japanese_for_tts(line) == expected
+
+
 def test_vocatives_and_kinship():
     """Verifies honorifics and vocatives: お兄様, お兄, お姉様, お姉."""
     # お兄様 -> おにいさま
