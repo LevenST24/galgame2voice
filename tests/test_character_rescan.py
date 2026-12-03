@@ -270,7 +270,10 @@ async def test_deleted_package_voice_does_not_hijack_custom_voice_reusing_audio(
         created = await client.post("/api/voice/profiles", json={
             "name": "夏目（自制）", "gpt_weights_path": str(pkg_dir / "gpt.ckpt"), "sovits_weights_path": str(pkg_dir / "sovits.pth"),
             "ref_audio_path": str(pkg_dir / "gentle.wav"), "system_prompt": "我的自定义人设"})
-        assert created.status_code == 201 and (await client.delete(f"/api/voice/profiles/{before_id}")).status_code == 200
+        assert created.status_code == 201 and (await client.delete(f"/api/voice/profiles/{before_id}")).status_code == 409
+        # An earlier version deleted only the row here; the rescan rebuilds it beside the custom voice.
+        async with get_db() as conn:
+            assert await crud.delete_voice_profile(conn, before_id)
         profiles, cid = await _rescan_profiles(client), created.json()["id"]
         assert (profiles[cid]["name"], profiles[cid]["system_prompt"]) == ("夏目（自制）", "我的自定义人设")
         assert any(p["id"] != cid and p["name"] == "夏目" for p in profiles.values())

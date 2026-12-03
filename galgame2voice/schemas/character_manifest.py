@@ -17,10 +17,20 @@ from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MAX_SECONDS,
     REFERENCE_AUDIO_MIN_SECONDS,
 )
+from galgame2voice.text_encoding import decode_text
 
 # A work id is the background pack folder name; characters declare which work they belong to.
 CHARACTER_WORK_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CHARACTER_IDENTITY_MAX_LENGTH = 100
+
+# GPT-SoVITS api_v2 answers any other language with HTTP 400 on every line.
+SOVITS_LANGUAGES = frozenset({"auto", "auto_yue", "en", "zh", "ja", "yue", "ko", "all_zh", "all_ja", "all_yue", "all_ko"})
+_LANGUAGE_ALIASES = {
+    "jp": "ja", "japanese": "ja", "日文": "ja", "日语": "ja",
+    "cn": "zh", "zh-cn": "zh", "chinese": "zh", "中文": "zh",
+    "english": "en", "英文": "en", "英语": "en",
+}
+UNSUPPORTED_LANG_ERROR = "语言只能填 ja（日语）、zh（中文）、en（英语）等 GPT-SoVITS 支持的代码"
 
 
 def _forward_slashes(value: object) -> object:
@@ -52,6 +62,18 @@ class EmotionConfig(BaseModel):
     voice_params: VoiceParamsConfig | None = Field(default=None, description="Optional custom voice parameters for this emotion")
 
     _audio_separators = field_validator("audio", mode="before")(_forward_slashes)
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _engine_language(cls, value: object) -> object:
+        """Accept hand-written spellings ("jp", "日文", "JA") and refuse codes the engine would reject."""
+        if not isinstance(value, str):
+            return value
+        lang = value.strip().lower() or "ja"
+        lang = _LANGUAGE_ALIASES.get(lang, lang)
+        if lang not in SOVITS_LANGUAGES:
+            raise ValueError(UNSUPPORTED_LANG_ERROR)
+        return lang
 
 
 class CharacterManifest(BaseModel):
@@ -93,14 +115,22 @@ class ManifestTooLargeError(ValueError):
 
 
 def read_manifest_text(path: Path) -> str:
+    """Reads a pack's JSON file saved as UTF-8, UTF-16 or ANSI (GBK) by a Windows editor."""
     if path.stat().st_size > MAX_MANIFEST_BYTES:
         raise ManifestTooLargeError("manifest.json 太大（超过 1 MiB），不是正常的角色包清单")
-    return path.read_text(encoding="utf-8-sig")
+    with path.open("rb") as fh:
+        return decode_text(fh.read())
+
+
+def text_encoding_error(filename: str) -> str:
+    return f"{filename} 的文字编码无法识别，请用记事本打开后“另存为”，编码选 UTF-8"
 
 
 def manifest_json_error(exc: Exception) -> str:
     if isinstance(exc, ManifestTooLargeError):
         return "manifest.json 太大（超过 1 MiB），不是正常的角色包清单"
+    if isinstance(exc, UnicodeDecodeError):
+        return text_encoding_error("manifest.json")
     if isinstance(exc, json.JSONDecodeError):
         return f"manifest.json 不是有效的 JSON（第 {exc.lineno} 行附近）"
     return "manifest.json 不是有效的 JSON"
@@ -113,6 +143,9 @@ def manifest_schema_error(exc: Exception) -> str:
         for err in exc.errors():
             field = ".".join(str(part) for part in err.get("loc", ()))
             if field and field not in missing and field not in invalid:
+                reason = (err.get("ctx") or {}).get("error")
+                if str(reason) == UNSUPPORTED_LANG_ERROR:
+                    field = f"{field}（{reason}）"
                 (missing if err.get("type") == "missing" else invalid).append(field)
         parts = [
             *([f"缺少 {'、'.join(missing)}"] if missing else []),
@@ -144,14 +177,11 @@ def emotion_audio_duration_error(emotion: str, duration: float, audio: str) -> s
 
 def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
     """
-    Validates a character package directory on disk:
-    1. Checks for presence of manifest.json
-    2. Parses and validates JSON against CharacterManifestV2
-    3. Verifies every emotion reference audio exists on disk
-    4. Probes audio duration and verifies it lies inside the inclusive [3.0s, 10.0s] range
+    Validates a character package directory on disk with the same checks the app
+    runs when it loads or imports the package, so a package that passes here is
+    one players can use.
     Returns (is_valid, list_of_errors).
     """
-    errors: list[str] = []
     char_dir = Path(character_dir).resolve()
     if not char_dir.is_dir():
         return False, [f"目录不存在: {char_dir}"]
@@ -160,37 +190,13 @@ def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
     if not manifest_path.is_file():
         return False, [f"缺少 manifest.json 配置文件: {manifest_path}"]
 
-    try:
-        data = json.loads(read_manifest_text(manifest_path))
-    except Exception as exc:
-        return False, [manifest_json_error(exc)]
+    # Imported here: the character manager imports this module.
+    from galgame2voice.services.character_manager import CharacterManager
 
-    try:
-        manifest = CharacterManifestV2.model_validate(data)
-    except Exception as exc:
-        return False, [manifest_schema_error(exc)]
-
-    if not manifest.emotions:
-        errors.append(no_emotions_error())
-
-    from galgame2voice.services.tts_service import TtsService
-
-    for emo_key, emo in manifest.emotions.items():
-        ref_path = char_dir / emo.audio
-        if not ref_path.is_file():
-            errors.append(emotion_audio_missing_error(emo_key, emo.audio))
-            continue
-
-        try:
-            duration = TtsService.get_audio_duration(ref_path)
-        except Exception:
-            duration = None
-        if duration is None or duration <= 0.0:
-            errors.append(emotion_audio_unreadable_error(emo_key, emo.audio))
-        elif not (REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS):
-            errors.append(emotion_audio_duration_error(emo_key, duration, emo.audio))
-
-    return not errors, errors
+    pkg = CharacterManager(char_dir.parent)._load_and_validate_package(
+        char_dir, manifest_path, package_only=True
+    )
+    return pkg.is_valid, pkg.validation_errors
 
 
 __all__ = [

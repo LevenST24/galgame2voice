@@ -18,7 +18,7 @@ function setup(t, options = {}) {
   const viewport = doc.createElement('div');
   let frameId = 0, voiceEnd, overlayChange, subscription;
   const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [...options.messages?.[n] || []] }));
-  let active = sessions[0], character = { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
+  let active = sessions[0], character = options.character ?? { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
   class Image extends Element {
     constructor() { super('img', doc); }
     decode() {
@@ -139,6 +139,63 @@ test('a line too wide for one row turns its pages as the voice reaches them', t 
   assert.equal(h.audio.stopped.length, 0, 'turning the page keeps the voice');
   heard = 1; h.clock.tick(1000);
   assert.equal(h.app.player.currentIndex, 0, 'the last page still waits for the reader');
+});
+
+test('AUTO in voice-priority mode turns the pages of a long voiced line with the voice, not ahead of it', t => {
+  const h = setup(t, { startNotification: true }); h.start();
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  let heard = 0;
+  h.audio.lineProgress = () => heard;
+  h.app.action('auto');
+  assert.equal(h.app.player.auto, true);
+  h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' }); h.audioEvent();
+  h.audio.played[0].opts.onStart();
+  heard = 0.2; h.clock.tick(4000);
+  assert.equal(h.app.player.page, 0, 'AUTO must not turn the page while the voice is still reading it');
+  heard = 0.6; h.clock.tick(200);
+  assert.equal(h.app.player.page, 1, 'the page turns when the voice reaches it');
+  assert.equal(h.audio.stopped.length, 0);
+});
+
+test('AUTO still moves on when a long line\'s voice fails before reaching the next page', async t => {
+  const h = setup(t, { startNotification: true }); h.start();
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  h.audio.lineProgress = () => 0.2;
+  h.app.action('auto');
+  h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' }); h.audioEvent();
+  h.audio.played[0].opts.onStart();
+  h.clock.tick(1000);
+  assert.equal(h.app.player.page, 0);
+  h.endVoice('failed'); await microtasks();
+  h.clock.tick(6000);
+  assert.equal(h.app.player.page, 1, 'AUTO falls back to reading time once the voice is gone');
+});
+
+test('AUTO in voice-priority mode cancels the preview page timer when late voice arrives on a nonfinal page', t => {
+  const h = setup(t, { startNotification: true }); h.start();
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  let heard = 0;
+  h.audio.lineProgress = () => heard;
+  h.app.action('auto');
+  h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' });
+  h.app.action('advance'); // preview text while waiting for audio
+  h.clock.tick(500);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.player.page, 0);
+  h.audioEvent(); // late audio starts playing from page 0
+  heard = 0.2; h.clock.tick(4000);
+  assert.equal(h.app.player.page, 0, 'late voice takes over page turning from the pre-voice AUTO timer');
+  heard = 0.6; h.clock.tick(200);
+  assert.equal(h.app.player.page, 1, 'the page turns once the late voice reaches it');
 });
 
 test('replaying a multi-page line starts again from its first page and turns pages with the voice', async t => {
@@ -660,19 +717,34 @@ test('live art refresh retains decoded art through replacement failure without a
   assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/old.png?exp=10000');
 });
 
+const multiFacePortrait = (prefix, query) => ({
+  enabled: true, defaultCostume: 'uniform',
+  costumes: [{ id: 'uniform', faceRect: { x: 0, y: 0, width: 400, height: 450 }, headAnchor: { x: 200, y: 0 } }],
+  sprites: {
+    uniform: {
+      smile: { file: `${prefix}-smile.png?${query}`, width: 800, height: 1600 },
+      happy: { file: `${prefix}-happy.png?${query}`, width: 800, height: 1600 },
+      shy: { file: `${prefix}-shy.png?${query}`, width: 800, height: 1600 },
+    },
+  },
+  faces: { smile: { primary: 'gentle' }, happy: { primary: 'happy' }, shy: { primary: 'shy' } },
+  expressionSets: { gentle: [{ id: 'smile' }], happy: [{ id: 'happy' }], shy: [{ id: 'shy' }] },
+});
+
 function expiringArt(t) {
-  // The renewal timer does not run while the PC sleeps, so each morning the next line's image is refused.
+  // The renewal timer does not run while the PC sleeps, so each morning the next expression's image is refused.
   const requests = [];
-  let night = 0;
+  let night = 0, lastEmotion = 'gentle';
+  const nextEmotion = () => (lastEmotion = lastEmotion === 'gentle' ? 'happy' : 'gentle');
   const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
     requests.push(refresh ? 'refresh' : 'load');
-    return portrait(`/art.png?exp=${2000000000 + night}&sig=s${night}`);
+    return multiFacePortrait('/art', `exp=${2000000000 + night}&sig=s${night}`);
   } });
   const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
   const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
   const status = h.app.stage.stage.querySelector('.adv-art-status');
   const morning = async (n, refreshOk = true) => {
-    night = n; h.start(`t${n}`); h.line(0); h.audioEvent(0, 'ready', `t${n}`);
+    night = n; h.start(`t${n}`); h.line(0, { emotion: nextEmotion() }); h.audioEvent(0, 'ready', `t${n}`);
     await settle(false); await settle(refreshOk);
     h.done(); h.app.action('advance');
   };
@@ -695,7 +767,9 @@ test('a renewal whose first paint is superseded by the next line still renews on
   const { h, requests, pump, settle, status, morning, setNight } = expiringArt(t);
   await pump(); await settle(true);
   // Morning 1: line 0 fails and triggers a renewal, then line 1 supersedes its apply before decode finishes.
-  setNight(1); h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  setNight(1);
+  h.start('t1'); h.line(0, { emotion: 'happy' }); h.audioEvent(0, 'ready', 't1');
+  h.line(1, { emotion: 'shy' }); h.audioEvent(1, 'ready', 't1');
   await settle(false);
   assert.deepEqual(requests, ['load', 'refresh']);
   // Advance to line 1 before the renewal's own sprite.apply resolves, making that apply stale.
@@ -714,14 +788,15 @@ test('a paint from the old manifest while renewal is in flight does not clear th
   let requests = 0, releaseRefresh;
   const h = setup(t, { settings: { advTextIntervalMs: 0 }, loadPortrait: async (id, { refresh } = {}) => {
     requests++;
-    if (!refresh) return portrait('/old.png?exp=2000000000');
-    return new Promise(resolve => { releaseRefresh = () => resolve(portrait('/bad.png?exp=2000000001')); });
+    if (!refresh) return multiFacePortrait('/old', 'exp=2000000000');
+    return new Promise(resolve => { releaseRefresh = () => resolve(multiFacePortrait('/bad', 'exp=2000000001')); });
   } });
   const pump = async () => { for (let i = 0; i < 4; i++) { await microtasks(); h.flush(); } };
   const settle = async ok => { for (const load of h.loads.splice(0)) ok ? load.resolve() : load.reject(new Error('403')); await pump(); };
   await pump(); await settle(true);
   // Line 0 fails and starts a renewal that is still awaiting the manifest.
-  h.start('t1'); h.line(0); h.audioEvent(0, 'ready', 't1'); h.line(1); h.audioEvent(1, 'ready', 't1');
+  h.start('t1'); h.line(0, { emotion: 'happy' }); h.audioEvent(0, 'ready', 't1');
+  h.line(1, { emotion: 'shy' }); h.audioEvent(1, 'ready', 't1');
   await settle(false);
   assert.equal(requests, 2);
   // Line 1 paints cleanly from the still-installed old manifest before the renewal arrives.
@@ -744,6 +819,30 @@ test('a renewal whose new art also fails stops after one try, even after an earl
   assert.equal(status.textContent, '立绘暂时无法显示，点击重试');
   await settle(false);
   assert.deepEqual(requests, ['load', 'refresh', 'refresh'], 'no refresh loop');
+});
+
+test('a chat with no character yet points the stage button to 角色与会话 instead of a missing portrait', async t => {
+  let requests = 0;
+  const h = setup(t, { character: { id: null, name: '角色' }, loadPortrait: async () => { requests++; return null; } });
+  await microtasks();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, false);
+  assert.doesNotMatch(status.textContent, /此角色暂无立绘/);
+  assert.match(status.textContent, /选/);
+  status.click(); await microtasks();
+  assert.equal(h.calls.settings, 1, 'the button opens 角色与会话');
+  assert.equal(requests, 0);
+});
+
+test('a character without a portrait keeps its notice and the button reloads the portrait', async t => {
+  let requests = 0;
+  const h = setup(t, { loadPortrait: async () => { requests++; return null; } });
+  await microtasks();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, false); assert.equal(status.textContent, '此角色暂无立绘');
+  status.click(); await microtasks();
+  assert.equal(requests, 2); assert.equal(h.calls.settings, 0);
+  assert.equal(status.textContent, '此角色暂无立绘');
 });
 
 test('missing primary falls back to the available text for typewriter and AUTO without duplication', t => {
@@ -831,7 +930,9 @@ for (const trigger of ['click', 'Enter']) test(`hidden queued line survives done
 for (const overlay of ['log', 'dialog']) test(`replay completion retains ${overlay} pause ownership`, async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   h.start(); h.line(); h.line(1); h.audioEvent(); h.done();
+  h.voiceMode(true);
   h.app.action('auto'); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   if (overlay === 'log') h.app.action('log');
   else if (overlay === 'dialog') h.overlay(true);
   else h.app.action('hide');
@@ -846,7 +947,8 @@ for (const overlay of ['log', 'dialog']) test(`replay completion retains ${overl
 
 test('stale replay cannot resume a different turn behind a dialog', async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
-  h.start(); h.line(); h.audioEvent(); h.done(); h.app.action('replay_voice');
+  h.start(); h.line(); h.audioEvent(); h.done(); h.voiceMode(true); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   h.start('new'); h.line(); h.line(1); h.overlay(true);
   h.endVoice('ended'); await microtasks();
   assert.equal(h.app.player.state, 'suspended');
@@ -1112,6 +1214,98 @@ test('opening panels or overlays during stage replay stops replay and closing do
     assert.equal(h.app.player.currentIndex, 0, `${label}: closing stays on the same line`);
     assert.equal(h.audio.played.length, playedCount, `${label}: closing does not restart replay`);
   }
+});
+
+test('closing the settings window over the background panel keeps the stage paused until the panel closes', async t => {
+  const h = setup(t, { voice: false });
+  h.start();
+  h.line(0, { zh: '第一句。' }); h.line(1, { zh: '第二句。' }); h.line(2, { zh: '第三句。' });
+  h.clock.tick(1000);
+  h.app.action('auto');
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  // A toast action above the stage opens the settings window, then the player closes it.
+  h.overlay(true);
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+  const index = h.app.player.currentIndex;
+  h.clock.tick(10000);
+  assert.equal(h.app.player.state, 'suspended');
+  assert.equal(h.app.player.currentIndex, index, 'AUTO does not run lines behind the open background panel');
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.notEqual(h.app.player.state, 'suspended');
+  h.clock.tick(10000);
+  assert.ok(h.app.player.currentIndex > index, 'AUTO goes on once the panel closes');
+});
+
+test('closing settings or its reading tab over the background panel keeps sprite suspended and stage controls inert', async t => {
+  const h = setup(t, { art: true, voice: false, settings: { advTextIntervalMs: 0 } });
+  await microtasks();
+  h.start();
+  h.line(0, { zh: '第一句。', act: { face: 'smile' } });
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  const faceShown = () => h.app.textbox.faceSlot.children.some(el => el.classList.contains('is-visible'));
+  const tools = h.app.stage.stage.querySelector('.adv-app-tools');
+  assert.equal(faceShown(), true);
+
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(faceShown(), false);
+  assert.equal(h.app.stage.textbox.inert, true);
+  assert.equal(h.app.stage.quickmenu.inert, true);
+  assert.equal(tools.inert, true);
+
+  // Opening and closing the settings window over the background panel must not restore the face crop.
+  h.overlay(true);
+  h.overlay(false);
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  assert.equal(faceShown(), false, 'face crop stays hidden while the background panel is still open');
+
+  // Opening and leaving the reading-settings tab inside settings must keep stage controls inert behind the background panel.
+  h.overlay(true);
+  h.app.configPanel.open();
+  h.app.configPanel.close({ revert: false });
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.stage.textbox.inert, true);
+  assert.equal(h.app.stage.quickmenu.inert, true);
+  assert.equal(tools.inert, true);
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  h.loads.forEach(load => load.resolve()); await microtasks(); h.flush();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.equal(faceShown(), true);
+  assert.equal(h.app.stage.textbox.inert, false);
+  assert.equal(h.app.stage.quickmenu.inert, false);
+  assert.equal(tools.inert, false);
+});
+
+test('changing the session voice profile in settings over the background panel keeps the stage paused until the panel closes', async t => {
+  const h = setup(t, { voice: false, settings: { voiceProfileId: 1 } });
+  h.start();
+  h.line(0, { zh: '第一句。' });
+  h.clock.tick(1000);
+  h.app.action('background');
+  await microtasks();
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+
+  // Voice-error toast opens settings; saving another character resets the turn while the panel is still open.
+  h.overlay(true);
+  h.sessions[0].settings.voiceProfileId = 2;
+  h.switchCharacter(2);
+  h.overlay(false);
+  assert.equal(h.app.bgPanel.isOpen, true);
+  assert.equal(h.app.player.state, 'suspended');
+
+  h.app.stage.stage.querySelector('.adv-bg-close').click();
+  assert.equal(h.app.bgPanel.isOpen, false);
+  assert.equal(h.app.player.state, 'input');
 });
 
 test('typing in input, turning off voice, starting a turn, or returning home stops stage replay', async t => {
@@ -1967,7 +2161,9 @@ test('a reply finishing leaves focus alone in the embedded experience settings p
 test('hiding the window lets a replay finish, then holds AUTO until it is shown again', async t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   h.start(); h.line(); h.line(1); h.audioEvent(); h.done();
+  h.voiceMode(true);
   h.app.action('auto'); h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1);
   const stopped = h.audio.stopped.length;
   h.app.action('hide');
   assert.equal(h.audio.stopped.length, stopped, 'hiding does not stop the replay');
@@ -2086,6 +2282,28 @@ test('stage voice_mode button reflects current voice on/off state in visible tex
   btn.click();
   assert.equal(btn.textContent, '语音：开');
   assert.equal(btn.getAttribute('aria-pressed'), 'true');
+});
+
+test('重播 and F9 stay silent and disabled while voice is off, like LOG and home', async t => {
+  const h = setup(t);
+  const replayBtn = h.app.stage.stage.querySelector('.adv-qm-btn-voice');
+  h.start(); h.line(); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.audio.played.length, 1);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, true, 'stage 语音：关 disables 重播');
+  h.app.action('replay_voice'); await microtasks();
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'F9' }); await microtasks();
+  assert.equal(h.audio.played.length, 1, 'no replay while voice is off');
+  h.app.action('voice_mode');
+  assert.equal(replayBtn.disabled, false);
+  h.voiceMode(false);
+  assert.equal(replayBtn.disabled, true, 'the global voice switch disables 重播 too');
+  h.voiceMode(true);
+  assert.equal(replayBtn.disabled, false);
+  h.app.action('replay_voice'); await microtasks();
+  assert.equal(h.audio.played.length, 2, 'voice back on replays the line');
 });
 
 test('new line 0 after unmatched close replaces draft stage text, voice, and extra lines', async t => {

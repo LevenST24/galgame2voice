@@ -25,12 +25,13 @@ from httpx import ASGITransport, AsyncClient
 
 from galgame2voice import main as main_module
 from galgame2voice.config import get_settings
-from galgame2voice.database.session import init_db
+from galgame2voice.database.session import get_db, init_db
 from galgame2voice.main import create_app
 from galgame2voice.services import character_package_import as cpi
 from galgame2voice.services import package_redeem
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.character_package_import import extract_archive_safely
+from galgame2voice.services.portrait_manifest import load_portrait_manifest
 from scripts.g2v_dist.g2v_dist import encode_code
 
 BASE_URL = "http://127.0.0.1:8080"
@@ -687,6 +688,9 @@ def _legacy_manifest(audio: str) -> bytes:
         ("cp932", "refs/ソフト.wav"),
         ("gbk", "refs/温柔语气.wav"),
         ("gbk", "refs/黒猫.wav"),
+        ("cp950", "refs/溫柔語氣.wav"),
+        ("cp950", "參考音頻/平靜.wav"),
+        ("cp950", "refs/許願.wav"),
     )],
     ("utf-8", "refs/通常ボイス.wav", False),
 ])
@@ -701,6 +705,49 @@ def test_legacy_zip_names_extract_under_their_real_name(tmp_path, monkeypatch, e
     monkeypatch.undo()
     names = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert names == sorted(["yuzu/manifest.json", f"yuzu/{audio}"])
+
+
+async def test_traditional_chinese_windows_zip_imports(env):
+    """Explorer / 7-Zip on Traditional Chinese Windows store names in cp950 (Big5)."""
+    audio = "refs/溫柔語氣.wav"
+    manifest = {
+        "id": "yuzu", "name": "柚子", "system_prompt": "你是柚子",
+        "gpt_weights": "gpt.ckpt", "sovits_weights": "sovits.pth",
+        "emotions": {"gentle": {"audio": audio, "text": "溫柔的聲音。", "lang": "zh"}},
+    }
+    blob = _legacy_zip({
+        "yuzu/manifest.json": json.dumps(manifest, ensure_ascii=False).encode(),
+        f"yuzu/{audio}": _wav_bytes(), "yuzu/gpt.ckpt": b"x" * 1024, "yuzu/sovits.pth": b"y" * 1024,
+    }, "cp950")
+    response = await env.post(blob, "yuzu.zip")
+    assert response.status_code == 200, response.text
+    assert (env.root / "characters" / "yuzu" / audio).is_file()
+
+
+# v2 portraits: with ASCII audio names, only expressions.json (costume folder keys, sprite files) tells cp932 from GBK.
+@pytest.mark.parametrize(("folder", "enc", "costume_name", "sprite", "file"), [
+    ("四季ナツメ", "cp932", None, "smile", "笑顔.png"),
+    ("四季ナツメ", "cp932", "学校の制服", "01", "01.png"),
+    ("四季夏目", "gbk", "校服", "01", "01.png"),
+])
+def test_portrait_names_pick_the_zip_name_encoding(tmp_path, folder, enc, costume_name, sprite, file):
+    costume = {"sprites": {sprite: {"file": file}}, **({"name": costume_name} if costume_name else {})}
+    expressions = json.dumps({
+        "costumes": {"制服": costume}, "faces": {sprite: {"label": "笑"}}, "expression_sets": {"happy": [{"id": sprite}]},
+    }, ensure_ascii=False).encode()
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (10).to_bytes(4, "big") * 2
+    entries = {
+        f"{folder}/manifest.json": _legacy_manifest("refs/gentle.wav"),
+        f"{folder}/refs/gentle.wav": b"RIFF",
+        f"{folder}/portrait/expressions.json": expressions,
+        f"{folder}/portrait/制服/{file}": png,
+    }
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(_legacy_zip(entries, enc))
+    out = tmp_path / "out"
+    extract_archive_safely(archive, "zip", out)
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == sorted(entries)
+    assert load_portrait_manifest(out / folder / "portrait") is not None
 
 
 def test_manifest_probe_bounds_forged_size_and_manifest_count(monkeypatch):
@@ -808,6 +855,22 @@ async def test_replace_lets_the_package_take_over_the_own_voice(env):
     assert own["ref_audio_path"] == "characters/a/refs/gentle.wav"
 
 
+async def test_failed_replace_gives_the_own_voice_back(env, monkeypatch):
+    own_id = await _create_own_voice(env)
+
+    def fail_after_takeover(_pkg):
+        raise cpi._ImportValidationError("导入中途失败")
+
+    monkeypatch.setattr(cpi, "_package_missing_voice_weights", fail_after_takeover)
+    res = await _import_alice(env, same_name="replace")
+    assert res.status_code == 422, res.text
+    own = (await _voice_profiles(env))[own_id]
+    assert own["name"] == "爱丽丝" and own["system_prompt"] == "我自己写的人设"
+    async with get_db() as conn:
+        row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (own_id,))).fetchone()
+    assert row["package_id"] is None
+
+
 async def test_keep_both_renames_name_and_alias_own_voices(env):
     id_name = await _create_own_voice(env, "爱丽丝")
     id_alias = await _create_own_voice(env, "alice")
@@ -833,3 +896,45 @@ async def test_reimporting_an_installed_package_does_not_ask(env):
     assert (await _import_alice(env)).status_code == 200
     res = await _import_alice(env, overwrite="1")
     assert res.status_code == 200, res.text
+
+
+async def test_rescan_of_a_hand_copied_package_keeps_the_own_voice(env):
+    own_id = await _create_own_voice(env)
+    # The README also lets players unzip a package into characters/ and click 扫描.
+    pkg = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="角色包的人设")
+    with zipfile.ZipFile(io.BytesIO(pkg)) as zf:
+        zf.extractall(env.root / "characters" / "爱丽丝")
+    res = await env.client.post("/api/characters/rescan")
+    assert res.status_code == 200, res.text
+    profiles = await _voice_profiles(env)
+    own = profiles[own_id]
+    assert own["name"] == "爱丽丝（自建）" and own["system_prompt"] == "我自己写的人设"
+    package_rows = [p for p in profiles.values() if p["name"] == "爱丽丝"]
+    assert len(package_rows) == 1 and package_rows[0]["id"] != own_id
+    assert package_rows[0]["system_prompt"] == "角色包的人设"
+    saved = await env.client.put(f"/api/characters/{own_id}/system-prompt", json={"system_prompt": "再改一次"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["manifest_path"] is None
+
+
+async def test_replace_only_marks_the_replaced_voice_not_other_alias_own_voices(env):
+    id_name = await _create_own_voice(env, "爱丽丝")
+    id_alias = await _create_own_voice(env, "alice")
+    res = await _import_alice(env, same_name="replace")
+    assert res.status_code == 200, res.text
+    assert res.json()["imported"][0]["profile_id"] == id_name
+    async with get_db() as conn:
+        alias_row = await (await conn.execute("SELECT package_id FROM voice_profiles WHERE id = ?;", (id_alias,))).fetchone()
+    assert alias_row["package_id"] is None
+
+    # When the package later renames itself, the untouched alias own voice must not be overwritten as the package's row.
+    manifest_path = env.root / "characters" / "a" / "manifest.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["name"] = "爱丽丝·新"
+    manifest_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    rescan = await env.client.post("/api/characters/rescan")
+    assert rescan.status_code == 200, rescan.text
+    profiles = await _voice_profiles(env)
+    assert profiles[id_name]["name"] == "爱丽丝·新"
+    assert profiles[id_alias]["name"] == "alice（自建）"
+    assert profiles[id_alias]["system_prompt"] == "我自己写的人设"

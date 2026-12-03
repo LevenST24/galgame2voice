@@ -196,6 +196,21 @@ async def test_sync_preserves_shared_reference_and_user_weights(project, isolate
         assert result.prompt_text == "User text"
 
 
+async def test_sync_adopts_a_row_from_before_package_id_that_uses_the_package_models(project, isolate_test_database):
+    install(project, "ann", "Ann")
+    manager = catalog(project)
+    mine = project / "audio" / "mine.wav"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"user reference")
+    async with _db(isolate_test_database) as conn:
+        original = await profile(conn, "Ann", gpt_weights_path="characters/ann/gpt.ckpt",
+                                 ref_audio_path="audio/mine.wav", prompt_text="User text")
+        await manager.sync_with_db(conn)
+        rows = await crud.list_voice_profiles(conn)
+        assert [(row.id, row.name) for row in rows] == [(original.id, "Ann")]
+        assert rows[0].ref_audio_path == "audio/mine.wav"
+
+
 async def test_startup_does_not_replace_unknown_voice_with_default(project, isolate_test_database):
     bundled = project / "audio" / "references" / "natsume" / "gentle.ogg"
     bundled.parent.mkdir(parents=True)

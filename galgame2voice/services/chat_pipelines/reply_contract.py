@@ -38,10 +38,12 @@ def render_lines_contract(menu: dict | None) -> str:
 
     parts = [
         "【输出格式】请始终只输出如下 JSON，不要包含 Markdown 标记或多余文字：",
-        '{"tts": {"speed": 1.05, "temp": 0.95, "emotion": "gentle"}, "lines": ['
+        '{"lines": ['
         f'{{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
         f'"emotion": "gentle", {act_example}}}]}}',
         f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {emotions}。",
+        "tts 可省略：省略时每句按自己的情绪自动调节语速和语气；只有整段需要统一语气时才写在 lines 前，"
+        '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。',
         ("act 可省略；不要输出 index、audio 或 outfit。" if allow_pose else
          "act 可省略；不要输出 index、audio、outfit 或 pose。"),
     ]
@@ -118,14 +120,14 @@ def format_lines_turn(
             "act": act if isinstance(act, dict) else {},
         })
 
-    payload = {
-        "tts": {
+    payload: dict[str, Any] = {}
+    if tts_data:
+        payload["tts"] = {
             "speed": tts_data.get("speed", 1.0),
             "temp": tts_data.get("temp", 1.0),
             "emotion": tts_data.get("emotion") or fallback_emotion,
-        },
-        "lines": replayed,
-    }
+        }
+    payload["lines"] = replayed
     return json.dumps(payload, ensure_ascii=False)
 
 

@@ -124,7 +124,7 @@ class DatabaseTelemetry(BaseModel):
 
 class GptSovitsTelemetry(BaseModel):
     """GPT-SoVITS backend reachability telemetry."""
-    status: str  # "reachable" | "unreachable"
+    status: str  # "reachable" | "busy" | "unreachable"
     base_url: str
     latency_ms: float | None = None
     error: str | None = None
@@ -179,6 +179,10 @@ async def _probe_custom_gpt_sovits_target(target: str, base_url: str, t0: float)
             resp = await one_shot.get(f"{target}/control")
         except HEALTH_CONNECTION_ERRORS:
             raise
+        except httpx.ReadTimeout:
+            return GptSovitsTelemetry(
+                status="busy", base_url=base_url, latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                error="ReadTimeout: engine accepted the connection but is busy")
         except Exception:
             resp = await one_shot.get(f"{target}/")
         latency = round((time.perf_counter() - t0) * 1000, 2)
@@ -227,7 +231,7 @@ async def _probe_gpt_sovits(base_url: str) -> GptSovitsTelemetry:
         raw_err = result.get("error")
         safe_err = sanitize_error_detail(raw_err) if raw_err else None
         return GptSovitsTelemetry(
-            status="reachable" if reachable else "unreachable",
+            status="reachable" if reachable else "busy" if result.get("status") == "busy" else "unreachable",
             base_url=result.get("url") or target,
             latency_ms=latency,
             error=safe_err,
@@ -644,7 +648,9 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
     if supervisor.is_restarting(endpoint):
         return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
     before_launch = supervisor.get_managed_launch(endpoint)
-    reachable = await supervisor.probe_endpoint(endpoint.base_url)
+    probe = await supervisor.probe_endpoint(endpoint.base_url)
+    busy = probe == "busy"
+    reachable = bool(probe) and not busy
     if supervisor.is_restarting(endpoint):
         return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
     launch = supervisor.get_managed_launch(endpoint)
@@ -660,7 +666,8 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
         if launch is not supervisor.get_managed_launch(endpoint):
             return _engine_state(endpoint, "checking", "引擎进程已变更，正在重新核对服务状态。请稍候，无需再次重启。")
         return _engine_state(endpoint, "failed", message)
-    if is_engine_launch_ready(launch):
+    # A busy engine (app-launched or run by the player) took the connection; it is not gone.
+    if busy or is_engine_launch_ready(launch):
         return {**_engine_state(endpoint, "checking",
                 "语音引擎此前已就绪，现在暂时没有响应，可能正在合成较长的语音。请稍后点击「刷新状态」；若一直没有响应，可重启引擎。文字聊天可继续使用。"),
                 "was_ready": True}
@@ -741,6 +748,8 @@ async def _answers_like_sovits(base_url: str) -> bool:
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=HEALTH_TIMEOUT) as one_shot:
             response = await one_shot.get(f"{base_url.rstrip('/')}/control")
+    except httpx.ReadTimeout:
+        return True  # connected but silent: api_v2 answers nothing else while it synthesizes
     except httpx.HTTPError:
         return False
     return response.status_code in (status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST)
