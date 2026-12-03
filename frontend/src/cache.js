@@ -61,6 +61,18 @@ const keyStates = new Map();
 const blobVersions = new WeakMap();
 /** @type {Map<string, AudioStorageWriter>} */
 const storageWriters = new Map();
+/**
+ * @typedef {object} SharedAudioDownload
+ * @property {Promise<Blob>} promise
+ * @property {AudioKeyState} state
+ * @property {number} revision
+ * @property {AbortController} controller
+ * @property {number} waiters
+ */
+// One download per URL. A later caller waits for the same response under its own
+// signal and deadline; the download stops only when every caller has left.
+/** @type {Map<string, SharedAudioDownload>} */
+const sharedDownloads = new Map();
 const versionPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 let versionSequence = 0;
 /** @type {Promise<void> | null} */
@@ -228,6 +240,7 @@ export function clearMemAudioCache() {
   memAudioMap.clear();
   for (const state of keyStates.values()) state.active = false;
   keyStates.clear();
+  sharedDownloads.clear();
 }
 
 /**
@@ -319,29 +332,15 @@ async function downloadAudioBlob(url, signal, bypassCache) {
 }
 
 /**
- * @typedef {object} SharedAudioDownload
- * @property {Promise<Blob>} promise
- * @property {AudioKeyState} state
- * @property {number} revision
- * @property {AbortController} controller
- * @property {number} waiters
- */
-
-// One download per URL. A later caller waits for the same response under its own
-// signal and deadline; the download stops only when every caller has left.
-/** @type {Map<string, SharedAudioDownload>} */
-const sharedDownloads = new Map();
-
-/**
  * @param {string} url
  * @param {AbortSignal} signal
  * @returns {Promise<{ blob: Blob, state: AudioKeyState, revision: number }>}
  */
 async function joinAudioDownload(url, signal) {
+  const state = stateForKey(url);
   let download = sharedDownloads.get(url);
-  if (!download) {
+  if (!download || !download.state.active || download.state !== state || download.revision !== state.revision) {
     const controller = new AbortController();
-    const state = stateForKey(url);
     const created = {
       promise: downloadAudioBlob(url, controller.signal, false),
       state, revision: state.revision, controller, waiters: 0,
@@ -382,6 +381,13 @@ export async function loadAudioBlob(url, options = {}) {
     const cached = bypassCache ? null : await getCachedAudioBlob(url, { signal });
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     if (cached?.size) return cached;
+    if (!bypassCache) {
+      const mem = memAudioMap.get(url);
+      if (mem?.size) {
+        storeInMemAudioMap(url, mem);
+        return mem;
+      }
+    }
     let state = stateForKey(url), revision = state.revision, blob;
     if (bypassCache) blob = await downloadAudioBlob(url, signal, true);
     else ({ blob, state, revision } = await joinAudioDownload(url, signal));

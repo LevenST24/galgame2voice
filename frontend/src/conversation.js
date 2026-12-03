@@ -70,12 +70,25 @@ export function createConversation({
   /** @type {{ url: string, line: number, turn: Record<string, any> | null }[]} */
   const warmQueue = [];
   let warming = false;
+  /** @type {AbortController | null} */
+  let warmAbort = null;
+  const clearWarmQueue = () => {
+    warmQueue.length = 0;
+    const active = warmAbort;
+    warmAbort = null;
+    warming = false;
+    active?.abort();
+  };
   const warmNext = () => {
     while (!warming && warmQueue.length) {
       const next = /** @type {typeof warmQueue[number]} */ (warmQueue.shift());
       if (next.turn !== turn) continue;
       warming = true;
-      Promise.resolve(fetchAndCacheAudio(next.url)).catch(() => {}).finally(() => {
+      const controller = new AbortController();
+      warmAbort = controller;
+      Promise.resolve(fetchAndCacheAudio(next.url, { signal: controller.signal })).catch(() => {}).finally(() => {
+        if (warmAbort !== controller) return;
+        warmAbort = null;
         warming = false;
         warmNext();
       });
@@ -166,6 +179,7 @@ export function createConversation({
       turnConflict: false,
     };
     turn = current;
+    clearWarmQueue();
     busy = true;
     let lastFull = '';
     cancelStream = () => finish('', { cancelled: true });
@@ -201,6 +215,7 @@ export function createConversation({
             current.linesByLineIndex.clear();
             current.announcedLineAudio.clear();
             assistantMessage.lines = [];
+            clearWarmQueue();
           }
           current.hasReceivedLineEvents = true;
           if (!assistantMessage.lines) assistantMessage.lines = [];
@@ -362,6 +377,7 @@ export function createConversation({
   }
 
   function stop() {
+    clearWarmQueue();
     if (cancelStream) {
       const cancel = cancelStream;
       cancelStream = null;

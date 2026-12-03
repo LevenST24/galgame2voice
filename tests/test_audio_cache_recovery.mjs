@@ -287,6 +287,51 @@ test('a shared download stops once every caller has given up', async () => {
   again.abort(); await assert.rejects(retry, { name: 'AbortError' });
 });
 
+test('the line on stage reuses memory when warm-up finishes during its disk cache lookup', async () => {
+  const url = '/audio/cache/finish-during-lookup.wav', response = deferred();
+  const lookupStarted = deferred(), releaseLookup = deferred();
+  globalThis.fetch = async (value, options) => {
+    fetched.push({ url: value, options });
+    return fetched.length === 1 ? response.promise : new Response(audio('valid duplicate audio'));
+  };
+  const match = storage.match.bind(storage);
+  let calls = 0;
+  storage.match = async req => {
+    const result = await match(req);
+    if (++calls === 2) { lookupStarted.resolve(); await releaseLookup.promise; }
+    return result;
+  };
+  const warm = loadAudioBlob(url);
+  await tick(); await tick();
+  const stage = loadAudioBuffer(async buffer => new TextDecoder().decode(buffer), { url });
+  await lookupStarted.promise;
+  response.resolve(new Response(audio('valid warmed audio')));
+  assert.equal(await (await warm).text(), 'valid warmed audio');
+  releaseLookup.resolve();
+  assert.equal(await stage, 'valid warmed audio');
+  assert.equal(fetched.length, 1, 'stage downloaded the clip again even though memory already held it');
+});
+
+test('clearing audio cache prevents later callers from joining a pre-clear download', async () => {
+  const url = '/audio/cache/pre-clear-shared.wav', oldResponse = deferred(), freshResponse = deferred();
+  globalThis.fetch = async (value, options) => {
+    fetched.push({ url: value, options });
+    return fetched.length === 1 ? oldResponse.promise : freshResponse.promise;
+  };
+  const stale = loadAudioBlob(url);
+  await tick(); await tick();
+  assert.equal(fetched.length, 1);
+  clearMemAudioCache();
+  const fresh = loadAudioBlob(url);
+  await tick(); await tick();
+  assert.equal(fetched.length, 2, 'a post-clear caller joined an in-flight download started before clear');
+  freshResponse.resolve(new Response(audio('valid post-clear audio')));
+  assert.equal(await (await fresh).text(), 'valid post-clear audio');
+  oldResponse.resolve(new Response(audio('valid pre-clear audio')));
+  await stale;
+  assert.equal(await (await getCachedAudioBlob(url))?.text(), 'valid post-clear audio');
+});
+
 test('a healthy burst persists every recording instead of silently dropping busy keys', async () => {
   const keys = Array.from({ length: 40 }, (_, i) => `user_recording_${i}`);
   await Promise.all(keys.map(key => putCachedAudioBlob(key, audio(`recording ${key}`))));

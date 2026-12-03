@@ -212,6 +212,53 @@ test('a queued voice warm-up starts its 15 s deadline only when it runs', async 
   assert.equal(signals.get(second).aborted, true, 'its own 15 s deadline still applies once it runs');
 });
 
+test('a new message aborts the previous reply warm-up and drops its remaining queue', async t => {
+  const signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(() => {});
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+  app.conversation.send('第一轮');
+  await app.stream.requests[0].packet([voiceChunk(0, '/audio/turn1-0.wav'), voiceChunk(1, '/audio/turn1-1.wav')]);
+  await app.stream.requests[0].onEnd('第一轮完成');
+  await tick();
+  assert.deepEqual([...signals.keys()], ['/audio/turn1-0.wav']);
+
+  app.conversation.send('第二轮');
+  await app.stream.requests[1].packet([voiceChunk(0, '/audio/turn2-0.wav')]);
+  await tick();
+  assert.equal(signals.get('/audio/turn1-0.wav')?.aborted, true, 'previous reply warm-up kept using bandwidth');
+  assert.deepEqual([...signals.keys()], ['/audio/turn1-0.wav', '/audio/turn2-0.wav'], 'new reply warm-up stayed blocked');
+});
+
+test('stop and draft line-zero reset abort and clear stale warm-ups', async t => {
+  const signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(() => {});
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+
+  app.conversation.send('草稿重置');
+  const req1 = app.stream.requests[0];
+  await req1.event('line', { index: 0, zh: '草稿', ja: '下書き', emotion: '', act: {} });
+  await req1.packet([voiceChunk(0, '/audio/draft-0.wav'), voiceChunk(1, '/audio/draft-1.wav')]);
+  await tick();
+  assert.deepEqual([...signals.keys()], ['/audio/draft-0.wav']);
+
+  await req1.event('line', { index: 0, zh: '正稿', ja: '本番', emotion: '', act: {} });
+  await req1.packet([voiceChunk(0, '/audio/real-0.wav'), voiceChunk(1, '/audio/real-1.wav')]);
+  await tick();
+  assert.equal(signals.get('/audio/draft-0.wav')?.aborted, true, 'discarded draft warm-up was not aborted');
+  assert.deepEqual([...signals.keys()], ['/audio/draft-0.wav', '/audio/real-0.wav']);
+
+  app.conversation.stop();
+  await tick();
+  assert.equal(signals.get('/audio/real-0.wav')?.aborted, true, 'stop did not abort active warm-up');
+  assert.equal(signals.has('/audio/real-1.wav'), false, 'stop did not drop queued warm-ups');
+});
+
 test('send explicitly reports acceptance and busy includes loading/deleting', () => {
   const h = setup();
   assert.equal(h.conversation.send(' '), false);
