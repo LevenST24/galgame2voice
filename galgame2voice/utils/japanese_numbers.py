@@ -15,13 +15,18 @@ _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789"
 _RE_THOUSANDS_COMMA = re.compile(r"(?<=\d)[,，](?=\d{3}(?!\d))")
 # 10:30, 9:05 -> 10時30分, 9時5分. Not 1:2:3 or a longer run of digits.
 _RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
-# 1.5倍 -> 1点5倍. Not 3.2.15 or other dotted numbers.
-_RE_DECIMAL = re.compile(r"(?<![\d.])(\d+)\.(\d+)(?![\d.])")
-# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時; the wave dash between two numbers is read as nothing.
-_RE_NUMBER_RANGE = re.compile(r"(?:(?<=\d)|(?<=\d[時分秒円人個回日月年歳度]))[ \t]*[〜～~][ \t]*(?=\d)")
+# 1.5倍 / １．５倍 -> 1点5倍. Not 3.2.15 or other dotted numbers.
+_RE_DECIMAL = re.compile(r"(?<![\d.．])(\d+)[.．](\d+)(?![\d.．])")
 _RE_PERCENT = re.compile(r"(?<=\d)[ \t]*[%％]")
-_RE_MINUS_DEGREES = re.compile(r"[-−－](?=\d+(?:点\d+)?[ \t]*(?:℃|°C|°))")
-_RE_DEGREES = re.compile(r"(?<=\d)[ \t]*(?:℃|°C|°)")
+_DEGREE_UNIT = r"(?:℃|°[CcＣｃ](?![A-Za-z])|°)"
+_RE_MINUS_DEGREES = re.compile(
+    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_DEGREE_UNIT})"
+)
+_RE_DEGREES = re.compile(rf"(?<=\d)[ \t]*{_DEGREE_UNIT}")
+# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 20度〜25度 -> 20度から25度; the wave dash between numbers is read as nothing.
+_RE_NUMBER_RANGE = re.compile(
+    r"(?:(?<=\d)|(?<=\d[時分秒円人個回日月年歳度])|(?<=\dパーセント))[ \t]*[〜～~][ \t]*(?=(?:マイナス)?\d)"
+)
 
 
 def _clock_time(match: re.Match[str]) -> str:
@@ -39,7 +44,7 @@ def spell_out_japanese_numbers(text: str) -> str:
     text = _RE_THOUSANDS_COMMA.sub("", text)
     text = _RE_CLOCK_TIME.sub(_clock_time, text)
     text = _RE_DECIMAL.sub(r"\1点\2", text)
-    text = _RE_NUMBER_RANGE.sub("から", text)
     text = _RE_PERCENT.sub("パーセント", text)
     text = _RE_MINUS_DEGREES.sub("マイナス", text)
-    return _RE_DEGREES.sub("度", text)
+    text = _RE_DEGREES.sub("度", text)
+    return _RE_NUMBER_RANGE.sub("から", text)
