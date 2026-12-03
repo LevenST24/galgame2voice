@@ -220,6 +220,7 @@ export class StreamAudioController {
       settled: false,
       startTimer: null,
       started: false,
+      resumeAttempt: 0,
       resolve(outcome, { fadeMs = 0 } = {}) {
         if (lineState.settled) return;
         lineState.settled = true;
@@ -446,11 +447,12 @@ export class StreamAudioController {
     const line = this._linePlayState;
     const hidden = () => typeof document !== 'undefined' && document.hidden;
     if (this.ctx !== ctx || ctx.state !== 'suspended' || this.isPaused || !line || line.settled || hidden()) return;
+    const attempt = ++line.resumeAttempt;
     try {
       await withAudioDeadline(() => ctx.resume(), { signal: line.abortController.signal, timeoutMs: 1500 });
     } catch (_) {}
-    if (this._linePlayState !== line || line.settled || this.isPaused || hidden()) return;
-    if (!isContextHalted(ctx.state)) return;
+    if (this._linePlayState !== line || line.settled || line.resumeAttempt !== attempt || this.isPaused || hidden()) return;
+    if (/** @type {string} */ (ctx.state) !== 'suspended') return;
     line.resolve('blocked');
     this._reportError(new Error('浏览器尚未允许播放语音，请点「记录」，在这句旁边再点一次「语音」。文字聊天可继续使用。'));
   }

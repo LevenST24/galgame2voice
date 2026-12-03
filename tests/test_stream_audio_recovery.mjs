@@ -285,6 +285,48 @@ test('statechange leaves a paused or replaced AudioContext alone', async () => {
   assert.equal(old.resumes + p.ctx.resumes, 0, 'a closed context cannot wake the new one');
   p.ctx.sources[0].finish(); assert.equal(await next, 'ended');
 });
+test('a new interruption during resume does not mark the line blocked', async t => {
+  const errors = [];
+  const p = player({ fetchTimeoutMs: 500, onError: error => errors.push(error) });
+  let outcome;
+  const pending = p.playLine(0, ['/interrupted-again.wav']).then(value => (outcome = value)); await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  p.ctx.resume = () => { p.ctx.resumes++; p.ctx.setState('interrupted'); return Promise.reject(new Error('interrupted')); };
+  p.ctx.setState('suspended');
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, undefined, 'an active interruption is not a browser autoplay block');
+  assert.notEqual(p._linePlayState, null);
+  assert.equal(errors.length, 0);
+  p.ctx.resume = async () => { p.ctx.resumes++; p.ctx.state = 'running'; };
+  p.ctx.setState('suspended');
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.ctx.state, 'running');
+  p.ctx.sources[0].finish();
+  assert.equal(await pending, 'ended');
+});
+test('a stale resume deadline cannot abort a newer resume attempt on the same line', async t => {
+  const errors = [];
+  const p = player({ fetchTimeoutMs: 500, onError: error => errors.push(error) });
+  let outcome;
+  const pending = p.playLine(0, ['/overlapping-resume.wav']).then(value => (outcome = value)); await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = deferred(), second = deferred();
+  p.ctx.resume = () => { p.ctx.resumes++; return p.ctx.resumes === 1 ? first.promise : second.promise; };
+  p.ctx.setState('suspended');
+  t.mock.timers.tick(1000);
+  p.ctx.setState('interrupted');
+  t.mock.timers.tick(200);
+  p.ctx.setState('suspended');
+  t.mock.timers.tick(300);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, undefined, 'attempt #1 timing out at 1500 ms must not kill attempt #2');
+  assert.notEqual(p._linePlayState, null);
+  assert.equal(errors.length, 0);
+  p.ctx.state = 'running'; second.resolve();
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  p.ctx.sources[0].finish();
+  assert.equal(await pending, 'ended');
+});
 
 test('cache storage failures cannot hang playback or caching', async () => {
   player(); const original = globalThis.setTimeout;
