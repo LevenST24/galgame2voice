@@ -2,6 +2,8 @@
 import os
 from collections.abc import Callable
 
+from galgame2voice.services.engine_supervisor import get_managed_engine_precision
+from galgame2voice.services.sovits_endpoint import parse_sovits_endpoint
 from galgame2voice.utils.hardware import (
     get_system_memory_status,
     get_gpu_vram_status,
@@ -26,10 +28,24 @@ class InsufficientMemoryError(RuntimeError):
 
 class VoiceResourceGuard:
     def __init__(self, *, memory_status: Callable | None = None,
-                 gpu_status: Callable | None = None, release: Callable | None = None):
+                 gpu_status: Callable | None = None, release: Callable | None = None,
+                 engine_url: str | None = None):
         self.memory_status = memory_status or get_system_memory_status
         self.gpu_status = gpu_status or get_gpu_vram_status
         self.release = release or release_system_memory
+        self.engine_url = engine_url
+
+    def _engine_uses(self) -> tuple[bool, bool]:
+        """Whether the engine loads models into this computer's (RAM, VRAM); unknown means both."""
+        if not self.engine_url:
+            return True, True
+        try:
+            endpoint = parse_sovits_endpoint(self.engine_url, source="runtime")
+        except ValueError:
+            return True, True
+        if not endpoint.is_loopback:
+            return False, False
+        return True, get_managed_engine_precision(endpoint) != "CPU"
 
     def minimum_memory_gb(self) -> float:
         try:
@@ -71,6 +87,9 @@ class VoiceResourceGuard:
     def check(self, force: bool = False) -> None:
         if force or memory_check_skipped():
             return
+        uses_ram, uses_vram = self._engine_uses()
+        if not uses_ram:
+            return
         self.release()
         _, free_gb = self.memory_status()
         threshold = self.minimum_memory_gb()
@@ -79,4 +98,5 @@ class VoiceResourceGuard:
                 f'系统空闲内存不足（{free_gb:.2f} GB < {threshold:.2f} GB），'
                 '加载新模型权重可能导致语音引擎崩溃。请关闭占内存的程序后重试。'
             )
-        self.check_vram()
+        if uses_vram:
+            self.check_vram()
