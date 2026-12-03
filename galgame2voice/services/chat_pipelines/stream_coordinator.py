@@ -759,17 +759,19 @@ class StreamCoordinator:
                 run.truncation_error = exc
             logger.error("LLM Producer error: %s", exc)
             rem_ch, rem_emo = "", None
-            try:
-                p_ch, p_ja, rem_ch, _, rem_emo = text_pipe.finalize()
-                if p_ch and not run.final_result.get("chinese"):
-                    run.final_result["chinese"] = p_ch
-                if p_ja and not run.final_result.get("japanese"):
-                    run.final_result["japanese"] = p_ja
-            except Exception as finalize_err:
-                logger.debug("Non-critical: error finalizing text_pipe on LLM error: %s", finalize_err)
-            if rem_ch and run.truncation_error is not None and not (cancel_event and cancel_event.is_set()):
-                # A prose reply is held back while streaming. The cut reply is kept, and the
-                # page stops reading at the error, so it needs the text before the error.
+            if "chinese" not in run.final_result:
+                try:
+                    p_ch, p_ja, rem_ch, _, rem_emo = text_pipe.finalize()
+                    if p_ch:
+                        run.final_result["chinese"] = p_ch
+                    if p_ja and not run.final_result.get("japanese"):
+                        run.final_result["japanese"] = p_ja
+                except Exception as finalize_err:
+                    logger.debug("Non-critical: error finalizing text_pipe on LLM error: %s", finalize_err)
+            if rem_ch.strip() and not (cancel_event and cancel_event.is_set()):
+                # A prose reply is held back while streaming. Early exit or teardown keeps
+                # the finalized text, and the page stops reading at the error, so it needs
+                # the text before the error.
                 await self._adopt_reply_generation(run, has_reply=True)
                 await self._put_with_cancel(event_queue, {
                     "event": "text",
