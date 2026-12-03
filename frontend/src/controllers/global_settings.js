@@ -57,7 +57,7 @@ const AUTOSAVE_RETRY_MS = 300;
 export function readRetentionMinutes(raw) {
   const minutes = Number(raw);
   if (!String(raw).trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
-    throw new Error('「音频缓存保留时间」请填 1 到 10080 之间的整数分钟');
+    throw new Error('「临时语音保留时间」请填 1 到 10080 之间的整数分钟');
   }
   return minutes;
 }
@@ -467,7 +467,6 @@ export async function loadGlobalConfig() {
       fill('gPrecision', (el) => { el.value = s.inference_precision || 'auto'; });
     }
     fill('gAudioRetention', (el) => { el.value = s.audio_retention_minutes || 30; });
-    if (targetDom.gDashRetentionVal) targetDom.gDashRetentionVal.textContent = `保留时长：${s.audio_retention_minutes || 30} 分钟`;
 
     configLoaded = true;
     if (autosaveAfterLoad) {
