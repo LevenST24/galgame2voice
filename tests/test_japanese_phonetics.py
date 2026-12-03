@@ -233,6 +233,11 @@ def test_inner_voice_monologue_starting_with_action_word_is_preserved():
     ("ふぇぇ;;", "ふぇぇ"),
     ("3>2だよ", "3>2だよ"),
     ("<小声>ばか", "<小声>ばか"),
+    ("やったね！www^^", "やったね！"),
+    ("マジかw;;", "マジか"),
+    ("やだ>_<www", "やだ"),
+    (">_< www", ""),
+    ("ＴＥＳＴ＿ＴＩＭＥ", "ＴＥＳＴ＿ＴＩＭＥ"),
 ])
 def test_bare_emoticon_is_not_read(text, expected):
     """An emoticon without brackets has no reading; GPT-SoVITS would get >, <, ^, _ or ; as unknown tokens."""

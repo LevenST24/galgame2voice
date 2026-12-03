@@ -191,7 +191,7 @@ def _strip_japanese_laugh_w(text: str) -> str:
 _RE_BARE_EMOTICON = re.compile(
     r"(?:[>＞][_＿・ω﹏.\-/／]{0,3}[<＜]"
     r"|[\^＾][_＿・ωoO.\-]?[\^＾]"
-    r"|(?<![A-Za-z])[TＴ][_＿.][TＴ](?![A-Za-z]))[;；]*"
+    r"|(?<![A-Za-z\uff21-\uff3a\uff41-\uff5a])[TＴ][_＿.][TＴ](?![A-Za-z\uff21-\uff3a\uff41-\uff5a]))[;；]*"
     r"|[;；]{2,}"
 )
 _RE_MULTI_SPACE = re.compile(r'[ \t]{2,}')
@@ -385,8 +385,8 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     # 3. Drop unbracketed inner-voice labels, stray brackets, and Japanese laugh w's after kaomoji removal
     cleaned = _RE_INNER_VOICE_LABEL.sub('', cleaned)
     cleaned = cleaned.translate(str.maketrans('', '', '（）()【】[]〖〗〔〕'))
-    cleaned = _strip_japanese_laugh_w(cleaned)
     cleaned = _RE_BARE_EMOTICON.sub('', cleaned)
+    cleaned = _strip_japanese_laugh_w(cleaned)
     cleaned = _RE_MULTI_SPACE.sub(' ', cleaned)
     return cleaned.strip()
 
