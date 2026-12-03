@@ -7,6 +7,7 @@ import unicodedata
 
 from fastapi import HTTPException
 
+from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.models import decode_lines
 from galgame2voice.database.session import get_db
 from galgame2voice.services.background_manifest import BACKGROUND_ID_RE
@@ -130,12 +131,14 @@ async def export_chat_backup() -> dict:
                     settings = json.loads(row["settings_json"] or "{}")
                 except (TypeError, ValueError):
                     settings = {}
+                hint = settings.get(CHARACTER_NAME_HINT) if isinstance(settings, dict) else None
                 settings = {key: value for key, value in settings.items() if key in SESSION_SETTINGS} if isinstance(settings, dict) else {}
                 settings = validate_adv_settings(settings)
                 settings["voiceProfileId"] = row["voice_profile_id"]
                 if row["custom_system_prompt"]:
                     settings["systemPrompt"] = row["custom_system_prompt"]
-                character_name = (row["character_name"] or "").strip()
+                # A session imported before its character was installed keeps the backup's name.
+                character_name = (row["character_name"] or (hint if isinstance(hint, str) else "")).strip()
                 session_entry = {
                     "id": row["id"], "title": row["title"] or "新对话", "settings": settings,
                     "createdAt": _timestamp(row["created_at"]), "updatedAt": _timestamp(row["updated_at"]),

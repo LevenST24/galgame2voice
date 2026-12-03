@@ -108,10 +108,12 @@ class TestRenderLinesContract:
     def test_fewer_than_two_poses_keep_exact_contract(self, poses):
         expected = (
             "【输出格式】请始终只输出如下 JSON，不要包含 Markdown 标记或多余文字：\n"
-            '{"tts": {"speed": 1.05, "temp": 0.95, "emotion": "gentle"}, "lines": ['
+            '{"lines": ['
             '{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
             '"emotion": "gentle", "act": {"face": "表情标签"}}]}\n'
             f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {'|'.join(EMOTIONS)}。\n"
+            "tts 可省略：省略时每句按自己的情绪自动调节语速和语气；只有整段需要统一语气时才写在 lines 前，"
+            '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。\n'
             "act 可省略；不要输出 index、audio、outfit 或 pose。\n"
             "face 通常每行都给出，只能取：微笑、生气。\n"
             f"motion 很少使用，大多数行不写；允许值：{'、'.join(MOTIONS)}。\n"
@@ -179,7 +181,6 @@ class TestFormatLinesTurn:
 
         payload = json.loads(raw)
         assert payload == {
-            "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
             "lines": [
                 {"zh": "早上好。", "ja": "おはよう。", "emotion": "happy", "act": {"face": "微笑", "motion": "nod"}},
                 {"zh": "再见。", "ja": "さようなら。", "emotion": "gentle", "act": {}},
@@ -204,8 +205,12 @@ class TestFormatLinesTurn:
         assert all(line["act"] == {} for line in payload["lines"])
 
     def test_tts_emotion_falls_back_to_the_turn_emotion(self):
-        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None)
+        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts={"speed": 0.9})
         assert json.loads(raw)["tts"]["emotion"] == "shy"
+
+    def test_no_stored_tts_replays_no_tts(self):
+        raw = format_lines_turn(None, chinese="你好。", japanese="こんにちは。", emotion="shy", tts=None)
+        assert "tts" not in json.loads(raw)
 
 
 class TestDefaultAndOldAliasUseLinesMode:
@@ -246,7 +251,7 @@ class TestDefaultAndOldAliasUseLinesMode:
             temp_db_path, "lines-old-alias", active_profile=profile, session=session, reply_format="old"
         )
 
-        expected_system = "你是测试角色。\n\n" + render_lines_contract(None)
+        expected_system = "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
         for messages in (default_messages, old_alias_messages):
             assert [message.role for message in messages] == ["system", "user"]
             assert messages[0].content == expected_system
@@ -269,6 +274,25 @@ class TestDefaultAndOldAliasUseLinesMode:
         contract = render_lines_contract(menu)
         assert system.endswith(contract)
         json.loads(contract.splitlines()[1])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("persona", [
+        '你是{character_name}。输出示例：\n{"lines": [{"zh": "早", "act": {"face": "微笑"}}]}',
+        "你是{character_name}。请称呼玩家为{{user}}",
+        "{{char}}是{{user}}的青梅竹马。",
+    ])
+    async def test_saved_persona_reaches_the_model_with_its_braces(self, temp_db_path, monkeypatch, persona):
+        """A persona saved in 角色人设 used to lose a brace of every {{ / }}: with {character_name}
+        they were collapsed, without it the whole text went through str.format."""
+        monkeypatch.setattr(context_builder, "_build_acting_menu", lambda name, outfit=None: None)
+        profile = SimpleNamespace(id=1, name="小夜", system_prompt=persona)
+        session = SimpleNamespace(user_id="user-1")
+
+        messages = await _build_ctx(temp_db_path, "persona-braces", active_profile=profile, session=session)
+
+        system = messages[0].content
+        assert system.startswith(persona.replace("{character_name}", "小夜") + "\n\n")
+        assert system.endswith(render_lines_contract(None))
 
 
 class TestLinesModeWiring:
@@ -336,7 +360,9 @@ class TestLinesModeWiring:
             reply_format="lines",
         )
 
-        assert messages[0].content == "你是测试角色。\n\n" + render_lines_contract(None)
+        assert messages[0].content == (
+            "你是测试角色。\n\n" + context_builder.PERSONA_FORMAT_OVERRIDE + "\n" + render_lines_contract(None)
+        )
 
     def test_format_llm_messages_lines_mode_replays_stored_lines(self, temp_db_path):
         sm = SessionManager(temp_db_path)
@@ -355,7 +381,6 @@ class TestLinesModeWiring:
 
         payload = json.loads(messages[1]["content"])
         assert payload == {
-            "tts": {"speed": 1.0, "temp": 1.0, "emotion": "happy"},
             "lines": [{"zh": "早上好呀", "ja": "おはようございます", "emotion": "happy", "act": {"face": "微笑"}}],
         }
 

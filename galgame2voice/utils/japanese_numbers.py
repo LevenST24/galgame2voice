@@ -1,0 +1,50 @@
+"""
+Spells out number notation that the voice engine's Japanese front end misreads.
+
+The engine splits Japanese text at every symbol that is not a letter, digit or
+kana and reads each piece on its own. 1,000円 then becomes 1 and 000円, 10:30
+becomes 10 and 30, 1.5 becomes 1 and 5, and a half-width % or a ℃ is dropped.
+"""
+
+from __future__ import annotations
+
+import re
+
+_FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
+# 1,000 / 10,000,000: a comma before each group of exactly three digits.
+_RE_THOUSANDS_COMMA = re.compile(r"(?<=\d)[,，](?=\d{3}(?!\d))")
+# 10:30, 9:05 -> 10時30分, 9時5分. Not 1:2:3 or a longer run of digits.
+_RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
+# 1.5倍 / １．５倍 -> 1点5倍. Not 3.2.15 or other dotted numbers.
+_RE_DECIMAL = re.compile(r"(?<![\d.．])(\d+)[.．](\d+)(?![\d.．])")
+_RE_PERCENT = re.compile(r"(?<=\d)[ \t]*[%％]")
+_DEGREE_UNIT = r"(?:℃|°[CcＣｃ](?![A-Za-z])|°)"
+_RE_MINUS_DEGREES = re.compile(
+    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_DEGREE_UNIT})"
+)
+_RE_DEGREES = re.compile(rf"(?<=\d)[ \t]*{_DEGREE_UNIT}")
+# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 20度〜25度 -> 20度から25度; the wave dash between numbers is read as nothing.
+_RE_NUMBER_RANGE = re.compile(
+    r"(?:(?<=\d)|(?<=\d[時分秒円人個回日月年歳度])|(?<=\dパーセント))[ \t]*[〜～~][ \t]*(?=(?:マイナス)?\d)"
+)
+
+
+def _clock_time(match: re.Match[str]) -> str:
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 24 or minute > 59:
+        return match.group(0)
+    return f"{hour}時" if minute == 0 else f"{hour}時{minute}分"
+
+
+def spell_out_japanese_numbers(text: str) -> str:
+    """1,000円 -> 1000円, 10:30 -> 10時30分, 1.5 -> 1点5, 3〜5 -> 3から5, 50% -> 50パーセント, -5℃ -> マイナス5度."""
+    if not text or not any(ch.isdigit() for ch in text):
+        return text
+    text = text.translate(_FULLWIDTH_DIGITS)
+    text = _RE_THOUSANDS_COMMA.sub("", text)
+    text = _RE_CLOCK_TIME.sub(_clock_time, text)
+    text = _RE_DECIMAL.sub(r"\1点\2", text)
+    text = _RE_PERCENT.sub("パーセント", text)
+    text = _RE_MINUS_DEGREES.sub("マイナス", text)
+    text = _RE_DEGREES.sub("度", text)
+    return _RE_NUMBER_RANGE.sub("から", text)

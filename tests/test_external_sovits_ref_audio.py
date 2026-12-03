@@ -29,11 +29,11 @@ async def test_profile_accepts_ref_audio_under_external_gpt_sovits_dir(tmp_path,
     engine.mkdir()
     stray.mkdir()
     ref_audio = engine / "sample.wav"
-    ref_audio.write_bytes(b"RIFFdummywav")
+    ref_audio.write_bytes(b"RIFF\x00\x00\x00\x00WAVEdummy")
     (engine / "dummy.ckpt").write_bytes(b"ckpt")
     (engine / "dummy.pth").write_bytes(b"pth")
     stray_audio = stray / "nope.wav"
-    stray_audio.write_bytes(b"RIFFdummywav")
+    stray_audio.write_bytes(b"RIFF\x00\x00\x00\x00WAVEdummy")
     monkeypatch.setenv("GPT_SOVITS_DIR", str(engine))
 
     await init_db()

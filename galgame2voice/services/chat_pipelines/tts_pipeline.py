@@ -128,8 +128,8 @@ class TtsStreamPipeline:
             return None, "本句等待语音超时，文字已保留；请检查语音引擎，稍后可在「对话记录」里重新生成。"
         except Exception as exc:
             logger.warning(
-                "Failed to synthesize audio chunk %d for sentence '%s': %s",
-                chunk_index, sentence, exc,
+                "Failed to synthesize audio chunk %d (%d chars): %s",
+                chunk_index, len(sentence), exc,
             )
             client_base_url = getattr(getattr(self.tts_service, "client", None), "base_url", None)
             guidance = describe_silent_audio_error(exc, base_url=client_base_url) or describe_tts_synthesis_error(exc)

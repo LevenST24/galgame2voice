@@ -354,10 +354,28 @@ export function resolveLookLayers(model, lookKey, faceId, isBlushing = false, fx
 }
 
 /**
+ * The pose the server carries into the next reply: the last act.pose of an
+ * assistant line in the 20 most recent messages, as get_recent_pose reads it.
+ * @param {Array<any> | undefined} messages
+ * @returns {string | null}
+ */
+export function storedPose(messages) {
+  for (const message of (messages || []).slice(-20).reverse()) {
+    if (message?.role !== 'assistant' || !Array.isArray(message.lines)) continue;
+    for (const line of [...message.lines].reverse()) {
+      const pose = line?.act?.pose;
+      if (typeof pose === 'string' && pose) return pose;
+    }
+  }
+  return null;
+}
+
+/**
  * Resolves next sprite state given current model, previous state, intent and context.
  *
  * intent = { emotion, act: { face?, pose?, blush?, fx? } }
- * ctx = { costume, affectionLevel, recentFaces }
+ * ctx = { costume, affectionLevel, recentFaces, pose }
+ * ctx.pose is the sticky pose to start from when there is no previous state.
  */
 export function resolveSpriteState(model, prev, intent, ctx = {}) {
   if (!model || !model.costumes || !model.costumes.length) return null;
@@ -378,7 +396,7 @@ export function resolveSpriteState(model, prev, intent, ctx = {}) {
   // Version 3 Layered Resolution
   // -------------------------------------------------------------
   if (model.isV3 || model.version === 3) {
-    const pose = resolveOutfitPose(model, costume, act.pose, prevState?.pose);
+    const pose = resolveOutfitPose(model, costume, act.pose, prevState ? prevState.pose : ctx.pose);
     const lookKey = `${pose}/${costume}`;
     const look = model.looks?.[lookKey];
     if (!look) return null;

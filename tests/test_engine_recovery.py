@@ -46,6 +46,7 @@ def engine(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("log, keyword", [
     ("RuntimeError: CUDA out of memory", "CPU"),
+    ("torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB", "CPU"),
     ("ModuleNotFoundError: no module named torch", "runtime"),
     ("DLL load failed", "runtime"),
     ("FileNotFoundError: private-file.ckpt", "角色与会话"),
@@ -59,6 +60,40 @@ def test_engine_log_guidance_hides_raw_errors(tmp_path, log, keyword):
     assert keyword in message
     assert "sk-secret-value" not in message
     assert "private-file.ckpt" not in message
+
+
+@pytest.mark.parametrize("log, virtual_memory", [
+    ('OSError: [WinError 1455] 页面文件太小，无法完成操作。 Error loading '
+     '"runtime\\lib\\site-packages\\torch\\lib\\cufft64_10.dll" or one of its dependencies.', True),
+    ('OSError: [WinError 1455] The paging file is too small for this operation to complete. Error loading '
+     '"runtime\\lib\\site-packages\\torch\\lib\\cufft64_10.dll" or one of its dependencies.', True),
+    ("RuntimeError: [enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: "
+     "not enough memory: you tried to allocate 268435456 bytes.", False),
+    ('  File "TTS.py", line 300, in init_vits_weights\nMemoryError', False),
+], ids=["winerror-1455-zh", "winerror-1455-en", "cpu-allocator", "memory-error"])
+def test_engine_memory_shortage_does_not_suggest_cpu_mode(tmp_path, log, virtual_memory):
+    """A paging-file shortage hits while torch loads, whatever the device; the CPU allocator
+    failure is already in CPU mode. Either way the player needs memory, not CPU mode."""
+    file = tmp_path / "engine.log"
+    file.write_text(f"=== Galgame2Voice engine start ===\n{log}\n", encoding="utf-8")
+    message = engine_failure_message(file)
+    assert "内存" in message
+    assert ("虚拟内存" in message) is virtual_memory
+    assert "CPU 模式" not in message
+
+
+def test_engine_gbk_paging_file_dll_load_error_reports_virtual_memory(tmp_path):
+    """Engine subprocesses run with `python -I`, which ignores PYTHONIOENCODING on Windows
+    and writes localized DLL load errors (without '[WinError 1455]') in GBK."""
+    file = tmp_path / "engine.log"
+    file.write_bytes(
+        b"=== Galgame2Voice engine start ===\n"
+        + "ImportError: DLL load failed while importing _C: 页面文件太小，无法完成操作。\n".encode("gbk")
+    )
+    message = engine_failure_message(file)
+    assert "虚拟内存" in message
+    assert "运行环境不完整" not in message
+    assert "CPU 模式" not in message
 
 
 def test_engine_failure_ignores_errors_from_previous_launch(tmp_path):
@@ -311,8 +346,8 @@ def test_engine_guidance_quotes_only_names_the_settings_page_shows():
     quoted = {step.strip() for source in sources
               for name in re.findall(r"「([^」]+)」", source.read_text(encoding="utf-8"))
               for step in name.split("→")}
-    # 「文档」 is the Windows Documents folder, not part of the page.
-    assert sorted(name for name in quoted - {"文档"} if name not in visible) == []
+    # 「文档」 is the Windows Documents folder, not part of the page; the other is a command to run.
+    assert sorted(name for name in quoted - {"文档", "python api_v2.py -a 127.0.0.1 -p 9880"} if name not in visible) == []
 
 
 @pytest.mark.asyncio
@@ -358,3 +393,26 @@ async def test_answers_like_sovits_reads_the_control_endpoint(monkeypatch, statu
                         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
     assert await health._answers_like_sovits("http://127.0.0.1:8080/") is expected
     assert seen == ["/control"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows players are pointed at the runtime package")
+def test_source_engine_on_host_python_is_not_told_to_get_the_windows_package(engine, monkeypatch, capsys):
+    # GPT-SoVITS cloned from git with its own conda/venv outside the folder, started from the settings page.
+    from galgame2voice.services import engine_supervisor
+    root, directory = engine
+    (directory / "api_v2.py").write_text("import g2v_missing_engine_dependency\n")
+    for module in (run_server, engine_supervisor):
+        for name in ("_SPAWNED_SOVITS_PROC", "_SPAWNED_SOVITS_STARTED_AT", "_SPAWNED_SOVITS_LAUNCH"):
+            monkeypatch.setattr(module, name, None, raising=False)
+    proc, _ = engine_supervisor._launch_sovits_process(
+        directory, "127.0.0.1", 19881, False, device="cpu", project_root=root, warn_missing_runtime=True
+    )
+    proc.wait(timeout=60)
+    console = capsys.readouterr().out
+    assert "runtime" not in console and "集成包" not in console, console
+    assert "「python api_v2.py -a 127.0.0.1 -p 9880」" in console
+    log = root / "logs" / "gpt_sovits.log"
+    assert "g2v_missing_engine_dependency" in log.read_text(encoding="utf-8")
+    message = engine_failure_message(log)
+    assert "runtime" not in message and "集成包" not in message, message
+    assert "「python api_v2.py -a 127.0.0.1 -p 9880」" in message and "语音服务地址" in message

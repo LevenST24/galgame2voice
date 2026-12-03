@@ -25,9 +25,11 @@ from galgame2voice.services.emotion_classifier import classify_emotion, detect_e
 from galgame2voice.utils.text_splitter import split_japanese_sentences
 
 MAX_LINE_LENGTH = 10000
-_TERMINAL_PUNCT = frozenset("。！？!?\r\n")
+_SENTENCE_END = frozenset("。！？!?")
+_TERMINAL_PUNCT = _SENTENCE_END | frozenset("\r\n")
 _COMMA_PUNCT = frozenset("，、,")
 _CLOSING_MARKS = frozenset("」』\"'”’）)】]")
+_SYMMETRIC_QUOTES = frozenset("\"'")
 
 
 def _find_split_end(text: str, start: int, limit: int, punct: frozenset[str]) -> int | None:
@@ -68,22 +70,46 @@ def split_overlong_text(text: str, max_length: int = MAX_LINE_LENGTH) -> list[st
 
 
 def split_chinese_sentences(text: str) -> list[str]:
-    """Keep punctuation and quoted speech together, including nested quotes."""
+    """Keep punctuation and quoted speech together, including nested quotes.
+
+    A run of end marks (？！, ！！) and the closing marks right after it (。” or 。）) stay with
+    the sentence they end, so the next sentence never opens with one of them.
+    """
     sentences: list[str] = []
     current: list[str] = []
     quotes: list[str] = []
+    open_symmetric: set[str] = set()
     closing = {"「": "」", "『": "』"}
+    ended = False
     for char in text:
+        if not quotes and char in "\r\n":
+            if sentence := "".join(current).strip():
+                sentences.append(sentence)
+            current = []
+            open_symmetric.clear()
+            ended = False
+            continue
+        if ended:
+            if char in _SENTENCE_END or (
+                char in _CLOSING_MARKS
+                and (char not in _SYMMETRIC_QUOTES or char in open_symmetric)
+            ):
+                current.append(char)
+                open_symmetric.discard(char)
+                continue
+            if sentence := "".join(current).strip():
+                sentences.append(sentence)
+            current = []
+            ended = False
         current.append(char)
-        if char in closing:
+        if char in _SYMMETRIC_QUOTES:
+            open_symmetric.symmetric_difference_update(char)
+        elif char in closing:
             quotes.append(closing[char])
         elif quotes and char == quotes[-1]:
             quotes.pop()
-        if not quotes and char in "。！？!?\r\n":
-            sentence = "".join(current).strip()
-            if sentence:
-                sentences.append(sentence)
-            current = []
+        if not quotes and char in _SENTENCE_END:
+            ended = True
     if sentence := "".join(current).strip():
         sentences.append(sentence)
     return sentences

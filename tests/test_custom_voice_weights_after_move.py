@@ -20,7 +20,7 @@ async def test_weights_still_resolve_after_install_folder_moves(tmp_path, monkey
     (sovits / "my.pth").write_bytes(b"pth")
     refs = old_root / "audio"
     refs.mkdir(parents=True)
-    (refs / "ref.wav").write_bytes(b"RIFF")
+    (refs / "ref.wav").write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
 
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(old_root))
     get_settings.cache_clear()
@@ -63,7 +63,7 @@ async def test_updated_weights_are_stored_project_relative(tmp_path, monkeypatch
     (sovits / "a.pth").write_bytes(b"pth")
     (sovits / "b.pth").write_bytes(b"pth")
     (root / "audio").mkdir()
-    (root / "audio" / "ref.wav").write_bytes(b"RIFF")
+    (root / "audio" / "ref.wav").write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
 
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(root))
     get_settings.cache_clear()

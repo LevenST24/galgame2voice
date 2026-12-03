@@ -17,15 +17,19 @@ from galgame2voice.adapters.base import (
     TestResult,
     TRANSIENT_STATUS_CODES,
     TRANSIENT_NETWORK_EXCEPTIONS,
+    should_retry_network_error,
+    stream_request_timeout,
     configured_reasoning_effort,
     parse_retry_after,
+    retry_wait_outlasts_page,
     calculate_backoff_delay,
     parse_sse_lines,
     aclose_stream_context,
     validate_stream_completion,
     is_html_response,
+    is_json_response,
 )
-from galgame2voice.utils.error_diagnostics import WebpageEndpointError
+from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
@@ -330,7 +334,8 @@ class AnthropicAdapter(BaseLLMAdapter):
         )
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
-        timeout_s = float(self.extra_config.get("timeout_s", kwargs.get("timeout_s", 60.0)))
+        timeout_s = self.extra_config.get("timeout_s", kwargs.get("timeout_s"))
+        timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
 
         max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
         client_override = kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
@@ -364,17 +369,18 @@ class AnthropicAdapter(BaseLLMAdapter):
         from galgame2voice.security.url_guard import assert_llm_url_safe
         await assert_llm_url_safe(url, allow_private=allow_private)
 
+        retry_wait_s = 0.0
         for attempt in range(max_retries + 1):
             if attempt:
                 await assert_llm_url_safe(url, allow_private=allow_private)
             client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
             stream_ctx = None
             try:
-                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout_s)
+                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout)
                 response = await stream_ctx.__aenter__()
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
                 await aclose_stream_context(stream_ctx)
-                if attempt < max_retries:
+                if attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
@@ -400,14 +406,20 @@ class AnthropicAdapter(BaseLLMAdapter):
                 finally:
                     await aclose_stream_context(stream_ctx)
                 retry_after = parse_retry_after(response.headers)
-                if attempt < max_retries:
-                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                if attempt < max_retries and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
+                    retry_wait_s += delay
                     logger.warning(
                         "Anthropic streaming endpoint returned HTTP %d. Retrying (%d/%d) in %.2fs...",
                         response.status_code, attempt + 1, max_retries, delay
                     )
                     await asyncio.sleep(delay)
                     continue
+                if response.status_code == 429:
+                    raise RateLimitedError(
+                        f"Anthropic API error (429): {err_body.decode('utf-8', errors='ignore')}",
+                        retry_after_s=retry_after,
+                    )
                 raise RuntimeError(f"Anthropic API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
 
             if response.status_code != 200:
@@ -423,12 +435,47 @@ class AnthropicAdapter(BaseLLMAdapter):
 
             yielded_any = False
             try:
-                async for token in self._consume_sse_stream(response.aiter_lines()):
+                if is_json_response(response):
+                    # Some relays ignore stream:true and send one JSON body: an error, or the whole message.
+                    body = (await response.aread()).decode("utf-8", errors="ignore")
+                    await aclose_stream_context(stream_ctx)
+                    stream_ctx = None
+                    try:
+                        data = response.json()
+                    except ValueError:
+                        # Not JSON: SSE sent under the wrong content type.
+                        async def _body_lines(text: str = body) -> AsyncGenerator[str, None]:
+                            for line in text.split("\n"):
+                                yield line
+
+                        lines: AsyncIterator[str] = _body_lines()
+                    else:
+                        if (
+                            not isinstance(data, dict)
+                            or data.get("error")
+                            or data.get("type") not in (None, "message")
+                            or not isinstance(data.get("content"), list)
+                        ):
+                            raise RuntimeError(f"Anthropic API error ({response.status_code}): {body}")
+                        content = _extract_content_text(data)
+                        if content:
+                            yielded_any = True
+                            yield content
+                        validate_stream_completion(
+                            yielded_any=yielded_any,
+                            saw_terminal=True,
+                            finish_reason=self._record_finish_reason(data),
+                        )
+                        return
+                else:
+                    lines = response.aiter_lines()
+
+                async for token in self._consume_sse_stream(lines):
                     yielded_any = True
                     yield token
                 return
             except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if not yielded_any and attempt < max_retries:
+                if not yielded_any and attempt < max_retries and should_retry_network_error(exc):
                     delay = calculate_backoff_delay(attempt, base_delay)
                     logger.warning(
                         "Anthropic streaming read error from %s (%s). Retrying (%d/%d) in %.2fs...",

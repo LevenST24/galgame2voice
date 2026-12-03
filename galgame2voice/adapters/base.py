@@ -26,7 +26,8 @@ _stream_progress_hook: ContextVar[Callable[[str], None] | None] = ContextVar(
 )
 
 # HTTP status codes that indicate transient failure and can be retried with exponential backoff
-TRANSIENT_STATUS_CODES: set[int] = {408, 429, 500, 502, 503, 504}
+# (529 is Anthropic's overloaded_error)
+TRANSIENT_STATUS_CODES: set[int] = {408, 429, 500, 502, 503, 504, 529}
 
 # Network-level exceptions that indicate transient transport issues
 TRANSIENT_NETWORK_EXCEPTIONS = (
@@ -42,6 +43,26 @@ TRANSIENT_NETWORK_EXCEPTIONS = (
     ConnectionResetError,
     ConnectionError,
 )
+
+# Streaming chat waits this long for the next byte. A local model loading its weights or a
+# relay holding a reasoning model's reply can stay silent for minutes; the timeout message must
+# still reach the page before the browser stops waiting (frontend/src/ai.js idleTimeoutMs).
+STREAM_READ_TIMEOUT_S = 110.0
+
+
+def stream_request_timeout(timeout_s: float | None = None) -> httpx.Timeout:
+    """Per-request timeout for a streaming chat call; an explicit timeout_s keeps its flat meaning."""
+    if timeout_s is not None:
+        return httpx.Timeout(timeout_s)
+    return httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT_S, write=30.0, pool=30.0)
+
+
+def should_retry_network_error(exc: BaseException) -> bool:
+    """A read timeout means the provider has the request and is still working on it.
+
+    Sending it again only pays for the same reply again and outlasts the browser's wait.
+    """
+    return not isinstance(exc, httpx.ReadTimeout)
 
 
 def parse_retry_after(headers: Any | None) -> float | None:
@@ -85,6 +106,18 @@ def calculate_backoff_delay(
         return min(max_delay, retry_after + jitter)
     exp_backoff = min(10.0, base_delay * (2 ** attempt))
     return min(max_delay, exp_backoff + jitter)
+
+
+# The page stops waiting for a silent reply after idleTimeoutMs (frontend/src/ai.js, 120 s).
+# A provider asking for a longer wait than this, or retries adding up past the total, are
+# reported at once so the player sees the rate-limit hint instead of a reply timeout.
+MAX_RETRY_AFTER_WAIT_S = 20.0
+MAX_TOTAL_RETRY_WAIT_S = 100.0
+
+
+def retry_wait_outlasts_page(retry_after: float | None, total_wait_s: float) -> bool:
+    """True when a streaming retry should not sleep: the provider asks too long, or the waits add up too far."""
+    return (retry_after is not None and retry_after > MAX_RETRY_AFTER_WAIT_S) or total_wait_s > MAX_TOTAL_RETRY_WAIT_S
 
 
 def extract_stream_token(chunk: dict[str, Any]) -> str | None:
@@ -321,6 +354,12 @@ def is_html_response(response: Any) -> bool:
     return content_type.split(";", 1)[0].strip().lower() == "text/html"
 
 
+def is_json_response(response: Any) -> bool:
+    """True when a streaming request got one plain JSON body (a relay's error or non-stream reply) instead of SSE."""
+    content_type = response.headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower() == "application/json"
+
+
 def validate_stream_completion(
     *,
     yielded_any: bool,
@@ -332,7 +371,8 @@ def validate_stream_completion(
     """
     Validates that a streaming LLM response completed cleanly.
     Raises StreamTruncatedError if length limit or content filter was reached after yielding tokens.
-    Raises StreamIncompleteError if the stream ended abruptly without any terminal signal.
+    Raises StreamIncompleteError if the stream ended abruptly without any terminal signal,
+    or if the provider reported that inference was interrupted after yielding tokens.
     """
     if yielded_any and finish_reason in length_reasons:
         from galgame2voice.utils.error_diagnostics import (
@@ -354,7 +394,8 @@ def validate_stream_completion(
             STREAM_TRUNCATED_CONTENT_FILTERED,
             stopped_on_length=False,
         )
-    if not saw_terminal and not finish_reason:
+    interrupted = yielded_any and finish_reason in ("insufficient_system_resource", "network_error")
+    if interrupted or (not saw_terminal and not finish_reason):
         from galgame2voice.utils.error_diagnostics import StreamIncompleteError
 
         raise StreamIncompleteError("上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。")
@@ -413,6 +454,20 @@ def clean_api_key(api_key: str | None) -> str:
     return "".join(_BEARER_PREFIX_RE.sub("", key, count=1).split())
 
 
+# Copied along with an address or model name from a doc page or chat app: zero-width characters.
+_ZERO_WIDTH_RE = re.compile("[\u200b-\u200d\u2060\ufeff]")
+
+
+def clean_base_url(base_url: str | None) -> str:
+    """Drop invisible zero-width characters, then surrounding whitespace, from a pasted base URL."""
+    return _ZERO_WIDTH_RE.sub("", str(base_url or "")).strip()
+
+
+def clean_model_name(model: str | None) -> str:
+    """Drop invisible zero-width characters, then surrounding whitespace, from a pasted model name."""
+    return _ZERO_WIDTH_RE.sub("", str(model or "")).strip()
+
+
 def has_invalid_api_key_chars(api_key: str | None) -> bool:
     """Returns True when a cleaned API key still contains non-ASCII or control characters."""
     return any(ord(ch) < 32 or ord(ch) >= 127 for ch in str(api_key or ""))
@@ -432,7 +487,7 @@ class BaseLLMAdapter(ABC):
         **kwargs: Any,
     ):
         self.api_key = clean_api_key(api_key)
-        self.base_url = str(base_url).rstrip("/") if base_url else ""
+        self.base_url = clean_base_url(base_url).rstrip("/")
         self.extra_config: dict[str, Any] = kwargs
         self.reasoning_effort: str | None = kwargs.get("reasoning_effort")
         self.last_finish_reason: str | None = None
