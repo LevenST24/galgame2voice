@@ -215,6 +215,10 @@ function decideAction(event, context) {
       if (context.inInput || overlayOpen) {
         return null;
       }
+      const errorMessage = event.target?.closest?.('.adv-error-message');
+      if (errorMessage && (errorMessage.scrollTop > 0 || errorMessage.scrollHeight > errorMessage.clientHeight)) {
+        return null;
+      }
       return 'log';
     }
     return null;
