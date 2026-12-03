@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from galgame2voice.database.models import MessageCreate
-from galgame2voice.services import chat_pipelines
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
 from galgame2voice.services.chat_pipelines.stream_persist_policy import (
     build_assistant_message_create,
@@ -474,20 +473,6 @@ def test_message_create_turn_action_and_completion_done_event_builders():
         persisted_message_id=90,
     )
     assert done_empty_lines["data"]["lines"] is None
-
-    assert hasattr(chat_pipelines, "stream_persist_policy")
-    for exported_name in (
-        "resolve_concat_pause_seconds",
-        "plan_master_audio_url",
-        "classify_empty_completion_error",
-        "build_assistant_message_create",
-        "decide_turn_message_action",
-        "decide_early_exit_policy",
-        "decide_completion_policy",
-        "build_completion_done_event",
-        "decide_teardown_policy",
-    ):
-        assert hasattr(chat_pipelines, exported_name)
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from galgame2voice.adapters.base import clean_api_key, has_invalid_api_key_chars
+from galgame2voice.adapters.base import clean_api_key, clean_base_url, clean_model_name, has_invalid_api_key_chars
 from galgame2voice.adapters.registry import (
     get_llm_adapter,
     get_provider_preset,
@@ -170,6 +170,7 @@ async def _update_existing_provider(
     if "api_base_url" in provider_data or "base_url" in provider_data:
         url_val = provider_data.get("api_base_url") or provider_data.get("base_url")
         if url_val is not None:
+            url_val = clean_base_url(url_val)
             await _enforce_llm_url_guard(url_val)
             update_kwargs["api_base_url"] = url_val
     if "api_key" in provider_data and provider_data["api_key"] is not None:
@@ -180,7 +181,7 @@ async def _update_existing_provider(
     if "chat_model" in provider_data or "model" in provider_data:
         model_val = provider_data.get("chat_model") or provider_data.get("model")
         if model_val is not None:
-            update_kwargs["chat_model"] = model_val
+            update_kwargs["chat_model"] = clean_model_name(model_val)
     if "stt_model" in provider_data and provider_data["stt_model"] is not None:
         update_kwargs["stt_model"] = provider_data["stt_model"]
     if "is_active" in provider_data and provider_data["is_active"] is not None:
@@ -216,7 +217,7 @@ async def _create_new_provider(
     """Creates a new LLM provider record populated with preset defaults."""
     preset = get_provider_preset(provider_id)
     name = provider_data.get("name") or (preset["name"] if preset else provider_id.capitalize())
-    user_supplied_url = provider_data.get("api_base_url") or provider_data.get("base_url")
+    user_supplied_url = clean_base_url(provider_data.get("api_base_url") or provider_data.get("base_url"))
     if user_supplied_url:
         await _enforce_llm_url_guard(user_supplied_url)
     base_url = (
@@ -224,8 +225,7 @@ async def _create_new_provider(
         or (preset["default_base_url"] if preset else "https://api.openai.com/v1")
     )
     chat_model = (
-        provider_data.get("chat_model")
-        or provider_data.get("model")
+        clean_model_name(provider_data.get("chat_model") or provider_data.get("model"))
         or (preset or get_provider_preset("openai"))["default_chat_model"]
     )
     stt_model = (
@@ -402,7 +402,7 @@ async def _resolve_provider_test_credentials(
                 api_key = stored.api_key
                 key_unreadable = bool(stored.api_key_unreadable and not stored.api_key)
                 if not base_url:
-                    base_url = stored.api_base_url
+                    base_url = clean_base_url(stored.api_base_url) or None
     return api_key, base_url, key_unreadable
 
 
@@ -460,8 +460,8 @@ def _preflight_bad_request_response(
 async def test_provider(req: ProviderTestRequest):
     provider_id = (req.provider_type or req.id or "openai").strip().lower()
     api_key = req.api_key or ""
-    base_url = req.base_url or req.api_base_url
-    model = req.model or req.chat_model
+    base_url = clean_base_url(req.base_url or req.api_base_url) or None
+    model = clean_model_name(req.model or req.chat_model) or None
     custom_headers = req.custom_headers or {}
     reasoning_effort = req.reasoning_effort
     if "reasoning_effort" not in req.model_fields_set:

@@ -696,6 +696,9 @@ test('LOG: R, F5 and wheel open it; Esc closes it; wheel-down at bottom closes i
   listEl.scrollHeight = 200;
   listEl.clientHeight = 100;
   listEl.scrollTop = 100; // at bottom
+  // Ctrl+wheel (or a touchpad pinch) zooms the page and leaves the log open
+  listEl.dispatchEvent({ type: 'wheel', deltaY: 50, ctrlKey: true });
+  assert.ok(h.app.backlog, 'Ctrl+wheel down does not close LOG');
   listEl.dispatchEvent({ type: 'wheel', deltaY: 50 });
   assert.equal(h.app.backlog, null, 'Wheel down at bottom closes LOG');
 });
@@ -965,6 +968,69 @@ test('LOG audio events match both message and line, without mutating history', t
   assert.equal(h.active().messages[1].lines[0].audio.status, 'pending');
 });
 
+for (const outcome of ['line_audio', 'done', 'error']) {
+test(`LOG: a shown line whose voice is still being made reads 语音生成中, then follows ${outcome}`, async t => {
+  const doc = fakeDocument(); globalThis.document = doc;
+  t.after(() => { delete globalThis.document; });
+  const clock = fakeClock(), stream = fakeChatStream();
+  const session = { id: 's_pending', title: '会话', hasMoreHistory: false,
+    settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true }, messages: [] };
+  let n = 0;
+  const controller = createConversation({
+    state: { activeId: session.id, global: { voiceMode: true, ttsPreset: '' } },
+    getActive: () => session, getSession: id => (id === session.id ? session : null),
+    uid: p => `${p}_${++n}`, saveState: () => true, persistSession: async () => {}, isSessionDeleting: () => false,
+    addMessage(role, content) { const msg = { id: `m_u${++n}`, role, content, ts: Date.now() }; session.messages.push(msg); return msg; },
+    audioStore: new Map(), putCachedAudioBlob() {}, fetchAndCacheAudio: async () => {},
+    audioPlayer: { isPlaying: false }, getCurrentVoice: () => null, stopCurrentVoice() {},
+    clearMicTimers() {}, beforeSend() {}, onBlocked() {}, fetch: stream.fetch,
+  });
+  const audio = { playLine: () => new Promise(() => {}), stopLine() {} };
+  const dom = Object.fromEntries(['root', 'sidebar', 'messages', 'input', 'micBtn']
+    .map(k => [k, doc.createElement(k === 'input' ? 'textarea' : 'div')]));
+  for (const el of Object.values(dom)) doc.body.appendChild(el);
+  const app = mountAdv(dom, {
+    controller, audio, clock, getSession: () => session, voiceEnabled: () => true,
+    getCharacter: () => ({ id: 1, name: '角色A' }), raf: () => 1, cancelRaf() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    viewport: doc.createElement('div'), saveSettings: p => Object.assign(session.settings, p),
+    stopOtherVoice() {}, regenerateLineAudio: async () => ({}), getRecoveryVoice: () => ({ id: 1, name: '音色' }),
+    wallNow: () => Date.now(), subscribe: () => () => {},
+  });
+  t.after(() => { controller.stop(); app.unmount(); });
+  const line = { index: 0, zh: '第0句。', ja: '0つ目。', emotion: 'gentle', act: {} };
+  const entry = () => [...app.backlog.listElement.querySelectorAll('.adv-log-entry.is-assistant')]
+    .find(el => el.dataset.lineIndex === '0');
+
+  controller.send('你好');
+  const req = stream.requests[0];
+  await req.event('line', line);
+  await microtasks();
+  clock.tick(60000); await microtasks(); // reading mode shows the text before its voice
+  app.action('log');
+  let replay = entry().querySelector('.adv-log-replay-btn'), regenerate = entry().querySelector('.adv-log-regenerate-btn');
+  assert.equal(replay.disabled, true);
+  assert.equal(replay.title, '语音生成中', 'a voice still being made is not reported as missing');
+  assert.equal(replay.getAttribute('aria-label'), '语音生成中');
+  assert.equal(regenerate.hidden, true, 'no repair is offered while the voice is still being made');
+
+  if (outcome === 'line_audio') {
+    await req.event('line_audio', { line: 0, status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/audio/a0.wav' }] });
+    await microtasks();
+    assert.equal(replay.disabled, false, 'the arrived voice is playable from the open LOG');
+    assert.equal(replay.title, '播放语音');
+    assert.equal(regenerate.hidden, true);
+  } else {
+    await req.onEnd('x', outcome === 'done' ? { lines: [line], message_id: 2 } : { error: '连接中断' });
+    await microtasks();
+    replay = entry().querySelector('.adv-log-replay-btn'); regenerate = entry().querySelector('.adv-log-regenerate-btn');
+    assert.equal(replay.disabled, true);
+    assert.equal(replay.title, '无语音', 'a reply that ended without the voice no longer says it is being made');
+    assert.equal(regenerate.hidden, false, 'the repair offer returns once the voice can no longer arrive');
+  }
+});
+}
+
 test('LOG replay failure: empty chunks remain disabled while existing chunks are playable', async t => {
   const h = setupApp(t);
   h.active().messages = [{ id: 'a', role: 'assistant', ts: h.getWallTime(), lines: [
@@ -1051,6 +1117,71 @@ test('LOG disables the current replay button if a load fails across done reconci
   const button = h.app.backlog.element.querySelector('.adv-log-replay-btn');
   assert.equal(button.disabled, true);
   assert.equal(button.getAttribute('aria-label'), '语音已过期或不可用');
+});
+
+test('LOG: a line replayed while the reply streams keeps its playing mark once the reply is saved', async t => {
+  const doc = fakeDocument(); globalThis.document = doc;
+  t.after(() => { delete globalThis.document; });
+  const clock = fakeClock(), stream = fakeChatStream();
+  const session = { id: 's_live', title: '会话', hasMoreHistory: false,
+    settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true }, messages: [] };
+  let n = 0;
+  const controller = createConversation({
+    state: { activeId: session.id, global: { voiceMode: true, ttsPreset: '' } },
+    getActive: () => session, getSession: id => (id === session.id ? session : null),
+    uid: p => `${p}_${++n}`, saveState: () => true, persistSession: async () => {}, isSessionDeleting: () => false,
+    addMessage(role, content) { const msg = { id: `m_u${++n}`, role, content, ts: Date.now() }; session.messages.push(msg); return msg; },
+    audioStore: new Map(), putCachedAudioBlob() {}, fetchAndCacheAudio: async () => {},
+    audioPlayer: { isPlaying: false }, getCurrentVoice: () => null, stopCurrentVoice() {},
+    clearMicTimers() {}, beforeSend() {}, onBlocked() {}, fetch: stream.fetch,
+  });
+  const audio = { played: [], ends: [],
+    playLine(index, chunks, opts) { this.played.push({ index, opts }); return new Promise(r => this.ends.push(r)); },
+    stopLine() { for (const end of this.ends.splice(0)) end('interrupted'); } };
+  const dom = Object.fromEntries(['root', 'sidebar', 'messages', 'input', 'micBtn']
+    .map(k => [k, doc.createElement(k === 'input' ? 'textarea' : 'div')]));
+  for (const el of Object.values(dom)) doc.body.appendChild(el);
+  const app = mountAdv(dom, {
+    controller, audio, clock, getSession: () => session, voiceEnabled: () => true,
+    getCharacter: () => ({ id: 1, name: '角色A' }), raf: () => 1, cancelRaf() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    viewport: doc.createElement('div'), saveSettings: p => Object.assign(session.settings, p),
+    stopOtherVoice() {}, wallNow: () => Date.now(), subscribe: () => () => {},
+  });
+  t.after(() => { controller.stop(); app.unmount(); });
+  const line = i => ({ index: i, zh: `第${i}句。`, ja: `${i}つ目。`, emotion: 'gentle', act: {} });
+  const chunks = i => [{ index: i, line: i, audio_url: `/audio/a${i}.wav` }];
+  const lineZeroButton = () => [...app.backlog.listElement.querySelectorAll('.adv-log-entry.is-assistant')]
+    .find(el => el.dataset.lineIndex === '0').querySelector('.adv-log-replay-btn');
+
+  controller.send('你好');
+  const req = stream.requests[0];
+  for (const i of [0, 1]) {
+    await req.event('line', line(i));
+    await req.event('line_audio', { line: i, status: 'ready', chunks: chunks(i) });
+  }
+  await microtasks();
+  app.action('log');
+  lineZeroButton().click();
+  await microtasks();
+  assert.equal(audio.ends.length, 1, 'line 0 is replaying');
+
+  await req.onEnd('x', { lines: [0, 1].map(i => ({ ...line(i), audio: { status: 'ready', chunks: chunks(i) } })), message_id: 2 });
+  await microtasks();
+  assert.equal(audio.ends.length, 1, 'saving the reply does not stop the replay');
+  const rebuilt = lineZeroButton();
+  assert.equal(rebuilt.closest('.adv-log-entry').dataset.msgId, session.messages.at(-1).id, 'the entry now belongs to the saved reply');
+  assert.ok(rebuilt.classList.contains('is-playing'), 'the rebuilt 语音 button still shows the line is playing');
+
+  const played = audio.played.length;
+  rebuilt.click();
+  await microtasks();
+  assert.equal(audio.played.length, played + 1, 'pressing it again replays the line as for any playing line');
+  assert.ok(lineZeroButton().classList.contains('is-playing'));
+
+  audio.ends.shift()('ended');
+  await microtasks();
+  assert.equal(lineZeroButton().classList.contains('is-playing'), false, 'the mark clears when the voice ends');
 });
 
 test('LOG re-render during line regeneration keeps cancel and shows the result on the rebuilt entry', async t => {

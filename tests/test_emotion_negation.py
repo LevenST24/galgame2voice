@@ -23,9 +23,18 @@ def test_negated_happy_is_not_happy(zh, ja):
     assert classify_emotion(zh, ja) != "happy"
 
 
-@pytest.mark.parametrize("zh", ["她苦笑了一下。", "他冷笑着说：滚。", "别嘲笑我。"])
+@pytest.mark.parametrize("zh", ["她苦笑了一下。", "他冷笑着说：滚。", "别嘲笑我。", "真可笑。", "你又在取笑我。", "你在说笑吧？", "别开玩笑了。", "你在开玩笑吧？"])
 def test_bitter_or_cold_smile_is_not_happy(zh):
     assert classify_emotion(zh, "") != "happy"
+
+
+@pytest.mark.parametrize("zh", ["每一个人都会来的。", "你是第一个人这么说。", "那是另一个人啦。", "原来是同一个人。"])
+def test_every_or_another_person_is_not_lonely(zh):
+    assert classify_emotion(zh, "") != "sad"
+
+
+def test_being_alone_is_still_sad():
+    assert classify_emotion("又只剩我一个人了。", "") == "sad"
 
 
 def test_cold_smile_reads_as_cool():
@@ -94,3 +103,129 @@ def test_double_negated_unhappy_is_not_sad():
 
 def test_negated_fennu_is_not_angry():
     assert classify_emotion("我不愤怒。", "") != "angry"
+
+
+@pytest.mark.parametrize("zh", ["我最讨厌虫子了！", "讨厌下雨天。"])
+def test_disliking_something_is_not_shy(zh):
+    assert classify_emotion(zh, "") != "shy"
+
+
+@pytest.mark.parametrize("zh", ["讨厌啦~", "讨厌，别看我。", "讨厌死了！", "真讨厌！"])
+def test_a_standalone_taoyan_is_still_shy(zh):
+    assert classify_emotion(zh, "") == "shy"
+
+
+@pytest.mark.parametrize("zh,emotion", [("哼哼~今天也很开心。", "happy"), ("她哼着歌走了。", "gentle")])
+def test_humming_is_not_tsundere(zh, emotion):
+    assert classify_emotion(zh, "") == emotion
+
+
+def test_a_huff_is_still_tsundere():
+    assert classify_emotion("哼，才不是为了你。", "") == "tsundere"
+
+
+@pytest.mark.parametrize("ja", ["ふんふん♪", "ふんふーん、いい天気。", "ふん♪"])
+def test_japanese_humming_is_not_cool(ja):
+    assert classify_emotion("", ja) != "cool"
+
+
+def test_a_japanese_huff_is_still_cool():
+    assert classify_emotion("", "ふん、くだらないわね。") == "cool"
+
+
+@pytest.mark.parametrize("ja", ["辛いものが好きなの。", "辛いカレーは苦手かも。", "甘辛いタレがいいね。"])
+def test_spicy_food_is_not_sad(ja):
+    assert classify_emotion("", ja) != "sad"
+
+
+def test_a_hard_time_is_still_sad():
+    assert classify_emotion("", "辛いね、ずっと一人で頑張ってたんだ。") == "sad"
+
+
+@pytest.mark.parametrize("ja", ["笑わせないで。", "笑わせるなよ。"])
+def test_dont_make_me_laugh_is_not_happy(ja):
+    assert classify_emotion("", ja) != "happy"
+
+
+def test_a_laugh_is_still_happy():
+    assert classify_emotion("", "笑って笑って！") == "happy"
+
+
+@pytest.mark.parametrize("ja", ["今日は特別に教えてあげるね。", "特別にあんたにだけ見せてあげる。", "格別においしいね。"])
+def test_tokubetsu_ni_is_not_cool(ja):
+    assert classify_emotion("", ja) not in ("cool", "tsundere")
+
+
+def test_a_cold_betsuni_is_still_cool():
+    assert classify_emotion("", "別に、どうでもいいけど。") == "cool"
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("さっき来たばかりだよ。", "shy"), ("ゲームばかりしてないで。", "shy"), ("ばかばかしい。", "shy"),
+    ("怒涛の展開だね。", "angry"),
+])
+def test_bakari_and_dotou_are_not_a_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+def test_a_shy_baka_is_still_shy():
+    assert classify_emotion("", "ばか！見ないでよ。") == "shy"
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("あなたが何よりも大切なの。", "tsundere"), ("ふんわりしたパンだね。", "cool"),
+    ("宿題やったの？", "happy"), ("前にやったことあるよ。", "happy"), ("もうやったよ。", "happy"),
+])
+def test_everyday_words_that_contain_a_cue_are_not_that_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("何よ、その顔。", "tsundere"), ("やった！", "happy"), ("よし、やったね！", "happy"), ("ふんだ！", "cool"),
+])
+def test_the_cue_itself_still_counts(ja, emotion):
+    assert classify_emotion("", ja) == emotion
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("笑えない冗談はやめて。", "happy"),
+    ("嬉しくなんかないんだから！", "happy"), ("恥ずかしくなんかないもん。", "shy"), ("嬉しくもないよ。", "happy"),
+    ("今日の最高気温は35度だって。", "happy"), ("先生に怒られちゃった。", "angry"),
+    ("あ、ごめん、勘違いしてた。", "tsundere"), ("私の勘違いだったみたい。", "tsundere"),
+    ("笑い事じゃないよ。", "happy"), ("みんなに笑われちゃう。", "happy"), ("ばかにしないで！", "shy"),
+    ("ふふん、どう？すごいでしょ。", "cool"), ("泣くもんか！", "sad"),
+])
+def test_not_okay_not_funny_and_got_scolded_are_not_that_feeling(ja, emotion):
+    assert classify_emotion("", ja) != emotion
+
+
+def test_not_okay_is_no_gentle_cue():
+    # Without a cue the line keeps the reply's own feeling instead of the gentle smile.
+    assert detect_emotion_cue("", "全然大丈夫じゃないよ。") is None
+
+
+@pytest.mark.parametrize("ja,emotion", [
+    ("心配しないで、大丈夫だよ。", "gentle"), ("最高！", "happy"), ("笑ってよ。", "happy"),
+    ("怒ってるの？", "angry"), ("嬉しい！", "happy"), ("勘違いしないでよね！", "tsundere"),
+])
+def test_okay_the_best_laugh_and_anger_still_count(ja, emotion):
+    assert classify_emotion("", ja) == emotion
+
+
+@pytest.mark.parametrize(
+    "zh,ja,emotion",
+    [
+        ("", "いきなり何よ！", "tsundere"),
+        ("", "やっぱりばかだね！", "shy"),
+        ("", "絶えない笑顔だね。", "happy"),
+        ("她看着哼了一声。", "", "tsundere"),
+    ],
+)
+def test_excluded_suffix_before_keyword_does_not_drop_cue(zh, ja, emotion):
+    assert detect_emotion_cue(zh, ja) == emotion
+
+
+def test_smug_fufun_is_no_gentle_cue():
+    assert detect_emotion_cue("", "ふふん、どう？すごいでしょ。") is None
+    assert detect_emotion_cue("", "ふふっ、そうね。") == "gentle"
+

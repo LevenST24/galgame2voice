@@ -38,6 +38,9 @@ const idleTimeoutMessage = receivedReply => (receivedReply
 const streamClosedMessage = receivedReply => (receivedReply
   ? `回复连接提前结束，${KEPT_LINES}请检查服务与网络。`
   : '回复连接提前结束，没有收到回复。请检查服务与网络，稍后重新发送上一条消息。');
+// The launcher closed or the network dropped mid-reply. Without received lines,
+// connectionMessage keeps its reconnect-and-retry guidance.
+const droppedConnectionMessage = `连接中断，${KEPT_LINES}请检查网络并保留启动窗口；若已关闭，请双击「启动.bat」重新打开后继续对话。`;
 
 function isReplyProgress(event, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -55,7 +58,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -75,6 +78,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   let errorCode = null;
   let receivedReply = false;
   let seenLineZero = false;
+  let seenLine = false;
   // Old servers cannot announce slow voice work. Keep a finite compatibility
   // window while retaining the original transport idle timeout per read.
   let progressPolicy = false;
@@ -140,7 +144,9 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
       error: error || null,
       errorCode: error ? errorCode : null,
       audioError,
-      japanese: fullJapanese || jaSentences.join(''),
+      // Without a final done, voiced sentences cover only part of a line reply.
+      // Leave it empty so the caller rebuilds it from every received line, as the server saves it.
+      japanese: fullJapanese || (seenLine && !doneMeta ? '' : jaSentences.join('')),
       audioUrls: [...audioUrls],
       chunks: audioChunks.map((c) => ({ ...c })),
       emotion: (doneMeta && doneMeta.emotion) || null,
@@ -155,6 +161,9 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
   };
 
   const body = { prompt, session_id: sessionId, stream: true };
+  if (typeof retryOfMessageId === 'number' && Number.isSafeInteger(retryOfMessageId) && retryOfMessageId > 0) {
+    body.retry_of_message_id = retryOfMessageId;
+  }
   if (settings) {
     if (settings.voiceProfileId) {
       body.voice_profile_id = settings.voiceProfileId;
@@ -346,6 +355,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
             finish(false, null);
             return;
           } else if (currentEvent === 'line') {
+            seenLine = true;
             if (json && json.index === 0) {
               if (seenLineZero) {
                 const keptChunks = audioChunks.filter((c) => typeof c.line !== 'number');
@@ -380,7 +390,7 @@ export function streamChat({ prompt, sessionId, settings, preset, onChunk, onAud
         finish(true, null);
         return;
       }
-      finish(false, connectionMessage(err));
+      finish(false, receivedReply ? droppedConnectionMessage : connectionMessage(err));
     } finally {
       if (reader) {
         try { await reader.cancel(); } catch { /* Already closed by abort. */ }

@@ -67,6 +67,24 @@ class ScanResult:
     trailing_text: str
 
 
+# Markdown bold (**真的**) is not part of a line: the textbox and the LOG would show the asterisks.
+# The first branch consumes ambiguous alnum**alnum...** spans unchanged so their closing ** cannot bridge into a later span.
+_RE_MARKDOWN_BOLD = re.compile(
+    r"(?<!\*)\*\*(?=[^\s*])"
+    r"(?:"
+    r"(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9]+(?: [A-Za-z0-9]+)*\*\*(?!\*)"
+    r"|"
+    r"(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+    r"((?:(?!\*\*).)+?)"
+    r"(?<=[^\s*])\*\*(?!\*)(?!(?<=[A-Za-z0-9]\*\*)[A-Za-z0-9])"
+    r")"
+)
+
+
+def _strip_markdown_bold(text: str) -> str:
+    return _RE_MARKDOWN_BOLD.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), text)
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -77,14 +95,15 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
         issues.append(f"non-object element at ordinal {ordinal} skipped: {type(obj).__name__}")
         return None, issues
 
-    raw_zh = obj.get("zh")
-    raw_ja = obj.get("ja")
+    # Some models keep the legacy field names inside a line; read them rather than drop the line.
+    raw_zh = obj.get("zh") if obj.get("zh") is not None else obj.get("chinese")
+    raw_ja = obj.get("ja") if obj.get("ja") is not None else obj.get("japanese")
 
     # Validate zh
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = raw_zh.strip()
+        zh = _strip_markdown_bold(raw_zh).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -97,7 +116,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = raw_ja.strip()
+        ja = _strip_markdown_bold(raw_ja).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""
@@ -182,11 +201,13 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
-_RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|emotion)"\s*:\s*"')
-_RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|emotion|act)"\s*:)')
+_RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|chinese|japanese|emotion)"\s*:\s*"')
+_RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
 _RE_BROKEN_NEXT_FIELD = re.compile(
-    r'\s*(?:,\s*"(?:zh|ja|emotion|act)"\s*(?!:)|,\s*(?:zh|ja|emotion|act)\s*:|"(?:zh|ja|emotion|act)"\s*:|,\s*\}\s*$)'
+    r'\s*(?:,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*(?!:)'
+    r'|,\s*(?:zh|ja|chinese|japanese|emotion|act)\s*:'
+    r'|"(?:zh|ja|chinese|japanese|emotion|act)"\s*:|,\s*\}\s*$)'
 )
 
 

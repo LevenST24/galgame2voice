@@ -24,7 +24,7 @@ from typing import Any, AsyncGenerator
 import aiosqlite
 from anyio import CancelScope
 
-from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter, configured_reasoning_effort
+from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter, clean_model_name, configured_reasoning_effort
 from galgame2voice.adapters.registry import PROVIDER_PRESETS, get_llm_adapter, get_provider_preset
 from galgame2voice.database import crud
 from galgame2voice.database.models import MessageCreate
@@ -59,10 +59,7 @@ from galgame2voice.utils.prosody import (
     clamp_dynamic_temperature,
 )
 from galgame2voice.services.streaming_parser import StreamingBilingualParser
-from galgame2voice.services.chat_pipelines import (
-    StreamCoordinator,
-    SseKeepAlive,
-)
+from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAlive, StreamCoordinator
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
@@ -198,7 +195,7 @@ class ChatService:
             openai_default = PROVIDER_PRESETS["openai"]["default_chat_model"]
             if provider:
                 adapter = get_llm_adapter(provider, allow_private=allow_private)
-                chat_model = (provider.chat_model or "").strip()
+                chat_model = clean_model_name(provider.chat_model)
                 if not chat_model:
                     preset = get_provider_preset(provider.id)
                     chat_model = (
@@ -365,6 +362,7 @@ class ChatService:
         voice_profile_id: int | None = None,
         reply_format: str = "lines",
         outfit: str | None = None,
+        retry_of_message_id: int | None = None,
         _require_existing_session: bool = False,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
@@ -390,48 +388,71 @@ class ChatService:
         user_msg: Any | None = None
 
         try:
+            existing_reply = None
             async with get_db(self.db_path) as conn:
-                async with immediate_transaction(conn):
-                    (
-                        sess_obj,
-                        user_msg,
-                        active_prof,
-                        user_id,
-                        profile_id,
-                    ) = await self._init_turn_session_and_message(
-                        conn, session_id, prompt, voice_profile_id, tts_options, character_name,
-                        _require_existing_session,
+                if retry_of_message_id is not None:
+                    existing_reply = await crud.get_reply_for_user_message(
+                        conn, session_id, retry_of_message_id
                     )
+                if existing_reply is None:
+                    async with immediate_transaction(conn):
+                        (
+                            sess_obj,
+                            user_msg,
+                            active_prof,
+                            user_id,
+                            profile_id,
+                        ) = await self._init_turn_session_and_message(
+                            conn, session_id, prompt, voice_profile_id, tts_options, character_name,
+                            _require_existing_session,
+                        )
 
-                # Init the character affection record in a background task (off the TTFT path)
-                async def _bg_affection_init() -> None:
-                    try:
-                        async with get_db(self.db_path) as conn_bg:
-                            await crud.get_or_create_character_affection(
-                                conn_bg, user_id=user_id, character_id=profile_id or 1
-                            )
-                    except Exception as exc:
-                        logger.debug("Failed background affection record init: %s", exc)
+                    # Init the character affection record in a background task (off the TTFT path)
+                    async def _bg_affection_init() -> None:
+                        try:
+                            async with get_db(self.db_path) as conn_bg:
+                                await crud.get_or_create_character_affection(
+                                    conn_bg, user_id=user_id, character_id=profile_id or 1
+                                )
+                        except Exception as exc:
+                            logger.debug("Failed background affection record init: %s", exc)
 
-                (
-                    adapter,
-                    model_name,
-                    actual_provider_id,
-                    messages,
-                ) = await self._resolve_adapter_and_messages(
-                    conn=conn,
-                    session_id=session_id,
-                    prompt=prompt,
-                    character_name=character_name,
-                    provider_id=provider_id,
-                    system_prompt=system_prompt,
-                    max_context=max_context,
-                    active_prof=active_prof,
-                    session=sess_obj,
-                    outfit=outfit,
-                    reply_format="lines",
-                )
-                self._spawn_background(_bg_affection_init())
+                    (
+                        adapter,
+                        model_name,
+                        actual_provider_id,
+                        messages,
+                    ) = await self._resolve_adapter_and_messages(
+                        conn=conn,
+                        session_id=session_id,
+                        prompt=prompt,
+                        character_name=character_name,
+                        provider_id=provider_id,
+                        system_prompt=system_prompt,
+                        max_context=max_context,
+                        active_prof=active_prof,
+                        session=sess_obj,
+                        outfit=outfit,
+                        reply_format="lines",
+                    )
+                    self._spawn_background(_bg_affection_init())
+
+            if existing_reply is not None:
+                yield {
+                    "event": "done",
+                    "data": {
+                        "truncated": False,
+                        "chinese": existing_reply.content_chinese,
+                        "japanese": existing_reply.content_japanese,
+                        "lines": existing_reply.lines,
+                        "reply_format": "lines" if existing_reply.lines is not None else "unknown",
+                        "audio_url": existing_reply.audio_url,
+                        "total_audio_url": existing_reply.audio_url,
+                        "chunks": [],
+                        "message_id": existing_reply.id,
+                    },
+                }
+                return
 
             coordinator = StreamCoordinator(
                 adapter=adapter,
