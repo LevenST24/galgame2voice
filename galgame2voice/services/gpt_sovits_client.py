@@ -990,8 +990,8 @@ class GptSovitsClient:
                 except Exception as exc:
                     if attempt <= retries and self._is_transient(exc):
                         logger.warning(
-                            "TTS transient failure (attempt %d/%d) for '%s...': %s — retrying",
-                            attempt, attempt + retries, cleaned_text[:20], exc,
+                            "TTS transient failure (attempt %d/%d, %d chars): %s — retrying",
+                            attempt, attempt + retries, len(cleaned_text), exc,
                         )
                         await asyncio.sleep(0.8 * attempt)
                         continue
