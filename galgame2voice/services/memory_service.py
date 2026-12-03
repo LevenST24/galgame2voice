@@ -6,6 +6,7 @@ dynamic relevance scoring, anchor retrieval, and prompt injection.
 
 import logging
 import re
+import unicodedata
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -26,6 +27,93 @@ _RE_WHITESPACE_COLLAPSE = re.compile(r"\s+")
 _RE_KEY_SUFFIX_CHARS = re.compile(r"[^\w\u4e00-\u9fff]")
 _RE_KEY_PREFIX = re.compile(r"^(?:dislike_|like_|promise_)")
 _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~～…、；;：:]")
+# A fact ends where the sentence does, and also at the marks people add after it in chat:
+# 叫我小明～, 我叫小明……, 叫我小明♪, 我叫小明(笑).
+_FACT_STOPS = r"\s,，。！!？?~～〜…；、♪♡♥☆★（("
+_FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
+_FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
+# 我喜欢「孤独摇滚」 / 我叫小明」: outer or unmatched quote marks around a fact are not part of it,
+# while paired quotes inside a fact (我喜欢看「孤独摇滚」) stay balanced.
+_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (("「", "」"), ("『", "』"))
+_OPEN_QUOTES = {open_q: close_q for open_q, close_q in _QUOTE_PAIRS}
+_CLOSE_QUOTES = {close_q: open_q for open_q, close_q in _QUOTE_PAIRS}
+_EMOJI_CATEGORIES = ("So", "Sk", "Cf")
+_VARIATION_SELECTORS = ("\ufe0e", "\ufe0f")
+
+
+def _is_emoji_decoration(ch: str) -> bool:
+    return unicodedata.category(ch) in _EMOJI_CATEGORIES or ch in _VARIATION_SELECTORS
+
+
+def _strip_edge_quotes(value: str) -> str:
+    """Strips matched outer quote pairs and unmatched quotes at the ends, keeping paired inner quotes."""
+    value = value.strip()
+    while value:
+        first, last = value[0], value[-1]
+        if first in _CLOSE_QUOTES:
+            value = value[1:].strip()
+            continue
+        if last in _OPEN_QUOTES:
+            value = value[:-1].strip()
+            continue
+        if first in _OPEN_QUOTES:
+            close_q = _OPEN_QUOTES[first]
+            depth = 0
+            match_idx = -1
+            for i, ch in enumerate(value):
+                if ch == first:
+                    depth += 1
+                elif ch == close_q:
+                    depth -= 1
+                    if depth == 0:
+                        match_idx = i
+                        break
+            if match_idx == len(value) - 1:
+                value = value[1:-1].strip()
+                continue
+            if match_idx == -1:
+                value = value[1:].strip()
+                continue
+        if last in _CLOSE_QUOTES:
+            open_q = _CLOSE_QUOTES[last]
+            depth = 0
+            match_idx = -1
+            for i in range(len(value) - 1, -1, -1):
+                if value[i] == last:
+                    depth += 1
+                elif value[i] == open_q:
+                    depth -= 1
+                    if depth == 0:
+                        match_idx = i
+                        break
+            if match_idx == -1:
+                value = value[:-1].strip()
+                continue
+        break
+    return value
+
+
+def _strip_fact_decoration(
+    value: str,
+    *,
+    strip_leading: bool = True,
+    keep_emoji_only: bool = False,
+) -> str:
+    """Drops outer/stray quote marks and emoji around a fact: 我叫小明😊 is 小明."""
+    fallback = _strip_edge_quotes(value)
+    bare = fallback
+    while bare:
+        prev = bare
+        bare = _strip_edge_quotes(bare)
+        while bare and _is_emoji_decoration(bare[-1]):
+            bare = bare[:-1]
+        if strip_leading:
+            while bare and _is_emoji_decoration(bare[0]):
+                bare = bare[1:]
+        bare = bare.strip()
+        if bare == prev:
+            break
+    return bare or (fallback if keep_emoji_only else "")
 
 # "我叫" and "叫我" also start everyday phrases (我叫了个外卖, 我叫你别闹, 别叫我笨蛋,
 # 明天叫我起床). A negation or question just before the trigger, or a capture that opens
@@ -55,7 +143,8 @@ _NICKNAME_ENDINGS = (
     r'|哈|吗|么|呗|噢|哟|喂|嘿)*'
 )
 # 有事你叫我就行, 你叫我好了: nothing but those words follows the trigger, so no name was said.
-_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)')
+_RE_ONLY_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + _FACT_END)
+_RE_TRAILING_NICKNAME_ENDINGS = re.compile(_NICKNAME_ENDINGS + r"$")
 # 我最喜欢的是猫, 我喜欢的动漫是孤独摇滚: the fact is what follows 是.
 _WHAT_I_MEAN_IS = r'(?!的[^\s,，。！!？?~是不]{0,6}不[^\s,，。！!？?~是]{0,5}是)(?:的[^\s,，。！!？?~是]{0,6}是)?'
 
@@ -132,8 +221,7 @@ _LOVE_TO = r"(?=[" + _LOVE_TO_VERBS + r"])"
 # 我喜欢上了布丁 / 我喜欢上你了 / 我讨厌死你了 / 我讨厌死了 / 我喜欢过你: 上 (after 喜欢),
 # 死 and 过 belong to the verb. They do only before 了 or a pronoun, so 我喜欢上海,
 # 我喜欢上网, 我讨厌上你的当, 我讨厌死亡, 我喜欢过年 and 我喜欢过山车 keep theirs.
-_PREFERENCE_STOP = r"\s,，。！!？?~～〜…"
-_OBJECT_AHEAD = r"(?=[ \t]*[^" + _PREFERENCE_STOP + r"])"
+_OBJECT_AHEAD = r"(?=[ \t]*" + _FACT_CHARS + r")"
 _DIE_OR_GUO = r"死了" + _OBJECT_AHEAD + r"|死(?=[你您他她它了])|过(?=[你您他她它])"
 _LIKE_COMPLEMENT = r"(?:上了" + _OBJECT_AHEAD + r"|上(?=[你您他她它了])|" + _DIE_OR_GUO + r")?"
 _DISLIKE_COMPLEMENT = r"(?:" + _DIE_OR_GUO + r")?"
@@ -183,24 +271,33 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
 
     closes_with_de: the trigger said 挺 or 蛮, so a final 的 closes 我挺喜欢猫的 and is not the thing.
     """
-    if value.startswith("的是"):
-        value = value[2:]
-    elif len(value) >= 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
-        # 我喜欢吃的是草莓: the thing is 吃草莓.
-        value = value[0] + value[3:]
-    elif len(value) >= 2 and value[0] in _LOVE_TO_VERBS and value[1] == "的":
-        # 我喜欢吃的不是草莓 / 我爱吃的草莓卖完了: a relative clause, not the liked thing.
-        return None
-    elif value.startswith(("的", "是")):
+    # Strip trailing emoji and outer quotes first, without stripping leading emoji yet,
+    # so an emoji-only like followed by a particle (我最喜欢🍣了) is not reduced to just 了.
+    value = _strip_fact_decoration(value, strip_leading=False, keep_emoji_only=True)
+    if not value:
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
     value = _RE_PREFERENCE_DURATION_TAIL.sub("", value)
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
-    if value.endswith("吧") and not _trailing_ba_is_the_word(value):
+    if value.endswith("吧") and not _trailing_ba_is_the_word(
+        _strip_fact_decoration(value, keep_emoji_only=True)
+    ):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
     if closes_with_de and len(value) > 1 and value.endswith("的"):
         value = value[:-1]
+    value = _strip_fact_decoration(value, keep_emoji_only=True) if value else ""
+    if value.startswith("的是"):
+        value = _strip_fact_decoration(value[2:], keep_emoji_only=True)
+    elif len(value) >= 3 and value[0] in _LOVE_TO_VERBS and value[1:3] == "的是":
+        # 我喜欢吃的是草莓: the thing is 吃草莓.
+        rest = _strip_fact_decoration(value[3:], keep_emoji_only=True)
+        value = (value[0] + rest) if rest else ""
+    elif len(value) >= 2 and value[0] in _LOVE_TO_VERBS and value[1] == "的":
+        # 我喜欢吃的不是草莓 / 我爱吃的草莓卖完了: a relative clause, not the liked thing.
+        return None
+    elif value.startswith(("的", "是")):
+        return None
     if value in _PREFERENCE_POINTING_WORDS:
         return None
     # 我喜欢吃 / 我不爱喝: the verb alone names nothing.
@@ -275,21 +372,21 @@ class MemoryService:
         {
             "category": "nickname",
             "key": "player_name",
-            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的?名字(?:是|叫(?:做|作)?)|叫我)\s*([^\s,，。！!？?~]+?)' + _NICKNAME_ENDINGS + r'(?:[。，！!？?~\s]|$)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我叫(?:做|作)?|你可以叫我|我的?名字(?:是|叫(?:做|作)?)|叫我)\s*(' + _FACT_CHARS + r'+?)' + _NICKNAME_ENDINGS + _FACT_END, re.IGNORECASE),
             "confidence": 1.0,
         },
         # 2. Preferences (Likes)
         {
             "category": "preference",
             "key_prefix": "like_",
-            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _PREFERENCE_STOP + r']+)', re.IGNORECASE),
+            "regex": re.compile(_LIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3. Dislikes / Taboos
         {
             "category": "taboo",
             "key_prefix": "dislike_",
-            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*([^' + _PREFERENCE_STOP + r']+)', re.IGNORECASE),
+            "regex": re.compile(_DISLIKE_TRIGGER + _WHAT_I_MEAN_IS + r'\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.95,
         },
         # 3b. Allergies: 我对猫毛过敏 / 我对花粉有点过敏. Stored with the dislikes, which the
@@ -298,9 +395,9 @@ class MemoryService:
             "category": "taboo",
             "key_prefix": "dislike_",
             "regex": re.compile(
-                r'我对\s*([^\s,，。！!？?~对不没；;：:]+?)'
+                r'我对\s*([^\s,，。！!？?~～〜…对不没；;：:]+?)'
                 + _ALLERGY_MODIFIER
-                + r'{0,2}过敏(?![^\s,，。！!？?~；;：:]*吗)'
+                + r'{0,2}过敏(?![^\s,，。！!？?~～〜…；;：:]*吗)'
             ),
             "confidence": 0.95,
         },
@@ -313,7 +410,7 @@ class MemoryService:
             # 我们约好了明天见面 / 说好了明天一起去看海 promise the same way. 说好 needs 了,
             # so 你说好不好 asks instead. 答应我，明天早点睡: the promise may follow a comma.
             # 下次一起去看电影吧 / 周末一起打游戏 plan together like 以后一起.
-            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|我们说好了|(?<![^\s,，。！!？?~～…、；;：:])说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*([^\s,，。！!？?~～…]+)', re.IGNORECASE),
+            "regex": re.compile(r'(?:我们约定(?:好了?|了|过)?|我们约好了?|我们说好了|(?<![^\s,，。！!？?~～…、；;：:])说好了|答应我[，,]?|(?=' + _PROMISE_KEPT_TRIGGERS + r'))\s*(' + _FACT_CHARS + r'+)', re.IGNORECASE),
             "confidence": 0.9,
         },
         # 5. Identity / Occupation
@@ -400,8 +497,6 @@ class MemoryService:
         sanitized_val = self.sanitize_fact_value(raw_val, max_len=max_len)
         if not sanitized_val:
             return None
-        if pat["category"] == "nickname" and not _is_plausible_nickname(text, match, sanitized_val):
-            return None
         if pat["category"] in ("preference", "taboo"):
             trigger = text[match.start():match.start(1)]
             if trigger.startswith("我对") and any(word in sanitized_val for word in _ALLERGY_HEDGES):
@@ -411,10 +506,30 @@ class MemoryService:
             # tracks it; saved as a dislike it would read as the player hating them for good.
             if not sanitized_val or sanitized_val in _PREFERENCE_ABOUT_THE_CHARACTER:
                 return None
-        if pat["category"] == "promise":
+        elif pat["category"] == "promise":
+            sanitized_val = _strip_fact_decoration(sanitized_val)
+            if not sanitized_val:
+                return None
             sanitized_val = _promise_value(text, match, sanitized_val)
             if not sanitized_val:
                 return None
+            sanitized_val = _strip_fact_decoration(sanitized_val)
+            if not sanitized_val:
+                return None
+        else:
+            sanitized_val = _strip_fact_decoration(sanitized_val)
+            if not sanitized_val:
+                return None
+        if pat["category"] == "nickname":
+            if not _is_plausible_nickname(text, match, sanitized_val):
+                return None
+            trimmed = _RE_TRAILING_NICKNAME_ENDINGS.sub("", sanitized_val)
+            if trimmed != sanitized_val:
+                if not trimmed:
+                    return None
+                sanitized_val = _strip_fact_decoration(trimmed)
+                if not sanitized_val or not _is_plausible_nickname(text, match, sanitized_val):
+                    return None
 
         if "key" in pat:
             key = pat["key"]
