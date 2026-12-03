@@ -172,8 +172,21 @@ def _raw_zip_member_name(info: zipfile.ZipInfo) -> bytes | None:
         return None
 
 
+def _add_portrait_sprite_paths(found: set[str], costume_id: str, entries: Any) -> None:
+    costume = unicodedata.normalize("NFC", costume_id.replace("\\", "/")).strip("/")
+    if not costume or not isinstance(entries, dict):
+        return
+    found.add(costume)
+    for sprite in entries.values():
+        if isinstance(sprite, dict) and isinstance(sprite.get("file"), str):
+            filename = unicodedata.normalize("NFC", sprite["file"].replace("\\", "/")).rsplit("/", 1)[-1]
+            if filename:
+                found.add(filename)
+                found.add(f"{costume}/{filename}")
+
+
 def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
-    """Every string in a manifest.json or expressions.json member, with forward slashes."""
+    """Every string and portrait costume/file path in a manifest.json or expressions.json member."""
     if info.file_size > _MAX_MANIFEST_PROBE_BYTES:
         return set()
     try:
@@ -185,6 +198,17 @@ def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
     except Exception:
         return set()
     found: set[str] = set()
+    if isinstance(data, dict):
+        costumes = data.get("costumes")
+        if isinstance(costumes, dict):
+            for cid, costume in costumes.items():
+                if isinstance(cid, str) and isinstance(costume, dict):
+                    _add_portrait_sprite_paths(found, cid, costume.get("sprites"))
+        sprites = data.get("sprites")
+        if isinstance(sprites, dict):
+            for cid, entries in sprites.items():
+                if isinstance(cid, str):
+                    _add_portrait_sprite_paths(found, cid, entries)
     stack: list[Any] = [data]
     while stack:
         item = stack.pop()
@@ -229,7 +253,7 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
         count = 0
         for name in names:
             parts = unicodedata.normalize("NFC", name.replace("\\", "/")).strip("/").split("/")
-            count += any("/".join(parts[i:]) in references for i in range(len(parts)))
+            count += max((len(parts) - i for i in range(len(parts)) if "/".join(parts[i:]) in references), default=0)
         return count
 
     if "cp932" in decoded and matches(decoded["cp932"]) > matches(decoded.get("gb18030", [])):

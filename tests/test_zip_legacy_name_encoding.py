@@ -103,6 +103,51 @@ def test_cp932_sprite_names_named_only_in_expressions_json(tmp_path):
     assert load_portrait_manifest(tmp_path / "out" / "四季ナツメ" / "portrait") is not None
 
 
+def test_cp932_costume_folder_with_ascii_sprite_names(tmp_path):
+    """v2 expressions.json stores the costume folder as a dict key and often uses ASCII sprite files."""
+    expressions = json.dumps({
+        "costumes": {"制服": {"name": "学校の制服", "sprites": {"01": {"file": "01.png"}}}},
+        "faces": {"01": {"label": "笑"}},
+        "expression_sets": {"happy": [{"id": "01"}]},
+    }, ensure_ascii=False).encode()
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (10).to_bytes(4, "big") * 2
+    blob = _legacy_zip({
+        "四季ナツメ/manifest.json": _manifest("refs/gentle.wav"),
+        "四季ナツメ/refs/gentle.wav": b"RIFF",
+        "四季ナツメ/portrait/expressions.json": expressions,
+        "四季ナツメ/portrait/制服/01.png": png,
+    }, "cp932")
+    assert _extracted(tmp_path, blob) == sorted([
+        "四季ナツメ/manifest.json",
+        "四季ナツメ/refs/gentle.wav",
+        "四季ナツメ/portrait/expressions.json",
+        "四季ナツメ/portrait/制服/01.png",
+    ])
+    assert load_portrait_manifest(tmp_path / "out" / "四季ナツメ" / "portrait") is not None
+
+
+def test_gbk_costume_folder_with_ascii_sprite_names_stays_gbk(tmp_path):
+    expressions = json.dumps({
+        "costumes": {"制服": {"name": "校服", "sprites": {"01": {"file": "01.png"}}}},
+        "faces": {"01": {"label": "笑"}},
+        "expression_sets": {"happy": [{"id": "01"}]},
+    }, ensure_ascii=False).encode()
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (10).to_bytes(4, "big") * 2
+    blob = _legacy_zip({
+        "四季夏目/manifest.json": _manifest("refs/gentle.wav"),
+        "四季夏目/refs/gentle.wav": b"RIFF",
+        "四季夏目/portrait/expressions.json": expressions,
+        "四季夏目/portrait/制服/01.png": png,
+    }, "gbk")
+    assert _extracted(tmp_path, blob) == sorted([
+        "四季夏目/manifest.json",
+        "四季夏目/refs/gentle.wav",
+        "四季夏目/portrait/expressions.json",
+        "四季夏目/portrait/制服/01.png",
+    ])
+    assert load_portrait_manifest(tmp_path / "out" / "四季夏目" / "portrait") is not None
+
+
 def test_manifest_probe_bounds_forged_size_and_manifest_count(monkeypatch):
     big = b'{"x":"' + b"a" * (16 * 1024 * 1024) + b'"}'
     buf = io.BytesIO()
