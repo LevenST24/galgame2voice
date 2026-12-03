@@ -550,6 +550,78 @@ function setupResize(t, options = {}) {
   }
   return { h, column, primary: stage.querySelector('.adv-primary-text'), sub: stage.querySelector('.adv-subtitle-text') };
 }
+// The in-game column is 1154u and a 38u glyph with 1u spacing takes 39u (29 fit);
+// a hidden window (display: none) measures 0 wide, as in a browser.
+function realisticLayout(h) {
+  const stage = h.app.stage.stage, root = stage.querySelector('.adv-textbox-root');
+  const shown = () => !root.classList.contains('is-hidden');
+  stage.querySelector('.adv-text-column').getBoundingClientRect = () => ({ width: shown() ? 1154 : 0, height: 0 });
+  for (const [name, glyph] of [['.adv-text-measurer', 39], ['.adv-subtitle-measurer', 30.6]]) {
+    const el = stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: shown() ? [...el.textContent].length * glyph : 0, height: 0 });
+  }
+  return stage.querySelector('.adv-primary-text');
+}
+const LONG_LINE = '今天放学以后我们一起去车站前面那家新开的甜品店吃草莓蛋糕吧听说味道很好而且不贵哦。';
+for (const flow of ['resize', 'line_arrives', 'language']) {
+  test(`hidden window then unhide (${flow}): the page still fits the text column`, t => {
+    const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+    const primary = realisticLayout(h);
+    h.start();
+    if (flow === 'line_arrives') {
+      h.line(0, { zh: '嗯。', ja: '' }); h.app.action('advance'); assert.equal(h.app.player.state, 'waiting_line');
+      h.app.action('hide'); h.line(1, { zh: LONG_LINE, ja: '' });
+    } else {
+      h.line(0, { zh: LONG_LINE, ja: 'うん。' }); h.app.action('hide');
+      if (flow === 'resize') h.viewport.dispatchEvent({ type: 'resize' });
+      else { h.sessions[0].settings.advSubtitleLanguage = 'ja'; h.voiceMode(false); }
+    }
+    h.app.action('hide');
+    assert.equal(h.app.player.hidden, false);
+    assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
+  });
+}
+test('hidden window: opening and closing config panel without changing language keeps the page within the column', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const stage = h.app.stage.stage;
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: 'うん。' });
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  stage.querySelector('.adv-config-btn-cancel').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after cancel: ${primary.textContent}`);
+
+  // Previewing a language change, switching back, and saving must also keep the real width.
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  const sub = h.app.configPanel.controls.advSubtitleLanguage;
+  sub.value = 'ja'; sub.dispatchEvent({ type: 'change' });
+  sub.value = 'none'; sub.dispatchEvent({ type: 'change' });
+  stage.querySelector('.adv-config-btn-save').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after preview-and-save: ${primary.textContent}`);
+});
+test('hidden window: changing subtitle language on a later page keeps the current page on unhide', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const sub = h.app.stage.stage.querySelector('.adv-subtitle-text');
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: '今日はケーキを食べに行こう。美味しいらしいよ。' });
+  h.app.action('advance');
+  assert.equal(h.app.player.page, 1);
+  h.app.action('hide');
+  h.sessions[0].settings.advSubtitleLanguage = 'ja';
+  h.voiceMode(false);
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.equal(h.app.player.page, 1);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
+  assert.ok(sub.textContent.length > 0, 'subtitle should be rendered after unhide');
+});
 for (const flow of ['log', 'settings', 'log_to_settings']) {
   test(`resize under ${flow} reflows to normal pages once closed`, async t => {
     const { h, column, primary, sub } = setupResize(t);

@@ -292,7 +292,7 @@ export function mountAdv(dom, deps) {
       }
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
-        if (currentLine && player.isPresenting()) {
+        if (currentLine && player.isPresenting() && !player.hidden) {
           player.repaginate();
           textbox.reflow({ pageIndex: player.page });
         }
@@ -308,7 +308,7 @@ export function mountAdv(dom, deps) {
         paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume, redress: true });
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
-      if (currentLine && player.isPresenting()) {
+      if (currentLine && player.isPresenting() && !player.hidden) {
         player.repaginate();
         textbox.reflow({ pageIndex: player.page });
       }
@@ -778,7 +778,10 @@ export function mountAdv(dom, deps) {
     syncControls();
   }
   function unhide() {
+    // Show the window before laying out: hidden (display: none) it measures 0 wide.
+    textbox.setHidden(false);
     player.unhide();
+    flushRelayout();
     restoreSprite();
   }
   const shortcuts = createShortcuts(stage.stage, {
@@ -991,9 +994,13 @@ export function mountAdv(dom, deps) {
       }
     }
     if (changedLanguage && currentLine && player.isPresenting()) {
-      // Reflow presentation only; no activate/live announcement/acting/voice replay.
-      player.repaginate();
-      textbox.reflow({ pageIndex: player.page });
+      if (player.hidden) {
+        relayoutLine = currentLine;
+      } else {
+        // Reflow presentation only; no activate/live announcement/acting/voice replay.
+        player.repaginate();
+        textbox.reflow({ pageIndex: player.page });
+      }
     }
     textbox.refreshSettings();
     if (backlog) {
@@ -1124,6 +1131,8 @@ export function mountAdv(dom, deps) {
   const RELAYOUT_STATES = ['revealing', 'waiting_advance', 'waiting_audio'];
   function relayout() {
     if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
+    // A hidden window measures 0 wide; lay the page out once it is shown again.
+    if (player.hidden) { relayoutLine = currentLine; return; }
     relayoutLine = null;
     const wasRevealing = player.state === 'revealing';
     player.repaginate();
