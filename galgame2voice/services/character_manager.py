@@ -31,12 +31,14 @@ from galgame2voice.schemas.character_manifest import (
     manifest_schema_error,
     no_emotions_error,
     read_manifest_text,
+    text_encoding_error,
 )
 from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MIN_SECONDS,
     REFERENCE_AUDIO_MAX_SECONDS,
 )
 from galgame2voice.utils.path_guard import to_project_relative_path
+from galgame2voice.text_encoding import decode_text
 from galgame2voice.services.character_package import (
     CharacterPackage,
     _AUDIO_PROBE_CACHE,
@@ -233,7 +235,9 @@ class CharacterManager:
         prompt_txt_path = folder / "system_prompt.txt"
         if not system_prompt and prompt_txt_path.is_file():
             try:
-                system_prompt = prompt_txt_path.read_text(encoding="utf-8-sig").strip()
+                system_prompt = decode_text(prompt_txt_path.read_bytes()).strip()
+            except UnicodeDecodeError:
+                errors.append(text_encoding_error("system_prompt.txt"))
             except Exception as exc:
                 errors.append(f"无法读取 system_prompt.txt：{exc}")
 

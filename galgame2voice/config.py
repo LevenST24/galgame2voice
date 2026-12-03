@@ -3,7 +3,6 @@ Configuration module for galgame2voice.
 Provides type-safe environment and runtime settings via Pydantic V2.
 """
 
-import codecs
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
@@ -13,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from galgame2voice import __version__
 from galgame2voice.runtime_paths import get_install_root
+from galgame2voice.text_encoding import detect_text_encoding
 
 # Imported after the main pydantic lines above so a missing or outdated package
 # is still reported by its own name (see the launcher's dependency check).
@@ -32,15 +32,7 @@ def detect_env_file_encoding(path: Path) -> str:
         raw = path.read_bytes()
     except OSError:
         return "utf-8"
-    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return "utf-16"
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-        return encoding
-    return "latin-1"
+    return detect_text_encoding(raw) or "latin-1"
 
 
 class Settings(BaseSettings):

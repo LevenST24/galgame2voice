@@ -38,6 +38,7 @@ from galgame2voice.services.character_identity import (
 )
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.voice_manager import VoiceManager, get_voice_manager
+from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MAX_SECONDS,
@@ -193,7 +194,7 @@ def _stage_manifest_system_prompt(
 ) -> Path:
     """Parses manifest.json and writes updated system_prompt to manifest.json.tmp only."""
     try:
-        data = json.loads(original_manifest.decode("utf-8-sig"))
+        data = json.loads(decode_text(original_manifest))
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
         raise HTTPException(

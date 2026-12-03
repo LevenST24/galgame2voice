@@ -38,6 +38,7 @@ from galgame2voice.services.character_manager import (
     get_character_manager,
 )
 from galgame2voice.services.character_voice_catalog import _move_folder, get_character_voice_catalog
+from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.logger import describe_storage_error, sanitize_error_detail
 
@@ -194,7 +195,7 @@ def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
             raw = fh.read(_MAX_MANIFEST_PROBE_BYTES + 1)
         if len(raw) > _MAX_MANIFEST_PROBE_BYTES:
             return set()
-        data = json.loads(raw.decode("utf-8-sig"))
+        data = json.loads(decode_text(raw))
     except Exception:
         return set()
     found: set[str] = set()
