@@ -722,7 +722,9 @@ export function mountAdv(dom, deps) {
       case 'replay_voice': {
         const line = currentLine;
         const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
-        if (line?.audio?.chunks?.length && !controller.busy && !player.hidden && !overlayActive && !['input', 'error'].includes(player.state)) {
+        // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
+        if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && !player.hidden && !overlayActive
+          && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
@@ -992,6 +994,7 @@ export function mountAdv(dom, deps) {
         liveMessage.lines.sort((a, b) => a.index - b.index);
       }
       player.pushLine(turnId, event.line);
+      if (replacedDraft) stopStageReplay({ fadeMs: 0 });
       if (replacedDraft && backlog) backlog.renderAll();
       preloadNextLine();
     }
@@ -1044,6 +1047,7 @@ export function mountAdv(dom, deps) {
       }
     }
     player.settle(turnId, kind === 'done' ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
+    if (kind !== 'done') stopStageReplay();
     syncControls();
   }));
   // A resize while an overlay or replay holds the player is applied once it resumes,

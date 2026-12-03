@@ -692,6 +692,123 @@ test('stage replay stops and advances on stage click, Space, or SKIP', async t =
   assert.equal(h.app.player.state, 'input');
 });
 
+for (const via of ['重播 button', 'F9']) {
+  test(`${via} replays a heard line while later lines are still being voiced`, async t => {
+    const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+    const stage = h.app.stage.stage;
+    h.start(); h.line(0); h.audioEvent(0); h.line(1);
+    h.endVoice('ended'); await microtasks();
+    assert.equal(h.controller.busy, true, 'the reply is still streaming');
+    assert.equal(h.app.player.state, 'waiting_advance');
+    if (via === 'F9') stage.dispatchEvent({ type: 'keydown', key: 'F9' });
+    else stage.querySelector('.adv-qm-btn-voice').click();
+    assert.equal(h.audio.played.length, 2);
+    assert.equal(h.audio.played[1].index, 0);
+    assert.equal(h.app.player.state, 'suspended');
+  });
+}
+
+test('a replay while the reply streams lets later lines and the end of the reply play on', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  h.audioEvent(1); h.line(2); h.audioEvent(2); h.done();
+  assert.equal(h.app.player.state, 'suspended');
+  assert.equal(h.audio.played.length, 2, 'later voices wait for the replay');
+  h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.player.currentIndex, 0);
+  for (const index of [1, 2]) {
+    h.app.action('advance');
+    assert.equal(h.app.player.currentIndex, index);
+    assert.equal(h.audio.played.at(-1).index, index);
+    h.endVoice('ended'); await microtasks();
+  }
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'input');
+});
+
+test('replay does nothing while the stream still owes the line its voice or the next line', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); const first = h.line(0);
+  h.app.action('advance');
+  // Part of the voice has arrived; the line's own voice result has not.
+  first.audio = { status: 'pending', chunks: [{ index: 0, line: 0, audio_url: '/audio/0.wav' }] };
+  const state = h.app.player.state;
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 0);
+  assert.equal(h.app.player.state, state);
+  h.audioEvent(0);
+  assert.equal(h.audio.played.length, 1, 'the late voice still plays');
+  h.endVoice('ended'); await microtasks();
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'waiting_line');
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1, 'no replay over the wait for the next line');
+  h.line(1);
+  assert.equal(h.app.player.currentIndex, 1);
+});
+
+test('replay does nothing while the line is still waiting for its voice to start', async t => {
+  const h = setup(t, { startNotification: true, settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.audioEvent(0);
+  assert.equal(h.app.player.state, 'waiting_audio');
+  assert.equal(h.audio.played.length, 1);
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 1, 'no replay before first playback starts');
+  assert.equal(h.audio.stopped.length, 0);
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.audio.played[0].opts.onStart();
+  assert.equal(h.app.player.state, 'waiting_advance');
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2, 'replay works once the line is on screen');
+  assert.equal(h.app.player.state, 'suspended');
+});
+
+test('stream error or cancel during a mid-stream replay stops the replay and leaves error actions working', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  h.start(); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  assert.equal(h.app.player.state, 'suspended');
+  h.done('error');
+  assert.equal(h.audio.stopped.length, 1, 'error stops the active replay');
+  assert.equal(h.app.player.state, 'error');
+  assert.equal(stage.querySelector('.adv-qm-btn-voice').disabled, true);
+  const dismissBtn = [...stage.querySelectorAll('.adv-error-btn')].find(btn => btn.textContent === '继续');
+  assert.ok(dismissBtn);
+  dismissBtn.click();
+  assert.equal(h.app.player.state, 'input');
+
+  h.start('turn_1'); h.line(0); h.audioEvent(0); h.line(1);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  const stoppedBeforeCancel = h.audio.stopped.length;
+  h.done('cancelled');
+  assert.equal(h.audio.stopped.length, stoppedBeforeCancel + 1, 'cancel stops the active replay');
+  assert.equal(h.app.player.state, 'input');
+});
+
+test('new line 0 replacing a draft stops an active replay of the draft and shows the official line', async t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0, { zh: '草稿句。' }); h.audioEvent(0);
+  h.endVoice('ended'); await microtasks();
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2);
+  assert.equal(h.app.player.state, 'suspended');
+  h.line(0, { zh: '正式第一句。' });
+  assert.equal(h.audio.stopped.length, 1, 'draft replacement stops the draft replay');
+  assert.equal(h.app.player.state, 'waiting_audio');
+  h.audioEvent(0);
+  assert.equal(h.app.player.state, 'waiting_advance');
+  assert.equal(h.app.stage.stage.querySelector('.adv-primary-text').textContent, '「正式第一句。」');
+});
+
 test('stage replay lets AUTO toggle without cutting off replay and resumes naturally when replay ends', async t => {
   const h = setup(t, { settings: { advTextIntervalMs: 0, advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   const stage = h.app.stage.stage;
