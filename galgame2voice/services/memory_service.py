@@ -32,25 +32,88 @@ _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~、；;：:]")
 _FACT_STOPS = r"\s,，。！!？?~～〜…；、♪♡♥☆★（("
 _FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
 _FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
-# 我喜欢「孤独摇滚」 / 我叫小明」: quote marks around a fact are not part of it.
-_FACT_QUOTES = "「」『』"
-_EMOJI_CATEGORIES = ("So", "Sk", "Mn", "Cf")
+# 我喜欢「孤独摇滚」 / 我叫小明」: outer or unmatched quote marks around a fact are not part of it,
+# while paired quotes inside a fact (我喜欢看「孤独摇滚」) stay balanced.
+_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (("「", "」"), ("『", "』"))
+_OPEN_QUOTES = {open_q: close_q for open_q, close_q in _QUOTE_PAIRS}
+_CLOSE_QUOTES = {close_q: open_q for open_q, close_q in _QUOTE_PAIRS}
+_EMOJI_CATEGORIES = ("So", "Sk", "Cf")
+_VARIATION_SELECTORS = ("\ufe0e", "\ufe0f")
 
 
-def _strip_fact_decoration(value: str) -> str:
-    """Drops quote marks and emoji around a fact: 我叫小明😊 is 小明. An emoji-only fact (我喜欢🍣) stays."""
-    fallback = value.strip(_FACT_QUOTES).strip()
+def _is_emoji_decoration(ch: str) -> bool:
+    return unicodedata.category(ch) in _EMOJI_CATEGORIES or ch in _VARIATION_SELECTORS
+
+
+def _strip_edge_quotes(value: str) -> str:
+    """Strips matched outer quote pairs and unmatched quotes at the ends, keeping paired inner quotes."""
+    value = value.strip()
+    while value:
+        first, last = value[0], value[-1]
+        if first in _CLOSE_QUOTES:
+            value = value[1:].strip()
+            continue
+        if last in _OPEN_QUOTES:
+            value = value[:-1].strip()
+            continue
+        if first in _OPEN_QUOTES:
+            close_q = _OPEN_QUOTES[first]
+            depth = 0
+            match_idx = -1
+            for i, ch in enumerate(value):
+                if ch == first:
+                    depth += 1
+                elif ch == close_q:
+                    depth -= 1
+                    if depth == 0:
+                        match_idx = i
+                        break
+            if match_idx == len(value) - 1:
+                value = value[1:-1].strip()
+                continue
+            if match_idx == -1:
+                value = value[1:].strip()
+                continue
+        if last in _CLOSE_QUOTES:
+            open_q = _CLOSE_QUOTES[last]
+            depth = 0
+            match_idx = -1
+            for i in range(len(value) - 1, -1, -1):
+                if value[i] == last:
+                    depth += 1
+                elif value[i] == open_q:
+                    depth -= 1
+                    if depth == 0:
+                        match_idx = i
+                        break
+            if match_idx == -1:
+                value = value[:-1].strip()
+                continue
+        break
+    return value
+
+
+def _strip_fact_decoration(
+    value: str,
+    *,
+    strip_leading: bool = True,
+    keep_emoji_only: bool = False,
+) -> str:
+    """Drops outer/stray quote marks and emoji around a fact: 我叫小明😊 is 小明."""
+    fallback = _strip_edge_quotes(value)
     bare = fallback
     while bare:
         prev = bare
-        bare = bare.strip(_FACT_QUOTES).strip()
-        while bare and unicodedata.category(bare[-1]) in _EMOJI_CATEGORIES:
+        bare = _strip_edge_quotes(bare)
+        while bare and _is_emoji_decoration(bare[-1]):
             bare = bare[:-1]
-        while bare and unicodedata.category(bare[0]) in _EMOJI_CATEGORIES:
-            bare = bare[1:]
+        if strip_leading:
+            while bare and _is_emoji_decoration(bare[0]):
+                bare = bare[1:]
+        bare = bare.strip()
         if bare == prev:
             break
-    return bare or fallback
+    return bare or (fallback if keep_emoji_only else "")
 
 # "我叫" and "叫我" also start everyday phrases (我叫了个外卖, 我叫你别闹, 别叫我笨蛋,
 # 明天叫我起床). A negation or question just before the trigger, or a capture that opens
@@ -157,16 +220,23 @@ def _trailing_ba_is_the_word(value: str) -> bool:
 
 def _preference_value(value: str) -> str | None:
     """The liked or disliked thing in a statement, or None when the clause is a question."""
-    if value.startswith("的是"):
-        value = value[2:]
-    elif value.startswith(("的", "是")):
+    # Strip trailing emoji and outer quotes first, without stripping leading emoji yet,
+    # so an emoji-only like followed by a particle (我最喜欢🍣了) is not reduced to just 了.
+    value = _strip_fact_decoration(value, strip_leading=False, keep_emoji_only=True)
+    if not value:
         return None
     if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
-    if value.endswith("吧") and not _trailing_ba_is_the_word(value):
+    if value.endswith("吧") and not _trailing_ba_is_the_word(
+        _strip_fact_decoration(value, keep_emoji_only=True)
+    ):
         value = value[:-1].rstrip(_PREFERENCE_TRAILING_PARTICLES)
-    value = _strip_fact_decoration(value) if value else ""
+    value = _strip_fact_decoration(value, keep_emoji_only=True) if value else ""
+    if value.startswith("的是"):
+        value = _strip_fact_decoration(value[2:], keep_emoji_only=True)
+    elif value.startswith(("的", "是")):
+        return None
     return value or None
 
 
@@ -297,10 +367,16 @@ class MemoryService:
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50
         sanitized_val = self.sanitize_fact_value(raw_val, max_len=max_len)
-        if sanitized_val:
-            sanitized_val = _strip_fact_decoration(sanitized_val)
         if not sanitized_val:
             return None
+        if pat["category"] in ("preference", "taboo"):
+            sanitized_val = _preference_value(sanitized_val)
+            if not sanitized_val:
+                return None
+        else:
+            sanitized_val = _strip_fact_decoration(sanitized_val)
+            if not sanitized_val:
+                return None
         if pat["category"] == "nickname":
             if not _is_plausible_nickname(text, match, sanitized_val):
                 return None
@@ -311,10 +387,6 @@ class MemoryService:
                 sanitized_val = _strip_fact_decoration(trimmed)
                 if not sanitized_val or not _is_plausible_nickname(text, match, sanitized_val):
                     return None
-        if pat["category"] in ("preference", "taboo"):
-            sanitized_val = _preference_value(sanitized_val)
-            if not sanitized_val:
-                return None
 
         if "key" in pat:
             key = pat["key"]

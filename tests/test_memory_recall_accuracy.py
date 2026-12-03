@@ -31,7 +31,7 @@ def _learned_name(service, text):
 @pytest.mark.parametrize("text", [
     "我叫了个外卖", "我叫你别闹了。", "别叫我笨蛋！", "明天早上叫我起床", "你叫我干嘛？",
     "谁叫我是你哥呢", "你不可以叫我笨蛋", "以后别再叫我小鬼了", "再叫我一声哥哥", "叫我去买东西",
-    "有事你叫我就行", "有事你叫我就行😊", "到了叫我就好。", "你叫我好了", "你叫我什么", "叫我怎么了",
+    "有事你叫我就行", "有事你叫我就行😊", "有事你叫我😊", "有事你叫我😊就好", "到了叫我就好。", "你叫我好了", "你叫我什么", "叫我怎么了",
 ])
 def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
@@ -231,7 +231,11 @@ async def test_a_dislike_replaces_a_like_said_with_a_particle(memory_service, is
     ("叫我小明就好😊", "player_name", "小明"), ("我叫❤️小明", "player_name", "小明"), ("我叫☺️😊小明", "player_name", "小明"),
     ("我叫「小明」", "player_name", "小明"), ("我喜欢猫～", "like_猫", "猫"), ("我讨厌香菜…", "dislike_香菜", "香菜"),
     ("我喜欢「孤独摇滚」", "like_孤独摇滚", "孤独摇滚"), ("我喜欢「孤独摇滚」😊", "like_孤独摇滚", "孤独摇滚"),
-    ("我喜欢「猫」了", "like_猫", "猫"),
+    ("我喜欢「猫」了", "like_猫", "猫"), ("我喜欢看「孤独摇滚」", "like_看孤独摇滚", "看「孤独摇滚」"),
+    ("我喜欢「孤独摇滚」这部番", "like_孤独摇滚这部番", "「孤独摇滚」这部番"),
+    ("我喜欢「猫」和「狗」", "like_猫和狗", "「猫」和「狗」"), ("以后一起看「孤独摇滚」", "promise_看孤独摇滚", "看「孤独摇滚」"),
+    ("我最喜欢🍣了", "like_item", "🍣"), ("我喜欢「🍣」了", "like_item", "🍣"),
+    ("我叫Rene\u0301", "player_name", "Rene\u0301"),
 ])
 def test_marks_added_after_a_fact_in_chat_are_not_part_of_it(memory_service, text, key, value):
     facts = memory_service.extract_facts_heuristic(text)
