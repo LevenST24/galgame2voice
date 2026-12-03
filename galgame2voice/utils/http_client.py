@@ -75,6 +75,10 @@ PROXY_ENV_HINT = (
 )
 
 
+def _normalize_env_proxy(raw_proxy: str) -> str:
+    return f"socks5://{raw_proxy[8:]}" if raw_proxy.lower().startswith("socks://") else raw_proxy
+
+
 def _safe_env_mounts(kwargs: dict[str, Any]) -> dict[str, httpx.AsyncHTTPTransport | None]:
     verify = kwargs.get("verify", _shared_ssl_context(True))
     transport_kwargs: dict[str, Any] = {"verify": verify}
@@ -85,7 +89,7 @@ def _safe_env_mounts(kwargs: dict[str, Any]) -> dict[str, httpx.AsyncHTTPTranspo
         if raw_proxy is None:
             mounts[pattern] = None
             continue
-        url = f"socks5://{raw_proxy[8:]}" if raw_proxy.lower().startswith("socks://") else raw_proxy
+        url = _normalize_env_proxy(raw_proxy)
         try:
             mounts[pattern] = httpx.AsyncHTTPTransport(proxy=url, **transport_kwargs)
         except (httpx.InvalidURL, ValueError):
@@ -185,13 +189,22 @@ def is_local_or_lan_url(url: str) -> bool:
 
 
 def environment_proxy_for(url: str | httpx.URL) -> str | None:
-    """Returns the ambient/system proxy a ``trust_env=True`` httpx client routes ``url`` through, if any."""
+    """Returns the ambient/system proxy a ``trust_env=True`` client built here routes ``url`` through, if any."""
     try:
         target = httpx.URL(url)
-        patterns = sorted(
-            ((httpx._utils.URLPattern(key), proxy) for key, proxy in httpx._utils.get_environment_proxies().items()),
-            key=lambda item: item[0],
-        )
+        patterns: list[tuple[httpx._utils.URLPattern, str | None]] = []
+        for key, raw_proxy in httpx._utils.get_environment_proxies().items():
+            pattern = httpx._utils.URLPattern(key)
+            if raw_proxy is None:
+                patterns.append((pattern, None))
+                continue
+            normalized = _normalize_env_proxy(raw_proxy)
+            try:
+                httpx.Proxy(url=normalized)
+            except ValueError:
+                continue
+            patterns.append((pattern, normalized))
+        patterns.sort(key=lambda item: item[0])
     except Exception:
         return None
     return next((proxy for pattern, proxy in patterns if pattern.matches(target)), None)

@@ -81,3 +81,45 @@ async def test_refused_local_model_without_proxy_keeps_the_refused_diagnosis(no_
     error = await _chat_error(coordinator_factory, f"http://127.0.0.1:{_closed_local_port()}/v1")
     assert error["error_code"] == "CONNECTION_REFUSED"
     assert "系统代理" not in error["action_zh"]
+
+
+async def test_dead_localhost_system_proxy_still_names_the_proxy(no_ambient_proxy, monkeypatch):
+    port = _closed_local_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://localhost:{port}")
+    monkeypatch.setenv("HTTP_PROXY", f"http://localhost:{port}")
+    adapter = OpenAICompatibleLLMAdapter(api_key="k", base_url="https://relay.example.com/v1")
+    result = await adapter.test_connection(model="m")
+    assert result.success is False
+    assert result.error == "代理连接失败"
+    assert f"localhost:{port}" in result.diagnostic
+
+
+async def test_unsupported_socks4_proxy_does_not_shadow_active_dead_proxy(no_ambient_proxy, monkeypatch):
+    from galgame2voice.utils.http_client import environment_proxy_for
+
+    ignored_port = _closed_local_port()
+    active_dead_port = _closed_local_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"socks4://127.0.0.1:{ignored_port}")
+    assert environment_proxy_for("https://relay.example.com/v1/models") is None
+
+    monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{active_dead_port}")
+    adapter = OpenAICompatibleLLMAdapter(api_key="k", base_url="https://relay.example.com/v1")
+    result = await adapter.test_connection(model="m")
+    assert result.success is False
+    assert result.error == "代理连接失败"
+    assert f"127.0.0.1:{active_dead_port}" in result.diagnostic
+    assert f"127.0.0.1:{ignored_port}" not in result.diagnostic
+
+
+def test_ipv6_dead_proxy_formats_host_with_brackets(no_ambient_proxy, monkeypatch):
+    import httpx
+    from galgame2voice.utils.error_diagnostics import diagnose_llm_error
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://[::1]:7890")
+    exc = httpx.ConnectError(
+        "Connection refused",
+        request=httpx.Request("GET", "https://relay.example.com/v1/models"),
+    )
+    diag = diagnose_llm_error(exc)
+    assert diag.message == "代理连接失败"
+    assert "[::1]:7890" in diag.guidance

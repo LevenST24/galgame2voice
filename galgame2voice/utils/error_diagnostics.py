@@ -359,14 +359,22 @@ def _diagnose_local_configuration(
 
 
 def _unwrap_exception_chain(exc: BaseException) -> list[BaseException]:
-    """Traverses __cause__ and __context__ to collect all chained exceptions."""
+    """Traverses __cause__, __context__, and ExceptionGroup sub-exceptions."""
     chain: list[BaseException] = []
-    curr: BaseException | None = exc
+    stack: list[BaseException] = [exc]
     visited: set[int] = set()
-    while curr is not None and id(curr) not in visited:
+    while stack:
+        curr = stack.pop()
+        if id(curr) in visited:
+            continue
         visited.add(id(curr))
         chain.append(curr)
-        curr = curr.__cause__ or curr.__context__
+        sub_exceptions = getattr(curr, "exceptions", None)
+        if isinstance(sub_exceptions, tuple):
+            stack.extend(e for e in reversed(sub_exceptions) if isinstance(e, BaseException))
+        nxt = curr.__cause__ or curr.__context__
+        if nxt is not None:
+            stack.append(nxt)
     return chain
 
 
@@ -509,7 +517,7 @@ def _refusing_environment_proxy(exc_chain: list[BaseException]) -> str | None:
         try:
             url = str(exc.request.url)  # type: ignore[attr-defined]
         except Exception:
-            return None
+            continue
         if is_local_or_lan_url(url):
             return None
         proxy = environment_proxy_for(url)
@@ -517,7 +525,12 @@ def _refusing_environment_proxy(exc_chain: list[BaseException]) -> str | None:
             return None
         try:
             parts = urlsplit(proxy)
-            return f"{parts.hostname}:{parts.port}" if parts.port else parts.hostname
+            host = parts.hostname
+            if not host:
+                return None
+            if ":" in host:
+                host = f"[{host}]"
+            return f"{host}:{parts.port}" if parts.port else host
         except ValueError:
             return None
     return None
