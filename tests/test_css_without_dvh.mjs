@@ -59,6 +59,18 @@ test('--u, the stage unit, has a value without dvh, and uses dvh only where it w
   assert.ok(gated, 'no @supports (height: 100dvh) block for the dvh --u');
 });
 
+test('.toast-root gates its var()+dvh bottom behind @supports so browsers without dvh keep the vh offset', () => {
+  const css = strip(join(SRC, 'adv/app.css'));
+  const plain = [...outsideGates(css).matchAll(/\.toast-root\s*\{([^}]*)\}/g)]
+    .flatMap(([, body]) => declarations(body))
+    .filter(([prop]) => prop === 'bottom')
+    .map(([, value]) => value);
+  assert.ok(plain.length, 'no .toast-root bottom outside @supports');
+  assert.deepEqual(plain.filter(v => DYNAMIC.test(v)), []);
+  assert.ok(plain.some(v => /100vh/.test(v)), `.toast-root bottom: ${plain.join(' | ')}`);
+  assert.match(css, /@supports\s*\(\s*height\s*:\s*100dvh\s*\)\s*\{\s*\.toast-root\s*\{[^}]*bottom:\s*[^;]*100dvh/);
+});
+
 test('every dvh size has a vh value first for browsers without dvh', () => {
   const problems = [];
   for (const path of cssFiles(SRC)) {
@@ -70,6 +82,7 @@ test('every dvh size has a vh value first for browsers without dvh', () => {
       for (const [prop, value] of declarations(body)) {
         if (DYNAMIC.test(value)) {
           if (prop.startsWith('--')) problems.push(`${file}: ${selector} ${prop} uses dvh outside @supports`);
+          else if (/\bvar\s*\(/.test(value)) problems.push(`${file}: ${selector} ${prop} mixes var() and dvh outside @supports`);
           else if (!seen.has(prop)) problems.push(`${file}: ${selector} ${prop}: ${value} has no vh value before it`);
         } else {
           seen.set(prop, value);

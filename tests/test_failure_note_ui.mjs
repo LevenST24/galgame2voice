@@ -49,7 +49,8 @@ test('missing or ambiguous voice selections open character settings while missin
 });
 test('toast positioning uses stage geometry above the ADV band', () => {
   const css = readFileSync(new URL('../frontend/src/adv/app.css', import.meta.url), 'utf8');
-  assert.ok(css.includes('.toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); bottom: calc((100dvh - 1080 * var(--u)) / 2 + 300 * var(--u))'));
+  assert.ok(css.includes('.toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); }'));
+  assert.match(css, /@supports \(height: 100dvh\) \{\s*\.toast-root \{ bottom: calc\(\(100dvh - 1080 \* var\(--u\)\) \/ 2 \+ 300 \* var\(--u\)\); \}\s*\}/);
 });
 
 test('partial-reply disconnect keeps received lines and guides user to continue instead of resending', async t => {

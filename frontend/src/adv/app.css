@@ -1,6 +1,11 @@
 #advRoot { position: fixed; inset: 0; z-index: 45; }
 #advRoot[hidden] { display: none; }
-.toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); bottom: calc((100dvh - 1080 * var(--u)) / 2 + 300 * var(--u)); }
+.toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); }
+/* A declaration containing var() is accepted at parse time, so a dvh value would overwrite the vh
+   fallback and become invalid at computed-value time on browsers without dvh. */
+@supports (height: 100dvh) {
+  .toast-root { bottom: calc((100dvh - 1080 * var(--u)) / 2 + 300 * var(--u)); }
+}
 /* An open dialog hides the message band, and a toast up there would cover the dialog's own buttons. */
 body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not([hidden]), #ownVoiceClashModal:not([hidden])) .toast-root { bottom: 8px; }
 .adv-app-tools { position: absolute; top: calc(28 * var(--u)); left: calc(32 * var(--u)); z-index: 50; display: flex; gap: calc(12 * var(--u)); }
