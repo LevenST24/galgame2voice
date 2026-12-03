@@ -48,6 +48,21 @@ def _snapshot(source: Path, destination: Path) -> None:
         os.fsync(handle.fileno())
 
 
+# A snapshot or restore gives up after 15 seconds, so a copy this old was cut off
+# by the app closing and would otherwise stay as a full database copy forever.
+_STALE_COPY_SECONDS = 3600
+
+
+def _remove_stale_copies(database: Path) -> None:
+    cutoff = time.time() - _STALE_COPY_SECONDS
+    for leftover in (*(database.parent / "backups").glob(".pending_*"), *database.parent.glob(".restore_*")):
+        try:
+            if leftover.is_file() and leftover.stat().st_mtime < cutoff:
+                leftover.unlink()
+        except OSError:
+            pass
+
+
 def create_database_backup(path: Path, *, required: bool = False) -> Path | None:
     """Publish a verified snapshot atomically; keep five snapshots per database.
 
@@ -56,6 +71,7 @@ def create_database_backup(path: Path, *, required: bool = False) -> Path | None
     """
     if not path.is_file() or path.stat().st_size == 0:
         return None
+    _remove_stale_copies(path)
     backup_dir = path.parent / "backups"
     today = datetime.now().strftime("%Y%m%d")
     if not required:
