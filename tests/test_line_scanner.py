@@ -693,11 +693,23 @@ def test_a_note_after_a_line_does_not_swallow_the_next_line() -> None:
     ("芳乃：早上好", "芳乃：おはよう", ("早上好", "おはよう")),
     ("芳乃: 早", "よしの: おは", ("早", "おは")),
     ("[芳乃] 早", "[芳乃] おは", ("早", "おは")),
+    ("【芳乃】：早上好", "【よしの】：おはよう", ("早上好", "おはよう")),
+    ("[芳乃]: 早", "[よしの]: おは", ("早", "おは")),
+    ("【芳乃】：", "【よしの】：", ("【芳乃】：", "【よしの】：")),
     ("早上好", "芳乃：おはよう", ("早上好", "おはよう")),
     ("将臣：你好", "将臣：こんにちは", ("将臣：你好", "将臣：こんにちは")),
     ("注意：别动", "注意：動かないで", ("注意：别动", "注意：動かないで")),
+    ("芳乃：十点半见", "10:30に会おう", ("十点半见", "10:30に会おう")),
+    ("芳乃：看这个", "https://example.comを見て", ("看这个", "https://example.comを見て")),
+    ("芳乃：注意：别动", "注意：動かないで", ("注意：别动", "注意：動かないで")),
     ("芳乃：", "芳乃：", ("芳乃：", "芳乃：")),
 ])
 def test_strip_speaker_label_drops_only_the_characters_own_name(zh, ja, expected):
     from galgame2voice.services.chat_pipelines.line_scanner import strip_speaker_label
     assert strip_speaker_label(zh, ja, "芳乃") == expected
+
+
+def test_strip_speaker_label_handles_spaced_and_parenthesized_character_names():
+    from galgame2voice.services.chat_pipelines.line_scanner import strip_speaker_label
+    assert strip_speaker_label("朝武 芳乃：早上好", "よしの：おはよう", "朝武 芳乃") == ("早上好", "おはよう")
+    assert strip_speaker_label("安娜 (V2)：你好", "アンナ：こんにちは", "安娜 (V2)") == ("你好", "こんにちは")

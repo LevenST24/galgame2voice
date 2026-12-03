@@ -128,6 +128,7 @@ class _StreamRun:
         # ahead of this; a later real reply then replaces these lines.
         self.line_generation: int = 0
         self.obsolete_before: int = 0
+        self.fallback_speaker_checked_gen: int = -1
         self.line_audio_states: dict[int, dict[str, Any]] = {}
         self.line_audio_lock = asyncio.Lock()
         self.next_line_audio_index: int = 0
@@ -250,7 +251,7 @@ class StreamCoordinator:
     def _init_stream_run(self) -> _StreamRun:
         """Initializes a new per-stream context object holding state, pipelines, and queues."""
         stream_gen_id = f"chat_{uuid.uuid4().hex[:8]}"
-        text_pipe = TextSegmentationPipeline()
+        text_pipe = TextSegmentationPipeline(speaker_name=self.character_name)
         tts_pipe = TtsStreamPipeline(self.tts_service, stream_gen_id)
         llm_pipe = LlmStreamPipeline(
             self.adapter,
@@ -528,9 +529,6 @@ class StreamCoordinator:
             run.next_line_audio_index += 1
 
     async def _publish_line(self, run: _StreamRun, line: dict[str, Any]) -> bool:
-        line["zh"], line["ja"] = strip_speaker_label(
-            line.get("zh") or "", line.get("ja") or "", self.character_name,
-        )
         if "act" in line:
             line["act"] = sanitize_act(
                 line["act"],
@@ -626,11 +624,23 @@ class StreamCoordinator:
             }, run.cancel_event, run.shutdown_event):
                 return
 
-    async def _queue_sentences(self, run: _StreamRun, chunks: list[str]) -> None:
+    async def _queue_sentences(
+        self,
+        run: _StreamRun,
+        chunks: list[str],
+        *,
+        raw_chinese: str | None = None,
+    ) -> None:
         """Queue fallback sentence chunks for TTS when no structured lines are scanned."""
         for chunk in chunks:
             if not chunk:
                 continue
+            if run.fallback_speaker_checked_gen != run.parser.reply_generation:
+                run.fallback_speaker_checked_gen = run.parser.reply_generation
+                zh_ref = raw_chinese if raw_chinese is not None else run.parser.chinese_extracted
+                _, chunk = strip_speaker_label(zh_ref, chunk, self.character_name)
+                if not chunk:
+                    continue
             run.profiler.record_first_sentence()
             c_idx = run.chunk_counter
             run.chunk_counter += 1
@@ -732,6 +742,12 @@ class StreamCoordinator:
                             run.parser.emotion_extracted = line["emotion"]
                             break
                 final_emo = run.parser.emotion_extracted or final_emo
+            raw_fallback_ch: str | None = None
+            if run.parser.line_scanner.format != "lines" and not run.lines:
+                raw_fallback_ch = full_ch
+                full_ch, full_ja = strip_speaker_label(full_ch, full_ja, self.character_name)
+                if rem_ch == raw_fallback_ch:
+                    rem_ch = full_ch
             run.final_result["chinese"] = full_ch
             run.final_result["japanese"] = full_ja
             if rem_ch and not (cancel_event and cancel_event.is_set()):
@@ -751,7 +767,7 @@ class StreamCoordinator:
                     await self._queue_lines(run)
                 else:
                     published = await self._publish_fallback_line(run, full_ch, full_ja, final_emo)
-                    await self._queue_sentences(run, rem_sentences)
+                    await self._queue_sentences(run, rem_sentences, raw_chinese=raw_fallback_ch)
                     if published and not (cancel_event and cancel_event.is_set()):
                         await self._bind_fallback_chunks(run)
                         async with run.line_audio_lock:
@@ -764,6 +780,8 @@ class StreamCoordinator:
             logger.error("LLM Producer error: %s", exc)
             try:
                 p_ch, p_ja, _, _, _ = text_pipe.finalize()
+                if run.parser.line_scanner.format != "lines" and not run.lines:
+                    p_ch, p_ja = strip_speaker_label(p_ch, p_ja, self.character_name)
                 if p_ch and not run.final_result.get("chinese"):
                     run.final_result["chinese"] = p_ch
                 if p_ja and not run.final_result.get("japanese"):
@@ -898,8 +916,7 @@ class StreamCoordinator:
             except Exception as prune_err:
                 logger.warning("Failed to prune orphaned user message %s: %s", self.user_msg.id, prune_err)
 
-    @staticmethod
-    def _effective_partial_text(run: _StreamRun) -> tuple[str, str]:
+    def _effective_partial_text(self, run: _StreamRun) -> tuple[str, str]:
         final_result = getattr(run, "final_result", None) or {}
         parser = getattr(run, "parser", None)
         partial_ch = final_result.get("chinese") or getattr(parser, "chinese_extracted", "")
@@ -913,6 +930,16 @@ class StreamCoordinator:
             if kept:
                 partial_ch = "".join(line.get("zh") or "" for line in kept)
                 partial_ja = "".join(line.get("ja") or "" for line in kept)
+        elif (
+            (partial_ch or partial_ja)
+            and getattr(getattr(parser, "line_scanner", None), "format", None) != "lines"
+            and not getattr(run, "lines", None)
+            and not final_result.get("chinese")
+            and not final_result.get("japanese")
+        ):
+            partial_ch, partial_ja = strip_speaker_label(
+                partial_ch, partial_ja, getattr(self, "character_name", None),
+            )
         return partial_ch, partial_ja
 
     async def _finalize_early_exit(

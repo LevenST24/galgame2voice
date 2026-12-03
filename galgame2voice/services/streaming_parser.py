@@ -268,12 +268,12 @@ class StreamingBilingualParser:
     Unicode escape sequences split across chunks, and non-JSON fallback text.
     """
 
-    def __init__(self):
+    def __init__(self, *, speaker_name: str | None = None):
         # Import after class initialization to avoid the pipeline package's
         # public exports importing this parser while it is still being defined.
         from galgame2voice.services.chat_pipelines.line_scanner import LineScanner
 
-        self.line_scanner = LineScanner()
+        self.line_scanner = LineScanner(speaker_name=speaker_name)
         self._lines_started = False
         self.lines_truncated = False
         self.buffer: str = ""
