@@ -381,9 +381,13 @@ class LineScanner:
         self._root_is_array: bool = False
         self._saw_lines_key: bool = False
         self._saw_flat_line_key: bool = False
-        # The root that just closed was one flat line object, so another '{' right after it
-        # (one object per line, without the lines wrapper) is the next line, not trailing text.
+        self._saw_tts_key: bool = False
+        self._saw_other_key: bool = False
+        # The root that just closed was one flat line object (or a lone tts object), so another '{'
+        # right after it is the next object, not trailing text.
         self._after_flat_line_root: bool = False
+        # The root that just closed held only tts, so a '[' right after it may open a lines array.
+        self._after_tts_root: bool = False
         self._root_chars: list[str] = []
 
         # String / escape tracking
@@ -462,16 +466,25 @@ class LineScanner:
         self._root_is_array = False
         self._saw_lines_key = False
         self._saw_flat_line_key = False
+        self._saw_tts_key = False
+        self._saw_other_key = False
         self._after_flat_line_root = False
+        self._after_tts_root = False
         self._root_chars = ["{"]
         self._phase = 1
 
     def _finish_flat_root_if_needed(self, emitted_lines: list[ScannedLine]) -> None:
         raw_chars = self._root_chars
         self._root_chars = []
-        if not self._saw_lines_key and not self._saw_flat_line_key and self.tts is not None:
-            # {"tts": {...}} on its own, with the lines as the next objects.
+        if (
+            self._saw_tts_key
+            and not self._saw_lines_key
+            and not self._saw_flat_line_key
+            and not self._saw_other_key
+        ):
+            # {"tts": {...}} on its own, with the lines as the next object(s) or array.
             self._after_flat_line_root = True
+            self._after_tts_root = True
             return
         if self._saw_lines_key or not self._saw_flat_line_key:
             return
@@ -522,6 +535,16 @@ class LineScanner:
                 ):
                     self.trailing_text = ""
                     self._enter_root_object()
+                    continue
+                if (
+                    c == "["
+                    and self._after_tts_root
+                    and not self.trailing_text.strip(" \t\r\n,")
+                ):
+                    self.trailing_text = ""
+                    self._after_flat_line_root = False
+                    self._after_tts_root = False
+                    self._phase = 4
                     continue
                 self.trailing_text += c
                 continue
@@ -900,6 +923,10 @@ class LineScanner:
                         self._saw_lines_key = True
                         self._root_chars = []
                         self.format = "lines"
+                    elif key == "tts":
+                        self._saw_tts_key = True
+                    elif key not in ("zh", "ja"):
+                        self._saw_other_key = True
                     self._waiting_colon = True
                 else:
                     self._key_chars.append(c)
@@ -949,6 +976,8 @@ class LineScanner:
                 if key in ("zh", "ja") and c == '"':
                     self._saw_flat_line_key = True
                     self.format = "lines"
+                elif key in ("zh", "ja"):
+                    self._saw_other_key = True
                 self._in_other_val = True
                 self._other_obj_depth = 1 if c == "{" else 0
                 self._other_arr_depth = 1 if c == "[" else 0
