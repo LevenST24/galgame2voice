@@ -392,10 +392,95 @@ def test_early_emission() -> None:
     assert result.truncated is False
 
 
+@pytest.mark.parametrize(("zh", "ja", "shown_zh", "shown_ja"), [
+    ("*脸红*笨、笨蛋！", "*照れ*ば、ばか！", "（脸红）笨、笨蛋！", "（照れ）ば、ばか！"),
+    ("*叹气* 真拿你没办法。", "*ため息* しょうがないなぁ。", "（叹气） 真拿你没办法。", "（ため息） しょうがないなぁ。"),
+    ("我*真的*很开心！", "*本当*に嬉しい！", "我真的很开心！", "本当に嬉しい！"),
+    ("2*3*4 等于 24。", "2*3*4は24だよ。", "2*3*4 等于 24。", "2*3*4は24だよ。"),
+])
+def test_validate_line_shows_an_action_in_asterisks_as_one_in_brackets(zh, ja, shown_zh, shown_ja) -> None:
+    # The textbox showed the Markdown asterisks; an action reads as （脸红）, emphasis as its words.
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "shy"})
+    assert line is not None
+    assert (line.zh, line.ja) == (shown_zh, shown_ja)
+
+
+@pytest.mark.parametrize(("zh", "ja", "shown_zh", "shown_ja"), [
+    ("今天*早上*8点，*一定*要来！", "今日は*午前*9時から、*本当*に楽しみ！", "今天早上8点，一定要来！", "今日は午前9時から、本当に楽しみ！"),
+    ("我等了3*个小时*，*脸红*笨蛋！", "3*時間*待ったのに、*照れ*ばか！", "我等了3个小时，（脸红）笨蛋！", "3時間待ったのに、（照れ）ばか！"),
+    ("跑了5*km*，*真的*好累！", "今日は3*D*映画で、*本当*に楽しみ！", "跑了5*km*，真的好累！", "今日は3*D*映画で、本当に楽しみ！"),
+    ("用*Python*3，*脸红*笨蛋！", "2*3=6、*照れ*ばか！", "用*Python*3，（脸红）笨蛋！", "2*3=6、（照れ）ばか！"),
+])
+def test_validate_line_asterisk_spans_adjacent_to_digits_do_not_bridge(zh, ja, shown_zh, shown_ja) -> None:
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "shy"})
+    assert line is not None
+    assert (line.zh, line.ja) == (shown_zh, shown_ja)
+
+
+@pytest.mark.parametrize(("raw", "expected_zh", "expected_ja", "expected_voiced"), [
+    (
+        '{"tts": {"emotion": "shy"}, "chinese": "*脸红*笨、笨蛋！我*真的*很开心！", "japanese": "*照れ*ば、ばか！*本当*に嬉しい！"}',
+        "（脸红）笨、笨蛋！我真的很开心！",
+        "（照れ）ば、ばか！本当に嬉しい！",
+        "*照れ*ば、ばか！*本当*に嬉しい！",
+    ),
+    (
+        "中文：我*真的*很开心！\n日文：*照れ*ば、ばか！*本当*に嬉しい！",
+        "我真的很开心！",
+        "（照れ）ば、ばか！本当に嬉しい！",
+        "*照れ*ば、ばか！*本当*に嬉しい！",
+    ),
+    (
+        "我*真的*很开心！",
+        "我真的很开心！",
+        "我真的很开心！",
+        "我*真的*很开心！",
+    ),
+])
+def test_streaming_parser_legacy_and_plain_replies_show_asterisk_actions(
+    raw, expected_zh, expected_ja, expected_voiced,
+) -> None:
+    from galgame2voice.services.streaming_parser import StreamingBilingualParser
+
+    parser = StreamingBilingualParser()
+    voiced: list[str] = []
+    for idx in range(0, len(raw), 5):
+        _, sentences = parser.feed_chunk(raw[idx : idx + 5])
+        voiced.extend(sentences)
+    zh, ja, remaining = parser.finalize()
+    voiced.extend(remaining)
+    assert parser.line_scanner.format == "unknown"
+    assert (zh, ja) == (expected_zh, expected_ja)
+    assert "".join(voiced) == expected_voiced
+
+
 def test_validate_line_normalizes_emotion_case_and_spacing() -> None:
     line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": " Happy "})
     assert line is not None
     assert line.emotion == "happy"
+    assert not issues
+
+
+@pytest.mark.parametrize(("act", "expected"), [
+    ({"motion": "head_shake"}, {"motion": "head-shake"}),
+    ({"motion": "Lean In"}, {"motion": "lean-in"}),
+    ({"motion": " Nod "}, {"motion": "nod"}),
+    ({"move": "Approach"}, {"move": "approach"}),
+    ({"move": "close-up"}, {"move": "closeup"}),
+    ({"move": "close_up"}, {"move": "closeup"}),
+    ({"fx": "Heart"}, {"fx": "heart"}),
+    ({"fx": ["heart"]}, {"fx": "heart"}),
+    ({"fx": ["glow", "Sparkle"]}, {"fx": "sparkle"}),
+    ({"motion": ["nod"]}, {"motion": "nod"}),
+    ({"move": ["approach"]}, {"move": "approach"}),
+    ({"fx": []}, {"fx": None}),
+    ({"blush": "true"}, {"blush": True}),
+    ({"blush": "False"}, {"blush": False}),
+])
+def test_validate_line_reads_act_words_in_other_spellings(act, expected) -> None:
+    line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": "happy", "act": act})
+    assert line is not None
+    assert line.act == expected
     assert not issues
 
 
@@ -661,6 +746,110 @@ def test_a_flat_line_that_does_not_parse_keeps_it_or_the_lines_after() -> None:
     assert [line.zh for line in trailing_comma.lines] == ["嗯。", "再见。"]
 
 
+def test_one_line_with_an_unpaired_quote_or_brace_keeps_the_lines_after_it() -> None:
+    # 他说“明天见"就走了。 mixes a full-width and an ASCII quote, so the quotes never pair up
+    # again; a missing } after act leaves the element open. Neither should drop the rest.
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    odd_quote = '{"zh": "他说“明天见"就走了。", "ja": "彼は帰った。", "emotion": "gentle"}'
+    open_act = '{"zh": "嗯。", "ja": "うん。", "emotion": "shy", "act": {"face": "smile"}'
+    last = '{"zh": "我们也走吧。", "ja": "私たちも行こう。", "emotion": "gentle"}'
+    for middle, zh in ((odd_quote, "他说“明天见\"就走了。"), (open_act, "嗯。")):
+        raw = '{"tts": {"emotion": "happy"}, "lines": [' + ", ".join((first, middle, last)) + "]}"
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [line.zh for line in result.lines] == ["早上好。", zh, "我们也走吧。"]
+            assert result.lines[2].ja == "私たちも行こう。"
+            assert result.truncated is False
+    # A reply that was cut off still reads as truncated and keeps only the lines that closed.
+    cut = '{"lines": [' + first + ", " + odd_quote + ', {"zh": "我们也走吧。", "ja": "私たちも行こう。"}'
+    _, result = _feed_by_step(cut, 1)
+    assert result.truncated is True
+    assert [line.zh for line in result.lines] == ["早上好。"]
+
+
+def test_open_line_recovery_handles_pretty_json_trailing_tts_chatter_and_key_order() -> None:
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    odd_quote = '{"zh": "他说“明天见"就走了。", "ja": "彼は帰った。", "emotion": "gentle"}'
+    open_act = '{"zh": "嗯。", "ja": "うん。", "emotion": "shy", "act": {"face": "smile"}'
+    last = '{"zh": "我们也走吧。", "ja": "私たちも行こう。", "emotion": "gentle"}'
+
+    # Pretty-printed JSON (newlines/spaces between }, ], }), trailing comma, and top-level array
+    for raw, expected_zh in (
+        (
+            '{\n  "tts": {"emotion": "happy"},\n  "lines": [\n'
+            f"    {first},\n    {odd_quote},\n    {last}\n  ]\n}}",
+            ["早上好。", '他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        (
+            '{\n  "lines": [\n'
+            f"    {first},\n    {open_act},\n    {last},\n  ]\n}}",
+            ["早上好。", "嗯。", "我们也走吧。"],
+        ),
+        (
+            f"[\n  {odd_quote},\n  {last}\n]",
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Missing } on the last line itself
+        (
+            '{"lines": [' + ", ".join((first, open_act)) + "]}",
+            ["早上好。", "嗯。"],
+        ),
+        # Next line starts with "emotion" instead of "zh"/"ja"
+        (
+            '{"lines": ['
+            + odd_quote
+            + ', {"emotion": "happy", "zh": "我们也走吧。", "ja": "私たちも行こう。"}]}',
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Trailing chatter after ]}
+        (
+            '{"lines": [' + ", ".join((odd_quote, last)) + "]}\n希望这个回答对您有帮助！",
+            ['他说“明天见"就走了。', "我们也走吧。"],
+        ),
+        # Two lines with unpaired quotes must not be merged into one hybrid line
+        (
+            '{"lines": ['
+            + ", ".join(
+                (
+                    odd_quote,
+                    '{"zh": "她说“再见"就哭了。", "ja": "彼女は泣いた。", "emotion": "sad"}',
+                    last,
+                )
+            )
+            + "]}",
+            ['他说“明天见"就走了。', '她说“再见"就哭了。', "我们也走吧。"],
+        ),
+    ):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [line.zh for line in result.lines] == expected_zh
+            assert result.truncated is False
+
+    # tts block after lines is preserved alongside recovered lines
+    tts_after = (
+        '{"lines": ['
+        + ", ".join((odd_quote, last))
+        + '], "tts": {"speed": 1.1, "emotion": "happy"}}'
+    )
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(tts_after, step)
+        assert [line.zh for line in result.lines] == ['他说“明天见"就走了。', "我们也走吧。"]
+        assert result.tts == {"speed": 1.1, "emotion": "happy"}
+        assert result.truncated is False
+
+
+def test_open_line_recovery_does_not_clear_truncation_on_bracket_inside_cut_string() -> None:
+    # A normal stream cut off right after ']' or ']}' inside a string must stay truncated.
+    for cut in (
+        '{"lines": [{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "[happy]',
+        '{"lines": [{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "dict = {k: [1]}',
+        '[{"zh": "早上好。", "ja": "おはよう。"}, {"zh": "[happy]',
+    ):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(cut, step)
+            assert result.truncated is True
+            assert [line.zh for line in result.lines] == ["早上好。"]
+
 def test_quotes_in_the_last_japanese_field_keep_that_line_and_the_next() -> None:
     first = '{"zh": "你好。", "ja": "こんにちは。"}'
     quoted = '{"zh": "早上好。", "ja": "彼は"おはよう"と言った。"}'
@@ -811,3 +1000,103 @@ def test_unescaped_quotes_in_long_field_names_are_repaired() -> None:
     _, broken = _feed_by_step('{"lines":[{"chinese":"他说"早上好"就走了。","japanese" "「おはよう」"}]}', None)
     assert broken.lines == []
     assert any("JSON decode error in line 0" in issue for issue in broken.issues)
+
+
+@pytest.mark.parametrize(("zh", "ja", "expected"), [
+    ("芳乃：早上好", "芳乃：おはよう", ("早上好", "おはよう")),
+    ("芳乃: 早", "よしの: おは", ("早", "おは")),
+    ("[芳乃] 早", "[芳乃] おは", ("早", "おは")),
+    ("【芳乃】：早上好", "【よしの】：おはよう", ("早上好", "おはよう")),
+    ("[芳乃]: 早", "[よしの]: おは", ("早", "おは")),
+    ("【芳乃】：", "【よしの】：", ("【芳乃】：", "【よしの】：")),
+    ("早上好", "芳乃：おはよう", ("早上好", "おはよう")),
+    ("将臣：你好", "将臣：こんにちは", ("将臣：你好", "将臣：こんにちは")),
+    ("注意：别动", "注意：動かないで", ("注意：别动", "注意：動かないで")),
+    ("芳乃：十点半见", "10:30に会おう", ("十点半见", "10:30に会おう")),
+    ("芳乃：看这个", "https://example.comを見て", ("看这个", "https://example.comを見て")),
+    ("芳乃：注意：别动", "注意：動かないで", ("注意：别动", "注意：動かないで")),
+    ("芳乃：", "芳乃：", ("芳乃：", "芳乃：")),
+])
+def test_strip_speaker_label_drops_only_the_characters_own_name(zh, ja, expected):
+    from galgame2voice.services.chat_pipelines.line_scanner import strip_speaker_label
+    assert strip_speaker_label(zh, ja, "芳乃") == expected
+
+
+def test_strip_speaker_label_handles_spaced_and_parenthesized_character_names():
+    from galgame2voice.services.chat_pipelines.line_scanner import strip_speaker_label
+    assert strip_speaker_label("朝武 芳乃：早上好", "よしの：おはよう", "朝武 芳乃") == ("早上好", "おはよう")
+    assert strip_speaker_label("安娜 (V2)：你好", "アンナ：こんにちは", "安娜 (V2)") == ("你好", "こんにちは")
+
+
+@pytest.mark.parametrize("tag", ["恥ずかしい", "悲しい", "寂しい", "楽しい", "ツンデレ", "嬉しい", "喜び", "優しく"])
+def test_a_leading_emotion_tag_is_not_shown_or_voiced(tag) -> None:
+    from galgame2voice.utils.japanese_phonetics import normalize_japanese_for_tts
+
+    line, _ = validate_line({"zh": "【害羞】那、那个……", "ja": f"【{tag}】あ、あの……", "emotion": "shy"})
+    assert (line.zh, line.ja, line.emotion) == ("那、那个……", "あ、あの……", "shy")
+    assert tag not in normalize_japanese_for_tts(line.ja)
+
+    # Whole and chunked, as the reply streams in.
+    raw = '{"lines": [{"zh": "[shy] 那、那个……", "ja": "【%s】あ、あの……", "emotion": "shy"}]}' % tag
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(raw, step)
+        assert [(item.zh, item.ja) for item in result.lines] == [("那、那个……", "あ、あの……")]
+
+
+def test_a_leading_emotion_tag_fills_a_missing_emotion() -> None:
+    line, _ = validate_line({"zh": "【伤心】别走……", "ja": "【悲しい】行かないで……"})
+    assert (line.zh, line.ja, line.emotion) == ("别走……", "行かないで……", "sad")
+    # The line's own emotion wins over the tag.
+    line, _ = validate_line({"zh": "【开心】好耶！", "ja": "やった！", "emotion": "tsundere"})
+    assert (line.zh, line.emotion) == ("好耶！", "tsundere")
+
+
+@pytest.mark.parametrize(
+    ("zh", "ja"),
+    [
+        # An inner thought in （） is said, not a tag.
+        ("（好寂寞……）好想见你。", "（寂しい…）会いたいな。"),
+        # A name or a sound in 【】 is not a feeling.
+        ("【芳乃】早上好。", "【芳乃】おはよう。"),
+        ("【叮咚】有人来了。", "【ピンポーン】誰か来た。"),
+        # An inner-voice monologue or title whose text happens to include an emotion word is not a tag.
+        ("【心声：其实我很开心】哼，我就陪你一下吧。", "【心の声：本当はすごく嬉しい】ふん、付き合ってあげるわ。"),
+        ("【愤怒的小鸟】真好玩。", "【おこさまランチ】おいしいよ！"),
+        # Nested or mismatched brackets must not strip up to an inner ） and leave a stray 】.
+        ("【芳乃（微笑）】早上好。", "【芳乃（微笑）】おはよう。"),
+        ("【害羞）那、那个……", "[shy）あ、あの……"),
+    ],
+)
+def test_brackets_that_are_not_an_emotion_tag_are_kept(zh, ja) -> None:
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "gentle"})
+    assert (line.zh, line.ja) == (zh, ja)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"zh": "今天也加油吧！"，"ja": "今日も頑張ろう！", "emotion": "gentle"}',
+        '{"zh": "今天也加油吧！", "ja": "今日も頑張ろう！"，"emotion": "gentle"}',
+        '{"zh": "今天也加油吧！" ， "ja": "今日も頑張ろう！"， "emotion": "gentle"}',
+    ],
+)
+def test_a_full_width_comma_between_fields_keeps_them_apart(bad) -> None:
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    for raw in ('{"tts": {"speed": 1.0}, "lines": [' + first + ", " + bad + "]}", first + "\n" + bad):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [(line.zh, line.ja, line.emotion) for line in result.lines] == [
+                ("早上好。", "おはよう。", "happy"),
+                ("今天也加油吧！", "今日も頑張ろう！", "gentle"),
+            ]
+
+
+def test_a_full_width_comma_inside_a_line_is_kept() -> None:
+    # ，at the end of a value, or before quoted words that look like a field name, stays in the line.
+    raw = '{"zh": "你好，", "ja": "こんにちは，", "emotion": "gentle"}\n{"zh": "他说"好的，"ja"是日语"。", "ja": "うん。"}'
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(raw, step)
+        assert [(line.zh, line.ja) for line in result.lines] == [
+            ("你好，", "こんにちは，"),
+            ('他说"好的，"ja"是日语"。', "うん。"),
+        ]

@@ -10,7 +10,8 @@ import json
 import re
 from typing import Any
 
-from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP
+from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP, strip_leading_emotion_tag
+from galgame2voice.utils.japanese_phonetics import is_spoken_dialogue_inside_brackets
 
 EMOTIONS = ("gentle", "happy", "shy", "tsundere", "cool", "sad", "angry")
 MOTIONS = ("nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back")
@@ -85,6 +86,49 @@ def _strip_markdown_bold(text: str) -> str:
     return _RE_MARKDOWN_BOLD.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), text)
 
 
+# *脸红* or *照れ*: an action in Markdown asterisks, which the textbox would show as typed.
+# The first branch consumes ambiguous alnum*alnum...* spans unchanged so their closing * cannot bridge into a later span.
+_RE_ASTERISK_SPAN = re.compile(
+    r"(?<!\*)\*(?=[^\s*])"
+    r"(?:"
+    r"(?<=[A-Za-z0-9]\*)[A-Za-z0-9]+(?: [A-Za-z0-9]+)*\*(?!\*)"
+    r"|"
+    r"(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r"([^*\s](?:[^*\n]{0,28}[^*\s])?)"
+    r"\*(?!\*)(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r")"
+)
+
+
+def _show_asterisk_span(match: re.Match) -> str:
+    """An action the voice leaves out is shown in brackets; emphasis like *真的* keeps only its words."""
+    inside = match.group(1)
+    if inside is None:
+        return match.group(0)
+    return inside if is_spoken_dialogue_inside_brackets(inside, is_asterisk=True) else f"（{inside}）"
+
+
+def show_asterisk_actions(text: str) -> str:
+    """Shows *脸红* as （脸红） and *真的* as 真的."""
+    return _RE_ASTERISK_SPAN.sub(_show_asterisk_span, text)
+
+
+def _act_word(value: Any, allowed: tuple[str, ...]) -> Any:
+    """Reads Head_Shake, lean in or close-up as head-shake, lean-in and closeup.
+
+    A list such as ["heart"] gives its first allowed word, and an empty list gives None.
+    """
+    if isinstance(value, list):
+        if not value:
+            return None
+        words = [_act_word(item, allowed) for item in value if isinstance(item, str)]
+        return next((word for word in words if word in allowed), value)
+    if not isinstance(value, str):
+        return value
+    word = re.sub(r"[\s_]+", "-", value.strip().lower())
+    return "closeup" if word == "close-up" else word
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -103,7 +147,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = _strip_markdown_bold(raw_zh).strip()
+        zh = show_asterisk_actions(_strip_markdown_bold(raw_zh)).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -116,7 +160,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = _strip_markdown_bold(raw_ja).strip()
+        ja = show_asterisk_actions(_strip_markdown_bold(raw_ja)).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""
@@ -124,6 +168,11 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if len(ja) > 2000:
         ja = ja[:2000]
         issues.append("ja exceeds 2000 characters and was capped")
+
+    # A tag like 【害羞】 / 【恥ずかしい】 before the line would be shown and voiced.
+    tag_emotion_zh, zh = strip_leading_emotion_tag(zh)
+    tag_emotion_ja, ja = strip_leading_emotion_tag(ja)
+    tag_emotion = tag_emotion_zh or tag_emotion_ja
 
     # At least one must be non-empty
     if not zh and not ja:
@@ -139,7 +188,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if normalized_emotion in EMOTIONS:
         emotion = normalized_emotion
     else:
-        emotion = None
+        emotion = tag_emotion
         issues.append(f"invalid or missing emotion: {raw_emotion!r}")
 
     # Validate act
@@ -161,21 +210,26 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
                     else:
                         issues.append(f"invalid act pose: {v!r}")
                 elif k == "motion":
+                    v = _act_word(v, MOTIONS)
                     if v is None or v in MOTIONS:
                         act["motion"] = v
                     else:
                         issues.append(f"invalid act motion: {v!r}")
                 elif k == "move":
+                    v = _act_word(v, MOVES)
                     if isinstance(v, str) and v in MOVES:
                         act["move"] = v
                     else:
                         issues.append(f"invalid act move: {v!r}")
                 elif k == "blush":
+                    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                        v = v.strip().lower() == "true"
                     if isinstance(v, bool):
                         act["blush"] = v
                     else:
                         issues.append(f"invalid act blush: {v!r}")
                 elif k == "fx":
+                    v = _act_word(v, FX)
                     if v is None or v in FX:
                         act["fx"] = v
                     else:
@@ -201,8 +255,72 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
+# A short name label opening a line: 芳乃：, 【芳乃】, 【芳乃】：, [芳乃] or [芳乃]：.
+_RE_LEADING_NAME_LABEL = re.compile(
+    r'^\s*(?:【([^【】]{1,12})】[ \t]*[:：]?|\[([^\[\]]{1,12})\][ \t]*[:：]?|([^\s:：「」『』（）()【】\[\]]{1,12})[ \t]*[:：])\s*'
+)
+
+
+def _match_named_label(text: str, name: str) -> int | None:
+    """Returns slice offset after a leading label matching the character's exact name."""
+    escaped = re.escape(name)
+    match = re.match(
+        rf'^\s*(?:【\s*{escaped}\s*】[ \t]*[:：]?|\[\s*{escaped}\s*\][ \t]*[:：]?|{escaped}[ \t]*[:：])\s*',
+        text,
+    )
+    if not match or not text[match.end():].strip():
+        return None
+    return match.end()
+
+
+def _leading_name_label(text: str) -> tuple[str, int] | None:
+    match = _RE_LEADING_NAME_LABEL.match(text)
+    if not match:
+        return None
+    rest = text[match.end():]
+    if not rest.strip():
+        return None
+    label = next(group for group in match.groups() if group is not None).strip()
+    if match.group(3) is not None and (label.isdigit() or rest.startswith("//")):
+        return None
+    return label, match.end()
+
+
+def strip_speaker_label(zh: str, ja: str, name: str | None) -> tuple[str, str]:
+    """Drops the speaking character's own name written before a line, as in 芳乃：早上好.
+
+    The window already shows who speaks, and the voice would read the name aloud. The
+    Japanese side often spells the name in kana (ムラサメ：), so its label goes too
+    when the Chinese side had one.
+    """
+    name = (name or "").strip()
+    if not name:
+        return zh, ja
+    zh_end = _match_named_label(zh, name)
+    ja_end = _match_named_label(ja, name)
+    zh_named = zh_end is not None
+    if zh_named:
+        zh = zh[zh_end:]
+    if ja_end is not None:
+        ja = ja[ja_end:]
+    elif zh_named:
+        ja_label = _leading_name_label(ja)
+        if ja_label is not None:
+            zh_next = _leading_name_label(zh)
+            if zh_next is None or zh_next[0] != ja_label[0]:
+                ja = ja[ja_label[1]:]
+    return zh, ja
+
+
+_LINE_FIELD_NAMES = "zh|ja|chinese|japanese|emotion|act"
+# Chinese-tuned models type ， instead of , between two fields: "zh": "加油！"，"ja": "頑張ろう！"
+_RE_FULL_WIDTH_FIELD_COMMA = re.compile(rf'(?<!\\)"\s*，\s*(?="(?:{_LINE_FIELD_NAMES})"\s*:)')
+# Where the next reply line starts inside an element that never closed.
+_RE_NEXT_LINE_START = re.compile(rf',\s*(?=\{{\s*"(?:{_LINE_FIELD_NAMES})"\s*:)')
+_RE_ARRAY_CLOSE = re.compile(r"\]")
+_RE_LINES_ROOT_CLOSE = re.compile(r'\](?:\s*,\s*"tts"\s*:\s*(\{[^{}]*\}))?\s*\}')
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|chinese|japanese|emotion)"\s*:\s*"')
-_RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*:)')
+_RE_NEXT_KNOWN_FIELD = re.compile(rf'\s*(?:\}}\s*$|,\s*"(?:{_LINE_FIELD_NAMES})"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
 _RE_BROKEN_NEXT_FIELD = re.compile(
     r'\s*(?:,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*(?!:)'
@@ -243,13 +361,14 @@ def _drop_trailing_commas(raw_json: str) -> str:
 def loads_line_json(raw_json: str) -> Any:
     """Parses one object of the reply, forgiving what models often get wrong.
 
-    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}) and
-    unescaped quotes in zh/ja (他说"早上好") are accepted. Raises ValueError otherwise.
+    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}), a full-width
+    comma between fields ("zh": "好"，"ja": "うん") and unescaped quotes in zh/ja (他说"早上好")
+    are accepted. Raises ValueError otherwise.
     """
     try:
         return json.loads(raw_json, strict=False)
     except ValueError as first_error:
-        candidates = [_drop_trailing_commas(raw_json)]
+        candidates = [_drop_trailing_commas(_RE_FULL_WIDTH_FIELD_COMMA.sub('",', raw_json))]
         candidates.append(repair_line_quotes(candidates[0]))
         for candidate in candidates:
             if candidate == raw_json:
@@ -259,6 +378,39 @@ def loads_line_json(raw_json: str) -> Any:
             except ValueError:
                 continue
         raise first_error
+
+
+def _parses_as_line(raw_json: str) -> bool:
+    """True only if raw_json is already one valid JSON object (without quote-repair merging lines)."""
+    try:
+        json.loads(_drop_trailing_commas(raw_json), strict=False)
+    except ValueError:
+        return False
+    return True
+
+
+def _has_unmatched_array_close(raw_json: str) -> bool:
+    """True when raw_json contains a ']' outside strings with no matching '[' inside it."""
+    in_str = False
+    escaped = False
+    arr_depth = 0
+    for ch in raw_json:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "[":
+            arr_depth += 1
+        elif ch == "]":
+            if arr_depth == 0:
+                return True
+            arr_depth -= 1
+    return False
 
 
 def _escape_inner_quotes(inner: str) -> str:
@@ -373,9 +525,16 @@ class LineScanner:
     lines from streaming LLM responses in O(total length) without regex.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, speaker_name: str | None = None) -> None:
+        self._speaker_name: str | None = speaker_name
         self.orphan_resets: int = 0
         self._reset_state()
+
+    def _record_line(self, line: ScannedLine, emitted_lines: list[ScannedLine]) -> None:
+        if self._speaker_name:
+            line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+        self.lines.append(line)
+        emitted_lines.append(line)
 
     def _reset_state(self) -> None:
         self.format: str = "unknown"
@@ -525,8 +684,7 @@ class LineScanner:
         line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
         self._line_ordinal += 1
         if line is not None:
-            self.lines.append(line)
-            emitted_lines.append(line)
+            self._record_line(line, emitted_lines)
         if line_issues:
             self.issues.extend(line_issues)
 
@@ -772,6 +930,16 @@ class LineScanner:
                     self._elem_obj_depth -= 1
                     if self._elem_obj_depth == 0:
                         raw_json = "".join(self._elem_chars)
+                        if (
+                            (
+                                _RE_NEXT_LINE_START.search(raw_json)
+                                or ("]" in raw_json and _has_unmatched_array_close(raw_json))
+                            )
+                            and not _parses_as_line(raw_json)
+                        ):
+                            # A } went missing, so this "element" swallowed the lines after it
+                            # or the lines' own ]}. finish() splits it back into lines.
+                            return
                         self._in_line_elem = False
                         self._elem_chars = []
                         parsed_ok = False
@@ -787,8 +955,7 @@ class LineScanner:
 
                         self._line_ordinal += 1
                         if line is not None:
-                            self.lines.append(line)
-                            emitted_lines.append(line)
+                            self._record_line(line, emitted_lines)
                         if line_issues:
                             self.issues.extend(line_issues)
         elif self._in_non_obj_elem:
@@ -1017,10 +1184,85 @@ class LineScanner:
             elif c == "}":
                 self._phase = 3
 
+    def _recover_open_line_elem(self) -> bool:
+        """Salvages the lines inside an element whose quotes or braces never balanced.
+
+        One line like {"zh": "他说“明天见"就走了。"} leaves the quotes unpaired for the rest of
+        the reply, so every later line lands in the same open element. Splitting it where the
+        next line starts keeps those lines. Only a reply that visibly ended (] or ]}) is
+        salvaged: one that was cut off keeps just the lines that closed. Returns True if salvaged.
+        """
+        raw = "".join(self._elem_chars)
+        close_re = _RE_ARRAY_CLOSE if self._root_is_array else _RE_LINES_ROOT_CLOSE
+        matches = list(close_re.finditer(raw))
+        if not matches:
+            return False
+
+        for match in reversed(matches[-8:]):
+            trailing = raw[match.end() :]
+            if trailing.startswith('"'):
+                continue
+            body = raw[: match.start()].strip()
+            if body.endswith(","):
+                body = body[:-1].rstrip()
+            if not body:
+                continue
+            if trailing.strip().rstrip("`").strip() and not body.endswith("}"):
+                continue
+
+            parsed_objs: list[Any | None] = []
+            for piece in _RE_NEXT_LINE_START.split(body):
+                piece = piece.strip()
+                obj = None
+                for closing in ("", "}", "}}"):
+                    try:
+                        obj = loads_line_json(piece + closing)
+                        break
+                    except ValueError:
+                        continue
+                parsed_objs.append(obj)
+
+            # The last piece before the closing ] / ]} must parse; otherwise this ] / ]}
+            # was inside an unclosed string of a truncated reply.
+            if not parsed_objs or parsed_objs[-1] is None:
+                continue
+
+            tts_raw = None if self._root_is_array else match.group(1)
+            if tts_raw is not None and self.tts is None:
+                try:
+                    tts_obj = loads_line_json(tts_raw)
+                    if isinstance(tts_obj, dict):
+                        self.tts = tts_obj
+                    else:
+                        self.issues.append(f"tts must be a dict, got {type(tts_obj).__name__}")
+                except Exception as e:
+                    self.issues.append(f"failed to parse tts JSON: {e}")
+
+            self._in_line_elem = False
+            self._elem_chars = []
+            self.trailing_text = trailing
+            for obj in parsed_objs:
+                if obj is None:
+                    self.issues.append(f"JSON decode error in line {self._line_ordinal}: element never closed")
+                    self._line_ordinal += 1
+                    continue
+                line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
+                self._line_ordinal += 1
+                if line is not None:
+                    if self._speaker_name:
+                        line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+                    self.lines.append(line)
+                self.issues.extend(line_issues)
+            return True
+        return False
+
     def finish(self) -> ScanResult:
         """
         Completes the scan and returns a ScanResult.
         """
+        if self._phase != 3 and self._in_lines and self._in_line_elem and self.format == "lines":
+            if self._recover_open_line_elem():
+                self._phase = 3
         if self._phase == 3:
             truncated = False
         elif self._phase == 0:

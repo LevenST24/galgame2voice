@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from starlette.requests import ClientDisconnect
 
-from galgame2voice.services.character_identity import identity_key
+from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
@@ -28,7 +28,7 @@ from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.sse import format_sse_frame
 from galgame2voice.utils.active_turns import begin_turn, end_turn
 from galgame2voice.utils.async_tasks import await_protected, cancel_and_drain
@@ -164,7 +164,7 @@ async def sse_event_formatter(
         logger.info("SSE client disconnected from stream.")
     except Exception as exc:
         logger.error("Error during SSE streaming: %s", exc, exc_info=True)
-        safe_err = sanitize_error_detail(exc)
+        safe_err = describe_database_write_error(exc) or sanitize_error_detail(exc)
         err_data = json.dumps({"error": safe_err or "Streaming encountered an internal error"}, ensure_ascii=False)
         yield f"event: error\ndata: {err_data}\n\n"
     finally:
@@ -376,6 +376,18 @@ class ChatImportRequest(BaseModel):
         return self
 
 
+async def _profile_id_for_backup_character(profile_rows: list[Any], character_name: str) -> int | None:
+    """A backup made before a pack rename names the character by a name the pack now keeps in ``aliases``."""
+    # CharacterManager.get_character treats "default" as the default-pack sentinel, not an alias.
+    if identity_key(character_name) == "default":
+        return None
+    try:
+        profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, profile_rows, character_name)
+    except AmbiguousProfileName:
+        return None
+    return int(profile["id"]) if profile is not None else None
+
+
 @router.post("/api/chat/import", summary="Import chat history into new sessions atomically")
 async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     """Restore model context as well as browser display, without overwriting IDs."""
@@ -397,6 +409,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             # Profile IDs are installation-specific; restore binding only when
             # exactly one local voice profile matches the exported character name.
             char_key = identity_key(session.character_name or "")
+            if char_key and char_key not in profiles_by_name:
+                profiles_by_name[char_key] = await _profile_id_for_backup_character(profile_rows, session.character_name)
             voice_profile_id = profiles_by_name.get(char_key) if char_key else None
             settings = {**session.settings, "voiceProfileId": voice_profile_id}
             if voice_profile_id is None and session.character_name:

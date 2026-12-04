@@ -77,6 +77,21 @@ class TestDialogueProsodyNormalization:
         assert normalize_dialogue_prosody(raw) == expected
 
 
+@pytest.mark.parametrize("is_first_chunk", [False, True])
+@pytest.mark.parametrize(("text", "expected"), [
+    ("「待って！」と言ったのに。", ["「待って！」と言ったのに。"]),
+    ("あなたが「好き！」って言ってくれたから。嬉しかった。", ["あなたが「好き！」って言ってくれたから。", "嬉しかった。"]),
+    ("「ほんと？」とか聞かないで。", ["「ほんと？」とか聞かないで。"]),
+    ("「えっ？」 ってなるよね", ["「えっ？」 ってなるよね"]),
+    ("「ありがとう！」とても嬉しかった。", ["「ありがとう！」", "とても嬉しかった。"]),
+    ("「おはよう！」「今日もいい天気だね。」", ["「おはよう！」", "「今日もいい天気だね。」"]),
+    ("「おはよう！」\nともだちが来たよ。", ["「おはよう！」", "ともだちが来たよ。"]),
+])
+def test_quoted_speech_stays_with_its_verb(text, expected, is_first_chunk):
+    # 「待って！」と言った is one sentence; voicing と言った on its own sounds cut off.
+    assert split_japanese_sentences(text, is_first_chunk=is_first_chunk) == expected
+
+
 class TestModalParticlesPattern:
     """Verifies modal particles regex correctly detects sentence-ending particles and soft connectors."""
 
