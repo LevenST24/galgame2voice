@@ -30,6 +30,7 @@ from galgame2voice.adapters.base import (
 from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError, is_out_of_balance
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
+from galgame2voice.utils.error_diagnostics import retry_delay_from_body
 
 logger = logging.getLogger("galgame2voice.adapters.llm.openai")
 
@@ -321,7 +322,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     error_body = await response.aread()
                 finally:
                     await aclose_stream_context(stream_ctx)
-                retry_after = parse_retry_after(response.headers)
+                retry_after = parse_retry_after(response.headers) or retry_delay_from_body(
+                    error_body.decode("utf-8", errors="ignore")
+                )
                 out_of_balance = response.status_code == 429 and is_out_of_balance(
                     error_body.decode("utf-8", errors="ignore")
                 )
