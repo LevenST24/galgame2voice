@@ -3,7 +3,6 @@ from contextlib import closing
 import json
 import sqlite3
 import wave
-from contextlib import closing
 from types import SimpleNamespace
 
 from fastapi import HTTPException

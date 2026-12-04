@@ -659,3 +659,24 @@ async def test_chat_stream_passes_the_resend_flag_to_the_turn(monkeypatch, body)
         chat_router.ChatRequest(prompt="继续", session_id="resend-flag", **body), None,
     )
     assert captured["resend"] is body.get("resend", False)
+
+
+async def test_drain_active_services_closes_chat_service_caches_and_session_manager(tmp_path):
+    """App shutdown drains an active ChatService, its TTS cache manager, and its SessionManager."""
+    from galgame2voice import main as main_module
+    from galgame2voice.services.tts_cache_manager import TtsCacheManager
+
+    db = tmp_path / "drain.db"
+    await init_db(db)
+    cache = TtsCacheManager(cache_dir=tmp_path / "cache", db_path=str(db))
+    service = ChatService(
+        db_path=db,
+        tts_service=SimpleNamespace(cache_manager=cache, aclose=AsyncMock()),
+    )
+    service.session_manager._table_name = "messages"
+    chat_router.set_chat_service(service)
+    try:
+        await main_module._drain_active_services()
+    finally:
+        chat_router.set_chat_service(None)
+    assert service.session_manager._table_name is None

@@ -516,3 +516,21 @@ async def test_corrupt_or_truncated_wav_cache_is_discarded_and_recovers(temp_db_
     assert (await mgr.get_file(key))[2] == len(valid_wav)
     assert (await mgr.get(key))[0] == valid_wav
     await mgr.aclose()
+
+
+def test_touch_throttle_hard_cap_prunes_oldest_fresh_entries(tmp_path):
+    """Under high key churn within 60s, the throttle map drops expired keys and prunes oldest fresh entries."""
+    mgr = TtsCacheManager(cache_dir=tmp_path / "cache", db_path=str(tmp_path / "tts.db"), max_mem_entries=32)
+    now = time.time()
+    mgr._touch_throttle["stale"] = now - 120.0
+    for i in range(132):
+        mgr._touch_throttle[f"k{i}"] = now - 10.0 + i * 0.01
+
+    assert mgr._throttle_touch("brand_new") is True
+    assert "stale" not in mgr._touch_throttle
+    assert "brand_new" in mgr._touch_throttle
+    assert len(mgr._touch_throttle) == 129
+    for i in range(4):
+        assert f"k{i}" not in mgr._touch_throttle
+    for i in range(4, 132):
+        assert f"k{i}" in mgr._touch_throttle
