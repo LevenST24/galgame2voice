@@ -148,8 +148,9 @@ docker compose up -d --build
 
 然后打开 <http://127.0.0.1:8080>。容器默认开启访问令牌：首次启动会生成令牌并写入 `./data/.console_token`，也可以通过环境变量 `GALGAME2VOICE_CONSOLE_TOKEN` 指定。
 
-- GPT-SoVITS 运行在宿主机时，在 `docker-compose.yml` 中取消注释 `GPT_SOVITS_BASE_URL=http://host.docker.internal:9880`。
+- GPT-SoVITS 运行在宿主机时，在 `docker-compose.yml` 中取消注释 `GPT_SOVITS_BASE_URL=http://host.docker.internal:9880`。语音引擎按文件路径读取模型和参考音频，宿主机上的引擎必须能在与容器相同的路径（如 `/app/characters/...`）读到这些文件，否则没有语音。
 - `docker-compose.yml` 会把当前目录下的 `data`、`audio`、`logs`、`characters` 挂载进容器，并以只读方式挂载 `backgrounds`；角色包直接放进宿主机的 `./characters`，背景包放进 `./backgrounds` 即可。容器以 UID 1000 运行，宿主机用户 ID 不同时，请按 `Dockerfile` 中的说明重新构建。
+- 容器默认使用北京时间（`Asia/Shanghai`），每日好感度上限在本地零点重置，备份和日志按本地时间命名。在其他时区游玩时，在 `.env` 中设置 `TZ`（如 `TZ=Asia/Tokyo`）后重新执行 `docker compose up -d`。
 
 ## 第一次使用
 
@@ -265,8 +266,8 @@ python -m galgame2voice.main doctor --json     # 机器可读，方便贴进 iss
 | `GALGAME2VOICE_HOST` / `GALGAME2VOICE_PORT` | ✓ | `127.0.0.1` / `8080` | 监听地址和端口。`python -m galgame2voice.main`、启动脚本、便携版和 Docker 都会读取；启动参数 `--host` / `--port` 优先 |
 | `GALGAME2VOICE_AUTH_DISABLED` | ✓ | `1` | 设为 `0` 启用访问令牌。本机默认免令牌，Docker 默认开启 |
 | `GALGAME2VOICE_CONSOLE_TOKEN` | ✓ | 自动生成 | 访问令牌；留空时首次启动生成并写入 `data/.console_token` |
-| `GALGAME2VOICE_AUDIO_RETENTION_MINUTES` | ✓ | `30` | 临时合成音频保留时间（分钟）的初始值，只在首次启动建立数据库时写入；之后以网页「语音服务」中的「音频缓存保留时间」为准 |
-| `GALGAME2VOICE_PRIVACY_MODE` | ✓ | `false` | 关闭语音缓存：合成结果不写入也不复用磁盘缓存 |
+| `GALGAME2VOICE_AUDIO_RETENTION_MINUTES` | ✓ | `30` | 临时合成音频保留时间（分钟）的初始值，只在首次启动建立数据库时写入；之后以网页「语音服务」中的「临时语音保留时间」为准；语音缓存和重新生成的台词固定保留 7 天，供「对话记录」重播 |
+| `GALGAME2VOICE_PRIVACY_MODE` | ✓ | `false` | 关闭语音缓存：合成结果不写入也不复用磁盘缓存，网页也不把合成语音存进浏览器缓存（麦克风录音照常保存） |
 | `GALGAME2VOICE_LOG_LEVEL` | ✓ | `INFO` | 日志级别：`DEBUG`、`INFO`、`WARNING`、`ERROR` 或 `CRITICAL`，不区分大小写；无法识别时按 `INFO` 记录，并在日志开头提示 |
 | `GALGAME2VOICE_ENABLE_DOCS` | ✓ | `false` | 开放 `/docs`、`/redoc` 接口文档和 `/openapi.json`；关闭时三者都不提供 |
 | `GALGAME2VOICE_SKIP_MEM_CHECK` | ✓ | | 设为 `1` 跳过切换角色前的内存检查；`0`、`false` 或留空时照常检查。系统环境变量优先于 `.env` |

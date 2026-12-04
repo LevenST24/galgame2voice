@@ -74,6 +74,7 @@ async def get_config() -> dict[str, Any]:
         active_provider = await crud.get_active_provider(conn, mask=True)
 
         settings_dict = settings.model_dump()
+        from galgame2voice.config import get_settings
         from galgame2voice.utils.precision import resolve_env_precision
         env_prec = resolve_env_precision()
         if env_prec is not None:
@@ -83,6 +84,8 @@ async def get_config() -> dict[str, Any]:
             "status": "ok",
             "settings": settings_dict,
             "active_provider": active_provider.model_dump() if active_provider else None,
+            # The page keeps generated voice out of browser storage in privacy mode.
+            "privacy_mode": bool(get_settings().privacy_mode),
         }
 
 
@@ -152,7 +155,7 @@ async def _apply_sovits_url_update(new_sovits_url: str | None) -> dict[str, Any]
 
 _SETTING_LABELS: dict[str, str] = {
     "gpt_sovits_url": "语音引擎地址",
-    "audio_retention_minutes": "音频缓存保留时间（分钟）",
+    "audio_retention_minutes": "临时语音保留时间（分钟）",
     "audio_cleanup_interval_sec": "音频清理间隔（秒）",
     "speed_factor": "语速",
     "temperature": "温度",

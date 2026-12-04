@@ -91,6 +91,13 @@ let disarmPending = () => {};
 
 export function renderSessionList(container, { sessions, activeId, onSelect, onDelete }) {
   disarmPending();
+  // The redraw removes the focused row, and focus would fall to <body>, out of reach of
+  // the drawer's Esc and Tab. Put it back on the same row (or its 删除), else a neighbour.
+  const focused = /** @type {HTMLElement | null} */ (document.activeElement);
+  const focusedId = focused && container.contains(focused)
+    ? /** @type {HTMLElement | null} */ (focused?.closest('.session-item'))?.dataset.id : undefined;
+  const focusedOnDelete = Boolean(focused?.classList.contains('si-del'));
+  const oldIds = focusedId ? [...container.querySelectorAll('.session-item')].map(item => item.dataset.id) : [];
   container.innerHTML = '';
   const frag = document.createDocumentFragment();
   sessions.forEach((s, idx) => {
@@ -156,6 +163,14 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
     frag.appendChild(item);
   });
   container.appendChild(frag);
+  if (!focusedId) return;
+  const rows = new Map([...container.querySelectorAll('.session-item')].map(item => [item.dataset.id, item]));
+  const at = oldIds.indexOf(focusedId);
+  const same = rows.get(focusedId);
+  const near = [...oldIds.slice(at + 1), ...oldIds.slice(0, at).reverse()].find(id => rows.has(id));
+  const target = same ? (focusedOnDelete ? same.querySelector('.si-del') : same) : rows.get(near);
+  /** @type {HTMLElement | null | undefined} */ (target
+    || container.closest('[role="dialog"]')?.querySelector('button, [tabindex]'))?.focus();
 }
 
 const TRANSIENT_DIAGNOSTIC_CODES = new Set([

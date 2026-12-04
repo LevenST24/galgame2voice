@@ -7,6 +7,7 @@ and parses inline Japanese furigana brackets before sending text to GPT-SoVITS.
 import re
 import unicodedata
 
+from galgame2voice.utils.japanese_marks import drop_quote_marks, read_middle_dots, read_wave_dash
 from galgame2voice.utils.japanese_numbers import spell_out_japanese_numbers
 
 # ============================================================================
@@ -130,7 +131,7 @@ CHINESE_STAGE_CUE_EXACT_SET = {
     "叹气", "叹息", "叹了口气", "长叹一声", "长舒一口气", "深吸一口气", "深呼吸", "深吸气",
     "轻叹", "轻咳", "咳嗽", "干咳", "倒吸一口凉气", "抽泣", "啜泣", "哽咽",
     # 笑容与喜悦
-    "微笑", "微微一笑", "轻笑", "浅笑", "抿嘴一笑", "噗嗤一笑", "扑哧一笑", "会心一笑",
+    "微笑", "微微一笑", "轻轻一笑", "轻笑", "浅笑", "抿嘴一笑", "噗嗤一笑", "扑哧一笑", "会心一笑",
     "苦笑", "傻笑", "偷笑", "冷笑", "嗤笑", "大笑", "哈哈大笑", "笑逐颜开", "莞尔一笑",
     "眉开眼笑", "笑容满面", "忍俊不禁", "笑嘻嘻", "笑眯眯", "喜极而泣", "轻声笑",
     # 害羞与神态
@@ -188,7 +189,7 @@ STAGE_CUE_EMOTION_MAP: dict[str, str] = {
     "悲伤": "sad", "难过": "sad", "伤心": "sad", "哭泣": "sad", "ため息": "sad", "溜息": "sad",
     "sigh": "sad", "sighs": "sad", "crying": "sad", "sob": "sad", "sobs": "sad", "tears": "sad",
     # angry
-    "生气": "angry", "愤怒": "angry", "跺脚": "angry", "瞪": "angry", "怒": "angry",
+    "生气": "angry", "愤怒": "angry", "恼怒": "angry", "跺脚": "angry", "瞪": "angry", "怒": "angry",
     "angry": "angry", "furious": "angry",
     # cool
     "冷淡": "cool", "冷静": "cool", "冷漠": "cool", "平静": "cool", "高冷": "cool",
@@ -200,16 +201,19 @@ STAGE_CUE_EMOTION_MAP: dict[str, str] = {
 }
 
 
-_RE_BRACKET_STRIP_EDGES = re.compile(r"^[（(【\[〖〔*]+|[)）】\]〖〔*]+$")
-_RE_PUNCT_ELLIPSIS_STRIP = re.compile(r'[。！？!?….~〜 　\-\*]+')
+_RE_BRACKET_STRIP_EDGES = re.compile(r"^[（(【\[〖〔*＊]+|[)）】\]〖〔*＊]+$")
+_RE_PUNCT_ELLIPSIS_STRIP = re.compile(r'[。！？!?….~〜 　\-\*＊]+')
 _RE_EMOTION_CANDIDATE_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 _RE_TERMINAL_PUNCT_CHECK = re.compile(r'[。！？!?…]')
 _RE_SENTENCE_END_PUNCT = re.compile(r'[。！？!?]')
-_RE_ACTION_ASTERISK = re.compile(r'(?<!\*)\*([^*]{1,35})\*(?!\*)')
-_RE_BRACKET_CUES = re.compile(r'[（\(\[【〖〔\*]([^）\)\]】〗〕\*]{1,30})[）\)\]】〗〕\*]')
+_RE_ACTION_ASTERISK = re.compile(r'(?<![*＊])([*＊])([^*＊]{1,35})\1(?![*＊])')
+_RE_BRACKET_CUES = re.compile(
+    r'[（\(\[【〖〔]([^）\)\]】〗〕]{1,30})[）\)\]】〗〕]|(?<![*＊])([*＊])([^*＊]{1,30})\2(?![*＊])'
+)
 VOCAL_CHAR_PATTERN = re.compile(
     r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]'
 )
+_RE_HAS_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]')
 _RE_HAS_CJK_OR_KANA = re.compile(r'[\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]')
 # Half-width katakana with its punctuation and sound marks (U+FF61-FF9F).
 _RE_HALFWIDTH_KATAKANA_RUN = re.compile(r'[\uff61-\uff9f]+')
@@ -225,7 +229,7 @@ def widen_halfwidth_katakana(text: str) -> str:
 _RE_LATIN_WORD_OR_NUM = re.compile(r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]{2,}')
 _RE_MARKDOWN_LINK = re.compile(r'\[([^\[\]]+)\]\(\s*https?://[^)\s]+\s*\)', re.IGNORECASE)
 _RE_URL = re.compile(r'https?://[^\s<>()（）\[\]【】「」『』、。，！？!?]+', re.IGNORECASE)
-_RE_MARKDOWN_DECORATION = re.compile(r'\*\*|__|'+r'`+')
+_RE_MARKDOWN_DECORATION = re.compile(r'\*\*|＊＊|__|'+r'`+')
 _JA_WORD = r'[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005]'
 _RE_JAPANESE_LAUGH_W = re.compile(
     r'(?:(?<=[\u3041-\u3096\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\u30fc\u3005\u3007。！？!?…～〜~、，,」』])|(?<=^))'
@@ -260,6 +264,11 @@ def has_vocal_text(text: str | None) -> bool:
     return bool(VOCAL_CHAR_PATTERN.search(text))
 
 
+def has_kana(text: str | None) -> bool:
+    """Returns True if text holds hiragana or katakana, the mark of written Japanese."""
+    return bool(text and _RE_HAS_KANA.search(text))
+
+
 def _strip_japanese_laugh_w(text: str) -> str:
     """Drops net laughter (w, www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
     cleaned = text
@@ -268,6 +277,16 @@ def _strip_japanese_laugh_w(text: str) -> str:
         if updated == cleaned:
             return cleaned
         cleaned = updated
+
+
+# An emoticon written without brackets: >_<, ＞＜, ＞//＜, ^^, ^_^;, ＾ω＾, T_T, ;;.
+# The engine has no symbol for >, <, ^, _ or ;, so each would reach it as an unknown token.
+_RE_BARE_EMOTICON = re.compile(
+    r"(?:[>＞][_＿・ω﹏.\-/／]{0,3}[<＜]"
+    r"|[\^＾][_＿・ωoO.\-]?[\^＾]"
+    r"|(?<![A-Za-z\uff21-\uff3a\uff41-\uff5a])[TＴ][_＿.][TＴ](?![A-Za-z\uff21-\uff3a\uff41-\uff5a]))[;；]*"
+    r"|[;；]{2,}"
+)
 _RE_MULTI_SPACE = re.compile(r'[ \t]{2,}')
 
 _BRACKET_OPEN_CLOSE = [('（', '）'), ('(', ')'), ('【', '】'), ('[', ']'), ('〖', '〗'), ('〔', '〕')]
@@ -400,7 +419,11 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     if len(c_bare) <= 15 and not _RE_KANA.search(c_bare) and _RE_ZH_MANNER_DIRECTION.search(c_bare):
         return False
     # A Chinese gloss in a Japanese line: こんにちは（你好）, ありがとう（中文：谢谢）.
-    if not _RE_KANA.search(c_bare) and _RE_ZH_ONLY_CHAR.search(normalize_galgame_names_and_readings(c_bare)):
+    if (
+        not is_asterisk
+        and not _RE_KANA.search(c_bare)
+        and _RE_ZH_ONLY_CHAR.search(normalize_galgame_names_and_readings(c_bare))
+    ):
         return False
 
     # If it matches common Chinese stage direction action verbs and modifier suffixes
@@ -541,7 +564,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
 
     # 1. Clean Markdown action asterisks e.g. *sighs*, *blushes*, *叹气*, *脸红*, and unwrap *emphasis*
     def _replace_asterisk(m: re.Match) -> str:
-        inside = m.group(1).strip()
+        inside = m.group(2).strip()
         if _RE_INNER_VOICE_LABEL_START.match(inside):
             monologue = _RE_INNER_VOICE_LABEL_START.sub('', inside).strip()
             return monologue if has_vocal_text(monologue) else ""
@@ -565,6 +588,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     # 3. Drop unbracketed inner-voice labels, stray brackets, and Japanese laugh w's after kaomoji removal
     cleaned = _RE_INNER_VOICE_LABEL.sub('', cleaned)
     cleaned = cleaned.translate(str.maketrans('', '', '（）()【】[]〖〗〔〕'))
+    cleaned = _RE_BARE_EMOTICON.sub('', cleaned)
     cleaned = _strip_japanese_laugh_w(cleaned)
     cleaned = _RE_MULTI_SPACE.sub(' ', cleaned)
     return cleaned.strip()
@@ -582,9 +606,13 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 
     inferred_emotion: str | None = None
 
-    # Scan bracketed contents and asterisks to infer emotion
-    bracket_cues = _RE_BRACKET_CUES.findall(text)
-    for raw_cue in bracket_cues:
+    # Scan bracketed contents and asterisks (half-width or full-width) to infer emotion
+    matches = list(_RE_BRACKET_CUES.finditer(text))
+    if matches:
+        from galgame2voice.services.emotion_classifier import _is_negated_tag
+
+    for match in matches:
+        raw_cue = match.group(1) if match.group(1) is not None else match.group(3)
         cue = _RE_BRACKET_STRIP_EDGES.sub('', raw_cue.strip()).strip()
         cue_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', cue).strip()
         # Direct match in map
@@ -592,10 +620,13 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
             inferred_emotion = STAGE_CUE_EMOTION_MAP[cue_bare]
             break
         # Substring match in map
+        cue_lower = cue.lower()
         for k, v in STAGE_CUE_EMOTION_MAP.items():
             if k in cue_bare:
-                inferred_emotion = v
-                break
+                tag = cue_lower if k in cue_lower else cue_bare.lower()
+                if not _is_negated_tag(tag, k):
+                    inferred_emotion = v
+                    break
         if inferred_emotion:
             break
 
@@ -612,6 +643,18 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 INLINE_FURIGANA_PATTERN = re.compile(
     r'([一-龥々]+)[（\(]([ぁ-んァ-ヶー]+)[）\)]'
 )
+# Furigana over a word with okurigana: 待って（まって）, 行こう（いこう）. The reading covers the
+# kana after the kanji too, so it ends with them.
+INLINE_OKURIGANA_FURIGANA_PATTERN = re.compile(r'([一-龥々]+)([ぁ-ん]{1,4})[（\(]([ぁ-ん]+)[）\)]')
+# Particles that follow a kanji noun and must not be mistaken for okurigana before a parenthetical aside.
+_OKURIGANA_PARTICLES = frozenset({
+    "は", "が", "を", "と", "の", "で", "へ", "や", "に", "も",
+    "から", "まで", "より", "だけ", "でも", "ほど", "など", "こそ", "さえ", "すら",
+    "には", "では", "とは", "にも", "への",
+})
+# Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
+# base is the kanji run before 《.
+INLINE_RUBY_PATTERN = re.compile(r'[|｜]([^|｜《》\s]{1,20})《([ぁ-んァ-ヶー]+)》|([一-龥々]+)《([ぁ-んァ-ヶー]+)》')
 
 # Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
 # (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)
@@ -763,6 +806,8 @@ def normalize_japanese_furigana(text: str) -> str:
     Substitutes inline furigana bracket patterns with the target kana pronunciation.
     e.g., "乃愛（のあ）" -> "のあ"
           "李空(りく)" -> "りく"
+          "乃愛《のあ》" / "｜本気《マジ》" -> "のあ" / "マジ"
+          "待って（まって）" -> "まって"
     Preserves preceding kanji when the bracket is not spoken dialogue
     (a stage cue or laugh such as 先生（ふふっ）, 先生（うふふっ）)
     or the reading is shorter than the preceding kanji run
@@ -780,6 +825,24 @@ def normalize_japanese_furigana(text: str) -> str:
             return kana
         return kanji
 
+    def _replace_ruby(match: re.Match) -> str:
+        # The base is read as its ruby, so keep only one of them: 乃愛《のあ》 is のあ, not のあのあ.
+        if match.group(1) is not None:
+            return match.group(2)
+        kanji, kana = match.group(3), match.group(4)
+        return kana if len(kanji) <= len(kana) else kanji
+
+    def _replace_okurigana_furigana(match: re.Match) -> str:
+        # 待って（まって） is まって, not 待ってまって. Anything else is left for the bracket cleaner.
+        kanji, okurigana, reading = match.group(1), match.group(2), match.group(3)
+        if okurigana in _OKURIGANA_PARTICLES or not is_spoken_dialogue_inside_brackets(reading):
+            return match.group(0)
+        if reading.endswith(okurigana) and len(kanji) <= len(reading) - len(okurigana):
+            return reading
+        return match.group(0)
+
+    text = INLINE_RUBY_PATTERN.sub(_replace_ruby, text)
+    text = INLINE_OKURIGANA_FURIGANA_PATTERN.sub(_replace_okurigana_furigana, text)
     return INLINE_FURIGANA_PATTERN.sub(_replace_furigana, text)
 
 
@@ -794,6 +857,30 @@ def normalize_galgame_names_and_readings(text: str) -> str:
     for pattern, replacement in GALGAME_PHONETIC_REPLACEMENTS:
         result = pattern.sub(replacement, result)
     return result
+
+
+# Marks with no reading (♪, ☆, ♡, the blush mark ///, emoji) reach the engine as unknown
+# tokens and can come out as a glitch. Between two words they become a short pause.
+_UNSPOKEN_DECORATION_UNIT = (
+    r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?'
+    r'(?:\u200d[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?)*|\ufe0f)'
+)
+_RE_UNSPOKEN_DECORATION = re.compile(
+    rf'{_UNSPOKEN_DECORATION_UNIT}(?:[ \t]*{_UNSPOKEN_DECORATION_UNIT})*'
+)
+_WORD_TRAILING_MARKS = "ー々〜～"
+
+
+def _drop_unspoken_decoration(text: str) -> str:
+    def _replace(m: re.Match) -> str:
+        before = text[:m.start()].rstrip()
+        after = text[m.end():].lstrip()
+        before_stem = before.rstrip(_WORD_TRAILING_MARKS)
+        if before_stem and after and has_vocal_text(before_stem[-1]) and has_vocal_text(after[0]):
+            return "、"
+        return ""
+
+    return _RE_UNSPOKEN_DECORATION.sub(_replace, text)
 
 
 def normalize_japanese_for_tts(text: str) -> str:
@@ -818,6 +905,14 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
+    # 5. Symbols nobody reads aloud
+    s = _drop_unspoken_decoration(s)
+    s = _strip_japanese_laugh_w(s)
+    s = _RE_MULTI_SPACE.sub(" ", s)
+    s = normalize_galgame_names_and_readings(s)
+    s = read_wave_dash(s)
+    s = drop_quote_marks(s)
+    s = read_middle_dots(s)
     return s.strip()
 
 

@@ -6,7 +6,7 @@ import { requestJson } from '../request.js';
  */
 
 /**
- * @typedef {'ready' | 'pending' | 'unavailable' | 'gone' | 'ambiguous'} TurnReplyProtocolStatus
+ * @typedef {'ready' | 'pending' | 'unanswered' | 'unavailable' | 'gone' | 'ambiguous'} TurnReplyProtocolStatus
  */
 
 /**
@@ -19,7 +19,7 @@ import { requestJson } from '../request.js';
 
 /**
  * @typedef {object} TurnReplyNonReadyPayload
- * @property {'pending' | 'unavailable' | 'gone' | 'ambiguous'} status
+ * @property {'pending' | 'unanswered' | 'unavailable' | 'gone' | 'ambiguous'} status
  * @property {string} session_id
  * @property {number} user_message_id
  * @property {number} [message_id]
@@ -31,6 +31,7 @@ import { requestJson } from '../request.js';
 
 /**
  * @typedef {{ status: 'ready', messageId: number, data: TurnReplyReadyPayload & Record<string, any> }} TurnReplyReadyResult
+ * @typedef {{ status: 'unanswered' }} TurnReplyUnansweredResult 服务端只有提问、没有回复，且不会再有
  * @typedef {{ status: 'unavailable' | 'gone' | 'ambiguous' | 'aborted', reason?: string }} TurnReplyFailureOutcome
  * @typedef {TurnReplyReadyResult | TurnReplyFailureOutcome} TurnReplyReconcileOutcome
  */
@@ -59,10 +60,10 @@ const DEFAULT_DELAY_MS = 300;
 
 /**
  * 具有时限与退避的有界中断回复身份查询
- * 按固定协议处理 ready/pending/unavailable/gone/ambiguous
+ * 按固定协议处理 ready/pending/unanswered/unavailable/gone/ambiguous
  *
  * @param {ResolveTurnReplyIdentityParams} params
- * @returns {Promise<TurnReplyReadyResult>}
+ * @returns {Promise<TurnReplyReadyResult | TurnReplyUnansweredResult>}
  */
 export async function resolveTurnReplyIdentity({
   sessionId,
@@ -135,6 +136,11 @@ export async function resolveTurnReplyIdentity({
           messageId: data.message_id,
           data,
         };
+      }
+
+      if (data.status === 'unanswered') {
+        checkCurrent?.();
+        return { status: 'unanswered' };
       }
 
       if (data.status === 'gone') {

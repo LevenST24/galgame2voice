@@ -748,3 +748,36 @@ async def test_missing_voice_model_or_reference_points_to_real_ui_actions(repair
     r1 = await repair.client.post("/api/voice/regenerate-line", json={**repair.body, "voice_profile_id": no_model.id})
     r2 = await repair.client.post("/api/voice/regenerate-line", json={**repair.body, "voice_profile_id": no_ref.id})
     assert r1.status_code == r2.status_code == 422 and "设置中心 → 角色与会话" in r1.json()["detail"] and "导入角色包" in r1.json()["detail"] and "＋ 新建自定义音色" in r2.json()["detail"]
+
+
+@pytest.mark.parametrize("zh,ja,lang", [
+    # A plain-Chinese reply stores its Chinese as the voiced text too.
+    ("你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？", "zh"),
+    ("明白了。", "了解。", "ja"),
+    ("早上好。", "おはよう。", "ja"),
+])
+async def test_legacy_plain_chinese_line_regenerates_as_chinese(repair, zh, ja, lang):
+    _, body = await _add_legacy_message(repair, zh, ja)
+    response = await repair.client.post("/api/voice/regenerate-line", json=body)
+    assert response.status_code == 200, response.text
+    assert repair.engine.calls[-1][1]["text_lang"] == lang
+
+
+async def test_legacy_plain_chinese_line_stays_chinese_on_second_regeneration(repair):
+    _, body = await _add_legacy_message(repair, "你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？")
+    first = await repair.client.post("/api/voice/regenerate-line", json=body)
+    second = await repair.client.post("/api/voice/regenerate-line", json=body)
+    assert first.status_code == 200 and second.status_code == 200
+    assert [call[1]["text_lang"] for call in repair.engine.calls[-2:]] == ["zh", "zh"]
+
+
+async def test_structured_kanji_only_line_with_identical_zh_ja_stays_japanese(repair):
+    async with get_db(repair.db) as conn:
+        msg = await crud.add_message(conn, MessageCreate(
+            session_id="repair-session", role="assistant", content_chinese="了解。", content_japanese="了解。",
+            lines=[{"index": 0, "zh": "了解。", "ja": "了解。", "emotion": "gentle", "act": {},
+                    "audio": {"status": "failed", "chunks": []}}],
+        ))
+    response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, "了解。"))
+    assert response.status_code == 200, response.text
+    assert repair.engine.calls[-1][1]["text_lang"] == "ja"
