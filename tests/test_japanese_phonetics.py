@@ -463,6 +463,33 @@ def test_a_bracket_that_does_not_cover_the_okurigana_is_left_alone(text):
     assert normalize_japanese_furigana(text) == text
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("ねぇ〜♪", "ねぇ〜"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
+    ("えへへ😊", "えへへ"), ("ハート❤️", "ハート"), ("えっと///その", "えっと、その"), ("大好き♪ずっと一緒だよ", "大好き、ずっと一緒だよ"),
+    ("ごめんね🙇‍♀️許して", "ごめんね、許して"), ("❤️‍🔥", ""),
+    ("お兄♡", "おにい"), ("お兄♡大好き", "おにい、大好き"),
+    ("やったねwww😊", "やったね"), ("おはよ…zzz💤", "おはよ…"), ("www😊", ""), ("zzz💤", ""),
+    ("大好き ♪ ♡ ずっと", "大好き 、 ずっと"), ("大好き ♪ !", "大好き !"),
+    ("ねぇ〜♪ずっと一緒だよ", "ねぇ〜、ずっと一緒だよ"), ("えー///恥ずかしい", "えー、恥ずかしい"),
+])
+def test_symbols_with_no_reading_are_not_sent_to_the_voice(text, spoken):
+    out = normalize_japanese_for_tts(text)
+    assert out == spoken
+    assert normalize_japanese_for_tts(out) == out
+
+
+def test_laugh_or_sleep_mark_with_emoji_is_not_vocal():
+    from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
+
+    assert not TtsStreamPipeline.is_vocal_sentence("www😊")
+    assert not TtsStreamPipeline.is_vocal_sentence("zzz💤")
+
+
+@pytest.mark.parametrize("text,spoken", [("1/2", "1/2"), ("天使☆騒々", "てんしさわぎ"), ("さあ、行こう！", "さあ、行こう！")])
+def test_text_without_decoration_is_unchanged(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
 def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     assert normalize_japanese_for_tts("お兄ちゃん（はぁと）") == "お兄ちゃん"
     assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "「知らない！」"
