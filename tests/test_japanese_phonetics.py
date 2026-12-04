@@ -305,6 +305,29 @@ def test_gloss_drop_only_applies_after_spoken_text_unless_labeled(text, expected
     assert normalize_japanese_for_tts(text) == expected
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("うう>_<", "うう"),
+    ("にゃん＞＜", "にゃん"),
+    ("やだ><恥ずかしい", "やだ恥ずかしい"),
+    ("ばか＞//＜", "ばか"),
+    ("えへへ^^", "えへへ"),
+    ("うん^_^;", "うん"),
+    ("ありがと＾ω＾！", "ありがと！"),
+    ("うぅ…T_T", "うぅ…"),
+    ("ふぇぇ;;", "ふぇぇ"),
+    ("3>2だよ", "3>2だよ"),
+    ("<小声>ばか", "<小声>ばか"),
+    ("やったね！www^^", "やったね！"),
+    ("マジかw;;", "マジか"),
+    ("やだ>_<www", "やだ"),
+    (">_< www", ""),
+    ("ＴＥＳＴ＿ＴＩＭＥ", "ＴＥＳＴ＿ＴＩＭＥ"),
+])
+def test_bare_emoticon_is_not_read(text, expected):
+    """An emoticon without brackets has no reading; GPT-SoVITS would get >, <, ^, _ or ; as unknown tokens."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     """Laugh w cleaning handles trailing kaomoji, long vowel/punctuation boundaries, and preserves www domains."""
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
