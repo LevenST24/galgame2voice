@@ -16,6 +16,7 @@ from galgame2voice.services.emotion_classifier import (
     EMOTION_NAME_MAP,
     VALID_EMOTIONS,
     classify_emotion,
+    detect_emotion_cue,
     extract_bracketed_emotion,
 )
 from galgame2voice.utils.japanese_phonetics import (
@@ -1106,7 +1107,7 @@ class StreamingBilingualParser:
         result = []
         for index in range(start_index, len(self.line_scanner.lines)):
             line = self.line_scanner.lines[index]
-            emotion = line.emotion or classify_emotion(line.zh, line.ja) or "gentle"
+            emotion = line.emotion or detect_emotion_cue(line.zh, line.ja) or self.tts_emotion or "gentle"
             record = {
                 "index": index, "zh": line.zh, "ja": line.ja,
                 "emotion": emotion, "act": dict(line.act),
