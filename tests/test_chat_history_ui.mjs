@@ -4,9 +4,14 @@ import { setup } from './helpers/adv_main.mjs';
 import { tick } from './helpers/chat_stream.mjs';
 
 const olderPage = () => ({ messages: [{ id: 10, role: 'user', content_chinese: '更早消息' }], has_more: false, oldest_id: 10 });
-function history(t, fetchPage) {
-  const h = setup(t, { fetchPage });
+// The first session holds one message and more history on the server.
+function withHistory(t, options) {
+  const h = setup(t, options);
   Object.assign(h.getActive(), { messages: [{ id: 'm_20', role: 'user', content: '已有消息' }], oldestMessageId: 20, hasMoreHistory: true });
+  return h;
+}
+function history(t, fetchPage) {
+  const h = withHistory(t, { fetchPage });
   h.app.adv.action('log'); return h;
 }
 test('LOG keeps the live reply, blocks paging during generation and loads older history after done', async t => {
@@ -39,8 +44,7 @@ test('pending history blocks send and duplicate paging while preserving the ADV 
 });
 test('failed history loading recovers without losing the session or draft', async t => {
   let fail = true; const toasts = [];
-  const h = setup(t, { fetchPage: async () => { if (fail) throw new Error('offline'); return olderPage(); }, callbacks: { showToast: text => toasts.push(text) } });
-  Object.assign(h.getActive(), { messages: [{ id: 'm_20', role: 'user', content: '已有消息' }], oldestMessageId: 20, hasMoreHistory: true });
+  const h = withHistory(t, { fetchPage: async () => { if (fail) throw new Error('offline'); return olderPage(); }, callbacks: { showToast: text => toasts.push(text) } });
   const input = h.app.adv.textbox.inputElement; input.value = '可以重试'; input.dispatchEvent({ type: 'input' });
   await h.app.loadOlderSessionHistory(h.getActive());
   assert.equal(h.getActive().loadingOlder, false); assert.equal(input.value, '可以重试');
@@ -50,49 +54,27 @@ test('failed history loading recovers without losing the session or draft', asyn
 });
 
 test('failed history loads after switching away do not show stale error toasts', async t => {
-  let rejectOlder;
-  let rejectInitial;
+  let rejectOlder, rejectInitial;
   const toasts = [];
-  const h = setup(t, {
+  const h = withHistory(t, {
     fetchPage: (_sid, opts = {}) => new Promise((_resolve, reject) => {
-      if (opts.beforeId != null) rejectOlder = reject;
-      else rejectInitial = reject;
+      if (opts.beforeId != null) rejectOlder = reject; else rejectInitial = reject;
     }),
     callbacks: { showToast: text => toasts.push(text) },
   });
   const first = h.getActive();
-  Object.assign(first, { messages: [{ id: 'm_20', role: 'user', content: '已有消息' }], oldestMessageId: 20, hasMoreHistory: true });
-  const second = {
-    id: 's_other',
-    title: '另一个会话',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    settings: { ...first.settings },
-    messages: [{ id: 'm_99', role: 'assistant', content: '另一段对话' }],
-  };
-  const third = {
-    id: 's_unloaded',
-    title: '未加载会话',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    settings: { ...first.settings },
-    messages: [],
-  };
-  h.state.sessions.push(second, third);
+  const session = (id, title, messages) => ({ id, title, createdAt: Date.now(), updatedAt: Date.now(), settings: { ...first.settings }, messages });
+  h.state.sessions.push(session('s_other', '另一个会话', [{ id: 'm_99', role: 'assistant', content: '另一段对话' }]),
+    session('s_unloaded', '未加载会话', []));
 
-  // 1. loadOlderSessionHistory fails after user switched away to another session.
-  const olderPending = h.app.loadOlderSessionHistory(first);
-  await tick();
-  await h.app.switchSession('s_other');
-  rejectOlder(new Error('offline'));
-  await olderPending;
-  assert.deepEqual(toasts, [], '切走会话后，旧会话的加载更早消息失败不应弹出错误提示');
-
-  // 2. loadSessionHistory fails after user switched away to another session.
-  const initialPending = h.app.switchSession('s_unloaded');
-  await tick();
-  await h.app.switchSession('s_other');
-  rejectInitial(new Error('offline'));
-  await initialPending;
-  assert.deepEqual(toasts, [], '切走会话后，旧会话的历史读取失败不应弹出错误提示');
+  // Older history, then a first history load, each fails after the user switched to another session.
+  for (const [start, reject] of [[() => h.app.loadOlderSessionHistory(first), () => rejectOlder],
+    [() => h.app.switchSession('s_unloaded'), () => rejectInitial]]) {
+    const pending = start();
+    await tick();
+    await h.app.switchSession('s_other');
+    reject()(new Error('offline'));
+    await pending;
+    assert.deepEqual(toasts, []);
+  }
 });

@@ -5,6 +5,7 @@ import { initGlobalSettings, handleRestartSovits, fetchSystemTelemetry } from '.
 
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 const ready = { state: 'ready', ready: true, message: '语音引擎已就绪。' };
+const wait = (options = {}) => waitForEngine({ timeoutMs: 250, intervalMs: 1, ...options });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 for (const fault of ['disconnect', 503, 429]) test(`poll recovers from ${fault} without restarting`, async () => {
@@ -19,7 +20,7 @@ for (const fault of ['disconnect', 503, 429]) test(`poll recovers from ${fault} 
     }
     return response(ready);
   };
-  const result = await waitForEngine({ timeoutMs: 250, intervalMs: 1, onProgress: value => progress.push(value) });
+  const result = await wait({ onProgress: value => progress.push(value) });
   assert.equal(result.ready, true);
   assert.deepEqual(progress.map(value => value.state), ['checking', 'ready']);
   assert.equal(reads, 2);
@@ -29,7 +30,7 @@ test('an invalid status cannot be shown as startup progress', async () => {
   let reads = 0;
   const states = [];
   globalThis.fetch = async () => response(++reads === 1 ? {} : ready);
-  assert.equal((await waitForEngine({ timeoutMs: 250, intervalMs: 1, onProgress: value => states.push(value.state) })).ready, true);
+  assert.equal((await wait({ onProgress: value => states.push(value.state) })).ready, true);
   assert.deepEqual(states, ['checking', 'ready']);
 });
 
@@ -39,7 +40,7 @@ test('a server-side process change keeps its specific checking message', async (
   globalThis.fetch = async () => response(++reads === 1 ? {
     state: 'checking', ready: false, message: '引擎进程已变更，正在重新核对服务状态。',
   } : ready);
-  await waitForEngine({ timeoutMs: 250, intervalMs: 1, onProgress: value => progress.push(value) });
+  await wait({ onProgress: value => progress.push(value) });
   assert.match(progress[0].message, /进程已变更/);
   assert.equal(progress[1].ready, true);
 });
@@ -66,14 +67,14 @@ test('a hanging status read is bounded by the remaining overall deadline', async
 for (const status of [400, 401, 403, 404]) test(`HTTP ${status} stops polling without retry`, async () => {
   let reads = 0;
   globalThis.fetch = async () => { reads++; return response({ detail: '测试：需要用户处理' }, status); };
-  await assert.rejects(waitForEngine({ timeoutMs: 250, intervalMs: 1 }), error => error.status === status);
+  await assert.rejects(wait(), error => error.status === status);
   assert.equal(reads, 1);
 });
 
 for (const state of ['failed', 'unavailable']) test(`confirmed ${state} remains actionable`, async () => {
   let reads = 0;
   globalThis.fetch = async () => { reads++; return response({ state, ready: false, message: '请选择完整引擎包' }); };
-  await assert.rejects(waitForEngine({ timeoutMs: 250, intervalMs: 1 }), /完整引擎包/);
+  await assert.rejects(wait(), /完整引擎包/);
   assert.equal(reads, 1);
 });
 
@@ -83,19 +84,26 @@ test('a transient read failure does not hide a subsequently confirmed engine fai
     if (++reads === 1) throw new TypeError('Failed to fetch');
     return response({ state: 'failed', ready: false, message: '请重新选择完整引擎目录' });
   };
-  await assert.rejects(waitForEngine({ timeoutMs: 250, intervalMs: 1 }), /完整引擎目录/);
+  await assert.rejects(wait(), /完整引擎目录/);
   assert.equal(reads, 2);
 });
 
 test('explicit cancellation is not retried', async () => {
   let reads = 0;
   globalThis.fetch = async () => { reads++; throw new DOMException('操作已取消', 'AbortError'); };
-  await assert.rejects(waitForEngine({ timeoutMs: 250, intervalMs: 1 }), { name: 'AbortError' });
+  await assert.rejects(wait(), { name: 'AbortError' });
   assert.equal(reads, 1);
 });
 
 function element() {
   return { value: 'fp16', textContent: '', innerHTML: '', disabled: false, dataset: {}, addEventListener() {} };
+}
+// Settings controls with the given ids, initialised on a document without a toast root.
+function statusDom(...ids) {
+  globalThis.document = { getElementById: () => null };
+  const dom = Object.fromEntries(ids.map(id => [id, element()]));
+  initGlobalSettings(dom);
+  return dom;
 }
 
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -134,9 +142,7 @@ for (const fault of ['disconnect', 500]) test(`lost restart ${fault} response ch
 });
 
 for (const status of [401, 403]) test(`a rejected status read with HTTP ${status} does not claim engine failure`, async t => {
-  globalThis.document = { getElementById: () => null };
-  const dom = { gBtnRestartSovits: element(), gDashSovitsBadge: element(), gDashSovitsStatus: element() };
-  initGlobalSettings(dom);
+  const dom = statusDom('gBtnRestartSovits', 'gDashSovitsBadge', 'gDashSovitsStatus');
   globalThis.fetch = async url => url.endsWith('/restart_sovits') ? response({ status: 'starting' })
     : url.endsWith('/engine-status') ? response({ detail: '需要访问令牌' }, status) : response({});
   await handleRestartSovits(); await tick();
@@ -150,9 +156,7 @@ for (const [status, detail] of [
   [409, '端口 9880 已被别的程序占用，那里运行的不是语音引擎。请关闭占用这个端口的程序，或在「设置中心 → 语音服务」把「语音服务地址」改为其他未占用的本机地址（如 http://127.0.0.1:9881），点击「保存全局配置」后再启动。'],
   [400, '所选引擎缺少自己的运行环境。请使用包含 runtime 的完整集成包，重新选择文件夹后启动。'],
 ]) test(`a start rejected with HTTP ${status} keeps its reason through the next background poll`, async t => {
-  globalThis.document = { getElementById: () => null };
-  const dom = { gBtnRestartSovits: element(), gDashSovitsBadge: element(), gDashSovitsStatus: element() };
-  initGlobalSettings(dom);
+  const dom = statusDom('gBtnRestartSovits', 'gDashSovitsBadge', 'gDashSovitsStatus');
   let engine = { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。请在「语音服务」选择引擎目录后启动，或检查已配置的远端引擎地址。文字聊天可继续使用。' };
   globalThis.fetch = async url => url.endsWith('/restart_sovits') ? response({ detail }, status)
     : url.endsWith('/engine-status') ? response(engine) : response({});
@@ -168,9 +172,7 @@ for (const [status, detail] of [
 });
 
 test('the status card displays the address attached to its engine result', async () => {
-  globalThis.document = { getElementById: () => null };
-  const dom = { gDashSovitsBadge: element(), gDashSovitsStatus: element(), gDashSovitsUrl: element() };
-  initGlobalSettings(dom);
+  const dom = statusDom('gDashSovitsBadge', 'gDashSovitsStatus', 'gDashSovitsUrl');
   globalThis.fetch = async url => response(url.endsWith('/engine-status')
     ? { ...ready, base_url: 'http://127.0.0.1:19231' }
     : url.endsWith('/system/status') ? { gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:19230' } } : {});
@@ -180,10 +182,7 @@ test('the status card displays the address attached to its engine result', async
 });
 
 test('engine polling updates its displayed address even without the full telemetry response', async t => {
-  globalThis.document = { getElementById: () => null };
-  const dom = { gBtnRestartSovits: element(), gDashSovitsBadge: element(),
-    gDashSovitsStatus: element(), gDashSovitsUrl: element() };
-  initGlobalSettings(dom);
+  const dom = statusDom('gBtnRestartSovits', 'gDashSovitsBadge', 'gDashSovitsStatus', 'gDashSovitsUrl');
   dom.gDashSovitsUrl.textContent = 'http://127.0.0.1:19230';
   globalThis.fetch = async url => response(url.endsWith('/engine-status')
     ? { ...ready, base_url: 'http://127.0.0.1:19231' } : {});

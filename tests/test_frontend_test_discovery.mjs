@@ -25,107 +25,46 @@ test('frontend/package.json scripts.test uses run_tests.mjs instead of hardcoded
   assert.equal(TEMP_TEST_PREFIX_RE instanceof RegExp, true);
 });
 
-test('discoverFrontendTests discovers top-level test files in ASCII order and excludes helpers and temp files', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'g2v-test-disc-'));
-  try {
-    const validFiles = ['test_b.mjs', 'test_a.js', 'test_c.mjs'];
-    const ignoredFiles = [
-      'helper.mjs',
-      'README.md',
-      'test_zz_temp.mjs',
-      '_probe_foo.mjs',
-      'temp_bar.mjs',
-      'debug_baz.js',
-      'scratch_qux.mjs',
-    ];
-    for (const name of [...validFiles, ...ignoredFiles]) {
-      fs.writeFileSync(path.join(tmpDir, name), '// stub\n', 'utf8');
-    }
-    const helpersDir = path.join(tmpDir, 'helpers');
-    fs.mkdirSync(helpersDir, { recursive: true });
-    fs.writeFileSync(path.join(helpersDir, 'test_nested.mjs'), '// nested stub\n', 'utf8');
+function withTempTests(names, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'g2v-test-par-'));
+  for (const name of names) fs.writeFileSync(path.join(dir, name), '// stub\n');
+  return Promise.resolve(fn(dir)).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
+}
 
-    assert.deepEqual(discoverFrontendTests(tmpDir), ['test_a.js', 'test_b.mjs', 'test_c.mjs']);
-    assert.deepEqual(
-      discoverFrontendTests(tmpDir, { excluded: { 'test_b.mjs': 'reason' } }),
-      ['test_a.js', 'test_c.mjs'],
-    );
-    assert.deepEqual(
-      discoverFrontendTests(tmpDir, { excluded: new Set(['test_a.js']) }),
-      ['test_b.mjs', 'test_c.mjs'],
-    );
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
+test('discoverFrontendTests discovers top-level test files in ASCII order and excludes helpers and temp files', () =>
+  withTempTests(['test_b.mjs', 'test_a.js', 'test_c.mjs', 'helper.mjs', 'README.md', 'test_zz_temp.mjs', '_probe_foo.mjs',
+    'temp_bar.mjs', 'debug_baz.js', 'scratch_qux.mjs'], (dir) => {
+    fs.mkdirSync(path.join(dir, 'helpers'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'helpers', 'test_nested.mjs'), '// nested stub\n', 'utf8');
+    assert.deepEqual(discoverFrontendTests(dir), ['test_a.js', 'test_b.mjs', 'test_c.mjs']);
+    assert.deepEqual(discoverFrontendTests(dir, { excluded: { 'test_b.mjs': 'reason' } }), ['test_a.js', 'test_c.mjs']);
+    assert.deepEqual(discoverFrontendTests(dir, { excluded: new Set(['test_a.js']) }), ['test_b.mjs', 'test_c.mjs']);
+  }));
 
-test('runFrontendTests propagates child process exit code and short-circuits on failure', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'g2v-test-disc-'));
-  try {
-    for (const name of ['test_b.mjs', 'test_a.js', 'test_c.mjs']) {
-      fs.writeFileSync(path.join(tmpDir, name), '// stub\n', 'utf8');
-    }
-
-    const invokedFail = [];
-    const errors = [];
+test('runFrontendTests propagates child process exit code and short-circuits on failure', () =>
+  withTempTests(['test_b.mjs', 'test_a.js', 'test_c.mjs'], (testsDir) => {
+    const invokedFail = [], errors = [];
     const failResult = runFrontendTests({
-      testsDir: tmpDir,
+      testsDir, log: () => {}, errorLog: (msg) => errors.push(msg),
       spawn: (cmd, args) => {
         const base = path.basename(args[0]);
-        invokedFail.push({ cmd, base });
-        if (base === 'test_b.mjs') {
-          return { status: 1, signal: null, error: null };
-        }
-        return { status: 0, signal: null, error: null };
+        invokedFail.push(base);
+        return { status: base === 'test_b.mjs' ? 1 : 0, signal: null, error: null };
       },
-      log: () => {},
-      errorLog: (msg) => errors.push(msg),
     });
+    assert.deepEqual(failResult, { ok: false, total: 3, passed: 1, failedFile: 'test_b.mjs', exitCode: 1 });
+    assert.deepEqual(invokedFail, ['test_a.js', 'test_b.mjs']);
+    assert.equal(errors.some((msg) => msg.includes('[frontend-test] FAILED (2/3): test_b.mjs (exit 1)')), true);
 
-    assert.deepEqual(failResult, {
-      ok: false,
-      total: 3,
-      passed: 1,
-      failedFile: 'test_b.mjs',
-      exitCode: 1,
-    });
-    assert.deepEqual(
-      invokedFail.map((item) => item.base),
-      ['test_a.js', 'test_b.mjs'],
-    );
-    assert.equal(
-      errors.some((msg) => msg.includes('[frontend-test] FAILED (2/3): test_b.mjs (exit 1)')),
-      true,
-    );
-
-    const invokedPass = [];
-    const logs = [];
+    const invokedPass = [], logs = [];
     const passResult = runFrontendTests({
-      testsDir: tmpDir,
-      spawn: (_cmd, args) => {
-        invokedPass.push(path.basename(args[0]));
-        return { status: 0, signal: null, error: null };
-      },
-      log: (msg) => logs.push(msg),
-      errorLog: () => {},
+      testsDir, log: (msg) => logs.push(msg), errorLog: () => {},
+      spawn: (_cmd, args) => { invokedPass.push(path.basename(args[0])); return { status: 0, signal: null, error: null }; },
     });
-
-    assert.deepEqual(passResult, {
-      ok: true,
-      total: 3,
-      passed: 3,
-      failedFile: null,
-      exitCode: 0,
-    });
+    assert.deepEqual(passResult, { ok: true, total: 3, passed: 3, failedFile: null, exitCode: 0 });
     assert.deepEqual(invokedPass, ['test_a.js', 'test_b.mjs', 'test_c.mjs']);
-    assert.equal(
-      logs.some((msg) => msg.includes('[frontend-test] PASSED 3/3 test files.')),
-      true,
-    );
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
+    assert.equal(logs.some((msg) => msg.includes('[frontend-test] PASSED 3/3 test files.')), true);
+  }));
 
 test('discoverFrontendTests scans real tests/ directory and includes core tests without helpers', () => {
   const files = discoverFrontendTests();
@@ -138,10 +77,8 @@ test('discoverFrontendTests scans real tests/ directory and includes core tests 
     assert.match(name, /^test_.*\.(?:mjs|js)$/);
     assert.equal(TEMP_TEST_PREFIX_RE.test(name), false);
   }
-  const sorted = [...files].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  assert.deepEqual(files, sorted);
+  assert.deepEqual(files, [...files].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
-
 function makeFakeSpawn(onSpawn) {
   return (_cmd, args, opts) => {
     assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe']);
@@ -160,12 +97,6 @@ function makeFakeSpawn(onSpawn) {
     timer = onSpawn(base, child);
     return child;
   };
-}
-
-function withTempTests(names, fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'g2v-test-par-'));
-  for (const name of names) fs.writeFileSync(path.join(dir, name), '// stub\n');
-  return Promise.resolve(fn(dir)).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
 test('resolveTestConcurrency clamps 1..8 and falls back to DEFAULT_CONCURRENCY', () => {

@@ -1,161 +1,87 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  initGlobalSettings,
-  openGlobalSettings,
-  handleProviderTest,
-  handleActivateProvider,
-  saveGlobalConfig,
-  loadGlobalConfig,
-  getCurrentActiveProvider,
-  onProviderChange,
-  loadProviders,
+  initGlobalSettings, openGlobalSettings, handleProviderTest, handleActivateProvider, saveGlobalConfig,
+  loadGlobalConfig, getCurrentActiveProvider, onProviderChange, loadProviders,
 } from '../frontend/src/controllers/global_settings.js';
 import { openModal, closeModal } from '../frontend/src/settings_ui.js';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-const response = (data, status = 200) => ({
-  ok: status < 400,
-  status,
-  json: async () => data,
-});
+const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 
 function element(tag = 'div', initialValue = '') {
   const classes = new Set(['hidden']);
   const listeners = {};
-  let _value = initialValue;
-  let _innerHTML = '';
+  let value = initialValue;
+  let innerHTML = '';
   const children = [];
-
   const el = {
-    tag,
-    textContent: '',
-    disabled: false,
-    hidden: true,
-    inert: false,
-    type: 'text',
-    children,
-    dataset: {},
-    get className() {
-      return [...classes].join(' ');
-    },
-    set className(val) {
-      classes.clear();
-      if (val) val.split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
-    },
-    get innerHTML() {
-      return _innerHTML;
-    },
-    set innerHTML(val) {
-      _innerHTML = String(val);
-      if (val === '') children.length = 0;
-    },
+    tag, textContent: '', disabled: false, hidden: true, inert: false, type: 'text', children, dataset: {},
+    get className() { return [...classes].join(' '); },
+    set className(val) { classes.clear(); if (val) val.split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+    get innerHTML() { return innerHTML; },
+    set innerHTML(val) { innerHTML = String(val); if (val === '') children.length = 0; },
     get value() {
-      if (tag === 'select') {
-        const selected = children.find(c => c.selected);
-        return selected ? selected.value : (children[0]?.value || '');
-      }
-      return _value;
+      if (tag !== 'select') return value;
+      return children.find(c => c.selected)?.value ?? (children[0]?.value || '');
     },
     set value(v) {
-      _value = String(v);
-      if (tag === 'select') {
-        for (const c of children) c.selected = (c.value === String(v));
-      }
+      value = String(v);
+      if (tag === 'select') for (const c of children) c.selected = (c.value === String(v));
     },
     classList: {
-      add: c => classes.add(c),
-      remove: c => classes.delete(c),
+      add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
       toggle: (c, force) => (force ?? !classes.has(c)) ? classes.add(c) : classes.delete(c),
-      contains: c => classes.has(c),
     },
     addEventListener: (name, fn) => { (listeners[name] ||= []).push(fn); },
     removeEventListener: (name, fn) => {
-      if (listeners[name]) {
-        const idx = listeners[name].indexOf(fn);
-        if (idx >= 0) listeners[name].splice(idx, 1);
-      }
+      const idx = listeners[name]?.indexOf(fn) ?? -1;
+      if (idx >= 0) listeners[name].splice(idx, 1);
     },
     dispatch: (name = 'input') => Promise.all((listeners[name] || []).map(fn => fn({ target: el }))),
-    appendChild: function(child) {
+    appendChild(child) {
       children.push(child);
-      if (tag === 'select' && child.selected) {
-        for (const c of children) {
-          if (c !== child) c.selected = false;
-        }
-      }
+      if (tag === 'select' && child.selected) for (const c of children) if (c !== child) c.selected = false;
     },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    focus: () => {},
-    select: () => {},
+    querySelector: () => null, querySelectorAll: () => [], focus: () => {}, select: () => {},
   };
   return el;
 }
+
+const DOM_SPEC = {
+  globalModal: ['div'], gProvider: ['select', 'openai'], gBaseUrl: ['input', 'https://api.openai.com/v1'],
+  gChatModel: ['input', 'gpt-4o'], gApiKey: ['input', 'sk-openai-key'], gReasoningEffort: ['select', ''],
+  gCustomName: ['input', ''], gProviderTest: ['button'], gProviderActivate: ['button', '保存并启用'],
+  gTgSave: ['button', '保存设置'], gProviderTestResult: ['div'], gTestResultTitle: ['div'], gTestResultLatency: ['div'],
+  gTestResultBody: ['div'], gProviderActiveBadge: ['div'], gProviderActive: ['div'], gProviderDesc: ['div'],
+  gProviderKeyTag: ['div'], gKeyStatusText: ['div'], gApiKeyTip: ['div'], gBtnResetBaseUrl: ['button'],
+  gChatModelSelect: ['select'], gAudioRetention: ['input', '30'],
+};
 
 function fixture(t, extraCallbacks = {}) {
   const toasts = [];
   const toastRoot = {
     querySelectorAll: () => [],
-    appendChild(el) {
-      toasts.push(el.textContent);
-      queueMicrotask(() => clearTimeout(el._timer));
-    },
+    appendChild(el) { toasts.push(el.textContent); queueMicrotask(() => clearTimeout(el._timer)); },
   };
-
   globalThis.document = {
     getElementById: id => (id === 'toastRoot' ? toastRoot : null),
-    createElement: tag => {
-      const el = element(tag);
-      if (tag === 'option') el.selected = false;
-      return el;
-    },
+    createElement: tag => Object.assign(element(tag), tag === 'option' ? { selected: false } : {}),
     activeElement: null,
   };
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
-
-  const dom = {
-    globalModal: element('div'),
-    gProvider: element('select', 'openai'),
-    gBaseUrl: element('input', 'https://api.openai.com/v1'),
-    gChatModel: element('input', 'gpt-4o'),
-    gApiKey: element('input', 'sk-openai-key'),
-    gReasoningEffort: element('select', ''),
-    gCustomName: element('input', ''),
-    gProviderTest: element('button'),
-    gProviderActivate: element('button', '保存并启用'),
-    gTgSave: element('button', '保存设置'),
-    gProviderTestResult: element('div'),
-    gTestResultTitle: element('div'),
-    gTestResultLatency: element('div'),
-    gTestResultBody: element('div'),
-    gProviderActiveBadge: element('div'),
-    gProviderActive: element('div'),
-    gProviderDesc: element('div'),
-    gProviderKeyTag: element('div'),
-    gKeyStatusText: element('div'),
-    gApiKeyTip: element('div'),
-    gBtnResetBaseUrl: element('button'),
-    gChatModelSelect: element('select'),
-    gAudioRetention: element('input', '30'),
-  };
-
+  const dom = Object.fromEntries(Object.entries(DOM_SPEC).map(([id, args]) => [id, element(...args)]));
   initGlobalSettings(dom, { openModal, closeModal, ...extraCallbacks });
   t.after(() => {
     closeModal(dom.globalModal);
     globalThis.document = { getElementById: () => null, createElement: tag => element(tag), activeElement: null };
   });
-
   return { dom, toasts };
 }
 
-const DEFAULT_PROVIDERS = [
-  { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o' },
-];
-const CUSTOM_MODEL_PROVIDERS = [
-  { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o', api_base_url: 'https://api.openai.com/v1' },
-  { id: 'custom', name: '自定义模型', is_active: false, chat_model: 'old-draft', api_base_url: 'https://synthetic.invalid/v1' },
-];
+const OPENAI = { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o', api_base_url: 'https://api.openai.com/v1' };
+const CUSTOM_MODEL_PROVIDERS = [OPENAI,
+  { id: 'custom', name: '自定义模型', is_active: false, chat_model: 'old-draft', api_base_url: 'https://synthetic.invalid/v1' }];
 
 function deferred(t, onCleanup = resolve => resolve(response({}))) {
   let resolve, reject;
@@ -164,23 +90,13 @@ function deferred(t, onCleanup = resolve => resolve(response({}))) {
   return { promise, resolve, reject };
 }
 
-function installFetch({
-  providers = DEFAULT_PROVIDERS,
-  onTest,
-  onProviderPost,
-  onRequest,
-}) {
+function installFetch({ providers = [{ id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o' }], onTest, onProviderPost, onRequest }) {
   globalThis.fetch = async (url, options = {}) => {
     if (onTest && url.includes('/api/providers/test')) return onTest(url, options);
     if (onProviderPost && url === '/api/providers' && options.method === 'POST') return onProviderPost(url, options);
-    if (onRequest) {
-      const res = await onRequest(url, options);
-      if (res !== undefined) return res;
-    }
-    if (url === '/api/providers') {
-      return response({ providers, presets: [] });
-    }
-    return response({});
+    const res = await onRequest?.(url, options);
+    if (res !== undefined) return res;
+    return url === '/api/providers' ? response({ providers, presets: [] }) : response({});
   };
 }
 
@@ -191,163 +107,101 @@ async function openFixture(t, extraCallbacks = {}) {
   return res;
 }
 
-async function setupPendingTest(t, { providers = DEFAULT_PROVIDERS } = {}) {
-  const { promise: testPromise, resolve: resolveTest } = deferred(t);
-  installFetch({ providers, onTest: () => testPromise });
-  const { dom, toasts } = await openFixture(t);
-  return { dom, toasts, resolveTest };
+async function setupPendingTest(t, options = {}) {
+  const { promise, resolve: resolveTest } = deferred(t);
+  installFetch({ ...options, onTest: () => promise });
+  return { ...(await openFixture(t)), resolveTest };
 }
 
-test('cross-provider switch invalidates in-flight test and prevents result/toast/button pollution', async t => {
-  const { dom, toasts, resolveTest } = await setupPendingTest(t, {
-    providers: [
-      { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o' },
-      { id: 'deepseek', name: 'DeepSeek', is_active: false, chat_model: 'deepseek-chat' },
-    ],
-  });
+const resultHidden = (dom) => dom.gProviderTestResult.classList.contains('hidden');
 
-  // 1. Start test on OpenAI
+test('cross-provider switch invalidates in-flight test and prevents result/toast/button pollution', async t => {
+  const { dom, toasts, resolveTest } = await setupPendingTest(t, { providers: [
+    { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o' },
+    { id: 'deepseek', name: 'DeepSeek', is_active: false, chat_model: 'deepseek-chat' },
+  ] });
   dom.gProvider.value = 'openai';
   const testing = handleProviderTest();
-  assert.equal(dom.gProviderTest.disabled, true, 'button busy during test');
-
-  // 2. User switches dropdown to DeepSeek while OpenAI test is in flight
+  assert.equal(dom.gProviderTest.disabled, true);
   dom.gProvider.value = 'deepseek';
   onProviderChange();
+  assert.equal(dom.gProviderTest.disabled, false, 'switching provider restores the test button');
+  assert.equal(resultHidden(dom), true);
 
-  // Switched provider must restore button so DeepSeek can be tested immediately
-  assert.equal(dom.gProviderTest.disabled, false, 'switching provider must restore test button availability');
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true, 'switching provider resets result box');
-
-  // 3. Stale OpenAI test finishes with failure
   resolveTest(response({ success: false, error: 'Incorrect API key provided' }));
   await testing;
-
-  // 4. Assert: DeepSeek view is NOT polluted by OpenAI's late response
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true, 'result box must remain hidden for DeepSeek');
-  assert.equal(dom.gTestResultBody.textContent, '', 'result body must not be polluted by OpenAI diagnostic');
-  assert.equal(toasts.length, 0, 'no toast should be emitted for an invalidated provider test');
+  assert.equal(resultHidden(dom), true);
+  assert.equal(dom.gTestResultBody.textContent, '');
+  assert.equal(toasts.length, 0);
 });
 
-test('editing model draft while test is in flight invalidates old test and enables immediate new test', async t => {
-  const { dom, toasts, resolveTest } = await setupPendingTest(t);
-
-  // 1. Start test with gpt-4o
-  dom.gChatModel.value = 'gpt-4o';
-  const testing = handleProviderTest();
-
-  // 2. User modifies chat model input during test
-  dom.gChatModel.value = 'gpt-4o-mini-edited';
-  await dom.gChatModel.dispatch('input');
-
-  // Editing draft must restore test button availability
-  assert.equal(dom.gProviderTest.disabled, false, 'editing draft must allow user to immediately test new input');
-
-  // 3. Late test response for old draft arrives
-  resolveTest(response({ success: true, latency_ms: 80, models: ['gpt-4o'] }));
-  await testing;
-
-  // 4. Old response must not publish outcome for previous draft
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true, 'stale test must not unhide result box');
-  assert.equal(toasts.length, 0, 'no toast should be emitted for an edited draft');
-});
-
-test('editing api_key draft while test is in flight invalidates old test', async t => {
-  const { dom, toasts, resolveTest } = await setupPendingTest(t);
-
-  // 1. Start test with old key
-  dom.gApiKey.value = 'sk-old-wrong-key';
-  const testing = handleProviderTest();
-
-  // 2. User pastes new key
-  dom.gApiKey.value = 'sk-new-valid-key';
-  await dom.gApiKey.dispatch('input');
-
-  assert.equal(dom.gProviderTest.disabled, false, 'key edit enables immediate new test');
-
-  // 3. Stale 401 returns for old key
-  resolveTest(response({ success: false, error: '401 Unauthorized: Invalid key' }));
-  await testing;
-
-  // 4. Assert: 401 must not be shown to user who already entered new key
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true, 'stale 401 must not be published');
-  assert.equal(toasts.length, 0, 'no toast for stale key test');
-});
+// Editing the draft the in-flight test was for frees the button at once, and the late answer is dropped.
+for (const [name, field, before, after, late] of [
+  ['editing model draft while test is in flight invalidates old test and enables immediate new test',
+    'gChatModel', 'gpt-4o', 'gpt-4o-mini-edited', { success: true, latency_ms: 80, models: ['gpt-4o'] }],
+  ['editing api_key draft while test is in flight invalidates old test',
+    'gApiKey', 'sk-old-wrong-key', 'sk-new-valid-key', { success: false, error: '401 Unauthorized: Invalid key' }],
+]) {
+  test(name, async t => {
+    const { dom, toasts, resolveTest } = await setupPendingTest(t);
+    dom[field].value = before;
+    const testing = handleProviderTest();
+    dom[field].value = after;
+    await dom[field].dispatch('input');
+    assert.equal(dom.gProviderTest.disabled, false, 'editing the draft allows an immediate new test');
+    resolveTest(response(late));
+    await testing;
+    assert.equal(resultHidden(dom), true);
+    assert.equal(toasts.length, 0);
+  });
+}
 
 test('closing modal while test is in flight invalidates test and prevents toast outside modal', async t => {
   const { dom, toasts, resolveTest } = await setupPendingTest(t);
-
-  // 1. Start test
   const testing = handleProviderTest();
-
-  // 2. Close modal while test is in flight
   closeModal(dom.globalModal);
-
-  // 3. Test resolves with success
   resolveTest(response({ success: true, latency_ms: 100 }));
   await testing;
-
-  // 4. Must not pop toast outside modal
-  assert.equal(toasts.length, 0, 'closing modal must prevent toast leakage to stage');
-
-  // 5. Reopen modal: must have clean state, not unhidden stale card
+  assert.equal(toasts.length, 0);
   openGlobalSettings();
   await settle();
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true, 'reopening starts with clean test result box');
+  assert.equal(resultHidden(dom), true, 'reopening starts with a clean result box');
 });
 
 test('older test finally cannot clear busy state of a newer test', async t => {
-  const { promise: testPromise1, resolve: resolveTest1 } = deferred(t);
-  const { promise: testPromise2, resolve: resolveTest2 } = deferred(t);
-
+  const first = deferred(t);
+  const second = deferred(t);
   let callCount = 0;
-  installFetch({
-    onTest: () => (++callCount === 1 ? testPromise1 : testPromise2),
-  });
-
+  installFetch({ onTest: () => (++callCount === 1 ? first.promise : second.promise) });
   const { dom, toasts } = await openFixture(t);
 
-  // 1. Initiate Test 1
   dom.gChatModel.value = 'model-1';
   const test1 = handleProviderTest();
-
-  // 2. User changes model to model-2 and starts Test 2 immediately
   dom.gChatModel.value = 'model-2';
   await dom.gChatModel.dispatch('input');
   const test2 = handleProviderTest();
-
-  assert.equal(dom.gProviderTest.disabled, true, 'Test 2 is currently running and busy');
-  assert.match(dom.gProviderTest.innerHTML, /测试中/, 'button shows testing indicator for Test 2');
-
-  // 3. Test 1 finishes first!
-  resolveTest1(response({ success: false, error: 'model-1 failed' }));
+  const assertBusy = () => {
+    assert.equal(dom.gProviderTest.disabled, true);
+    assert.match(dom.gProviderTest.innerHTML, /测试中/);
+  };
+  assertBusy();
+  first.resolve(response({ success: false, error: 'model-1 failed' }));
   await test1;
+  assertBusy();
 
-  // Its finally block MUST NOT clear the busy state of Test 2!
-  assert.equal(dom.gProviderTest.disabled, true, 'Test 1 finally must not clear Test 2 busy state');
-  assert.match(dom.gProviderTest.innerHTML, /测试中/, 'Test 1 finally must not clear Test 2 innerHTML');
-
-  // 4. Test 2 finishes with success
-  resolveTest2(response({ success: true, latency_ms: 50, models: ['model-2'] }));
+  second.resolve(response({ success: true, latency_ms: 50, models: ['model-2'] }));
   await test2;
-
-  // Now Test 2 finishes and properly restores button and renders result
-  assert.equal(dom.gProviderTest.disabled, false, 'Test 2 completion restores button');
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), false, 'Test 2 result is rendered');
-  assert.match(dom.gTestResultBody.textContent, /model-2/, 'Test 2 result body rendered');
+  assert.equal(dom.gProviderTest.disabled, false);
+  assert.equal(resultHidden(dom), false);
+  assert.match(dom.gTestResultBody.textContent, /model-2/);
   assert.equal(toasts.length, 1, 'only Test 2 emitted a toast');
 });
 
 test('normal current test success renders result box, latency, and success toast', async t => {
-  installFetch({
-    onTest: () => response({ success: true, latency_ms: 45, models: ['gpt-4o', 'gpt-4o-mini'] }),
-  });
-
+  installFetch({ onTest: () => response({ success: true, latency_ms: 45, models: ['gpt-4o', 'gpt-4o-mini'] }) });
   const { dom, toasts } = await openFixture(t);
-
   await handleProviderTest();
-
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), false);
+  assert.equal(resultHidden(dom), false);
   assert.match(dom.gProviderTestResult.className, /test-result-success/);
   assert.equal(dom.gTestResultTitle.textContent, '连通性测试通过');
   assert.equal(dom.gTestResultLatency.textContent, '耗时 45ms');
@@ -356,409 +210,234 @@ test('normal current test success renders result box, latency, and success toast
 });
 
 test('normal current test failure renders error title, guidance, and error toast', async t => {
-  installFetch({
-    onTest: () => response({
-      success: false,
-      error_code: 'OPENAI_AUTH_FAILED',
-      error_title: 'OpenAI API Key 身份验证失败（401）',
-      error: 'OpenAI API Key 身份验证失败 (401 Unauthorized)',
-      diagnostic: '请前往控制台检查',
-      status_code: 401,
-    }),
-  });
-
+  installFetch({ onTest: () => response({
+    success: false, error_code: 'OPENAI_AUTH_FAILED', error_title: 'OpenAI API Key 身份验证失败（401）',
+    error: 'OpenAI API Key 身份验证失败 (401 Unauthorized)', diagnostic: '请前往控制台检查', status_code: 401,
+  }) });
   const { dom, toasts } = await openFixture(t);
-
   await handleProviderTest();
-
-  assert.equal(dom.gProviderTestResult.classList.contains('hidden'), false);
+  assert.equal(resultHidden(dom), false);
   assert.match(dom.gProviderTestResult.className, /test-result-error/);
   assert.match(dom.gTestResultTitle.textContent, /API Key/);
   assert.match(dom.gTestResultBody.textContent, /请前往控制台检查/);
   assert.ok(toasts.some(msg => /连通性测试未通过/.test(msg)));
 });
 
+function countTests() {
+  const calls = [];
+  installFetch({ onTest: (url, options) => { calls.push({ url, options }); return response({ success: true, latency_ms: 40 }); } });
+  return calls;
+}
+
 test('calling initGlobalSettings twice with same controls does not issue duplicate test requests on single click', async t => {
-  const testCalls = [];
-  installFetch({
-    onTest: (url, options) => {
-      testCalls.push({ url, aborted: options.signal?.aborted });
-      return response({ success: true, latency_ms: 40 });
-    },
-  });
-
-  const { dom, toasts } = await openFixture(t);
-
-  // Re-initialize with the SAME dom controls
+  const calls = countTests();
+  const { dom } = await openFixture(t);
   initGlobalSettings(dom, { openModal, closeModal });
-
-  // User clicks the test button ONCE
   await dom.gProviderTest.dispatch('click');
-
-  assert.equal(testCalls.length, 1, 'single click must issue exactly one test request, not duplicate requests from stacked listeners');
+  assert.equal(calls.length, 1, 'one click issues exactly one test request');
 });
 
 test('reinit disposes previous controller: events on old DOM cannot mutate new controls or issue tests', async t => {
-  const testCalls = [];
-  installFetch({
-    onTest: (url, options) => {
-      testCalls.push({ url, options });
-      return response({ success: true, latency_ms: 40 });
-    },
-  });
-
+  const calls = countTests();
   const fixture1 = await openFixture(t);
   const fixture2 = await openFixture(t);
-
-  // Now click old button on fixture1
   await fixture1.dom.gProviderTest.dispatch('click');
-
-  assert.equal(testCalls.length, 0, 'disposed old DOM button must not issue tests');
-  assert.equal(fixture2.dom.gProviderTest.disabled, false, 'disposed old DOM event must not disable new button');
+  assert.equal(calls.length, 0);
+  assert.equal(fixture2.dom.gProviderTest.disabled, false);
 });
 
 test('reinit disposes previous controller: old in-flight test resolving after reinit cannot mutate new DOM or toasts', async t => {
-  const { promise: oldTestPromise, resolve: resolveOldTest } = deferred(t);
-  installFetch({ onTest: () => oldTestPromise });
-
+  const { promise, resolve } = deferred(t);
+  installFetch({ onTest: () => promise });
   const fixture1 = await openFixture(t);
-
-  // Start test on fixture1
   const pending1 = handleProviderTest();
   assert.equal(fixture1.dom.gProviderTest.disabled, true);
-
-  // Re-initialize with new fixture2
   const fixture2 = await openFixture(t);
-
-  // Resolve old test with success
-  resolveOldTest(response({ success: true, latency_ms: 35, models: ['gpt-4o'] }));
+  resolve(response({ success: true, latency_ms: 35, models: ['gpt-4o'] }));
   await pending1;
-
-  // fixture2 DOM and toasts must NOT be mutated by old test
-  assert.equal(fixture2.dom.gProviderTestResult.classList.contains('hidden'), true, 'new result box remains hidden');
-  assert.equal(fixture2.dom.gTestResultBody.textContent, '', 'new result body remains empty');
-  assert.equal(fixture2.toasts.length, 0, 'no toast leaked from old disposed test');
+  assert.equal(resultHidden(fixture2.dom), true);
+  assert.equal(fixture2.dom.gTestResultBody.textContent, '');
+  assert.equal(fixture2.toasts.length, 0);
 });
 
-test('reinit disposes previous controller: in-flight save resolving with acknowledged success cannot mutate new coordinator', async t => {
-  const { promise: oldSavePromise, resolve: releaseOldSave } = deferred(t);
-  installFetch({
-    providers: CUSTOM_MODEL_PROVIDERS,
-    onProviderPost: () => oldSavePromise,
-  });
-
-  let badgeUpdates1 = 0;
-  let badgeUpdates2 = 0;
-
-  // Initialize fixture 1
-  const fixture1 = await openFixture(t, { updateBadge: () => { badgeUpdates1++; } });
-
-  // Switch to custom model and start save
+// Starts a custom-model save on a first coordinator, then replaces it with a second one before the answer.
+async function saveThenReinit(t, model, second = {}) {
+  const fixture1 = await openFixture(t);
   fixture1.dom.gProvider.value = 'custom';
-  fixture1.dom.gChatModel.value = 'old-draft-1';
+  fixture1.dom.gChatModel.value = model;
   fixture1.dom.gBaseUrl.value = 'https://synthetic.invalid/v1';
   const pendingSave1 = handleActivateProvider();
   await settle();
+  return { fixture1, pendingSave1, fixture2: await openFixture(t, second) };
+}
+const customProvider = (chat_model, is_active) => ({ provider: { id: 'custom', name: '自定义模型', api_base_url: 'https://synthetic.invalid/v1', chat_model, is_active } });
+const assertUsable = (dom) => {
+  assert.equal(dom.gProviderActivate.disabled, false);
+  assert.equal(dom.gTgSave.disabled, false);
+};
 
-  assert.equal(fixture1.dom.gProviderActivate.disabled, true, 'fixture1 activate button busy while saving');
-
-  // Re-initialize with fixture 2 before network response arrives
-  const fixture2 = await openFixture(t, { updateBadge: () => { badgeUpdates2++; } });
-
-  // Prepare a new draft on fixture 2
+test('reinit disposes previous controller: in-flight save resolving with acknowledged success cannot mutate new coordinator', async t => {
+  const { promise, resolve } = deferred(t);
+  installFetch({ providers: CUSTOM_MODEL_PROVIDERS, onProviderPost: () => promise });
+  let badgeUpdates2 = 0;
+  const { fixture1, pendingSave1, fixture2 } = await saveThenReinit(t, 'old-draft-1', { updateBadge: () => { badgeUpdates2++; } });
+  assert.equal(fixture1.dom.gProviderActivate.disabled, true);
   fixture2.dom.gProvider.value = 'openai';
   fixture2.dom.gChatModel.value = 'new-active-draft-2';
-
-  // Now release the old save response with confirmed active provider
   const badgeUpdatesBeforeRelease = badgeUpdates2;
-  releaseOldSave(response({
-    provider: {
-      id: 'custom',
-      name: '自定义模型',
-      api_base_url: 'https://synthetic.invalid/v1',
-      chat_model: 'old-draft-1',
-      is_active: true,
-    },
-  }));
-  const saveResult = await pendingSave1;
+  resolve(response(customProvider('old-draft-1', true)));
+  assert.equal(await pendingSave1, true, 'the acknowledged server write still reports success');
   await settle();
-
-  // Assert: fixture 2 remained completely owned and untouched by old late response
-  assert.equal(saveResult, true, 'underlying server write was acknowledged, write semantics preserved');
-  assert.equal(badgeUpdates2, badgeUpdatesBeforeRelease, 'new coordinator badge must not receive callback from disposed save');
-  assert.deepEqual(fixture2.toasts, [], 'new coordinator must not receive stale saved-model toast');
-  assert.equal(fixture2.dom.gChatModel.value, 'new-active-draft-2', 'new draft must not be overwritten or cleared');
-  assert.equal(fixture2.dom.gProviderActivate.disabled, false, 'new coordinator activate button must remain usable');
-  assert.equal(fixture2.dom.gTgSave.disabled, false, 'new coordinator footer save button must remain usable');
-  assert.notEqual(getCurrentActiveProvider()?.chat_model, 'old-draft-1', 'active provider facade must not reflect old disposed model');
+  assert.equal(badgeUpdates2, badgeUpdatesBeforeRelease);
+  assert.deepEqual(fixture2.toasts, []);
+  assert.equal(fixture2.dom.gChatModel.value, 'new-active-draft-2');
+  assertUsable(fixture2.dom);
+  assert.notEqual(getCurrentActiveProvider()?.chat_model, 'old-draft-1');
 });
 
 test('reinit disposes previous controller: in-flight save rejecting or unconfirmed cannot leak error toast or disable new controls', async t => {
-  const { promise: oldSavePromise, reject: rejectOldSave } = deferred(
-    t,
-    (_resolve, reject) => reject(new Error('cleanup')),
-  );
-  installFetch({
-    providers: CUSTOM_MODEL_PROVIDERS,
-    onProviderPost: () => oldSavePromise,
-  });
-
-  let badgeUpdates2 = 0;
-  const fixture1 = await openFixture(t);
-
-  fixture1.dom.gProvider.value = 'custom';
-  fixture1.dom.gChatModel.value = 'failing-draft';
-  fixture1.dom.gBaseUrl.value = 'https://synthetic.invalid/v1';
-  const pendingSave1 = handleActivateProvider();
-  await settle();
-
-  // Re-initialize with fixture 2
-  const fixture2 = await openFixture(t, { updateBadge: () => { badgeUpdates2++; } });
-
+  const { promise, reject } = deferred(t, (_resolve, rejectLater) => rejectLater(new Error('cleanup')));
+  installFetch({ providers: CUSTOM_MODEL_PROVIDERS, onProviderPost: () => promise });
+  const { pendingSave1, fixture2 } = await saveThenReinit(t, 'failing-draft', { updateBadge: () => {} });
   fixture2.dom.gChatModel.value = 'stable-model';
-
-  // Reject the old save with an unconfirmed network failure
-  const unconfirmedError = new Error('网络连接中断，无法确认写入结果');
-  unconfirmedError.code = 'PROVIDER_UNCONFIRMED';
-  rejectOldSave(unconfirmedError);
-  const saveResult = await pendingSave1;
+  reject(Object.assign(new Error('网络连接中断，无法确认写入结果'), { code: 'PROVIDER_UNCONFIRMED' }));
+  assert.equal(await pendingSave1, false);
   await settle();
-
-  assert.equal(saveResult, false, 'failed save returns false');
-  assert.deepEqual(fixture2.toasts, [], 'new coordinator must not receive error toast from disposed save');
-  assert.equal(fixture2.dom.gProviderActivate.disabled, false, 'new coordinator activate button must not be disabled');
-  assert.equal(fixture2.dom.gTgSave.disabled, false, 'new coordinator footer save button must not be disabled');
-  assert.equal(fixture2.dom.gChatModel.value, 'stable-model', 'new coordinator draft preserved');
+  assert.deepEqual(fixture2.toasts, []);
+  assertUsable(fixture2.dom);
+  assert.equal(fixture2.dom.gChatModel.value, 'stable-model');
 });
 
 test('reinit disposes previous controller: in-flight footer save cannot leak success toast or clear new busy state', async t => {
-  const { promise: oldConfigPromise, resolve: releaseOldConfigSave } = deferred(t);
-  const { promise: newConfigPromise, resolve: releaseNewConfigSave } = deferred(t);
-
+  const oldConfig = deferred(t);
+  const newConfig = deferred(t);
   let providerPosts = 0;
   let configPosts = 0;
-
   installFetch({
-    providers: [
-      { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o', api_base_url: 'https://api.openai.com/v1' },
-      { id: 'custom', name: '自定义模型', is_active: false, chat_model: 'custom-model', api_base_url: 'https://custom.api/v1' },
-    ],
-    onProviderPost: (_url, options) => {
-      providerPosts++;
-      return response({ provider: { ...JSON.parse(options.body), is_active: true } });
-    },
+    providers: [OPENAI, { id: 'custom', name: '自定义模型', is_active: false, chat_model: 'custom-model', api_base_url: 'https://custom.api/v1' }],
+    onProviderPost: (_url, options) => { providerPosts++; return response({ provider: { ...JSON.parse(options.body), is_active: true } }); },
     onRequest: (url, options) => {
-      if (url === '/api/config' && options.method === 'POST') {
-        configPosts++;
-        return configPosts === 1 ? oldConfigPromise : newConfigPromise;
-      }
-      if (url === '/api/config') {
-        return response({ status: 'ok', settings: { audio_retention_minutes: 30 } });
-      }
+      if (url === '/api/config' && options.method === 'POST') return ++configPosts === 1 ? oldConfig.promise : newConfig.promise;
+      if (url === '/api/config') return response({ status: 'ok', settings: { audio_retention_minutes: 30 } });
     },
   });
+  const assertBusy = (dom, busy) => {
+    assert.equal(dom.gTgSave.disabled, busy);
+    assert.equal(dom.gProviderActivate.disabled, busy);
+  };
 
-  // 1. Initialize fixture 1 and load both providers and global config
   const fixture1 = await openFixture(t);
   await loadGlobalConfig();
-
   fixture1.dom.gAudioRetention.value = '45';
   await fixture1.dom.gAudioRetention.dispatch('input');
-
-  // Trigger footer save on fixture 1
   const pendingOldFooterSave = saveGlobalConfig();
   await settle();
+  assert.equal(configPosts, 1);
+  assertBusy(fixture1.dom, true);
 
-  // Assert fixture 1 footer save actually started
-  assert.equal(configPosts, 1, 'fixture 1 config POST must be observed');
-  assert.equal(fixture1.dom.gTgSave.disabled, true, 'fixture 1 footer save button busy');
-  assert.equal(fixture1.dom.gProviderActivate.disabled, true, 'fixture 1 activate button busy');
-
-  // 2. Re-initialize with fixture 2 and load its configuration
   let badgeUpdates2 = 0;
   const fixture2 = await openFixture(t, { updateBadge: () => { badgeUpdates2++; } });
   await loadGlobalConfig();
-
-  // Leave a dirty provider draft and a new config draft on fixture 2
   fixture2.dom.gProvider.value = 'custom';
   fixture2.dom.gChatModel.value = 'new-unsaved-model';
   await fixture2.dom.gChatModel.dispatch('input');
   fixture2.dom.gAudioRetention.value = '90';
   await fixture2.dom.gAudioRetention.dispatch('input');
-
-  // Trigger genuine new footer save on fixture 2
   const pendingNewFooterSave = saveGlobalConfig();
   await settle();
+  assert.equal(configPosts, 1, 'the second save waits behind the first in the mutation queue');
+  assertBusy(fixture2.dom, true);
 
-  // Assert fixture 2 footer save started (queued behind fixture 1 in runSettingsMutation) and set busy state
-  assert.equal(configPosts, 1, 'fixture 2 config POST waits behind fixture 1 in mutation queue');
-  assert.equal(fixture2.dom.gTgSave.disabled, true, 'new coordinator footer save button must be busy');
-  assert.equal(fixture2.dom.gProviderActivate.disabled, true, 'new coordinator activate button must be busy');
-
-  // 3. Release old config save while new save is queued
-  releaseOldConfigSave(response({ status: 'ok', settings: { audio_retention_minutes: 45 } }));
+  oldConfig.resolve(response({ status: 'ok', settings: { audio_retention_minutes: 45 } }));
   await pendingOldFooterSave;
   await settle();
-  assert.equal(configPosts, 2, 'fixture 2 config POST must start after fixture 1 settles');
+  assert.equal(configPosts, 2);
+  assertBusy(fixture2.dom, true);
+  assert.equal(fixture2.dom.gAudioRetention.value, '90');
+  assert.equal(fixture2.dom.gChatModel.value, 'new-unsaved-model');
+  assert.deepEqual(fixture2.toasts, []);
+  assert.equal(badgeUpdates2, 1);
 
-  // 4. Assert: new coordinator busy state and newer drafts SURVIVE old save completion
-  assert.equal(fixture2.dom.gTgSave.disabled, true, 'new coordinator save button must remain busy despite old save completion');
-  assert.equal(fixture2.dom.gProviderActivate.disabled, true, 'new coordinator activate button must remain busy');
-  assert.equal(fixture2.dom.gAudioRetention.value, '90', 'new coordinator config draft must not be overwritten or cleared');
-  assert.equal(fixture2.dom.gChatModel.value, 'new-unsaved-model', 'new coordinator model draft must not be overwritten or cleared');
-  assert.deepEqual(fixture2.toasts, [], 'new coordinator must not receive toast from disposed footer save');
-  assert.equal(badgeUpdates2, 1, 'new coordinator badge must not receive extra callback from old save completion');
-
-  // 5. Release new config save to verify normal completion of new save
-  releaseNewConfigSave(response({ status: 'ok', settings: { audio_retention_minutes: 90 } }));
+  newConfig.resolve(response({ status: 'ok', settings: { audio_retention_minutes: 90 } }));
   await pendingNewFooterSave;
   await settle();
-
-  // Assert: new save finishes normally, unlocks buttons, displays its own toast, and never touched providers
-  assert.equal(providerPosts, 0, 'footer save must never post provider updates');
-  assert.equal(fixture2.dom.gTgSave.disabled, false, 'new coordinator save button unlocked after completion');
-  assert.equal(fixture2.dom.gProviderActivate.disabled, false, 'new coordinator activate button unlocked after completion');
-  assert.ok(fixture2.toasts.some(t => t === '全局配置已保存'), 'new coordinator shows global config success toast');
-  assert.equal(getCurrentActiveProvider()?.id, 'openai', 'active provider remains unchanged');
+  assert.equal(providerPosts, 0, 'footer save never posts provider updates');
+  assertBusy(fixture2.dom, false);
+  assert.ok(fixture2.toasts.includes('全局配置已保存'));
+  assert.equal(getCurrentActiveProvider()?.id, 'openai');
 });
 
 test('reinit disposes previous controller: in-flight save lacking active confirmation does not issue fallback activation after disposal', async t => {
-  const { promise: oldSavePromise, resolve: releaseOldSave } = deferred(t);
+  const { promise, resolve } = deferred(t);
   let activationCalls = 0;
-
   installFetch({
     providers: CUSTOM_MODEL_PROVIDERS,
-    onProviderPost: () => oldSavePromise,
+    onProviderPost: () => promise,
     onRequest: url => {
-      if (url.includes('/activate')) {
-        activationCalls++;
-        return response({ active_provider: { id: 'custom', name: '自定义模型' } });
-      }
+      if (url.includes('/activate')) { activationCalls++; return response({ active_provider: { id: 'custom', name: '自定义模型' } }); }
     },
   });
-
-  const fixture1 = await openFixture(t);
-
-  fixture1.dom.gProvider.value = 'custom';
-  fixture1.dom.gChatModel.value = 'fallback-draft';
-  fixture1.dom.gBaseUrl.value = 'https://synthetic.invalid/v1';
-  const pendingSave1 = handleActivateProvider();
-  await settle();
-
-  // Re-initialize with fixture 2
-  const fixture2 = await openFixture(t);
-
-  // Release old save with is_active: false (would normally require fallback activation)
-  releaseOldSave(response({
-    provider: {
-      id: 'custom',
-      name: '自定义模型',
-      api_base_url: 'https://synthetic.invalid/v1',
-      chat_model: 'fallback-draft',
-      is_active: false,
-    },
-  }));
+  const { pendingSave1, fixture2 } = await saveThenReinit(t, 'fallback-draft');
+  resolve(response(customProvider('fallback-draft', false)));
   await pendingSave1;
   await settle();
-
-  assert.equal(activationCalls, 0, 'disposed controller must not issue fallback activation request');
-  assert.deepEqual(fixture2.toasts, [], 'no toasts on new coordinator');
+  assert.equal(activationCalls, 0, 'a disposed controller must not activate as a fallback');
+  assert.deepEqual(fixture2.toasts, []);
 });
 
 test('switching provider in dropdown activates via handleActivateProvider without editing inputs while footer save ignores it', async t => {
   const providerPosts = [];
-  const configPosts = [];
-
   let currentProviders = [
-    { id: 'openai', name: 'OpenAI', is_active: true, chat_model: 'gpt-4o', api_base_url: 'https://api.openai.com/v1', api_key: 'sk-****openai' },
+    { ...OPENAI, api_key: 'sk-****openai' },
     { id: 'deepseek', name: 'DeepSeek', is_active: false, chat_model: 'deepseek-chat', api_base_url: 'https://api.deepseek.com/v1', api_key: 'sk-****1234' },
   ];
-
   globalThis.fetch = async (url, options = {}) => {
     if (url === '/api/providers' && options.method === 'POST') {
       const payload = JSON.parse(options.body);
       providerPosts.push(payload);
-      let found = false;
-      currentProviders = currentProviders.map(p => {
-        if (p.id === payload.id) {
-          found = true;
-          return { ...p, ...payload, is_active: true };
-        }
-        return { ...p, is_active: false };
-      });
-      if (!found) {
-        currentProviders.push({ ...payload, is_active: true });
-      }
-      return response({
-        provider: {
-          ...payload,
-          is_active: true,
-        },
-      });
+      const known = currentProviders.some(p => p.id === payload.id);
+      currentProviders = currentProviders.map(p => (p.id === payload.id ? { ...p, ...payload, is_active: true } : { ...p, is_active: false }));
+      if (!known) currentProviders.push({ ...payload, is_active: true });
+      return response({ provider: { ...payload, is_active: true } });
     }
-    if (url === '/api/config' && options.method === 'POST') {
-      configPosts.push(JSON.parse(options.body));
-      return response({ status: 'ok', settings: {} });
-    }
-    if (url === '/api/config') {
-      return response({ status: 'ok', settings: { audio_retention_minutes: 30 } });
-    }
+    if (url === '/api/config') return response({ status: 'ok', settings: options.method === 'POST' ? {} : { audio_retention_minutes: 30 } });
     if (url === '/api/providers') {
-      return response({
-        providers: currentProviders,
-        presets: [
-          { id: 'openai', name: 'OpenAI', default_chat_model: 'gpt-4o', default_base_url: 'https://api.openai.com/v1' },
-          { id: 'deepseek', name: 'DeepSeek', default_chat_model: 'deepseek-chat', default_base_url: 'https://api.deepseek.com/v1' },
-        ],
-      });
+      return response({ providers: currentProviders, presets: [
+        { id: 'openai', name: 'OpenAI', default_chat_model: 'gpt-4o', default_base_url: 'https://api.openai.com/v1' },
+        { id: 'deepseek', name: 'DeepSeek', default_chat_model: 'deepseek-chat', default_base_url: 'https://api.deepseek.com/v1' },
+      ] });
     }
     return response({});
   };
-
   const { dom, toasts } = fixture(t);
   openModal(dom.globalModal);
   await loadGlobalConfig();
   await loadProviders();
-
   assert.equal(getCurrentActiveProvider()?.id, 'openai');
   assert.equal(dom.gProvider.value, 'openai');
 
-  // 1. User switches dropdown to 'deepseek' and clicks footer save -> does not save provider
   dom.gProvider.value = 'deepseek';
   await dom.gProvider.dispatch('change');
   await saveGlobalConfig();
   await settle();
-
   assert.equal(providerPosts.length, 0, 'footer save must not post provider save');
-  assert.equal(getCurrentActiveProvider()?.id, 'openai', 'active provider remains openai');
-  assert.ok(toasts.some(msg => msg === '全局配置已保存'), 'footer save reports global config saved');
+  assert.equal(getCurrentActiveProvider()?.id, 'openai');
+  assert.ok(toasts.includes('全局配置已保存'));
 
-  toasts.length = 0;
-
-  // 2. User explicitly clicks "保存并启用此模型" on deepseek without editing other inputs
-  await handleActivateProvider();
-  await settle();
-
-  assert.equal(providerPosts.length, 1, 'handleActivateProvider posts provider save for deepseek');
-  assert.equal(providerPosts[0].id, 'deepseek');
-  assert.equal(providerPosts[0].is_active, true);
-  assert.equal(getCurrentActiveProvider()?.id, 'deepseek');
-  assert.ok(toasts.some(msg => msg.includes('已成功保存并启用')), 'should show provider activation toast');
-
-  providerPosts.length = 0;
-  toasts.length = 0;
-
-  // 3. User switches dropdown to '__custom__' (keyless) and activates via handleActivateProvider()
-  dom.gProvider.value = '__custom__';
-  await dom.gProvider.dispatch('change');
-
-  await handleActivateProvider();
-  await settle();
-
-  assert.equal(providerPosts.length, 1, 'should have posted provider save for custom');
-  assert.equal(providerPosts[0].id, 'custom');
-  assert.equal(providerPosts[0].is_active, true);
-  assert.equal(getCurrentActiveProvider()?.id, 'custom');
-  assert.ok(toasts.some(msg => msg.includes('已成功保存并启用')), 'should show custom provider activation toast');
+  // 「保存并启用此模型」 activates the picked provider without any other edit, also the keyless custom one.
+  for (const [choice, id] of [[null, 'deepseek'], ['__custom__', 'custom']]) {
+    providerPosts.length = 0;
+    toasts.length = 0;
+    if (choice) {
+      dom.gProvider.value = choice;
+      await dom.gProvider.dispatch('change');
+    }
+    await handleActivateProvider();
+    await settle();
+    assert.equal(providerPosts.length, 1);
+    assert.equal(providerPosts[0].id, id);
+    assert.equal(providerPosts[0].is_active, true);
+    assert.equal(getCurrentActiveProvider()?.id, id);
+    assert.ok(toasts.some(msg => msg.includes('已成功保存并启用')));
+  }
 });
-

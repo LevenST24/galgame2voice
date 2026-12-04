@@ -20,34 +20,17 @@ for (const [data, fallback, expected] of [
   assert.ok(getErrorMessage(data, fallback).includes(expected)); passed++;
 }
 // Technical errors containing localized Chinese text must not leak raw internals to users.
-assert.equal(
-  getErrorMessage({ detail: '[WinError 10061] 由于目标计算机积极拒绝，无法连接。' }, '无法连接对话模型，请检查模型设置。'),
-  '无法连接对话模型，请检查模型设置。',
-);
-assert.equal(
-  getErrorMessage(
-    { detail: 'Traceback (most recent call last):\n  File "C:\\用户\\语音\\app.py", line 12\nRuntimeError: boom' },
-    'HTTP 500',
-  ),
-  '此次操作未完成，请稍后重试；若仍失败，请打开「运行状态」检查服务。',
-);
-assert.equal(
-  getErrorMessage({ detail: 'TTS synthesis failed with status 500: 内部错误' }, '语音合成暂时失败，请稍后重试。'),
-  '语音合成暂时失败，请稍后重试。',
-);
-assert.equal(
-  getErrorMessage({ detail: '磁盘空间不足，请清理后重试：[Errno 28] No space left on device' }, '请求失败'),
-  '磁盘空间不足，请清理后重试',
-);
-assert.equal(
-  getErrorMessage({ detail: '模型密钥无效，请在设置中重新填写。' }, '请求失败'),
-  '模型密钥无效，请在设置中重新填写。',
-);
-assert.equal(
-  getErrorMessage({ detail: '无法连接语音引擎，请确认引擎已启动（端口 9880）' }, '请求失败'),
-  '无法连接语音引擎，请确认引擎已启动（端口 9880）',
-);
-passed += 6;
+for (const [detail, fallback, expected] of [
+  ['[WinError 10061] 由于目标计算机积极拒绝，无法连接。', '无法连接对话模型，请检查模型设置。', '无法连接对话模型，请检查模型设置。'],
+  ['Traceback (most recent call last):\n  File "C:\\用户\\语音\\app.py", line 12\nRuntimeError: boom', 'HTTP 500',
+    '此次操作未完成，请稍后重试；若仍失败，请打开「运行状态」检查服务。'],
+  ['TTS synthesis failed with status 500: 内部错误', '语音合成暂时失败，请稍后重试。', '语音合成暂时失败，请稍后重试。'],
+  ['磁盘空间不足，请清理后重试：[Errno 28] No space left on device', '请求失败', '磁盘空间不足，请清理后重试'],
+  ['模型密钥无效，请在设置中重新填写。', '请求失败', '模型密钥无效，请在设置中重新填写。'],
+  ['无法连接语音引擎，请确认引擎已启动（端口 9880）', '请求失败', '无法连接语音引擎，请确认引擎已启动（端口 9880）'],
+]) {
+  assert.equal(getErrorMessage({ detail }, fallback), expected); passed++;
+}
 {
   let count = 0;
   globalThis.fetch = async () => { count++; throw new TypeError('Failed to fetch'); };
@@ -257,62 +240,32 @@ async function clickPrecisionToggle(dom) {
   dom.gBtnTogglePrecision.change('click');
   for (let i = 0; i < 3; i++) await tick();
 }
-{
-  // CPU-only machine without discrete GPU: hide precision toggle button and block switching to CUDA/FP16
-  const { dom, restartRequests } = await startPrecisionToggle(managedHw('CPU', false, 'Intel Iris Xe'));
-
-  assert.equal(dom.gDashPrecisionBadge.textContent, 'CPU');
-  assert.equal(dom.gBtnTogglePrecision.hidden, true, 'Precision toggle button should be hidden on CPU-only device');
-  assert.equal(dom.gBtnTogglePrecisionText.textContent.includes('GPU(FP16)'), false, 'Text must not offer switching to GPU(FP16)');
-  assert.equal(dom.gBtnTogglePrecisionText.textContent, '当前仅支持 CPU 模式');
-
-  // Triggering click must be blocked and not request /restart_sovits
+// CPU-only machine: the toggle is hidden and a click sends nothing; a GPU machine in CPU mode offers FP16;
+// a CPU-only machine stuck in FP16 offers a direct switch back to CPU.
+for (const [hardware, engineStatus, badge, hidden, text, requests] of [
+  [managedHw('CPU', false, 'Intel Iris Xe'), undefined, 'CPU', true, '当前仅支持 CPU 模式', []],
+  [managedHw('CPU', true, 'NVIDIA GeForce RTX 4070'), undefined, 'CPU', false, '切为 GPU(FP16)', [{ precision: 'fp16' }]],
+  [managedHw('FP16', false, 'Intel Iris Xe'), { state: 'failed', ready: false, message: 'CUDA 不可用' }, 'FP16', false, '切为 CPU 模式', [{ precision: 'cpu' }]],
+]) {
+  const { dom, restartRequests } = await startPrecisionToggle(hardware, engineStatus);
+  assert.equal(dom.gDashPrecisionBadge.textContent, badge);
+  assert.equal(dom.gBtnTogglePrecision.hidden, hidden);
+  assert.equal(dom.gBtnTogglePrecisionText.textContent, text);
   await clickPrecisionToggle(dom);
-  assert.equal(restartRequests.length, 0, 'Clicking precision toggle when gpu_available is false must not send restart request');
+  assert.deepEqual(restartRequests, requests);
   passed++;
 }
 {
-  // Machine with GPU running in CPU mode: toggle button remains visible and clicking requests FP16
-  const { dom, restartRequests } = await startPrecisionToggle(managedHw('CPU', true, 'NVIDIA GeForce RTX 4070'));
-
-  assert.equal(dom.gDashPrecisionBadge.textContent, 'CPU');
-  assert.equal(dom.gBtnTogglePrecision.hidden, false, 'Precision toggle button should be visible when GPU is available');
-  assert.equal(dom.gBtnTogglePrecisionText.textContent, '切为 GPU(FP16)');
-
-  await clickPrecisionToggle(dom);
-  assert.deepEqual(restartRequests, [{ precision: 'fp16' }], 'Clicking toggle when GPU is available sends fp16 restart request');
-  passed++;
-}
-{
-  // Transition: Poll 1 has gpu_available: false, then Poll 2 has gpu_available: undefined (legacy/external).
-  // gpuAvailable must recover to default true, making toggle visible and clickable for FP16.
+  // gpu_available false on one poll and missing (legacy/external) on the next recovers the FP16 toggle.
   let statusHardware = managedHw('CPU', false, 'Intel Iris Xe');
   const { dom, restartRequests } = await startPrecisionToggle(() => statusHardware);
   assert.equal(dom.gBtnTogglePrecision.hidden, true);
-
-  // Poll 2: hardware present but gpu_available is undefined
   statusHardware = managedHw('CPU');
   await fetchSystemTelemetry();
   assert.equal(dom.gBtnTogglePrecision.hidden, false);
   assert.equal(dom.gBtnTogglePrecisionText.textContent, '切为 GPU(FP16)');
-
   await clickPrecisionToggle(dom);
-  assert.deepEqual(restartRequests, [{ precision: 'fp16' }], 'Clicking toggle after undefined recovery sends fp16');
-  passed++;
-}
-{
-  // CPU-only device mistakenly set to FP16: button remains visible and offers direct switch to CPU mode
-  const { dom, restartRequests } = await startPrecisionToggle(
-    managedHw('FP16', false, 'Intel Iris Xe'),
-    { state: 'failed', ready: false, message: 'CUDA 不可用' },
-  );
-
-  assert.equal(dom.gDashPrecisionBadge.textContent, 'FP16');
-  assert.equal(dom.gBtnTogglePrecision.hidden, false, 'Precision toggle button should remain visible to recover from FP16');
-  assert.equal(dom.gBtnTogglePrecisionText.textContent, '切为 CPU 模式');
-
-  await clickPrecisionToggle(dom);
-  assert.deepEqual(restartRequests, [{ precision: 'cpu' }], 'Clicking toggle on CPU device in FP16 mode directly restarts in CPU mode');
+  assert.deepEqual(restartRequests, [{ precision: 'fp16' }]);
   passed++;
 }
 async function pollSovitsTelemetry(engineStatus, sovitsStatus = { status: 'unreachable' }) {
@@ -377,14 +330,9 @@ function lostConfigSave(readback, { getFails = false } = {}) {
   assert.equal((await saveConfirmedConfig({ speed_factor: 1.8 })).confirmed_after_disconnect, true);
   assert.deepEqual(methods, ['POST', 'GET']); passed++;
 }
-{
-  const methods = lostConfigSave(1);
-  await assert.rejects(saveConfirmedConfig({ speed_factor: 1.8 }), /启动.bat/);
-  assert.deepEqual(methods, ['POST', 'GET']); passed++;
-}
-{
-  const methods = lostConfigSave(undefined, { getFails: true });
-  await assert.rejects(saveConfirmedConfig({ gpt_sovits_url: 'http://127.0.0.1:9880' }), /启动.bat/);
+for (const [readback, options, patch] of [[1, {}, { speed_factor: 1.8 }], [undefined, { getFails: true }, { gpt_sovits_url: 'http://127.0.0.1:9880' }]]) {
+  const methods = lostConfigSave(readback, options);
+  await assert.rejects(saveConfirmedConfig(patch), /启动.bat/);
   assert.deepEqual(methods, ['POST', 'GET']); passed++;
 }
 {
@@ -631,27 +579,11 @@ await withFakeDocument(async ({ toastRoot, control }) => {
     gTgSave: control('button', ''),
   };
   const persisted = (retention) => ({
-    active_provider_id: 'deepseek',
-    active_voice_profile_id: null,
-    gpt_sovits_url: 'http://127.0.0.1:9880',
-    audio_output_dir: 'audio',
-    audio_retention_minutes: retention,
-    audio_cleanup_interval_sec: 600,
-    speed_factor: 1,
-    temperature: 1,
-    top_k: 15,
-    top_p: 1,
-    seed: -1,
-    batch_size: 1,
-    text_split_method: 'cut5',
-    fragment_interval: 0.3,
-    allow_private_llm_endpoints: false,
-    console_url: '',
-    max_history_messages: 10,
-    inference_precision: 'auto',
-    stt_engine: 'browser',
-    console_token: '',
-    updated_at: null,
+    active_provider_id: 'deepseek', active_voice_profile_id: null, gpt_sovits_url: 'http://127.0.0.1:9880',
+    audio_output_dir: 'audio', audio_retention_minutes: retention, audio_cleanup_interval_sec: 600,
+    speed_factor: 1, temperature: 1, top_k: 15, top_p: 1, seed: -1, batch_size: 1, text_split_method: 'cut5',
+    fragment_interval: 0.3, allow_private_llm_endpoints: false, console_url: '', max_history_messages: 10,
+    inference_precision: 'auto', stt_engine: 'browser', console_token: '', updated_at: null,
   });
   for (const kind of ['disconnect', 'timeout']) {
     initGlobalSettings(dom);
@@ -664,9 +596,7 @@ await withFakeDocument(async ({ toastRoot, control }) => {
         if (method === 'POST') {
           posts.push(JSON.parse(options.body));
           if (kind === 'timeout') {
-            const error = new Error('等待服务响应超时。请打开「运行状态」检查；保存结果可能尚未确认，请刷新配置后再决定是否重试。');
-            error.code = 'REQUEST_TIMEOUT';
-            throw error;
+            throw Object.assign(new Error('等待服务响应超时。请打开「运行状态」检查；保存结果可能尚未确认，请刷新配置后再决定是否重试。'), { code: 'REQUEST_TIMEOUT' });
           }
           throw new TypeError('Failed to fetch');
         }
@@ -690,9 +620,7 @@ await withFakeDocument(async ({ toastRoot, control }) => {
     assert.equal(messages.some(message => message.includes('尚未保存')), false, detail);
     assert.equal(Number(dom.gAudioRetention.value), 30, detail);
     assert.equal(dom.gTgSave.disabled, false, detail);
-    assert.equal(Object.hasOwn(posts[0], 'memory_enabled'), false, detail);
-    assert.equal(Object.hasOwn(posts[0], 'user_nickname'), false, detail);
-    assert.equal(Object.hasOwn(posts[0], 'system_prompt'), false, detail);
+    for (const retired of ['memory_enabled', 'user_nickname', 'system_prompt']) assert.equal(Object.hasOwn(posts[0], retired), false, detail);
     assert.equal(posts[0].audio_retention_minutes, 45, detail);
     passed++;
   }
@@ -727,9 +655,7 @@ await withUpdateManager({}, {
   passed++;
 });
 await withFakeDocument(async ({ toastRoot, control }) => {
-  // Modifying or browsing the local engine directory in Voice Service settings and clicking
-  // the footer "保存全局配置" button must save the engine directory before confirming global save,
-  // and must abort without claiming "全局配置已保存" if directory validation fails (HTTP 400).
+  // 「保存全局配置」 saves an edited or browsed engine directory first, and stops without claiming success when it is rejected.
   const dom = {
     gParamSovitsUrl: control('input', 'http://127.0.0.1:9880'),
     gSovitsDirectory: control('input', ''),
@@ -749,22 +675,16 @@ await withFakeDocument(async ({ toastRoot, control }) => {
     if (url === '/api/system/sovits-directory' && method === 'PUT') {
       const body = JSON.parse(options.body);
       dirPuts.push(body.directory);
-      if (rejectDirSave) {
-        return response({ detail: '所选文件夹需包含 api_v2.py。请先完整解压 GPT-SoVITS，再选择引擎目录。' }, 400);
-      }
+      if (rejectDirSave) return response({ detail: '所选文件夹需包含 api_v2.py。请先完整解压 GPT-SoVITS，再选择引擎目录。' }, 400);
       savedDirectory = body.directory;
       return response({ directory: savedDirectory, valid: true, message: '引擎目录有效，可在「运行状态」中启动或重启引擎。' });
     }
     if (url === '/api/system/sovits-directory') {
       return response({ directory: savedDirectory, valid: Boolean(savedDirectory), message: savedDirectory ? '引擎目录有效' : '尚未设置' });
     }
-    if (url === '/api/voice/browse-file' && method === 'POST') {
-      return response({ selected_path: 'E:/GPT-SoVITS-browse' });
-    }
+    if (url === '/api/voice/browse-file' && method === 'POST') return response({ selected_path: 'E:/GPT-SoVITS-browse' });
     if (String(url).includes('/api/config')) {
-      if (method === 'POST') {
-        configPosts.push(JSON.parse(options.body));
-      }
+      if (method === 'POST') configPosts.push(JSON.parse(options.body));
       return response({ status: 'ok', settings: { gpt_sovits_url: 'http://127.0.0.1:9880', inference_precision: 'auto', audio_retention_minutes: 30 } });
     }
     return response({});
@@ -773,46 +693,36 @@ await withFakeDocument(async ({ toastRoot, control }) => {
   initGlobalSettings(dom);
   await loadGlobalConfig();
   await tick();
+  const typeDirectory = (value) => { dom.gSovitsDirectory.value = value; dom.gSovitsDirectory.dispatchEvent({ type: 'input' }); };
+  const save = async () => { await saveGlobalConfig(); await tick(); return [...toastRoot.children].map(node => node.textContent); };
 
-  // 1. Input edited directory -> click Save Global Config -> PUT /api/system/sovits-directory is called
-  dom.gSovitsDirectory.value = 'D:/GPT-SoVITS-v2';
-  dom.gSovitsDirectory.dispatchEvent({ type: 'input' });
-  await saveGlobalConfig();
-  await tick();
-
-  let messages = [...toastRoot.children].map(node => node.textContent);
+  typeDirectory('D:/GPT-SoVITS-v2');
+  let messages = await save();
   assert.deepEqual(dirPuts, ['D:/GPT-SoVITS-v2']);
   assert.equal(configPosts.length, 1);
   assert.equal(dom.gSovitsDirectory.value, 'D:/GPT-SoVITS-v2');
-  assert.ok(messages.includes('全局配置已保存'), `expected global save toast, got: ${messages.join(' | ')}`);
+  assert.ok(messages.includes('全局配置已保存'), messages.join(' | '));
   passed++;
 
-  // 2. Browse directory -> click Save Global Config -> PUT /api/system/sovits-directory is called
   clearToasts(toastRoot);
   dom.gBrowseSovitsDirectory.dispatchEvent({ type: 'click' });
   await tick();
   assert.equal(dom.gSovitsDirectory.value, 'E:/GPT-SoVITS-browse');
-  await saveGlobalConfig();
-  await tick();
+  await save();
   assert.deepEqual(dirPuts, ['D:/GPT-SoVITS-v2', 'E:/GPT-SoVITS-browse']);
   assert.equal(dom.gSovitsDirectory.value, 'E:/GPT-SoVITS-browse');
   passed++;
 
-  // 3. Directory validation returns 400 -> aborts global save, preserves user input, does not show "全局配置已保存"
   clearToasts(toastRoot);
   rejectDirSave = true;
   const prevConfigPosts = configPosts.length;
-  dom.gSovitsDirectory.value = 'D:/incomplete-engine';
-  dom.gSovitsDirectory.dispatchEvent({ type: 'input' });
-  await saveGlobalConfig();
-  await tick();
-
-  messages = [...toastRoot.children].map(node => node.textContent);
+  typeDirectory('D:/incomplete-engine');
+  messages = await save();
   assert.deepEqual(dirPuts, ['D:/GPT-SoVITS-v2', 'E:/GPT-SoVITS-browse', 'D:/incomplete-engine']);
-  assert.equal(configPosts.length, prevConfigPosts, 'global config POST must not be sent when engine directory save fails');
-  assert.equal(messages.includes('全局配置已保存'), false, `must not claim global config saved when directory save fails: ${messages.join(' | ')}`);
-  assert.ok(messages.some(m => m.includes('保存目录失败') && m.includes('api_v2.py')), `expected directory save error toast, got: ${messages.join(' | ')}`);
-  assert.equal(dom.gSovitsDirectory.value, 'D:/incomplete-engine', 'user input must be preserved on error');
+  assert.equal(configPosts.length, prevConfigPosts);
+  assert.equal(messages.includes('全局配置已保存'), false, messages.join(' | '));
+  assert.ok(messages.some(m => m.includes('保存目录失败') && m.includes('api_v2.py')), messages.join(' | '));
+  assert.equal(dom.gSovitsDirectory.value, 'D:/incomplete-engine');
   assert.equal(dom.gTgSave.disabled, false);
   passed++;
 });
@@ -828,39 +738,20 @@ await withUpdateManager({
     dom.gReleaseDownloadLink.href = 'https://github.com/LevenST24/galgame2voice/releases';
   },
 }, async ({ toastRoot, dom }) => {
-  globalThis.fetch = async (url) => String(url).includes('check_remote=true')
-    ? response({
-      current_version: '3.1.2',
-      latest_version: '3.2.0',
-      current_branch: 'source',
-      release_url: 'https://github.com/LevenST24/galgame2voice/releases/tag/v3.2.0',
-      has_update: true,
-      error: null,
-    })
-    : response({
-      current_version: '3.1.2',
-      latest_version: null,
-      current_branch: 'source',
-      release_url: 'https://github.com/LevenST24/galgame2voice/releases',
-      has_update: false,
-      error: null,
-    });
+  const RELEASES = 'https://github.com/LevenST24/galgame2voice/releases';
+  const version = (current_version, latest_version, release_url, has_update) =>
+    response({ current_version, latest_version, current_branch: 'source', release_url, has_update, error: null });
+  globalThis.fetch = async (url) => (String(url).includes('check_remote=true')
+    ? version('3.1.2', '3.2.0', `${RELEASES}/tag/v3.2.0`, true) : version('3.1.2', null, RELEASES, false));
   await handleCheckUpdate();
   assert.equal(dom.gDashVersionBadge.textContent, '发现新版本 v3.2.0');
-  assert.equal(dom.gReleaseDownloadLink.href, 'https://github.com/LevenST24/galgame2voice/releases/tag/v3.2.0');
+  assert.equal(dom.gReleaseDownloadLink.href, `${RELEASES}/tag/v3.2.0`);
   await loadSystemVersionInfo(false);
   assert.equal(dom.gDashVersionBadge.textContent, '发现新版本 v3.2.0');
   assert.equal(dom.gRemoteStatusTag.textContent, '发现新版本 v3.2.0');
-  assert.equal(dom.gReleaseDownloadLink.href, 'https://github.com/LevenST24/galgame2voice/releases/tag/v3.2.0');
+  assert.equal(dom.gReleaseDownloadLink.href, `${RELEASES}/tag/v3.2.0`);
 
-  globalThis.fetch = async () => response({
-    current_version: '3.2.0',
-    latest_version: '3.2.0',
-    current_branch: 'source',
-    release_url: 'https://github.com/LevenST24/galgame2voice/releases/tag/v3.2.0',
-    has_update: false,
-    error: null,
-  });
+  globalThis.fetch = async () => version('3.2.0', '3.2.0', `${RELEASES}/tag/v3.2.0`, false);
   await handleCheckUpdate();
   assert.equal(dom.gUpdateNoticeBox.classList.contains('hidden'), false);
   assert.equal(dom.gUpdateNoticeTitle.textContent, '当前已是最新版本');
@@ -875,43 +766,21 @@ await withUpdateManager({
   passed++;
 });
 {
-  // (a) handleRestartSovits failure states (400/409/500/network error) on the status card
-  // must not be overwritten to '离线' or '在线' by finally fetchSystemTelemetry.
+  // Restart failures (400/409/500/network) on the status card are not overwritten to 离线/在线 by the follow-up poll.
+  const SOVITS = 'http://127.0.0.1:9880';
+  const down = { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。' };
+  const unreachable = { gpt_sovits: { status: 'unreachable', base_url: SOVITS } };
   const cases = [
-    {
-      name: '400',
-      restart: () => response({ detail: '尚未选择语音引擎目录。请在「设置中心 → 语音服务」点击「选择文件夹」。' }, 400),
-      engineStatus: { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。' },
-      systemStatus: { gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:9880' } },
-      expectedBadge: '启动失败',
-      expectedMessage: /尚未选择语音引擎目录/,
-    },
-    {
-      name: '409',
-      restart: () => response({ detail: '当前连接的是远端或外部语音引擎，无法由此处重启。' }, 409),
-      engineStatus: { state: 'ready', ready: true, message: '语音引擎已就绪。' },
-      systemStatus: { gpt_sovits: { status: 'reachable', base_url: 'http://127.0.0.1:9880' } },
-      expectedBadge: '待确认',
-      expectedMessage: /远端或外部语音引擎/,
-    },
-    {
-      name: '500',
-      restart: () => response({ detail: '启动语音引擎失败：进程退出' }, 500),
-      engineStatus: { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。' },
-      systemStatus: { gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:9880' } },
-      expectedBadge: '启动失败',
-      expectedMessage: /启动语音引擎失败/,
-    },
-    {
-      name: 'network',
-      restart: () => { throw new TypeError('Failed to fetch'); },
-      engineStatus: { state: 'unavailable', ready: false, message: '语音引擎尚未就绪。' },
-      systemStatus: { gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:9880' } },
-      expectedBadge: '待确认',
-      expectedMessage: /无法连接本机服务/,
-    },
+    { name: '400', restart: () => response({ detail: '尚未选择语音引擎目录。请在「设置中心 → 语音服务」点击「选择文件夹」。' }, 400),
+      engineStatus: down, systemStatus: unreachable, expectedBadge: '启动失败', expectedMessage: /尚未选择语音引擎目录/ },
+    { name: '409', restart: () => response({ detail: '当前连接的是远端或外部语音引擎，无法由此处重启。' }, 409),
+      engineStatus: { state: 'ready', ready: true, message: '语音引擎已就绪。' }, systemStatus: { gpt_sovits: { status: 'reachable', base_url: SOVITS } },
+      expectedBadge: '待确认', expectedMessage: /远端或外部语音引擎/ },
+    { name: '500', restart: () => response({ detail: '启动语音引擎失败：进程退出' }, 500),
+      engineStatus: down, systemStatus: unreachable, expectedBadge: '启动失败', expectedMessage: /启动语音引擎失败/ },
+    { name: 'network', restart: () => { throw new TypeError('Failed to fetch'); },
+      engineStatus: down, systemStatus: unreachable, expectedBadge: '待确认', expectedMessage: /无法连接本机服务/ },
   ];
-
   for (const tc of cases) {
     const dom = initGlobalDom({
       gBtnRestartSovits: '', gBtnTogglePrecision: '', gPrecision: 'fp16',
@@ -931,8 +800,7 @@ await withUpdateManager({
   }
 }
 {
-  // (b) When /api/system/status resolves before /api/system/engine-status during polling,
-  // a 'starting' state must not be flashed to '离线' ('unavailable').
+  // A poll whose /system/status answers before /engine-status must not flash 'starting' to 离线.
   const dom = await pollSovitsTelemetry(
     { state: 'starting', ready: false, message: '语音引擎正在启动，模型加载中…' },
     { status: 'unreachable', base_url: 'http://127.0.0.1:9880' },
@@ -941,17 +809,11 @@ await withUpdateManager({
 
   let finishEngineStatus;
   globalThis.fetch = url => {
-    if (url.endsWith('/system/status')) {
-      return Promise.resolve(response({ gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:9880' } }));
-    }
+    if (url.endsWith('/system/status')) return Promise.resolve(response({ gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:9880' } }));
     if (url.endsWith('/engine-status')) {
       return new Promise(resolve => {
-        finishEngineStatus = () => resolve(response({
-          state: 'starting',
-          ready: false,
-          base_url: 'http://127.0.0.1:9880',
-          message: '语音引擎正在启动，模型加载通常需要 10–60 秒；文字聊天可继续使用。',
-        }));
+        finishEngineStatus = () => resolve(response({ state: 'starting', ready: false, base_url: 'http://127.0.0.1:9880',
+          message: '语音引擎正在启动，模型加载通常需要 10–60 秒；文字聊天可继续使用。' }));
       });
     }
     return Promise.resolve(response({}));
