@@ -1,4 +1,3 @@
-"""A 200 reply from the engine that is not WAV audio is an error, not audio to save."""
 from __future__ import annotations
 
 import functools

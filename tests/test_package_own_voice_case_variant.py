@@ -7,11 +7,9 @@ from httpx import ASGITransport, AsyncClient
 
 from galgame2voice.database.session import init_db
 from galgame2voice.services.voice_resolver import get_voice_resolver
-from test_character_package_import import _make_package_bytes, _setup_app
-from test_package_own_voice_same_name import _own_voice_files
+from test_character_package_import import _make_package_bytes, _own_voice_files, _setup_app
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("own_name", ["alice", "ALICE", "Ａｌｉｃｅ"])
 async def test_own_voice_named_like_a_package_up_to_case_or_width_is_refused(tmp_path, monkeypatch, own_name):
     _root, app = _setup_app(tmp_path, monkeypatch)

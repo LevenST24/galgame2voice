@@ -50,10 +50,6 @@ def create_streaming_client(wav_data: bytes, chunk_size: int = 4096) -> GptSovit
 
 @pytest.mark.asyncio
 async def test_stream_tts_natural_leading_silence_passes_through():
-    """
-    Verifies that a stream with 0.6s of natural leading silence followed by 1.0s of normal
-    speech is fully streamed to the caller without being misidentified as silent audio.
-    """
     wav_data = make_wav_bytes(leading_silence_s=0.6, voice_s=1.0, sample_rate=32000)
     client = create_streaming_client(wav_data, chunk_size=4096)
 
@@ -72,10 +68,6 @@ async def test_stream_tts_natural_leading_silence_passes_through():
 
 @pytest.mark.asyncio
 async def test_stream_tts_pure_silence_raises_silent_audio_error():
-    """
-    Verifies that a completely all-zero silent audio stream (e.g. GPU FP16 NaN clamping)
-    is correctly detected and raises SILENT_AUDIO_ERROR before yielding chunks.
-    """
     wav_data = make_wav_bytes(leading_silence_s=1.0, voice_s=0.0, sample_rate=32000)
     client = create_streaming_client(wav_data, chunk_size=4096)
 

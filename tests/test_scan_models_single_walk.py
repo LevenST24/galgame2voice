@@ -1,10 +1,33 @@
-"""scan-models must not walk data/ and audio/ again after project_root covered them."""
+"""scan-models walks each folder once, skips engine training logs and caps its list with the user's files first."""
 
 import os
 from collections import Counter
 from types import SimpleNamespace
 
 from galgame2voice.routers import voice
+
+
+def _use_dirs(monkeypatch, project, engine_roots, data_dir=None, audio_dir=None):
+    settings = SimpleNamespace(
+        project_root=project, data_dir=data_dir or project / "data", audio_dir=audio_dir or project / "audio",
+    )
+    monkeypatch.setattr(voice, "get_settings", lambda: settings)
+    monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: engine_roots)
+
+
+def _walk_with(monkeypatch, visit):
+    real_walk = os.walk
+
+    def wrapped_walk(top, *args, **kwargs):
+        for root, dirs, files in real_walk(top, *args, **kwargs):
+            visit(root, dirs, files)
+            yield root, dirs, files
+
+    monkeypatch.setattr(voice.os, "walk", wrapped_walk)
+
+
+def _key(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 def test_nested_app_dirs_are_walked_once(tmp_path, monkeypatch):
@@ -16,33 +39,17 @@ def test_nested_app_dirs_are_walked_once(tmp_path, monkeypatch):
     (data_dir / "models" / "a.ckpt").write_bytes(b"x")
     (data_dir / "models" / "a.pth").write_bytes(b"x")
     (audio_dir / "refs" / "ref.wav").write_bytes(b"x")
-
-    monkeypatch.setattr(
-        voice,
-        "get_settings",
-        lambda: SimpleNamespace(project_root=project, data_dir=data_dir, audio_dir=audio_dir),
-    )
-    monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [])
-
+    _use_dirs(monkeypatch, project, [], data_dir, audio_dir)
     visits: Counter[str] = Counter()
-    real_walk = os.walk
-
-    def counting_walk(top, *args, **kwargs):
-        for root, dirs, files in real_walk(top, *args, **kwargs):
-            visits[os.path.normcase(os.path.realpath(root))] += 1
-            yield root, dirs, files
-
-    monkeypatch.setattr(voice.os, "walk", counting_walk)
+    _walk_with(monkeypatch, lambda root, _dirs, _files: visits.update([_key(root)]))
 
     result = voice._scan_models_sync()
 
     assert [w["name"] for w in result["gpt_weights"]] == ["a.ckpt"]
     assert [w["name"] for w in result["sovits_weights"]] == ["a.pth"]
     assert [a["name"] for a in result["audio_files"]] == ["ref.wav"]
-    # Each yielded directory may be listed by os.walk, but the scan must
-    # only process (and descend into) each one once.
-    assert visits[os.path.normcase(os.path.realpath(audio_dir / "refs"))] == 1
-    assert visits[os.path.normcase(os.path.realpath(data_dir / "models"))] == 1
+    assert visits[_key(audio_dir / "refs")] == 1
+    assert visits[_key(data_dir / "models")] == 1
 
 
 def test_engine_training_logs_are_not_offered(tmp_path, monkeypatch):
@@ -62,25 +69,35 @@ def test_engine_training_logs_are_not_offered(tmp_path, monkeypatch):
         (slices / f"vocal_{index:04d}.wav").write_bytes(b"x")
     (engine / "output" / "slicer_opt").mkdir(parents=True)
     (engine / "output" / "slicer_opt" / "best_ref.wav").write_bytes(b"x")
+    _use_dirs(monkeypatch, project, [engine])
 
-    monkeypatch.setattr(
-        voice,
-        "get_settings",
-        lambda: SimpleNamespace(project_root=project, data_dir=project / "data", audio_dir=project / "audio"),
-    )
-    monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [engine])
-    real_walk = os.walk
-
-    def name_ordered_walk(top, *args, **kwargs):
+    def name_order(_root, dirs, files):
         # NTFS lists entries by name, so logs/ came before output/ and SoVITS_weights*/.
-        for root, dirs, files in real_walk(top, *args, **kwargs):
-            dirs.sort(key=str.lower)
-            files.sort(key=str.lower)
-            yield root, dirs, files
+        dirs.sort(key=str.lower)
+        files.sort(key=str.lower)
 
-    monkeypatch.setattr(voice.os, "walk", name_ordered_walk)
+    _walk_with(monkeypatch, name_order)
 
     result = voice._scan_models_sync()
 
     assert [w["name"] for w in result["sovits_weights"]] == ["mine_e8_s200.pth"]
     assert [a["name"] for a in result["audio_files"]] == ["best_ref.wav"]
+
+
+def test_data_files_come_before_a_big_engine_folder_and_the_cut_is_reported(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    data_dir = project / "data"
+    engine = tmp_path / "GPT-SoVITS"
+    (data_dir / "refs").mkdir(parents=True)
+    (project / "audio").mkdir(parents=True)
+    (engine / "dataset").mkdir(parents=True)
+    for i in range(80):
+        (engine / "dataset" / f"train_{i:03}.wav").write_bytes(b"x")
+    (data_dir / "refs" / "my_ref.wav").write_bytes(b"x")
+    _use_dirs(monkeypatch, project, [str(engine)])
+
+    result = voice._scan_models_sync()
+
+    assert len(result["audio_files"]) == 50
+    assert result["audio_files"][0]["name"] == "my_ref.wav"
+    assert result["hidden"] == {"audio_files": 31}

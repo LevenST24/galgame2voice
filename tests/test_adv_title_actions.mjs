@@ -48,35 +48,40 @@ test('session snapshots distinguish a greeting from any user turn independently 
   assert.equal(api.listSessions()[0].hasUserMessages, true);
 });
 
-test('fresh browser drops its unused local starter after sync and home previews the latest server session', async t => {
+// Boots the real app on a fresh fake document with in-memory storage and a window fetch.
+function bootRaw(t, { origin, fetch, window: extra = {}, cleanup, ...callbacks }) {
   const doc = fakeDocument(); globalThis.document = doc;
   doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
-  const root = doc.createElement('div'); doc.body.appendChild(root);
+  const root = doc.createElement('div'); root.id = 'advRoot'; doc.body.appendChild(root);
   const storage = new Map();
   globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-  globalThis.location = { origin: 'http://home.test' };
+  globalThis.location = { origin };
+  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' }, sessionStorage: { getItem: () => '', setItem() {} }, fetch, ...extra };
+  globalThis.fetch = (...args) => window.fetch(...args);
+  const app = initApp({ dom: { advRoot: root }, ...callbacks });
+  t.after(() => { cleanup?.(); app.conversation.stop(); app.adv.unmount(); delete globalThis.document; delete globalThis.location; });
+  return app;
+}
+
+test('fresh browser drops its unused local starter after sync and home previews the latest server session', async t => {
   let releaseSessions, home;
   const profiles = [{ id: 7, name: '主角', work: 'fake' }, { id: 8, name: '其他角色', work: 'fake' }];
-  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' },
-    sessionStorage: { getItem: () => '', setItem() {} }, fetch: async url => {
-      // The server sends SQLite times; anything else falls back to Date.now() per session.
-      if (url.startsWith('/api/chat/sessions?')) return new Promise(resolve => { releaseSessions = () => resolve(Response.json({ sessions: [
-        { id: 'latest', title: '主角会话', updated_at: '2026-10-20 08:30:00', voice_profile_id: 7 },
-        { id: 'older', title: '其他会话', updated_at: '2026-10-20 08:10:00', voice_profile_id: 8 },
-      ], has_more: false })); });
-      if (url === '/api/voice/profiles') return Response.json({ profiles, active_profile_id: 8 });
-      return Response.json({ providers: [], backgrounds: [] });
-    } };
-  globalThis.fetch = (...args) => window.fetch(...args);
-  const app = initApp({ dom: { advRoot: root }, getVoiceProfiles: () => profiles,
-    haveProvidersLoaded: () => true, getCurrentActiveProvider: () => ({ id: 'custom', name: '测试模型' }),
-    fetchSessionHistoryPage: async () => ({ messages: [{ id: 1, role: 'user', content_chinese: '你好' },
-      { id: 2, role: 'assistant', content_chinese: '欢迎回来' }], has_more: false }),
-    showTitle: actions => {
-      home = createTitleScreen(doc.querySelector('.adv-layer-overlay'), { actions, documentObj: doc, clock: fakeClock() });
-      home.open();
-    } });
-  t.after(() => { home?.destroy(); app.conversation.stop(); app.adv.unmount(); delete globalThis.document; delete globalThis.location; });
+  const app = bootRaw(t, { origin: 'http://home.test', fetch: async url => {
+    // The server sends SQLite times; anything else falls back to Date.now() per session.
+    if (url.startsWith('/api/chat/sessions?')) return new Promise(resolve => { releaseSessions = () => resolve(Response.json({ sessions: [
+      { id: 'latest', title: '主角会话', updated_at: '2026-10-20 08:30:00', voice_profile_id: 7 },
+      { id: 'older', title: '其他会话', updated_at: '2026-10-20 08:10:00', voice_profile_id: 8 },
+    ], has_more: false })); });
+    if (url === '/api/voice/profiles') return Response.json({ profiles, active_profile_id: 8 });
+    return Response.json({ providers: [], backgrounds: [] });
+  }, getVoiceProfiles: () => profiles,
+  haveProvidersLoaded: () => true, getCurrentActiveProvider: () => ({ id: 'custom', name: '测试模型' }),
+  fetchSessionHistoryPage: async () => ({ messages: [{ id: 1, role: 'user', content_chinese: '你好' },
+    { id: 2, role: 'assistant', content_chinese: '欢迎回来' }], has_more: false }),
+  showTitle: actions => {
+    home = createTitleScreen(document.querySelector('.adv-layer-overlay'), { actions, documentObj: document, clock: fakeClock() });
+    home.open();
+  }, cleanup: () => home?.destroy() });
   await tick();
   const starterId = state.activeId;
   assert.ok(starterId); assert.equal(state.sessions.length, 1);
@@ -84,10 +89,11 @@ test('fresh browser drops its unused local starter after sync and home previews 
   assert.equal(state.activeId, 'latest');
   assert.equal(state.sessions.some(s => s.id === starterId), false);
   assert.deepEqual(app.actions.listSessions().map(s => s.id), ['latest', 'older']);
-  assert.equal(home.element.querySelector('.home-meta').children[0].textContent, '主角');
+  const q = selector => home.element.querySelector(selector);
+  assert.equal(q('.home-meta').children[0].textContent, '主角');
   assert.deepEqual(home.element.querySelectorAll('.home-recent').map(n => n.dataset.session), ['older']);
-  assert.equal(home.element.querySelector('.home-quote').textContent, '「欢迎回来」');
-  assert.equal(home.element.querySelector('.home-continue').children[0].textContent, '接着聊 →');
+  assert.equal(q('.home-quote').textContent, '「欢迎回来」');
+  assert.equal(q('.home-continue').children[0].textContent, '接着聊 →');
 });
 
 test('an unbound home session never borrows the engine active character; binding it later loads its own portrait', async t => {
@@ -194,16 +200,9 @@ for (const value of [false, true, 'obsolete']) test(`old export with advEnabled=
 });
 
 test('startup calls showTitle once after authentication completes, with the public action object', async t => {
-  const doc = fakeDocument(); globalThis.document = doc;
-  doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
-  const root = doc.createElement('div'); root.id = 'advRoot'; doc.body.appendChild(root);
-  const storage = new Map();
-  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
   const events = []; let finishAuth, titles = 0;
-  globalThis.location = { origin: 'http://p7.test' };
-  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' },
-    sessionStorage: { getItem: () => '', setItem() {} },
-    prompt: () => { events.push('prompt'); return 'synthetic-test-token'; },
+  const app = bootRaw(t, { origin: 'http://p7.test',
+    window: { prompt: () => { events.push('prompt'); return 'synthetic-test-token'; } },
     fetch: async (url, options = {}) => {
       if (url.startsWith('/api/chat/sessions?')) {
         if (!options.headers?.get('Authorization')) { events.push('401'); return new Response('', { status: 401 }); }
@@ -211,35 +210,26 @@ test('startup calls showTitle once after authentication completes, with the publ
       }
       return Response.json(url === '/api/voice/profiles' ? { profiles: [], active_profile_id: null } : { providers: [], backgrounds: [] });
     },
-  };
-  globalThis.fetch = (...args) => window.fetch(...args);
-  const app = initApp({ dom: { advRoot: root }, showTitle: actions => {
-    titles++; events.push('title');
-    assert.deepEqual(Object.keys(actions).sort(), Object.keys(advActions).sort());
-    assert.equal(typeof actions.continueLatest, 'function');
-  } });
-  t.after(() => { app.conversation.stop(); app.adv.unmount(); delete globalThis.document; delete globalThis.location; });
+    showTitle: actions => {
+      titles++; events.push('title');
+      assert.deepEqual(Object.keys(actions).sort(), Object.keys(advActions).sort());
+      assert.equal(typeof actions.continueLatest, 'function');
+    } });
   await tick(); assert.equal(titles, 0); assert.ok(finishAuth); assert.ok(app.adv);
   finishAuth(); await app.ready;
   assert.equal(titles, 1); assert.deepEqual(events, ['401', 'prompt', 'authenticated', 'title']);
 });
 
 test('showTitle mounts the title screen on the stage overlay and opens it', () => {
-  const doc = fakeDocument();
-  const overlay = doc.createElement('div');
-  doc.body.appendChild(overlay);
+  const doc = fakeDocument(), overlay = doc.body.appendChild(doc.createElement('div'));
   doc.querySelector = selector => (selector === '.adv-layer-overlay' ? overlay : null);
   const { api, calls } = actions([]);
   const screen = showTitle(api, { documentObj: doc });
-  assert.ok(screen && screen.isOpen);
-  assert.ok(overlay.children.length > 0);
-  assert.deepEqual(calls, []);
+  assert.ok(screen && screen.isOpen); assert.ok(overlay.children.length > 0); assert.deepEqual(calls, []);
   const again = showTitle(api, { documentObj: doc });
-  assert.notEqual(again, screen);
-  assert.equal(screen.isOpen, false);
+  assert.notEqual(again, screen); assert.equal(screen.isOpen, false);
   again.destroy();
 });
-
 
 test('new home actions forward only chosen settings, preserve settings snapshots and pass settings page', () => {
   const sessions = [{ id: 'a', settings: { voiceProfileId: 7 }, messages: [{ role: 'assistant', lines: [{ zh: '原句', audio: { chunks: ['/fake.wav'] } }] }] }];
@@ -255,15 +245,11 @@ test('new home actions forward only chosen settings, preserve settings snapshots
 
 test('advActions.subscribeSettings forwards modal open and close transitions and supports unsubscription', () => {
   const doc = fakeDocument(); globalThis.document = doc;
-  const modalEl = doc.createElement('div');
-  const seen = [];
+  const modalEl = doc.createElement('div'), seen = [];
   const unsubscribe = advActions.subscribeSettings(open => seen.push(open));
-  openModal(modalEl);
-  assert.deepEqual(seen, [true]);
-  closeModal(modalEl);
-  assert.deepEqual(seen, [true, false]);
-  unsubscribe();
-  openModal(modalEl);
+  openModal(modalEl); assert.deepEqual(seen, [true]);
+  closeModal(modalEl); assert.deepEqual(seen, [true, false]);
+  unsubscribe(); openModal(modalEl);
   assert.deepEqual(seen, [true, false], 'unsubscribed listener must not receive further events');
   closeModal(modalEl);
   delete globalThis.document;
@@ -276,53 +262,27 @@ test('homeExcerpt and listSessions preserve latest Japanese-only assistant reply
     { id: 'm2_u', role: 'user', content: '第二轮提问' },
     { id: 'm2_a', role: 'assistant', ts: 2000, lines: [{ index: 0, zh: '', ja: 'ただいま。', audio: { status: 'ready', chunks: ['/audio.wav'] } }] },
   ];
-  const excerpt = homeExcerpt(messages);
-  assert.equal(excerpt.messageId, 'm2_a', 'must not skip latest turn to revert to m1_a');
-  assert.equal(excerpt.zh, '');
-  assert.equal(excerpt.ja, 'ただいま。');
-  assert.equal(excerpt.user, '第二轮提问');
-  assert.equal(excerpt.line?.ja, 'ただいま。');
-
-  const { api } = actions([{ id: 'sess1', title: '日文回复会话', updatedAt: 2000, settings: { voiceProfileId: 7 }, messages }]);
-  const item = api.listSessions()[0];
-  assert.equal(item.lastLine, 'ただいま。');
-  assert.equal(item.excerpt.messageId, 'm2_a');
-  assert.equal(item.excerpt.ja, 'ただいま。');
+  const { messageId, zh, ja, user, line } = homeExcerpt(messages);
+  assert.equal(messageId, 'm2_a', 'must not skip latest turn to revert to m1_a');
+  assert.deepEqual([zh, ja, user, line?.ja], ['', 'ただいま。', '第二轮提问', 'ただいま。']);
+  const item = actions([{ id: 'sess1', title: '日文回复会话', updatedAt: 2000, settings: { voiceProfileId: 7 }, messages }]).api.listSessions()[0];
+  assert.deepEqual([item.lastLine, item.excerpt.messageId, item.excerpt.ja], ['ただいま。', 'm2_a', 'ただいま。']);
 });
 
 test('homeExcerpt extracts Japanese-only reply when session has no Chinese text', () => {
-  const messages = [
-    { id: 'm1_u', role: 'user', content: 'おかえり' },
-    { id: 'm1_a', role: 'assistant', ts: 1000, lines: [{ index: 0, zh: '', ja: 'ただいま。' }] },
-  ];
-  const excerpt = homeExcerpt(messages);
-  assert.equal(excerpt.messageId, 'm1_a');
-  assert.equal(excerpt.zh, '');
-  assert.equal(excerpt.ja, 'ただいま。');
-  assert.equal(excerpt.user, 'おかえり');
-
-  const { api } = actions([{ id: 'sess2', title: '纯日文会话', updatedAt: 1000, settings: {}, messages }]);
-  const item = api.listSessions()[0];
-  assert.equal(item.lastLine, 'ただいま。');
+  const messages = [{ id: 'm1_u', role: 'user', content: 'おかえり' }, { id: 'm1_a', role: 'assistant', ts: 1000, lines: [{ index: 0, zh: '', ja: 'ただいま。' }] }];
+  const { messageId, zh, ja, user } = homeExcerpt(messages);
+  assert.deepEqual([messageId, zh, ja, user], ['m1_a', '', 'ただいま。', 'おかえり']);
+  assert.equal(actions([{ id: 'sess2', title: '纯日文会话', updatedAt: 1000, settings: {}, messages }]).api.listSessions()[0].lastLine, 'ただいま。');
 });
 
 test('engine status polling accommodates slow starting response within 10s timeout without reporting unavailable', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = setup(t);
-  globalThis.fetch = async url => {
-    if (url === '/api/system/engine-status') {
-      return new Promise(resolve => {
-        setTimeout(() => {
-          resolve(Response.json({
-            state: 'starting',
-            ready: false,
-            message: '引擎正在加载模型，请稍候；文字聊天可继续使用。',
-          }));
-        }, 5500);
-      });
-    }
-    return Response.json({});
-  };
+  globalThis.fetch = async url => (url === '/api/system/engine-status'
+    ? new Promise(resolve => setTimeout(() => resolve(Response.json({ state: 'starting', ready: false,
+      message: '引擎正在加载模型，请稍候；文字聊天可继续使用。' })), 5500))
+    : Response.json({}));
   const pending = h.app.actions.getStatus();
   t.mock.timers.tick(5500);
   const status = await pending;

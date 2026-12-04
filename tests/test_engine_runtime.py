@@ -1,5 +1,3 @@
-"""Real subprocess coverage for legacy engine temporary-directory adaptation."""
-
 import os
 from pathlib import Path
 import runpy

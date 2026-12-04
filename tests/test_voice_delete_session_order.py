@@ -1,5 +1,3 @@
-"""Deleting a voice unbinds its sessions without making them the most recent ones."""
-
 import asyncio
 
 import pytest

@@ -1,5 +1,3 @@
-"""A loaded voice and a durably saved default are separate observable states."""
-
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -42,16 +40,22 @@ async def stack(monkeypatch):
     monkeypatch.setattr(manager, "_check_switch_memory_guard", lambda force: None)
     monkeypatch.setattr(voice_manager, "release_system_memory", lambda: None)
     monkeypatch.setattr(manager, "warmup_current_profile", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        manager,
-        "is_active_profile",
-        lambda profile, force=False: not force and getattr(client.active_profile, "id", None) == profile.id,
-    )
+    monkeypatch.setattr(manager, "is_active_profile",
+                        lambda profile, force=False: not force and getattr(client.active_profile, "id", None) == profile.id)
     monkeypatch.setattr(voice, "get_voice_manager", lambda: manager)
     monkeypatch.setattr(characters, "get_voice_manager", lambda: manager)
     yield SimpleNamespace(manager=manager, client=client, old=profiles[0], new=profiles[1], path=path)
     await manager.aclose()
     await client.aclose()
+
+
+def _api():
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080")
+
+
+async def _stored_settings_id(path):
+    async with get_db(path) as connection:
+        return (await crud.get_settings_raw(connection)).active_voice_profile_id
 
 
 async def stored_id(path):
@@ -92,7 +96,7 @@ async def test_switch_api_requires_saved_selection_and_allows_retry_without_relo
         stack.client.active_profile = stack.new
     original = crud.set_active_voice_profile
     monkeypatch.setattr(crud, "set_active_voice_profile", AsyncMock(return_value=False))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+    async with _api() as client:
         response = await client.post(endpoint, json={field: stack.new.id})
         assert response.status_code == 500, response.text
         detail = response.json()["detail"]
@@ -113,12 +117,8 @@ async def test_switch_api_requires_saved_selection_and_allows_retry_without_relo
 )
 async def test_saved_default_does_not_prove_models_are_loaded(stack, monkeypatch, endpoint, field):
     stack.client.active_profile = None
-    monkeypatch.setattr(
-        stack.manager,
-        "is_active_profile",
-        voice_manager.VoiceManager.is_active_profile.__get__(stack.manager),
-    )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+    monkeypatch.setattr(stack.manager, "is_active_profile", voice_manager.VoiceManager.is_active_profile.__get__(stack.manager))
+    async with _api() as client:
         response = await client.post(endpoint, json={field: stack.old.id})
     assert response.status_code == 200, response.text
     stack.client.switch_voice_profile.assert_awaited_once()
@@ -191,15 +191,9 @@ async def test_runtime_only_switch_does_not_require_a_database_write(stack, monk
 
 async def test_delete_active_voice_profile_clears_settings_and_manager(stack, monkeypatch):
     assert stack.manager.active_profile.id == stack.old.id
-    async with get_db(stack.path) as connection:
-        raw_settings = await crud.get_settings_raw(connection)
-        assert raw_settings.active_voice_profile_id == stack.old.id
-
-    monkeypatch.setattr(
-        stack.manager,
-        "warmup_current_profile",
-        voice_manager.VoiceManager.warmup_current_profile.__get__(stack.manager),
-    )
+    assert await _stored_settings_id(stack.path) == stack.old.id
+    monkeypatch.setattr(stack.manager, "warmup_current_profile",
+                        voice_manager.VoiceManager.warmup_current_profile.__get__(stack.manager))
     monkeypatch.setattr(stack.client, "check_health", AsyncMock(return_value={"connected": True}))
     warmed_profiles = []
 
@@ -209,100 +203,67 @@ async def test_delete_active_voice_profile_clears_settings_and_manager(stack, mo
 
     monkeypatch.setattr(stack.client, "switch_voice_profile", AsyncMock(side_effect=fake_switch))
     monkeypatch.setattr(stack.client, "synthesize", AsyncMock(return_value=b"audio"))
-
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
-        # 1. Deleting an inactive profile must keep active settings and active manager intact
+    async with _api() as client:
+        # Deleting an inactive profile keeps the saved and loaded selection.
         del_inactive = await client.delete(f"/api/voice/profiles/{stack.new.id}")
         assert del_inactive.status_code == 200, del_inactive.text
         assert del_inactive.json() == {"status": "deleted", "profile_id": stack.new.id, "moved_to": None}
-
         assert stack.manager.active_profile is not None
         assert stack.manager.active_profile.id == stack.old.id
-        async with get_db(stack.path) as connection:
-            raw_settings = await crud.get_settings_raw(connection)
-            assert raw_settings.active_voice_profile_id == stack.old.id
-
+        assert await _stored_settings_id(stack.path) == stack.old.id
         cfg_resp = await client.get("/api/config")
         assert cfg_resp.status_code == 200
         assert cfg_resp.json()["settings"]["active_voice_profile_id"] == stack.old.id
 
-        # 2. Deleting the currently active voice profile must clear settings and manager active profile
+        # Deleting the active profile clears it everywhere instead of leaving a dangling id.
         resp = await client.delete(f"/api/voice/profiles/{stack.old.id}")
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"status": "deleted", "profile_id": stack.old.id, "moved_to": None}
-
-        # 3. /api/config must now report active_voice_profile_id as None (not a dangling ID)
         cfg_resp2 = await client.get("/api/config")
         assert cfg_resp2.status_code == 200
         assert cfg_resp2.json()["settings"]["active_voice_profile_id"] is None
-
+    assert await _stored_settings_id(stack.path) is None
     async with get_db(stack.path) as connection:
-        raw_settings = await crud.get_settings_raw(connection)
-        assert raw_settings.active_voice_profile_id is None
         cursor = await connection.execute("SELECT active_voice_profile_id FROM settings WHERE id = 1;")
-        row = await cursor.fetchone()
-        assert row[0] is None
-
+        assert (await cursor.fetchone())[0] is None
     assert stack.manager.active_profile is None
-
-    result = await stack.manager.warmup_current_profile()
-    assert result is False
+    assert await stack.manager.warmup_current_profile() is False
     assert len(warmed_profiles) == 0
 
 
 @pytest.fixture
 async def temp_db_path(isolate_test_database):
-    """REST routes and their manager must use the same initialized database."""
     await init_db(isolate_test_database)
     return isolate_test_database
 
 
 @pytest.mark.asyncio
 async def test_concurrent_voice_switch_same_profile_optimization(temp_db_path, mock_gpt_sovits, sample_voice_profile, monkeypatch):
-    """
-    Multiple concurrent switch requests for the same already active profile
-    return 200 OK without redundant reload or race conditions.
-    """
     manager = voice_manager.VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=temp_db_path)
     voice_manager.set_voice_manager(manager)
 
-    app = create_app()
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        p = await client.post("/api/voice/profiles", json=sample_voice_profile)
-        p_id = p.json()["id"]
-
-        # Initial switch
-        init_resp = await client.post("/api/voice/switch", json={"profile_id": p_id})
-        assert init_resp.status_code == 200
-
-        # Rapid concurrent switches to the same profile
-        tasks = [client.post("/api/voice/switch", json={"profile_id": p_id}) for _ in range(5)]
-        responses = await asyncio.gather(*tasks)
-
+    async with _api() as client:
+        p_id = (await client.post("/api/voice/profiles", json=sample_voice_profile)).json()["id"]
+        assert (await client.post("/api/voice/switch", json={"profile_id": p_id})).status_code == 200
+        responses = await asyncio.gather(*[client.post("/api/voice/switch", json={"profile_id": p_id}) for _ in range(5)])
         for r in responses:
             assert r.status_code == 200
-            assert r.json()["status"] == "switched"
-            assert r.json()["profile_id"] == p_id
+            assert (r.json()["status"], r.json()["profile_id"]) == ("switched", p_id)
 
 
 @pytest.mark.asyncio
 async def test_switch_active_profile_alias_and_crud_by_name(temp_db_path, mock_gpt_sovits, sample_voice_profile):
-    """Verifies crud.get_voice_profile_by_name and VoiceManager.switch_active_profile alias."""
     async with get_db(temp_db_path) as conn:
         created = await crud.create_voice_profile(conn, VoiceProfileCreate(**sample_voice_profile))
         found = await crud.get_voice_profile_by_name(conn, sample_voice_profile["name"])
         assert found is not None
         assert found.id == created.id
-
     manager = voice_manager.VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=temp_db_path)
-    success = await manager.switch_active_profile(sample_voice_profile["name"], persist=True)
-    assert success is True
+    assert await manager.switch_active_profile(sample_voice_profile["name"], persist=True) is True
     assert manager.active_profile.name == sample_voice_profile["name"]
 
 
 def test_create_request_limits_match_the_persona_editor_and_the_synthesis_limit():
-    """Creating a voice accepts the same persona length as editing it, and no reference text TTS would cut."""
     from pydantic import ValidationError
 
     from galgame2voice.routers.voice import VoiceProfileCreateRequest
@@ -316,6 +277,6 @@ def test_create_request_limits_match_the_persona_editor_and_the_synthesis_limit(
 
 async def test_unloaded_voice_switch_points_to_real_character_actions(stack, monkeypatch):
     monkeypatch.setattr(stack.client, "switch_voice_profile", AsyncMock(return_value=False))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+    async with _api() as client:
         resp = await client.post("/api/voice/switch", json={"profile_id": stack.new.id})
     assert resp.status_code == 502 and "设置中心 → 运行状态" in resp.json()["detail"] and "导入角色包" in resp.json()["detail"]

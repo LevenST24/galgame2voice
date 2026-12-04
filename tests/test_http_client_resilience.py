@@ -1,37 +1,27 @@
-"""
-Regression tests: HTTP client construction must survive a malformed proxy environment.
+"""HTTP client construction must survive a malformed proxy environment.
 
-httpx reads proxy configuration from the environment unless ``trust_env=False``,
-and that parsing is not defensive. A single entry it cannot turn into a URL
-pattern — the bracketed IPv6 loopback ``[::1]`` in ``NO_PROXY`` is a common one,
-written by proxy tools and shell profiles — makes *every* ``httpx.AsyncClient()``
-raise before a request is sent::
-
-    httpx.InvalidURL: Invalid port: ':1]'
-
-That used to take down provider connectivity tests, LLM/STT calls and Telegram
-startup simultaneously. These tests pin both halves of the contract:
-
-* the upstream behaviour that motivates the guard (so we notice if httpx ever
-  fixes it and the workaround can be dropped), and
-* our degradation path, which must disable only environment proxies and must
-  leave a healthy environment untouched.
+httpx parses proxy variables non-defensively: a bracketed ``[::1]`` in NO_PROXY makes every
+``httpx.AsyncClient()`` raise ``InvalidURL: Invalid port: ':1]'``. The guard must disable only
+environment proxies under such an environment and leave a healthy one untouched.
 """
 
+import asyncio
+import socket
 import ssl
+import urllib.request
 
 import httpx
 import pytest
 
-import urllib.request
-
 from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.adapters.llm import anthropic_adapter, openai_adapter
+from galgame2voice.utils import http_client
 from galgame2voice.utils.http_client import (
     SHARED_CLIENT_KEEPALIVE_EXPIRY,
     close_shared_async_clients,
     create_async_client,
     get_shared_async_client,
+    is_local_or_lan_url,
     proxy_environment_is_usable,
 )
 
@@ -62,7 +52,8 @@ def clean_proxy_environment(monkeypatch):
 
 
 async def test_create_async_client_survives_broken_proxy_environment(broken_proxy_environment):
-    """The guarded factory still returns a usable client under a broken env."""
+    """The guarded factory still returns a usable client, and the probe reports the environment."""
+    assert proxy_environment_is_usable() is False
     client = create_async_client(timeout=10.0)
     try:
         assert isinstance(client, httpx.AsyncClient)
@@ -72,20 +63,13 @@ async def test_create_async_client_survives_broken_proxy_environment(broken_prox
         await client.aclose()
 
 
-async def test_create_async_client_keeps_proxy_environment_when_healthy(clean_proxy_environment):
-    """A healthy environment must not be silently opted out of."""
-    client = create_async_client(timeout=5.0)
+@pytest.mark.parametrize(("kwargs", "trust_env"), [({}, True), ({"trust_env": False}, False)])
+async def test_create_async_client_keeps_proxy_environment_when_healthy(clean_proxy_environment, kwargs, trust_env):
+    """A healthy environment is not silently opted out of; an explicit trust_env=False passes through."""
+    assert proxy_environment_is_usable() is True
+    client = create_async_client(timeout=5.0, **kwargs)
     try:
-        assert client.trust_env is True
-    finally:
-        await client.aclose()
-
-
-async def test_explicit_trust_env_false_is_respected(clean_proxy_environment):
-    """An explicit trust_env=False passes through unchanged."""
-    client = create_async_client(timeout=1.0, trust_env=False)
-    try:
-        assert client.trust_env is False
+        assert client.trust_env is trust_env
     finally:
         await client.aclose()
 
@@ -112,15 +96,6 @@ async def test_clients_share_one_ca_bundle_load(clean_proxy_environment, monkeyp
     finally:
         for client in clients:
             await client.aclose()
-
-
-def test_proxy_environment_is_usable_false_under_broken_environment(broken_proxy_environment):
-    """The diagnostic probe reports the environment, not a constant."""
-    assert proxy_environment_is_usable() is False
-
-
-def test_proxy_environment_is_usable_true_without_proxy_variables(clean_proxy_environment):
-    assert proxy_environment_is_usable() is True
 
 
 async def test_shared_async_client_configures_long_keepalive_without_client_timeout(clean_proxy_environment):
@@ -171,21 +146,14 @@ async def test_consecutive_stream_chat_reuses_one_open_shared_client(monkeypatch
     """Two back-to-back stream_chat turns reuse one open client while closing every response."""
     module = openai_adapter if kind == "openai" else anthropic_adapter
     adapter_cls = module.OpenAICompatibleLLMAdapter if kind == "openai" else module.AnthropicAdapter
-    clients = []
-    responses = []
-    captured_limits = []
-    request_timeouts = []
+    clients, responses, captured_limits, request_timeouts = [], [], [], []
 
     def handle(request):
         request_timeouts.append(request.extensions.get("timeout"))
-        if kind == "openai":
-            body = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
-        else:
-            body = (
+        body = ('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n' if kind == "openai" else
                 'event: content_block_delta\n'
                 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}\n\n'
-                'event: message_stop\ndata: {"type":"message_stop"}\n\n'
-            )
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n')
         resp = httpx.Response(200, text=body, headers={"Content-Type": "text/event-stream"}, request=request)
         responses.append(resp)
         return resp
@@ -198,22 +166,13 @@ async def test_consecutive_stream_chat_reuses_one_open_shared_client(monkeypatch
         return client
 
     monkeypatch.setattr(module, "create_async_client", fake_create)
-    adapter = adapter_cls(
-        api_key="synthetic-key",
-        base_url="https://synthetic.invalid/v1",
-        allow_private=True,
-    )
+    adapter = adapter_cls(api_key="synthetic-key", base_url="https://synthetic.invalid/v1", allow_private=True)
     msg = [ChatMessage(role="user", content="hello")]
     try:
-        out1 = "".join([chunk async for chunk in adapter.stream_chat(msg, model="m", timeout_s=42.0)])
-        assert out1 == "ok"
-        assert len(clients) == 1
-        assert not clients[0].is_closed
-
-        out2 = "".join([chunk async for chunk in adapter.stream_chat(msg, model="m", timeout_s=42.0)])
-        assert out2 == "ok"
-        assert len(clients) == 1
-        assert not clients[0].is_closed
+        for _ in range(2):
+            assert "".join([chunk async for chunk in adapter.stream_chat(msg, model="m", timeout_s=42.0)]) == "ok"
+            assert len(clients) == 1
+            assert not clients[0].is_closed
         assert captured_limits[0].keepalive_expiry >= 300
         assert len(responses) == 2
         assert all(resp.is_closed for resp in responses)
@@ -225,8 +184,6 @@ async def test_consecutive_stream_chat_reuses_one_open_shared_client(monkeypatch
 
 async def test_retired_shared_clients_drain_inflight_then_close_and_drop(clean_proxy_environment, monkeypatch):
     """Retired shared clients wait for in-flight streams, then close and leave the retired list."""
-    import asyncio
-    from galgame2voice.utils import http_client
     release = asyncio.Event()
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.readuntil(b"\r\n\r\n")
@@ -266,8 +223,6 @@ async def test_retired_shared_clients_drain_inflight_then_close_and_drop(clean_p
 
 
 async def test_local_and_lan_llm_bypass_dead_proxy_while_public_keeps_proxy(clean_proxy_environment, monkeypatch):
-    import asyncio
-    import socket
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         dead_proxy = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -293,7 +248,6 @@ async def test_local_and_lan_llm_bypass_dead_proxy_while_public_keeps_proxy(clea
         assert "".join([c async for c in oa.stream_chat([ChatMessage(role="user", content="hi")], model="local-m", max_retries=0)]) == "ok"
         aa = anthropic_adapter.AnthropicAdapter(api_key="k", base_url=base, allow_private=True)
         assert (await aa.test_connection(model="claude-local")).success is True
-        from galgame2voice.utils.http_client import is_local_or_lan_url
         assert all(is_local_or_lan_url(u) for u in ("http://localhost:11434/v1", "http://192.168.1.50:8000/v1", "http://10.0.0.5:8000/v1", "http://[::1]:8000/v1", "http://mac.local:11434/v1"))
         assert not any(is_local_or_lan_url(u) for u in ("https://api.openai.com/v1", "https://api.anthropic.com/v1/messages", "https://198.18.0.1/v1", "http://[fc00::1]/v1"))
         public_client = get_shared_async_client()

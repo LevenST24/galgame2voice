@@ -22,7 +22,6 @@ def test_detect_emotion_cue_reports_only_signals_present_in_the_text():
     assert classify_emotion("ごめんなさい。") == "sad"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("adaptive", [True, False])
 async def test_neutral_sentences_follow_the_declared_reply_emotion(
     adaptive, temp_db_path, mock_gpt_sovits, tmp_path, configured_voice,

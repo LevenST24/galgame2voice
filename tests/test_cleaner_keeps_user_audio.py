@@ -1,10 +1,3 @@
-"""The audio cleaner must only delete audio the app synthesized.
-
-使用说明 tells users to put reference clips in audio/, and the voice scan offers any
-non-synthesized clip there as a reference. Copying a file keeps its old timestamp,
-so the cleaner used to delete such a clip within minutes unless a voice already
-pointed at it.
-"""
 import os
 import time
 

@@ -1,5 +1,3 @@
-"""Real filesystem and worker-thread races for newly synthesized audio."""
-
 import asyncio
 from pathlib import Path
 import threading

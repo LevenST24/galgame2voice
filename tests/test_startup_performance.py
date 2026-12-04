@@ -198,3 +198,21 @@ class TestServerLifespanCyclesAndCheckpointing:
             assert settings.data_dir.exists()
             assert settings.audio_dir.exists()
             assert settings.logs_dir.exists()
+
+
+@pytest.mark.asyncio
+async def test_drain_active_services_closes_active_chat_service(tmp_path):
+    import galgame2voice.main as main_module
+    from galgame2voice.routers.chat import set_chat_service
+    from galgame2voice.services.chat_service import ChatService
+
+    db_path = tmp_path / "drain_chat.db"
+    await init_db(db_path)
+    chat_svc = ChatService(db_path=str(db_path))
+    chat_svc.session_manager._table_name = "messages"
+    set_chat_service(chat_svc)
+    try:
+        await main_module._drain_active_services()
+        assert chat_svc.session_manager._table_name is None
+    finally:
+        set_chat_service(None)
