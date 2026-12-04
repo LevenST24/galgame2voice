@@ -333,7 +333,7 @@ test('textbox: leading pauses and punctuation runs never leave a page of only ma
 });
 
 test('textbox: pasting past the 4000-character limit tells the player the rest was cut', () => {
-  const container = new FakeElement();
+  const container = doc.createElement('div');
   const notices = [];
   createTextbox(container, {
     getSettings: () => ({ primary: 'zh', subtitle: 'ja' }),
