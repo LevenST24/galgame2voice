@@ -137,6 +137,8 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "快乐": "happy",
     "得意": "happy",
     "うれしい": "happy",
+    "嬉しい": "happy",
+    "喜び": "happy",
     "楽しい": "happy",
     "期待": "happy",
     "满足": "happy",
@@ -189,6 +191,7 @@ EMOTION_NAME_MAP: dict[str, str] = {
     "微笑": "gentle",
     "安心": "gentle",
     "優しい": "gentle",
+    "優しく": "gentle",
     "calm": "gentle",
     "tender": "gentle",
     "loving": "gentle",
@@ -221,7 +224,7 @@ _RE_ASTERISK_EMOTION = re.compile(r'(?<![*＊])([*＊])([^*＊]{1,30})\1(?![*＊
 _RE_ANY_BRACKETED_EMOTION = re.compile(r'([（\(\[【〖〔])([^）\)\]】〗〕]+)([）\)\]】〗〕])')
 
 
-def _match_emotion_candidate(raw_candidate: str) -> str | None:
+def _match_emotion_candidate(raw_candidate: str, *, allow_substring: bool = True) -> str | None:
     """Matches candidate emotion text against aliases, exact keywords, or substrings."""
     candidate = raw_candidate.strip().lower()
     candidate_bare = _RE_PUNCT_STRIP.sub('', candidate).strip()
@@ -230,14 +233,15 @@ def _match_emotion_candidate(raw_candidate: str) -> str | None:
         return EMOTION_NAME_MAP[candidate]
     if candidate_bare in EMOTION_NAME_MAP:
         return EMOTION_NAME_MAP[candidate_bare]
-    for k, v in EMOTION_NAME_MAP.items():
-        if k.isascii():
-            if _ASCII_EMOTION_PATTERNS[k].search(candidate) and not _is_negated_tag(candidate, k):
-                return v
-        else:
-            tag = candidate if k in candidate else candidate_bare
-            if k in tag and not _is_negated_tag(tag, k):
-                return v
+    if allow_substring:
+        for k, v in EMOTION_NAME_MAP.items():
+            if k.isascii():
+                if _ASCII_EMOTION_PATTERNS[k].search(candidate) and not _is_negated_tag(candidate, k):
+                    return v
+            else:
+                tag = candidate if k in candidate else candidate_bare
+                if k in tag and not _is_negated_tag(tag, k):
+                    return v
     return None
 
 
@@ -313,6 +317,32 @@ def extract_bracketed_emotion(text: str) -> tuple[str | None, str]:
             return detected, cleaned
 
     return None, text
+
+
+_TAG_BRACKET_PAIRS = {"【": "】", "[": "]"}
+
+
+def strip_leading_emotion_tag(text: str) -> tuple[str | None, str]:
+    """
+    Removes an emotion tag written in 【】 or [] before a line: 【恥ずかしい】あの…… -> ("shy", "あの……").
+    Brackets whose content is not a feeling (【芳乃】, 【ピンポーン】) stay, and so does （寂しい…）,
+    which is an inner thought the character says.
+    Returns (detected_emotion_or_none, text_without_the_tag).
+    """
+    m = _RE_LEADING_BRACKETED_EMOTION.match(text)
+    if not m or _TAG_BRACKET_PAIRS.get(m.group(2)) != m.group(4):
+        return None, text
+    detected = _match_emotion_candidate(
+        _RE_EMOTION_PREFIX.sub('', m.group(3).strip()),
+        allow_substring=False,
+    )
+    if detected not in VALID_EMOTIONS:
+        return None, text
+    quote_prefix = m.group(1).strip()
+    cleaned = text[m.end():].strip()
+    if quote_prefix and not cleaned.startswith(quote_prefix):
+        cleaned = f"{quote_prefix}{cleaned}"
+    return detected, cleaned
 
 
 def classify_emotion(
