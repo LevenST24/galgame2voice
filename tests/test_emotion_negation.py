@@ -229,3 +229,32 @@ def test_smug_fufun_is_no_gentle_cue():
     assert detect_emotion_cue("", "ふふん、どう？すごいでしょ。") is None
     assert detect_emotion_cue("", "ふふっ、そうね。") == "gentle"
 
+
+@pytest.mark.parametrize(
+    "zh",
+    [
+        "不用难过啦。", "不必伤心。", "用不着生气嘛。", "不准难过哦。", "没必要难过。",
+        "何必难过呢。", "别说对不起。", "不用说什么抱歉。", "没什么好抱歉的。", "有什么好难过的。",
+        "没什么好开心的。", "有什么好棒的？", "用不着再说什么对不起。", "没什么好说什么抱歉的。",
+    ],
+)
+def test_telling_someone_not_to_feel_it_is_not_that_feeling(zh):
+    assert classify_emotion(zh, "") not in {"sad", "angry", "happy"}
+
+
+@pytest.mark.parametrize(
+    "zh, expected",
+    [("我好难过。", "sad"), ("不用说，我很开心。", "happy"), ("别说开心了，我现在好难过。", "sad")],
+)
+def test_the_feeling_itself_still_counts_next_to_a_comfort_word(zh, expected):
+    assert classify_emotion(zh, "") == expected
+
+
+@pytest.mark.parametrize("ja", ["泣くなよ。", "泣くなって！", "笑うな！", "怒るなよ。", "泣くなっ！", "笑うなっ！"])
+def test_telling_someone_not_to_in_japanese_is_not_that_feeling(ja):
+    assert classify_emotion("", ja) not in {"sad", "happy", "angry"}
+
+
+@pytest.mark.parametrize("ja, expected", [("泣くなあ……", "sad"), ("寂しいな。", "sad"), ("嬉しいなあ！", "happy")])
+def test_a_sentence_final_na_is_not_a_prohibition(ja, expected):
+    assert classify_emotion("", ja) == expected

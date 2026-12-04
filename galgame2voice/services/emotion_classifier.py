@@ -29,8 +29,11 @@ VALID_EMOTIONS = {"gentle", "shy", "happy", "tsundere", "cool", "sad", "angry"}
 # A keyword right after a negator says the opposite: 不开心 / 别难过 / 一点也不高兴.
 # Exclude 特别 ("especially") from 别, allow degree modifiers like 不是太 / 不是特别,
 # and handle standalone 不是 / 并不是 without treating the question 是不是 as negation.
+# Comforting lines tell the other person not to feel it: 不用难过 / 用不着生气 / 没什么好抱歉的,
+# or not to say it: 别说对不起 / 不用说什么抱歉.
 _RE_NEGATED_TAIL = re.compile(
-    r"(?:(?:不|不要|没|没有|(?<!特)别再?|并不)(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?|(?<!是)并?不是)$"
+    r"(?:(?:不|不要|不用|不必|不准|不许|用不着|犯不着|没必要|何必|没什么好|有什么好|没|没有|(?<!特)别再?|并不)"
+    r"(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?(?:说什么|说)?|(?<!是)并?不是)$"
 )
 # Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない,
 # the tsundere 嬉しくなんかない / 嬉しくもない, and 泣くもんか ("I won't cry").
@@ -41,7 +44,12 @@ _JA_NEGATION_SUFFIXES = (
 )
 # 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
 # 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
+# 好开心 / 好棒 must not split 没什么好 / 有什么好 and bypass negation.
 _NOT_BETSUNI = ("特", "格", "個", "区", "性", "差", "選", "判", "識", "分")
+# A verb said with the prohibitive な tells the other person not to: 泣くな / 笑うなよ / 怒るなって.
+# Only dictionary-form verbs take it, so 寂しいな / 嬉しいなあ stay as they are.
+_JA_PROHIBITIVE_VERBS = {"泣く": "", "怒る": "", "怒": "る", "喜ぶ": "", "笑": "う"}
+_RE_JA_PROHIBITIVE = re.compile(r"^な(?:よ|って|っ?(?:$|[、。！!？?…〜~ 　」』）)\n]))")
 _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见", "玩"),
     "怒": ("愤", "恼"),
@@ -54,6 +62,8 @@ _KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
     "別にあんた": _NOT_BETSUNI,
     # ふふん is a smug "heh", not a cold huff.
     "ふん": ("ふ",),
+    "好开心": ("没什么", "有什么"),
+    "好棒": ("没什么", "有什么"),
 }
 # Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
 _KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
@@ -332,9 +342,12 @@ def _has_affirmed_keyword(text: str, keyword: str) -> bool:
     clause_start_before = _CLAUSE_START_KEYWORDS.get(keyword)
     start = text.find(keyword)
     while start != -1:
-        before = text[max(0, start - 6):start]
+        before = text[max(0, start - 11):start]
         after = text[start + len(keyword):]
         negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
+        stem_end = _JA_PROHIBITIVE_VERBS.get(keyword)
+        if stem_end is not None and after.startswith(stem_end) and _RE_JA_PROHIBITIVE.match(after[len(stem_end):]):
+            negated = True
         flipped = (excluded and before.endswith(excluded)) or (excluded_after and after.startswith(excluded_after))
         # A repeated keyword (哼哼) is flipped by its own next copy, and also not affirmed by it.
         if keyword in excluded_after and before.endswith(keyword):
