@@ -213,11 +213,11 @@ _ASCII_EMOTION_PATTERNS: dict[str, re.Pattern[str]] = {
     if k.isascii()
 }
 
-_RE_PUNCT_STRIP = re.compile(r'[。！？!?….~〜 　\-\*]+')
+_RE_PUNCT_STRIP = re.compile(r'[。！？!?….~〜 　\-\*＊]+')
 _RE_EMOTION_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 _RE_WHITESPACE_COLLAPSE = re.compile(r'[ \t]{2,}')
 _RE_LEADING_BRACKETED_EMOTION = re.compile(r'^\s*([「『"\'“]?\s*)([（\(\[【〖〔])([^）\)\]】〗〕]+)([）\)\]】〗〕])\s*')
-_RE_ASTERISK_EMOTION = re.compile(r'(?<!\*)\*([^*]{1,30})\*(?!\*)')
+_RE_ASTERISK_EMOTION = re.compile(r'(?<![*＊])([*＊])([^*＊]{1,30})\1(?![*＊])')
 _RE_ANY_BRACKETED_EMOTION = re.compile(r'([（\(\[【〖〔])([^）\)\]】〗〕]+)([）\)\]】〗〕])')
 
 
@@ -291,10 +291,10 @@ def extract_bracketed_emotion(text: str) -> tuple[str | None, str]:
                 cleaned = f"{quote_prefix}{cleaned}"
             return detected, cleaned
 
-    # 2. Markdown asterisk action cue at start or embedded: *blushes*, *sighs*, *叹气*
+    # 2. Markdown asterisk action cue at start or embedded: *blushes*, *sighs*, *叹气*, ＊照れ＊
     m_ast = _RE_ASTERISK_EMOTION.search(text)
     if m_ast:
-        inner_content = m_ast.group(1).strip()
+        inner_content = m_ast.group(2).strip()
         detected = _match_emotion_candidate(inner_content)
         if detected in VALID_EMOTIONS:
             cleaned = f"{text[:m_ast.start()]}{text[m_ast.end():]}".strip()

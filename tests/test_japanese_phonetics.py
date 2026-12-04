@@ -14,6 +14,7 @@ from galgame2voice.utils.japanese_phonetics import (
     normalize_galgame_names_and_readings,
     normalize_japanese_for_tts,
     clean_japanese_parentheses,
+    extract_stage_directions_and_emotion,
 )
 from galgame2voice.services.gpt_sovits_client import (
     normalize_japanese_for_tts as client_normalize,
@@ -326,6 +327,37 @@ def test_gloss_drop_only_applies_after_spoken_text_unless_labeled(text, expected
 def test_bare_emoticon_is_not_read(text, expected):
     """An emoticon without brackets has no reading; GPT-SoVITS would get >, <, ^, _ or ; as unknown tokens."""
     assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("＊照れ＊ばか", "ばか"),
+    ("＊ため息＊もう知らない！", "もう知らない！"),
+    ("＊本当に＊嬉しい！", "本当に嬉しい！"),
+])
+def test_fullwidth_asterisk_action_is_not_read(text, expected):
+    """A Chinese keyboard types ＊ for *; ＊照れ＊ is the same action cue as *照れ*."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
+def test_fullwidth_asterisk_action_sets_the_emotion():
+    from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue, extract_bracketed_emotion
+    from galgame2voice.services.streaming_parser import StreamingBilingualParser
+
+    assert extract_stage_directions_and_emotion("＊照れ＊ばか")[1] == extract_stage_directions_and_emotion("*照れ*ばか")[1]
+    assert extract_bracketed_emotion("＊ため息＊もう知らない！") == ("sad", "もう知らない！")
+    assert detect_emotion_cue("", "＊ため息＊もう知らない！") == "sad"
+    assert classify_emotion("才不是", "＊照れ＊ばか") == "shy"
+
+    parser = StreamingBilingualParser()
+    parser.feed_chunk('{"lines": [{"zh": "我不管了！", "ja": "＊ため息＊もう知らない！"}]}')
+    parser.finalize()
+    assert parser.normalized_lines()[0]["emotion"] == "sad"
+
+
+def test_single_fullwidth_asterisk_in_title_does_not_pair_with_ascii_or_bracket_cue():
+    assert normalize_japanese_for_tts("千恋＊万花が好き！*照れ*") == "せんれんばんかが好き！"
+    assert extract_stage_directions_and_emotion("千恋＊万花が好き！*照れ*") == ("千恋＊万花が好き！", "shy")
+    assert extract_stage_directions_and_emotion("千恋＊万花の笑顔が好き（ため息）") == ("千恋＊万花の笑顔が好き", "sad")
 
 
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
