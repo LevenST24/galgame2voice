@@ -89,7 +89,10 @@ def _rmtree_force(path: Path) -> None:
 
     def _clear_ro(func: Any, target: str, _exc: Any) -> None:
         try:
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            st = os.lstat(target)
+            if not stat.S_ISLNK(st.st_mode):
+                needed = stat.S_IRWXU if stat.S_ISDIR(st.st_mode) else (stat.S_IRUSR | stat.S_IWUSR)
+                os.chmod(target, stat.S_IMODE(st.st_mode) | needed)
             func(target)
         except OSError:
             pass
@@ -681,6 +684,28 @@ def _target_installed_folders(staged: list[tuple[str, Path]], chars_dir: Path) -
     return result
 
 
+def _clear_for_restore(target: Path) -> bool:
+    """Empty the spot a backup goes back to. Files another program still holds are moved aside with their folder."""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.25)
+        _rmtree_force(target)
+        if not target.exists():
+            return True
+    temp_root = get_settings().data_dir / "character_import"
+    aside: Path | None = None
+    try:
+        temp_root.mkdir(parents=True, exist_ok=True)
+        aside = Path(tempfile.mkdtemp(prefix="imp-", dir=str(temp_root)))
+        os.rename(target, aside / target.name)
+    except OSError as exc:
+        if aside is not None:
+            _rmtree_force(aside)
+        logger.warning("Could not clear %s to restore its backup: %s", target, exc)
+        return False
+    return True
+
+
 async def _rollback_and_rescan(
     placed: list[Path], backups: list[tuple[Path, Path]], catalog: Any, char_mgr: Any
 ) -> None:
@@ -688,9 +713,12 @@ async def _rollback_and_rescan(
         for target in placed:
             _rmtree_force(target)
         for orig_target, backup in reversed(backups):
-            if backup.exists():
-                _rmtree_force(orig_target)
-                shutil.move(str(backup), str(orig_target))
+            # A rename never lands inside a folder that is still there; on failure the backup stays where it is.
+            if backup.exists() and _clear_for_restore(orig_target):
+                try:
+                    _move_folder(backup, orig_target)
+                except OSError as exc:
+                    logger.warning("Could not restore %s from %s: %s", orig_target, backup, exc)
 
     await asyncio.to_thread(_undo_fs)
     try:
