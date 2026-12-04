@@ -293,9 +293,9 @@ def test_chinese_gloss_in_brackets_is_not_read(text, expected):
 
 @pytest.mark.parametrize("text,expected", [
     ("（中文：早上好！）", ""),
-    ("「ばか（笨蛋）」", "「ばか」"),
+    ("「ばか（笨蛋）」", "ばか"),
     ("（おはよう）（早上好）", "おはよう"),
-    ("「（大丈夫）」", "「大丈夫」"),
+    ("「（大丈夫）」", "大丈夫"),
     ("（微笑んで）（秘密）", "秘密"),
     ("【ため息】（大丈夫）", "大丈夫"),
     ("[sigh]（誰？）", "誰？"),
@@ -310,7 +310,8 @@ def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
     assert normalize_japanese_for_tts("すげーwww マジで！") == "すげー マジで！"
     assert normalize_japanese_for_tts("えっ！？www ちょっと待って！") == "えっ！？ ちょっと待って！"
-    assert normalize_japanese_for_tts("www～") == "～"
+    # The laugh goes; the wave dash left alone after it has no word to draw out.
+    assert normalize_japanese_for_tts("www～") == ""
     assert normalize_japanese_for_tts("詳しくは www.example.com を見てね") == "詳しくは www.example.com を見てね"
     assert normalize_japanese_for_tts("awww!") == "awww!"
     assert normalize_japanese_for_tts("www123") == "www123"
@@ -440,7 +441,7 @@ def test_kaomoji_arms_are_not_read_aloud(text, expected):
 
 @pytest.mark.parametrize("text,spoken", [
     ("乃愛《のあ》だよ", "のあだよ"), ("｜乃愛《のあ》", "のあ"), ("|乃愛《のあ》だよ", "のあだよ"),
-    ("本気《マジ》で？", "マジで？"), ("生徒会長｜白雪《しらゆき》さん", "生徒会長しらゆきさん"), ("「今日《きょう》は」", "「きょうは」"),
+    ("本気《マジ》で？", "マジで？"), ("生徒会長｜白雪《しらゆき》さん", "生徒会長しらゆきさん"), ("「今日《きょう》は」", "きょうは"),
 ])
 def test_web_novel_ruby_is_read_once(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
@@ -464,13 +465,13 @@ def test_a_bracket_that_does_not_cover_the_okurigana_is_left_alone(text):
 
 
 @pytest.mark.parametrize("text,spoken", [
-    ("ねぇ〜♪", "ねぇ〜"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
+    ("ねぇ〜♪", "ねぇー"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
     ("えへへ😊", "えへへ"), ("ハート❤️", "ハート"), ("えっと///その", "えっと、その"), ("大好き♪ずっと一緒だよ", "大好き、ずっと一緒だよ"),
     ("ごめんね🙇‍♀️許して", "ごめんね、許して"), ("❤️‍🔥", ""),
     ("お兄♡", "おにい"), ("お兄♡大好き", "おにい、大好き"),
     ("やったねwww😊", "やったね"), ("おはよ…zzz💤", "おはよ…"), ("www😊", ""), ("zzz💤", ""),
     ("大好き ♪ ♡ ずっと", "大好き 、 ずっと"), ("大好き ♪ !", "大好き !"),
-    ("ねぇ〜♪ずっと一緒だよ", "ねぇ〜、ずっと一緒だよ"), ("えー///恥ずかしい", "えー、恥ずかしい"),
+    ("ねぇ〜♪ずっと一緒だよ", "ねぇー、ずっと一緒だよ"), ("えー///恥ずかしい", "えー、恥ずかしい"),
 ])
 def test_symbols_with_no_reading_are_not_sent_to_the_voice(text, spoken):
     out = normalize_japanese_for_tts(text)
@@ -492,7 +493,8 @@ def test_text_without_decoration_is_unchanged(text, spoken):
 
 def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     assert normalize_japanese_for_tts("お兄ちゃん（はぁと）") == "お兄ちゃん"
-    assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "「知らない！」"
+    # The quote marks are not voiced either.
+    assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "知らない！"
     assert normalize_japanese_for_tts("（ジーッ）……何？") == "……何？"
     assert normalize_japanese_for_tts("（もじもじ）あの、ね") == "あの、ね"
     # A sound inside a longer spoken bracket is still read.

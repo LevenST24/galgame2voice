@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from galgame2voice.utils.japanese_numbers import spell_out_japanese_numbers
 from galgame2voice.utils.japanese_phonetics import normalize_japanese_for_tts
 
 
@@ -47,8 +48,12 @@ def test_number_notation_is_spelled_out_for_the_voice(text, expected):
         "バージョン3.2.15だよ。",
         "スコアは25:61だった。",
         "もう、知らない！",
-        "待って〜！",
     ],
 )
 def test_other_text_is_left_as_written(text):
     assert normalize_japanese_for_tts(text) == text
+
+
+def test_wave_dash_after_word_is_not_read_as_kara():
+    assert spell_out_japanese_numbers("待って〜！") == "待って〜！"
+    assert normalize_japanese_for_tts("待って〜！") == "待ってー！"
