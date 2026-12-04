@@ -1,8 +1,3 @@
-"""The 音频语言 choice for a custom voice reaches GPT-SoVITS as prompt_lang.
-
-The settings page sends prompt_lang only; the unset refer_language default ("ja")
-used to win over it, so a Chinese or English reference clip was described as Japanese.
-"""
 from httpx import ASGITransport, AsyncClient
 
 from galgame2voice.database import crud

@@ -1,5 +1,3 @@
-"""Audio reuse follows the effective model, source files and database owner."""
-
 import asyncio
 from contextlib import aclosing
 import io
@@ -87,7 +85,6 @@ async def render(service, mode, options):
     (True, "別の台詞", False), (True, "同じ台詞", True),
 ])
 async def test_queued_stream_reuses_only_matching_completed_audio(stack, monkeypatch, leader_mode, cache_tier, use_cache, follower_text, interrupt):
-    """A preceding job can fill the cache after the stream's initial miss."""
     if cache_tier == "disk":
         # Keep the synthetic clip above the RAM budget, exercising real disk
         # reads and their cleanup rather than replacing the cache with a mock.
@@ -221,6 +218,21 @@ async def test_cache_factory_reuses_only_identical_database_and_directory(stack)
     assert get_tts_cache_manager(cache_dir=stack.root / "factory-b", db_path=stack.root / "other.db") is other
 
 
+def _opts(stack, gpt=0):
+    return {"gpt_weights_path": str(stack.weights[gpt]), "ref_audio_path": str(stack.reference),
+            "prompt_text": "Same transcript", "prompt_lang": "ja"}
+
+
+def _original(stack):
+    return {"id": 1, "name": "Voice", **_opts(stack), "sovits_weights_path": str(stack.weights[0])}
+
+
+async def _run(client, mode, opts):
+    if mode == "bytes":
+        return await client.synthesize("hello", opts)
+    return [part async for part in client.stream_tts("hello", opts)]
+
+
 class Engine:
     def __init__(self, audio):
         self.audio, self.posts = audio, 0
@@ -235,13 +247,8 @@ async def test_known_engine_model_mismatch_never_synthesizes(stack, mode):
     engine = Engine(stack.payloads[1])
     client = GptSovitsClient(server=engine)
     client.current_gpt_weights = str(stack.weights[1])
-    opts = {"gpt_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-            "prompt_text": "Same transcript", "prompt_lang": "ja"}
     with pytest.raises(ValueError, match="音色|模型"):
-        if mode == "bytes":
-            await client.synthesize("hello", options=opts)
-        else:
-            _ = [part async for part in client.stream_tts("hello", options=opts)]
+        await _run(client, mode, _opts(stack))
     assert engine.posts == 0
 
 
@@ -262,13 +269,8 @@ async def test_replaced_model_must_be_reloaded_before_synthesis(stack, mode):
     client = GptSovitsClient(server=engine)
     await client.set_gpt_weights(str(stack.weights[0]))
     stack.weights[0].write_bytes(b"model replaced after engine loaded it")
-    opts = {"gpt_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-            "prompt_text": "Same transcript", "prompt_lang": "ja"}
     with pytest.raises(ValueError, match="模型.*更新|重新加载"):
-        if mode == "bytes":
-            await client.synthesize("hello", opts)
-        else:
-            _ = [part async for part in client.stream_tts("hello", opts)]
+        await _run(client, mode, _opts(stack))
     assert engine.posts == 0
 
 
@@ -285,9 +287,7 @@ async def test_switch_reloads_same_path_when_model_file_changed(stack):
 
     engine = RecordingEngine()
     client = GptSovitsClient(server=engine)
-    profile = {"id": 1, "name": "Voice", "gpt_weights_path": str(stack.weights[0]),
-               "sovits_weights_path": str(stack.weights[1]), "ref_audio_path": str(stack.reference),
-               "prompt_text": "Same transcript", "prompt_lang": "ja"}
+    profile = {**_original(stack), "sovits_weights_path": str(stack.weights[1])}
     assert await client.switch_voice_profile(profile)
     assert await client.switch_voice_profile(profile)
     assert engine.loads.count("/set_gpt_weights") == 1
@@ -305,13 +305,8 @@ async def test_model_changed_while_waiting_for_inference_lock_is_rejected(stack,
     options = await stack.service._populate_voice_profile_opts({"voice_profile_id": stack.profile.id})
     # Exercise identity rejection for a caller that cannot prepare models.
     options.pop("_voice_preparation", None)
-    async def request():
-        if mode == "bytes":
-            return await client.synthesize("hello", options)
-        return [part async for part in client.stream_tts("hello", options)]
-
     await client.lock.acquire()
-    task = asyncio.create_task(request())
+    task = asyncio.create_task(_run(client, mode, options))
     try:
         await asyncio.sleep(0)
         assert not task.done()
@@ -331,10 +326,8 @@ async def test_http_stream_checks_model_before_post(stack):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport:
         client = GptSovitsClient(client=transport)
         client.current_gpt_weights = str(stack.weights[1])
-        opts = {"gpt_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-                "prompt_text": "Same transcript", "prompt_lang": "ja"}
         with pytest.raises(ValueError, match="模型"):
-            _ = [part async for part in client.stream_tts("hello", opts)]
+            await _run(client, "stream", _opts(stack))
         assert posts == []
         assert not client.lock.locked()
 
@@ -362,13 +355,17 @@ async def test_voice_manager_stream_uses_the_same_model_identity(stack):
     assert stack.client.calls == 2
 
 
-async def test_active_profile_is_not_reused_after_local_model_replacement(stack):
+@pytest.mark.parametrize("change", ["replace_file", "load_other_weights"])
+async def test_active_profile_match_invalidated_by_model_change(stack, change):
     from galgame2voice.services.voice_manager import VoiceManager
     client = GptSovitsClient(server=Engine(stack.payloads[0]))
     assert await client.switch_voice_profile(stack.profile)
     manager = VoiceManager(client, db_path=str(stack.db))
     assert manager.is_active_profile(stack.profile)
-    stack.weights[0].write_bytes(b"new weights at same path")
+    if change == "replace_file":
+        stack.weights[0].write_bytes(b"new weights at same path")
+    else:
+        assert await client.set_gpt_weights(str(stack.weights[1]))
     assert not manager.is_active_profile(stack.profile)
 
 
@@ -393,9 +390,7 @@ async def test_failed_model_rollback_requires_reselection_before_synthesis(stack
 
     engine = BrokenRollback(stack.payloads[0])
     client = GptSovitsClient(server=engine)
-    original = {"id": 1, "name": "Voice", "gpt_weights_path": str(stack.weights[0]),
-                "sovits_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-                "prompt_text": "Same transcript", "prompt_lang": "ja"}
+    original = _original(stack)
     assert await client.switch_voice_profile(original)
     engine.reject_old = True
     assert not await client.switch_voice_profile({**original, "gpt_weights_path": str(stack.weights[1]),
@@ -408,41 +403,6 @@ async def test_failed_model_rollback_requires_reselection_before_synthesis(stack
     assert await client.synthesize("hello", {"ref_audio_path": str(stack.reference)}) == stack.payloads[0]
 
 
-@pytest.mark.parametrize("operation", ["switch", "setter"])
-async def test_cancelled_model_load_cannot_synthesize_until_reselected(stack, operation):
-    started, release = asyncio.Event(), asyncio.Event()
-    class SlowLoad(Engine):
-        block = False
-
-        async def handle_request(self, method, path, **kwargs):
-            if self.block and path == "/set_gpt_weights":
-                started.set()
-                await release.wait()
-            return await super().handle_request(method, path, **kwargs)
-
-    engine = SlowLoad(stack.payloads[0])
-    client = GptSovitsClient(server=engine)
-    original = {"id": 1, "name": "Voice", "gpt_weights_path": str(stack.weights[0]),
-                "sovits_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-                "prompt_text": "Same transcript", "prompt_lang": "ja"}
-    assert await client.switch_voice_profile(original)
-    engine.block = True
-    load = (client.switch_voice_profile({**original, "gpt_weights_path": str(stack.weights[1])})
-            if operation == "switch" else client.set_gpt_weights(str(stack.weights[1])))
-    task = asyncio.create_task(load)
-    await asyncio.wait_for(started.wait(), 3)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    with pytest.raises(ValueError, match="模型|音色"):
-        await client.synthesize("hello", {"ref_audio_path": str(stack.reference)})
-    assert engine.posts == 0
-    assert not client.lock.locked()
-    engine.block = False
-    assert await client.switch_voice_profile(original)
-    assert await client.synthesize("hello", {"ref_audio_path": str(stack.reference)}) == stack.payloads[0]
-
-
 async def test_chat_service_constructs_tts_for_its_database(stack):
     from galgame2voice.services.chat_service import ChatService
     chat = ChatService(db_path=str(stack.db))
@@ -450,19 +410,11 @@ async def test_chat_service_constructs_tts_for_its_database(stack):
     assert Path(chat.tts_service.cache_manager.db_path).resolve() == stack.db.resolve()
 
 
-async def test_individual_model_load_invalidates_active_profile_match(stack):
-    from galgame2voice.services.voice_manager import VoiceManager
-    client = GptSovitsClient(server=Engine(stack.payloads[0]))
-    assert await client.switch_voice_profile(stack.profile)
-    manager = VoiceManager(client, db_path=str(stack.db))
-    assert manager.is_active_profile(stack.profile)
-    assert await client.set_gpt_weights(str(stack.weights[1]))
-    assert not manager.is_active_profile(stack.profile)
-
-
+@pytest.mark.parametrize("interruption", ["cancel", "endpoint_change"])
 @pytest.mark.parametrize("operation", ["switch", "setter"])
-async def test_old_engine_acknowledgement_cannot_mark_new_endpoint_loaded(stack, operation):
+async def test_interrupted_model_load_cannot_synthesize_until_reselected(stack, operation, interruption):
     started, release = asyncio.Event(), asyncio.Event()
+
     class SlowEngine(Engine):
         block = False
 
@@ -474,23 +426,28 @@ async def test_old_engine_acknowledgement_cannot_mark_new_endpoint_loaded(stack,
 
     engine = SlowEngine(stack.payloads[0])
     client = GptSovitsClient(server=engine)
-    original = {"id": 1, "name": "Voice", "gpt_weights_path": str(stack.weights[0]),
-                "sovits_weights_path": str(stack.weights[0]), "ref_audio_path": str(stack.reference),
-                "prompt_text": "Same transcript", "prompt_lang": "ja"}
+    original = _original(stack)
     assert await client.switch_voice_profile(original)
     engine.block = True
     load = (client.switch_voice_profile({**original, "gpt_weights_path": str(stack.weights[1])})
             if operation == "switch" else client.set_gpt_weights(str(stack.weights[1])))
     task = asyncio.create_task(load)
     await asyncio.wait_for(started.wait(), 3)
-    await client.set_base_url("http://different-engine.test:9880")
-    release.set()
-    result = await asyncio.gather(task, return_exceptions=True)
-    assert result[0] is False or isinstance(result[0], ValueError)
-    assert client.current_gpt_weights is None
+    if interruption == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        # An acknowledgement from the old engine must not mark the new endpoint loaded.
+        await client.set_base_url("http://different-engine.test:9880")
+        release.set()
+        result = await asyncio.gather(task, return_exceptions=True)
+        assert result[0] is False or isinstance(result[0], ValueError)
+        assert client.current_gpt_weights is None
     with pytest.raises(ValueError, match="模型|音色"):
         await client.synthesize("hello", {"ref_audio_path": str(stack.reference)})
     assert engine.posts == 0
+    assert not client.lock.locked()
     engine.block = False
     assert await client.switch_voice_profile(original)
     assert await client.synthesize("hello", {"ref_audio_path": str(stack.reference)}) == stack.payloads[0]

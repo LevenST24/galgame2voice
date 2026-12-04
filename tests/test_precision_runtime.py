@@ -1,5 +1,3 @@
-"""Saved preferences must not masquerade as the running engine's precision."""
-
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 import sqlite3

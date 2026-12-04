@@ -1,5 +1,3 @@
-"""GALGAME2VOICE_AUDIO_RETENTION_MINUTES seeds the stored retention setting that cleanup reads."""
-
 import aiosqlite
 import pytest
 
