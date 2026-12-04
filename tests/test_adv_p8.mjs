@@ -12,6 +12,7 @@ import { createSpriteView } from '../frontend/src/adv/sprite.js';
 import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
 import { Element, fakeDocument, fakeClock, microtasks } from './helpers/adv_dom.mjs';
 
+const advCss = readFileSync(new URL('../frontend/src/adv/adv.css', import.meta.url), 'utf8');
 function media(matches = false) {
   const listeners = new Set();
   return { matches, listeners,
@@ -37,7 +38,7 @@ test('stage keeps 16:9 geometry in a portrait viewport', () => {
   const doc = documentFixture();
   const view = createStage(doc.body, { matchMedia: () => media(true) });
   assert.equal(view.stage.className, 'adv-stage');
-  const css = readFileSync(new URL('../frontend/src/adv/adv.css', import.meta.url), 'utf8');
+  const css = advCss;
   assert.match(css, /--u: min\(calc\(100vw \/ 1920\), calc\(100dvh \/ 1080\)\)/);
   assert.match(css, /width: calc\(1920 \* var\(--u\)\)/);
   assert.match(css, /height: calc\(1080 \* var\(--u\)\)/);
@@ -45,8 +46,7 @@ test('stage keeps 16:9 geometry in a portrait viewport', () => {
 });
 
 test('stage content cannot be scrolled out of place', () => {
-  const css = readFileSync(new URL('../frontend/src/adv/adv.css', import.meta.url), 'utf8');
-  assert.match(css.match(/\.adv-stage \{[^}]*\}/)[0], /overflow: hidden;\s+overflow: clip;/);
+  assert.match(advCss.match(/\.adv-stage \{[^}]*\}/)[0], /overflow: hidden;\s+overflow: clip;/);
 });
 
 function appFixture(t, reduced = false, costumeA = {}) {
@@ -142,18 +142,19 @@ test('P8 transition cancellation', async () => {
   assert.ok(animations.every(animation => animation.cancelled));
 });
 
-test('P8 background variant preload once', async () => {
-  const doc = documentFixture(), clock = fakeClock(), images = [], decoded = [];
-  class Image extends Element {
-    constructor() { super('img', doc); images.push(this); }
-    decode() { decoded.push(this.src); return Promise.resolve(); }
-  }
+function bgFixture(onDecode = () => {}) {
+  const doc = documentFixture(), clock = fakeClock(), images = [];
+  class Image extends Element { constructor() { super('img', doc); images.push(this); } decode() { onDecode(this.src); return Promise.resolve(); } }
   const layer = doc.createElement('div');
   const view = createBackgroundView({ layer, ImageClass: Image,
     setTimer: (fn, ms) => clock.setTimeout(fn, ms), clearTimer: id => clock.clearTimeout(id) });
+  return { view, preloads: () => images.filter(image => image.parentNode !== layer) };
+}
+
+test('P8 background variant preload once', async () => {
+  const decoded = [], { view, preloads } = bgFixture(src => decoded.push(src));
   const list = [{ key: 'w/cafe', variants: { day: '/day', evening: '/evening', night: '/night' } }];
   view.setSelection({ id: 'w/cafe', time: 'day' }); view.setList(list); await microtasks();
-  const preloads = () => images.filter(image => image.parentNode !== layer);
   assert.deepEqual(preloads().map(image => image.src).sort(), ['/day', '/evening', '/night']);
   assert.ok(decoded.includes('/night'), 'unshown variant is decoded');
   view.setSelection({ id: 'w/cafe', time: 'night' }); await microtasks();
@@ -164,40 +165,28 @@ test('P8 background variant preload once', async () => {
 });
 
 test('P8 background preload keeps only the chosen background', async () => {
-  const doc = documentFixture(), clock = fakeClock(), images = [];
-  class Image extends Element { constructor() { super('img', doc); images.push(this); } decode() { return Promise.resolve(); } }
-  const layer = doc.createElement('div');
-  const view = createBackgroundView({ layer, ImageClass: Image,
-    setTimer: (fn, ms) => clock.setTimeout(fn, ms), clearTimer: id => clock.clearTimeout(id) });
+  const { view, preloads } = bgFixture();
   const variants = id => ({ day: `/${id}/day`, evening: `/${id}/evening`, night: `/${id}/night` });
   view.setList([{ key: 'w/cafe', variants: variants('cafe') }, { key: 'w/park', variants: variants('park') }]);
   view.setSelection({ id: 'w/cafe', time: 'day' }); await microtasks();
-  const cafe = images.filter(image => image.parentNode !== layer && image.src.startsWith('/cafe/'));
+  const cafe = preloads().filter(image => image.src.startsWith('/cafe/'));
   assert.equal(cafe.length, 3);
   view.setSelection({ id: 'w/park', time: 'day' }); await microtasks();
   assert.ok(cafe.every(image => image.src === ''), 'switching backgrounds releases the old preloads');
-  const live = images.filter(image => image.parentNode !== layer && image.src);
-  assert.deepEqual(live.map(image => image.src).sort(), ['/park/day', '/park/evening', '/park/night']);
+  assert.deepEqual(preloads().filter(image => image.src).map(image => image.src).sort(), ['/park/day', '/park/evening', '/park/night']);
   view.destroy();
 });
 
 test('P8 background preload releases superseded signed URLs when setList refreshes', async () => {
-  const doc = documentFixture(), clock = fakeClock(), images = [];
-  class Image extends Element { constructor() { super('img', doc); images.push(this); } decode() { return Promise.resolve(); } }
-  const layer = doc.createElement('div');
-  const view = createBackgroundView({ layer, ImageClass: Image,
-    setTimer: (fn, ms) => clock.setTimeout(fn, ms), clearTimer: id => clock.clearTimeout(id) });
-  const listFor = round => [{ key: 'w/cafe', variants: {
-    day: `/cafe/day?sig=r${round}`, evening: `/cafe/evening?sig=r${round}`, night: `/cafe/night?sig=r${round}`,
-  } }];
+  const { view, preloads } = bgFixture();
   view.setSelection({ id: 'w/cafe', time: 'day' });
-  for (let round = 1; round <= 10; round++) { view.setList(listFor(round)); await microtasks(); }
-  const preloads = images.filter(image => image.parentNode !== layer);
-  const live = preloads.filter(image => image.src);
-  assert.deepEqual(live.map(image => image.src).sort(), [
-    '/cafe/day?sig=r10', '/cafe/evening?sig=r10', '/cafe/night?sig=r10',
-  ]);
-  assert.equal(preloads.length - live.length, 27, 'older signed-URL preloads must be released');
+  for (let round = 1; round <= 10; round++) {
+    view.setList([{ key: 'w/cafe', variants: Object.fromEntries(['day', 'evening', 'night'].map(time => [time, `/cafe/${time}?sig=r${round}`])) }]);
+    await microtasks();
+  }
+  const live = preloads().filter(image => image.src);
+  assert.deepEqual(live.map(image => image.src).sort(), ['/cafe/day?sig=r10', '/cafe/evening?sig=r10', '/cafe/night?sig=r10']);
+  assert.equal(preloads().length - live.length, 27, 'older signed-URL preloads must be released');
   view.destroy();
 });
 
