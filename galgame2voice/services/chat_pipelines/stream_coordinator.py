@@ -32,7 +32,7 @@ from galgame2voice.utils.error_diagnostics import (
     EmptyReplyError,
     chat_error_payload,
 )
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.profiler import ChatTurnProfiler
 
 from .acting_menu import get_recent_pose, sanitize_act
@@ -1350,7 +1350,7 @@ class StreamCoordinator:
                 yield {"event": "error", "data": {"error": str(exc), "error_code": "turn_unavailable"}}
         except Exception as exc:
             logger.error("Error in stream_chat pipeline: %s", exc, exc_info=True)
-            safe_err = sanitize_error_detail(exc)
+            safe_err = describe_database_write_error(exc) or sanitize_error_detail(exc)
             if run.error_seen or (run.cancel_event and run.cancel_event.is_set()):
                 return
             yield {
