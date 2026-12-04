@@ -1070,3 +1070,33 @@ def test_a_leading_emotion_tag_fills_a_missing_emotion() -> None:
 def test_brackets_that_are_not_an_emotion_tag_are_kept(zh, ja) -> None:
     line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "gentle"})
     assert (line.zh, line.ja) == (zh, ja)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"zh": "今天也加油吧！"，"ja": "今日も頑張ろう！", "emotion": "gentle"}',
+        '{"zh": "今天也加油吧！", "ja": "今日も頑張ろう！"，"emotion": "gentle"}',
+        '{"zh": "今天也加油吧！" ， "ja": "今日も頑張ろう！"， "emotion": "gentle"}',
+    ],
+)
+def test_a_full_width_comma_between_fields_keeps_them_apart(bad) -> None:
+    first = '{"zh": "早上好。", "ja": "おはよう。", "emotion": "happy"}'
+    for raw in ('{"tts": {"speed": 1.0}, "lines": [' + first + ", " + bad + "]}", first + "\n" + bad):
+        for step in (None, 1, 7):
+            _, result = _feed_by_step(raw, step)
+            assert [(line.zh, line.ja, line.emotion) for line in result.lines] == [
+                ("早上好。", "おはよう。", "happy"),
+                ("今天也加油吧！", "今日も頑張ろう！", "gentle"),
+            ]
+
+
+def test_a_full_width_comma_inside_a_line_is_kept() -> None:
+    # ，at the end of a value, or before quoted words that look like a field name, stays in the line.
+    raw = '{"zh": "你好，", "ja": "こんにちは，", "emotion": "gentle"}\n{"zh": "他说"好的，"ja"是日语"。", "ja": "うん。"}'
+    for step in (None, 1, 7):
+        _, result = _feed_by_step(raw, step)
+        assert [(line.zh, line.ja) for line in result.lines] == [
+            ("你好，", "こんにちは，"),
+            ('他说"好的，"ja"是日语"。', "うん。"),
+        ]
