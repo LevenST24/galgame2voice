@@ -22,6 +22,7 @@ from galgame2voice.services.emotion_classifier import (
 from galgame2voice.utils.japanese_phonetics import (
     STAGE_CUE_EXACT_SET,
     extract_stage_directions_and_emotion,
+    has_kana,
 )
 from galgame2voice.utils.prosody import (
     clamp_dynamic_speed,
@@ -481,6 +482,8 @@ class StreamingBilingualParser:
         self.emitted_japanese_len: int = 0
         self.first_sentence_emitted: bool = False
         self.is_plain_text_fallback: bool = False
+        # The reply had no Japanese, so its Chinese text is what gets voiced.
+        self.japanese_from_chinese: bool = False
         # Streaming a reply with neither JSON fields nor 中文：/日文： labels.
         self._unlabeled_text_mode: bool = False
         # Put between a streamed preamble and the reply that follows it.
@@ -1019,8 +1022,15 @@ class StreamingBilingualParser:
         self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
         if not self.japanese_extracted:
             self.japanese_extracted = self.chinese_extracted
+            self.japanese_from_chinese = True
         elif (not ch_match and not ja_match) or self.emitted_japanese_len == 0:
             self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
+
+    def voice_text_lang(self, sentence: str) -> str | None:
+        """The engine language for a sentence that is not Japanese, else None for the voice's own."""
+        if self.japanese_from_chinese and not has_kana(sentence):
+            return "zh"
+        return None
 
     def _extract_trailing_bracketed_emotion(self) -> None:
         """Extracts and strips bracketed emotion from extracted Chinese or Japanese text if emotion is unset."""
@@ -1031,6 +1041,8 @@ class StreamingBilingualParser:
             lead_emo, cl_ch = extract_bracketed_emotion(self.chinese_extracted)
             if lead_emo and cl_ch:
                 self.chinese_extracted = cl_ch
+                if self.japanese_from_chinese:
+                    self.japanese_extracted = cl_ch
         if not lead_emo and self.japanese_extracted:
             lead_emo, cl_ja = extract_bracketed_emotion(self.japanese_extracted)
             if lead_emo and cl_ja:

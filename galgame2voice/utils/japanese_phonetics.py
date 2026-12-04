@@ -213,6 +213,7 @@ _RE_BRACKET_CUES = re.compile(
 VOCAL_CHAR_PATTERN = re.compile(
     r'[A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]'
 )
+_RE_HAS_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]')
 _RE_HAS_CJK_OR_KANA = re.compile(r'[\u3007\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d\u3400-\u4dbf\u4e00-\u9fff]')
 # Half-width katakana with its punctuation and sound marks (U+FF61-FF9F).
 _RE_HALFWIDTH_KATAKANA_RUN = re.compile(r'[\uff61-\uff9f]+')
@@ -261,6 +262,11 @@ def has_vocal_text(text: str | None) -> bool:
     if not text:
         return False
     return bool(VOCAL_CHAR_PATTERN.search(text))
+
+
+def has_kana(text: str | None) -> bool:
+    """Returns True if text holds hiragana or katakana, the mark of written Japanese."""
+    return bool(text and _RE_HAS_KANA.search(text))
 
 
 def _strip_japanese_laugh_w(text: str) -> str:
