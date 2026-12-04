@@ -1,5 +1,3 @@
-"""Contract tests for GET /api/system/engine-status driven purely via EngineSupervisor DI."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -17,8 +15,6 @@ from galgame2voice.services.sovits_endpoint import SovitsEndpoint, parse_sovits_
 
 
 class FakeProcess:
-    """Minimal process stand-in exposing poll()."""
-
     def __init__(self, exit_code: int | None = None) -> None:
         self.exit_code = exit_code
 
@@ -27,20 +23,9 @@ class FakeProcess:
 
 
 class FakeEngineSupervisor:
-    """Test double implementing the EngineSupervisor protocol without global state."""
-
-    def __init__(
-        self,
-        *,
-        endpoint: SovitsEndpoint | Exception | None = None,
-        restarting: bool = False,
-        launch: Any | None = None,
-        reachable: bool = False,
-        now: float = 100.0,
-        log_path: Path | None = None,
-        on_probe: Callable[[FakeEngineSupervisor], None] | None = None,
-        on_log_path: Callable[[FakeEngineSupervisor], None] | None = None,
-    ) -> None:
+    def __init__(self, *, endpoint: SovitsEndpoint | Exception | None = None, restarting: bool = False,
+                 launch: Any | None = None, reachable: bool = False, now: float = 100.0, log_path: Path | None = None,
+                 on_probe: Callable | None = None, on_log_path: Callable | None = None) -> None:
         self._endpoint = endpoint or parse_sovits_endpoint("http://127.0.0.1:9880", source="db")
         self.restarting = restarting
         self.launch = launch
@@ -83,6 +68,12 @@ async def _get_engine_status(supervisor: EngineSupervisor):
         return await client.get("/api/system/engine-status")
 
 
+async def _status_body(supervisor):
+    resp = await _get_engine_status(supervisor)
+    assert resp.status_code == 200
+    return resp.json()
+
+
 def _local_launch(*, exit_code: int | None = None, started_at: float | None = 100.0) -> EngineLaunch:
     return EngineLaunch(FakeProcess(exit_code), "127.0.0.1", 9880, "cuda", True, started_at)
 
@@ -93,9 +84,7 @@ async def test_engine_status_ready_for_reachable_managed_local_endpoint():
     supervisor = FakeEngineSupervisor(
         endpoint=endpoint, launch=_local_launch(exit_code=None, started_at=70.0), reachable=True, now=100.0
     )
-    resp = await _get_engine_status(supervisor)
-    assert resp.status_code == 200
-    assert resp.json() == {
+    assert await _status_body(supervisor) == {
         "state": "ready",
         "ready": True,
         "message": "语音引擎已就绪。可在“角色与会话”中选择音色。",
@@ -104,26 +93,14 @@ async def test_engine_status_ready_for_reachable_managed_local_endpoint():
     }
 
 
-async def test_engine_status_starting_while_managed_process_loads_within_budget():
-    supervisor = FakeEngineSupervisor(
-        launch=_local_launch(exit_code=None, started_at=70.0), reachable=False, now=100.0
-    )
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
-    assert body["state"] == "starting" and body["ready"] is False
-    assert body["message"] == "引擎正在加载模型，请稍候；文字聊天可继续使用。"
-
-
-async def test_engine_status_loading_slow_after_three_minutes_unresponsive():
-    supervisor = FakeEngineSupervisor(
-        launch=_local_launch(exit_code=None, started_at=100.0), reachable=False, now=285.0
-    )
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
-    assert body["state"] == "loading_slow" and body["ready"] is False
-    assert "logs/gpt_sovits.log" in body["message"]
+@pytest.mark.parametrize("started_at,now,state,message_check", [
+    (70.0, 100.0, "starting", lambda m: m == "引擎正在加载模型，请稍候；文字聊天可继续使用。"),
+    (100.0, 285.0, "loading_slow", lambda m: "logs/gpt_sovits.log" in m),
+])
+async def test_engine_status_while_managed_process_loads(started_at, now, state, message_check):
+    body = await _status_body(FakeEngineSupervisor(launch=_local_launch(started_at=started_at), reachable=False, now=now))
+    assert body["state"] == state and body["ready"] is False
+    assert message_check(body["message"])
 
 
 async def test_engine_that_was_ready_and_stops_answering_is_not_called_loading():
@@ -145,9 +122,7 @@ async def test_engine_status_failed_extracts_diagnosis_from_engine_log(tmp_path:
     supervisor = FakeEngineSupervisor(
         launch=_local_launch(exit_code=1, started_at=90.0), reachable=False, log_path=log_file
     )
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
+    body = await _status_body(supervisor)
     assert body["state"] == "failed" and body["ready"] is False
     assert "内存或显存不足" in body["message"] and "CPU 模式" in body["message"]
 
@@ -160,9 +135,7 @@ async def test_engine_status_starting_when_endpoint_is_restarting(flip_during_pr
         reachable=True,
         on_probe=(lambda sup: setattr(sup, "restarting", True)) if flip_during_probe else None,
     )
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
+    body = await _status_body(supervisor)
     assert body["state"] == "starting" and body["ready"] is False
     assert body["message"] == "引擎正在重启，请等待当前操作完成。"
     assert len(supervisor.probe_calls) == (1 if flip_during_probe else 0)
@@ -178,9 +151,7 @@ async def test_engine_status_checking_when_managed_launch_switches(phase: str, t
         on_probe=(lambda sup: setattr(sup, "launch", replacement)) if phase == "probe" else None,
         on_log_path=(lambda sup: setattr(sup, "launch", replacement)) if phase == "log_diagnosis" else None,
     )
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
+    body = await _status_body(supervisor)
     assert body["state"] == "checking" and body["ready"] is False
     assert body["message"] == "引擎进程已变更，正在重新核对服务状态。请稍候，无需再次重启。"
 
@@ -199,9 +170,7 @@ async def test_engine_status_unmanaged_local_and_remote_endpoints(
     endpoint = parse_sovits_endpoint(raw_url, source="env")
     assert endpoint.is_local is expect_local
     supervisor = FakeEngineSupervisor(endpoint=endpoint, launch=None, reachable=reachable)
-    resp = await _get_engine_status(supervisor)
-    body = resp.json()
-    assert resp.status_code == 200
+    body = await _status_body(supervisor)
     assert body["state"] == expected_state and body["ready"] is reachable
     assert body["base_url"] == raw_url and body["source"] == "env"
 

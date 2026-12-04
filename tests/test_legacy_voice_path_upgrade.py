@@ -1,6 +1,3 @@
-"""Old installs stored absolute voice paths; after copying data/ and characters/
-into a new folder, startup must point them at the copied files."""
-
 import pytest
 
 from galgame2voice.config import get_settings

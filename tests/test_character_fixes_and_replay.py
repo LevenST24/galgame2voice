@@ -10,81 +10,67 @@ Targeted tests verifying fixes for the 7 user-reported issues:
 """
 
 import json
-from pathlib import Path
+import sqlite3
+
 import pytest
-import aiosqlite
 
 from galgame2voice.config import get_settings
-from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.gpt_sovits_client import clean_japanese_parentheses
+
+AFFECTION_STAGES = ["0~20", "21~50", "51~80", "81~100"]
+
+
+def _read(name):
+    char_dir = get_settings().characters_dir / name
+    manifest = json.loads((char_dir / "manifest.json").read_text(encoding="utf-8"))
+    return manifest, (char_dir / "system_prompt.txt").read_text(encoding="utf-8")
+
+
+def _speed(manifest):
+    return manifest.get("default_voice_params", {}).get("speed")
+
+
+def _assert_arichi_protagonist(manifest, prompt):
+    assert "有地将臣" in prompt or "有地 将臣" in prompt
+    assert "芳树" not in prompt and "芳樹" not in prompt
+    assert "有地将臣" in manifest.get("description", "")
+    assert "芳树" not in manifest.get("description", "") and "芳樹" not in manifest.get("description", "")
 
 
 @pytest.mark.requires_character_assets
 def test_noa_persona_and_audio():
-    settings = get_settings()
-    noa_dir = settings.characters_dir / "白雪乃爱"
-    manifest_p = noa_dir / "manifest.json"
-    prompt_p = noa_dir / "system_prompt.txt"
+    noa_dir = get_settings().characters_dir / "白雪乃爱"
+    assert (noa_dir / "manifest.json").is_file(), "Noa manifest.json must exist"
+    assert (noa_dir / "system_prompt.txt").is_file(), "Noa system_prompt.txt must exist"
+    manifest, prompt = _read("白雪乃爱")
 
-    assert manifest_p.is_file(), "Noa manifest.json must exist"
-    assert prompt_p.is_file(), "Noa system_prompt.txt must exist"
-
-    with open(manifest_p, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    with open(prompt_p, "r", encoding="utf-8") as f:
-        prompt = f.read()
-
-    # Verify pronoun rules
     assert "僕" in prompt
     assert "僕（ぼく）" in prompt or "「僕」" in prompt
     assert "私" in prompt
     assert "わたし" in prompt
     assert "严禁" in prompt or "禁止" in prompt
-
-    # Verify foodie & personality traits
     assert "アイス" in prompt or "アイスクリーム" in prompt or "冰淇淋" in prompt
     assert "ハンバーガー" in prompt or "汉堡" in prompt
     assert "天罰" in prompt
+    assert _speed(manifest) == 1.05
 
-    # Verify default speed in manifest is energetic (1.05)
-    speed = manifest.get("default_voice_params", {}).get("speed")
-    assert speed == 1.05
-
-    # Verify reference audio files exist
-    refs_dir = noa_dir / "refs"
     for emo in ["gentle", "happy", "sad", "shy", "cool", "tsundere"]:
-        ref_file = refs_dir / f"{emo}.ogg"
+        ref_file = noa_dir / "refs" / f"{emo}.ogg"
         assert ref_file.is_file(), f"Noa ref audio {emo}.ogg must exist"
         assert ref_file.stat().st_size > 1000, f"Noa ref audio {emo}.ogg must not be empty"
 
 
 @pytest.mark.requires_character_assets
 def test_orie_persona_and_speed():
-    settings = get_settings()
-    orie_dir = settings.characters_dir / "高楯欧丽叶"
-    manifest_p = orie_dir / "manifest.json"
-    prompt_p = orie_dir / "system_prompt.txt"
-
-    with open(manifest_p, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    with open(prompt_p, "r", encoding="utf-8") as f:
-        prompt = f.read()
-
-    speed = manifest.get("default_voice_params", {}).get("speed")
+    manifest, prompt = _read("高楯欧丽叶")
+    speed = _speed(manifest)
     assert speed == 0.88, f"Orie default speed should be 0.88, got {speed}"
     assert "0.85" in prompt or "0.88" in prompt or "0.90" in prompt, "Orie prompt should specify elegant slow tempo"
 
 
 @pytest.mark.requires_character_assets
 def test_amane_persona_mesugaki():
-    settings = get_settings()
-    amane_dir = settings.characters_dir / "谷风天音"
-    prompt_p = amane_dir / "system_prompt.txt"
-
-    with open(prompt_p, "r", encoding="utf-8") as f:
-        prompt = f.read()
-
-    # Authentic mesugaki & tsundere imouto traits
+    _manifest, prompt = _read("谷风天音")
     assert "シスコン" in prompt
     assert "キモーイ" in prompt or "キモい" in prompt
     assert "バカ" in prompt
@@ -93,89 +79,46 @@ def test_amane_persona_mesugaki():
 
 @pytest.mark.requires_character_assets
 def test_mako_persona_and_speed():
-    settings = get_settings()
-    mako_dir = settings.characters_dir / "常陆茉子"
-    manifest_p = mako_dir / "manifest.json"
-    prompt_p = mako_dir / "system_prompt.txt"
-
-    with open(manifest_p, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    with open(prompt_p, "r", encoding="utf-8") as f:
-        prompt = f.read()
-
-    speed = manifest.get("default_voice_params", {}).get("speed")
+    manifest, prompt = _read("常陆茉子")
+    speed = _speed(manifest)
     assert speed == 0.90, f"Mako default speed should be 0.90, got {speed}"
     assert "お方様" in prompt
     assert "有地さん" in prompt
     assert "少女漫画" in prompt or "甘いもの" in prompt or "お恥ずかしい限りです" in prompt
     assert "严禁使用" in prompt or "绝非" in prompt or "不要使用" in prompt
-    # Protagonist correctness: strictly 有地将臣, ban 芳树/芳樹
-    assert "有地将臣" in prompt or "有地 将臣" in prompt
-    assert "芳树" not in prompt and "芳樹" not in prompt
-    assert "有地将臣" in manifest.get("description", "")
-    assert "芳树" not in manifest.get("description", "") and "芳樹" not in manifest.get("description", "")
+    _assert_arichi_protagonist(manifest, prompt)
 
 
 @pytest.mark.requires_character_assets
 def test_murasame_persona_master():
-    settings = get_settings()
-    murasame_dir = settings.characters_dir / "丛雨"
-    manifest_p = murasame_dir / "manifest.json"
-    prompt_p = murasame_dir / "system_prompt.txt"
-
-    with open(manifest_p, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    with open(prompt_p, "r", encoding="utf-8") as f:
-        prompt = f.read()
-
+    manifest, prompt = _read("丛雨")
     assert "ご主人" in prompt
     assert "主（ぬし）" in prompt or "「主」" in prompt or "ぬし" in prompt
     assert "严禁" in prompt or "禁止" in prompt or "绝不" in prompt
-    # Protagonist correctness: strictly 有地将臣, ban 芳树/芳樹
-    assert "有地将臣" in prompt or "有地 将臣" in prompt
-    assert "芳树" not in prompt and "芳樹" not in prompt
-    assert "有地将臣" in manifest.get("description", "")
-    assert "芳树" not in manifest.get("description", "") and "芳樹" not in manifest.get("description", "")
+    _assert_arichi_protagonist(manifest, prompt)
 
 
 @pytest.mark.requires_character_assets
 def test_riddle_joker_protagonist_and_address():
-    settings = get_settings()
-    rj_chars = ["三司绫濑", "在原七海", "二条院羽月"]
-    for name in rj_chars:
-        char_dir = settings.characters_dir / name
-        with open(char_dir / "manifest.json", "r", encoding="utf-8") as f:
-            manifest = json.load(f)
-        with open(char_dir / "system_prompt.txt", "r", encoding="utf-8") as f:
-            prompt = f.read()
-
-        # 男主角为「在原 晓」（在原 暁 / ありはら さとる）
+    prompts = {}
+    for name in ["三司绫濑", "在原七海", "二条院羽月"]:
+        manifest, prompt = _read(name)
+        prompts[name] = prompt
         assert ("在原晓" in prompt) or ("在原 暁" in prompt) or ("在原 晓" in prompt), f"Missing 在原晓 in {name}"
-        # 剔除“晓守”字眼
         assert "晓守" not in prompt and "暁守" not in prompt, f"Found 晓守 in {name}"
         assert "晓守" not in manifest.get("description", "") and "暁守" not in manifest.get("description", "")
 
-    # 七海在校「サトルくん」/在家「お兄ちゃん」
-    nanami_prompt = (settings.characters_dir / "在原七海" / "system_prompt.txt").read_text(encoding="utf-8")
-    assert "サトルくん" in nanami_prompt
-    assert "お兄ちゃん" in nanami_prompt
-
-    # 绫濑在校「在原君」/「バカ有原」/「暁君」
-    ayase_prompt = (settings.characters_dir / "三司绫濑" / "system_prompt.txt").read_text(encoding="utf-8")
-    assert "在原君" in ayase_prompt or "有原くん" in ayase_prompt
-    assert "バカ有原" in ayase_prompt
-
-    # 羽月「在原君」/「暁君」
-    hazuki_prompt = (settings.characters_dir / "二条院羽月" / "system_prompt.txt").read_text(encoding="utf-8")
-    assert "在原君" in hazuki_prompt
-    assert "暁君" in hazuki_prompt
+    assert "サトルくん" in prompts["在原七海"]
+    assert "お兄ちゃん" in prompts["在原七海"]
+    assert "在原君" in prompts["三司绫濑"] or "有原くん" in prompts["三司绫濑"]
+    assert "バカ有原" in prompts["三司绫濑"]
+    assert "在原君" in prompts["二条院羽月"]
+    assert "暁君" in prompts["二条院羽月"]
 
 
 @pytest.mark.requires_character_assets
 def test_all_13_characters_progressive_affection_and_manifest_sync():
-    settings = get_settings()
-    chars_dir = settings.characters_dir
-    character_folders = sorted([p for p in chars_dir.iterdir() if p.is_dir()])
+    character_folders = sorted([p for p in get_settings().characters_dir.iterdir() if p.is_dir()])
     assert len(character_folders) == 13, f"Expected 13 character folders, found {len(character_folders)}"
 
     for c_dir in character_folders:
@@ -183,73 +126,47 @@ def test_all_13_characters_progressive_affection_and_manifest_sync():
         manifest_path = c_dir / "manifest.json"
         assert prompt_path.is_file(), f"Missing system_prompt.txt in {c_dir.name}"
         assert manifest_path.is_file(), f"Missing manifest.json in {c_dir.name}"
-
         prompt_text = prompt_path.read_text(encoding="utf-8")
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-        # 4-stage progressive affection
-        for stage in ["0~20", "21~50", "51~80", "81~100"]:
+        for stage in AFFECTION_STAGES:
             assert stage in prompt_text, f"Missing affection stage {stage} in {c_dir.name}"
-
-        # 100% strict manifest synchronization
         assert manifest_data.get("system_prompt") == prompt_text, f"Manifest mismatch in {c_dir.name}"
         assert len(manifest_data.get("description", "")) > 10, f"Empty description in {c_dir.name}"
 
 
 @pytest.mark.requires_character_assets
 def test_database_persistence_and_protagonist_lore():
-    import sqlite3
-    settings = get_settings()
-    root_dir = settings.characters_dir.parent
-    db_paths = [
-        root_dir / "data" / "galgame2voice.db",
-        root_dir / "galgame2voice.db",
-    ]
-    for db_path in db_paths:
+    root_dir = get_settings().characters_dir.parent
+    all_13 = ["四季夏目", "明月栞那", "三司绫濑", "在原七海", "二条院羽月", "西园寺风莉", "常陆茉子", "丛雨", "白雪乃爱",
+              "星河辉耶", "小云雀来海", "高楯欧丽叶", "谷风天音"]
+    for db_path in (root_dir / "data" / "galgame2voice.db", root_dir / "galgame2voice.db"):
         if not db_path.exists():
             continue
         conn = sqlite3.connect(db_path)
-        cur = conn.cursor()
-        cur.execute("SELECT id, name, description, system_prompt FROM voice_profiles")
-        rows = cur.fetchall()
+        rows = conn.execute("SELECT id, name, description, system_prompt FROM voice_profiles").fetchall()
         assert len(rows) >= 13, f"Expected at least 13 profiles in {db_path}, found {len(rows)}"
 
-        for row in rows:
-            p_id, p_name, p_desc, p_sys = row
+        for _p_id, p_name, p_desc, p_sys in rows:
             full_text = (p_desc or "") + " " + (p_sys or "")
-
-            # 严格禁止修改为芳树/芳樹
             assert "芳树" not in full_text and "芳樹" not in full_text, f"Found 芳树 in {db_path} profile {p_name}"
-            # 剔除晓守/暁守
             assert "晓守" not in full_text and "暁守" not in full_text, f"Found 晓守 in {db_path} profile {p_name}"
-
             if p_name in ("常陆茉子", "丛雨"):
                 assert "有地将臣" in full_text or "有地 将臣" in full_text, f"Missing 有地将臣 in {db_path} profile {p_name}"
-
             if p_name in ("三司绫濑", "在原七海", "二条院羽月"):
-                assert ("在原晓" in full_text) or ("在原 暁" in full_text) or ("在原 晓" in full_text), f"Missing 在原晓 in {db_path} profile {p_name}"
-
-            if p_name in ["四季夏目", "明月栞那", "三司绫濑", "在原七海", "二条院羽月", "西园寺风莉", "常陆茉子", "丛雨", "白雪乃爱", "星河辉耶", "小云雀来海", "高楯欧丽叶", "谷风天音"]:
-                for stage in ["0~20", "21~50", "51~80", "81~100"]:
+                assert ("在原晓" in full_text) or ("在原 暁" in full_text) or ("在原 晓" in full_text), \
+                    f"Missing 在原晓 in {db_path} profile {p_name}"
+            if p_name in all_13:
+                for stage in AFFECTION_STAGES:
                     assert stage in p_sys, f"Missing stage {stage} in {db_path} profile {p_name}"
 
         conn.close()
 
 
-def test_parentheses_cleaning_extreme_cases():
-    """Verifies that nested brackets, whispers, and action cues are cleanly stripped, while dialogue is kept."""
-    # 1. 5-level nested brackets with inner stage direction
-    nested = "（（（（（深層の心の声）））））こんにちは、先生！"
-    assert clean_japanese_parentheses(nested) == "こんにちは、先生！"
-
-    # 2. Mixed ASCII and fullwidth brackets
-    mixed = "(sigh) （微笑んで） (whispers: 'hello') 元気ですか？"
-    assert clean_japanese_parentheses(mixed) == "元気ですか？"
-
-    # 3. Only stage directions -> empty
-    only_stage = "（手を振る）（微笑む）(leaves)"
-    assert clean_japanese_parentheses(only_stage) == ""
-
-    # 4. Spoken dialogue preserved
-    dialogue = "あなたが、私の（探している人ですか？）"
-    assert clean_japanese_parentheses(dialogue) == "あなたが、私の探している人ですか？"
+@pytest.mark.parametrize("text,expected", [
+    ("（（（（（深層の心の声）））））こんにちは、先生！", "こんにちは、先生！"),
+    ("(sigh) （微笑んで） (whispers: 'hello') 元気ですか？", "元気ですか？"),
+    ("（手を振る）（微笑む）(leaves)", ""),
+    ("あなたが、私の（探している人ですか？）", "あなたが、私の探している人ですか？"),
+])
+def test_parentheses_cleaning_extreme_cases(text, expected):
+    assert clean_japanese_parentheses(text) == expected

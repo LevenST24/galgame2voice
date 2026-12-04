@@ -1,5 +1,3 @@
-"""Startup and queued warm-up must not publish or restore an unconfirmed voice."""
-
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -22,17 +20,10 @@ async def warmup(monkeypatch, mock_gpt_sovits):
     await init_db(path)
     async with get_db(path) as conn:
         profiles = [
-            await crud.create_voice_profile(
-                conn,
-                VoiceProfileCreate(
-                    name=f"Synthetic {name}",
-                    gpt_weights_path=f"{name}.ckpt",
-                    sovits_weights_path=f"{name}.pth",
-                    ref_audio_path=f"{name}.wav",
-                    prompt_text=name,
-                    prompt_lang="ja",
-                ),
-            )
+            await crud.create_voice_profile(conn, VoiceProfileCreate(
+                name=f"Synthetic {name}", gpt_weights_path=f"{name}.ckpt", sovits_weights_path=f"{name}.pth",
+                ref_audio_path=f"{name}.wav", prompt_text=name, prompt_lang="ja",
+            ))
             for name in ["A", "B"]
         ]
         assert await crud.set_active_voice_profile(conn, profiles[0].id)
@@ -50,9 +41,8 @@ async def warmup(monkeypatch, mock_gpt_sovits):
     scheduler = SimpleNamespace(schedule=AsyncMock(side_effect=execute))
     monkeypatch.setattr(tts_scheduler, "get_tts_scheduler", lambda: scheduler)
     try:
-        yield SimpleNamespace(
-            manager=manager, client=client, a=profiles[0], b=profiles[1], scheduler=scheduler, server=mock_gpt_sovits
-        )
+        yield SimpleNamespace(manager=manager, client=client, a=profiles[0], b=profiles[1], scheduler=scheduler,
+                              server=mock_gpt_sovits)
     finally:
         await manager.aclose()
         await client.aclose()
@@ -86,10 +76,8 @@ async def _bootstrap_warmup(warmup, monkeypatch, *, set_global_manager: bool = F
 async def test_startup_does_not_publish_database_models_before_engine_ack(warmup, monkeypatch):
     async with _bootstrap_warmup(warmup, monkeypatch) as (_main, pending):
         assert len(pending) == 1
-        assert warmup.client.active_profile is None
-        assert warmup.client.current_gpt_weights is None
-        assert warmup.client.current_sovits_weights is None
-        assert warmup.client.current_refer_audio is None
+        c = warmup.client
+        assert (c.active_profile, c.current_gpt_weights, c.current_sovits_weights, c.current_refer_audio) == (None,) * 4
 
 
 @pytest.mark.parametrize("run_background", [False, True])
@@ -119,7 +107,8 @@ async def test_unsuccessful_health_check_does_not_mark_saved_voice_loaded(warmup
     assert not warmup.server.call_history
 
 
-async def test_delayed_health_does_not_restore_voice_selected_before_a_manual_switch(warmup):
+@pytest.mark.parametrize("gate", ["health", "scheduler"])
+async def test_warmup_paused_before_loading_follows_a_later_manual_switch(warmup, gate):
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def health():
@@ -127,33 +116,20 @@ async def test_delayed_health_does_not_restore_voice_selected_before_a_manual_sw
         await release.wait()
         return {"connected": True}
 
-    warmup.client.check_health.side_effect = health
-    task = asyncio.create_task(warmup.manager.warmup_current_profile())
-    try:
-        await asyncio.wait_for(entered.wait(), 1)
-        assert await warmup.client.switch_voice_profile(warmup.b)
-        release.set()
-        assert await asyncio.wait_for(task, 1) is True
-        assert warmup.client.active_profile.id == warmup.b.id
-        assert warmup.client.synthesize.call_args.kwargs["options"]["voice_profile_id"] == warmup.b.id
-    finally:
-        release.set()
-        await asyncio.gather(task, return_exceptions=True)
-
-
-async def test_queued_warmup_selects_current_voice_only_when_the_worker_runs(warmup):
-    entered, release = asyncio.Event(), asyncio.Event()
-
     async def queued(factory, **kwargs):
         entered.set()
         await release.wait()
         return await factory()
 
-    warmup.scheduler.schedule.side_effect = queued
+    if gate == "health":
+        warmup.client.check_health.side_effect = health
+    else:
+        warmup.scheduler.schedule.side_effect = queued
     task = asyncio.create_task(warmup.manager.warmup_current_profile())
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        assert not warmup.server.call_history, "Warm-up loaded models before its low-priority turn"
+        if gate == "scheduler":
+            assert not warmup.server.call_history, "Warm-up loaded models before its low-priority turn"
         assert await warmup.client.switch_voice_profile(warmup.b)
         release.set()
         assert await asyncio.wait_for(task, 1) is True
@@ -213,26 +189,23 @@ async def test_cancelled_queued_warmup_leaves_models_and_selection_untouched(war
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_failed_first_model_load_does_not_publish_saved_default(warmup, monkeypatch):
-    monkeypatch.setattr(
-        warmup.client,
-        "_request_model_state",
-        AsyncMock(return_value=SimpleNamespace(status_code=500, text="Synthetic load failure")),
-    )
+@pytest.mark.parametrize("failure", ["model_load", "memory"])
+async def test_failed_preparation_does_not_load_or_publish_models(warmup, monkeypatch, failure):
+    if failure == "model_load":
+        monkeypatch.setattr(warmup.client, "_request_model_state",
+                            AsyncMock(return_value=SimpleNamespace(status_code=500, text="Synthetic load failure")))
+    else:
+        def unavailable(force):
+            raise voice_manager.InsufficientMemoryError("Synthetic insufficient memory")
+
+        monkeypatch.setattr(warmup.manager, "_check_switch_memory_guard", unavailable)
     assert await warmup.manager.warmup_current_profile() is False
     assert warmup.client.active_profile is None
-    warmup.client.synthesize.assert_not_awaited()
-
-
-async def test_preheat_memory_rejection_does_not_load_or_publish_models(warmup, monkeypatch):
-    def unavailable(force):
-        raise voice_manager.InsufficientMemoryError("Synthetic insufficient memory")
-
-    monkeypatch.setattr(warmup.manager, "_check_switch_memory_guard", unavailable)
-    assert await warmup.manager.warmup_current_profile() is False
-    assert warmup.client.active_profile is None
-    assert not warmup.server.call_history
-    assert not warmup.manager.switch_lock.locked()
+    if failure == "model_load":
+        warmup.client.synthesize.assert_not_awaited()
+    else:
+        assert not warmup.server.call_history
+        assert not warmup.manager.switch_lock.locked()
 
 
 async def test_cancelled_real_scheduler_probe_releases_the_manual_switch(warmup, monkeypatch):
@@ -284,71 +257,35 @@ async def test_repeated_warmups_for_one_profile_use_distinct_task_ids(warmup):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def _create_warmup_profile(temp_db_path):
-    async with get_db(temp_db_path) as conn:
-        return await crud.create_voice_profile(
-            conn,
-            VoiceProfileCreate(
-                name="WarmupChar",
-                gpt_weights_path="weights/warmup.ckpt",
-                sovits_weights_path="weights/warmup.pth",
-                ref_audio_path="ref/warmup.wav",
-                prompt_text="テストプロンプトです。",
-                prompt_lang="ja",
-                text_lang="ja",
-                is_default=True,
-            ),
-        )
+async def _create_default_profile(db_path, name, stem, **extra):
+    async with get_db(db_path) as conn:
+        return await crud.create_voice_profile(conn, VoiceProfileCreate(
+            name=name, gpt_weights_path=f"weights/{stem}.ckpt", sovits_weights_path=f"weights/{stem}.pth",
+            ref_audio_path=f"ref/{stem}.wav", is_default=True, **extra,
+        ))
 
 
 @pytest.mark.asyncio
 async def test_r1_warmup_current_profile_success(temp_db_path, mock_gpt_sovits):
-    """Verifies successful asynchronous warm-up calls weight switch and lightweight probe."""
-    # Insert active profile in test db
-    profile = await _create_warmup_profile(temp_db_path)
-
-    client = GptSovitsClient(server=mock_gpt_sovits)
-    vm = voice_manager.VoiceManager(gpt_sovits_client_or_server=client, db_path=temp_db_path)
+    profile = await _create_default_profile(temp_db_path, "WarmupChar", "warmup", prompt_text="テストプロンプトです。",
+                                            prompt_lang="ja", text_lang="ja")
+    vm = voice_manager.VoiceManager(gpt_sovits_client_or_server=GptSovitsClient(server=mock_gpt_sovits),
+                                    db_path=temp_db_path)
     vm.active_profile = profile
-
-    success = await vm.warmup_current_profile()
-    assert success is True
-
-    # Verify that weights endpoints and tts probe endpoint were invoked
+    assert await vm.warmup_current_profile() is True
     endpoints_called = [c["endpoint"] for c in mock_gpt_sovits.call_history]
-    assert "/set_gpt_weights" in endpoints_called
-    assert "/set_sovits_weights" in endpoints_called
-    assert "/set_refer_audio" in endpoints_called
-    assert "/tts" in endpoints_called
-
-    # Verify the probe is a short real word
+    assert {"/set_gpt_weights", "/set_sovits_weights", "/set_refer_audio", "/tts"} <= set(endpoints_called)
+    # The probe is a short real word.
     tts_calls = [c for c in mock_gpt_sovits.call_history if c["endpoint"] == "/tts"]
-    assert len(tts_calls) >= 1
     assert tts_calls[-1]["payload"].get("text") == "はい。"
 
 
 @pytest.mark.asyncio
 async def test_r1_warmup_current_profile_timeout_and_no_profile(temp_db_path, mock_gpt_sovits):
-    """Verifies timeout resilience and graceful exit when no profile exists."""
     client = GptSovitsClient(server=mock_gpt_sovits)
     vm = voice_manager.VoiceManager(gpt_sovits_client_or_server=client, db_path=temp_db_path)
     vm.active_profile = None
-
-    # 1. No profile found in empty DB
-    success_no_prof = await vm.warmup_current_profile()
-    assert success_no_prof is False
-
-    # 2. Probe synthesis timeout
-    async with get_db(temp_db_path) as conn:
-        profile = await crud.create_voice_profile(conn, VoiceProfileCreate(
-            name="TimeoutWarmupChar",
-            gpt_weights_path="weights/timeout.ckpt",
-            sovits_weights_path="weights/timeout.pth",
-            ref_audio_path="ref/timeout.wav",
-            is_default=True,
-        ))
-    vm.active_profile = profile
-
+    assert await vm.warmup_current_profile() is False
+    vm.active_profile = await _create_default_profile(temp_db_path, "TimeoutWarmupChar", "timeout")
     with patch.object(client, "synthesize", side_effect=asyncio.TimeoutError("Probe timeout")):
-        success_timeout = await vm.warmup_current_profile()
-        assert success_timeout is False
+        assert await vm.warmup_current_profile() is False

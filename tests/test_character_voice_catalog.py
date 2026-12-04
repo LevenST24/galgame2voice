@@ -25,48 +25,39 @@ from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.voice_manager import WARMUP_PROBE_TEXT, VoiceManager, set_voice_manager
 
 
-def _install_character_package(root: Path, package_id: str, name: str, seconds: int = 4) -> Path:
-    package = root / "characters" / package_id
-    package.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(package / "gentle.wav"), "wb") as audio:
+def _write_wav(path: Path, seconds: int = 4) -> None:
+    with wave.open(str(path), "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(8000)
         audio.writeframes(b"\x01\x00" * 8000 * seconds)
+
+
+def _install_character_package(root: Path, package_id: str, name: str, seconds: int = 4) -> Path:
+    package = root / "characters" / package_id
+    package.mkdir(parents=True, exist_ok=True)
+    _write_wav(package / "gentle.wav", seconds)
     (package / "gpt.ckpt").write_bytes(b"x" * 5000)
     (package / "sovits.pth").write_bytes(b"x" * 5000)
-    (package / "manifest.json").write_text(
-        json.dumps(
-            {
-                "id": package_id,
-                "name": name,
-                "aliases": [],
-                "gpt_weights": "gpt.ckpt",
-                "sovits_weights": "sovits.pth",
-                "system_prompt": f"Initial persona for {name}",
-                "emotions": {"gentle": {"audio": "gentle.wav", "text": name, "lang": "ja"}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    (package / "manifest.json").write_text(json.dumps({
+        "id": package_id,
+        "name": name,
+        "aliases": [],
+        "gpt_weights": "gpt.ckpt",
+        "sovits_weights": "sovits.pth",
+        "system_prompt": f"Initial persona for {name}",
+        "emotions": {"gentle": {"audio": "gentle.wav", "text": name, "lang": "ja"}},
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     return package
 
 
 def _create_dummy_voice_assets(root: Path, slug: str) -> tuple[str, str, str]:
     asset_dir = root / "characters" / f"assets_{slug}"
     asset_dir.mkdir(parents=True, exist_ok=True)
-    gpt_path = asset_dir / f"{slug}.ckpt"
-    sovits_path = asset_dir / f"{slug}.pth"
-    wav_path = asset_dir / f"{slug}.wav"
+    gpt_path, sovits_path, wav_path = (asset_dir / f"{slug}{ext}" for ext in (".ckpt", ".pth", ".wav"))
     gpt_path.write_bytes(b"g" * 128)
     sovits_path.write_bytes(b"s" * 128)
-    with wave.open(str(wav_path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * 4)
+    _write_wav(wav_path)
     return str(gpt_path), str(sovits_path), str(wav_path)
 
 
@@ -84,14 +75,8 @@ def _app_http() -> AsyncClient:
     )
 
 
-async def _create_voice_profile(
-    http: AsyncClient,
-    name: str,
-    assets: tuple[str, str, str],
-    prompt_text: str,
-    *,
-    is_default: bool = False,
-):
+async def _create_voice_profile(http: AsyncClient, name: str, assets: tuple[str, str, str], prompt_text: str, *,
+                                is_default: bool = False):
     gpt_path, sovits_path, wav_path = assets
     payload = {
         "name": name,
@@ -106,15 +91,20 @@ async def _create_voice_profile(
     return await http.post("/api/voice/profiles", json=payload)
 
 
-@pytest.mark.asyncio
+async def _created_id(http: AsyncClient, *args, **kwargs) -> int:
+    res = await _create_voice_profile(http, *args, **kwargs)
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def _tts_calls(server) -> list:
+    return [c for c in server.call_history if c["endpoint"] == "/tts"]
+
+
 async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurrects_active_profile(
-    tmp_path: Path,
-    isolate_test_database: str,
-    mock_gpt_sovits,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path, isolate_test_database, mock_gpt_sovits, monkeypatch,
 ):
     await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
-
     scheduler = tts_scheduler.TtsScheduler()
     monkeypatch.setattr(tts_scheduler, "get_tts_scheduler", lambda: scheduler)
 
@@ -123,24 +113,15 @@ async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurr
     monkeypatch.setattr(manager, "_check_switch_memory_guard", lambda force: None)
     monkeypatch.setattr(voice_manager_mod, "release_system_memory", lambda: None)
     monkeypatch.setattr(voice_manager_mod, "_global_voice_manager", manager)
-    monkeypatch.setattr(
-        sovits_client,
-        "check_health",
-        AsyncMock(return_value={"connected": True}),
+    monkeypatch.setattr(sovits_client, "check_health", AsyncMock(return_value={"connected": True}))
+    assets_fb, assets_p1, assets_p2 = (
+        _create_dummy_voice_assets(tmp_path, slug) for slug in ("fallback", "target_p1", "target_p2")
     )
-
-    assets_fb = _create_dummy_voice_assets(tmp_path, "fallback")
-    assets_p1 = _create_dummy_voice_assets(tmp_path, "target_p1")
-    assets_p2 = _create_dummy_voice_assets(tmp_path, "target_p2")
 
     try:
         async with _app_http() as http:
-            fb_res = await _create_voice_profile(http, "FallbackDefault", assets_fb, "fallback", is_default=True)
-            assert fb_res.status_code == 201, fb_res.text
-
-            p1_res = await _create_voice_profile(http, "WarmupTargetP1", assets_p1, "target p1")
-            assert p1_res.status_code == 201, p1_res.text
-            p1_id = p1_res.json()["id"]
+            await _created_id(http, "FallbackDefault", assets_fb, "fallback", is_default=True)
+            p1_id = await _created_id(http, "WarmupTargetP1", assets_p1, "target p1")
 
             # Phase A: Warm-up is actively loading p1 weights inside prepare_and_probe -> switch_voice_profile.
             async with get_db(isolate_test_database) as conn:
@@ -168,10 +149,7 @@ async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurr
             await asyncio.wait_for(warmup_load_task, timeout=5.0)
 
             if del_during_load.status_code != 409:
-                tts_probes = [
-                    c for c in mock_gpt_sovits.call_history
-                    if c["endpoint"] == "/tts" and c["payload"].get("text") == WARMUP_PROBE_TEXT
-                ]
+                tts_probes = [c for c in _tts_calls(mock_gpt_sovits) if c["payload"].get("text") == WARMUP_PROBE_TEXT]
                 pytest.fail(
                     f"DELETE while warm-up was loading weights returned {del_during_load.status_code} (expected 409); "
                     f"after load finished: active_profile={getattr(manager.active_profile, 'id', None)}, "
@@ -180,9 +158,8 @@ async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurr
 
             monkeypatch.setattr(mock_gpt_sovits, "handle_request", orig_handle_request)
 
-            # Phase B: Switch to p1 spawns background warm-up; while warm-up is suspended in health check,
-            # DELETE /api/voice/profiles/{p1.id} returns 200, cancels warm-up, clears active_profile,
-            # and never runs probe synthesis or activates another profile.
+            # Phase B: DELETE while the switch's background warm-up waits in its health check returns 200,
+            # cancels the warm-up, clears active_profile and never runs the probe synthesis.
             health_entered = asyncio.Event()
             health_release = asyncio.Event()
 
@@ -205,24 +182,15 @@ async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurr
 
             health_release.set()
             if manager._bg_tasks:
-                await asyncio.wait_for(
-                    asyncio.gather(*list(manager._bg_tasks), return_exceptions=True),
-                    timeout=5.0,
-                )
+                await asyncio.wait_for(asyncio.gather(*list(manager._bg_tasks), return_exceptions=True), timeout=5.0)
 
             assert manager.active_profile is None
-            assert [c for c in mock_gpt_sovits.call_history if c["endpoint"] == "/tts"] == []
+            assert _tts_calls(mock_gpt_sovits) == []
 
-            # Phase C: Defense-in-depth — if DB row vanishes mid-switch_voice_profile inside prepare_and_probe,
-            # post-load verification restores/clears active_profile and skips synthesize(WARMUP_PROBE_TEXT).
-            monkeypatch.setattr(
-                sovits_client,
-                "check_health",
-                AsyncMock(return_value={"connected": True}),
-            )
-            p2_res = await _create_voice_profile(http, "WarmupTargetP2", assets_p2, "target p2")
-            assert p2_res.status_code == 201, p2_res.text
-            p2_id = p2_res.json()["id"]
+            # Phase C: if the DB row vanishes mid-load inside prepare_and_probe, post-load verification
+            # clears active_profile and skips synthesize(WARMUP_PROBE_TEXT).
+            monkeypatch.setattr(sovits_client, "check_health", AsyncMock(return_value={"connected": True}))
+            p2_id = await _created_id(http, "WarmupTargetP2", assets_p2, "target p2")
             async with get_db(isolate_test_database) as conn:
                 assert await crud.set_active_voice_profile(conn, p2_id)
             manager.active_profile = None
@@ -246,53 +214,25 @@ async def test_delete_voice_profile_during_warmup_cancels_probe_and_never_resurr
 
             assert await asyncio.wait_for(mid_task, timeout=5.0) is False
             assert manager.active_profile is None
-            assert [c for c in mock_gpt_sovits.call_history if c["endpoint"] == "/tts"] == []
+            assert _tts_calls(mock_gpt_sovits) == []
     finally:
         await manager.aclose()
         await sovits_client.aclose()
 
 
-@pytest.mark.asyncio
 async def test_delete_voice_profile_unbinds_session_settings_json_voice_profile_id(
-    tmp_path: Path,
-    isolate_test_database: str,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path, isolate_test_database, monkeypatch,
 ):
     await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
-
-    assets_p1 = _create_dummy_voice_assets(tmp_path, "sess_p1")
-    assets_p2 = _create_dummy_voice_assets(tmp_path, "sess_p2")
-
     async with _app_http() as http:
-        p1_res = await _create_voice_profile(http, "SessionVoiceOne", assets_p1, "p1")
-        assert p1_res.status_code == 201, p1_res.text
-        p1_id = p1_res.json()["id"]
-
-        p2_res = await _create_voice_profile(http, "SessionVoiceTwo", assets_p2, "p2")
-        assert p2_res.status_code == 201, p2_res.text
-        p2_id = p2_res.json()["id"]
-
-        s1_res = await http.post(
-            "/api/chat/sessions",
-            json={
-                "id": "s1",
-                "title": "Bound to P1",
-                "voice_profile_id": p1_id,
-                "settings": {"voiceProfileId": p1_id, "advBgmVolume": 0.5},
-            },
-        )
-        assert s1_res.status_code == 200, s1_res.text
-
-        s2_res = await http.post(
-            "/api/chat/sessions",
-            json={
-                "id": "s2",
-                "title": "Bound to P2",
-                "voice_profile_id": p2_id,
-                "settings": {"voiceProfileId": p2_id, "advBgmVolume": 0.8},
-            },
-        )
-        assert s2_res.status_code == 200, s2_res.text
+        p1_id = await _created_id(http, "SessionVoiceOne", _create_dummy_voice_assets(tmp_path, "sess_p1"), "p1")
+        p2_id = await _created_id(http, "SessionVoiceTwo", _create_dummy_voice_assets(tmp_path, "sess_p2"), "p2")
+        for sid, title, pid, volume in (("s1", "Bound to P1", p1_id, 0.5), ("s2", "Bound to P2", p2_id, 0.8)):
+            res = await http.post("/api/chat/sessions", json={
+                "id": sid, "title": title, "voice_profile_id": pid,
+                "settings": {"voiceProfileId": pid, "advBgmVolume": volume},
+            })
+            assert res.status_code == 200, res.text
 
         del_res = await http.delete(f"/api/voice/profiles/{p1_id}")
         assert del_res.status_code == 200, del_res.text
@@ -310,10 +250,7 @@ async def test_delete_voice_profile_unbinds_session_settings_json_voice_profile_
 
         assert s2_db is not None
         assert s2_db.voice_profile_id == p2_id
-        assert json.loads(s2_db.settings_json or "{}") == {
-            "voiceProfileId": p2_id,
-            "advBgmVolume": 0.8,
-        }
+        assert json.loads(s2_db.settings_json or "{}") == {"voiceProfileId": p2_id, "advBgmVolume": 0.8}
 
         listed_res = await http.get("/api/chat/sessions")
         assert listed_res.status_code == 200, listed_res.text
@@ -325,14 +262,10 @@ async def test_delete_voice_profile_unbinds_session_settings_json_voice_profile_
         assert by_id["s2"]["settings"].get("voiceProfileId") == p2_id
 
 
-@pytest.mark.asyncio
 async def test_update_persona_never_exposes_dirty_manifest_on_disk_during_or_after_db_failure(
-    tmp_path: Path,
-    isolate_test_database: str,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path, isolate_test_database, monkeypatch,
 ):
     await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
-
     CharacterManager.reset_instance()
     try:
         pkg_dir = _install_character_package(tmp_path, "ann", "Ann")
@@ -350,36 +283,26 @@ async def test_update_persona_never_exposes_dirty_manifest_on_disk_during_or_aft
             real_write_bytes = Path.write_bytes
             real_write_text = Path.write_text
 
-            def readonly_disk_write_bytes(self: Path, *args, **kwargs):
-                if self.parent == pkg_dir:
-                    raise OSError(errno.ENOSPC, "No space left on device")
-                return real_write_bytes(self, *args, **kwargs)
-
-            def readonly_disk_write_text(self: Path, *args, **kwargs):
-                if self.parent == pkg_dir:
-                    raise OSError(errno.ENOSPC, "No space left on device")
-                return real_write_text(self, *args, **kwargs)
+            def readonly(real):
+                def write(self: Path, *args, **kwargs):
+                    if self.parent == pkg_dir:
+                        raise OSError(errno.ENOSPC, "No space left on device")
+                    return real(self, *args, **kwargs)
+                return write
 
             async def fail_update_and_inspect(*args, **kwargs):
                 observed_during_db_write["manifest_bytes"] = manifest_path.read_bytes()
                 mgr_pkg = characters.get_character_manager().get_character("Ann")
-                observed_during_db_write["cached_prompt"] = (
-                    mgr_pkg.system_prompt if mgr_pkg is not None else None
-                )
-                # Simulate disk becoming full/read-only so no post-failure rollback write can succeed.
-                monkeypatch.setattr(Path, "write_bytes", readonly_disk_write_bytes)
-                monkeypatch.setattr(Path, "write_text", readonly_disk_write_text)
+                observed_during_db_write["cached_prompt"] = mgr_pkg.system_prompt if mgr_pkg is not None else None
+                # The disk becomes full, so no post-failure rollback write can succeed.
+                monkeypatch.setattr(Path, "write_bytes", readonly(real_write_bytes))
+                monkeypatch.setattr(Path, "write_text", readonly(real_write_text))
                 raise sqlite3.OperationalError("database or disk is full")
 
-            monkeypatch.setattr(
-                "galgame2voice.routers.characters.crud.update_voice_profile",
-                fail_update_and_inspect,
-            )
-
-            dirty_draft = "未提交的人设草稿：写库前及写库失败后都不应出现在正式 manifest.json"
+            monkeypatch.setattr("galgame2voice.routers.characters.crud.update_voice_profile", fail_update_and_inspect)
             res = await http.put(
                 f"/api/characters/{ann['id']}/system-prompt",
-                json={"system_prompt": dirty_draft},
+                json={"system_prompt": "未提交的人设草稿：写库前及写库失败后都不应出现在正式 manifest.json"},
             )
 
             assert res.status_code == 500, res.text
@@ -429,6 +352,28 @@ async def _three_voices(client: AsyncClient) -> tuple[int, int, int]:
     return created[0], created[1], created[2]
 
 
+def _install_manager(server, db_path) -> VoiceManager:
+    manager = VoiceManager(gpt_sovits_client_or_server=server, db_path=db_path)
+    set_voice_manager(manager)
+    return manager
+
+
+def _client() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080")
+
+
+async def _await_held(pending, release):
+    release.set()
+    if not pending.done():
+        await asyncio.wait_for(pending, 5)
+
+
+SWITCH_ENDPOINTS = pytest.mark.parametrize(
+    "endpoint,field",
+    [("/api/voice/switch", "profile_id"), ("/api/characters/switch", "character_id")],
+)
+
+
 def _hold_target_weight_load(server, target_name: str):
     """Pause the stand-in engine on the target voice's weight load."""
     started, release = asyncio.Event(), asyncio.Event()
@@ -445,54 +390,31 @@ def _hold_target_weight_load(server, target_name: str):
     return started, release
 
 
-@pytest.mark.asyncio
 async def test_voice_switch_concurrent_deletion_returns_404_under_lock(
     temp_db_path, mock_gpt_sovits, sample_voice_profile
 ):
-    """
-    If a profile is deleted while a switch request waits for switch_lock,
-    the request detects deletion under lock and returns 404.
-    """
-    manager = VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=temp_db_path)
-    set_voice_manager(manager)
-
-    app = create_app()
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        p_resp = await client.post("/api/voice/profiles", json=sample_voice_profile)
-        p_id = p_resp.json()["id"]
-
-        # Hold switch lock and delete profile concurrently
+    """A switch queued on switch_lock while its profile is deleted detects the deletion under the lock."""
+    manager = _install_manager(mock_gpt_sovits, temp_db_path)
+    async with _client() as client:
+        p_id = (await client.post("/api/voice/profiles", json=sample_voice_profile)).json()["id"]
         async with manager.switch_lock:
-            # Delete profile from database while switch is queued
             async with get_db() as conn:
                 await crud.delete_voice_profile(conn, p_id)
-
-            # Start switch task in background while lock is held
-            switch_task = asyncio.create_task(
-                client.post("/api/voice/switch", json={"profile_id": p_id})
-            )
+            switch_task = asyncio.create_task(client.post("/api/voice/switch", json={"profile_id": p_id}))
             await asyncio.sleep(0.05)
-
-        # Lock is now released, switch_task proceeds and detects deletion
         res = await switch_task
         assert res.status_code == 404
         assert "not found" in res.json()["detail"].lower()
 
 
-@pytest.mark.parametrize(
-    "endpoint,field",
-    [("/api/voice/switch", "profile_id"), ("/api/characters/switch", "character_id")],
-)
+@SWITCH_ENDPOINTS
 async def test_deleting_a_voice_while_it_is_loading_returns_conflict_and_keeps_it(
     temp_db_path, mock_gpt_sovits, endpoint, field,
 ):
     """A delete during model load is refused immediately; the voice row stays."""
-    manager = VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=temp_db_path)
-    set_voice_manager(manager)
+    manager = _install_manager(mock_gpt_sovits, temp_db_path)
     started, release = _hold_target_weight_load(mock_gpt_sovits, "just-created")
-    app = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+    async with _client() as client:
         _default_id, in_use, target = await _three_voices(client)
         enabled = await client.post(endpoint, json={field: in_use})
         assert enabled.status_code == 200, enabled.text
@@ -512,27 +434,20 @@ async def test_deleting_a_voice_while_it_is_loading_returns_conflict_and_keeps_i
             release.set()
             result = await asyncio.wait_for(pending, 5)
         finally:
-            release.set()
-            if not pending.done():
-                await asyncio.wait_for(pending, 5)
+            await _await_held(pending, release)
         assert result.status_code == 200, result.text
         assert manager.client.active_profile.id == target
         assert (await client.get("/api/voice/profiles")).json()["active_profile_id"] == target
 
 
-@pytest.mark.parametrize(
-    "endpoint,field",
-    [("/api/voice/switch", "profile_id"), ("/api/characters/switch", "character_id")],
-)
+@SWITCH_ENDPOINTS
 async def test_voice_removed_during_load_is_not_committed_as_the_enabled_voice(
     temp_db_path, mock_gpt_sovits, endpoint, field,
 ):
     """A row deleted under the load, bypassing the delete API, must not become current."""
-    manager = VoiceManager(gpt_sovits_client_or_server=mock_gpt_sovits, db_path=temp_db_path)
-    set_voice_manager(manager)
+    manager = _install_manager(mock_gpt_sovits, temp_db_path)
     started, release = _hold_target_weight_load(mock_gpt_sovits, "just-created")
-    app = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+    async with _client() as client:
         default_id, in_use, target = await _three_voices(client)
         enabled = await client.post(endpoint, json={field: in_use})
         assert enabled.status_code == 200, enabled.text
@@ -545,9 +460,7 @@ async def test_voice_removed_during_load_is_not_committed_as_the_enabled_voice(
             release.set()
             result = await asyncio.wait_for(pending, 5)
         finally:
-            release.set()
-            if not pending.done():
-                await asyncio.wait_for(pending, 5)
+            await _await_held(pending, release)
         assert result.status_code == 404, result.text
         assert "已不存在" in result.json()["detail"]
         assert manager.client.active_profile.id == in_use
@@ -557,3 +470,42 @@ async def test_voice_removed_during_load_is_not_committed_as_the_enabled_voice(
         assert listed["active_profile_id"] != default_id
         assert await _saved_active_voice_id() == in_use
         assert (await client.get(f"/api/voice/profiles/{target}")).status_code == 404
+
+
+async def test_a_chinese_reference_clip_keeps_japanese_lines(tmp_path: Path, isolate_test_database, monkeypatch):
+    await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
+    CharacterManager.reset_instance()
+    try:
+        package = _install_character_package(tmp_path, "mei", "Mei")
+        manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+        manifest["emotions"]["gentle"]["lang"] = "zh"
+        (package / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        async with _app_http() as http:
+            assert (await http.post("/api/characters/rescan")).status_code == 200
+            mei = next(row for row in (await http.get("/api/voice/profiles")).json()["profiles"] if row["name"] == "Mei")
+        assert mei["prompt_lang"] == "zh"
+        assert mei["text_lang"] == "ja"
+    finally:
+        CharacterManager.reset_instance()
+        get_settings.cache_clear()
+
+
+async def test_create_voice_profile_preserves_prompt_lang_without_refer_language(
+    tmp_path: Path, isolate_test_database, monkeypatch
+):
+    await _init_isolated_env(monkeypatch, tmp_path, isolate_test_database)
+    gpt_path, sovits_path, wav_path = _create_dummy_voice_assets(tmp_path, "custom_zh")
+    try:
+        async with _app_http() as http:
+            resp = await http.post("/api/voice/profiles", json={
+                "name": "CustomZh", "gpt_weights_path": gpt_path, "sovits_weights_path": sovits_path,
+                "ref_audio_path": wav_path, "prompt_text": "你好", "prompt_lang": "zh", "text_lang": "ja",
+            })
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["profile"]["prompt_lang"] == "zh" and body["profile"]["text_lang"] == "ja"
+        async with get_db(isolate_test_database) as conn:
+            stored = await crud.get_voice_profile(conn, body["id"])
+        assert stored is not None and stored.prompt_lang == "zh" and stored.text_lang == "ja"
+    finally:
+        get_settings.cache_clear()

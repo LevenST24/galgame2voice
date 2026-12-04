@@ -1,10 +1,3 @@
-"""Saving the engine folder blames the right thing when the file system says no.
-
-A folder that cannot be checked (a disconnected network drive, no access, a name
-that is too long) used to come back as a 500 asking the user to fix the program
-folder's write permission. Only a failure writing data/sovits_dir.txt is that.
-"""
-
 import errno
 from pathlib import Path
 

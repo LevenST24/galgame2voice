@@ -1,5 +1,3 @@
-"""A retired TTS job must never untrack or cancel a newer job with the same ID."""
-
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock

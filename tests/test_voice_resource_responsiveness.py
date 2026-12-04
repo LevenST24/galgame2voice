@@ -1,4 +1,3 @@
-"""Resource probes and memory cleanup must not hold the application event loop."""
 import asyncio
 import builtins
 import gc

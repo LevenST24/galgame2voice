@@ -1,8 +1,3 @@
-"""The fast first TTS chunk must not be cut at the comma inside a number.
-
-"1,000円" used to be voiced as two clips ("…1," and "000円です。") when the model answered
-in the legacy {"chinese","japanese"} JSON or plain text instead of per-line output.
-"""
 import json
 
 import pytest
