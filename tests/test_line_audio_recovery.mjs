@@ -470,3 +470,35 @@ test('line recovery omits options in adaptive voice mode and transmits fixed sli
     else assert.equal('options' in body, false);
   }
 });
+
+
+test('a reply the server never saved (app closed mid-voice) is repaired in this browser from the LOG', async t => {
+  const doc = fakeDocument(), root = doc.createElement('div'); doc.body.appendChild(root);
+  const message = { id: 'm_kept', role: 'assistant', content: '你好呀', japanese: 'こんにちは。', ts: Date.now(),
+    serverUserMessageId: 5,
+    lines: [{ index: 0, zh: '你好呀', ja: 'こんにちは。', emotion: 'neutral', act: {}, audio: { status: 'failed', chunks: [] } }] };
+  const session = { id: 's_killed', settings: { voiceProfileId: 7 }, messages: [message] };
+  const calls = [];
+  const request = async (url, options = {}) => {
+    calls.push({ url, body: options.body ? JSON.parse(options.body) : null });
+    // The restarted server holds the question and no reply, and runs no turn for the session.
+    if (url.startsWith('/api/chat/turn-reply')) return { session_id: 's_killed', user_message_id: 5, status: 'unanswered' };
+    const body = calls.at(-1).body;
+    return { session_id: body.session_id, message_id: body.message_id, line_index: body.line_index, voice_profile_id: 7,
+      persisted: body.message_id !== null,
+      audio: { status: 'ready', generated_at: Date.now(), voice_profile_id: 7, voice_name: '当前角色',
+        chunks: [{ index: 0, line: 0, audio_url: '/audio/repair_kept.wav', sentence: body.text }] } };
+  };
+  const recover = createLineAudioRecovery({ getSession: () => session, getVoiceProfiles: () => [{ id: 7, name: '当前角色' }],
+    saveState: () => true, request });
+  let result;
+  const log = openBacklog(root, () => session, async args => (result = await recover(args)));
+  t.after(() => log.destroy());
+  await log.element.querySelector('.adv-log-regenerate-btn').onclick({ stopPropagation() {} });
+  assert.deepEqual(calls.map(call => call.url.split('?')[0]), ['/api/chat/turn-reply', '/api/voice/regenerate-line']);
+  assert.equal(calls[1].body.message_id, null);
+  assert.equal(result?.persisted, false);
+  assert.equal(message.serverMessageId, undefined);
+  assert.equal(message.lines[0].audio.chunks[0].audio_url, '/audio/repair_kept.wav');
+  assert.equal(log.element.querySelector('.adv-log-audio-status').textContent, '语音已生成，修复记录保存在本浏览器；点语音播放。');
+});

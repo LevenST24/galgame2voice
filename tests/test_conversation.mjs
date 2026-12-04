@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { conversationHarness as setup } from './helpers/js_a_cases.mjs';
 import { tick } from './helpers/chat_stream.mjs';
 import { mergeChatBackup } from '../frontend/src/chat_backup.js';
+import { fetchAndCacheAudio as loadAndCacheAudio } from '../frontend/src/cache.js';
 
 function presentationEvents(app) {
   const events = [];
@@ -667,4 +668,125 @@ test('a stopped reply without lines keeps the Japanese of its voiced sentences',
   app.conversation.stop();
   await tick();
   assert.equal(app.session.messages.at(-1).japanese, 'おはよう。');
+});
+
+const voiceChunk = (line, url) => ['audio_chunk', { index: line, line, audio_url: url, sentence: `${line}。` }];
+
+test('voice warm-up downloads one clip at a time in line order', async t => {
+  const started = [], finish = new Map();
+  const app = setup({ fetchAndCacheAudio: url => {
+    started.push(url); return new Promise(resolve => finish.set(url, resolve));
+  } });
+  t.after(() => app.conversation.stop());
+  app.conversation.send('三句台词');
+  await app.stream.requests[0].packet([0, 1, 2].map(i => voiceChunk(i, `/audio/l${i}.wav`)));
+  assert.deepEqual(started, ['/audio/l0.wav'], 'later lines took bandwidth from the line on stage');
+  finish.get('/audio/l0.wav')(null); await tick();
+  assert.deepEqual(started, ['/audio/l0.wav', '/audio/l1.wav']);
+  finish.get('/audio/l1.wav')(null); await tick();
+  assert.deepEqual(started, ['/audio/l0.wav', '/audio/l1.wav', '/audio/l2.wav']);
+});
+
+test('a queued voice warm-up starts its 15 s deadline only when it runs', async t => {
+  const responses = new Map(), signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(resolve => responses.set(url, resolve));
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  app.conversation.send('慢速网络');
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const [first, second] = ['/audio/slow-net-0.wav', '/audio/slow-net-1.wav'];
+  void app.stream.requests[0].packet([voiceChunk(0, first), voiceChunk(1, second)]);
+  await settle();
+  assert.deepEqual([...signals.keys()], [first]);
+  t.mock.timers.tick(14000);
+  responses.get(first)(new Response(new Blob(['RIFF line zero'], { type: 'audio/wav' })));
+  await settle();
+  assert.deepEqual([...signals.keys()], [first, second]);
+  t.mock.timers.tick(14000);
+  assert.equal(signals.get(second).aborted, false, 'time spent queued counted against its deadline');
+  t.mock.timers.tick(1500);
+  assert.equal(signals.get(second).aborted, true, 'its own 15 s deadline still applies once it runs');
+});
+
+test('a new message aborts the previous reply warm-up and drops its remaining queue', async t => {
+  const signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(() => {});
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+  app.conversation.send('第一轮');
+  await app.stream.requests[0].packet([voiceChunk(0, '/audio/turn1-0.wav'), voiceChunk(1, '/audio/turn1-1.wav')]);
+  await app.stream.requests[0].onEnd('第一轮完成');
+  await tick();
+  assert.deepEqual([...signals.keys()], ['/audio/turn1-0.wav']);
+
+  app.conversation.send('第二轮');
+  await app.stream.requests[1].packet([voiceChunk(0, '/audio/turn2-0.wav')]);
+  await tick();
+  assert.equal(signals.get('/audio/turn1-0.wav')?.aborted, true, 'previous reply warm-up kept using bandwidth');
+  assert.deepEqual([...signals.keys()], ['/audio/turn1-0.wav', '/audio/turn2-0.wav'], 'new reply warm-up stayed blocked');
+});
+
+test('stop and draft line-zero reset abort and clear stale warm-ups', async t => {
+  const signals = new Map(), realFetch = globalThis.fetch;
+  globalThis.fetch = (url, { signal }) => {
+    signals.set(url, signal); return new Promise(() => {});
+  };
+  const app = setup({ fetchAndCacheAudio: loadAndCacheAudio });
+  t.after(() => { app.conversation.stop(); globalThis.fetch = realFetch; });
+
+  app.conversation.send('草稿重置');
+  const req1 = app.stream.requests[0];
+  await req1.event('line', { index: 0, zh: '草稿', ja: '下書き', emotion: '', act: {} });
+  await req1.packet([voiceChunk(0, '/audio/draft-0.wav'), voiceChunk(1, '/audio/draft-1.wav')]);
+  await tick();
+  assert.deepEqual([...signals.keys()], ['/audio/draft-0.wav']);
+
+  await req1.event('line', { index: 0, zh: '正稿', ja: '本番', emotion: '', act: {} });
+  await req1.packet([voiceChunk(0, '/audio/real-0.wav'), voiceChunk(1, '/audio/real-1.wav')]);
+  await tick();
+  assert.equal(signals.get('/audio/draft-0.wav')?.aborted, true, 'discarded draft warm-up was not aborted');
+  assert.deepEqual([...signals.keys()], ['/audio/draft-0.wav', '/audio/real-0.wav']);
+
+  app.conversation.stop();
+  await tick();
+  assert.equal(signals.get('/audio/real-0.wav')?.aborted, true, 'stop did not abort active warm-up');
+  assert.equal(signals.has('/audio/real-1.wav'), false, 'stop did not drop queued warm-ups');
+});
+
+test('only 重新发送 asks the server to answer the unanswered question again', async () => {
+  const app = setup();
+  app.conversation.send('继续');
+  await app.stream.requests[0].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  app.conversation.retry(app.session.messages[0]);
+  await app.stream.requests[1].onEnd('门开了。');
+  // A new send with the same short text is a new question, not a resend.
+  app.conversation.send('继续');
+  await app.stream.requests[2].onEnd('门外有人。');
+  assert.deepEqual(app.stream.requests.map(request => request.resend), [undefined, true, undefined]);
+});
+
+test('retrying a failed repeated question after an unpersisted reply does not resend the earlier row', async () => {
+  const app = setup();
+  // Turn 1: server created row 11 and streamed text, then died before saving the reply.
+  app.conversation.send('继续');
+  await app.stream.requests[0].event('turn_started', { session_id: app.session.id, user_message_id: 11 });
+  await app.stream.requests[0].onChunk('她推开了门。');
+  await app.stream.requests[0].onEnd('她推开了门。', { error: '回复连接提前结束' });
+  // Turn 2: user sends the same short text as a new question, and it fails transiently.
+  app.conversation.send('继续');
+  await app.stream.requests[1].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  // Retrying Turn 2 must NOT set resend:true, otherwise the server reuses (or prunes) row 11.
+  app.conversation.retry(app.session.messages.at(-1));
+  await app.stream.requests[2].onEnd('门外有人。', { message_id: 14 });
+  // Once a persisted server reply lands, retrying a later question still sends resend:true.
+  app.conversation.send('继续');
+  await app.stream.requests[3].onEnd('', { error: '请求过于频繁', errorCode: 'RATE_LIMIT' });
+  app.conversation.retry(app.session.messages.at(-1));
+  await app.stream.requests[4].onEnd('他开口了。', { message_id: 16 });
+  assert.deepEqual(app.stream.requests.map(request => request.resend), [undefined, undefined, undefined, undefined, true]);
 });

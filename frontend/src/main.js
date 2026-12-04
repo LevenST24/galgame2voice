@@ -24,7 +24,7 @@ import { mountAdv } from './adv/adv_app.js';
 import { CONFIG_PANEL_FIELDS } from './adv/config_panel.js';
 import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
-import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob } from './cache.js';
+import { fetchAndCacheAudio, pruneUnreferencedRecordings, putCachedAudioBlob, setPrivacyMode } from './cache.js';
 import { streamAudioController } from './audio_player.js';
 import { renderSessionList, showToast, needsModelSettings, needsSessionSettings, voiceErrorGuidance } from './ui.js';
 import { advActions, createTitleActions } from './adv/actions.js';
@@ -35,7 +35,8 @@ import { initAuthInterceptor, promptConsoleToken } from './auth.js';
 import { createSettingsCenter } from './controllers/settings_center.js';
 import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
-import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId } from './session_api.js';
+import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
+  reserveSessionImport, forgetDeletedSessions } from './session_api.js';
 import { serverTimestamp, normalizeLines, pickSettings } from './session_data.js';
 import { openModal, closeModal, closeAllModals, hasOpenModal, initSettingsUi, onModalChange } from './settings_ui.js';
 
@@ -179,6 +180,26 @@ function isUnpersistedLocalReply(msg) {
   );
 }
 
+/** @param {import('./session_data.js').ChatSession | null | undefined} session */
+function hasPersistedServerState(session) {
+  return Boolean(
+    session?.hasServerMessages ||
+    session?.messages?.some((m) =>
+      extractServerId(m) !== null ||
+      (Number.isSafeInteger(m?.serverUserMessageId) && /** @type {number} */ (m.serverUserMessageId) > 0)
+    )
+  );
+}
+
+/** @param {Record<string, any> | null | undefined} msg */
+function isImportableHistoryMessage(msg) {
+  return Boolean(
+    msg &&
+    !isLocalStarterGreeting(msg) &&
+    !(msg.role === 'user' && msg.failed && extractServerId(msg) === null)
+  );
+}
+
 // 可注入存储、流和渲染器，测试无需启动鉴权或麦克风。
 /** @param {Record<string, any>} [options] */
 export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = {}) {
@@ -300,7 +321,6 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gDashUptimeVal: $('gDashUptimeVal'),
     gDashPerfSummary: $('g-dash-perf-summary'),
     gDashCacheVal: $('gDashCacheVal'),
-    gDashRetentionVal: $('gDashRetentionVal'),
     gBtnClearCache: $('gBtnClearCache'),
     gBtnRefreshStatus: $('gBtnRefreshStatus'),
     gParamSovitsUrl: $('gParamSovitsUrl'),
@@ -345,12 +365,30 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // Home opens after the startup sync; a voice result that arrives earlier belongs to it too.
   let homeStarting = true;
   let startupSessionSwitched = false;
+  let privacyConfigSynced = false;
+  /** @type {Promise<void> | null} */
+  let privacyConfigInFlight = null;
+  function syncPrivacyConfig() {
+    if (privacyConfigSynced) return Promise.resolve();
+    if (!privacyConfigInFlight) {
+      privacyConfigInFlight = requestJson('/api/config').then(cfg => {
+        if (cfg && typeof cfg === 'object') {
+          setPrivacyMode(cfg.privacy_mode);
+          privacyConfigSynced = true;
+        }
+      }).catch(() => {}).finally(() => { privacyConfigInFlight = null; });
+    }
+    return privacyConfigInFlight;
+  }
   const portraits = createPortraitCache(id => requestJson(`/api/characters/${encodeURIComponent(id)}/portrait`));
   const conversation = createConversation({
     state, getActive, getSession, addMessage, uid, saveState, persistSession,
     isSessionDeleting, audioStore, putCachedAudioBlob, fetchAndCacheAudio,
     audioPlayer: streamAudioController, getCurrentVoice, stopCurrentVoice,
-    clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => { ++_syncSessionsGen; },
+    clearMicTimers, takePendingVoice, deferMicSend, beforeSend: () => {
+      ++_syncSessionsGen;
+      if (initialize && !privacyConfigSynced) void syncPrivacyConfig();
+    },
     onBlocked: (message) => showToast(message, 'info'),
     fetchHistory: (sessionId, opts) => fetchSessionHistoryPage(sessionId, opts),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
@@ -510,7 +548,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     }
   });
   for (const kind of ['done', 'error', 'cancelled']) conversation.on(kind, event => {
-    const { error, kind: code, failedInline, originId, meta = {} } = event;
+    const { error, kind: code, failedInline, originId, meta = {}, withdrawnText } = event;
+    // The chat was deleted elsewhere: give back what the player typed unless they already typed more.
+    if (withdrawnText && advApp && !advApp.textbox.draft) advApp.textbox.setDraft(withdrawnText);
     if (error && !(failedInline && originId === state.activeId)) {
       const toastAction = needsModelSettings(error, code)
         ? { actionLabel: '配置对话模型', onAction: () => openGlobalSettings('models') }
@@ -766,7 +806,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       saveState();
     } catch (e) {
       if (getSession(session.id) !== session || getActive() !== session) return;
-      showToast('加载更早消息失败：请恢复连接后向上滚动重试。', 'error');
+      showToast('加载更早消息失败：请恢复连接后点「加载更早的记录」重试。', 'error');
     } finally {
       session.loadingOlder = false;
       updateControls();
@@ -883,7 +923,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       s.settings.ttsSpeed = prevSession.settings.ttsSpeed;
     }
     if (selection && Object.hasOwn(selection, 'voiceProfileId')) {
-      s.settings.voiceProfileId = selection.voiceProfileId;
+      // A character deleted after the home draft picked it must not be bound to the new chat.
+      s.settings.voiceProfileId = voiceProfiles.some((p) => p.id === selection.voiceProfileId) ? selection.voiceProfileId : null;
       s.settings.advBackground = selection.advBackground;
       s.settings.advBgTime = selection.advBgTime;
       s.settings.ttsSpeed = DEFAULT_SESSION_SETTINGS.ttsSpeed;
@@ -1009,6 +1050,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     onOpenSessionSettings: openSessionSettings,
     onOpenVoiceSettings: () => openGlobalSettings('inference'),
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
+    onCharactersChanged: ids => { portraits.forget(ids); advApp?.reloadCharacters(ids); },
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
@@ -1051,6 +1093,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   }));
   /* ---------- 启动同步与渲染 ---------- */
   loadState();
+  // Privacy mode: generated voice must not stay in the browser's disk cache either.
+  void syncPrivacyConfig();
   initSessionBackup({
     isBusy: () => conversation.busy,
     onOpenBackupTab: () => openGlobalSettings('update'),
@@ -1063,7 +1107,14 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   fullRender();
   updateControls();
-  ensureSessionVoice(getActive());
+  const initialActive = getActive();
+  if (hasPersistedServerState(initialActive)) {
+    // Wait for syncSessionsFromBackend to verify this database owns the session before switching
+    // voice weights: on a new install folder, the saved voiceProfileId may name a different character.
+    fetchVoiceProfiles({ silent: true }).then(() => renderHeader()).catch(() => {});
+  } else {
+    ensureSessionVoice(initialActive);
+  }
   if (window.innerWidth > 820) /** @type {ReturnType<typeof mountAdv> | null} */ (advApp)?.textbox.inputElement?.focus();
 
   let recordingsPruned = false;
@@ -1074,10 +1125,54 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     sessionSyncInFlight = { gen, promise };
     return promise;
   }
+  // A chat this server doesn't list but whose messages carry server ids was saved by another
+  // database: a new install folder, or an older data folder restored. Only this browser has its
+  // history, so put it on this server under the same id before a reply or a settings save starts
+  // the chat over empty there (the next sync would then replace the browser copy with that).
+  /** @param {import('./session_data.js').ChatSession} session @returns {Promise<boolean>} whether this server now has the history */
+  async function importChatFromAnotherDatabase(session) {
+    // Live-sent user messages carry local uids without serverMessageId, so keep every
+    // non-starter, non-failed-local message rather than filtering only by extractServerId.
+    const saved = (session.messages || []).filter(isImportableHistoryMessage);
+    if (saved.length === 0) return false;
+    let release = null;
+    try {
+      release = reserveSessionImport([session.id]);
+      const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions: [{ id: session.id, title: session.title, settings: session.settings,
+          created_at: session.createdAt, updated_at: session.updatedAt,
+          messages: saved.map((m) => ({ role: m.role, content: m.content, japanese: m.japanese || '', ts: m.ts, lines: m.lines })) }] }) },
+      { timeoutMs: 60000 });
+      const ids = response?.message_ids?.[session.id];
+      if (!Array.isArray(ids) || ids.length !== saved.length) return false;
+      forgetDeletedSessions([session.id]);
+      // Swap the other database's ids for this one's, so paging, retries and the next history
+      // read pair each message (and its recording) with its own row.
+      saved.forEach((m, i) => {
+        if (/^m_\d+$/.test(m.id)) m.id = `m_${ids[i]}`;
+        m.serverMessageId = ids[i];
+        delete m.serverUserMessageId;
+        delete m.turnConflict;
+      });
+      session.hasServerMessages = saved.some((m) => m.role === 'user');
+      session.hasMoreHistory = false;
+      session.oldestMessageId = ids[0] ?? null;
+      saveState();
+      return true;
+    } catch (err) {
+      console.debug('Failed to import a chat saved by another database:', err);
+      return false;
+    } finally {
+      release?.();
+    }
+  }
   async function runSyncSessions(gen, { fromReturn = false } = {}) {
     const isStale = () => gen !== _syncSessionsGen;
+    const privacySync = syncPrivacyConfig();
     try {
-      const backendSessions = await fetchAllSessions();
+      /** @type {Set<string>} */
+      const deletedOnServer = new Set();
+      const backendSessions = await fetchAllSessions({ deletedIds: deletedOnServer });
       if (isStale()) {
         // Dropped because the user acted during the read: the list is still not applied,
         // so the home refresh reads it again, unless a newer read has taken over.
@@ -1102,6 +1197,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           lastMsg.failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
         }
       };
+      // Deleted on another device or tab. A chat the server merely lacks (an older database restored) stays.
+      if (deletedOnServer.size > 0) {
+        state.sessions = state.sessions.filter((s) => !deletedOnServer.has(s.id));
+        if (!state.sessions.some((s) => s.id === state.activeId)) state.activeId = state.sessions[0]?.id || null;
+      }
       if (backendSessions.length > 0) {
         const existingMap = new Map(state.sessions.map((s) => [s.id, s]));
         const merged = [];
@@ -1182,10 +1282,35 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       } else {
         for (const rem of state.sessions) { markInterruptedPrompt(rem); if (rem.unconfirmedSettingsVersion) unconfirmedLocalSessions.push(rem); }
       }
+      const listedIds = new Set(backendSessions.map((bs) => bs.id));
+      const chatsFromOtherDb = state.sessions.filter(
+        (session) => !listedIds.has(session.id) && hasPersistedServerState(session),
+      );
+      for (const session of chatsFromOtherDb) {
+        // Character ids are per database too: the saved id may now name a different character.
+        session.settings.voiceProfileId = null;
+        session.settings.advOutfit = '';
+      }
+      if (chatsFromOtherDb.length > 0) saveState();
+      for (const session of chatsFromOtherDb) {
+        if (storageChangedByAnotherPage()) break;
+        if (!(session.messages || []).some(isImportableHistoryMessage)) {
+          session.hasServerMessages = false;
+          session.lastLine = '';
+          continue;
+        }
+        if (!(await importChatFromAnotherDatabase(session))) {
+          // Not on this server: a settings save now would start it there empty.
+          const index = unconfirmedLocalSessions.indexOf(session);
+          if (index !== -1) unconfirmedLocalSessions.splice(index, 1);
+        }
+        if (isStale()) break;
+      }
       const curActive = getActive();
       if (curActive && (!curActive.messages || curActive.messages.length === 0 || sessionsBehindServer.has(curActive.id))) {
         await loadSessionHistory(curActive);
       }
+      await privacySync;
       if (isStale()) {
         Promise.resolve(ensureProvidersLoaded()).catch(() => {});
         return false;
@@ -1219,6 +1344,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       fullRender();
       if (carryDraft && advApp && !advApp.textbox.draft) {
         advApp.textbox.setDraft(carryDraft);
+        advApp.update();
       }
       const active = getActive();
       const voiceChanged = prevActiveId !== state.activeId

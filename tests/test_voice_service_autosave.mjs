@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initGlobalSettings, loadGlobalConfig, autosaveConfig } from '../frontend/src/controllers/global_settings.js';
 import { initEngineDirectory } from '../frontend/src/controllers/engine_directory.js';
+import { openModal, closeModal } from '../frontend/src/settings_ui.js';
 
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const settle = async () => { for (let i = 0; i < 10; i += 1) await tick(); };
 function element(value = '') {
   const listeners = {};
-  return { value, textContent: '', innerHTML: '', disabled: false, children: [], dataset: {}, classList: { add() {}, remove() {}, contains: () => false }, querySelectorAll() { return this.children; }, remove() {},
+  const classes = new Set();
+  return { value, textContent: '', innerHTML: '', disabled: false, hidden: false, children: [], dataset: {},
+    classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+    querySelectorAll() { return this.children; }, querySelector: () => null, remove() {},
     addEventListener(name, handler) { (listeners[name] ||= []).push(handler); },
     removeEventListener(name, handler) { listeners[name] = (listeners[name] || []).filter(h => h !== handler); },
     dispatch(name = 'change') { return Promise.all((listeners[name] || []).map(handler => handler({ target: this }))); },
@@ -18,7 +22,7 @@ function element(value = '') {
 globalThis.document = { getElementById: () => null, createElement: () => element() };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 
-function fixture(t, { saveGate = null, failFirstSave = false } = {}) {
+function fixture(t, { saveGate = null, failFirstSave = false, refuseFullWidthColon = false } = {}) {
   const stored = { gpt_sovits_url: 'http://127.0.0.1:9880', audio_retention_minutes: 30, inference_precision: 'auto' };
   const writes = [];
   const toastRoot = element(); globalThis.document.getElementById = id => (id === 'toastRoot' ? toastRoot : null);
@@ -28,6 +32,10 @@ function fixture(t, { saveGate = null, failFirstSave = false } = {}) {
       writes.push(payload);
       if (saveGate) await saveGate(payload);
       if (failFirstSave && writes.length === 1) return response({ detail: '格式错误' }, 400);
+      // The server refuses an engine address typed with the Chinese IME's full-width colon.
+      if (refuseFullWidthColon && /：/.test(payload.gpt_sovits_url || '')) {
+        return response({ detail: '语音引擎地址格式无效：接口地址里有中文标点「：」，请切换到英文输入法后重新输入。' }, 400);
+      }
       Object.assign(stored, payload);
       return response({ status: 'ok', settings: { ...stored } });
     }
@@ -36,15 +44,25 @@ function fixture(t, { saveGate = null, failFirstSave = false } = {}) {
     return response({});
   };
   const dom = {
+    globalModal: element(),
     gParamSovitsUrl: element(),
     gAudioRetention: element(),
     gPrecision: element('auto'),
     gResetBtn: element(),
     gTgSave: element(),
   };
+  dom.globalModal.hidden = true; dom.globalModal.classList.add('hidden');
   initGlobalSettings(dom);
-  t.after(async () => { await settle(); toastRoot.children.forEach(c => clearTimeout(c._timer)); });
-  return { dom, stored, writes, toasts: toastRoot.children };
+  t.after(async () => { closeModal(dom.globalModal); await settle(); toastRoot.children.forEach(c => clearTimeout(c._timer)); });
+  const edit = async (field, value) => {
+    dom[field].value = value;
+    await dom[field].dispatch('input');
+    await dom[field].dispatch('change');
+    await settle();
+  };
+  const open = async () => { openModal(dom.globalModal); await loadGlobalConfig(); };
+  const reopen = async () => { closeModal(dom.globalModal); await open(); };
+  return { dom, stored, writes, toasts: toastRoot.children, edit, open, reopen };
 }
 
 test('a finished edit on the voice service page is stored without pressing save', async t => {
@@ -132,6 +150,62 @@ test('autosave before config loads reports error when offline and does not write
   assert.ok(s.toasts.some(c => /自动保存失败/.test(c.dataset.msg)));
   offline = false; await loadGlobalConfig(); await settle();
   assert.equal(s.writes.length, 0);
+});
+
+test('changing one field keeps what another tab saved in the other fields', async t => {
+  const s = fixture(t);
+  await s.open();
+  // Another tab or the phone saves a new engine address and precision after this page read them.
+  s.stored.gpt_sovits_url = 'http://192.168.1.20:9880';
+  s.stored.inference_precision = 'cpu';
+  await s.edit('gAudioRetention', '60');
+  assert.deepEqual(s.writes, [{ audio_retention_minutes: 60 }]);
+  assert.equal(s.stored.gpt_sovits_url, 'http://192.168.1.20:9880');
+  assert.equal(s.stored.inference_precision, 'cpu');
+});
+
+test('a refused engine address is dropped when the settings close', async t => {
+  const s = fixture(t, { refuseFullWidthColon: true });
+  await s.open();
+  await s.edit('gParamSovitsUrl', 'http://192.168.1.20：9880');
+  assert.equal(s.stored.gpt_sovits_url, 'http://127.0.0.1:9880');
+  await s.reopen();
+  // The page shows the address the engine actually uses, not the refused one.
+  assert.equal(s.dom.gParamSovitsUrl.value, 'http://127.0.0.1:9880');
+  // And a later change on the page saves instead of resending the refused address.
+  await s.edit('gAudioRetention', '60');
+  assert.equal(s.stored.audio_retention_minutes, 60);
+  assert.deepEqual(s.writes.at(-1), { audio_retention_minutes: 60 });
+});
+
+test('a refused engine address is dropped even if settings close while its save is in flight', async t => {
+  for (const trigger of [
+    s => s.dom.gParamSovitsUrl.dispatch('change'),
+    s => s.dom.gTgSave.dispatch('click'),
+  ]) {
+    let release;
+    let gated = true;
+    const s = fixture(t, {
+      refuseFullWidthColon: true,
+      saveGate: () => (gated ? new Promise(resolve => { release = resolve; }) : undefined),
+    });
+    await s.open();
+    // Closing the modal right after editing/saving can happen before the 400 response returns.
+    s.dom.gParamSovitsUrl.value = 'http://192.168.1.20：9880';
+    await s.dom.gParamSovitsUrl.dispatch('input');
+    trigger(s);
+    await settle();
+    closeModal(s.dom.globalModal);
+    gated = false;
+    release();
+    await settle();
+    await s.open();
+    assert.equal(s.dom.gParamSovitsUrl.value, 'http://127.0.0.1:9880');
+    await s.edit('gAudioRetention', '60');
+    assert.equal(s.stored.audio_retention_minutes, 60);
+    assert.deepEqual(s.writes.at(-1), { audio_retention_minutes: 60 });
+    closeModal(s.dom.globalModal);
+  }
 });
 
 test('the engine folder saves itself after typing or picking one', async () => {

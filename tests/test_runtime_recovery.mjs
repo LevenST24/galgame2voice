@@ -27,6 +27,7 @@ for (const [detail, fallback, expected] of [
   ['TTS synthesis failed with status 500: 内部错误', '语音合成暂时失败，请稍后重试。', '语音合成暂时失败，请稍后重试。'],
   ['磁盘空间不足，请清理后重试：[Errno 28] No space left on device', '请求失败', '磁盘空间不足，请清理后重试'],
   ['模型密钥无效，请在设置中重新填写。', '请求失败', '模型密钥无效，请在设置中重新填写。'],
+  ['无法连接语音引擎，请确认引擎已启动（端口 9880）', '请求失败', '无法连接语音引擎，请确认引擎已启动（端口 9880）'],
 ]) {
   assert.equal(getErrorMessage({ detail }, fallback), expected); passed++;
 }

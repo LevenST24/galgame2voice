@@ -22,6 +22,7 @@ from galgame2voice.main import create_app
 from galgame2voice.routers.chat import get_turn_reply, set_chat_service, sse_event_formatter
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
+from galgame2voice.services.chat_pipelines.turn_ownership import _turn_lock
 from galgame2voice.services.chat_service import ChatService, SseKeepAlive
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.tts_service import TtsService
@@ -235,7 +236,7 @@ async def test_real_stream_coordinator_emits_contract_matching_events(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_turn_reply_route_matches_all_five_contract_statuses(tmp_path, monkeypatch):
+async def test_turn_reply_route_matches_all_contract_statuses(tmp_path, monkeypatch):
     contract = load_contract()
     expected_responses = contract["turn_reply_responses"]
     persisted_sample = contract["persisted_assistant_message"]
@@ -257,15 +258,26 @@ async def test_turn_reply_route_matches_all_five_contract_statuses(tmp_path, mon
             await conn.commit()
 
         async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-            # 1. pending: user message 101 exists, no assistant reply yet
-            direct_pending = await get_turn_reply(session_id="sess_contract_1", user_message_id=101)
-            assert direct_pending == expected_responses["pending"]
-            resp_pending = await client.get(
+            # 1. pending: user message 101 exists, no assistant reply yet, its turn still runs
+            async with _turn_lock(db_path, "sess_contract_1"):
+                direct_pending = await get_turn_reply(session_id="sess_contract_1", user_message_id=101)
+                assert direct_pending == expected_responses["pending"]
+                resp_pending = await client.get(
+                    "/api/chat/turn-reply",
+                    params={"session_id": "sess_contract_1", "user_message_id": 101},
+                )
+                assert resp_pending.status_code == 200
+                assert resp_pending.json() == expected_responses["pending"]
+
+            # 1b. unanswered: same rows, but no turn runs for the session (app closed mid-turn)
+            direct_unanswered = await get_turn_reply(session_id="sess_contract_1", user_message_id=101)
+            assert direct_unanswered == expected_responses["unanswered"]
+            resp_unanswered = await client.get(
                 "/api/chat/turn-reply",
                 params={"session_id": "sess_contract_1", "user_message_id": 101},
             )
-            assert resp_pending.status_code == 200
-            assert resp_pending.json() == expected_responses["pending"]
+            assert resp_unanswered.status_code == 200
+            assert resp_unanswered.json() == expected_responses["unanswered"]
 
             # 2. gone: non-existent user_message_id 999
             direct_gone = await get_turn_reply(session_id="sess_contract_1", user_message_id=999)

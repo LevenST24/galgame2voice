@@ -30,18 +30,26 @@ from galgame2voice.database.crud_modules.voice_profiles import update_voice_prof
 from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.schemas.character_manifest import read_manifest_text
-from galgame2voice.services.character_identity import AmbiguousProfileName, DuplicateCharacterId, identity_key, select_profile
-from galgame2voice.services.character_identity import OWN_VOICE_SUFFIX, own_voice_name
+from galgame2voice.services.character_identity import (
+    AmbiguousProfileName,
+    DuplicateCharacterId,
+    OWN_VOICE_SUFFIX,
+    identity_key,
+    own_voice_name,
+    owned_package_for_profile,
+    select_profile,
+)
 from galgame2voice.services.character_manager import (
     CharacterManager,
     CharacterPackage,
     format_invalid_package_warning,
     get_character_manager,
 )
-from galgame2voice.services.character_voice_catalog import _move_folder, get_character_voice_catalog
+from galgame2voice.services.character_voice_catalog import _move_folder, _resolved_path, get_character_voice_catalog
 from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.logger import describe_storage_error, sanitize_error_detail
+from galgame2voice.utils.path_guard import contains_traversal_payload
 
 MAX_IMPORT_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
 MAX_IMPORT_MEMBERS = 50000
@@ -89,13 +97,39 @@ def _rmtree_force(path: Path) -> None:
 
     def _clear_ro(func: Any, target: str, _exc: Any) -> None:
         try:
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            st = os.lstat(target)
+            if not stat.S_ISLNK(st.st_mode):
+                needed = stat.S_IRWXU if stat.S_ISDIR(st.st_mode) else (stat.S_IRUSR | stat.S_IWUSR)
+                os.chmod(target, stat.S_IMODE(st.st_mode) | needed)
             func(target)
         except OSError:
             pass
 
     kw = {"onexc": _clear_ro} if sys.version_info >= (3, 12) else {"onerror": _clear_ro}
     shutil.rmtree(path, **kw)
+
+
+# Antivirus or OneDrive may hold a just-written file for a moment (WinError 32).
+TEMP_FILE_DELETE_WAIT_SECONDS = 1.5
+
+
+def discard_temp_file(path: Path) -> bool:
+    """Delete a temp file, waiting briefly if another program holds it; never raises.
+
+    Returns True when the path is gone, False when it could not be removed.
+    A file that stays locked is cleaned up later instead of failing the import or redeem that used it.
+    """
+    deadline = time.monotonic() + TEMP_FILE_DELETE_WAIT_SECONDS
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except OSError as exc:
+            held = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33)
+            if not held or time.monotonic() >= deadline:
+                logger.warning("Could not delete temp file %s: %s", path.name, exc)
+                return False
+            time.sleep(0.1)
 
 
 # An upload that is still streaming keeps touching its file; a day without a
@@ -529,10 +563,10 @@ def _backup_installed_folder(
     backup_root: Path,
     backups: list[tuple[Path, Path]],
     ts: str,
-) -> None:
+) -> Path | None:
     target = chars_dir / folder_name
     if not target.exists():
-        return
+        return None
     backup_root.mkdir(parents=True, exist_ok=True)
     # One backup per package: repeated overwrites of multi-GB packages would otherwise fill the disk unseen.
     older = re.compile(rf"{re.escape(folder_name)}-\d{{8}}-\d{{6}}")
@@ -542,6 +576,88 @@ def _backup_installed_folder(
     backup = backup_root / f"{folder_name}-{ts}"
     _move_folder(target, backup)
     backups.append((target, backup))
+    return backup
+
+
+_VOICE_FILE_COLUMNS = ("gpt_weights_path", "sovits_weights_path", "ref_audio_path")
+
+
+async def _files_other_voices_use(folder_names: list[str], chars_dir: Path, char_mgr: Any) -> dict[str, set[str]]:
+    """Files in each folder that a voice other than that folder's own character points at, relative to the folder."""
+    async with get_db() as conn:
+        cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id;")
+        rows = [dict(row) for row in await cursor.fetchall()]
+
+    def _scan() -> dict[str, set[str]]:
+        found: dict[str, set[str]] = {}
+        for folder_name in folder_names:
+            folder = (chars_dir / folder_name).resolve()
+            for row in rows:
+                own = owned_package_for_profile(row, rows, char_mgr)
+                if own is not None and Path(own.folder_path).resolve() == folder:
+                    continue  # The character's own voice follows the new manifest.
+                for key in _VOICE_FILE_COLUMNS:
+                    used = _resolved_path(row.get(key))
+                    if used is not None and used != folder and used.is_relative_to(folder):
+                        found.setdefault(folder_name, set()).add(used.relative_to(folder).as_posix())
+        return found
+
+    return await asyncio.to_thread(_scan)
+
+
+def _safe_relative_package_path(value: str) -> str | None:
+    """Return a clean package-relative POSIX path, or None before touching the filesystem."""
+    clean = re.sub(r"^[\s\"']+|[\s\"']+$", "", value)
+    if not clean or contains_traversal_payload(clean):
+        return None
+    norm = clean.replace("\\", "/")
+    path = Path(norm)
+    if path.is_absolute() or path.anchor or ":" in norm or not path.parts or ".." in path.parts:
+        return None
+    return path.as_posix()
+
+
+def _keep_left_out_files(target: Path, backup: Path, used_elsewhere: set[str], carried: set[Path]) -> None:
+    """Link back from the backup the files the update left out that are still needed.
+
+    That is the weights the new manifest names (an update may skip the large model files) and
+    files other voices use. Links, never moves: the backup must stay whole for a rollback.
+    Files kept only for other voices go into carried, so the character's own voice moves off them.
+    """
+    try:
+        raw = json.loads(read_manifest_text(target / "manifest.json"))
+    except (OSError, ValueError):
+        raw = None
+    named = set()
+    if isinstance(raw, dict):
+        for key in ("gpt_weights", "sovits_weights"):
+            if isinstance(value := raw.get(key), str) and (safe_rel := _safe_relative_package_path(value)):
+                named.add(safe_rel)
+    root, old_root = target.resolve(), backup.resolve()
+    for rel in named | used_elsewhere:
+        if _safe_relative_package_path(rel) is None:
+            continue
+        dest, src = target / rel, backup / rel
+        try:
+            dest_path, src_path = dest.resolve(), src.resolve()
+            if not dest_path.is_relative_to(root) or not src_path.is_relative_to(old_root):
+                continue
+            if dest.exists() or not src_path.is_file():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                dest.hardlink_to(src_path)
+            except OSError:
+                try:
+                    shutil.copyfile(src_path, dest)
+                except OSError:
+                    dest.unlink(missing_ok=True)
+                    raise
+        except OSError as exc:
+            logger.warning("更新角色包时没能保留旧文件 %s：%s", rel, exc)
+            continue
+        if rel not in named:
+            carried.add(dest_path)
 
 
 def _place_packages(
@@ -550,13 +666,17 @@ def _place_packages(
     backup_root: Path,
     placed: list[Path],
     backups: list[tuple[Path, Path]],
+    used_elsewhere: dict[str, set[str]],
+    carried: set[Path],
 ) -> None:
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     for folder_name, src_dir in staged:
-        _backup_installed_folder(folder_name, chars_dir, backup_root, backups, ts)
+        backup = _backup_installed_folder(folder_name, chars_dir, backup_root, backups, ts)
         target = chars_dir / folder_name
         _move_folder(src_dir, target)
         placed.append(target)
+        if backup is not None:
+            _keep_left_out_files(target, backup, used_elsewhere.get(folder_name, set()), carried)
 
 
 def _retire_other_folders(
@@ -658,6 +778,28 @@ def _target_installed_folders(staged: list[tuple[str, Path]], chars_dir: Path) -
     return result
 
 
+def _clear_for_restore(target: Path) -> bool:
+    """Empty the spot a backup goes back to. Files another program still holds are moved aside with their folder."""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.25)
+        _rmtree_force(target)
+        if not target.exists():
+            return True
+    temp_root = get_settings().data_dir / "character_import"
+    aside: Path | None = None
+    try:
+        temp_root.mkdir(parents=True, exist_ok=True)
+        aside = Path(tempfile.mkdtemp(prefix="imp-", dir=str(temp_root)))
+        os.rename(target, aside / target.name)
+    except OSError as exc:
+        if aside is not None:
+            _rmtree_force(aside)
+        logger.warning("Could not clear %s to restore its backup: %s", target, exc)
+        return False
+    return True
+
+
 async def _rollback_and_rescan(
     placed: list[Path], backups: list[tuple[Path, Path]], catalog: Any, char_mgr: Any
 ) -> None:
@@ -665,9 +807,12 @@ async def _rollback_and_rescan(
         for target in placed:
             _rmtree_force(target)
         for orig_target, backup in reversed(backups):
-            if backup.exists():
-                _rmtree_force(orig_target)
-                shutil.move(str(backup), str(orig_target))
+            # A rename never lands inside a folder that is still there; on failure the backup stays where it is.
+            if backup.exists() and _clear_for_restore(orig_target):
+                try:
+                    _move_folder(backup, orig_target)
+                except OSError as exc:
+                    logger.warning("Could not restore %s from %s: %s", orig_target, backup, exc)
 
     await asyncio.to_thread(_undo_fs)
     try:
@@ -810,7 +955,7 @@ async def import_character_archive_file(
         def _prepare() -> list[tuple[str, Path]]:
             fmt = detect_archive_format(archive_path)
             extract_archive_safely(archive_path, fmt, staging_dir / "extracted", max_bytes=MAX_IMPORT_BYTES)
-            archive_path.unlink(missing_ok=True)
+            discard_temp_file(archive_path)
             return discover_extracted_packages(staging_dir / "extracted", filename=filename)
 
         staged = await asyncio.to_thread(_prepare)
@@ -855,6 +1000,7 @@ async def import_character_archive_file(
             placed: list[Path] = []
             backups: list[tuple[Path, Path]] = []
             snapshots: list[dict[str, Any]] = []
+            carried: set[Path] = set()
 
             async def _undo() -> None:
                 await _restore_own_voices(snapshots)
@@ -872,7 +1018,10 @@ async def import_character_archive_file(
                     await asyncio.to_thread(
                         _retire_other_folders, [folder for _display, folder in occupants], chars_dir, backup_root, backups
                     )
-                await asyncio.to_thread(_place_packages, staged, chars_dir, backup_root, placed, backups)
+                used_elsewhere = await _files_other_voices_use(existing, chars_dir, char_mgr)
+                await asyncio.to_thread(
+                    _place_packages, staged, chars_dir, backup_root, placed, backups, used_elsewhere, carried
+                )
             except BaseException as exc:
                 await await_protected(_undo())
                 if not isinstance(exc, Exception):
@@ -921,6 +1070,22 @@ async def import_character_archive_file(
                                     prompt_lang=d["prompt_lang"],
                                 ),
                             )
+                        # Old files kept only for a custom voice must not hold the character on its old model.
+                        stale = [
+                            k for k in _VOICE_FILE_COLUMNS
+                            if (resolved := _resolved_path(getattr(prof, k, None))) in carried
+                            and resolved.is_relative_to(pkg.folder)
+                        ]
+                        if stale:
+                            d = await asyncio.to_thread(CharacterManager._resolve_package_profile_defaults, pkg)
+                            fresh = {
+                                "gpt_weights_path": d["gpt_weights"], "sovits_weights_path": d["sovits_weights"],
+                                "ref_audio_path": d["ref_audio_str"], "prompt_text": d["prompt_text"],
+                                "prompt_lang": d["prompt_lang"],
+                            }
+                            if "ref_audio_path" in stale:
+                                stale += ["prompt_text", "prompt_lang"]
+                            await update_voice_profile(conn, prof.id, VoiceProfileUpdate(**{k: fresh[k] for k in stale}))
                         imported_items.append(
                             {
                                 "name": pkg.name,
@@ -977,4 +1142,4 @@ async def import_character_archive(
             request, upload_path, filename=filename, overwrite=overwrite, same_name=same_name
         )
     finally:
-        await asyncio.to_thread(upload_path.unlink, missing_ok=True)
+        await asyncio.to_thread(discard_temp_file, upload_path)
