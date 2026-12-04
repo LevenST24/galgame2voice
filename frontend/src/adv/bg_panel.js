@@ -54,6 +54,7 @@ export function createBgPanel(container, {
   let savedFocus = null;
   let showAllWorks = false;
   let selection = { id: AUTO_ID, time: 'auto' };
+  let tilesKey = '';
   const tiles = [];
 
   const overlay = doc.createElement('div');
@@ -191,6 +192,18 @@ export function createBgPanel(container, {
     return String((known && known.name) || work);
   }
 
+  function tileSignature() {
+    const items = (Array.isArray(getList()) ? getList() : [])
+      .filter(item => item && typeof item.key === 'string' && item.key);
+    const works = Array.isArray(getWorks()) ? getWorks() : [];
+    return JSON.stringify([
+      showAllWorks,
+      getWork?.() || null,
+      works.map(w => [w?.id || '', w?.name || '']),
+      items.map(i => [i.key, i.name || '', i.work || '']),
+    ]);
+  }
+
   function clearTiles() {
     for (const { tile, thumb } of tiles) {
       tile.onclick = null;
@@ -202,11 +215,13 @@ export function createBgPanel(container, {
       }
     }
     tiles.length = 0;
+    tilesKey = '';
     grid.replaceChildren();
   }
 
   function buildTiles() {
     clearTiles();
+    tilesKey = tileSignature();
     const items = (Array.isArray(getList()) ? getList() : [])
       .filter(item => item && typeof item.key === 'string' && item.key);
     const activeWork = getWork ? getWork() : null;
@@ -248,6 +263,16 @@ export function createBgPanel(container, {
   }
 
   function refresh() {
+    if (isOpen && tileSignature() !== tilesKey) {
+      const active = /** @type {HTMLElement | null} */ (doc.activeElement);
+      const focusedKey = active?.classList?.contains('adv-bg-tile') && grid.contains(active)
+        ? active.dataset?.background : undefined;
+      buildTiles();
+      if (focusedKey !== undefined) {
+        const target = tiles.find(entry => entry.item.key === focusedKey)?.tile || tiles[0]?.tile;
+        target?.focus?.();
+      }
+    }
     const effective = selection.time === 'auto' ? timeOfDay(now()) : selection.time;
     const list = Array.isArray(getList()) ? getList() : [];
     for (const button of timeButtons) {

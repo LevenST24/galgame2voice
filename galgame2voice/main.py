@@ -490,10 +490,13 @@ class StaticCacheControlMiddleware:
             cache_value = "public, max-age=31536000, immutable"
         elif norm_path.startswith("/static/"):
             cache_value = "public, max-age=3600"
-        elif norm_path.startswith("/audio/cache/") or norm_path == "/audio/cache":
-            cache_value = "public, max-age=31536000, immutable"
         elif norm_path.startswith("/audio/"):
-            cache_value = "private, max-age=0"
+            if get_settings().privacy_mode:
+                cache_value = "no-cache, no-store, must-revalidate"
+            elif norm_path.startswith("/audio/cache/") or norm_path == "/audio/cache":
+                cache_value = "public, max-age=31536000, immutable"
+            else:
+                cache_value = "private, max-age=0"
         else:
             cache_value = None
 

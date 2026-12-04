@@ -6,6 +6,7 @@ import pytest
 
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.services.streaming_parser import StreamingBilingualParser
+from galgame2voice.utils.japanese_phonetics import extract_stage_directions_and_emotion
 
 
 @pytest.mark.parametrize(
@@ -229,3 +230,73 @@ def test_smug_fufun_is_no_gentle_cue():
     assert detect_emotion_cue("", "ふふん、どう？すごいでしょ。") is None
     assert detect_emotion_cue("", "ふふっ、そうね。") == "gentle"
 
+
+@pytest.mark.parametrize(
+    "zh",
+    [
+        "不用难过啦。", "不必伤心。", "用不着生气嘛。", "不准难过哦。", "没必要难过。",
+        "何必难过呢。", "别说对不起。", "不用说什么抱歉。", "没什么好抱歉的。", "有什么好难过的。",
+        "没什么好开心的。", "有什么好棒的？", "用不着再说什么对不起。", "没什么好说什么抱歉的。",
+    ],
+)
+def test_telling_someone_not_to_feel_it_is_not_that_feeling(zh):
+    assert classify_emotion(zh, "") not in {"sad", "angry", "happy"}
+
+
+@pytest.mark.parametrize(
+    "zh, expected",
+    [("我好难过。", "sad"), ("不用说，我很开心。", "happy"), ("别说开心了，我现在好难过。", "sad")],
+)
+def test_the_feeling_itself_still_counts_next_to_a_comfort_word(zh, expected):
+    assert classify_emotion(zh, "") == expected
+
+
+@pytest.mark.parametrize("ja", ["泣くなよ。", "泣くなって！", "笑うな！", "怒るなよ。", "泣くなっ！", "笑うなっ！"])
+def test_telling_someone_not_to_in_japanese_is_not_that_feeling(ja):
+    assert classify_emotion("", ja) not in {"sad", "happy", "angry"}
+
+
+@pytest.mark.parametrize("ja, expected", [("泣くなあ……", "sad"), ("寂しいな。", "sad"), ("嬉しいなあ！", "happy")])
+def test_a_sentence_final_na_is_not_a_prohibition(ja, expected):
+    assert classify_emotion("", ja) == expected
+
+
+@pytest.mark.parametrize("text, emotion", [
+    ("（不开心）你走吧。", "happy"), ("（一点也不害羞）怎样？", "shy"), ("【不生气】好吧。", "angry"),
+    ("（不再难过）谢谢你。", "sad"), ("（没有生气）嗯。", "angry"),
+    ("(not happy) Fine.", "happy"), ("(unhappy) Fine.", "happy"), ("(no longer sad) Thanks.", "sad"),
+])
+def test_a_negated_tag_is_not_that_feeling(text, emotion):
+    assert detect_emotion_cue(text, "") != emotion
+
+
+@pytest.mark.parametrize("text, emotion", [
+    ("（开心）耶！", "happy"), ("（特别开心）太好了！", "happy"), ("【害羞】那个……", "shy"),
+    ("(happy) Yes!", "happy"), ("(very happy) Yes!", "happy"),
+])
+def test_a_plain_tag_still_sets_the_feeling(text, emotion):
+    assert detect_emotion_cue(text, "") == emotion
+
+
+@pytest.mark.parametrize("text, emotion", [
+    ("（不开心）你走吧。", "happy"), ("（一点也不害羞）怎样？", "shy"), ("【不生气】好吧。", "angry"),
+    ("（不再难过）谢谢你。", "sad"), ("（没有生气）嗯。", "angry"), ("(not angry) Fine.", "angry"),
+])
+def test_stage_direction_extractor_skips_negated_tags(text, emotion):
+    _, inferred = extract_stage_directions_and_emotion(text)
+    assert inferred != emotion
+
+
+@pytest.mark.parametrize("raw_reply, sentence, emotion", [
+    (json.dumps({"chinese": "（不开心）你走吧。", "japanese": "行ってよ。"}, ensure_ascii=False), "行ってよ。", "happy"),
+    (json.dumps({"chinese": "（一点也不害羞）怎样？", "japanese": "どう？"}, ensure_ascii=False), "どう？", "shy"),
+    (json.dumps({"chinese": "【不生气】好吧。", "japanese": "いいよ。"}, ensure_ascii=False), "いいよ。", "angry"),
+    (json.dumps({"chinese": "（不再难过）谢谢你。", "japanese": "ありがとう。"}, ensure_ascii=False), "ありがとう。", "sad"),
+    ("（没有生气）うん。", "うん。", "angry"),
+])
+def test_streaming_dynamic_tts_options_skips_negated_tags(raw_reply, sentence, emotion):
+    parser = StreamingBilingualParser()
+    parser.feed_chunk(raw_reply)
+    parser.finalize()
+    opts = parser.get_dynamic_tts_options(base_options={}, adaptive_enabled=True, sentence_text=sentence)
+    assert opts.get("emotion") != emotion

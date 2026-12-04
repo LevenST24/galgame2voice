@@ -36,7 +36,7 @@ export function createSettingsDraftStore({
       let payload;
       try {
         // Read and check the fields before anything is written, so a refused value saves nothing.
-        payload = readConfigPayload();
+        payload = readConfigPayload({ autosave });
       } catch (e) {
         showToast(`保存失败: ${e.message || e}`, 'error');
         return 'failed';

@@ -13,7 +13,9 @@ const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const blob = () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/wav' });
 class AudioContextMock {
-  state = 'running'; currentTime = 0; destination = {}; sources = []; resumes = 0;
+  state = 'running'; currentTime = 0; destination = {}; sources = []; resumes = 0; listeners = [];
+  addEventListener(type, fn) { if (type === 'statechange') this.listeners.push(fn); }
+  setState(state) { this.state = state; this.listeners.forEach(fn => fn({ type: 'statechange' })); }
   createGain() { return { gain: { value: 1, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} }, connect() {}, disconnect() {} }; }
   createBufferSource() {
     const source = { connect() {}, disconnect() {}, start(time) { this.time = time; }, stop() {}, finish() { this.onended?.(); } };
@@ -239,6 +241,91 @@ test('an unresolved line resume reaches its deadline and clears playback ownersh
   assert.equal(await pending, 'blocked');
   assert.equal(p._linePlayState, null);
   assert.equal(p.ctx.sources.length, 0);
+});
+
+test('an OS interruption that ends suspended mid-line resumes once and the line still ends', async () => {
+  const p = player({ fetchTimeoutMs: 500 });
+  const pending = p.playLine(0, ['/siri-midline.wav']); await tick();
+  assert.equal(p.ctx.sources.length, 1);
+  p.ctx.setState('interrupted');
+  assert.equal(p.ctx.resumes, 0, 'resuming is refused while the interruption lasts');
+  p.ctx.setState('suspended'); await tick();
+  assert.equal(p.ctx.resumes, 1);
+  assert.equal(p.ctx.state, 'running');
+  p.ctx.sources[0].finish();
+  assert.equal(await pending, 'ended');
+});
+test('a context still suspended after the interruption reports the hint and releases the line', async t => {
+  const errors = [];
+  const p = player({ fetchTimeoutMs: 500, onError: error => errors.push(error) });
+  let outcome;
+  p.playLine(0, ['/alarm-midline.wav']).then(value => { outcome = value; }); await tick();
+  assert.equal(p.ctx.sources.length, 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  p.ctx.resume = () => { p.ctx.resumes++; return new Promise(() => {}); };
+  p.ctx.setState('suspended');
+  t.mock.timers.tick(1500);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.ctx.resumes, 1);
+  assert.equal(outcome, 'blocked', 'the line player shows the text and AUTO moves on');
+  assert.equal(p._linePlayState, null);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /浏览器尚未允许播放语音/);
+});
+test('statechange leaves a paused or replaced AudioContext alone', async () => {
+  const p = player({ fetchTimeoutMs: 500 });
+  const pending = p.playLine(0, ['/paused-midline.wav']); await tick();
+  p.pause(); p.ctx.setState('suspended'); await tick();
+  assert.equal(p.ctx.resumes, 0, 'a pause the player asked for is not undone');
+  p.stopLine({ fadeMs: 0 }); assert.equal(await pending, 'interrupted');
+  const old = p.ctx;
+  await p.close(); p.ensureContext();
+  const next = p.playLine(0, ['/replaced-context.wav']); await tick();
+  old.setState('suspended'); await tick();
+  assert.equal(old.resumes + p.ctx.resumes, 0, 'a closed context cannot wake the new one');
+  p.ctx.sources[0].finish(); assert.equal(await next, 'ended');
+});
+test('a new interruption during resume does not mark the line blocked', async t => {
+  const errors = [];
+  const p = player({ fetchTimeoutMs: 500, onError: error => errors.push(error) });
+  let outcome;
+  const pending = p.playLine(0, ['/interrupted-again.wav']).then(value => (outcome = value)); await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  p.ctx.resume = () => { p.ctx.resumes++; p.ctx.setState('interrupted'); return Promise.reject(new Error('interrupted')); };
+  p.ctx.setState('suspended');
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, undefined, 'an active interruption is not a browser autoplay block');
+  assert.notEqual(p._linePlayState, null);
+  assert.equal(errors.length, 0);
+  p.ctx.resume = async () => { p.ctx.resumes++; p.ctx.state = 'running'; };
+  p.ctx.setState('suspended');
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.ctx.state, 'running');
+  p.ctx.sources[0].finish();
+  assert.equal(await pending, 'ended');
+});
+test('a stale resume deadline cannot abort a newer resume attempt on the same line', async t => {
+  const errors = [];
+  const p = player({ fetchTimeoutMs: 500, onError: error => errors.push(error) });
+  let outcome;
+  const pending = p.playLine(0, ['/overlapping-resume.wav']).then(value => (outcome = value)); await tick();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = deferred(), second = deferred();
+  p.ctx.resume = () => { p.ctx.resumes++; return p.ctx.resumes === 1 ? first.promise : second.promise; };
+  p.ctx.setState('suspended');
+  t.mock.timers.tick(1000);
+  p.ctx.setState('interrupted');
+  t.mock.timers.tick(200);
+  p.ctx.setState('suspended');
+  t.mock.timers.tick(300);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, undefined, 'attempt #1 timing out at 1500 ms must not kill attempt #2');
+  assert.notEqual(p._linePlayState, null);
+  assert.equal(errors.length, 0);
+  p.ctx.state = 'running'; second.resolve();
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  p.ctx.sources[0].finish();
+  assert.equal(await pending, 'ended');
 });
 
 test('cache storage failures cannot hang playback or caching', async () => {

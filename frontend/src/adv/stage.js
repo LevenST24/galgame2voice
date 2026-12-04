@@ -90,9 +90,21 @@ export function createStage(root, { onLetterboxClick } = {}) {
 
   shell.addEventListener('click', handleShellClick);
 
+  // The black bars are not focusable, so a press there would drop focus to <body> and the stage's
+  // keyboard shortcuts would stop until the player clicks inside it. Keep focus where it was instead.
+  function handleShellMouseDown(e) {
+    if (e.target !== shell) return;
+    e.preventDefault();
+    const active = document.activeElement;
+    if (!active || active === document.body) stage.focus?.({ preventScroll: true });
+  }
+
+  shell.addEventListener('mousedown', handleShellMouseDown);
+
   function destroy() {
     stage.removeEventListener('pointerdown', handleStagePointerDown);
     shell.removeEventListener('click', handleShellClick);
+    shell.removeEventListener('mousedown', handleShellMouseDown);
     if (shell.parentNode) {
       shell.parentNode.removeChild(shell);
     }

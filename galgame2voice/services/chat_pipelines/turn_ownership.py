@@ -20,13 +20,23 @@ class _TurnLock(asyncio.Lock):
         self.requests = 0
 
 
+def _turn_key(db_path, session_id):
+    return (asyncio.get_running_loop(), os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(db_path)))), session_id)
+
+
 def _turn_lock(db_path, session_id):
-    key = (asyncio.get_running_loop(), os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(db_path)))), session_id)
+    key = _turn_key(db_path, session_id)
     lock = _locks.get(key)
     if lock is None:
         lock = _TurnLock()
         _locks[key] = lock
     return lock
+
+
+def turn_in_progress(db_path, session_id) -> bool:
+    """Whether a turn for this session runs or waits to run in this process."""
+    lock = _locks.get(_turn_key(db_path, session_id))
+    return lock is not None and (lock.locked() or lock.requests > 0)
 
 
 def serialize_stream_turn(func):

@@ -74,6 +74,8 @@ export class StreamAudioController {
         return null;
       }
       this.ctx = new AudioContextClass();
+      const ctx = this.ctx;
+      ctx.addEventListener?.('statechange', () => this._resumeHaltedLine(ctx));
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
       this.analyser = null;
@@ -218,6 +220,7 @@ export class StreamAudioController {
       settled: false,
       startTimer: null,
       started: false,
+      resumeAttempt: 0,
       resolve(outcome, { fadeMs = 0 } = {}) {
         if (lineState.settled) return;
         lineState.settled = true;
@@ -432,6 +435,26 @@ export class StreamAudioController {
     this.isPaused = false;
     this._reportedError = false;
     this.nextStartTime = 0;
+  }
+
+  /**
+   * iOS 的打断（Siri、闹钟、来电横幅等）结束后，页面一直可见时 WebKit 会把 AudioContext 留在
+   * suspended，没有人再唤醒它，这句语音就停住了。这里限时唤醒一次；仍然不行就按 'blocked'
+   * 结束这句，让文字显示出来、AUTO 继续。
+   * @param {AudioContext} ctx
+   */
+  async _resumeHaltedLine(ctx) {
+    const line = this._linePlayState;
+    const hidden = () => typeof document !== 'undefined' && document.hidden;
+    if (this.ctx !== ctx || ctx.state !== 'suspended' || this.isPaused || !line || line.settled || hidden()) return;
+    const attempt = ++line.resumeAttempt;
+    try {
+      await withAudioDeadline(() => ctx.resume(), { signal: line.abortController.signal, timeoutMs: 1500 });
+    } catch (_) {}
+    if (this._linePlayState !== line || line.settled || line.resumeAttempt !== attempt || this.isPaused || hidden()) return;
+    if (/** @type {string} */ (ctx.state) !== 'suspended') return;
+    line.resolve('blocked');
+    this._reportError(new Error('浏览器尚未允许播放语音，请点「记录」，在这句旁边再点一次「语音」。文字聊天可继续使用。'));
   }
 
   _reportError(error) {

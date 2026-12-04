@@ -149,7 +149,7 @@ test('SSE events contract: streamChat and createConversation consume truncated t
   ]);
 });
 
-test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery handle all 5 statuses', async () => {
+test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery handle all statuses', async () => {
   const responses = contract.turn_reply_responses;
 
   let readyAttempts = 0;
@@ -215,6 +215,12 @@ test('turn-reply contract: resolveTurnReplyIdentity and createLineAudioRecovery 
     await assert.rejects(resolveContractIdentity(responses[status], () => count++, overrides), error);
     assert.equal(count, attempts, status);
   }
+
+  // unanswered: the reply will never be saved, so it resolves at once without a reply id
+  let unansweredAttempts = 0;
+  const unanswered = await resolveContractIdentity(responses.unanswered, () => unansweredAttempts++);
+  assert.deepEqual(unanswered, { status: 'unanswered' });
+  assert.equal(unansweredAttempts, 1);
 
   const persisted = contract.persisted_assistant_message;
   const mapped = mapBackendMessage(persisted);
@@ -441,6 +447,11 @@ test('error diagnostics: formats summary_zh/action_zh, kept-lines notice, HTTP d
     {
       events: [{ event: 'error', data: { error: 'Raw upstream failure' } }],
       expectedError: '对话暂时未完成，请检查「设置中心」中的模型地址、密钥与模型名称，再重新发送消息。',
+      expectedCode: null,
+    },
+    {
+      events: [{ event: 'error', data: { error: '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。（database or disk is full）' } }],
+      expectedError: '本机磁盘空间不足，数据没能保存。请清理磁盘空间后重试。',
       expectedCode: null,
     },
     {
