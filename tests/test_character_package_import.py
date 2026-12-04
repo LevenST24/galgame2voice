@@ -1037,8 +1037,8 @@ def test_manifest_probe_bounds_forged_size_and_manifest_count(monkeypatch):
 
 
 # A character package named like a voice the user made asks before taking that voice over.
-async def _create_own_voice(env, name: str = "爱丽丝") -> int:
-    own = env.root / "my"
+def _own_voice_files(root: Path, name: str = "爱丽丝") -> dict[str, str]:
+    own = root / "my"
     own.mkdir(exist_ok=True)
     (own / "g.ckpt").write_bytes(b"g" * 1024)
     (own / "s.pth").write_bytes(b"s" * 1024)
@@ -1049,14 +1049,18 @@ async def _create_own_voice(env, name: str = "爱丽丝") -> int:
         audio.setframerate(8000)
         audio.writeframes(b"\x02\x00" * 8000 * 5)
     (own / "ref.wav").write_bytes(buf.getvalue())
-    created = await env.client.post("/api/voice/profiles", json={
+    return {
         "name": name,
         "gpt_weights_path": str(own / "g.ckpt"),
         "sovits_weights_path": str(own / "s.pth"),
         "ref_audio_path": str(own / "ref.wav"),
         "prompt_text": "自作の声です。",
         "system_prompt": "我自己写的人设",
-    })
+    }
+
+
+async def _create_own_voice(env, name: str = "爱丽丝") -> int:
+    created = await env.client.post("/api/voice/profiles", json=_own_voice_files(env.root, name))
     assert created.status_code in (200, 201), created.text
     return created.json()["id"]
 
