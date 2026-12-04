@@ -163,6 +163,9 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
         return MISSING_VOICE_FILE_ERROR
     if "is not supported" in text and "lang" in text:
         return "语音引擎不认识这个音色的语言代码。请检查角色包 manifest.json 里情感的语言字段（lang），改为 ja、zh 或 en 后，在「设置中心 → 角色与会话」点「扫描」。"
+    # torch.load on an empty or truncated .pth/.ckpt (interrupted copy or extract)
+    if any(k in text for k in ("ran out of input", "invalid load key", "failed finding central directory", "pytorchstreamreader")):
+        return "模型文件不完整或已损坏（可能没复制完或解压失败），语音引擎无法读取。请重新导入该角色包，或在「设置中心 → 角色与会话」切换其他音色。"
     return None
 
 

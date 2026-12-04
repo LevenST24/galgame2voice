@@ -128,3 +128,9 @@ def test_unreadable_reference_format_is_not_reported_as_missing_file(exc_text, e
 def test_unrelated_unsupported_error_is_not_reported_as_bad_audio(message, exc_text):
     body = json.dumps({"message": message, "Exception": exc_text})
     assert describe_sovits_api_error(body) is None
+
+
+def test_empty_or_broken_weight_file_is_not_reported_as_engine_stopped():
+    body = '{"message":"change sovits weight failed","Exception":"Ran out of input"}'
+    message = describe_sovits_api_error(body)
+    assert message is not None and "损坏" in message and "启动语音引擎" not in message
