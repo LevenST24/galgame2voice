@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP
+from galgame2voice.utils.japanese_phonetics import is_spoken_dialogue_inside_brackets
 
 EMOTIONS = ("gentle", "happy", "shy", "tsundere", "cool", "sad", "angry")
 MOTIONS = ("nod", "bounce", "startle", "sigh", "fidget", "head-shake", "lean-in", "step-back")
@@ -85,6 +86,33 @@ def _strip_markdown_bold(text: str) -> str:
     return _RE_MARKDOWN_BOLD.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), text)
 
 
+# *脸红* or *照れ*: an action in Markdown asterisks, which the textbox would show as typed.
+# The first branch consumes ambiguous alnum*alnum...* spans unchanged so their closing * cannot bridge into a later span.
+_RE_ASTERISK_SPAN = re.compile(
+    r"(?<!\*)\*(?=[^\s*])"
+    r"(?:"
+    r"(?<=[A-Za-z0-9]\*)[A-Za-z0-9]+(?: [A-Za-z0-9]+)*\*(?!\*)"
+    r"|"
+    r"(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r"([^*\s](?:[^*\n]{0,28}[^*\s])?)"
+    r"\*(?!\*)(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])"
+    r")"
+)
+
+
+def _show_asterisk_span(match: re.Match) -> str:
+    """An action the voice leaves out is shown in brackets; emphasis like *真的* keeps only its words."""
+    inside = match.group(1)
+    if inside is None:
+        return match.group(0)
+    return inside if is_spoken_dialogue_inside_brackets(inside, is_asterisk=True) else f"（{inside}）"
+
+
+def show_asterisk_actions(text: str) -> str:
+    """Shows *脸红* as （脸红） and *真的* as 真的."""
+    return _RE_ASTERISK_SPAN.sub(_show_asterisk_span, text)
+
+
 def _act_word(value: Any, allowed: tuple[str, ...]) -> Any:
     """Reads Head_Shake, lean in or close-up as head-shake, lean-in and closeup.
 
@@ -119,7 +147,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_zh is None:
         zh = ""
     elif isinstance(raw_zh, str):
-        zh = _strip_markdown_bold(raw_zh).strip()
+        zh = show_asterisk_actions(_strip_markdown_bold(raw_zh)).strip()
     else:
         issues.append(f"zh must be a string, got {type(raw_zh).__name__}")
         zh = ""
@@ -132,7 +160,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if raw_ja is None:
         ja = ""
     elif isinstance(raw_ja, str):
-        ja = _strip_markdown_bold(raw_ja).strip()
+        ja = show_asterisk_actions(_strip_markdown_bold(raw_ja)).strip()
     else:
         issues.append(f"ja must be a string, got {type(raw_ja).__name__}")
         ja = ""

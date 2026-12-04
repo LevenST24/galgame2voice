@@ -392,6 +392,68 @@ def test_early_emission() -> None:
     assert result.truncated is False
 
 
+@pytest.mark.parametrize(("zh", "ja", "shown_zh", "shown_ja"), [
+    ("*脸红*笨、笨蛋！", "*照れ*ば、ばか！", "（脸红）笨、笨蛋！", "（照れ）ば、ばか！"),
+    ("*叹气* 真拿你没办法。", "*ため息* しょうがないなぁ。", "（叹气） 真拿你没办法。", "（ため息） しょうがないなぁ。"),
+    ("我*真的*很开心！", "*本当*に嬉しい！", "我真的很开心！", "本当に嬉しい！"),
+    ("2*3*4 等于 24。", "2*3*4は24だよ。", "2*3*4 等于 24。", "2*3*4は24だよ。"),
+])
+def test_validate_line_shows_an_action_in_asterisks_as_one_in_brackets(zh, ja, shown_zh, shown_ja) -> None:
+    # The textbox showed the Markdown asterisks; an action reads as （脸红）, emphasis as its words.
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "shy"})
+    assert line is not None
+    assert (line.zh, line.ja) == (shown_zh, shown_ja)
+
+
+@pytest.mark.parametrize(("zh", "ja", "shown_zh", "shown_ja"), [
+    ("今天*早上*8点，*一定*要来！", "今日は*午前*9時から、*本当*に楽しみ！", "今天早上8点，一定要来！", "今日は午前9時から、本当に楽しみ！"),
+    ("我等了3*个小时*，*脸红*笨蛋！", "3*時間*待ったのに、*照れ*ばか！", "我等了3个小时，（脸红）笨蛋！", "3時間待ったのに、（照れ）ばか！"),
+    ("跑了5*km*，*真的*好累！", "今日は3*D*映画で、*本当*に楽しみ！", "跑了5*km*，真的好累！", "今日は3*D*映画で、本当に楽しみ！"),
+    ("用*Python*3，*脸红*笨蛋！", "2*3=6、*照れ*ばか！", "用*Python*3，（脸红）笨蛋！", "2*3=6、（照れ）ばか！"),
+])
+def test_validate_line_asterisk_spans_adjacent_to_digits_do_not_bridge(zh, ja, shown_zh, shown_ja) -> None:
+    line, _ = validate_line({"zh": zh, "ja": ja, "emotion": "shy"})
+    assert line is not None
+    assert (line.zh, line.ja) == (shown_zh, shown_ja)
+
+
+@pytest.mark.parametrize(("raw", "expected_zh", "expected_ja", "expected_voiced"), [
+    (
+        '{"tts": {"emotion": "shy"}, "chinese": "*脸红*笨、笨蛋！我*真的*很开心！", "japanese": "*照れ*ば、ばか！*本当*に嬉しい！"}',
+        "（脸红）笨、笨蛋！我真的很开心！",
+        "（照れ）ば、ばか！本当に嬉しい！",
+        "*照れ*ば、ばか！*本当*に嬉しい！",
+    ),
+    (
+        "中文：我*真的*很开心！\n日文：*照れ*ば、ばか！*本当*に嬉しい！",
+        "我真的很开心！",
+        "（照れ）ば、ばか！本当に嬉しい！",
+        "*照れ*ば、ばか！*本当*に嬉しい！",
+    ),
+    (
+        "我*真的*很开心！",
+        "我真的很开心！",
+        "我真的很开心！",
+        "我*真的*很开心！",
+    ),
+])
+def test_streaming_parser_legacy_and_plain_replies_show_asterisk_actions(
+    raw, expected_zh, expected_ja, expected_voiced,
+) -> None:
+    from galgame2voice.services.streaming_parser import StreamingBilingualParser
+
+    parser = StreamingBilingualParser()
+    voiced: list[str] = []
+    for idx in range(0, len(raw), 5):
+        _, sentences = parser.feed_chunk(raw[idx : idx + 5])
+        voiced.extend(sentences)
+    zh, ja, remaining = parser.finalize()
+    voiced.extend(remaining)
+    assert parser.line_scanner.format == "unknown"
+    assert (zh, ja) == (expected_zh, expected_ja)
+    assert "".join(voiced) == expected_voiced
+
+
 def test_validate_line_normalizes_emotion_case_and_spacing() -> None:
     line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": " Happy "})
     assert line is not None

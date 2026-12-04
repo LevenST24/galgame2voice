@@ -167,8 +167,8 @@ def test_other_ways_to_label_the_two_parts(reply, chunk_size):
         ),
         (
             "**中文**：*轻轻一笑* 早上好呀！\n**日文**：*ふふっ* おはよう！",
-            "*轻轻一笑* 早上好呀！",
-            "*ふふっ* おはよう！",
+            "（轻轻一笑） 早上好呀！",
+            "（ふふっ） おはよう！",
         ),
         (
             "**中文**：**太好了！**\n**日文**：**やった！**",
@@ -188,11 +188,13 @@ def test_other_ways_to_label_the_two_parts(reply, chunk_size):
     ],
 )
 def test_label_normalization_preserves_lists_emphasis_and_truncated_json(reply, expected_ch, expected_ja, chunk_size):
+    from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
     shown, chinese, japanese, voiced = _stream(reply, chunk_size)
     assert chinese == expected_ch
     assert shown == chinese
     assert japanese == expected_ja
-    assert "".join("".join(voiced).split()) == "".join(expected_ja.split())
+    assert "".join(show_asterisk_actions("".join(voiced)).split()) == "".join(expected_ja.split())
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)

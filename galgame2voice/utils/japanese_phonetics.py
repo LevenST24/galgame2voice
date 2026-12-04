@@ -131,7 +131,7 @@ CHINESE_STAGE_CUE_EXACT_SET = {
     "叹气", "叹息", "叹了口气", "长叹一声", "长舒一口气", "深吸一口气", "深呼吸", "深吸气",
     "轻叹", "轻咳", "咳嗽", "干咳", "倒吸一口凉气", "抽泣", "啜泣", "哽咽",
     # 笑容与喜悦
-    "微笑", "微微一笑", "轻笑", "浅笑", "抿嘴一笑", "噗嗤一笑", "扑哧一笑", "会心一笑",
+    "微笑", "微微一笑", "轻轻一笑", "轻笑", "浅笑", "抿嘴一笑", "噗嗤一笑", "扑哧一笑", "会心一笑",
     "苦笑", "傻笑", "偷笑", "冷笑", "嗤笑", "大笑", "哈哈大笑", "笑逐颜开", "莞尔一笑",
     "眉开眼笑", "笑容满面", "忍俊不禁", "笑嘻嘻", "笑眯眯", "喜极而泣", "轻声笑",
     # 害羞与神态
@@ -413,7 +413,11 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     if len(c_bare) <= 15 and not _RE_KANA.search(c_bare) and _RE_ZH_MANNER_DIRECTION.search(c_bare):
         return False
     # A Chinese gloss in a Japanese line: こんにちは（你好）, ありがとう（中文：谢谢）.
-    if not _RE_KANA.search(c_bare) and _RE_ZH_ONLY_CHAR.search(normalize_galgame_names_and_readings(c_bare)):
+    if (
+        not is_asterisk
+        and not _RE_KANA.search(c_bare)
+        and _RE_ZH_ONLY_CHAR.search(normalize_galgame_names_and_readings(c_bare))
+    ):
         return False
 
     # If it matches common Chinese stage direction action verbs and modifier suffixes

@@ -383,6 +383,9 @@ def _trim_partial_japanese_label(text: str) -> str:
     return _RE_TRAILING_LABEL_MARKER.sub("", text)
 
 
+_RE_UNCLOSED_ASTERISK_START = re.compile(r"(?<!\*)\*(?!\*)(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])")
+
+
 def _strip_streaming_bold(text: str, *, is_closed: bool = False) -> str:
     """Strips closed **bold** spans; while streaming, holds back a trailing * or unclosed ** on the last line."""
     text = _RE_BOLD_SPAN.sub(r"\1", text)
@@ -394,6 +397,20 @@ def _strip_streaming_bold(text: str, *, is_closed: bool = False) -> str:
         return text[:open_bold]
     if text.endswith("*"):
         return text[:-1]
+    return text
+
+
+def _show_streaming_asterisk_actions(text: str, *, is_closed: bool = False) -> str:
+    """Converts closed *action*/*emphasis* spans for display; while streaming, holds back an unclosed *."""
+    from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
+    text = show_asterisk_actions(text)
+    if is_closed:
+        return text
+    line_start = text.rfind("\n") + 1
+    m_ast = _RE_UNCLOSED_ASTERISK_START.search(text, line_start)
+    if m_ast is not None and len(text) - m_ast.start() <= 32:
+        return text[:m_ast.start()]
     return text
 
 
@@ -421,7 +438,8 @@ def _visible_fallback_chinese(text: str, *, is_closed: bool = False) -> str:
     unclosed = text.find('【')
     if unclosed != -1:
         text = text[:unclosed]
-    return _strip_streaming_bold(text, is_closed=is_closed).strip()
+    text = _strip_streaming_bold(text, is_closed=is_closed)
+    return _show_streaming_asterisk_actions(text, is_closed=is_closed).strip()
 
 
 class StreamingBilingualParser:
@@ -1077,6 +1095,10 @@ class StreamingBilingualParser:
             if parsed is None:
                 self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
+        from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
+        self.chinese_extracted = show_asterisk_actions(self.chinese_extracted)
+        self.japanese_extracted = show_asterisk_actions(self.japanese_extracted)
         return self.chinese_extracted, self.japanese_extracted, remaining_sentences
 
     def normalized_lines(self, *, with_audio: bool = False, start_index: int = 0) -> list[dict[str, Any]]:
