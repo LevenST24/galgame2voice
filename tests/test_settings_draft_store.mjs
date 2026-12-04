@@ -107,7 +107,7 @@ test('a refused audio retention value saves nothing, not even a dirty engine dir
   assert.deepEqual(order, []);
   assert.equal(toasts.length, 2);
   assert.ok(toasts.every((toast) => toast.type === 'error'));
-  assert.match(toasts[0].msg, /音频缓存保留时间/);
+  assert.match(toasts[0].msg, /临时语音保留时间/);
 });
 
 for (const [source, where] of [['dotenv', /\.env/], ['env', /环境变量/]]) {

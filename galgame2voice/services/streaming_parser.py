@@ -16,9 +16,14 @@ from galgame2voice.services.emotion_classifier import (
     EMOTION_NAME_MAP,
     VALID_EMOTIONS,
     classify_emotion,
+    detect_emotion_cue,
     extract_bracketed_emotion,
 )
-from galgame2voice.utils.japanese_phonetics import extract_stage_directions_and_emotion
+from galgame2voice.utils.japanese_phonetics import (
+    STAGE_CUE_EXACT_SET,
+    extract_stage_directions_and_emotion,
+    has_kana,
+)
 from galgame2voice.utils.prosody import (
     clamp_dynamic_speed,
     clamp_dynamic_temperature,
@@ -49,6 +54,9 @@ _RE_FALLBACK_LABEL = re.compile(r'(中文|Chinese|日文|日语|日本語|日本
 _RE_JSON_BLOCK = re.compile(r'\{.*\}', flags=re.DOTALL)
 _RE_BRACKETED_JAPANESE = re.compile(r'【([^】]+)】')
 _RE_BRACKETED_JAPANESE_STRIP = re.compile(r'【[^】]+】')
+# Japanese in 【】 has kana; 【微笑】 or 【叹气】 is a stage direction, not the line to voice.
+_RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]')
+_RE_EMOTION_TAG_PREFIX = re.compile(r'^(?:情绪|心情|状态|emotion|emo)[:：\s]*', flags=re.IGNORECASE)
 # A JSON object opening after a preamble ("好的～" + {"tts": ...), or a brace still waiting for its key.
 _RE_JSON_OBJECT_START = re.compile(r'\{\s*(?:["\']|$)')
 # 日语 and 日本語 are as common as 日文 when a model labels the two parts itself.
@@ -261,11 +269,33 @@ def _extract_numeric_param(
     return None
 
 
+_QUOTE_PAIRS = (("「", "」"), ("『", "』"), ("“", "”"))
+_QUOTE_CLOSERS = ("」", "』", "”", '"')
+
+
+def _has_unclosed_quote(sentences: list[str]) -> bool:
+    """True when streamed sentences end inside an open quote still waiting for its closer."""
+    text = "".join(sentences)
+    for opener, closer in _QUOTE_PAIRS:
+        depth = 0
+        for ch in text:
+            if ch == opener:
+                depth += 1
+            elif ch == closer and depth > 0:
+                depth -= 1
+        if depth > 0:
+            return True
+    return text.count('"') % 2 == 1
+
+
 def _trim_unclosed_sentence(sentences: list[str], is_first: bool) -> list[str]:
     """Trims incomplete trailing sentence chunk if sentence ending punctuation is missing."""
     if not sentences:
         return sentences
     last_sent = sentences[-1]
+    if last_sent.endswith(_QUOTE_CLOSERS) or _has_unclosed_quote(sentences):
+        # 「待って！ is still waiting for its 」, and 「待って！」 may go on with って言ったのに.
+        return sentences[:-1]
     if is_first and len(sentences) == 1:
         if ends_inside_number(last_sent):
             # "1," may still grow into "1,000"; wait for the next chunk.
@@ -355,6 +385,9 @@ def _trim_partial_japanese_label(text: str) -> str:
     return _RE_TRAILING_LABEL_MARKER.sub("", text)
 
 
+_RE_UNCLOSED_ASTERISK_START = re.compile(r"(?<!\*)\*(?!\*)(?!(?<=[A-Za-z0-9]\*)[A-Za-z0-9])")
+
+
 def _strip_streaming_bold(text: str, *, is_closed: bool = False) -> str:
     """Strips closed **bold** spans; while streaming, holds back a trailing * or unclosed ** on the last line."""
     text = _RE_BOLD_SPAN.sub(r"\1", text)
@@ -367,6 +400,31 @@ def _strip_streaming_bold(text: str, *, is_closed: bool = False) -> str:
     if text.endswith("*"):
         return text[:-1]
     return text
+
+
+def _show_streaming_asterisk_actions(text: str, *, is_closed: bool = False) -> str:
+    """Converts closed *action*/*emphasis* spans for display; while streaming, holds back an unclosed *."""
+    from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
+    text = show_asterisk_actions(text)
+    if is_closed:
+        return text
+    line_start = text.rfind("\n") + 1
+    m_ast = _RE_UNCLOSED_ASTERISK_START.search(text, line_start)
+    if m_ast is not None and len(text) - m_ast.start() <= 32:
+        return text[:m_ast.start()]
+    return text
+
+
+def _is_bracketed_japanese_line(text: str) -> bool:
+    """True when a 【...】 block is a spoken Japanese line rather than a stage direction or emotion tag."""
+    if not _RE_KANA.search(text):
+        return False
+    stripped = text.strip()
+    if stripped in STAGE_CUE_EXACT_SET:
+        return False
+    candidate = _RE_EMOTION_TAG_PREFIX.sub('', stripped).strip().lower()
+    return candidate not in EMOTION_NAME_MAP
 
 
 def _visible_fallback_chinese(text: str, *, is_closed: bool = False) -> str:
@@ -382,7 +440,8 @@ def _visible_fallback_chinese(text: str, *, is_closed: bool = False) -> str:
     unclosed = text.find('【')
     if unclosed != -1:
         text = text[:unclosed]
-    return _strip_streaming_bold(text, is_closed=is_closed).strip()
+    text = _strip_streaming_bold(text, is_closed=is_closed)
+    return _show_streaming_asterisk_actions(text, is_closed=is_closed).strip()
 
 
 class StreamingBilingualParser:
@@ -393,12 +452,12 @@ class StreamingBilingualParser:
     Unicode escape sequences split across chunks, and non-JSON fallback text.
     """
 
-    def __init__(self):
+    def __init__(self, *, speaker_name: str | None = None):
         # Import after class initialization to avoid the pipeline package's
         # public exports importing this parser while it is still being defined.
         from galgame2voice.services.chat_pipelines.line_scanner import LineScanner
 
-        self.line_scanner = LineScanner()
+        self.line_scanner = LineScanner(speaker_name=speaker_name)
         self._lines_started = False
         self.lines_truncated = False
         self.buffer: str = ""
@@ -423,6 +482,8 @@ class StreamingBilingualParser:
         self.emitted_japanese_len: int = 0
         self.first_sentence_emitted: bool = False
         self.is_plain_text_fallback: bool = False
+        # The reply had no Japanese, so its Chinese text is what gets voiced.
+        self.japanese_from_chinese: bool = False
         # Streaming a reply with neither JSON fields nor 中文：/日文： labels.
         self._unlabeled_text_mode: bool = False
         # Put between a streamed preamble and the reply that follows it.
@@ -941,9 +1002,18 @@ class StreamingBilingualParser:
                     self.chinese_extracted = sanitized
 
         if self.chinese_extracted and "【" in self.chinese_extracted and "】" in self.chinese_extracted:
-            ja_bracket = _RE_BRACKETED_JAPANESE.search(self.chinese_extracted)
-            if ja_bracket:
-                if not self.japanese_extracted or self.japanese_extracted == self.chinese_extracted:
+            brackets = list(_RE_BRACKETED_JAPANESE.finditer(self.chinese_extracted))
+            if brackets:
+                ja_bracket = None
+                for m in brackets:
+                    if _is_bracketed_japanese_line(m.group(1)):
+                        if ja_bracket is None:
+                            ja_bracket = m
+                    elif not self.emotion_extracted:
+                        lead_emo, _ = extract_bracketed_emotion(m.group(0))
+                        if lead_emo:
+                            self._set_lead_emotion(lead_emo)
+                if ja_bracket and (not self.japanese_extracted or self.japanese_extracted == self.chinese_extracted):
                     self.japanese_extracted = ja_bracket.group(1).strip()
                 self.chinese_extracted = _RE_BRACKETED_JAPANESE_STRIP.sub('', self.chinese_extracted).strip()
 
@@ -952,8 +1022,15 @@ class StreamingBilingualParser:
         self.chinese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.chinese_extracted)
         if not self.japanese_extracted:
             self.japanese_extracted = self.chinese_extracted
+            self.japanese_from_chinese = True
         elif (not ch_match and not ja_match) or self.emitted_japanese_len == 0:
             self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
+
+    def voice_text_lang(self, sentence: str) -> str | None:
+        """The engine language for a sentence that is not Japanese, else None for the voice's own."""
+        if self.japanese_from_chinese and not has_kana(sentence):
+            return "zh"
+        return None
 
     def _extract_trailing_bracketed_emotion(self) -> None:
         """Extracts and strips bracketed emotion from extracted Chinese or Japanese text if emotion is unset."""
@@ -964,6 +1041,8 @@ class StreamingBilingualParser:
             lead_emo, cl_ch = extract_bracketed_emotion(self.chinese_extracted)
             if lead_emo and cl_ch:
                 self.chinese_extracted = cl_ch
+                if self.japanese_from_chinese:
+                    self.japanese_extracted = cl_ch
         if not lead_emo and self.japanese_extracted:
             lead_emo, cl_ja = extract_bracketed_emotion(self.japanese_extracted)
             if lead_emo and cl_ja:
@@ -1029,6 +1108,10 @@ class StreamingBilingualParser:
             if parsed is None:
                 self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
 
+        from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
+        self.chinese_extracted = show_asterisk_actions(self.chinese_extracted)
+        self.japanese_extracted = show_asterisk_actions(self.japanese_extracted)
         return self.chinese_extracted, self.japanese_extracted, remaining_sentences
 
     def normalized_lines(self, *, with_audio: bool = False, start_index: int = 0) -> list[dict[str, Any]]:
@@ -1036,7 +1119,7 @@ class StreamingBilingualParser:
         result = []
         for index in range(start_index, len(self.line_scanner.lines)):
             line = self.line_scanner.lines[index]
-            emotion = line.emotion or classify_emotion(line.zh, line.ja) or "gentle"
+            emotion = line.emotion or detect_emotion_cue(line.zh, line.ja) or self.tts_emotion or "gentle"
             record = {
                 "index": index, "zh": line.zh, "ja": line.ja,
                 "emotion": emotion, "act": dict(line.act),

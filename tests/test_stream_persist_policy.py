@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import array
+import math
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -17,7 +20,6 @@ from galgame2voice.services.chat_pipelines.stream_persist_policy import (
     decide_teardown_policy,
     decide_turn_message_action,
     plan_master_audio_url,
-    resolve_concat_pause_seconds,
 )
 from galgame2voice.services.chat_pipelines.stream_snapshot import new_line_audio_state
 from galgame2voice.utils.error_diagnostics import (
@@ -344,50 +346,33 @@ def test_interrupted_policies_preserve_ready_line_audio_and_keep_master_audio_em
         assert lines[1]["audio"] == {"status": "failed", "chunks": []}
 
 
-def test_master_audio_concat_plan_and_pause_resolution():
-    """Verifies 0, 1, and multi-chunk master audio planning and pause option precedence/clamping."""
+def test_master_audio_concat_plan():
+    """Verifies 0, 1, and multi-chunk master audio planning."""
     assert plan_master_audio_url([]) == {
         "needs_concat": False,
         "audio_url": "",
         "fallback_audio_url": "",
         "chunk_paths": [],
-        "pause_seconds": 0.0,
     }
 
     single = [{"index": 0, "audio_url": "/audio/only.wav", "local_path": "/tmp/only.wav"}]
-    assert plan_master_audio_url(single, {"fragment_interval": 1.2}) == {
+    assert plan_master_audio_url(single) == {
         "needs_concat": False,
         "audio_url": "/audio/only.wav",
         "fallback_audio_url": "/audio/only.wav",
         "chunk_paths": [],
-        "pause_seconds": 0.0,
     }
 
     multi = [
         {"index": 0, "audio_url": "/audio/c0.wav", "local_path": "/tmp/c0.wav"},
         {"index": 1, "audio_url": "/audio/c1.wav", "local_path": "/tmp/c1.wav"},
     ]
-    assert plan_master_audio_url(
-        multi,
-        {"fragment_interval": 0.6, "pause_duration": 1.5, "sentence_pause": 2.5},
-    ) == {
+    assert plan_master_audio_url(multi) == {
         "needs_concat": True,
         "audio_url": "",
         "fallback_audio_url": "/audio/c0.wav",
         "chunk_paths": ["/tmp/c0.wav", "/tmp/c1.wav"],
-        "pause_seconds": 0.6,
     }
-
-    # Precedence, zero preservation, invalid fallback, and [0.0, 5.0] clamping
-    assert resolve_concat_pause_seconds(None) == 0.3
-    assert resolve_concat_pause_seconds({}) == 0.3
-    assert resolve_concat_pause_seconds({"fragment_interval": 0.0, "pause_duration": 1.2}) == 0.0
-    assert resolve_concat_pause_seconds({"fragment_interval": None, "pause_duration": "0.8", "sentence_pause": 2.0}) == 0.8
-    assert resolve_concat_pause_seconds({"sentence_pause": 1.25}) == 1.25
-    assert resolve_concat_pause_seconds({"fragment_interval": "invalid"}) == 0.3
-    assert resolve_concat_pause_seconds({"fragment_interval": object()}) == 0.3
-    assert resolve_concat_pause_seconds({"fragment_interval": -2.0}) == 0.0
-    assert resolve_concat_pause_seconds({"fragment_interval": 9.5}) == 5.0
 
 
 def test_message_create_turn_action_and_completion_done_event_builders():
@@ -475,10 +460,13 @@ def test_message_create_turn_action_and_completion_done_event_builders():
     )
     assert done_empty_lines["data"]["lines"] is None
 
-
 @pytest.mark.asyncio
 async def test_coordinator_concat_audio_chunks_delegates_to_plan(tmp_path: Path):
-    """StreamCoordinator._concat_audio_chunks follows plan_master_audio_url and falls back safely."""
+    """StreamCoordinator._concat_audio_chunks follows plan_master_audio_url and falls back safely.
+
+    No pause is inserted between chunks even when the options name one: each chunk
+    already ends with the engine's own fragment_interval silence.
+    """
     calls: list[tuple[list[str], Path, float]] = []
 
     def make_coord(concat_fn, tts_options=None):
@@ -504,7 +492,7 @@ async def test_coordinator_concat_audio_chunks_delegates_to_plan(tmp_path: Path)
     assert master_url.startswith("/audio/full_") and master_url.endswith(".wav")
     assert len(calls) == 1
     assert calls[0][0] == [str(tmp_path / "0.wav"), str(tmp_path / "1.wav")]
-    assert calls[0][2] == 0.75
+    assert calls[0][2] == 0.0
 
     coord_false = make_coord(lambda *_: False)
     assert await coord_false._concat_audio_chunks(multi) == "/audio/0.wav"
@@ -533,3 +521,51 @@ def test_stopped_reply_with_finished_text_settles_affection_once():
     disconnected = decide_teardown_policy(**common, persisted_assistant=False, has_user_message=True)
     assert disconnected["db_action"] == "persist_partial"
     assert disconnected["settle_affection"] is True
+
+
+def _engine_chunk(path: Path, speech_s: float, sr: int, trailing_s: float) -> None:
+    """Writes a speech-like burst followed by the zeros GPT-SoVITS api_v2 appends to every fragment."""
+    n = int(sr * speech_s)
+    samples = array.array("h")
+    for i in range(n):
+        env = math.sin(math.pi * i / n) ** 0.5
+        samples.append(int(0.6 * 32767 * env * math.sin(2 * math.pi * 220 * i / sr)))
+    samples.extend([0] * int(sr * trailing_s))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(samples.tobytes())
+
+
+@pytest.mark.asyncio
+async def test_master_wav_keeps_engine_sentence_pause_instead_of_doubling_it(tmp_path: Path):
+    """A whole-reply master WAV replays from LOG with the same gaps live playback has."""
+    sr, frag = 32000, 0.3
+    chunks = []
+    for i, speech_s in enumerate((0.9, 0.7, 1.1)):
+        p = tmp_path / f"chunk_{i}.wav"
+        _engine_chunk(p, speech_s, sr, frag)
+        chunks.append({"index": i, "audio_url": f"/audio/{p.name}", "local_path": str(p), "sentence": "x"})
+
+    coord = StreamCoordinator.__new__(StreamCoordinator)
+    coord.tts_options = {"ai_adaptive_voice": True}
+    coord.tts_service = SimpleNamespace(audio_dir=tmp_path)
+    coord.concat_wav_fn = None
+    master_url = await coord._concat_audio_chunks(chunks)
+    assert master_url.startswith("/audio/full_")
+
+    with wave.open(str(tmp_path / master_url.rsplit("/", 1)[1])) as w:
+        samples = array.array("h")
+        samples.frombytes(w.readframes(w.getnframes()))
+    gaps, run = [], 0
+    for v in samples:
+        if abs(v) < 33:
+            run += 1
+        else:
+            if run >= 0.05 * sr:
+                gaps.append(run / sr)
+            run = 0
+    # Live playback plays the chunks back to back: each gap is the chunk's own trailing pause.
+    assert len(gaps) == 2
+    assert all(abs(g - frag) < 0.05 for g in gaps), gaps

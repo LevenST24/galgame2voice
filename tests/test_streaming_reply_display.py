@@ -167,8 +167,8 @@ def test_other_ways_to_label_the_two_parts(reply, chunk_size):
         ),
         (
             "**中文**：*轻轻一笑* 早上好呀！\n**日文**：*ふふっ* おはよう！",
-            "*轻轻一笑* 早上好呀！",
-            "*ふふっ* おはよう！",
+            "（轻轻一笑） 早上好呀！",
+            "（ふふっ） おはよう！",
         ),
         (
             "**中文**：**太好了！**\n**日文**：**やった！**",
@@ -188,11 +188,13 @@ def test_other_ways_to_label_the_two_parts(reply, chunk_size):
     ],
 )
 def test_label_normalization_preserves_lists_emphasis_and_truncated_json(reply, expected_ch, expected_ja, chunk_size):
+    from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
+
     shown, chinese, japanese, voiced = _stream(reply, chunk_size)
     assert chinese == expected_ch
     assert shown == chinese
     assert japanese == expected_ja
-    assert "".join("".join(voiced).split()) == "".join(expected_ja.split())
+    assert "".join(show_asterisk_actions("".join(voiced)).split()) == "".join(expected_ja.split())
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
@@ -242,6 +244,68 @@ def test_plain_text_reply_keeps_no_bold_markers(reply, expected_zh, expected_ja,
     assert chinese == expected_zh
     assert japanese == expected_ja
     assert "".join(voiced).replace("**", "") == expected_ja
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_bracketed_stage_direction_in_plain_text_is_not_the_voice_line(chunk_size):
+    reply = "【微笑】你好呀，今天也辛苦了，要不要一起喝杯茶？"
+    shown, chinese, japanese, voiced = _stream(reply, chunk_size)
+    assert chinese == "你好呀，今天也辛苦了，要不要一起喝杯茶？"
+    assert shown == chinese
+    # Not just 微笑 with the reply itself left silent.
+    assert japanese == chinese
+    assert "".join(voiced) == chinese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    ("reply", "expected_text", "expected_emotion"),
+    [
+        ("【害羞】你好呀，今天也辛苦了，要不要一起喝杯茶？", "你好呀，今天也辛苦了，要不要一起喝杯茶？", "shy"),
+        ("【生气】别闹了，快去吃饭吧。", "别闹了，快去吃饭吧。", "angry"),
+    ],
+)
+def test_bracketed_emotion_tag_in_plain_text_preserves_emotion(reply, expected_text, expected_emotion, chunk_size):
+    pipe = TextSegmentationPipeline()
+    shown = ""
+    voiced: list[str] = []
+    for i in range(0, len(reply), chunk_size):
+        delta, sentences, _ = pipe.feed_token(reply[i:i + chunk_size])
+        shown += delta
+        voiced += sentences
+    chinese, japanese, rest, tail, emotion = pipe.finalize()
+    assert chinese == expected_text
+    assert shown + rest == expected_text
+    assert japanese == expected_text
+    assert "".join(voiced + tail) == expected_text
+    assert emotion == expected_emotion
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    ("reply", "expected_text", "expected_emotion"),
+    [
+        ("【ため息】今天也辛苦了，早点休息吧。", "今天也辛苦了，早点休息吧。", "sad"),
+        ("【恥ずかしい】見ないでください……", "見ないでください……", "shy"),
+        ("【ツンデレ】べ、別にアンタのためじゃないわよ！", "べ、別にアンタのためじゃないわよ！", "tsundere"),
+    ],
+)
+def test_japanese_bracketed_stage_cue_in_plain_text_is_not_the_voice_line(
+    reply, expected_text, expected_emotion, chunk_size
+):
+    pipe = TextSegmentationPipeline()
+    shown = ""
+    voiced: list[str] = []
+    for i in range(0, len(reply), chunk_size):
+        delta, sentences, _ = pipe.feed_token(reply[i:i + chunk_size])
+        shown += delta
+        voiced += sentences
+    chinese, japanese, rest, tail, emotion = pipe.finalize()
+    assert chinese == expected_text
+    assert shown + rest == expected_text
+    assert japanese == expected_text
+    assert "".join(voiced + tail) == expected_text
+    assert emotion == expected_emotion
 
 
 @pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
@@ -331,3 +395,30 @@ def test_plain_text_with_embedded_non_reply_json_is_preserved(raw, chunk_size):
     assert shown == chinese
     assert japanese == chinese
     assert "test" in chinese or "8080" in chinese
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+@pytest.mark.parametrize(
+    "japanese_text",
+    [
+        "「待って！」って言ったのに、行っちゃった。",
+        "『待って！』って言ったのに、行っちゃった。",
+        "“待って！”って言ったのに、行っちゃった。",
+        '"待って！"って言ったのに、行っちゃった。',
+        "「ねえ！待って！」って言ったのに、行っちゃった。",
+    ],
+)
+def test_quoted_speech_is_voiced_with_its_verb(japanese_text, chunk_size):
+    reply = json.dumps({"chinese": "你说了「等等！」，可还是走了。", "japanese": japanese_text},
+                       ensure_ascii=False)
+    _, _, japanese, voiced = _stream(reply, chunk_size)
+    assert "".join(voiced) == japanese
+    assert not any(sentence.startswith(("って", "」", "』", "”", '"って')) for sentence in voiced)
+
+
+@pytest.mark.parametrize("chunk_size", CHUNK_SIZES)
+def test_multi_sentence_quote_does_not_emit_orphan_closing_bracket(chunk_size):
+    reply = json.dumps({"chinese": "「早上好！你好吗？」", "japanese": "「おはよう！元気？」"}, ensure_ascii=False)
+    _, _, japanese, voiced = _stream(reply, chunk_size)
+    assert "".join(voiced) == japanese
+    assert voiced == ["「おはよう！", "元気？」"]
