@@ -1,4 +1,5 @@
 import asyncio
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -346,4 +347,19 @@ async def test_corrupt_or_truncated_wav_cache_is_discarded_and_recovers(temp_db_
     await mgr.put(key, "damaged_wav_line", clean, 1, params_hash, valid_wav)
     assert (await mgr.get_file(key))[2] == len(valid_wav)
     assert (await mgr.get(key))[0] == valid_wav
+    await mgr.aclose()
+
+
+@pytest.mark.asyncio
+async def test_touch_throttle_prunes_oldest_entries_above_hard_cap(temp_db_and_cache_dir):
+    db_path, cache_dir = temp_db_and_cache_dir
+    mgr = TtsCacheManager(cache_dir=cache_dir, db_path=db_path, max_mem_entries=32)
+    base_ts = time.time()
+    for i in range(129):
+        mgr._touch_throttle[f"fresh_{i}"] = base_ts - 10.0 + i * 0.01
+    assert mgr._throttle_touch("trigger_key") is True
+    assert "fresh_0" not in mgr._touch_throttle
+    assert "trigger_key" in mgr._touch_throttle
+    assert len(mgr._touch_throttle) == 129
+    assert mgr._throttle_touch("trigger_key") is False
     await mgr.aclose()
