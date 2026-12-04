@@ -10,7 +10,7 @@
  * - audio_chunk: (chunk) — 逐句音频切片事件
  * - done: ({ message, error, kind, originId, failedInline, meta })
  * - cancelled: ({ message, error, kind, originId, failedInline, meta })
- * - error: ({ message, error, kind, originId, failedInline, meta })
+ * - error: ({ message, error, kind, originId, failedInline, meta, withdrawnText })
  */
 import { streamChat } from './ai.js';
 import { normalizeLines } from './session_data.js';
@@ -28,6 +28,36 @@ function wholeReplyLine(message, meta) {
     emotion: typeof meta.emotion === 'string' ? meta.emotion : '', act: {},
     audio: { status: meta.audioError ? 'failed' : chunks.length ? 'ready' : 'skipped', chunks },
   };
+}
+
+/**
+ * Only tell the server to reuse its trailing unanswered user row when the
+ * latest assistant reply before this retry is not an unpersisted local reply
+ * to the same prompt (otherwise the server's trailing row belongs to that
+ * earlier reply, not to this failed new question).
+ * @param {any[]} messages
+ * @param {Record<string, any> | null} target
+ * @param {string} prompt
+ */
+function canReuseServerQuestion(messages, target, prompt) {
+  if (!target) return false;
+  const targetIdx = messages.lastIndexOf(target);
+  const start = (targetIdx === -1 ? messages.length : targetIdx) - 1;
+  for (let i = start; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== 'assistant') continue;
+    if (Number.isSafeInteger(msg.serverMessageId) && msg.serverMessageId > 0) return true;
+    if (Number.isSafeInteger(msg.serverUserMessageId) && msg.serverUserMessageId > 0) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (messages[j]?.role === 'user') {
+          return String(messages[j].content || '').trim() !== prompt;
+        }
+      }
+      return false;
+    }
+    if (typeof msg.id === 'string' && /^m_[1-9]\d*$/.test(msg.id)) return true;
+  }
+  return true;
 }
 
 export function createConversation({
@@ -66,6 +96,43 @@ export function createConversation({
     return null;
   };
   const isBusy = () => busyReason() !== null;
+  // Warm the cache one clip at a time, in line order, so a warm-up does not take
+  // bandwidth from the line on stage and its deadline starts only when it runs.
+  // The stage loads its own clip directly and shares a download already running.
+  /** @type {{ url: string, line: number, turn: Record<string, any> | null }[]} */
+  const warmQueue = [];
+  let warming = false;
+  /** @type {AbortController | null} */
+  let warmAbort = null;
+  const clearWarmQueue = () => {
+    warmQueue.length = 0;
+    const active = warmAbort;
+    warmAbort = null;
+    warming = false;
+    active?.abort();
+  };
+  const warmNext = () => {
+    while (!warming && warmQueue.length) {
+      const next = /** @type {typeof warmQueue[number]} */ (warmQueue.shift());
+      if (next.turn !== turn) continue;
+      warming = true;
+      const controller = new AbortController();
+      warmAbort = controller;
+      Promise.resolve(fetchAndCacheAudio(next.url, { signal: controller.signal })).catch(() => {}).finally(() => {
+        if (warmAbort !== controller) return;
+        warmAbort = null;
+        warming = false;
+        warmNext();
+      });
+    }
+  };
+  /** @param {string} url @param {unknown} line */
+  const warmAudio = (url, line) => {
+    const order = typeof line === 'number' ? line : Infinity;
+    const at = warmQueue.findIndex(item => item.line > order);
+    warmQueue.splice(at < 0 ? warmQueue.length : at, 0, { url, line: order, turn });
+    warmNext();
+  };
 
   /**
    * @param {string} [rawText]
@@ -144,6 +211,7 @@ export function createConversation({
       turnConflict: false,
     };
     turn = current;
+    clearWarmQueue();
     busy = true;
     let lastFull = '';
     cancelStream = () => finish('', { cancelled: true });
@@ -153,7 +221,7 @@ export function createConversation({
     const askedId = retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', fetch: fetchRequest,
+      preset: state.global.ttsPreset || '', resend: canReuseServerQuestion(session.messages, retryOf, text), fetch: fetchRequest,
       ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
       onChunk: (full, delta) => {
         lastFull = full;
@@ -181,6 +249,7 @@ export function createConversation({
             current.linesByLineIndex.clear();
             current.announcedLineAudio.clear();
             assistantMessage.lines = [];
+            clearWarmQueue();
           }
           current.hasReceivedLineEvents = true;
           if (!assistantMessage.lines) assistantMessage.lines = [];
@@ -248,9 +317,9 @@ export function createConversation({
         }
       },
       // ADV owns playback per line; arrival only warms the cache.
-      onAudio: url => {
+      onAudio: (url, _position, _sentence, meta) => {
         if (turn !== current || current.settled) return;
-        if (typeof url === 'string' && url.startsWith('/audio/')) fetchAndCacheAudio(url).catch(() => {});
+        if (typeof url === 'string' && url.startsWith('/audio/')) warmAudio(url, meta?.line);
       },
       onEnd: (finalText, meta = {}) => finish(finalText, meta),
     });
@@ -330,6 +399,13 @@ export function createConversation({
         origin.messages.push(message);
         origin.updatedAt = Date.now();
       }
+      // Deleted on another device or tab: this question can never be answered here, so take it back.
+      /** @type {string | null} The player's question, to put back in the input box. */
+      let withdrawnText = null;
+      if (errorCode === 'session_deleted' && !stored && origin?.messages.includes(userMessage)) {
+        origin.messages.splice(origin.messages.indexOf(userMessage), 1);
+        withdrawnText = text;
+      }
       let failedInline = Boolean(error && !stored && origin?.messages.includes(userMessage));
       if (failedInline) {
         /** @type {Record<string, any>} */ (userMessage).failed = { error, code: errorCode };
@@ -363,12 +439,13 @@ export function createConversation({
       busy = false;
       emit(error ? 'error' : cancelled ? 'cancelled' : 'done', {
         message: stored ? message : null, error, kind: errorCode,
-        originId, failedInline, meta,
+        originId, failedInline, meta, withdrawnText,
       });
     }
   }
 
   function stop() {
+    clearWarmQueue();
     if (cancelStream) {
       const cancel = cancelStream;
       cancelStream = null;

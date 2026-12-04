@@ -724,19 +724,7 @@ export function createConfigPanel(container, {
     }
   }
 
-  function load(settings) {
-    const values = pickSettings(settings, DEFAULT_SESSION_SETTINGS);
-    controls.advPlayerName.value = String(values.advPlayerName);
-    controls.advPrimaryLanguage.value = String(values.advPrimaryLanguage);
-    controls.advSubtitleLanguage.value = String(values.advSubtitleLanguage);
-    controls.advWindowOpacity.value = String(values.advWindowOpacity);
-    controls.advTextIntervalMs.value = String(values.advTextIntervalMs);
-    controls.advAutoBaseMs.value = String(values.advAutoBaseMs);
-    controls.advAutoPerCharMs.value = String(values.advAutoPerCharMs);
-    controls.advAutoMode.value = String(values.advAutoMode);
-    controls.advInterruptVoice.value = String(values.advInterruptVoice);
-    controls.advBlink.value = String(values.advBlink);
-    controls.advLipSync.value = String(values.advLipSync);
+  function populateCostumes(selectedOutfit) {
     // Populate advOutfit options from current costumes
     const costumes = typeof getCostumes === 'function' ? (getCostumes() || []) : [];
     controls.advOutfit.innerHTML = '';
@@ -757,7 +745,7 @@ export function createConfigPanel(container, {
       controls.advOutfit.appendChild(opt);
     }
 
-    const storedOutfit = String(values.advOutfit || '');
+    const storedOutfit = String(selectedOutfit || '');
     if (storedOutfit && !installedIds.has(storedOutfit)) {
       const optExtra = doc.createElement('option');
       optExtra.value = storedOutfit;
@@ -765,6 +753,22 @@ export function createConfigPanel(container, {
       controls.advOutfit.appendChild(optExtra);
     }
     controls.advOutfit.value = storedOutfit;
+  }
+
+  function load(settings) {
+    const values = pickSettings(settings, DEFAULT_SESSION_SETTINGS);
+    controls.advPlayerName.value = String(values.advPlayerName);
+    controls.advPrimaryLanguage.value = String(values.advPrimaryLanguage);
+    controls.advSubtitleLanguage.value = String(values.advSubtitleLanguage);
+    controls.advWindowOpacity.value = String(values.advWindowOpacity);
+    controls.advTextIntervalMs.value = String(values.advTextIntervalMs);
+    controls.advAutoBaseMs.value = String(values.advAutoBaseMs);
+    controls.advAutoPerCharMs.value = String(values.advAutoPerCharMs);
+    controls.advAutoMode.value = String(values.advAutoMode);
+    controls.advInterruptVoice.value = String(values.advInterruptVoice);
+    controls.advBlink.value = String(values.advBlink);
+    controls.advLipSync.value = String(values.advLipSync);
+    populateCostumes(values.advOutfit);
 
     valEls.advWindowOpacity.textContent = `${values.advWindowOpacity}%`;
     valEls.advTextIntervalMs.textContent = `${values.advTextIntervalMs} ms`;
@@ -958,6 +962,7 @@ export function createConfigPanel(container, {
     open,
     close,
     load,
+    refreshCostumes() { populateCostumes(controls.advOutfit.value); },
     read,
     save,
     focusFirstControl,

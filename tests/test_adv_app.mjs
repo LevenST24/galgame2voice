@@ -4,6 +4,7 @@ import { mountAdv } from '../frontend/src/adv/adv_app.js';
 import { createConversation } from '../frontend/src/conversation.js';
 import { createLineAudioRecovery } from '../frontend/src/controllers/line_audio_recovery.js';
 import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
+import { renderSessionList } from '../frontend/src/ui.js';
 import { fakeDocument, fakeClock, Element, microtasks } from './helpers/adv_dom.mjs';
 import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
@@ -549,6 +550,78 @@ function setupResize(t, options = {}) {
   }
   return { h, column, primary: stage.querySelector('.adv-primary-text'), sub: stage.querySelector('.adv-subtitle-text') };
 }
+// The in-game column is 1154u and a 38u glyph with 1u spacing takes 39u (29 fit);
+// a hidden window (display: none) measures 0 wide, as in a browser.
+function realisticLayout(h) {
+  const stage = h.app.stage.stage, root = stage.querySelector('.adv-textbox-root');
+  const shown = () => !root.classList.contains('is-hidden');
+  stage.querySelector('.adv-text-column').getBoundingClientRect = () => ({ width: shown() ? 1154 : 0, height: 0 });
+  for (const [name, glyph] of [['.adv-text-measurer', 39], ['.adv-subtitle-measurer', 30.6]]) {
+    const el = stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: shown() ? [...el.textContent].length * glyph : 0, height: 0 });
+  }
+  return stage.querySelector('.adv-primary-text');
+}
+const LONG_LINE = '今天放学以后我们一起去车站前面那家新开的甜品店吃草莓蛋糕吧听说味道很好而且不贵哦。';
+for (const flow of ['resize', 'line_arrives', 'language']) {
+  test(`hidden window then unhide (${flow}): the page still fits the text column`, t => {
+    const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+    const primary = realisticLayout(h);
+    h.start();
+    if (flow === 'line_arrives') {
+      h.line(0, { zh: '嗯。', ja: '' }); h.app.action('advance'); assert.equal(h.app.player.state, 'waiting_line');
+      h.app.action('hide'); h.line(1, { zh: LONG_LINE, ja: '' });
+    } else {
+      h.line(0, { zh: LONG_LINE, ja: 'うん。' }); h.app.action('hide');
+      if (flow === 'resize') h.viewport.dispatchEvent({ type: 'resize' });
+      else { h.sessions[0].settings.advSubtitleLanguage = 'ja'; h.voiceMode(false); }
+    }
+    h.app.action('hide');
+    assert.equal(h.app.player.hidden, false);
+    assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
+  });
+}
+test('hidden window: opening and closing config panel without changing language keeps the page within the column', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const stage = h.app.stage.stage;
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: 'うん。' });
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  stage.querySelector('.adv-config-btn-cancel').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after cancel: ${primary.textContent}`);
+
+  // Previewing a language change, switching back, and saving must also keep the real width.
+  h.app.action('hide');
+  stage.dispatchEvent({ type: 'keydown', key: 'F8' });
+  const sub = h.app.configPanel.controls.advSubtitleLanguage;
+  sub.value = 'ja'; sub.dispatchEvent({ type: 'change' });
+  sub.value = 'none'; sub.dispatchEvent({ type: 'change' });
+  stage.querySelector('.adv-config-btn-save').click();
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column after preview-and-save: ${primary.textContent}`);
+});
+test('hidden window: changing subtitle language on a later page keeps the current page on unhide', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advSubtitleLanguage: 'none' } });
+  const primary = realisticLayout(h);
+  const sub = h.app.stage.stage.querySelector('.adv-subtitle-text');
+  h.start();
+  h.line(0, { zh: LONG_LINE, ja: '今日はケーキを食べに行こう。美味しいらしいよ。' });
+  h.app.action('advance');
+  assert.equal(h.app.player.page, 1);
+  h.app.action('hide');
+  h.sessions[0].settings.advSubtitleLanguage = 'ja';
+  h.voiceMode(false);
+  h.app.action('hide');
+  assert.equal(h.app.player.hidden, false);
+  assert.equal(h.app.player.page, 1);
+  assert.ok([...primary.textContent].length * 39 <= 1154, `page runs past the column: ${primary.textContent}`);
+  assert.ok(sub.textContent.length > 0, 'subtitle should be rendered after unhide');
+});
 for (const flow of ['log', 'settings', 'log_to_settings']) {
   test(`resize under ${flow} reflows to normal pages once closed`, async t => {
     const { h, column, primary, sub } = setupResize(t);
@@ -1398,6 +1471,30 @@ test('error action listeners are disposed on replacement and clearing', t => {
   assert.equal(h.app.stage.stage.querySelector('.adv-error-actions').children.length, 0);
 });
 
+for (const end of ['done', 'error']) test(`AUTO finishing the reply (${end}) in a hidden tab leaves the last line's face on stage`, async t => {
+  const payload = portrait('/smile.png');
+  payload.sprites.uniform.cry = { file: '/cry.png', width: 800, height: 1600 };
+  payload.faces.cry = { primary: 'sad' }; payload.expressionSets.sad = [{ id: 'cry' }];
+  const h = setup(t, { loadPortrait: async () => payload, settings: { advTextIntervalMs: 0 } });
+  const resolveLoads = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); };
+  await microtasks(); await resolveLoads(); h.flush();
+  h.start(); h.line(0, { emotion: 'gentle' }); h.audioEvent(0); h.line(1, { emotion: 'sad' }); h.audioEvent(1);
+  await resolveLoads(); h.flush();
+  assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/smile.png');
+  h.app.action('auto');
+  // The player switches window: the page stops running animation frames.
+  h.doc.hidden = true; h.doc.dispatchEvent({ type: 'visibilitychange' });
+  if (end === 'done') h.done();
+  h.endVoice('ended'); await microtasks(); h.clock.tick(6000); await resolveLoads();
+  assert.equal(h.app.player.currentIndex, 1);
+  if (end === 'error') h.done('error');
+  else { h.endVoice('ended'); await microtasks(); h.clock.tick(6000); await resolveLoads(); }
+  assert.equal(h.app.player.state, end === 'done' ? 'input' : 'error');
+  h.doc.hidden = false; h.doc.dispatchEvent({ type: 'visibilitychange' });
+  h.flush(); await resolveLoads(); h.flush();
+  assert.equal(h.app.sprite.getLastCommitted().faceUrl, '/cry.png');
+});
+
 test('empty outfit immediately restores the pack default after a non-default outfit', async t => {
   const payload = portrait(); payload.costumes.push({ id: 'other' });
   payload.sprites.other = { smile: { file: '/other.png', width: 800, height: 1600 } };
@@ -1597,6 +1694,35 @@ test('stage pointerdown ignores overlay elements and select controls without foc
   assert.notEqual(h.doc.activeElement, h.app.stage.stage);
 });
 
+test('clicking the black letterbox keeps keyboard shortcuts working without advancing', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  const { shell, stage, textbox } = h.app.stage;
+  // A browser moves focus to <body> on a mousedown over the non-focusable letterbox unless it is prevented.
+  const press = el => {
+    const down = { type: 'mousedown', button: 0 }; el.dispatchEvent(down);
+    if (!down.defaultPrevented && !stage.contains(el)) h.doc.activeElement = h.doc.body;
+    el.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse' });
+    el.dispatchEvent({ type: 'click', button: 0 });
+    return down;
+  };
+  h.app.textbox.inputElement.focus();
+  press(shell);
+  assert.ok(h.doc.activeElement === h.app.textbox.inputElement, 'typing focus survives a letterbox click');
+
+  h.start(); h.line(0); h.line(1);
+  stage.focus();
+  press(shell);
+  assert.ok(h.doc.activeElement === stage, 'the stage keeps focus');
+  assert.equal(h.app.player.currentIndex, 0, 'a letterbox click does not advance');
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: ' ' });
+  assert.equal(h.app.player.currentIndex, 1);
+
+  h.doc.activeElement = h.doc.body;
+  press(shell);
+  assert.ok(h.doc.activeElement === stage, 'a letterbox click brings lost focus back to the stage');
+  assert.equal(press(textbox).defaultPrevented, undefined, 'presses inside the stage keep their default');
+});
+
 test('changing character after a voice selection failure retains explicit retry without sending', t => {
   const h = setup(t); h.start();
   h.controller.busy = false;
@@ -1649,16 +1775,93 @@ test('a turn that starts while the sessions drawer is open leaves focus in the d
   assert.equal(h.doc.activeElement, focused);
 });
 
+// The real session list inside the ADV drawer. The fake DOM parses no markup, so
+// each row gets the title, preview and 删除 nodes that renderSessionList fills in.
+function drawerSessionList(h, ids) {
+  const { doc } = h, list = doc.createElement('nav'), create = doc.createElement;
+  h.dom.sidebar.appendChild(list);
+  list.appendChild = child => {
+    if (child.nodeType !== 11) return Element.prototype.appendChild.call(list, child);
+    for (const node of [...child.children]) Element.prototype.appendChild.call(list, node);
+    return child;
+  };
+  const base = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  const render = () => {
+    doc.createDocumentFragment = () => Object.assign(create('fragment'), { nodeType: 11 });
+    doc.createElement = tag => {
+      const el = create(tag);
+      Object.defineProperty(el, 'innerHTML', { get: base.get, set(html) {
+        base.set.call(el, html);
+        if (String(html).includes('si-del')) {
+          el.append(...['si-title', 'si-preview'].map(className => Object.assign(create('div'), { className })),
+            Object.assign(create('button'), { className: 'si-del' }));
+        }
+      } });
+      return el;
+    };
+    try {
+      renderSessionList(list, { sessions: ids.map(id => ({ id, title: id, updatedAt: 0, messages: [] })), activeId: 's_0',
+        onSelect() {}, onDelete(id) { ids = ids.filter(other => other !== id); render(); } });
+    } finally { doc.createElement = create; }
+  };
+  render();
+  return { list, render, row: id => list.querySelectorAll('.session-item').find(item => item.dataset.id === id) };
+}
+// A browser moves focus to <body> when the focused node leaves the page.
+const browserFocusFixup = h => { if (!h.doc.activeElement.isConnected) h.doc.activeElement = h.doc.body; };
+
+test('deleting another chat from the sessions drawer keeps focus in it, so Esc still closes it', t => {
+  const h = setup(t, { voice: false });
+  const sessions = drawerSessionList(h, ['s_0', 's_1', 's_2']);
+  h.app.action('sessions');
+  const drawer = h.dom.sidebar.parentNode, del = sessions.row('s_1').querySelector('.si-del');
+  del.focus(); del.click(); del.click(); browserFocusFixup(h);
+  assert.ok(sessions.row('s_1') === undefined);
+  assert.ok(h.doc.activeElement === sessions.row('s_2'), 'focus moves to the next row');
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: 'Escape' });
+  assert.ok(!h.app.stage.overlay.contains(drawer), 'Esc closes the drawer');
+});
+
+test('a reply that ends while a sessions drawer row or its armed 删除 has focus keeps that focus', t => {
+  const h = setup(t, { voice: false });
+  const sessions = drawerSessionList(h, ['s_0', 's_1']);
+  h.controller.on('done', sessions.render); // main.js redraws the list when a reply ends
+  h.app.action('sessions');
+  h.start(); sessions.row('s_1').focus(); h.done(); browserFocusFixup(h);
+  assert.ok(h.doc.activeElement === sessions.row('s_1'), 'focus stays on the row');
+  h.start('turn_1'); sessions.row('s_1').querySelector('.si-del').click(); sessions.row('s_1').querySelector('.si-del').focus();
+  h.done(); browserFocusFixup(h);
+  assert.ok(h.doc.activeElement === sessions.row('s_1').querySelector('.si-del'), 'focus stays on its 删除');
+  assert.equal(h.doc.activeElement.classList.contains('si-del-confirm'), false, 'a redraw still disarms 删除');
+});
+
+for (const how of ['button', 'H key']) test(`hiding the window with the quick menu ${how} keeps keyboard focus on the stage`, t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } }); h.start(); h.line(); h.line(1);
+  const hideBtn = h.app.stage.stage.querySelector('.adv-qm-btn-hide');
+  hideBtn.focus();
+  if (how === 'button') hideBtn.click(); // Enter/Space on the focused button
+  else hideBtn.dispatchEvent({ type: 'keydown', key: 'h' });
+  assert.equal(h.app.player.hidden, true);
+  // A browser drops focus from a display:none layer to <body>, where the stage's shortcuts never hear keys.
+  for (let n = h.doc.activeElement; n && n !== h.doc; n = n.parentNode) {
+    if (n.classList?.contains('is-hidden') || n.hidden) { h.doc.activeElement = h.doc.body; break; }
+  }
+  assert.ok(h.doc.activeElement === h.app.stage.stage);
+  h.doc.activeElement.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  assert.equal(h.app.player.hidden, false);
+  assert.equal(h.app.stage.stage.classList.contains('is-window-hidden'), false);
+});
+
 
 test('temporary hold-skip is cleared when playback stops skip or player toggles SKIP manually', t => {
   const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
   const skipBtn = h.app.stage.stage.querySelector('.adv-qm-btn-skip');
 
-  // 1. Hold Ctrl during playback -> temporarySkip = true, player.skip = true
+  // 1. Hold Ctrl alone during playback -> temporarySkip = true, player.skip = true
   h.start('turn_0');
   h.line(0);
   h.done();
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
 
   // 2. Skip runs until turn finishes and player enters input (auto/skip reset to false)
@@ -1684,7 +1887,7 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   // Overlay opening (setSkip(false) / suspend) also clears temporarySkip
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
   h.app.action('log');
   assert.equal(h.app.player.skip, false);
@@ -1697,7 +1900,7 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   // Manual toggle off and back on also clears temporarySkip
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
-  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' });
+  h.app.stage.stage.dispatchEvent({ type: 'keydown', key: 'Control' }); h.clock.tick(300);
   assert.equal(h.app.player.skip, true);
   skipBtn.click();
   assert.equal(h.app.player.skip, false);
@@ -1705,6 +1908,106 @@ test('temporary hold-skip is cleared when playback stops skip or player toggles 
   assert.equal(h.app.player.skip, true);
   h.app.stage.stage.dispatchEvent({ type: 'blur' });
   assert.equal(h.app.player.skip, true);
+});
+
+// A player zooms the page with Ctrl and +/- (or Ctrl+wheel) while a reply plays: the browser zooms,
+// and the line, its voice and AUTO stay as they were.
+function playingWithAuto(t) {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  h.start(); h.line(0); h.line(1); h.line(2); h.audioEvent(0); h.audioEvent(1); h.audioEvent(2);
+  h.app.action('auto');
+  h.app.stage.stage.focus();
+  assert.equal(h.app.player.currentIndex, 0);
+  assert.equal(h.app.player.auto, true);
+  return h;
+}
+
+test('Ctrl+= / Ctrl+- / Ctrl+0 zoom leaves the line, its voice and AUTO alone', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  for (const key of ['=', '-', '0']) {
+    stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+    h.clock.tick(120);
+    stage.dispatchEvent({ type: 'keydown', key, ctrlKey: true });
+    h.clock.tick(400);
+    stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  }
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+});
+
+test('Ctrl+wheel zoom does not fast-forward the reply; a short Ctrl tap does not skip a line', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  for (let i = 0; i < 5; i++) { stage.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true }); h.clock.tick(200); }
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(100);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  h.clock.tick(1000);
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+});
+
+test('holding Ctrl alone still skips, and a zoom chord during the hold ends the skip', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  h.start(); for (let i = 0; i < 20; i++) h.line(i);
+  stage.focus();
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(200);
+  assert.equal(h.app.player.skip, false, 'not yet: the player may be starting a shortcut');
+  h.clock.tick(200);
+  assert.equal(h.app.player.skip, true, 'Ctrl held alone for 400 ms skips');
+  h.clock.tick(240);
+  assert.ok(h.app.player.currentIndex > 0);
+  stage.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  assert.equal(h.app.player.skip, false, 'Ctrl+wheel during the hold ends the skip');
+  const index = h.app.player.currentIndex;
+  h.clock.tick(1000);
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, index);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  assert.equal(h.app.player.skip, false);
+});
+
+test('Ctrl+wheel zoom over the letterbox outside the stage cancels pending and active Ctrl skip', t => {
+  const h = playingWithAuto(t);
+  const { stage, shell } = h.app.stage, stopped = h.audio.stopped.length;
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(100);
+  shell.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  h.clock.tick(500);
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
+
+  stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true });
+  h.clock.tick(350);
+  assert.equal(h.app.player.skip, true, 'holding Ctrl alone skips');
+  shell.dispatchEvent({ type: 'wheel', deltaY: 100, ctrlKey: true });
+  assert.equal(h.app.player.skip, false, 'Ctrl+wheel over the letterbox ends active hold-skip');
+  stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+});
+
+test('Shift/Alt/Meta held before Ctrl does not start hold-skip', t => {
+  const h = playingWithAuto(t);
+  const stage = h.app.stage.stage, stopped = h.audio.stopped.length;
+  for (const mod of [{ shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    stage.dispatchEvent({ type: 'keydown', key: 'Control', ctrlKey: true, ...mod });
+    h.clock.tick(400);
+    stage.dispatchEvent({ type: 'keyup', key: 'Control' });
+  }
+  assert.equal(h.audio.stopped.length, stopped, 'the voice is not cut');
+  assert.equal(h.app.player.auto, true, 'AUTO stays on');
+  assert.equal(h.app.player.skip, false);
+  assert.equal(h.app.player.currentIndex, 0, 'still on the first line');
 });
 
 function mountConversationAdv(t, options = {}) {
@@ -2477,4 +2780,46 @@ test('a stored pose loaded after the first paint updates the idle stage without 
   h.app.update(); await microtasks();
   assert.equal((await shown()).lookKey, 'a/uniform', 'update() during a live turn keeps the turn pose');
   h.done();
+});
+
+test('lines received before a max-length cut stay on stage with their voice', async t => {
+  const stream = fakeChatStream();
+  const { app, controller, audio, endVoice } = mountConversationAdv(t, {
+    holdAudio: true, settings: { advTextIntervalMs: 0 }, fetch: stream.fetch,
+  });
+  assert.equal(controller.send('讲个长故事'), true);
+  await tick();
+  const reply = stream.requests[0];
+  const line = i => ['line', { index: i, zh: `第${i}句。`, ja: `${i}番目の台詞です。`, emotion: 'gentle', act: {} }];
+  const voiced = i => ['line_audio', { line: i, status: 'ready',
+    chunks: [{ index: i, line: i, audio_url: `/audio/chunk_${i}.wav`, sentence: `${i}番目の台詞です。` }] }];
+  await reply.packet([line(0), voiced(0)]);
+  await microtasks();
+  assert.equal(app.player.currentIndex, 0);
+  assert.deepEqual(audio.played.map(item => item.index), [0]);
+  // The model kept writing while line 0 was spoken, then hit 最大生成长度.
+  await reply.packet([line(1), voiced(1), line(2), voiced(2), ['error', {
+    error: '模型输出达到最大长度限制，回复未能完整生成。', error_code: 'stream_truncated_on_length',
+    diagnostic_code: 'STREAM_TRUNCATED_ON_LENGTH', status_code: 200,
+    summary_zh: '模型输出达到最大长度限制，回复未完整生成',
+    action_zh: '建议在「角色与会话 → 对话高级参数」中调大「最大生成长度」。',
+  }]]);
+  for (let i = 0; i < 5; i++) await tick();
+  await microtasks();
+  assert.equal(controller.busy, false);
+  assert.deepEqual(audio.stopped, [], 'line 0 keeps speaking');
+  assert.notEqual(app.player.state, 'error');
+  assert.equal(app.stage.stage.querySelector('.adv-error-wrap').classList.contains('is-hidden'), true);
+  endVoice('ended');
+  await microtasks();
+  for (const index of [1, 2]) {
+    app.action('advance');
+    await microtasks();
+    assert.equal(app.player.currentIndex, index);
+    assert.deepEqual(audio.played.at(-1).urls, [`/audio/chunk_${index}.wav`]);
+    endVoice('ended');
+    await microtasks();
+  }
+  app.action('advance');
+  assert.equal(app.player.state, 'input');
 });

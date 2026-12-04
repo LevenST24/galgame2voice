@@ -756,3 +756,109 @@ async def test_cancel_after_orphan_close_retains_shown_line_text(coordinator_fac
     async with get_db(database) as conn:
         history = await crud.get_recent_messages(conn, "lines")
     assert history[-1].content_chinese == "你好呀" and history[-1].content_japanese == "こんにちは"
+
+
+@pytest.mark.asyncio
+async def test_lines_before_a_length_cut_keep_their_voice(coordinator_factory):
+    from galgame2voice.adapters.base import validate_stream_completion
+
+    lines = [{"zh": f"第{i}句。", "ja": f"{i}番目の台詞です。", "emotion": "gentle"} for i in range(6)]
+    raw = json.dumps({"lines": lines}, ensure_ascii=False)
+    raw = raw[: raw.rindex('{"zh"') + 12]  # max_tokens cuts inside the last line
+
+    async def tokens(*args, **kwargs):
+        for i in range(0, len(raw), 8):
+            yield raw[i:i + 8]
+            await asyncio.sleep(0)
+        validate_stream_completion(yielded_any=True, saw_terminal=True, finish_reason="length")
+
+    coordinator, tts, database = coordinator_factory(tokens=tokens)
+    synthesize = tts.synthesize_to_file.side_effect
+
+    async def slower_than_the_text(sentence, **kwargs):
+        await asyncio.sleep(0.05)
+        return await synthesize(sentence, **kwargs)
+
+    tts.synthesize_to_file.side_effect = slower_than_the_text
+    events = [event async for event in coordinator]
+    kinds = [event["event"] for event in events]
+    shown = [event["data"]["index"] for event in events if event["event"] == "line"]
+    assert shown == [0, 1, 2, 3, 4]
+    assert [event["data"]["line"] for event in events if event["event"] == "audio_chunk"] == shown
+    assert [event["data"]["status"] for event in events if event["event"] == "line_audio"] == ["ready"] * 5
+    # The error comes once the shown lines' voice is settled, then the kept reply.
+    error_at = kinds.index("error")
+    assert events[error_at]["data"]["error_code"] == "stream_truncated_on_length"
+    assert error_at > max(i for i, kind in enumerate(kinds) if kind == "line_audio")
+    assert kinds[error_at + 1:] == ["done"] and events[-1]["data"]["truncated"] is True
+    async with get_db(database) as conn:
+        saved = (await crud.get_recent_messages(conn, "lines"))[-1].lines
+    assert [line["audio"]["status"] for line in saved] == ["ready"] * 5
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_opens_with_the_characters_own_name_is_shown_and_voiced_without_it(coordinator_factory):
+    coordinator, tts, database = coordinator_factory(
+        lines=[
+            {"zh": "芳乃：早上好呀。", "ja": "芳乃：おはよう。", "emotion": "happy", "act": {}},
+            {"zh": "【芳乃】今天去哪？", "ja": "【よしの】今日はどこ行く？", "emotion": "gentle", "act": {}},
+            {"zh": "将臣：你好。", "ja": "将臣：こんにちは。", "emotion": "gentle", "act": {}},
+        ],
+        character_name="芳乃",
+    )
+    events = [event async for event in coordinator]
+    lines, _ = assert_lifecycle(events)
+    assert [(line["zh"], line["ja"]) for line in lines] == [
+        ("早上好呀。", "おはよう。"),
+        ("今天去哪？", "今日はどこ行く？"),
+        ("将臣：你好。", "将臣：こんにちは。"),
+    ]
+    voiced = [call.args[0] for call in tts.synthesize_to_file.await_args_list]
+    assert not any("芳乃" in text or "よしの" in text for text in voiced)
+    text_deltas = "".join(event["data"]["delta_chinese"] for event in events if event["event"] == "text")
+    done = events[-1]["data"]
+    assert text_deltas == "早上好呀。今天去哪？将臣：你好。"
+    assert done["chinese"] == "早上好呀。今天去哪？将臣：你好。"
+    assert done["japanese"] == "おはよう。今日はどこ行く？将臣：こんにちは。"
+    async with get_db(database) as conn:
+        history = await crud.get_recent_messages(conn, "lines")
+        assert [line["zh"] for line in history[-1].lines] == ["早上好呀。", "今天去哪？", "将臣：你好。"]
+        assert history[-1].content_chinese == "早上好呀。今天去哪？将臣：你好。"
+        assert history[-1].content_japanese == "おはよう。今日はどこ行く？将臣：こんにちは。"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("raw", "expected_zh", "expected_ja", "expected_voiced"), [
+    (
+        json.dumps({"chinese": "芳乃：早上好呀。", "japanese": "よしの：おはよう。今日はいい天気だね。"}, ensure_ascii=False),
+        "早上好呀。",
+        "おはよう。今日はいい天気だね。",
+        ["おはよう。", "今日はいい天気だね。"],
+    ),
+    (
+        "芳乃：早上好呀。",
+        "早上好呀。",
+        "早上好呀。",
+        ["早上好呀。"],
+    ),
+])
+async def test_fallback_reply_also_strips_characters_own_name_from_voice_and_saved_text(
+    coordinator_factory, raw, expected_zh, expected_ja, expected_voiced,
+):
+    async def tokens(*_args, **_kwargs):
+        for i in range(0, len(raw), 8):
+            yield raw[i:i + 8]
+            await asyncio.sleep(0)
+
+    coordinator, tts, database = coordinator_factory(tokens=tokens, character_name="芳乃")
+    events = [event async for event in coordinator]
+    assert events[-1]["event"] == "done"
+    done = events[-1]["data"]
+    lines = [event["data"] for event in events if event["event"] == "line"]
+    assert [(line["zh"], line["ja"]) for line in lines] == [(expected_zh, expected_ja)]
+    assert [call.args[0] for call in tts.synthesize_to_file.await_args_list] == expected_voiced
+    assert done["chinese"] == expected_zh and done["japanese"] == expected_ja
+    async with get_db(database) as conn:
+        history = await crud.get_recent_messages(conn, "lines")
+        assert history[-1].content_chinese == expected_zh
+        assert history[-1].content_japanese == expected_ja

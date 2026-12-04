@@ -113,7 +113,7 @@ const timestamp = (value) => Number.isFinite(value) && value >= 0 ? value : Date
  */
 export function wellFormed(text) {
   return /** @type {T} */ (typeof text === 'string'
-    ? text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
+    ? text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     : text);
 }
 
@@ -246,7 +246,7 @@ export function normalizeLines(lines) {
   return result;
 }
 
-const LONE_SURROGATE_RE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const LONE_SURROGATE_RE = /[\ud800-\udfff]/gu;
 
 /**
  * Drops half emoji that older versions cut into session titles. The local
