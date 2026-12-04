@@ -11,8 +11,13 @@
 
 :root {
   /* §2.1: --u is one logical pixel at the current viewport scale */
-  --u: min(calc(100vw / 1920), calc(100dvh / 1080));
+  --u: min(calc(100vw / 1920), calc(100vh / 1080));
   --adv-window-opacity: 75;
+}
+/* A custom property is not checked when declared, so a dvh --u would break every
+   calc(N * var(--u)) on browsers without dvh (Chromium < 108, Safari < 15.4). */
+@supports (height: 100dvh) {
+  :root { --u: min(calc(100vw / 1920), calc(100dvh / 1080)); }
 }
 
 /* Base resets within ADV shell */
@@ -34,6 +39,8 @@
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
+  /* Quick taps through lines must not double-tap zoom on phones; pinch zoom still works. */
+  touch-action: manipulation;
   font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Yu Gothic UI", sans-serif;
 }
 
@@ -343,6 +350,28 @@
 .adv-player-textarea:focus {
   border-color: #38bdf8;
   box-shadow: 0 0 calc(16 * var(--u)) rgba(56, 189, 248, 0.5) inset;
+}
+
+/* iOS zooms in on a field under 16px when it gets focus. Rows stay short enough that two
+   still fit above the quick menu on a phone held sideways, and on narrower portrait or
+   short-landscape phones the reply row shifts up so it and its buttons clear the quick menu. */
+@media (pointer: coarse) {
+  .adv-player-textarea {
+    font-size: max(16px, calc(24 * var(--u)));
+    line-height: max(18px, calc(34 * var(--u)));
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) {
+    --adv-input-top: min(
+      calc(884 * var(--u)),
+      calc(1060 * var(--u) - max(20px, calc(60 * var(--u))) - max(36px, calc(68 * var(--u))) - 3px)
+    );
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-text-column {
+    top: var(--adv-input-top);
+  }
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-name-plate {
+    top: calc(var(--adv-input-top) - 62 * var(--u));
+  }
 }
 
 .adv-player-controls {

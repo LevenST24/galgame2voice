@@ -149,3 +149,14 @@ def test_healthcheck_probes_the_port_the_server_listens_on():
         result = subprocess.run(["sh", "-c", f'echo "{url.group(1)}"'], env={**clean, **env},
                                 capture_output=True, text=True, check=True)
         assert result.stdout.strip() == f"http://127.0.0.1:{port}/api/health", env
+
+
+def test_container_keeps_the_players_local_day():
+    # Without TZ the container runs on UTC: the daily affection cap resets at 08:00 Beijing time and
+    # backup / deleted-character folder names are stamped 8 hours behind.
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert re.search(r"^\s*-\s*TZ=\$\{TZ:-Asia/Shanghai\}\s*$", compose, flags=re.MULTILINE)
+    # python:3.11-slim ships no zoneinfo; without tzdata a TZ value silently falls back to UTC.
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    install = re.search(r"apt-get install -y --no-install-recommends(.*?)&&", dockerfile, flags=re.DOTALL)
+    assert install and "tzdata" in install.group(1).split()

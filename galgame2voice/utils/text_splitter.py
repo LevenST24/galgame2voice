@@ -148,6 +148,36 @@ def has_unclosed_cue_brackets(text: str) -> bool:
     return bracket_depth > 0 or in_asterisk
 
 
+# 「待って！」と言った / 「好き！」って言った: a quote and the verb after it are one sentence.
+_RE_ENDS_WITH_QUOTE = re.compile(r'[」』”"]$')
+# A lone っ is the start of って while the reply is still streaming.
+_RE_QUOTATIVE_START = re.compile(r'^(?:って|っ$|と(?!ても|っても|にかく|ころ|りあえず|もかく|なり|はいえ))')
+
+
+def _join_quoted_speech(text: str, sentences: list[str]) -> list[str]:
+    """Joins a sentence that opens with って or と back onto the quote it follows."""
+    joined: list[str] = []
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for sentence in sentences:
+        start = text.find(sentence, pos)
+        if start < 0:
+            return sentences
+        end = pos = start + len(sentence)
+        if (
+            joined
+            and not text[spans[-1][1]:start].strip(" \t\u3000")
+            and _RE_ENDS_WITH_QUOTE.search(joined[-1])
+            and _RE_QUOTATIVE_START.match(sentence)
+        ):
+            spans[-1] = (spans[-1][0], end)
+            joined[-1] = text[spans[-1][0]:end]
+        else:
+            spans.append((start, end))
+            joined.append(sentence)
+    return joined
+
+
 def split_japanese_sentences(
     text: str,
     is_first_chunk: bool = False,
@@ -182,7 +212,7 @@ def split_japanese_sentences(
         sentences = [m.strip() for m in matches if m.strip()]
         if not sentences and text.strip():
             return [text.strip()]
-        return sentences
+        return _join_quoted_speech(text, sentences)
 
     # Agile first-chunk mode:
     # Scan for the first split boundary:
@@ -194,7 +224,7 @@ def split_japanese_sentences(
     def _emit_first_and_remainder(first_chunk: str, split_idx: int) -> list[str]:
         rem_text = text[split_idx:]
         subsequent = split_japanese_sentences(rem_text, is_first_chunk=False) if rem_text.strip() else []
-        return [first_chunk] + subsequent
+        return _join_quoted_speech(text, [first_chunk] + subsequent)
 
     curr = []
     bracket_depth = 0

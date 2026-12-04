@@ -373,7 +373,6 @@ test('shortcuts DOM: clicks on letterbox, quick menu, and editor never advance; 
   shortcuts.destroy();
 });
 
-
 test('shortcuts decide: a held toggle key acts once per press', () => {
   const ctx = { stageFocused: true };
   for (const key of ['a', 'f', 'h', 'x', 'F5', 'F6', 'F7', 'F9']) {
@@ -456,4 +455,53 @@ test('holding F5 on the focused stage opens LOG once and swallows repeats withou
   assert.equal(pressF5(doc.activeElement, true), true, 'held F5 repeat on backlog closeButton swallowed');
   assert.equal(pressF5(app.stage.stage, true), true, 'held F5 repeat on stage swallowed');
   assert.equal(pressF5(doc.activeElement, false), false, 'fresh F5 in LOG keeps native reload');
+});
+
+test('shortcuts DOM: Ctrl starts hold-skip only when held alone; a chord, wheel, release, blur or overlay cancels it', () => {
+  const clock = fakeClock(), actions = [], target = new FakeDOMElement('div', 'adv-stage');
+  let overlayOpen = false;
+  const shortcuts = createShortcuts(target, { clock,
+    getContext: () => ({ inInput: false, stageFocused: true, overlayOpen }), onAction: act => actions.push(act) });
+  const ctrl = () => dispatch(target, 'keydown', { key: 'Control', ctrlKey: true });
+  ctrl(); clock.tick(279); assert.deepEqual(actions, []);
+  clock.tick(1); assert.deepEqual(actions, ['skip-hold-start']);
+  dispatch(target, 'keydown', { key: 'Control', ctrlKey: true, repeat: true });
+  dispatch(target, 'keydown', { key: 'c', ctrlKey: true });
+  assert.deepEqual(actions, ['skip-hold-start', 'skip-hold-end'], 'a chord during the hold ends it');
+  dispatch(target, 'keyup', { key: 'Control' }); actions.length = 0;
+  for (const cancel of [
+    () => dispatch(target, 'keydown', { key: '=', ctrlKey: true }),
+    () => dispatch(target, 'wheel', { deltaY: 100, ctrlKey: true }),
+    () => dispatch(target, 'keyup', { key: 'Control' }),
+    () => dispatch(target, 'blur'),
+    () => { overlayOpen = true; },
+  ]) {
+    ctrl(); clock.tick(100); cancel(); clock.tick(1000);
+    assert.ok(!actions.includes('skip-hold-start'));
+    overlayOpen = false; dispatch(target, 'keyup', { key: 'Control' });
+  }
+  ctrl(); shortcuts.destroy(); clock.tick(1000);
+  assert.ok(!actions.includes('skip-hold-start'));
+});
+
+test('shortcuts DOM: Shift/Alt/Meta held before Ctrl never starts hold-skip, and Ctrl+wheel on ownerDocument cancels it', () => {
+  const doc = fakeDocument(), shell = doc.createElement('div'), stage = doc.createElement('div');
+  shell.appendChild(stage); doc.body.appendChild(shell);
+  const clock = fakeClock(), actions = [];
+  const shortcuts = createShortcuts(stage, { clock,
+    getContext: () => ({ inInput: false, stageFocused: true, overlayOpen: false }),
+    onAction: act => actions.push(act) });
+  for (const mod of [{ shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    const prevented = dispatch(stage, 'keydown', { key: 'Control', ctrlKey: true, ...mod });
+    assert.equal(prevented, false);
+    clock.tick(1000);
+  }
+  assert.deepEqual(actions, []);
+  dispatch(stage, 'keydown', { key: 'Control', ctrlKey: true });
+  clock.tick(100);
+  dispatch(shell, 'wheel', { deltaY: 100, ctrlKey: true });
+  clock.tick(1000);
+  assert.deepEqual(actions, []);
+  shortcuts.destroy();
+  assert.equal(doc.listeners.get('wheel:c')?.size || 0, 0, 'document wheel listener removed on destroy');
 });

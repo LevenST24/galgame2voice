@@ -20,7 +20,7 @@ async def test_fractional_retention_is_rejected_with_its_name():
         )
         assert resp.status_code == 422
         detail = resp.json()["detail"]
-        assert "音频缓存保留时间" in detail and "整数" in detail and "没有保存" in detail
+        assert "临时语音保留时间" in detail and "整数" in detail and "没有保存" in detail
         after = (await client.get("/api/config")).json()["settings"]["gpt_sovits_url"]
         assert after == before
 

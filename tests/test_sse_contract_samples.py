@@ -21,6 +21,7 @@ from galgame2voice.main import create_app
 from galgame2voice.routers.chat import get_turn_reply, set_chat_service, sse_event_formatter
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
+from galgame2voice.services.chat_pipelines.turn_ownership import _turn_lock
 from galgame2voice.services.chat_service import ChatService, SseKeepAlive
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.tts_service import TtsService
@@ -174,7 +175,7 @@ async def test_real_stream_coordinator_emits_contract_matching_events(tmp_path):
     assert [line["audio"] for line in done_event["data"]["lines"]] == [line["audio"] for line in expected_done["lines"]]
 
 
-async def test_turn_reply_route_matches_all_five_contract_statuses(tmp_path, monkeypatch):
+async def test_turn_reply_route_matches_all_contract_statuses(tmp_path, monkeypatch):
     contract = load_contract()
     expected_responses = contract["turn_reply_responses"]
     persisted_sample = contract["persisted_assistant_message"]
@@ -199,7 +200,9 @@ async def test_turn_reply_route_matches_all_five_contract_statuses(tmp_path, mon
                 )
                 assert resp.status_code == 200
                 assert resp.json() == expected_responses[status]
-            await assert_turn_reply("pending")  # user message 101 exists, no assistant reply yet
+            async with _turn_lock(db_path, "sess_contract_1"):
+                await assert_turn_reply("pending")  # user message 101 exists, no assistant reply yet, its turn still runs
+            await assert_turn_reply("unanswered")  # same rows, but no turn runs for the session (app closed mid-turn)
             await assert_turn_reply("gone", 999)
             # ready: one committed assistant reply (id=102) linked to user message 101
             columns = ("id", "session_id", "role", "content_chinese", "content_japanese", "audio_url", "latency_ms",

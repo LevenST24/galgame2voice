@@ -146,6 +146,24 @@ test('continue uses current session even when another is newer; stage home class
   assert.deepEqual(h.calls.at(-1), ['load', 'c']); assert.equal(h.ui.isOpen, false);
   assert.equal(h.stage.classList.contains('is-home'), false); assert.equal(h.stage.querySelector('.adv-layer-textbox').inert, false);
 });
+test('several chats with the same character show their titles on home; a 新对话 placeholder is not shown', async t => {
+  const chat = (id, title, n) => ({ ...snapshot(id, n), title, characterName: '芳乃' });
+  const h = await fixture(t, { sessions: [chat('a', '周末去神社', 0), chat('b', '期末复习', 1), chat('c', '新对话', 2), { ...snapshot('d', 3), characterName: '' }] });
+  const meta = h.q('.home-meta');
+  assert.equal(meta.children[0].textContent, '芳乃');
+  assert.equal(textTree(meta), '芳乃 · 周末去神社 · 今天 22:30');
+  const recents = h.ui.element.querySelectorAll('.home-recent');
+  assert.deepEqual(recents.map(n => n.getAttribute('aria-label')), ['切换到芳乃：期末复习', '切换到芳乃', '切换到对话d']);
+  assert.deepEqual(recents.map(n => n.querySelector('.home-recent-text').children.map(c => c.textContent)),
+    [['芳乃', '期末复习', '昨天 22:30'], ['芳乃', formatHomeTime(NOW.getTime() - 2 * 86400000, NOW)], ['对话d', formatHomeTime(NOW.getTime() - 3 * 86400000, NOW)]]);
+});
+test('the legacy starter title 开始 · Gal2Voice 使用指南 from old saves is a placeholder too', async t => {
+  const legacy = id => ({ ...snapshot(id), title: '开始 · Gal2Voice 使用指南', characterName: '芳乃' });
+  const h = await fixture(t, { sessions: [legacy('a'), legacy('b')] });
+  assert.equal(textTree(h.q('.home-meta')), '芳乃 · 今天 22:30');
+  assert.equal(h.q('.home-recent').getAttribute('aria-label'), '切换到芳乃');
+  assert.equal(h.q('.home-recent-title'), null);
+});
 test('no active session previews the latest so the stage and excerpt agree', async t => {
   const h = await fixture(t, { active: null });
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'preview' && c[1] === 'a'));
@@ -324,6 +342,19 @@ test('changing to a work without backgrounds resets the previous work place whil
   h.q('.home-pick-advBackground').click();
   const opts = h.ui.element.querySelectorAll('.home-option');
   assert.deepEqual(opts.map(textTree), ['默认背景', '甲海边']); assert.equal(opts[0].getAttribute('aria-pressed'), 'true');
+});
+
+test('a character deleted in settings while the draft names it is dropped from the draft', async t => {
+  let characters = [{ id: 7, name: '角色甲' }, { id: 8, name: '角色乙' }];
+  const h = await fixture(t, { actions: { listCharacters: () => characters } });
+  h.q('.home-new').click(); h.q('.home-pick-voiceProfileId').click(); h.ui.element.querySelectorAll('.home-option')[1].click();
+  assert.equal(textTree(h.q('.home-pick-voiceProfileId')), '角色乙 ▾');
+  h.q('.home-gear').click(); h.notify(true);
+  characters = [{ id: 7, name: '角色甲' }];
+  h.notify(false); await microtasks();
+  assert.equal(textTree(h.q('.home-pick-voiceProfileId')), '选择角色 ▾');
+  h.q('.home-start').click();
+  assert.deepEqual(h.calls.at(-1), ['newWith', { voiceProfileId: null, advBackground: 'w/sea', advBgTime: 'night' }]);
 });
 
 test('first use checks model/voice/character, text-only persists via setVoiceEnabled, updates after settings close', async t => {
@@ -654,6 +685,15 @@ test('portrait cache shares concurrent manifests and expires/refreshes/fails wit
   await cache.get(7, { refresh: true }); assert.equal(count, 2); time = 61000; await cache.get(7); assert.equal(count, 3);
   const fail = createPortraitCache(async () => { count++; throw Error('fake'); });
   await assert.rejects(fail.get(8)); await assert.rejects(fail.get(8)); assert.equal(count, 5);
+});
+test('portrait cache forgets updated packs by id, or all of them', async () => {
+  const reads = [];
+  const cache = createPortraitCache(async id => { reads.push(id); return { enabled: false }; });
+  await cache.get(7); await cache.get(8);
+  cache.forget([7]); await cache.get(7); await cache.get(8);
+  assert.deepEqual(reads, [7, 8, 7]);
+  cache.forget(); await cache.get(7); await cache.get(8);
+  assert.deepEqual(reads, [7, 8, 7, 7, 8]);
 });
 
 for (const c of [
@@ -1554,7 +1594,7 @@ test('home refresh reads the session list again after the first /api/chat/sessio
   t.after(() => home?.destroy());
   for (let i = 0; i < 10; i++) await tick();
   assert.equal(listCalls, 2);
-  assert.equal(textTree(home.element.querySelector('.home-meta')), `星野 · ${formatHomeTime(serverSession.updated_at)}`, 'home shows the session read from the server');
+  assert.equal(textTree(home.element.querySelector('.home-meta')), `星野 · 星夜的约定 · ${formatHomeTime(serverSession.updated_at)}`, 'home shows the session read from the server');
   await home.refresh(); for (let i = 0; i < 5; i++) await tick();
   assert.equal(listCalls, 2);
 });

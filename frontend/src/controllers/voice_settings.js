@@ -22,6 +22,10 @@ let _promptSelection = '';
 let _ttsSpeedDirty = false;
 /** @type {string | null} */
 let _ttsSpeedBaseline = null;
+/** @type {number | null} */
+let _ttsSpeedResetValue = null;
+/** @type {string | null} */
+let _ttsSpeedResetSnapped = null;
 let editorRevision = 0;
 let activeProfileId = null;
 let lastSwitchFailed = false;
@@ -91,6 +95,8 @@ export function initVoiceSettings(dom, callbacks = {}) {
   _promptSelection = '';
   _ttsSpeedDirty = false;
   _ttsSpeedBaseline = null;
+  _ttsSpeedResetValue = null;
+  _ttsSpeedResetSnapped = null;
   lastSwitchFailed = false;
   lastShownCatalogWarning = '';
   failedSwitchProfileId = null;
@@ -131,7 +137,11 @@ export function initVoiceSettings(dom, callbacks = {}) {
   sliders.forEach((r) => {
     if (r) r.addEventListener('input', syncRangeLabels);
   });
-  const markTtsSpeedDirty = () => { _ttsSpeedDirty = true; };
+  const markTtsSpeedDirty = () => {
+    _ttsSpeedDirty = true;
+    _ttsSpeedResetValue = null;
+    _ttsSpeedResetSnapped = null;
+  };
   _dom.sTtsSpeed?.addEventListener('input', markTtsSpeedDirty);
   _dom.sTtsSpeed?.addEventListener('change', markTtsSpeedDirty);
 
@@ -145,8 +155,16 @@ export function initVoiceSettings(dom, callbacks = {}) {
       _dom.sMaxTokens.value = DEFAULT_SESSION_SETTINGS.maxTokens;
       _dom.sCtx.value = DEFAULT_SESSION_SETTINGS.maxContext;
       _dom.sAiAdaptiveVoice.value = String(DEFAULT_SESSION_SETTINGS.aiAdaptiveVoice !== false);
-      _dom.sTtsSpeed.value = DEFAULT_SESSION_SETTINGS.ttsSpeed;
+      // 语速回到所选角色包的默认语速（新会话也是从它起步），角色包没写时才用全局默认
+      const selectedVoiceId = _dom.sVoice?.value === VOICE_LIST_UNAVAILABLE
+        ? getActive()?.settings?.voiceProfileId
+        : _dom.sVoice?.value;
+      const packSpeed = Number(voiceProfiles.find((p) => String(p.id) === String(selectedVoiceId))?.default_tts_speed);
+      const resetSpeed = Number.isFinite(packSpeed) && packSpeed > 0 ? packSpeed : DEFAULT_SESSION_SETTINGS.ttsSpeed;
+      _dom.sTtsSpeed.value = resetSpeed;
       _ttsSpeedDirty = true;
+      _ttsSpeedResetValue = resetSpeed;
+      _ttsSpeedResetSnapped = String(_dom.sTtsSpeed.value);
       _dom.sTtsTopK.value = DEFAULT_SESSION_SETTINGS.ttsTopK;
       _dom.sTtsTopP.value = DEFAULT_SESSION_SETTINGS.ttsTopP;
       _dom.sTtsTemp.value = DEFAULT_SESSION_SETTINGS.ttsTemperature;
@@ -237,6 +255,8 @@ export async function openSessionSettings() {
     _ttsSpeedBaseline = null;
   }
   _ttsSpeedDirty = false;
+  _ttsSpeedResetValue = null;
+  _ttsSpeedResetSnapped = null;
   if (_dom.sTtsTopK) _dom.sTtsTopK.value = s.settings.ttsTopK;
   if (_dom.sTtsTopP) _dom.sTtsTopP.value = s.settings.ttsTopP;
   if (_dom.sTtsTemp) _dom.sTtsTemp.value = s.settings.ttsTemperature;
@@ -759,6 +779,7 @@ export async function createCustomVoice() {
       _callbacks.invalidateSessionSync?.();
       origin.settings.voiceProfileId = profileId;
       delete origin.characterName;
+      origin.settings.advOutfit = '';
       origin.updatedAt = Math.max(Date.now(), (origin.updatedAt || 0) + 1);
       const version = (origin.unconfirmedSettingsVersion || 0) + 1;
       origin.unconfirmedSettingsVersion = version;
@@ -801,7 +822,12 @@ export async function handleRescanCharacters() {
   try {
     const res = await requestJson('/api/characters/rescan', { method: 'POST' }, { timeoutMs: 30000 });
     invalidateScannedModels();
-    await loadSessionVoiceSelect(getActive(), { preserveDraft: true });
+    try {
+      await loadSessionVoiceSelect(getActive(), { preserveDraft: true });
+    } finally {
+      // Which packs were edited is unknown: refresh every cached portrait.
+      _callbacks.onCharactersChanged?.(null);
+    }
     if (_dom.sVoice?.value === '__custom__') {
       await populateScanOptions();
     }
@@ -948,17 +974,25 @@ function keptOwnVoicesNote(data) {
 async function finishCharacterImport(data, filename) {
   invalidateScannedModels();
   const imported = Array.isArray(data?.imported) ? data.imported : [];
+  const changedIds = imported.map((item) => item.profile_id).filter((id) => id != null);
   const label = imported.length ? imported.map((item) => `「${item.name}」`).join('、') : `「${filename || '角色包'}」`;
   const keptNote = keptOwnVoicesNote(data);
   if (!isSessionModalOpen()) {
     await fetchVoiceProfiles({ silent: true }).catch(() => {});
+    // An overwrite keeps the profile id, so the stage would keep the old pack's art.
+    _callbacks.onCharactersChanged?.(changedIds);
     const toastOpts = _callbacks.onOpenSessionSettings
       ? { actionLabel: '去选用', onAction: () => _callbacks.onOpenSessionSettings() }
       : null;
     showToast(`${characterImportSuccessMessage(label, imported, false)}${keptNote}`, 'success', toastOpts);
     return;
   }
-  await loadSessionVoiceSelect(getActive(), { preserveDraft: true, syncCustomBox: false });
+  try {
+    await loadSessionVoiceSelect(getActive(), { preserveDraft: true, syncCustomBox: false });
+  } finally {
+    // An overwrite keeps the profile id, so the stage would keep the old pack's art.
+    _callbacks.onCharactersChanged?.(changedIds);
+  }
   let autoBound = false;
   let note = '';
   if (isSessionModalOpen()) {
@@ -978,6 +1012,7 @@ async function finishCharacterImport(data, filename) {
         _callbacks.invalidateSessionSync?.();
         active.settings.voiceProfileId = profileId;
         delete active.characterName;
+        active.settings.advOutfit = '';
         active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
         const version = (active.unconfirmedSettingsVersion || 0) + 1;
         active.unconfirmedSettingsVersion = version;
@@ -1430,9 +1465,14 @@ async function handleSaveSessionSettings() {
     const ttsSpeedChanged = _ttsSpeedDirty
       || _ttsSpeedBaseline === null
       || String(_dom.sTtsSpeed.value) !== _ttsSpeedBaseline;
+    const nextTtsSpeed = _ttsSpeedResetValue !== null && String(_dom.sTtsSpeed.value) === _ttsSpeedResetSnapped
+      ? _ttsSpeedResetValue
+      : Number(_dom.sTtsSpeed.value);
     s.settings = {
       ...s.settings,
       voiceProfileId: profileId,
+      // An outfit belongs to one character; another character starts in its default.
+      ...(profileId !== previousProfileId ? { advOutfit: '' } : {}),
       temperature: Number(_dom.sTemp.value),
       topP: Number(_dom.sTopP.value),
       maxTokens,
@@ -1440,7 +1480,7 @@ async function handleSaveSessionSettings() {
       presPenalty: Number(_dom.sPres.value),
       maxContext: Number(_dom.sCtx.value),
       aiAdaptiveVoice: _dom.sAiAdaptiveVoice.value === 'true',
-      ttsSpeed: ttsSpeedChanged ? Number(_dom.sTtsSpeed.value) : s.settings.ttsSpeed,
+      ttsSpeed: ttsSpeedChanged ? nextTtsSpeed : s.settings.ttsSpeed,
       ttsTopK: Math.round(Number(_dom.sTtsTopK.value)),
       ttsTopP: Number(_dom.sTtsTopP.value),
       ttsTemperature: Number(_dom.sTtsTemp.value),

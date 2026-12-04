@@ -14,6 +14,7 @@ from galgame2voice.utils.japanese_phonetics import (
     normalize_galgame_names_and_readings,
     normalize_japanese_for_tts,
     clean_japanese_parentheses,
+    extract_stage_directions_and_emotion,
 )
 from galgame2voice.services.gpt_sovits_client import (
     normalize_japanese_for_tts as client_normalize,
@@ -293,9 +294,9 @@ def test_chinese_gloss_in_brackets_is_not_read(text, expected):
 
 @pytest.mark.parametrize("text,expected", [
     ("（中文：早上好！）", ""),
-    ("「ばか（笨蛋）」", "「ばか」"),
+    ("「ばか（笨蛋）」", "ばか"),
     ("（おはよう）（早上好）", "おはよう"),
-    ("「（大丈夫）」", "「大丈夫」"),
+    ("「（大丈夫）」", "大丈夫"),
     ("（微笑んで）（秘密）", "秘密"),
     ("【ため息】（大丈夫）", "大丈夫"),
     ("[sigh]（誰？）", "誰？"),
@@ -305,12 +306,67 @@ def test_gloss_drop_only_applies_after_spoken_text_unless_labeled(text, expected
     assert normalize_japanese_for_tts(text) == expected
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("うう>_<", "うう"),
+    ("にゃん＞＜", "にゃん"),
+    ("やだ><恥ずかしい", "やだ恥ずかしい"),
+    ("ばか＞//＜", "ばか"),
+    ("えへへ^^", "えへへ"),
+    ("うん^_^;", "うん"),
+    ("ありがと＾ω＾！", "ありがと！"),
+    ("うぅ…T_T", "うぅ…"),
+    ("ふぇぇ;;", "ふぇぇ"),
+    ("3>2だよ", "3>2だよ"),
+    ("<小声>ばか", "<小声>ばか"),
+    ("やったね！www^^", "やったね！"),
+    ("マジかw;;", "マジか"),
+    ("やだ>_<www", "やだ"),
+    (">_< www", ""),
+    ("ＴＥＳＴ＿ＴＩＭＥ", "ＴＥＳＴ＿ＴＩＭＥ"),
+])
+def test_bare_emoticon_is_not_read(text, expected):
+    """An emoticon without brackets has no reading; GPT-SoVITS would get >, <, ^, _ or ; as unknown tokens."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("＊照れ＊ばか", "ばか"),
+    ("＊ため息＊もう知らない！", "もう知らない！"),
+    ("＊本当に＊嬉しい！", "本当に嬉しい！"),
+])
+def test_fullwidth_asterisk_action_is_not_read(text, expected):
+    """A Chinese keyboard types ＊ for *; ＊照れ＊ is the same action cue as *照れ*."""
+    assert normalize_japanese_for_tts(text) == expected
+
+
+def test_fullwidth_asterisk_action_sets_the_emotion():
+    from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue, extract_bracketed_emotion
+    from galgame2voice.services.streaming_parser import StreamingBilingualParser
+
+    assert extract_stage_directions_and_emotion("＊照れ＊ばか")[1] == extract_stage_directions_and_emotion("*照れ*ばか")[1]
+    assert extract_bracketed_emotion("＊ため息＊もう知らない！") == ("sad", "もう知らない！")
+    assert detect_emotion_cue("", "＊ため息＊もう知らない！") == "sad"
+    assert classify_emotion("才不是", "＊照れ＊ばか") == "shy"
+
+    parser = StreamingBilingualParser()
+    parser.feed_chunk('{"lines": [{"zh": "我不管了！", "ja": "＊ため息＊もう知らない！"}]}')
+    parser.finalize()
+    assert parser.normalized_lines()[0]["emotion"] == "sad"
+
+
+def test_single_fullwidth_asterisk_in_title_does_not_pair_with_ascii_or_bracket_cue():
+    assert normalize_japanese_for_tts("千恋＊万花が好き！*照れ*") == "せんれんばんかが好き！"
+    assert extract_stage_directions_and_emotion("千恋＊万花が好き！*照れ*") == ("千恋＊万花が好き！", "shy")
+    assert extract_stage_directions_and_emotion("千恋＊万花の笑顔が好き（ため息）") == ("千恋＊万花の笑顔が好き", "sad")
+
+
 def test_laugh_w_cleaning_runs_after_kaomoji_and_respects_boundaries():
     """Laugh w cleaning handles trailing kaomoji, long vowel/punctuation boundaries, and preserves www domains."""
     assert normalize_japanese_for_tts("やったね！www (≧ω≦)") == "やったね！"
     assert normalize_japanese_for_tts("すげーwww マジで！") == "すげー マジで！"
     assert normalize_japanese_for_tts("えっ！？www ちょっと待って！") == "えっ！？ ちょっと待って！"
-    assert normalize_japanese_for_tts("www～") == "～"
+    # The laugh goes; the wave dash left alone after it has no word to draw out.
+    assert normalize_japanese_for_tts("www～") == ""
     assert normalize_japanese_for_tts("詳しくは www.example.com を見てね") == "詳しくは www.example.com を見てね"
     assert normalize_japanese_for_tts("awww!") == "awww!"
     assert normalize_japanese_for_tts("www123") == "www123"
@@ -438,9 +494,62 @@ def test_kaomoji_arms_are_not_read_aloud(text, expected):
     assert normalize_japanese_for_tts(text) == expected
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("乃愛《のあ》だよ", "のあだよ"), ("｜乃愛《のあ》", "のあ"), ("|乃愛《のあ》だよ", "のあだよ"),
+    ("本気《マジ》で？", "マジで？"), ("生徒会長｜白雪《しらゆき》さん", "生徒会長しらゆきさん"), ("「今日《きょう》は」", "きょうは"),
+])
+def test_web_novel_ruby_is_read_once(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+def test_ruby_shorter_than_its_kanji_run_keeps_the_kanji():
+    # Without ｜ the base is the whole kanji run, so a short reading only drops the ruby.
+    assert normalize_japanese_for_tts("生徒会長白雪《しらゆき》") == "生徒会長白雪"
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("待って（まって）", "まって"), ("行こう（いこう）", "いこう"), ("好き（すき）……だよ", "すき……だよ"), ("可愛い（かわいい）ね", "かわいいね"),
+])
+def test_furigana_over_a_word_with_okurigana_is_read_once(text, spoken):
+    assert normalize_japanese_furigana(text) == spoken
+
+
+@pytest.mark.parametrize("text", ["大好き（すき）", "私は待って（ずっと）いた"])
+def test_a_bracket_that_does_not_cover_the_okurigana_is_left_alone(text):
+    assert normalize_japanese_furigana(text) == text
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("ねぇ〜♪", "ねぇー"), ("うん♡", "うん"), ("★大好き★", "大好き"), ("ありがとう///", "ありがとう"),
+    ("えへへ😊", "えへへ"), ("ハート❤️", "ハート"), ("えっと///その", "えっと、その"), ("大好き♪ずっと一緒だよ", "大好き、ずっと一緒だよ"),
+    ("ごめんね🙇‍♀️許して", "ごめんね、許して"), ("❤️‍🔥", ""),
+    ("お兄♡", "おにい"), ("お兄♡大好き", "おにい、大好き"),
+    ("やったねwww😊", "やったね"), ("おはよ…zzz💤", "おはよ…"), ("www😊", ""), ("zzz💤", ""),
+    ("大好き ♪ ♡ ずっと", "大好き 、 ずっと"), ("大好き ♪ !", "大好き !"),
+    ("ねぇ〜♪ずっと一緒だよ", "ねぇー、ずっと一緒だよ"), ("えー///恥ずかしい", "えー、恥ずかしい"),
+])
+def test_symbols_with_no_reading_are_not_sent_to_the_voice(text, spoken):
+    out = normalize_japanese_for_tts(text)
+    assert out == spoken
+    assert normalize_japanese_for_tts(out) == out
+
+
+def test_laugh_or_sleep_mark_with_emoji_is_not_vocal():
+    from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
+
+    assert not TtsStreamPipeline.is_vocal_sentence("www😊")
+    assert not TtsStreamPipeline.is_vocal_sentence("zzz💤")
+
+
+@pytest.mark.parametrize("text,spoken", [("1/2", "1/2"), ("天使☆騒々", "てんしさわぎ"), ("さあ、行こう！", "さあ、行こう！")])
+def test_text_without_decoration_is_unchanged(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
 def test_a_heart_mark_or_gesture_sound_in_brackets_is_not_voiced():
     assert normalize_japanese_for_tts("お兄ちゃん（はぁと）") == "お兄ちゃん"
-    assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "「知らない！」"
+    # The quote marks are not voiced either.
+    assert normalize_japanese_for_tts("「（ぷいっ）知らない！」") == "知らない！"
     assert normalize_japanese_for_tts("（ジーッ）……何？") == "……何？"
     assert normalize_japanese_for_tts("（もじもじ）あの、ね") == "あの、ね"
     # A sound inside a longer spoken bracket is still read.
@@ -493,6 +602,14 @@ def test_a_bracketed_line_that_is_speech_is_still_voiced(text):
     ("（驚）本当？", "本当？"), ("ありがとう（嬉）", "ありがとう"), ("そっか（悲…）", "そっか"),
 ])
 def test_a_one_kanji_mood_mark_in_brackets_is_not_voiced(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
+
+
+@pytest.mark.parametrize("text,spoken", [
+    ("見て（うなずいて）言った", "見て言った"),
+    ("好き（ためいき）", "好き"),
+])
+def test_stage_cue_after_okurigana_keeps_preceding_word(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
 
@@ -677,3 +794,14 @@ def test_punctuated_or_emphasized_scene_label_words_stay_voiced(text, spoken):
 def test_punctuated_or_emphasized_look_cues_stay_voiced(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
+
+@pytest.mark.parametrize("text,spoken", [
+    ("私と（ずっと）いてね", "私とずっといてね"),
+    ("本当は（じつは）嬉しかった", "本当はじつは嬉しかった"),
+    ("先生に（ほんとに）感謝してる", "先生にほんとに感謝してる"),
+    ("今日も（いつも）ありがとう", "今日もいつもありがとう"),
+    ("今日から（これから）よろしくね", "今日からこれからよろしくね"),
+    ("駅まで（ここまで）来てくれたの？", "駅までここまで来てくれたの？"),
+])
+def test_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
+    assert normalize_japanese_for_tts(text) == spoken
