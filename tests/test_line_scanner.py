@@ -399,6 +399,29 @@ def test_validate_line_normalizes_emotion_case_and_spacing() -> None:
     assert not issues
 
 
+@pytest.mark.parametrize(("act", "expected"), [
+    ({"motion": "head_shake"}, {"motion": "head-shake"}),
+    ({"motion": "Lean In"}, {"motion": "lean-in"}),
+    ({"motion": " Nod "}, {"motion": "nod"}),
+    ({"move": "Approach"}, {"move": "approach"}),
+    ({"move": "close-up"}, {"move": "closeup"}),
+    ({"move": "close_up"}, {"move": "closeup"}),
+    ({"fx": "Heart"}, {"fx": "heart"}),
+    ({"fx": ["heart"]}, {"fx": "heart"}),
+    ({"fx": ["glow", "Sparkle"]}, {"fx": "sparkle"}),
+    ({"motion": ["nod"]}, {"motion": "nod"}),
+    ({"move": ["approach"]}, {"move": "approach"}),
+    ({"fx": []}, {"fx": None}),
+    ({"blush": "true"}, {"blush": True}),
+    ({"blush": "False"}, {"blush": False}),
+])
+def test_validate_line_reads_act_words_in_other_spellings(act, expected) -> None:
+    line, issues = validate_line({"zh": "嗯。", "ja": "うん。", "emotion": "happy", "act": act})
+    assert line is not None
+    assert line.act == expected
+    assert not issues
+
+
 def test_unescaped_quotes_in_zh_whole_and_chunked() -> None:
     text = FIXTURES["unescaped_quotes"]
 

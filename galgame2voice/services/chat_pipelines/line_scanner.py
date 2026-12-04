@@ -85,6 +85,22 @@ def _strip_markdown_bold(text: str) -> str:
     return _RE_MARKDOWN_BOLD.sub(lambda m: m.group(0) if m.group(1) is None else m.group(1), text)
 
 
+def _act_word(value: Any, allowed: tuple[str, ...]) -> Any:
+    """Reads Head_Shake, lean in or close-up as head-shake, lean-in and closeup.
+
+    A list such as ["heart"] gives its first allowed word, and an empty list gives None.
+    """
+    if isinstance(value, list):
+        if not value:
+            return None
+        words = [_act_word(item, allowed) for item in value if isinstance(item, str)]
+        return next((word for word in words if word in allowed), value)
+    if not isinstance(value, str):
+        return value
+    word = re.sub(r"[\s_]+", "-", value.strip().lower())
+    return "closeup" if word == "close-up" else word
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -161,21 +177,26 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
                     else:
                         issues.append(f"invalid act pose: {v!r}")
                 elif k == "motion":
+                    v = _act_word(v, MOTIONS)
                     if v is None or v in MOTIONS:
                         act["motion"] = v
                     else:
                         issues.append(f"invalid act motion: {v!r}")
                 elif k == "move":
+                    v = _act_word(v, MOVES)
                     if isinstance(v, str) and v in MOVES:
                         act["move"] = v
                     else:
                         issues.append(f"invalid act move: {v!r}")
                 elif k == "blush":
+                    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                        v = v.strip().lower() == "true"
                     if isinstance(v, bool):
                         act["blush"] = v
                     else:
                         issues.append(f"invalid act blush: {v!r}")
                 elif k == "fx":
+                    v = _act_word(v, FX)
                     if v is None or v in FX:
                         act["fx"] = v
                     else:
