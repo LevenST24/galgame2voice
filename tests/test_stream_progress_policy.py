@@ -89,21 +89,35 @@ async def test_successful_voice_job_keeps_its_audio_metadata():
     assert result["index"] == 2 and result["audio_url"] == "/audio/cache/synthetic.wav"
 
 
-async def test_worker_announces_voice_work_before_waiting_for_inference(tmp_path):
-    entered, release = asyncio.Event(), asyncio.Event()
-    async def synthesize(*args, **kwargs):
-        entered.set()
-        await release.wait()
-        return "/audio/synthetic.wav", tmp_path / "synthetic.wav", 32
-    coordinator = coordinator_for(tmp_path, synthesize)
+def _queued_line(coordinator, zh, emotion):
     run = coordinator._init_stream_run()
-    line = {"index": 0, "zh": "你好。", "ja": "こんにちは。", "emotion": "gentle", "act": {}}
+    line = {"index": 0, "zh": zh, "ja": "こんにちは。", "emotion": emotion, "act": {}}
     run.lines.append(line)
     run.chunk_line_map[0] = 0
     run.chunk_results[0] = {"settled": False, "chunk": None, "error": None}
     coordinator._line_audio_state(run, 0).update(sealed=True, pending=1)
-    await run.tts_queue.put(line)
-    await run.tts_queue.put(None)
+    run.tts_queue.put_nowait(line)
+    run.tts_queue.put_nowait(None)
+    return run
+
+
+def _drain(run):
+    events = []
+    while not run.event_queue.empty():
+        events.append(run.event_queue.get_nowait())
+    return [event for event in events if isinstance(event, dict)]
+
+
+async def test_worker_announces_voice_work_before_waiting_for_inference(tmp_path):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def synthesize(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return "/audio/synthetic.wav", tmp_path / "synthetic.wav", 32
+
+    coordinator = coordinator_for(tmp_path, synthesize)
+    run = _queued_line(coordinator, "你好。", "gentle")
     task = asyncio.create_task(coordinator._tts_worker(run))
     try:
         await entered.wait()
@@ -111,12 +125,9 @@ async def test_worker_announces_voice_work_before_waiting_for_inference(tmp_path
         assert event == {"event": "voice_job", "data": {"index": 0, "status": "started"}}
         release.set()
         await asyncio.wait_for(task, 1)
-        events = []
-        while not run.event_queue.empty():
-            events.append(run.event_queue.get_nowait())
-        finished = {"event": "voice_job", "data": {"index": 0, "status": "finished"}}
-        assert finished in events
-        assert any(isinstance(item, dict) and item["event"] == "audio_chunk" for item in events)
+        events = _drain(run)
+        assert {"event": "voice_job", "data": {"index": 0, "status": "finished"}} in events
+        assert any(item["event"] == "audio_chunk" for item in events)
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -124,23 +135,14 @@ async def test_worker_announces_voice_work_before_waiting_for_inference(tmp_path
 
 async def test_expired_voice_job_settles_the_line_instead_of_aborting_the_reply(tmp_path, monkeypatch):
     monkeypatch.setattr(tts_pipeline, "TTS_JOB_TIMEOUT_SECONDS", 0.02)
+
     async def synthesize(*args, **kwargs):
         await asyncio.Event().wait()
+
     coordinator = coordinator_for(tmp_path, synthesize)
-    run = coordinator._init_stream_run()
-    line = {"index": 0, "zh": "文字保留", "ja": "こんにちは。", "emotion": "neutral", "act": {}}
-    run.lines.append(line)
-    run.chunk_line_map[0] = 0
-    run.chunk_results[0] = {"settled": False, "chunk": None, "error": None}
-    coordinator._line_audio_state(run, 0).update(sealed=True, pending=1)
-    await run.tts_queue.put(line)
-    await run.tts_queue.put(None)
+    run = _queued_line(coordinator, "文字保留", "neutral")
     await asyncio.wait_for(coordinator._tts_worker(run), 1)
-    events = []
-    while not run.event_queue.empty():
-        event = run.event_queue.get_nowait()
-        if isinstance(event, dict):
-            events.append(event)
+    events = _drain(run)
     assert not any(event["event"] == "error" for event in events)
     result = next(event["data"] for event in events if event["event"] == "line_audio")
     assert result["line"] == 0 and result["status"] == "failed"

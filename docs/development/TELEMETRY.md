@@ -50,7 +50,7 @@
 
 - `tests/test_settings_telemetry.mjs`：关闭、后台隐藏、重新打开、迟到数据、定时器以及引擎卡独立更新。
 - `tests/test_telemetry_ownership.py`：目录与 GPU 并发复用、取消隔离、缓存计时与容量、失败重试、数据库元数据不阻塞及应用关闭顺序。
-- `tests/test_async_task_cleanup.py`：最低支持运行时、重复取消、失败任务的同组清理和异常回收。
+- `tests/test_stream_shutdown.py`（异步任务清理部分）：最低支持运行时、重复取消、失败任务的同组清理和异常回收。
 - `tests/test_gpu_status_budget.py`：原生查询失败、框架正在初始化时禁止冷导入，以及复用采样和未知精度语义。
 - `tests/test_telemetry_ownership_browser.py`：真实浏览器 GET 被中止，慢诊断期间引擎卡已在线，重新打开后旧数据不能回写；覆盖桌面尺寸。
 - `tests/test_engine_status_browser.py`：兼容原有启动、短暂探测故障及重启响应丢失流程，未确认提示不能被周期刷新抹掉。

@@ -4,7 +4,7 @@ import asyncio
 import json
 from typing import Any, AsyncIterator, List, Optional
 
-import pytest
+from unittest.mock import AsyncMock
 
 from galgame2voice.adapters.base import BaseLLMAdapter, ChatMessage, LLMResponse, TestResult
 from galgame2voice.services.chat_service import ChatService
@@ -42,27 +42,12 @@ class MockStreamingLLMAdapter(BaseLLMAdapter):
         return ["mock-chat"]
 
 
-class TestChatServiceM4:
-    """Tests pre-lock stream cancellation for ChatService."""
-
-    @pytest.mark.asyncio
-    async def test_chat_service_cancellation(self, temp_db_path, mock_gpt_sovits, tmp_path):
-        client = GptSovitsClient(server=mock_gpt_sovits)
-        tts_service = TtsService(client=client, audio_dir=tmp_path)
-        chat_service = ChatService(tts_service=tts_service, db_path=temp_db_path)
-
-        mock_adapter = MockStreamingLLMAdapter(stream_chunks=["chunk1", "chunk2", "chunk3", "chunk4"])
-
-        async def _mock_adapter(*args, **kwargs):
-            return (mock_adapter, "mock-chat")
-
-        chat_service._get_active_llm_adapter = _mock_adapter
-
-        cancel_ev = asyncio.Event()
-        cancel_ev.set()  # Cancel immediately
-
-        events = []
-        async for ev in chat_service.stream_chat(prompt="Hello", session_id="test-cancel", cancel_event=cancel_ev):
-            events.append(ev)
-
-        assert len(events) == 0
+async def test_chat_service_cancellation(temp_db_path, mock_gpt_sovits, tmp_path):
+    """A stream cancelled before it takes the turn lock yields nothing."""
+    chat_service = ChatService(tts_service=TtsService(client=GptSovitsClient(server=mock_gpt_sovits), audio_dir=tmp_path),
+                               db_path=temp_db_path)
+    adapter = MockStreamingLLMAdapter(stream_chunks=["chunk1", "chunk2", "chunk3", "chunk4"])
+    chat_service._get_active_llm_adapter = AsyncMock(return_value=(adapter, "mock-chat"))
+    cancel_ev = asyncio.Event()
+    cancel_ev.set()
+    assert [ev async for ev in chat_service.stream_chat(prompt="Hello", session_id="test-cancel", cancel_event=cancel_ev)] == []

@@ -1,30 +1,17 @@
-"""Hardened permanent tests for audio snapshot status invariants under normal and early-exit conditions.
+"""Audio snapshot status on cancel: finished audio stays ready, errors stay failed, non-vocal is skipped.
 
-Verifies:
-1. Completed, sealed, pending=0 audio without errors is preserved as status='ready' even if
-   cancel/early-exit happens before the line_audio SSE event is emitted.
-   Verifies that the ready chunk resolves to a non-empty valid synthetic WAV file on disk with
-   expected PCM header parameters and frame count.
-2. Unsealed or still-pending audio remains status='failed' on cancel.
-3. Audio with errors remains status='failed' on cancel.
-4. Normal completion correctly maps vocal lines to 'ready' and non-vocal lines to 'skipped'.
-5. Non-vocal line settled before cancel records status='skipped', not 'failed'.
-6. Direct invariant matrix: ready requires sealed=True, pending=0, errors=[], chunks non-empty.
-
-All stream consumption and asynchronous event waits are strictly bounded (2-5s per step)
-with timeout-safe cleanup, preventing any potential 2400s hang in CI/regression harnesses.
+Every stream step and wait is bounded (3s) with timeout-safe cleanup so a stall fails fast.
 """
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 import struct
 from types import SimpleNamespace
-from typing import Any, Callable
 from unittest.mock import AsyncMock
 import uuid
 import wave
+
 import pytest
 
 from galgame2voice.database import crud
@@ -35,89 +22,62 @@ from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoord
 DEFAULT_FRAME_COUNT = 80
 
 
-def create_synthetic_wav(directory: Path, prefix: str = "chunk", frame_count: int = DEFAULT_FRAME_COUNT) -> Path:
-    """Creates a tiny valid, non-empty PCM WAV file with actual audio frames using stdlib wave."""
+def create_synthetic_wav(directory, prefix="chunk", frame_count=DEFAULT_FRAME_COUNT):
     directory.mkdir(parents=True, exist_ok=True)
     wav_path = directory / f"{prefix}_{uuid.uuid4().hex[:8]}.wav"
     with wave.open(str(wav_path), "wb") as wf:
-        wf.setnchannels(1)      # mono
-        wf.setsampwidth(2)      # 16-bit
-        wf.setframerate(44100)  # 44.1 kHz
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
         wf.writeframes(struct.pack(f"<{frame_count}h", *(0 for _ in range(frame_count))))
     return wav_path
 
 
-def read_wav_properties(path: Path) -> tuple[int, int, int]:
-    """Inspects a WAV file on disk using stdlib wave and returns (nchannels, sampwidth, nframes)."""
+def read_wav_properties(path):
     with wave.open(str(path), "rb") as wf:
         return wf.getnchannels(), wf.getsampwidth(), wf.getnframes()
 
 
-async def consume_stream_bounded(
-    stream: Any,
-    *,
-    until_predicate: Callable[[dict[str, Any], list[dict[str, Any]]], bool] | None = None,
-    timeout: float = 3.0,
-    close_on_exit: bool = True,
-) -> list[dict[str, Any]]:
-    """Consumes coordinator stream with a per-step timeout and bounded cleanup.
-
-    Fails quickly if the stream or coordinator stalls instead of hanging.
-    """
-    events: list[dict[str, Any]] = []
+async def consume_stream_bounded(stream, *, until_line0=False, close_on_exit=True):
+    events = []
     try:
         while True:
             try:
-                ev = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
-                events.append(ev)
-                if until_predicate and until_predicate(ev, events):
-                    break
+                ev = await asyncio.wait_for(stream.__anext__(), timeout=3.0)
             except StopAsyncIteration:
+                break
+            events.append(ev)
+            if until_line0 and ev.get("event") == "line" and ev.get("data", {}).get("index") == 0:
                 break
     finally:
         if close_on_exit:
-            await asyncio.wait_for(stream.aclose(), timeout=timeout)
+            await asyncio.wait_for(stream.aclose(), timeout=3.0)
     return events
 
 
 @pytest.fixture
-async def coordinator_setup(tmp_path: Path):
+async def coordinator_setup(tmp_path):
     database = tmp_path / "test_snapshot.db"
     await init_db(database)
     async with get_db(database) as conn:
-        user_msg = await crud.add_message(
-            conn,
-            MessageCreate(session_id="snap_session", role="user", content_chinese="你好"),
-        )
+        user_msg = await crud.add_message(conn, MessageCreate(session_id="snap_session", role="user", content_chinese="你好"))
 
-    def make_coordinator(*, tokens_fn, synthesize_fn, cancel_event=None, reply_format="lines"):
-        tts = SimpleNamespace(
-            audio_dir=tmp_path,
-            synthesize_to_file=AsyncMock(side_effect=synthesize_fn),
-        )
+    def make_coordinator(*, tokens_fn, synthesize_fn, cancel_event):
         coord = StreamCoordinator(
-            adapter=SimpleNamespace(stream_chat=tokens_fn, api_key="synthetic_key"),
-            messages=[],
-            model_name="test_model",
-            actual_provider_id="synthetic_provider",
-            session_id="snap_session",
-            prompt="你好",
-            user_msg=user_msg,
-            tts_service=tts,
-            db_path=str(database),
-            metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
+            adapter=SimpleNamespace(stream_chat=tokens_fn, api_key="synthetic_key"), messages=[],
+            model_name="test_model", actual_provider_id="synthetic_provider", session_id="snap_session", prompt="你好",
+            user_msg=user_msg, tts_service=SimpleNamespace(audio_dir=tmp_path, synthesize_to_file=AsyncMock(side_effect=synthesize_fn)),
+            db_path=str(database), metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
             affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(return_value={"emotion": "gentle"})),
-            concat_wav_fn=lambda *args: True,
-            cancel_event=cancel_event,
-            reply_format=reply_format,
+            concat_wav_fn=lambda *args: True, cancel_event=cancel_event, reply_format="lines",
         )
-        return coord, tts, database
+        return coord, database
 
     return make_coordinator
 
 
-def _make_lines_tokens(*pairs: tuple[str, str], cancel_event: asyncio.Event):
-    """Builds an async token stream yielding lines-format JSON and waiting for cancel."""
+def _make_lines_tokens(*pairs, cancel_event):
+    """Lines-format JSON that then waits for cancel."""
 
     async def tokens(*args, **kwargs):
         yield '{"lines": ['
@@ -133,85 +93,42 @@ def _make_lines_tokens(*pairs: tuple[str, str], cancel_event: asyncio.Event):
     return tokens
 
 
-async def _get_assistant_messages(database: Path) -> list[Any]:
-    """Fetches persisted assistant messages for snap_session from SQLite."""
-    async with get_db(database) as conn:
-        messages = await crud.get_recent_messages(conn, "snap_session")
-        return [m for m in messages if m.role == "assistant"]
-
-
-async def _run_cancel_stream(
-    coordinator_setup,
-    tokens_fn,
-    synthesize_fn,
-    cancel_event: asyncio.Event,
-    *,
-    line0_announced: asyncio.Event | None = None,
-    match_index0: bool = False,
-    cancel_after_line: bool = True,
-) -> list[Any]:
-    """Runs a coordinator stream until a line event, triggers cancel, drains, and returns assistant messages."""
-    coord, _, database = coordinator_setup(
-        tokens_fn=tokens_fn,
-        synthesize_fn=synthesize_fn,
-        cancel_event=cancel_event,
-        reply_format="lines",
-    )
-    until_predicate = (
-        (lambda ev, _: ev.get("event") == "line" and ev.get("data", {}).get("index") == 0)
-        if match_index0
-        else (lambda ev, _: ev.get("event") == "line")
-    )
+async def _run_until_line0_then_drain(coord, database, after_line0):
     stream = coord.stream()
     try:
-        events = await consume_stream_bounded(stream, until_predicate=until_predicate, timeout=3.0, close_on_exit=False)
-        if line0_announced is not None:
-            line0_announced.set()
-        if cancel_after_line:
-            cancel_event.set()
-        events.extend(await consume_stream_bounded(stream, timeout=3.0, close_on_exit=True))
+        events = await consume_stream_bounded(stream, until_line0=True, close_on_exit=False)
+        assert any(e.get("event") == "line" for e in events), "Line 0 should be announced"
+        await after_line0()
+        await consume_stream_bounded(stream)
     finally:
         await asyncio.wait_for(stream.aclose(), timeout=3.0)
-    return await _get_assistant_messages(database)
+    async with get_db(database) as conn:
+        assistant_msgs = [m for m in await crud.get_recent_messages(conn, "snap_session") if m.role == "assistant"]
+    assert len(assistant_msgs) == 1, "Assistant partial message should be persisted"
+    return assistant_msgs[0].lines
 
 
-@pytest.mark.asyncio
-async def test_completed_unemitted_audio_is_ready_on_cancel(coordinator_setup, tmp_path: Path):
-    """When a line's audio is fully synthesized before cancel but line_audio SSE frame
-
-    was not emitted, early exit snapshot must record status='ready', not 'failed'.
-    Also verifies the ready chunk resolves to a non-empty valid synthetic WAV file on disk.
-    """
-    cancel_event = asyncio.Event()
-    line0_announced = asyncio.Event()
-    chunk0_settled = asyncio.Event()
-    created_wav_path: Path | None = None
-
+async def test_completed_unemitted_audio_is_ready_on_cancel(coordinator_setup, tmp_path):
+    """Audio fully synthesized before cancel, whose line_audio frame was never sent, is persisted ready."""
+    cancel_event, line0_announced, chunk0_settled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    created_wav_path = None
     tokens = _make_lines_tokens(("第一句。", "一番です。"), ("第二句。", "二番です。"), cancel_event=cancel_event)
 
     async def synth_mock(sentence, **kwargs):
         nonlocal created_wav_path
         if "一番" in sentence:
             await asyncio.wait_for(line0_announced.wait(), timeout=3.0)
-            prefix = kwargs.get("filename_prefix", "chunk_0")
-            created_wav_path = create_synthetic_wav(tmp_path, prefix)
+            created_wav_path = create_synthetic_wav(tmp_path, kwargs.get("filename_prefix", "chunk_0"))
             return f"/audio/{created_wav_path.name}", created_wav_path, {}
-        # Line 1 is cancelled or pending
-        try:
+        try:  # Line 1 is cancelled or pending
             await asyncio.wait_for(cancel_event.wait(), timeout=3.0)
             wav_1 = create_synthetic_wav(tmp_path, "chunk_1")
             return f"/audio/{wav_1.name}", wav_1, {}
         except (asyncio.TimeoutError, asyncio.CancelledError) as err:
             raise asyncio.CancelledError() from err
 
-    coord, _, database = coordinator_setup(
-        tokens_fn=tokens,
-        synthesize_fn=synth_mock,
-        cancel_event=cancel_event,
-        reply_format="lines",
-    )
-
-    # Cancel exactly after line 0 is settled so line_audio SSE cannot be emitted
+    coord, database = coordinator_setup(tokens_fn=tokens, synthesize_fn=synth_mock, cancel_event=cancel_event)
+    # Cancel exactly after line 0 is settled so its line_audio SSE cannot be emitted.
     orig_settle = coord._settle_chunk
 
     def settle_and_cancel(run, chunk_index, **kwargs):
@@ -223,95 +140,53 @@ async def test_completed_unemitted_audio_is_ready_on_cancel(coordinator_setup, t
 
     coord._settle_chunk = settle_and_cancel
 
-    stream = coord.stream()
-    events = []
-    try:
-        # 1. Read bounded stream until line 0 is announced
-        events.extend(await consume_stream_bounded(
-            stream,
-            until_predicate=lambda ev, _: ev.get("event") == "line" and ev.get("data", {}).get("index") == 0,
-            timeout=3.0,
-            close_on_exit=False,
-        ))
-        assert any(e.get("event") == "line" for e in events), "Line 0 should be announced"
+    async def after_line0():
         line0_announced.set()
-
-        # 2. Wait until chunk 0 has been settled into line_audio_state and cancel triggered
         await asyncio.wait_for(chunk0_settled.wait(), timeout=3.0)
 
-        # 3. Drain remaining events (e.g. done event with truncated=True) with strict timeout
-        events.extend(await consume_stream_bounded(stream, timeout=3.0, close_on_exit=True))
-    finally:
-        await asyncio.wait_for(stream.aclose(), timeout=3.0)
-
-    # Read SQLite to check the persisted partial message
-    assistant_msgs = await _get_assistant_messages(database)
-    assert len(assistant_msgs) == 1, "Assistant partial message should be persisted"
-    persisted_lines = assistant_msgs[0].lines
+    persisted_lines = await _run_until_line0_then_drain(coord, database, after_line0)
     assert persisted_lines is not None and len(persisted_lines) >= 1
-
     line0 = persisted_lines[0]
-    # Line 0 audio was fully synthesized (chunks populated, pending=0, sealed=True, errors=[]).
-    # It must be recorded as 'ready', never 'failed'.
     assert line0["audio"]["chunks"], "Line 0 should have chunks"
-    assert line0["audio"]["status"] == "ready", (
-        f"Line 0 status was '{line0['audio']['status']}', expected 'ready' "
-        "because its audio was fully synthesized before cancel."
-    )
-
-    # Verify persisted ready chunk resolves to the real created non-empty WAV file on disk
-    chunk0 = line0["audio"]["chunks"][0]
-    audio_url = chunk0["audio_url"]
-    filename = audio_url.removeprefix("/audio/")
-    resolved_file = tmp_path / filename
+    assert line0["audio"]["status"] == "ready", f"Line 0 status was '{line0['audio']['status']}', expected 'ready'"
+    resolved_file = tmp_path / line0["audio"]["chunks"][0]["audio_url"].removeprefix("/audio/")
     assert await asyncio.to_thread(resolved_file.is_file), f"Expected audio file to exist on disk: {resolved_file}"
     if created_wav_path is not None:
         assert resolved_file.name == created_wav_path.name
-
-    nchannels, sampwidth, nframes = await asyncio.to_thread(read_wav_properties, resolved_file)
-    assert nchannels == 1, f"Expected mono audio (1 channel), got {nchannels}"
-    assert sampwidth == 2, f"Expected 16-bit PCM (sample width 2), got {sampwidth}"
-    assert nframes == DEFAULT_FRAME_COUNT, f"Expected {DEFAULT_FRAME_COUNT} frames, got {nframes}"
+    assert await asyncio.to_thread(read_wav_properties, resolved_file) == (1, 2, DEFAULT_FRAME_COUNT)
 
 
-@pytest.mark.asyncio
 async def test_audio_with_error_is_failed_on_cancel(coordinator_setup):
-    """Lines with synthesis errors must be marked failed even if cancelled later."""
-    cancel_event = asyncio.Event()
-    line0_announced = asyncio.Event()
-    tokens = _make_lines_tokens(("失败句。", "失败です。"), cancel_event=cancel_event)
+    cancel_event, line0_announced = asyncio.Event(), asyncio.Event()
 
     async def synth_mock(sentence, **kwargs):
         await asyncio.wait_for(line0_announced.wait(), timeout=3.0)
         cancel_event.set()
         raise RuntimeError("Synthetic synthesis failure")
 
-    assistant_msgs = await _run_cancel_stream(
-        coordinator_setup,
-        tokens,
-        synth_mock,
-        cancel_event,
-        line0_announced=line0_announced,
-        cancel_after_line=False,
-    )
-    assert len(assistant_msgs) == 1
-    line0 = assistant_msgs[0].lines[0]
-    assert line0["audio"]["status"] == "failed"
+    coord, database = coordinator_setup(tokens_fn=_make_lines_tokens(("失败句。", "失败です。"), cancel_event=cancel_event),
+                                        synthesize_fn=synth_mock, cancel_event=cancel_event)
+
+    async def after_line0():
+        line0_announced.set()
+
+    lines = await _run_until_line0_then_drain(coord, database, after_line0)
+    assert lines[0]["audio"]["status"] == "failed"
 
 
-@pytest.mark.asyncio
-async def test_nonvocal_line_is_skipped_on_cancel(coordinator_setup, tmp_path: Path):
-    """Non-vocal completed line before cancel records status='skipped', not 'failed'."""
+async def test_nonvocal_line_is_skipped_on_cancel(coordinator_setup, tmp_path):
     cancel_event = asyncio.Event()
-    tokens = _make_lines_tokens(("……", "……"), cancel_event=cancel_event)
 
     async def synth_mock(sentence, **kwargs):
         wav_path = create_synthetic_wav(tmp_path, "chunk_nonvocal")
         return f"/audio/{wav_path.name}", wav_path, {}
 
-    assistant_msgs = await _run_cancel_stream(coordinator_setup, tokens, synth_mock, cancel_event)
-    assert len(assistant_msgs) == 1
-    line0 = assistant_msgs[0].lines[0]
-    # Non-vocal line was settled with chunks=[] and errors=[] before cancel.
-    # It must be 'skipped', not 'failed'.
-    assert line0["audio"]["status"] == "skipped"
+    coord, database = coordinator_setup(tokens_fn=_make_lines_tokens(("……", "……"), cancel_event=cancel_event),
+                                        synthesize_fn=synth_mock, cancel_event=cancel_event)
+
+    async def after_line0():
+        cancel_event.set()
+
+    # Settled with chunks=[] and errors=[] before cancel: skipped, never failed.
+    lines = await _run_until_line0_then_drain(coord, database, after_line0)
+    assert lines[0]["audio"]["status"] == "skipped"

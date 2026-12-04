@@ -350,16 +350,20 @@ async def test_corrupt_or_truncated_wav_cache_is_discarded_and_recovers(temp_db_
     await mgr.aclose()
 
 
-@pytest.mark.asyncio
-async def test_touch_throttle_prunes_oldest_entries_above_hard_cap(temp_db_and_cache_dir):
-    db_path, cache_dir = temp_db_and_cache_dir
-    mgr = TtsCacheManager(cache_dir=cache_dir, db_path=db_path, max_mem_entries=32)
-    base_ts = time.time()
-    for i in range(129):
-        mgr._touch_throttle[f"fresh_{i}"] = base_ts - 10.0 + i * 0.01
-    assert mgr._throttle_touch("trigger_key") is True
-    assert "fresh_0" not in mgr._touch_throttle
-    assert "trigger_key" in mgr._touch_throttle
+def test_touch_throttle_hard_cap_prunes_oldest_fresh_entries(tmp_path):
+    """Under high key churn within 60s, the throttle map drops expired keys and prunes oldest fresh entries."""
+    mgr = TtsCacheManager(cache_dir=tmp_path / "cache", db_path=str(tmp_path / "tts.db"), max_mem_entries=32)
+    now = time.time()
+    mgr._touch_throttle["stale"] = now - 120.0
+    for i in range(132):
+        mgr._touch_throttle[f"k{i}"] = now - 10.0 + i * 0.01
+
+    assert mgr._throttle_touch("brand_new") is True
+    assert "stale" not in mgr._touch_throttle
+    assert "brand_new" in mgr._touch_throttle
     assert len(mgr._touch_throttle) == 129
-    assert mgr._throttle_touch("trigger_key") is False
-    await mgr.aclose()
+    for i in range(4):
+        assert f"k{i}" not in mgr._touch_throttle
+    for i in range(4, 132):
+        assert f"k{i}" in mgr._touch_throttle
+    assert mgr._throttle_touch("brand_new") is False
