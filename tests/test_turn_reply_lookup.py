@@ -243,3 +243,39 @@ async def test_retry_while_first_turn_in_flight_adopts_saved_reply(tmp_path):
             await first_task
         await first.aclose()
         await service.aclose()
+
+
+async def test_lookup_unanswered_after_process_restart(lookup_db):
+    """
+    The app was closed while a reply's voice was still being made: the question row was
+    committed at turn start and the reply row never was. No turn for the session runs in
+    this process, so the reply can never arrive and the lookup must not say 'pending'.
+    """
+    async with get_db(lookup_db) as conn:
+        user_msg = await crud.add_message(conn, MessageCreate(
+            session_id="sess_killed", role="user", content_chinese="你好"
+        ))
+
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        resp = await client.get(f"/api/chat/turn-reply?session_id=sess_killed&user_message_id={user_msg.id}")
+    assert resp.status_code == 200
+    assert resp.json() == {"session_id": "sess_killed", "user_message_id": user_msg.id, "status": "unanswered"}
+
+
+async def test_lookup_pending_while_turn_runs(lookup_db):
+    """A turn that still owns the session may yet commit its reply, so it stays 'pending'."""
+    from galgame2voice.services.chat_pipelines.turn_ownership import _turn_lock
+
+    async with get_db(lookup_db) as conn:
+        user_msg = await crud.add_message(conn, MessageCreate(
+            session_id="sess_live", role="user", content_chinese="你好"
+        ))
+
+    app = create_app()
+    lock = _turn_lock(lookup_db, "sess_live")
+    async with lock:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+            resp = await client.get(f"/api/chat/turn-reply?session_id=sess_live&user_message_id={user_msg.id}")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "pending"

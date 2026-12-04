@@ -119,7 +119,8 @@ def test_windows_file_in_use_permission_error_is_not_reported_as_no_permission(w
     ("upsert_session", "no such column: foo", "post", "/api/chat/sessions", {"id": "s_other", "title": "T"},
      500, "Internal Server Error"),
     ("create_voice_profile", "database is locked", "post", "/api/voice/profiles", VOICE_PAYLOAD, 503, DATABASE_BUSY_MESSAGE),
-    ("update_voice_profile", "database is locked", "put", "/api/voice/profiles/1", {"name": "新名称"}, 503, DATABASE_BUSY_MESSAGE),
+    # Renaming reads the voice first (to keep 404 for missing profiles before name-clash checks), so that read meets the lock.
+    ("get_voice_profile", "database is locked", "put", "/api/voice/profiles/1", {"name": "新名称"}, 503, DATABASE_BUSY_MESSAGE),
     # Deleting reads the voice first (to find a package folder), so that read meets the lock.
     ("get_voice_profile", "database is locked", "delete", "/api/voice/profiles/1", None, 503, DATABASE_BUSY_MESSAGE),
 ], ids=["settings-locked", "session-disk-full", "provider-update", "provider-create", "other-error-500",

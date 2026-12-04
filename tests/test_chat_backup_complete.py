@@ -2,6 +2,8 @@
 from contextlib import closing
 import json
 import sqlite3
+import wave
+from contextlib import closing
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -351,3 +353,81 @@ async def test_binding_without_settings_clears_character_name_hint(tmp_path, mon
         exported = (await client.get("/api/chat/export")).json()
     session = next(s for s in exported["sessions"] if s["id"] == session_id)
     assert "characterName" not in session
+
+
+async def test_browser_keeps_its_chat_id_when_it_puts_an_old_chat_on_a_new_install(tmp_path, monkeypatch):
+    """A new install folder starts an empty database; the browser still holds chats saved by the old one."""
+    db = await _init_backup_db(tmp_path, monkeypatch, "reinstall.db")
+    async with get_db(db) as conn, immediate_transaction(conn):
+        await conn.execute("INSERT INTO sessions(id, title) VALUES ('s_other', '别的对话')")
+        await conn.execute("INSERT INTO messages(session_id, role, content_chinese) VALUES ('s_other', 'user', '先说的')")
+    chat = {
+        "id": "s_mx1old_abc123", "title": "和芳乃的约定", "settings": {"voiceProfileId": 2, "temperature": 0.8},
+        "messages": [
+            {"role": "user", "content": "芳乃，明天一起去神社吧"},
+            {"role": "assistant", "content": "好的，我等你。", "japanese": "はい、待っています。"},
+        ],
+    }
+    async with _app_client() as client:
+        result = await client.post("/api/chat/import", json={"sessions": [chat]})
+        assert result.status_code == 200, result.text
+        assert result.json()["restored_sessions"] == []
+        history = (await client.get("/api/chat/history", params={"session_id": "s_mx1old_abc123"})).json()["messages"]
+        assert [m["content_chinese"] for m in history] == ["芳乃，明天一起去神社吧", "好的，我等你。"]
+        assert result.json()["message_ids"] == {"s_mx1old_abc123": [m["id"] for m in history]}
+        listed = (await client.get("/api/chat/sessions")).json()["sessions"]
+        row = next(s for s in listed if s["id"] == "s_mx1old_abc123")
+        assert row["voice_profile_id"] is None and row["settings"]["voiceProfileId"] is None
+        again = await client.post("/api/chat/import", json={"sessions": [chat]})
+        assert again.status_code == 409
+
+
+async def test_backup_from_before_a_pack_rename_finds_the_character_by_its_alias(tmp_path, monkeypatch):
+    from galgame2voice.database.models import VoiceProfileCreate
+    from galgame2voice.services import character_manager
+
+    db = await _init_backup_db(tmp_path, monkeypatch, "rename.db")
+    package = tmp_path / "characters" / "murasame"
+    package.mkdir(parents=True)
+    with wave.open(str(package / "gentle.wav"), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x01\x00" * 8000 * 4)
+    (package / "gpt.ckpt").write_bytes(b"x" * 5000)
+    (package / "sovits.pth").write_bytes(b"x" * 5000)
+    (package / "manifest.json").write_text(json.dumps({
+        "id": "murasame", "name": "ムラサメ", "aliases": ["丛雨"], "gpt_weights": "gpt.ckpt", "sovits_weights": "sovits.pth",
+        "emotions": {"gentle": {"audio": "gentle.wav", "text": "ご主人", "lang": "ja"}},
+    }, ensure_ascii=False), encoding="utf-8")
+    manager = character_manager.CharacterManager(tmp_path / "characters")
+    manager.discover_characters()
+    monkeypatch.setattr(character_manager, "get_character_manager", lambda *args: manager)
+    async with get_db(db) as conn:
+        murasame = await crud.create_voice_profile(
+            conn, VoiceProfileCreate(name="ムラサメ", gpt_weights_path="m.ckpt", sovits_weights_path="m.pth"),
+        )
+        for name in ("Anna", "ANNA"):
+            await crud.create_voice_profile(
+                conn, VoiceProfileCreate(name=name, gpt_weights_path="a.ckpt", sovits_weights_path="a.pth"),
+            )
+
+    def backup_session(session_id: str, character_name: str) -> dict:
+        return {"id": session_id, "title": "旧对话", "characterName": character_name,
+                "settings": {"voiceProfileId": None}, "messages": [{"role": "user", "content": "早上好"}]}
+
+    async with _app_client() as client:
+        response = await client.post("/api/chat/import", json={"sessions": [
+            backup_session("s_import_old_name", "丛雨"),
+            backup_session("s_import_ambiguous", "Anna"),
+            backup_session("s_import_default_name", "Default"),
+        ]})
+    assert response.status_code == 200, response.text
+    assert response.json()["restored_sessions"] == [{"id": "s_import_old_name", "voice_profile_id": murasame.id}]
+    with closing(sqlite3.connect(db)) as conn:
+        rows = dict(conn.execute("SELECT id, voice_profile_id FROM sessions WHERE id LIKE 's_import_%'").fetchall())
+    assert rows == {
+        "s_import_old_name": murasame.id,
+        "s_import_ambiguous": None,
+        "s_import_default_name": None,
+    }

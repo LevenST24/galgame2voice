@@ -129,6 +129,11 @@ def _voiced_service(database, tmp_path, *, truncated: bool = False) -> ChatServi
         yield VOICED_REPLY
 
     async def synthesize(sentence, **kwargs):
+        if truncated:
+            # Complete lines before a max-length cut finish voicing before the held error ends the turn.
+            path = tmp_path / f"{kwargs['filename_prefix']}.wav"
+            path.write_bytes(b"RIFF")
+            return f"/audio/{path.name}", path, {}
         await asyncio.Event().wait()  # local GPT-SoVITS is still making this line
 
     tts = SimpleNamespace(audio_dir=tmp_path, db_path=str(database),

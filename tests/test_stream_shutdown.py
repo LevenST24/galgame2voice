@@ -483,8 +483,13 @@ async def test_console_close_saves_the_reply_still_streaming(tmp_path, monkeypat
         await service.aclose()
 
 
-@pytest.mark.parametrize(("prompt", "reuses"), [("刚才的问题", True), ("另一个问题", False)])
-async def test_resending_a_question_left_unanswered_by_an_exit_reuses_its_row(tmp_path, prompt, reuses):
+@pytest.mark.parametrize(("prompt", "resend", "reuses"), [
+    ("刚才的问题", True, True),
+    # A new send that happens to repeat the text (「继续」) is a new question, not a resend.
+    ("刚才的问题", False, False),
+    ("另一个问题", True, False),
+])
+async def test_resending_a_question_left_unanswered_by_an_exit_reuses_its_row(tmp_path, prompt, resend, reuses):
     """A question whose turn died with the process is answered, not duplicated."""
     async def tokens(*args, **kwargs):
         yield '{"chinese": "这次回答了"}'
@@ -494,7 +499,7 @@ async def test_resending_a_question_left_unanswered_by_an_exit_reuses_its_row(tm
         left = await crud.add_message(conn, MessageCreate(
             session_id="exit", role="user", content_chinese="刚才的问题", content_japanese="", audio_url="", latency_ms=0,
         ))
-    stream = service.stream_chat(prompt, session_id="exit", cancel_event=asyncio.Event())
+    stream = service.stream_chat(prompt, session_id="exit", cancel_event=asyncio.Event(), resend=resend)
     try:
         events = await asyncio.wait_for(_consume(stream), 5)
         await service.aclose()
@@ -506,7 +511,8 @@ async def test_resending_a_question_left_unanswered_by_an_exit_reuses_its_row(tm
             assert rows[1][3] == left.id
         else:
             assert started["data"]["user_message_id"] != left.id
-            assert [(r[1], r[2]) for r in rows] == [("user", "刚才的问题"), ("user", "另一个问题"), ("assistant", "这次回答了")]
+            assert [(r[1], r[2]) for r in rows] == [("user", "刚才的问题"), ("user", prompt), ("assistant", "这次回答了")]
+            assert rows[2][3] == rows[1][0]
     finally:
         await stream.aclose()
         await service.aclose()
@@ -634,3 +640,22 @@ async def test_failed_owned_group_waits_for_sibling_cleanup():
         fail_now.set()
         release.set()
         await asyncio.gather(owner, *tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("body", [{}, {"resend": True}])
+async def test_chat_stream_passes_the_resend_flag_to_the_turn(monkeypatch, body):
+    """Only 「重新发送」 tells the turn it may answer the unanswered question row again."""
+    captured = {}
+
+    async def source():
+        yield {"event": "text", "data": {"delta_chinese": "synthetic"}}
+
+    def stream_chat(**kwargs):
+        captured.update(kwargs)
+        return source()
+
+    monkeypatch.setattr(chat_router, "get_chat_service", lambda: SimpleNamespace(stream_chat=stream_chat))
+    await chat_router.chat_stream_endpoint(
+        chat_router.ChatRequest(prompt="继续", session_id="resend-flag", **body), None,
+    )
+    assert captured["resend"] is body.get("resend", False)

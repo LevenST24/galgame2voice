@@ -25,10 +25,12 @@ RUN npm run build
 # ------------------------------------------------------------------------------
 FROM python:3.11-slim
 
-# Install system dependencies (ffmpeg for audio transcoding, curl for healthchecks)
+# Install system dependencies (ffmpeg for audio transcoding, curl for healthchecks,
+# tzdata so the TZ set in docker-compose.yml takes effect instead of falling back to UTC)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy uv binary from official Astral image for locked, reproducible dependency installation.

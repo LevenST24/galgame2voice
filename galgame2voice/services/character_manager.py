@@ -94,6 +94,16 @@ def format_shared_name_warning(valid_packages: list[CharacterPackage]) -> str | 
     return "".join(items) or None
 
 
+def format_duplicate_id_warning(groups: list[list[CharacterPackage]], skipped: bool) -> str:
+    """Chinese notice naming every folder whose manifest id clashes (also by case or width)."""
+    items = []
+    for group in groups:
+        folders = "".join(f"「{pkg.folder.name}」" for pkg in sorted(group, key=lambda p: p.folder.name))
+        items.append(f"角色包{folders}的 ID 都是 {group[0].id}")
+    held = "，这些角色包暂未加载" if skipped else ""
+    return f"{'；'.join(items)}{held}；请修改其中一个 manifest.json 中的 id，然后到「设置中心 → 角色与会话」点「扫描」。"
+
+
 class CharacterManager:
     """
     Singleton service that discovers character packages, validates manifests
@@ -159,6 +169,7 @@ class CharacterManager:
 
         discovered: list[CharacterPackage] = []
         invalid: list[CharacterPackage] = []
+        by_identity: dict[str, list[CharacterPackage]] = {}
 
         for item in target_dir.iterdir():
             if not item.is_dir():
@@ -169,8 +180,21 @@ class CharacterManager:
                 continue
 
             pkg = self._load_and_validate_package(item, manifest_path)
-            if pkg.id in packages:
-                raise DuplicateCharacterId(f"角色包 ID 重复：{pkg.id}；请修改 manifest.json 中的 id，然后到「设置中心 → 角色与会话」点「扫描」。")
+            by_identity.setdefault(identity_key(pkg.id), []).append(pkg)
+
+        clashes = [group for group in by_identity.values() if len(group) > 1]
+        duplicate_warning = None
+        if clashes:
+            # 热扫描保留上一次的目录；冷启动还没有目录可保留，先加载其余角色包。
+            duplicate_warning = format_duplicate_id_warning(clashes, skipped=not self._discovered)
+            if self._discovered:
+                raise DuplicateCharacterId(duplicate_warning)
+            logger.warning("%s", duplicate_warning)
+
+        for group in by_identity.values():
+            if len(group) > 1:
+                continue
+            pkg = group[0]
             packages[pkg.id] = pkg
             if pkg.is_valid:
                 discovered.append(pkg)
@@ -178,7 +202,7 @@ class CharacterManager:
                 invalid.append(pkg)
                 logger.warning(
                     "Character package '%s' at %s failed validation: %s",
-                    pkg.id, item, "; ".join(pkg.validation_errors)
+                    pkg.id, pkg.folder, "; ".join(pkg.validation_errors)
                 )
 
         invalid.sort(key=lambda pkg: pkg.folder.name)
@@ -193,7 +217,7 @@ class CharacterManager:
                 )
             )
             default_id = discovered_sorted[0].id
-        self._publish_catalog(target_dir, packages, default_id, invalid)
+        self._publish_catalog(target_dir, packages, default_id, invalid, duplicate_warning)
         return discovered
 
     def _publish_catalog(
@@ -202,9 +226,11 @@ class CharacterManager:
         packages: dict[str, CharacterPackage],
         default_id: str | None,
         invalid_packages: list[CharacterPackage],
+        duplicate_warning: str | None = None,
     ) -> None:
         identity_index = CharacterIndex(packages.values())
         warnings = (
+            duplicate_warning,
             format_invalid_package_warning(invalid_packages),
             format_shared_name_warning([pkg for pkg in packages.values() if pkg.is_valid]),
         )
@@ -281,8 +307,10 @@ class CharacterManager:
                 if wval:
                     if contains_traversal_payload(str(wval)):
                         errors.append(f"安全错误：「{wf}」包含路径穿越：{wval}")
-                    elif not pkg_container.resolve_weight_path(wf):
+                    elif not (weight_path := pkg_container.resolve_weight_path(wf)):
                         errors.append(f"安全错误：「{wf}」路径超出允许目录：{wval}")
+                    elif self._is_empty_file(weight_path):
+                        errors.append(f"「{wf}」模型文件是空的（0 字节），可能没复制完或解压失败，请重新复制或导入该角色包")
 
             self._validate_package_emotions(
                 pkg_container, manifest, errors, package_only=package_only
@@ -294,6 +322,17 @@ class CharacterManager:
             system_prompt=system_prompt,
             validation_errors=errors,
         )
+
+    @staticmethod
+    def _is_empty_file(path_str: str) -> bool:
+        """An interrupted copy or extract leaves a 0-byte weight file that the engine cannot load."""
+        path = Path(path_str)
+        if not path.is_absolute():
+            path = get_settings().project_root / path
+        try:
+            return path.is_file() and path.stat().st_size == 0
+        except OSError:
+            return False
 
     @staticmethod
     def _probe_audio_file(
@@ -347,9 +386,10 @@ class CharacterManager:
                 errors.append(f"安全错误：情感 '{emo_name}' 的音频路径包含路径穿越：{audio_rel}")
                 continue
 
-            resolved_audio = pkg_container.resolve_audio_path(audio_rel, package_only=package_only)
+            resolved_audio, case_ambiguous = pkg_container.find_audio_path(audio_rel, package_only=package_only)
             if not resolved_audio or not resolved_audio.is_file():
-                errors.append(emotion_audio_missing_error(emo_name, audio_rel))
+                error = emotion_audio_missing_error(emo_name, audio_rel)
+                errors.append(f"{error}；文件名大小写不一致（Linux 区分大小写）" if case_ambiguous else error)
                 continue
 
             # Check duplicate resolved physical path

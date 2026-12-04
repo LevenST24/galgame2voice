@@ -225,15 +225,20 @@ class TestStreamingQuotedSentencesImmediateEmission:
 
 
     def test_sequential_quoted_sentences_stream_promptly(self):
+        # A quote waits only for the next text, which may be って or と that belongs to it.
         parser = StreamingBilingualParser()
         d1, s1 = parser.feed_chunk('{"japanese": "「こんにちは！」')
-        assert s1 == ["「こんにちは！」"]
-        d2, s2 = parser.feed_chunk('「元気ですか？」')
-        assert s2 == ["「元気ですか？」"]
+        assert s1 == []
+        d2, s2 = parser.feed_chunk('「元')
+        assert s2 == ["「こんにちは！」"]
+        d3, s3 = parser.feed_chunk('気ですか？」「')
+        assert s3 == ["「元気ですか？」"]
 
     def test_curly_quotes_in_chinese_and_japanese(self):
         parser = StreamingBilingualParser()
         d, s = parser.feed_chunk('{"chinese": "“你好！”", "japanese": "“こんにちは！”')
+        assert s == []
+        d, s = parser.feed_chunk('"}')
         assert s == ["“こんにちは！”"]
 
 
