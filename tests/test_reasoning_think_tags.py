@@ -1,17 +1,31 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
-from galgame2voice.services.chat_pipelines.line_scanner import LineScanner
+from galgame2voice.database import crud
+from galgame2voice.database.models import MessageCreate
+from galgame2voice.database.session import get_db, init_db
 from galgame2voice.services import streaming_parser
-from galgame2voice.services.streaming_parser import StreamingBilingualParser
+from galgame2voice.services.chat_pipelines.line_scanner import LineScanner
+from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
 from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
+from galgame2voice.services.streaming_parser import StreamingBilingualParser
 from galgame2voice.utils.japanese_phonetics import (
     clean_japanese_parentheses,
     normalize_japanese_for_tts,
     strip_reasoning_tags,
 )
 
-
 _REAL_LINES = '{"lines": [{"zh": "正式台词", "ja": "本番のセリフ", "emotion": "happy"}]}'
+_THINK_DRAFT = '<think>Let me format {"lines": [{"zh": "草稿", "ja": "下書き"}]}</think>\n' + _REAL_LINES
+_HELLO = '{"lines": [{"zh": "你好", "ja": "こんにちは"}]}'
+_SHY_REPLY = (
+    '用户夸我可爱，按格式选动作 {"face": "害羞", "blush": true}，用害羞的语气回一句。\n'
+    '</think>\n'
+    '{"tts": {"speed": 0.9, "temp": 0.8, "emotion": "shy"}, '
+    '"lines": [{"zh": "笨、笨蛋，别突然说这种话啦！", "ja": "ば、ばか、急にそんなこと言わないでよ！", "emotion": "shy"}]}'
+)
 
 
 def _parse_reply(raw_text):
@@ -39,22 +53,49 @@ def _scan_reply(*chunks):
     return scanner.finish()
 
 
-def test_line_scanner_ignores_draft_json_in_think_block():
-    text = (
-        '<think>Let me format {"lines": [{"zh": "草稿", "ja": "下書き"}]}</think>\n'
-        '{"lines": [{"zh": "正式台词", "ja": "本番のセリフ", "emotion": "happy"}]}'
-    )
-    scanner = LineScanner()
-    lines = scanner.feed(text)
-    assert len(lines) == 1
-    scanned = scanner.finish()
+def _chunks(raw, size):
+    return [raw[i : i + size] for i in range(0, len(raw), size)]
 
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert scanned.lines[0].zh == "正式台词"
-    assert scanned.lines[0].ja == "本番のセリフ"
-    assert scanned.lines[0].emotion == "happy"
+
+@pytest.mark.parametrize(("text", "zh", "ja", "emotion"), [
+    pytest.param(_THINK_DRAFT, "正式台词", "本番のセリフ", "happy", id="draft_json_in_think"),
+    pytest.param("<think model='deepseek-r1-distill-qwen-32b-custom-very-long-attribute-name-here-1234567890'>"
+                 'Let me draft {"lines": [{"zh": "草稿", "ja": "下書き"}]}</think>\n' + _REAL_LINES,
+                 "正式台词", "本番のセリフ", None, id="long_attributes_over_64_chars"),
+    pytest.param('<think>Outer thought <thought>nested thought with {"lines": [{"zh": "draft1"}]}</thought> '
+                 'more outer thought with {"lines": [{"zh": "draft2"}]}</think>\n'
+                 '{"lines": [{"zh": "真正的台词", "ja": "本当のセリフ", "emotion": "gentle"}]}',
+                 "真正的台词", "本当のセリフ", None, id="nested_thinking"),
+    pytest.param('<THINK>All caps thought</THINK>{"lines": [{"zh": "大写测试", "ja": "大文字"}]}', "大写测试", "大文字", None, id="upper_case"),
+    pytest.param('<thought id="t1" class="reasoning">Thought with attributes</thought>{"lines": [{"zh": "属性测试", "ja": "属性"}]}',
+                 "属性测试", "属性", None, id="attributes"),
+    pytest.param('<Reasoning>Mixed case</Reasoning>{"lines": [{"zh": "混写测试", "ja": "ミックス"}]}', "混写测试", "ミックス", None, id="mixed_case"),
+    pytest.param('<think></think>{"lines": [{"zh": "空标签测试", "ja": "空"}]}', "空标签测试", "空", None, id="empty_tag"),
+    pytest.param('<think>one</think>\n<think>two</think>\n{"lines": [{"zh": "多思考块", "ja": "複数"}]}', "多思考块", "複数", None, id="two_blocks"),
+    pytest.param("<think/>" + _HELLO, "你好", "こんにちは", None, id="self_closing"),
+    pytest.param("<think />" + _HELLO, "你好", "こんにちは", None, id="self_closing_space"),
+    pytest.param('<thought id="empty"/>' + _HELLO, "你好", "こんにちは", None, id="self_closing_thought_attr"),
+    pytest.param("<reasoning />" + _HELLO, "你好", "こんにちは", None, id="self_closing_reasoning"),
+    pytest.param('<think>外层思考开始 <thought id="t1" /> 外层思考结束</think>\n{"lines": [{"zh": "正式台词", "ja": "本番セリフ"}]}',
+                 "正式台词", "本番セリフ", None, id="self_closing_nested_in_block"),
+])
+def test_think_blocks_before_lines_json_leave_one_real_line(text, zh, ja, emotion):
+    scanned = _scan_reply(text)
+    assert (scanned.format, scanned.truncated, len(scanned.lines)) == ("lines", False, 1)
+    assert (scanned.lines[0].zh, scanned.lines[0].ja) == (zh, ja)
+    if emotion:
+        assert scanned.lines[0].emotion == emotion
+
+    p_zh, p_ja, parser = _parse_reply(text)
+    assert (p_zh, p_ja) == (zh, ja)
+    assert "<think>" not in p_zh.lower() and "<thought>" not in p_zh.lower() and "<reasoning>" not in p_zh.lower()
+    assert parser.line_scanner.format == "lines"
+    assert parser.lines_truncated is False
+    assert [(line["zh"], line["ja"]) for line in parser.normalized_lines()] == [(zh, ja)]
+
+
+def test_line_scanner_feed_returns_only_the_real_line():
+    assert len(LineScanner().feed(_THINK_DRAFT)) == 1
 
 
 @pytest.mark.parametrize("chunks", [
@@ -63,290 +104,115 @@ def test_line_scanner_ignores_draft_json_in_think_block():
 ])
 def test_line_scanner_streaming_with_split_think_tags(chunks):
     scanned = _scan_reply(*chunks)
-
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert [line.zh for line in scanned.lines] == ["正式台词"]
-    assert scanned.lines[0].ja == "本番のセリフ"
+    assert (scanned.format, scanned.truncated) == ("lines", False)
+    assert [(line.zh, line.ja) for line in scanned.lines] == [("正式台词", "本番のセリフ")]
 
 
-def test_streaming_parser_lines_with_think_draft():
-    raw_text = (
-        '<think>Let me format {"lines": [{"zh": "草稿", "ja": "下書き"}]}</think>\n'
-        '{"lines": [{"zh": "正式台词", "ja": "本番のセリフ", "emotion": "happy"}]}'
-    )
-    zh, ja, parser = _parse_reply(raw_text)
-    assert zh == "正式台词"
-    assert ja == "本番のセリフ"
-    assert parser.line_scanner.format == "lines"
-    lines = parser.normalized_lines()
-    assert len(lines) == 1
-    assert lines[0]["zh"] == "正式台词"
-    assert lines[0]["ja"] == "本番のセリフ"
-
-
-@pytest.mark.parametrize(("tag", "forbidden"), [
-    pytest.param("think", "<think>", id="think"),
-    pytest.param("thinking", "thinking", id="thinking"),
-])
+@pytest.mark.parametrize(("tag", "forbidden"), [("think", "<think>"), ("thinking", "thinking")])
 def test_streaming_parser_streaming_lines_with_think_draft(tag, forbidden):
-    emitted, zh, ja, parser = _stream_reply(
-        f"<{tag}>Let me format ",
-        '{"lines": [{"zh": "草稿", "ja": "下書き"}]}',
-        f"</{tag}>\n",
-        _REAL_LINES,
-    )
-
-    assert forbidden not in emitted
-    assert "草稿" not in emitted
+    emitted, zh, ja, parser = _stream_reply(f"<{tag}>Let me format ", '{"lines": [{"zh": "草稿", "ja": "下書き"}]}', f"</{tag}>\n", _REAL_LINES)
+    assert forbidden not in emitted and "草稿" not in emitted
     assert "正式台词" in emitted
-    assert zh == "正式台词"
-    assert ja == "本番のセリフ"
+    assert (zh, ja) == ("正式台词", "本番のセリフ")
     assert [line["zh"] for line in parser.normalized_lines()] == ["正式台词"]
 
 
-def test_streaming_parser_prose_with_think_brackets():
-    raw_text = "<think>先想一下怎么回答【テスト】</think>笨蛋，别突然凑过来啦！【バカ、急に近づかないでよ！】"
-    zh, ja, parser = _parse_reply(raw_text)
-
-    assert "<think>" not in zh
-    assert "先想一下" not in zh
-    assert "テスト" not in zh
-    assert zh == "笨蛋，别突然凑过来啦！"
-    assert ja == "バカ、急に近づかないでよ！"
-
-
-def test_streaming_parser_streaming_prose_with_think_brackets():
-    emitted_text, zh, ja, _ = _stream_reply(
-        "<think>先想一下",
-        "怎么回答【テスト】",
-        "</think>",
-        "笨蛋，别突然凑过来啦！真是拿你没办法呢！",
-        "【バカ、急に近づかないでよ！】",
-    )
-
-    assert "<think>" not in emitted_text
-    assert "先想一下" not in emitted_text
-    assert "テスト" not in emitted_text
-    assert "笨蛋，别突然凑过来啦！" in emitted_text
-    assert "<think>" not in zh
-    assert "先想一下" not in zh
-    assert zh == "笨蛋，别突然凑过来啦！真是拿你没办法呢！"
-    assert ja == "バカ、急に近づかないでよ！"
-
-
-def test_unclosed_think_tag_truncation():
-    raw_text = "<think>还在思考中，尚未得出结论..."
-    parser = StreamingBilingualParser()
-    delta, sentences = parser.feed_chunk(raw_text)
-    zh, ja, remaining = parser.finalize()
-
-    assert delta == ""
-    assert zh == ""
-    assert ja == ""
-    assert remaining == []
-    assert parser.lines_truncated is True
-
-
-@pytest.mark.parametrize(("raw", "expected"), [
-    pytest.param("<think>思考中</think>こんにちは", "こんにちは", id="paired_think"),
-    pytest.param("<thought>どうしよう…</thought>おはよう！", "おはよう！", id="paired_thought"),
-    pytest.param("<reasoning>reasoning block</reasoning>ありがとう", "ありがとう", id="paired_reasoning"),
-    pytest.param("<think>未闭合の思考内容", "", id="unclosed_think"),
-    pytest.param("<think class='test'>属性付き</think>テスト", "テスト", id="think_with_attr"),
-    pytest.param("<thinking>草稿</thinking>你好", "你好", id="paired_thinking"),
-    pytest.param("<Thinking mode='x'>草稿</THINKING>你好", "你好", id="thinking_case_attr"),
-    pytest.param("<thinking>未闭合的思考内容", "", id="unclosed_thinking"),
-    pytest.param("你好<thinking>草稿</thinking>世界", "你好世界", id="inline_thinking"),
-    pytest.param("<thinking/>你好", "你好", id="self_closing_thinking"),
-    pytest.param("<thinking>只有思考</thinking>", "", id="only_thinking"),
-    pytest.param("先想想怎么回答。</think>こんにちは", "こんにちは", id="orphan_close_think"),
-    pytest.param("一段</think>二段</thought>おはよう", "おはよう", id="two_orphan_closes"),
-    pytest.param("思考中</reasoning>ありがとう", "ありがとう", id="orphan_close_reasoning"),
+@pytest.mark.parametrize(("text", "zh", "ja"), [
+    pytest.param("<think>先想一下怎么回答【テスト】</think>笨蛋，别突然凑过来啦！【バカ、急に近づかないでよ！】",
+                 "笨蛋，别突然凑过来啦！", "バカ、急に近づかないでよ！", id="think_with_brackets"),
+    pytest.param("<think>思考中...</think >笨蛋，别凑过来！【バカ、近づかないで！】", "笨蛋，别凑过来！", "バカ、近づかないで！", id="close_tag_space"),
+    pytest.param("<think>思考中...</think\n>笨蛋，别凑过来！【バカ、近づかないで！】", "笨蛋，别凑过来！", "バカ、近づかないで！", id="close_tag_newline"),
+    pytest.param("<think>外层 <thought>内层</thought> 外层结束</think>你好呀！【こんにちは！】", "你好呀！", "こんにちは！", id="nested"),
+    pytest.param("</think>你好【こんにちは】", "你好", "こんにちは", id="orphan_close"),
+    pytest.param("<think/>笨蛋！【バカ！】", "笨蛋！", "バカ！", id="self_closing"),
+    pytest.param("<think>\n考え中：こんにちはと言おう\n</think>\nこんにちは！", "こんにちは！", "こんにちは！", id="single_language_fallback"),
 ])
-def test_strip_reasoning_tags(raw, expected):
-    assert strip_reasoning_tags(raw) == expected
-
-
-def test_normalize_japanese_for_tts_with_think_tags():
-    assert normalize_japanese_for_tts("<think>思考中</think>こんにちは") == "こんにちは"
-    assert normalize_japanese_for_tts("<thought>どうしよう…</thought>（微笑んで）おはよう！") == "おはよう！"
-    assert normalize_japanese_for_tts("<reasoning>reasoning block</reasoning>ありがとう") == "ありがとう"
-    assert normalize_japanese_for_tts("<think>未闭合の思考内容") == ""
-
-
-def test_is_vocal_sentence_with_think_tags():
-    assert TtsStreamPipeline.is_vocal_sentence("<think>Let me think about how to respond politely.</think>") is False
-    assert TtsStreamPipeline.is_vocal_sentence("<thought>どう返答すべきか…</thought>") is False
-    assert TtsStreamPipeline.is_vocal_sentence("<think>思考中ですが文字数制限で途切れた") is False
-    assert TtsStreamPipeline.is_vocal_sentence("<think>思考中</think>こんにちは") is True
-
-
-def test_various_think_tags_case_and_attributes():
-    cases = [
-        '<THINK>All caps thought</THINK>{"lines": [{"zh": "大写测试", "ja": "大文字"}]}',
-        '<thought id="t1" class="reasoning">Thought with attributes</thought>{"lines": [{"zh": "属性测试", "ja": "属性"}]}',
-        '<Reasoning>Mixed case</Reasoning>{"lines": [{"zh": "混写测试", "ja": "ミックス"}]}',
-        '<think></think>{"lines": [{"zh": "空标签测试", "ja": "空"}]}',
-        '<think>one</think>\n<think>two</think>\n{"lines": [{"zh": "多思考块", "ja": "複数"}]}',
-    ]
-    for text in cases:
-        zh, ja, parser = _parse_reply(text)
-        assert zh != ""
-        assert ja != ""
-        assert "<think>" not in zh.lower()
-        assert "<thought>" not in zh.lower()
-        assert "<reasoning>" not in zh.lower()
-        assert parser.line_scanner.format == "lines"
-        assert len(parser.normalized_lines()) == 1
-
-
-def test_single_language_fallback_with_think():
-    text = "<think>\n考え中：こんにちはと言おう\n</think>\nこんにちは！"
-    zh, ja, parser = _parse_reply(text)
-    assert "<think>" not in zh
-    assert "考え中" not in zh
-    assert zh == "こんにちは！"
-    assert ja == "こんにちは！"
-
-
-def test_closing_tag_with_whitespace_and_prose():
-    raw_text = "<think>思考中...</think >笨蛋，别凑过来！【バカ、近づかないで！】"
-    zh, ja, parser = _parse_reply(raw_text)
-    assert zh == "笨蛋，别凑过来！"
-    assert ja == "バカ、近づかないで！"
-    assert parser.lines_truncated is False
-
-    # Also test with newline in closing tag
-    raw_text_nl = "<think>思考中...</think\n>笨蛋，别凑过来！【バカ、近づかないで！】"
-    zh_nl, ja_nl, parser_nl = _parse_reply(raw_text_nl)
-    assert zh_nl == "笨蛋，别凑过来！"
-    assert ja_nl == "バカ、近づかないで！"
-    assert parser_nl.lines_truncated is False
-
-
-def test_line_scanner_long_attributes_exceeding_64_chars():
-    long_attr_tag = "<think model='deepseek-r1-distill-qwen-32b-custom-very-long-attribute-name-here-1234567890'>"
-    res = _scan_reply(
-        f'{long_attr_tag}Let me draft {{"lines": [{{"zh": "草稿", "ja": "下書き"}}]}}</think>\n'
-        f'{_REAL_LINES}'
-    )
-    assert res.format == "lines"
-    assert len(res.lines) == 1
-    assert res.lines[0].zh == "正式台词"
-    assert res.lines[0].ja == "本番のセリフ"
-    assert res.truncated is False
-
-
-def test_nested_thinking_tags_in_scanner_and_parser():
-    text = (
-        '<think>Outer thought <thought>nested thought with {"lines": [{"zh": "draft1"}]}</thought> '
-        'more outer thought with {"lines": [{"zh": "draft2"}]}</think>\n'
-        '{"lines": [{"zh": "真正的台词", "ja": "本当のセリフ", "emotion": "gentle"}]}'
-    )
-    res = _scan_reply(text)
-    assert res.format == "lines"
-    assert len(res.lines) == 1
-    assert res.lines[0].zh == "真正的台词"
-    assert res.lines[0].ja == "本当のセリフ"
-
-    # Nested in prose parser
-    prose = "<think>外层 <thought>内层</thought> 外层结束</think>你好呀！【こんにちは！】"
-    zh, ja, parser = _parse_reply(prose)
-    assert zh == "你好呀！"
-    assert ja == "こんにちは！"
+def test_prose_reply_after_think_block(text, zh, ja):
+    p_zh, p_ja, parser = _parse_reply(text)
+    assert (p_zh, p_ja) == (zh, ja)
     assert parser.lines_truncated is False
 
 
-def test_unclosed_opening_tag_without_closing_angle_bracket():
-    for tag in ("<think", "<thought", "<reasoning", "<think attr='abc'", "<thi"):
-        assert strip_reasoning_tags(tag) == ""
-        assert normalize_japanese_for_tts(tag) == ""
-        assert TtsStreamPipeline.is_vocal_sentence(tag) is False
-
-
-def test_orphaned_closing_tag_handling():
-    assert strip_reasoning_tags("</think>こんにちは") == "こんにちは"
-    assert strip_reasoning_tags("</thought >おはよう") == "おはよう"
-    assert normalize_japanese_for_tts("</think>こんにちは") == "こんにちは"
-
-    zh, ja, parser = _parse_reply("</think>你好【こんにちは】")
-    assert zh == "你好"
-    assert ja == "こんにちは"
-    assert parser.lines_truncated is False
-
-
-def test_closing_tag_with_whitespace_normalize_and_vocal():
-    assert clean_japanese_parentheses("<think>foo</think >こんにちは") == "こんにちは"
-    assert normalize_japanese_for_tts("<think>foo</think >こんにちは") == "こんにちは"
-    assert normalize_japanese_for_tts("<think>foo</think\n>こんにちは") == "こんにちは"
-    assert TtsStreamPipeline.is_vocal_sentence("<think>foo</think >こんにちは") is True
-
-
-def test_self_closing_think_tags_in_scanner_and_parser():
-    variants = [
-        '<think/>{"lines": [{"zh": "你好", "ja": "こんにちは"}]}',
-        '<think />{"lines": [{"zh": "你好", "ja": "こんにちは"}]}',
-        '<thought id="empty"/>{"lines": [{"zh": "你好", "ja": "こんにちは"}]}',
-        '<reasoning />{"lines": [{"zh": "你好", "ja": "こんにちは"}]}',
-    ]
-    for text in variants:
-        scanned = _scan_reply(text)
-        assert scanned.format == "lines"
-        assert scanned.truncated is False
-        assert len(scanned.lines) == 1
-        assert scanned.lines[0].zh == "你好"
-        assert scanned.lines[0].ja == "こんにちは"
-
-        zh, ja, parser = _parse_reply(text)
-        assert zh == "你好"
-        assert ja == "こんにちは"
-        assert parser.lines_truncated is False
-
-
-def test_self_closing_nested_inside_think_block():
-    text = (
-        '<think>外层思考开始 <thought id="t1" /> 外层思考结束</think>\n'
-        '{"lines": [{"zh": "正式台词", "ja": "本番セリフ"}]}'
-    )
-    scanned = _scan_reply(text)
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert scanned.lines[0].zh == "正式台词"
-
-    zh, ja, parser = _parse_reply(text)
-    assert zh == "正式台词"
-    assert parser.lines_truncated is False
-
-
-def test_self_closing_tags_in_phonetics_and_prose():
-    for tag in ("<think/>", "<think />", "<thought id='x'/>", "<reasoning />"):
-        assert strip_reasoning_tags(f"{tag}こんにちは") == "こんにちは"
-        assert normalize_japanese_for_tts(f"{tag}こんにちは") == "こんにちは"
-        assert clean_japanese_parentheses(f"{tag}こんにちは") == "こんにちは"
-        assert TtsStreamPipeline.is_vocal_sentence(tag) is False
-        assert TtsStreamPipeline.is_vocal_sentence(f"{tag}こんにちは") is True
-
-    zh, ja, parser = _parse_reply("<think/>笨蛋！【バカ！】")
-    assert zh == "笨蛋！"
-    assert ja == "バカ！"
-    assert parser.lines_truncated is False
-
-
-def test_non_tag_trailing_angle_bracket():
-    assert strip_reasoning_tags("温度 <") == "温度 <"
-    assert strip_reasoning_tags("1 < 2") == "1 < 2"
-
-    zh, ja, parser = _parse_reply("温度 < 30℃")
+def test_non_tag_angle_bracket_in_prose_is_kept():
+    zh, _, parser = _parse_reply("温度 < 30℃")
     assert "30℃" in zh
     assert parser.lines_truncated is False
 
 
+def test_streaming_parser_streaming_prose_with_think_brackets():
+    emitted_text, zh, ja, _ = _stream_reply(
+        "<think>先想一下", "怎么回答【テスト】", "</think>", "笨蛋，别突然凑过来啦！真是拿你没办法呢！", "【バカ、急に近づかないでよ！】",
+    )
+    for hidden in ("<think>", "先想一下", "テスト"):
+        assert hidden not in emitted_text
+    assert "笨蛋，别突然凑过来啦！" in emitted_text
+    assert (zh, ja) == ("笨蛋，别突然凑过来啦！真是拿你没办法呢！", "バカ、急に近づかないでよ！")
+
+
+def test_unclosed_think_tag_truncation():
+    parser = StreamingBilingualParser()
+    delta, _ = parser.feed_chunk("<think>还在思考中，尚未得出结论...")
+    assert delta == ""
+    assert parser.finalize() == ("", "", [])
+    assert parser.lines_truncated is True
+
+
+_UNCLOSED_OPENINGS = ("<think", "<thought", "<reasoning", "<think attr='abc'", "<thi")
+_SELF_CLOSING = ("<think/>", "<think />", "<thought id='x'/>", "<reasoning />")
+_STRIP = strip_reasoning_tags
+_NORMALIZE = normalize_japanese_for_tts
+_CLEAN = clean_japanese_parentheses
+_VOCAL = TtsStreamPipeline.is_vocal_sentence
+
+
+@pytest.mark.parametrize(("func", "raw", "expected"), [
+    pytest.param(_STRIP, "<think>思考中</think>こんにちは", "こんにちは", id="paired_think"),
+    pytest.param(_STRIP, "<thought>どうしよう…</thought>おはよう！", "おはよう！", id="paired_thought"),
+    pytest.param(_STRIP, "<reasoning>reasoning block</reasoning>ありがとう", "ありがとう", id="paired_reasoning"),
+    pytest.param(_STRIP, "<think>未闭合の思考内容", "", id="unclosed_think"),
+    pytest.param(_STRIP, "<think class='test'>属性付き</think>テスト", "テスト", id="think_with_attr"),
+    pytest.param(_STRIP, "<thinking>草稿</thinking>你好", "你好", id="paired_thinking"),
+    pytest.param(_STRIP, "<Thinking mode='x'>草稿</THINKING>你好", "你好", id="thinking_case_attr"),
+    pytest.param(_STRIP, "<thinking>未闭合的思考内容", "", id="unclosed_thinking"),
+    pytest.param(_STRIP, "你好<thinking>草稿</thinking>世界", "你好世界", id="inline_thinking"),
+    pytest.param(_STRIP, "<thinking/>你好", "你好", id="self_closing_thinking"),
+    pytest.param(_STRIP, "<thinking>只有思考</thinking>", "", id="only_thinking"),
+    pytest.param(_STRIP, "先想想怎么回答。</think>こんにちは", "こんにちは", id="orphan_close_think"),
+    pytest.param(_STRIP, "一段</think>二段</thought>おはよう", "おはよう", id="two_orphan_closes"),
+    pytest.param(_STRIP, "思考中</reasoning>ありがとう", "ありがとう", id="orphan_close_reasoning"),
+    pytest.param(_STRIP, "</think>こんにちは", "こんにちは", id="leading_orphan_close"),
+    pytest.param(_STRIP, "</thought >おはよう", "おはよう", id="leading_orphan_close_space"),
+    pytest.param(_STRIP, "温度 <", "温度 <", id="trailing_angle_bracket"),
+    pytest.param(_STRIP, "1 < 2", "1 < 2", id="less_than"),
+    *[pytest.param(_STRIP, tag, "", id=f"strip_unclosed_{tag}") for tag in _UNCLOSED_OPENINGS],
+    *[pytest.param(_STRIP, f"{tag}こんにちは", "こんにちは", id=f"strip_{tag}") for tag in _SELF_CLOSING],
+    pytest.param(_NORMALIZE, "<think>思考中</think>こんにちは", "こんにちは", id="normalize_think"),
+    pytest.param(_NORMALIZE, "<thought>どうしよう…</thought>（微笑んで）おはよう！", "おはよう！", id="normalize_thought_and_stage_cue"),
+    pytest.param(_NORMALIZE, "<reasoning>reasoning block</reasoning>ありがとう", "ありがとう", id="normalize_reasoning"),
+    pytest.param(_NORMALIZE, "<think>未闭合の思考内容", "", id="normalize_unclosed"),
+    pytest.param(_NORMALIZE, "</think>こんにちは", "こんにちは", id="normalize_orphan_close"),
+    pytest.param(_NORMALIZE, "<think>foo</think >こんにちは", "こんにちは", id="normalize_close_space"),
+    pytest.param(_NORMALIZE, "<think>foo</think\n>こんにちは", "こんにちは", id="normalize_close_newline"),
+    *[pytest.param(_NORMALIZE, tag, "", id=f"normalize_unclosed_{tag}") for tag in _UNCLOSED_OPENINGS],
+    *[pytest.param(_NORMALIZE, f"{tag}こんにちは", "こんにちは", id=f"normalize_{tag}") for tag in _SELF_CLOSING],
+    pytest.param(_CLEAN, "<think>foo</think >こんにちは", "こんにちは", id="clean_close_space"),
+    *[pytest.param(_CLEAN, f"{tag}こんにちは", "こんにちは", id=f"clean_{tag}") for tag in _SELF_CLOSING],
+    pytest.param(_VOCAL, "<think>Let me think about how to respond politely.</think>", False, id="vocal_only_think"),
+    pytest.param(_VOCAL, "<thought>どう返答すべきか…</thought>", False, id="vocal_only_thought"),
+    pytest.param(_VOCAL, "<think>思考中ですが文字数制限で途切れた", False, id="vocal_unclosed"),
+    pytest.param(_VOCAL, "<think>思考中</think>こんにちは", True, id="vocal_reply_after_think"),
+    pytest.param(_VOCAL, "<think>foo</think >こんにちは", True, id="vocal_close_space"),
+    *[pytest.param(_VOCAL, tag, False, id=f"vocal_unclosed_{tag}") for tag in _UNCLOSED_OPENINGS],
+    *[pytest.param(_VOCAL, tag, False, id=f"vocal_bare_{tag}") for tag in _SELF_CLOSING],
+    *[pytest.param(_VOCAL, f"{tag}こんにちは", True, id=f"vocal_{tag}") for tag in _SELF_CLOSING],
+])
+def test_reasoning_tags_never_reach_speech(func, raw, expected):
+    assert func(raw) is expected if isinstance(expected, bool) else func(raw) == expected
+
+
 def test_long_think_block_is_not_rescanned_on_every_chunk(monkeypatch):
-    """A model that streams a long <think> block before its reply used to make feed_chunk rescan the whole
-    buffer on every chunk, so parsing time grew with the square of the thinking length."""
+    """A long streamed <think> block used to make feed_chunk rescan the whole buffer on every chunk,
+    so parsing time grew with the square of the thinking length."""
     scanned = []
     real = streaming_parser._RE_THINK_BLOCK_UNCLOSED
 
@@ -362,22 +228,18 @@ def test_long_think_block_is_not_rescanned_on_every_chunk(monkeypatch):
         parser.feed_chunk(f"第{i}步，先想一想。")
     parser.feed_chunk("</think>")
     parser.feed_chunk('{"lines":[{"zh":"你好","ja":"こんにちは","emotion":"happy"}]}')
-
     assert len(scanned) < 10
     assert parser.chinese_extracted == "你好"
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        '<think>a > b 的时候</think>{"zh":"好的","ja":"はい"}',
-        "<think>先想想</thought>还在想</think>你好",
-        "<THINK>草稿</Think>后面的话",
-        "<<think>x</think>",
-        '<think a=">">内容</think>正文',
-        "前面的话<think>没有闭合",
-    ],
-)
+@pytest.mark.parametrize("text", [
+    '<think>a > b 的时候</think>{"zh":"好的","ja":"はい"}',
+    "<think>先想想</thought>还在想</think>你好",
+    "<THINK>草稿</Think>后面的话",
+    "<<think>x</think>",
+    '<think a=">">内容</think>正文',
+    "前面的话<think>没有闭合",
+])
 def test_think_block_shortcut_gives_the_same_output_as_rescanning(monkeypatch, text):
     def feed(step):
         parser = StreamingBilingualParser()
@@ -399,29 +261,15 @@ def test_think_block_shortcut_gives_the_same_output_as_rescanning(monkeypatch, t
 
 @pytest.mark.parametrize("chunk_size", (1, 2, 3, 5))
 def test_unmatched_close_think_with_draft_json_before_real_lines(chunk_size):
-    raw = (
-        '用户夸我可爱，按格式选动作 {"face": "害羞", "blush": true}，用害羞的语气回一句。\n'
-        '</think>\n'
-        '{"tts": {"speed": 0.9, "temp": 0.8, "emotion": "shy"}, '
-        '"lines": [{"zh": "笨、笨蛋，别突然说这种话啦！", "ja": "ば、ばか、急にそんなこと言わないでよ！", "emotion": "shy"}]}'
-    )
-    chunks = [raw[i : i + chunk_size] for i in range(0, len(raw), chunk_size)]
-
+    chunks = _chunks(_SHY_REPLY, chunk_size)
     scanned = _scan_reply(*chunks)
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert scanned.lines[0].zh == "笨、笨蛋，别突然说这种话啦！"
-    assert scanned.lines[0].ja == "ば、ばか、急にそんなこと言わないでよ！"
-    assert scanned.lines[0].emotion == "shy"
+    assert (scanned.format, scanned.truncated, len(scanned.lines)) == ("lines", False, 1)
+    line = scanned.lines[0]
+    assert (line.zh, line.ja, line.emotion) == ("笨、笨蛋，别突然说这种话啦！", "ば、ばか、急にそんなこと言わないでよ！", "shy")
     assert scanned.tts == {"speed": 0.9, "temp": 0.8, "emotion": "shy"}
 
     emitted, zh, ja, parser = _stream_reply(*chunks)
-    assert "用户夸我可爱" not in emitted
-    assert "害羞" not in emitted
-    assert "{" not in emitted
-    assert emitted == "笨、笨蛋，别突然说这种话啦！"
-    assert zh == "笨、笨蛋，别突然说这种话啦！"
+    assert emitted == zh == "笨、笨蛋，别突然说这种话啦！"
     assert ja == "ば、ばか、急にそんなこと言わないでよ！"
     assert parser.line_scanner.format == "lines"
     assert parser.lines_truncated is False
@@ -443,86 +291,47 @@ _ORPHAN_CLOSE_CASES = [
 ])
 def test_unmatched_close_think_holds_back_thinking_before_prose_reply(raw, reply, chunk_size, forbidden):
     assert strip_reasoning_tags(raw) == reply
-    chunks = [raw[i : i + chunk_size] for i in range(0, len(raw), chunk_size)]
-    emitted, zh, ja, parser = _stream_reply(*chunks)
+    emitted, zh, ja, parser = _stream_reply(*_chunks(raw, chunk_size))
     for token in forbidden:
         assert token not in emitted
-    assert zh == reply
-    assert ja == reply
+    assert zh == ja == reply
     assert parser.lines_truncated is False
 
 
 @pytest.mark.parametrize("chunk_size", (1, 3, 5))
 def test_close_think_tag_inside_json_string_is_preserved(chunk_size):
-    raw = '{"lines": [{"zh": "不要写</think>", "ja": "テスト</think>だよ", "emotion": "gentle"}]}'
-    chunks = [raw[i : i + chunk_size] for i in range(0, len(raw), chunk_size)]
-
+    chunks = _chunks('{"lines": [{"zh": "不要写</think>", "ja": "テスト</think>だよ", "emotion": "gentle"}]}', chunk_size)
     scanned = _scan_reply(*chunks)
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert scanned.lines[0].zh == "不要写</think>"
-    assert scanned.lines[0].ja == "テスト</think>だよ"
-
-    emitted, zh, ja, parser = _stream_reply(*chunks)
-    assert emitted == "不要写</think>"
-    assert zh == "不要写</think>"
+    assert (scanned.format, scanned.truncated, len(scanned.lines)) == ("lines", False, 1)
+    assert (scanned.lines[0].zh, scanned.lines[0].ja) == ("不要写</think>", "テスト</think>だよ")
+    emitted, zh, ja, _ = _stream_reply(*chunks)
+    assert emitted == zh == "不要写</think>"
     assert ja == "テスト</think>だよ"
 
 
 def test_implicit_thinking_sets_is_thinking_flag_until_close_tag():
     parser = StreamingBilingualParser()
-    d1, s1 = parser.feed_chunk("先想想怎么回复用户的这个问题，")
-    assert d1 == ""
-    assert s1 == []
-    assert parser.is_thinking is True
-
-    d2, s2 = parser.feed_chunk("用温柔一点的语气吧。")
-    assert d2 == ""
-    assert s2 == []
-    assert parser.is_thinking is True
-
-    d3, s3 = parser.feed_chunk('</think>\n{"lines": [{"zh": "没关系，有我在。", "ja": "大丈夫だよ。", "emotion": "gentle"}]}')
-    assert d3 == "没关系，有我在。"
-    assert s3 == []
+    for chunk in ("先想想怎么回复用户的这个问题，", "用温柔一点的语气吧。"):
+        assert parser.feed_chunk(chunk) == ("", [])
+        assert parser.is_thinking is True
+    assert parser.feed_chunk('</think>\n{"lines": [{"zh": "没关系，有我在。", "ja": "大丈夫だよ。", "emotion": "gentle"}]}') == ("没关系，有我在。", [])
     assert parser.is_thinking is False
-    zh, ja, rem = parser.finalize()
-    assert zh == "没关系，有我在。"
-    assert ja == "大丈夫だよ。"
-    assert rem == []
+    assert parser.finalize() == ("没关系，有我在。", "大丈夫だよ。", [])
 
 
-@pytest.mark.asyncio
 async def test_stream_coordinator_emits_thinking_progress_for_unmatched_close_think(tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from galgame2voice.database import crud
-    from galgame2voice.database.models import MessageCreate
-    from galgame2voice.database.session import get_db, init_db
-    from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
-
     db_file = tmp_path / "implicit_think.db"
     await init_db(db_file)
     async with get_db(db_file) as conn:
-        user_msg = await crud.add_message(
-            conn,
-            MessageCreate(session_id="implicit-think", role="user", content_chinese="你真可爱"),
-        )
-
-    chunks = (
-        '用户夸我可爱，按格式选动作 {"face": "害羞", "blush": true}，',
-        '用害羞的语气回一句。\n',
-        '</think>\n',
-        '{"tts": {"speed": 0.9, "temp": 0.8, "emotion": "shy"}, '
-        '"lines": [{"zh": "笨、笨蛋，别突然说这种话啦！", "ja": "ば、ばか、急にそんなこと言わないでよ！", "emotion": "shy"}]}',
-    )
+        user_msg = await crud.add_message(conn, MessageCreate(session_id="implicit-think", role="user", content_chinese="你真可爱"))
+    split = _SHY_REPLY.index("用害羞")
+    chunks = (_SHY_REPLY[:split], *_SHY_REPLY[split:].partition("</think>\n")[0:2], _SHY_REPLY.partition("</think>\n")[2])
 
     async def stream_tokens(*args, **kwargs):
         for c in chunks:
             yield c
 
-    spoken: list[str] = []
+    spoken = []
 
     async def fake_synth(text, options=None, filename_prefix="chunk"):
         spoken.append(text)
@@ -531,90 +340,44 @@ async def test_stream_coordinator_emits_thinking_progress_for_unmatched_close_th
         return f"/audio/{filename_prefix}.wav", wav_path, {}
 
     coord = StreamCoordinator(
-        adapter=SimpleNamespace(stream_chat=stream_tokens, api_key="synthetic"),
-        messages=[],
-        model_name="deepseek-r1-local",
-        actual_provider_id="custom",
-        session_id="implicit-think",
-        prompt="你真可爱",
-        user_msg=user_msg,
+        adapter=SimpleNamespace(stream_chat=stream_tokens, api_key="synthetic"), messages=[], model_name="deepseek-r1-local",
+        actual_provider_id="custom", session_id="implicit-think", prompt="你真可爱", user_msg=user_msg,
         tts_service=SimpleNamespace(audio_dir=tmp_path, synthesize_to_file=AsyncMock(side_effect=fake_synth)),
-        db_path=str(db_file),
-        metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
+        db_path=str(db_file), metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
         affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(return_value={"emotion": "shy"})),
-        concat_wav_fn=lambda *args: True,
-        reply_format="lines",
+        concat_wav_fn=lambda *args: True, reply_format="lines",
     )
-
-    events = [ev async for ev in coord.stream()]
-    progress_stages = [
-        ev["data"]["stage"]
-        for ev in events
-        if isinstance(ev, dict) and ev.get("event") == "progress"
-    ]
-    assert "thinking" in progress_stages
-
-    text_deltas = "".join(
-        ev["data"]["delta_chinese"]
-        for ev in events
-        if isinstance(ev, dict) and ev.get("event") == "text"
-    )
-    assert "用户夸我可爱" not in text_deltas
-    assert "{" not in text_deltas
+    events = [ev for ev in [ev async for ev in coord.stream()] if isinstance(ev, dict)]
+    assert "thinking" in [ev["data"]["stage"] for ev in events if ev.get("event") == "progress"]
+    text_deltas = "".join(ev["data"]["delta_chinese"] for ev in events if ev.get("event") == "text")
+    assert "用户夸我可爱" not in text_deltas and "{" not in text_deltas
     assert text_deltas == "笨、笨蛋，别突然说这种话啦！"
-
     assert spoken == ["ば、ばか、急にそんなこと言わないでよ！"]
 
 
 def test_paired_think_block_after_lines_json_does_not_discard_reply():
-    raw = '{"lines": [{"zh": "你好呀", "ja": "こんにちは", "emotion": "happy"}]}\n<think>补充一点思考</think>'
-    chunks = [raw[i : i + 3] for i in range(0, len(raw), 3)]
-
+    chunks = _chunks('{"lines": [{"zh": "你好呀", "ja": "こんにちは", "emotion": "happy"}]}\n<think>补充一点思考</think>', 3)
     scanned = _scan_reply(*chunks)
-    assert scanned.format == "lines"
-    assert scanned.truncated is False
-    assert len(scanned.lines) == 1
-    assert scanned.lines[0].zh == "你好呀"
-    assert scanned.lines[0].ja == "こんにちは"
-    assert scanned.lines[0].emotion == "happy"
-
+    assert (scanned.format, scanned.truncated, len(scanned.lines)) == ("lines", False, 1)
+    assert (scanned.lines[0].zh, scanned.lines[0].ja, scanned.lines[0].emotion) == ("你好呀", "こんにちは", "happy")
     emitted, zh, ja, parser = _stream_reply(*chunks)
-    assert emitted == "你好呀"
-    assert zh == "你好呀"
+    assert emitted == zh == "你好呀"
     assert ja == "こんにちは"
     assert parser.line_scanner.format == "lines"
     assert len(parser.normalized_lines()) == 1
 
 
 @pytest.mark.parametrize("chunk_size", (1, 3, 7))
-@pytest.mark.parametrize(
-    ("raw", "expected_zh", "expected_ja"),
-    [
-        (
-            "{\"lines\": [{\"zh\": \"第一句。\", \"ja\": \"最初。\"}, <think>思考第二句</think> {\"zh\": \"第二句。\", \"ja\": \"次。\"}]}",
-            ["第一句。", "第二句。"],
-            ["最初。", "次。"],
-        ),
-        (
-            "{\"lines\": [{\"zh\": \"你好。\", <think>思考翻译</think> \"ja\": \"こんにちは。\"}]}",
-            ["你好。"],
-            ["こんにちは。"],
-        ),
-        (
-            "{\"lines\": [{\"zh\": \"甲。\", \"ja\": \"A。\"}, <think/> {\"zh\": \"乙。\", \"ja\": \"B。\"}]}",
-            ["甲。", "乙。"],
-            ["A。", "B。"],
-        ),
-    ],
-)
-def test_think_block_between_or_inside_lines_objects_preserves_subsequent_lines(
-    raw, expected_zh, expected_ja, chunk_size
-):
-    chunks = [raw[i : i + chunk_size] for i in range(0, len(raw), chunk_size)]
-    emitted, zh, ja, parser = _stream_reply(*chunks)
+@pytest.mark.parametrize(("raw", "expected_zh", "expected_ja"), [
+    ('{"lines": [{"zh": "第一句。", "ja": "最初。"}, <think>思考第二句</think> {"zh": "第二句。", "ja": "次。"}]}',
+     ["第一句。", "第二句。"], ["最初。", "次。"]),
+    ('{"lines": [{"zh": "你好。", <think>思考翻译</think> "ja": "こんにちは。"}]}', ["你好。"], ["こんにちは。"]),
+    ('{"lines": [{"zh": "甲。", "ja": "A。"}, <think/> {"zh": "乙。", "ja": "B。"}]}', ["甲。", "乙。"], ["A。", "B。"]),
+])
+def test_think_block_between_or_inside_lines_objects_preserves_subsequent_lines(raw, expected_zh, expected_ja, chunk_size):
+    emitted, zh, ja, parser = _stream_reply(*_chunks(raw, chunk_size))
     lines = parser.normalized_lines()
     assert [line["zh"] for line in lines] == expected_zh
     assert [line["ja"] for line in lines] == expected_ja
-    assert emitted == "".join(expected_zh)
-    assert zh == "".join(expected_zh)
+    assert emitted == zh == "".join(expected_zh)
     assert ja == "".join(expected_ja)

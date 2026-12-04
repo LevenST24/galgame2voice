@@ -8,6 +8,7 @@ route is the same one the browser calls.
 import asyncio
 import json
 import re
+from unittest.mock import AsyncMock
 
 from httpx import ASGITransport, AsyncClient
 
@@ -56,32 +57,24 @@ class _ReasoningThenReply:
         self.api_key = "synthetic"
         self.reasoning_effort = "high"
         self.chunk_count = 0
-        self.spoken: list[str] = []
 
     async def stream_chat(self, messages, model=None, **kwargs):
+        # OpenAI reasoning_content, OpenRouter-style reasoning and Anthropic thinking deltas, in turn.
+        frames = (
+            lambda text: {"choices": [{"delta": {"reasoning_content": text, "content": None}}]},
+            lambda text: {"choices": [{"delta": {"reasoning": text}}]},
+            lambda text: {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": text}},
+        )
+
         async def lines():
-            kinds = ("reasoning_content", "reasoning", "anthropic")
             for burst in range(2):
                 for index in range(6):
                     self.chunk_count += 1
-                    text = f"{SECRET}-{burst}-{index}"
-                    kind = kinds[(burst * 6 + index) % 3]
-                    if kind == "anthropic":
-                        yield _sse({
-                            "type": "content_block_delta",
-                            "delta": {"type": "thinking_delta", "thinking": text},
-                        })
-                    elif kind == "reasoning":
-                        yield _sse({"choices": [{"delta": {"reasoning": text}}]})
-                    else:
-                        yield _sse({"choices": [{"delta": {"reasoning_content": text, "content": None}}]})
+                    yield _sse(frames[(burst * 6 + index) % 3](f"{SECRET}-{burst}-{index}"))
                     yield ""
                 if burst == 0:
                     await asyncio.sleep(_THINKING_GAP_SECONDS)
-            body = json.dumps(
-                {"lines": [{"zh": REPLY_ZH, "ja": REPLY_JA, "emotion": "neutral"}]},
-                ensure_ascii=False,
-            )
+            body = json.dumps({"lines": [{"zh": REPLY_ZH, "ja": REPLY_JA, "emotion": "neutral"}]}, ensure_ascii=False)
             yield _sse({"choices": [{"delta": {"content": body}}]})
             yield ""
             yield "data: [DONE]"
@@ -98,13 +91,9 @@ class _SilentTts:
 
     async def synthesize_to_file(self, text, options=None, filename_prefix="chunk"):
         self.spoken.append(text)
-        path = self.directory / f"{filename_prefix}.wav"
+        path = self.audio_dir / f"{filename_prefix}.wav"
         path.write_bytes(b"")
         return f"/audio/{filename_prefix}.wav", path, 32
-
-    @property
-    def directory(self):
-        return self.audio_dir
 
 
 async def test_reasoning_chunks_emit_throttled_progress_and_stay_out_of_the_reply(tmp_path):
@@ -113,7 +102,7 @@ async def test_reasoning_chunks_emit_throttled_progress_and_stay_out_of_the_repl
     stand_in = _ReasoningThenReply()
     tts = _SilentTts(tmp_path)
     service = ChatService(tts_service=tts, db_path=database)
-    service._get_active_llm_adapter = _adapter(stand_in)
+    service._get_active_llm_adapter = AsyncMock(return_value=(stand_in, "deepseek-reasoner", "deepseek"))
     set_chat_service(service)
     app = create_app()
     try:
@@ -157,10 +146,3 @@ async def test_reasoning_chunks_emit_throttled_progress_and_stay_out_of_the_repl
     finally:
         set_chat_service(None)
         await service.aclose()
-
-
-def _adapter(stand_in):
-    async def resolve(*args, **kwargs):
-        return stand_in, "deepseek-reasoner", "deepseek"
-
-    return resolve
