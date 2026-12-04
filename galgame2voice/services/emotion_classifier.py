@@ -232,11 +232,32 @@ def _match_emotion_candidate(raw_candidate: str) -> str | None:
         return EMOTION_NAME_MAP[candidate_bare]
     for k, v in EMOTION_NAME_MAP.items():
         if k.isascii():
-            if _ASCII_EMOTION_PATTERNS[k].search(candidate):
+            if _ASCII_EMOTION_PATTERNS[k].search(candidate) and not _is_negated_tag(candidate, k):
                 return v
-        elif k in candidate or k in candidate_bare:
-            return v
+        else:
+            tag = candidate if k in candidate else candidate_bare
+            if k in tag and not _is_negated_tag(tag, k):
+                return v
     return None
+
+
+# (not happy) / (unhappy) / (no longer sad) in an English tag.
+_RE_EN_TAG_NEGATION = re.compile(r"(?:\bnot|n't|\bno longer|\bnever|\bun)\s*$")
+
+
+def _is_negated_tag(candidate: str, keyword: str) -> bool:
+    """True when every mention of keyword in a tag is negated: （不开心） （一点也不害羞） (not happy)."""
+    if not keyword.isascii():
+        return not _has_affirmed_keyword(candidate, keyword)
+    pattern = _ASCII_EMOTION_PATTERNS.get(keyword)
+    if pattern is not None:
+        return all(_RE_EN_TAG_NEGATION.search(candidate[:m.start()]) for m in pattern.finditer(candidate))
+    start = candidate.find(keyword)
+    while start != -1:
+        if not _RE_EN_TAG_NEGATION.search(candidate[:start]):
+            return False
+        start = candidate.find(keyword, start + 1)
+    return True
 
 
 def extract_bracketed_emotion(text: str) -> tuple[str | None, str]:

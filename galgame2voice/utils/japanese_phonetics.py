@@ -188,7 +188,7 @@ STAGE_CUE_EMOTION_MAP: dict[str, str] = {
     "悲伤": "sad", "难过": "sad", "伤心": "sad", "哭泣": "sad", "ため息": "sad", "溜息": "sad",
     "sigh": "sad", "sighs": "sad", "crying": "sad", "sob": "sad", "sobs": "sad", "tears": "sad",
     # angry
-    "生气": "angry", "愤怒": "angry", "跺脚": "angry", "瞪": "angry", "怒": "angry",
+    "生气": "angry", "愤怒": "angry", "恼怒": "angry", "跺脚": "angry", "瞪": "angry", "怒": "angry",
     "angry": "angry", "furious": "angry",
     # cool
     "冷淡": "cool", "冷静": "cool", "冷漠": "cool", "平静": "cool", "高冷": "cool",
@@ -584,6 +584,9 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 
     # Scan bracketed contents and asterisks to infer emotion
     bracket_cues = _RE_BRACKET_CUES.findall(text)
+    if bracket_cues:
+        from galgame2voice.services.emotion_classifier import _is_negated_tag
+
     for raw_cue in bracket_cues:
         cue = _RE_BRACKET_STRIP_EDGES.sub('', raw_cue.strip()).strip()
         cue_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', cue).strip()
@@ -592,10 +595,13 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
             inferred_emotion = STAGE_CUE_EMOTION_MAP[cue_bare]
             break
         # Substring match in map
+        cue_lower = cue.lower()
         for k, v in STAGE_CUE_EMOTION_MAP.items():
             if k in cue_bare:
-                inferred_emotion = v
-                break
+                tag = cue_lower if k in cue_lower else cue_bare.lower()
+                if not _is_negated_tag(tag, k):
+                    inferred_emotion = v
+                    break
         if inferred_emotion:
             break
 
