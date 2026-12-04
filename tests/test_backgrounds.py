@@ -122,18 +122,31 @@ def test_pack_omits_background_with_no_existing_variants(library):
 @pytest.mark.parametrize("content", ["{broken", "[]", "null", '{}',
     json.dumps({"version": 2, "work": "cafe", "backgrounds": [entry()]}),
     json.dumps({"version": True, "work": "cafe", "backgrounds": [entry()]}),
-    '{"version": 1, "work": "cafe", "backgrounds": {}}', '\ud800',
+    '{"version": 1, "work": "cafe", "backgrounds": {}}', '\ud800', None,
 ])
-def test_broken_pack_manifest_is_empty(library, content):
+def test_broken_or_missing_pack_manifest_is_empty(library, content):
     assert len(all_backgrounds(library)) == 1
-    (library / "cafe" / "manifest.json").write_bytes(content.encode("utf-8", errors="surrogatepass"))
+    if content is None:
+        (library / "cafe" / "manifest.json").unlink()
+    else:
+        (library / "cafe" / "manifest.json").write_bytes(content.encode("utf-8", errors="surrogatepass"))
     assert load_background_packs(library) == []
 
 
-def test_missing_pack_manifest_is_empty(library):
-    assert len(all_backgrounds(library)) == 1
-    (library / "cafe" / "manifest.json").unlink()
-    assert load_background_packs(library) == []
+@pytest.mark.parametrize("bundled", [False, True])
+def test_background_manifest_with_bom_is_loaded(tmp_path, bundled):
+    """Windows Notepad saves manifest.json as UTF-8 with a BOM; such a pack used to vanish silently."""
+    chars = tmp_path / "characters"
+    pack = chars / "yuzu" / "background" if bundled else tmp_path / "backgrounds" / "cafe"
+    pack.mkdir(parents=True)
+    (pack / "day.webp").write_bytes(b"RIFF....WEBP")
+    doc = {"version": 1, "work": "cafe",
+           "backgrounds": [{"id": "stella", "name": "咖啡店", "variants": {"day": "day.webp"}}]}
+    if not bundled:
+        doc["name"] = "喫茶ステラ"
+    (pack / "manifest.json").write_text(json.dumps(doc, ensure_ascii=bundled), encoding="utf-8-sig")
+    packs = load_background_packs(tmp_path / "backgrounds", *([chars] if bundled else []))
+    assert [p.work for p in packs] == ["cafe"]
 
 
 @pytest.mark.parametrize("default,expected", [

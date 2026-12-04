@@ -1,7 +1,8 @@
-"""The character packager CLI keeps installs inside --target-dir."""
+"""The character packager CLI keeps installs inside --target-dir and packs without its own output zip."""
 
 import json
 import wave
+import zipfile
 
 import pytest
 
@@ -41,6 +42,14 @@ def test_install_puts_the_package_in_one_folder_inside_the_target(tmp_path, name
     assert (target / folder / "manifest.json").is_file()
     assert sorted(p.name for p in target.iterdir()) == [folder]
     assert not (tmp_path / "escaped").exists()
+
+
+def test_packing_into_the_package_folder_leaves_the_zip_out(tmp_path):
+    pkg = _package(tmp_path, "Ann")
+    out = pkg / "ann.zip"
+    for _ in range(2):  # a second pack over the first must not nest it either
+        assert cmd_pack(pkg, out) == 0
+        assert sorted(zipfile.ZipFile(out).namelist()) == ["gentle.wav", "manifest.json"]
 
 
 def test_validate_rejects_a_package_the_app_would_reject(tmp_path, monkeypatch, capsys):
