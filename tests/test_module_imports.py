@@ -42,7 +42,6 @@ def test_all_galgame2voice_modules_import_cleanly() -> None:
     max_workers = min(8, os.cpu_count() or 4)
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         results = list(pool.map(_import_in_fresh_process, modules))
-
     failures = [
         (name, code, stderr)
         for name, code, stderr in results

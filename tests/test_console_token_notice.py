@@ -17,10 +17,8 @@ def settings(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "is_auth_disabled", lambda: False)
     monkeypatch.delenv(auth.ENV_TOKEN_VAR, raising=False)
     monkeypatch.setattr(auth, "get_env_console_token", lambda: None)
-
     async def read_db_token(_settings):
         return TOKEN
-
     monkeypatch.setattr(main, "_read_db_console_token", read_db_token)
     return SimpleNamespace(data_dir=tmp_path / "data")
 
@@ -67,9 +65,7 @@ def test_an_empty_token_file_is_written_again(settings, caplog, contents):
     token_file = settings.data_dir / ".console_token"
     token_file.parent.mkdir(parents=True)
     token_file.write_text(contents, encoding="utf-8")
-
     text = _announce(settings, caplog)
-
     assert token_file.read_text(encoding="utf-8") == TOKEN
     assert str(token_file) in text
     assert TOKEN not in text

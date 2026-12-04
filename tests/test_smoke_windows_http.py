@@ -33,9 +33,7 @@ def make_test_opener(client_sock: socket.socket) -> urllib.request.OpenerDirecto
                     self.sock = client_sock
                     if self.timeout is not None:
                         self.sock.settimeout(self.timeout)
-
             return self.do_open(CustomConn, req)
-
     return urllib.request.build_opener(SocketPairHTTPHandler)
 
 
@@ -85,7 +83,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{\"status\":\"ok\"}")
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -107,7 +104,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -136,7 +132,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(resp)
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -164,7 +159,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(resp)
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -198,7 +192,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(resp)
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -228,7 +221,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                     s2.sendall(resp)
                 except Exception:
                     pass
-
             t = threading.Thread(target=server)
             t.start()
             opener = make_test_opener(s1)
@@ -254,7 +246,6 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                         if not chunk:
                             return
                         req_buf += chunk
-
                     s2.sendall(
                         b"HTTP/1.1 200 OK\r\n"
                         b"Content-Type: text/event-stream\r\n"
@@ -275,17 +266,14 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
                             break
                 except Exception:
                     pass
-
             t = threading.Thread(target=sse_server)
             t.start()
-
             orig_connect = http.client.HTTPConnection.connect
             try:
                 def custom_connect(conn_self):
                     conn_self.sock = s1
                     if conn_self.timeout is not None:
                         conn_self.sock.settimeout(conn_self.timeout)
-
                 http.client.HTTPConnection.connect = custom_connect
                 u_id, l_idx, ja_text, emotion, done_seen, events, first_line_t, close_t = read_sse_bounded(
                     "127.0.0.1", 12345, "/api/chat/stream",
@@ -310,19 +298,16 @@ class TestSmokeWindowsHttpTransport(unittest.TestCase):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-
         hold_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             hold_sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         hold_sock.bind(("127.0.0.1", port))
-
         def release_after_delay():
             time.sleep(0.3)
             try:
                 hold_sock.close()
             except OSError:
                 pass
-
         t = threading.Thread(target=release_after_delay)
         t.start()
         try:

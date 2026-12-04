@@ -29,7 +29,6 @@ def test_chosen_port_cannot_be_taken_before_uvicorn_starts(tmp_path, monkeypatch
             monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)
     checked = []
-
     def assert_reserved():
         port = int(os.environ["GALGAME_PORT"])
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as contender:
@@ -37,7 +36,6 @@ def test_chosen_port_cannot_be_taken_before_uvicorn_starts(tmp_path, monkeypatch
             with pytest.raises(OSError):
                 contender.bind(("127.0.0.1", port))
         checked.append(port)
-
     # Old and new Uvicorn entry points are stubbed: this test never runs a
     # service and only attempts to bind the launcher's own ephemeral port.
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: assert_reserved())
@@ -72,12 +70,10 @@ def test_port_is_released_if_server_startup_fails(tmp_path, monkeypatch, raises)
             monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)
     ports = []
-
     def fail_startup(*, sockets):
         ports.append(sockets[0].getsockname()[1])
         if raises:
             raise SystemExit(3)
-
     monkeypatch.setattr(uvicorn, "Config", MagicMock())
     server = MagicMock(started=False)
     server.run.side_effect = fail_startup

@@ -51,9 +51,7 @@ def test_repairs_with_uv_when_venv_has_no_pip(tmp_path):
     uv = tools / "uv"
     uv.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n', encoding="utf-8")
     uv.chmod(0o755)
-
     result = _run(checkout, tools)
-
     assert result.returncode == 0, result.stdout + result.stderr
     assert "SERVER_STARTED" in result.stdout
     args = log.read_text(encoding="utf-8").split()
@@ -67,9 +65,7 @@ def test_repairs_with_uv_when_venv_has_no_pip(tmp_path):
 )
 def test_explains_how_to_recover_without_uv_or_pip(tmp_path):
     checkout, tools = _checkout(tmp_path)
-
     result = _run(checkout, tools)
-
     assert result.returncode == 1
     assert "请删除 .venv" in result.stdout
     assert "No such file" not in result.stderr

@@ -16,10 +16,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 
 
-# ============================================================================
-# Tier 1: Script Existence, Structure, and Command Tests
-# ============================================================================
-
 class TestLifecycleScriptsTier1:
     """Tier 1: Validation of script files, syntax blocks, and command presence."""
 

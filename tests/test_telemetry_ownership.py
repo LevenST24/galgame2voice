@@ -14,7 +14,6 @@ def status_case(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from starlette.requests import Request
     from scripts import run_server
-
     settings = SimpleNamespace(project_root=tmp_path, data_dir=tmp_path / "data", audio_dir=tmp_path / "audio",
         db_path=tmp_path / "data/probe.db", data_dir_name="data", app_name="telemetry-test", app_version="test")
     monkeypatch.setattr(health, "get_settings", lambda: settings)
@@ -125,7 +124,6 @@ async def test_concurrent_status_requests_share_one_gpu_inventory(tmp_path, monk
 
 async def test_disconnected_status_reader_drains_its_owned_engine_probe(tmp_path, monkeypatch):
     from fastapi import HTTPException
-
     app, request = status_case(tmp_path, monkeypatch)
     monkeypatch.setattr(health, "detect_gpu_capability", lambda **kwargs: (False, "N/A", None))
     started, finished, disconnected = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -174,7 +172,6 @@ def test_slow_gpu_inventory_gets_a_full_cache_lifetime(monkeypatch):
 
 async def test_shared_failure_is_retryable_and_one_cancelled_reader_does_not_cancel_the_job():
     from galgame2voice.services.telemetry_jobs import TelemetryJobs
-
     owner = TelemetryJobs()
     started, release = asyncio.Event(), asyncio.Event()
     calls = []
@@ -209,7 +206,6 @@ async def test_shared_failure_is_retryable_and_one_cancelled_reader_does_not_can
 async def test_lifespan_closes_shared_telemetry_before_other_services(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
     from galgame2voice import main
-
     monkeypatch.setattr(main, "_init_logging_and_safety", lambda settings: None)
     monkeypatch.setattr(main, "_init_directories", lambda settings: None)
     monkeypatch.setattr(main, "_init_database_and_characters", AsyncMock())

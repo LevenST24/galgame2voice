@@ -28,43 +28,34 @@ async def _stored_token() -> str:
     return str(row[0])
 
 
-@pytest.mark.asyncio
 async def test_the_token_in_the_file_works_again_after_a_move():
     token_file = get_settings().data_dir / ".console_token"
     token_file.write_text("moved-folder-token-1234\n", encoding="utf-8")
     await _store_unreadable_token()
-
     await init_db()
-
     assert decrypt_secret(await _stored_token()) == "moved-folder-token-1234"
     async with get_db() as conn:
         assert await crud.verify_console_token(conn, "moved-folder-token-1234")
     assert token_file.read_text(encoding="utf-8").strip() == "moved-folder-token-1234"
 
 
-@pytest.mark.asyncio
 async def test_without_the_file_a_new_token_is_made_and_written():
     token_file = get_settings().data_dir / ".console_token"
     token_file.unlink(missing_ok=True)
     await _store_unreadable_token()
-
     await init_db()
-
     new_token = token_file.read_text(encoding="utf-8").strip()
     assert new_token
     async with get_db() as conn:
         assert await crud.verify_console_token(conn, new_token)
 
 
-@pytest.mark.asyncio
 async def test_a_readable_token_is_left_alone():
     token_file = get_settings().data_dir / ".console_token"
     token_file.write_text("some-other-text", encoding="utf-8")
     before = await _stored_token()
     readable = decrypt_secret(before)
     assert readable
-
     await init_db()
-
     assert await _stored_token() == before
     assert token_file.read_text(encoding="utf-8") == "some-other-text"

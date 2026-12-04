@@ -36,7 +36,6 @@ def test_copy_runtime_licenses_separator_compatibility(
     source_files_dir.mkdir()
     real_file = source_files_dir / expected_leaf
     real_file.write_bytes(content)
-
     package_path = PackagePath(rel_path_str)
     dist = _SyntheticDistribution(
         name="test_pkg",
@@ -44,30 +43,23 @@ def test_copy_runtime_licenses_separator_compatibility(
         files=[package_path],
         file_map={rel_path_str: real_file},
     )
-
     monkeypatch.setattr("importlib.metadata.distributions", lambda: [dist])
-
     fake_py_base = tmp_path / "fake_py_base"
     fake_py_base.mkdir()
     py_license = fake_py_base / "LICENSE-python.txt"
     py_license.write_bytes(b"python-license-text")
     monkeypatch.setattr(sys, "base_prefix", str(fake_py_base))
-
     dest = tmp_path / "THIRD_PARTY_LICENSES"
     copy_runtime_licenses(dest)
-
     expected_pkg_folder = dest / "test_pkg-1.0.0"
     assert expected_pkg_folder.is_dir()
-
     # Destination folder must only contain the normalized leaf filename, no subdirectories
     shipped_files = [p.name for p in expected_pkg_folder.iterdir() if p.is_file()]
     assert shipped_files == [expected_leaf]
     shipped_subdirs = [p.name for p in expected_pkg_folder.iterdir() if p.is_dir()]
     assert shipped_subdirs == []
-
     target_file = expected_pkg_folder / expected_leaf
     assert target_file.read_bytes() == content
-
     # Python base license preserved
     shipped_py_license = dest / "Python-LICENSE-python.txt"
     assert shipped_py_license.is_file()

@@ -37,7 +37,6 @@ async def app_client(auth_enabled, isolate_test_database):
     )
     conn.commit()
     conn.close()
-
     app = create_app()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -45,40 +44,33 @@ async def app_client(auth_enabled, isolate_test_database):
 
 
 class TestConsoleTokenAuth:
-    @pytest.mark.asyncio
     async def test_missing_token_returns_401(self, app_client):
         resp = await app_client.get("/api/config")
         assert resp.status_code == 401
 
-    @pytest.mark.asyncio
     async def test_wrong_token_returns_401(self, app_client):
         resp = await app_client.get("/api/config", headers={"Authorization": "Bearer wrong-token"})
         assert resp.status_code == 401
 
-    @pytest.mark.asyncio
     async def test_correct_bearer_token_returns_200(self, app_client):
         resp = await app_client.get("/api/config", headers={"Authorization": f"Bearer {TEST_TOKEN}"})
         assert resp.status_code == 200
 
-    @pytest.mark.asyncio
     async def test_x_console_token_header_accepted(self, app_client):
         resp = await app_client.get("/api/config", headers={"X-Console-Token": TEST_TOKEN})
         assert resp.status_code == 200
 
-    @pytest.mark.asyncio
     async def test_health_endpoint_stays_open(self, app_client):
         resp = await app_client.get("/api/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
 
-    @pytest.mark.asyncio
     async def test_system_status_requires_auth(self, app_client):
         resp = await app_client.get("/api/system/status")
         assert resp.status_code == 401
         resp = await app_client.get("/api/system/status", headers={"Authorization": f"Bearer {TEST_TOKEN}"})
         assert resp.status_code == 200
 
-    @pytest.mark.asyncio
     async def test_protected_api_routes(self, app_client):
         for method, path, kwargs in [
             ("post", "/api/chat/stream", {"json": {"prompt": "hi"}}),
@@ -93,12 +85,10 @@ class TestConsoleTokenAuth:
             resp = await app_client.request(method, path, **kwargs)
             assert resp.status_code == 401, f"{method.upper()} {path} should require auth"
 
-    @pytest.mark.asyncio
     async def test_docs_disabled_by_default(self, app_client):
         assert (await app_client.get("/docs")).status_code in (404, 405)
         assert (await app_client.get("/redoc")).status_code in (404, 405)
 
-    @pytest.mark.asyncio
     async def test_audio_static_files_require_auth(self, app_client):
         from galgame2voice.config import get_settings
         audio_file = get_settings().audio_dir / "ref_sample.wav"
@@ -110,7 +100,6 @@ class TestConsoleTokenAuth:
 
 
 class TestTokenSources:
-    @pytest.mark.asyncio
     async def test_env_token_overrides_db(self, auth_enabled, isolate_test_database, monkeypatch):
         import sqlite3
         conn = sqlite3.connect(isolate_test_database)
@@ -121,7 +110,6 @@ class TestTokenSources:
         )
         conn.commit()
         conn.close()
-
         monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "env-secret-token")
         app = create_app()
         transport = httpx.ASGITransport(app=app)
@@ -133,7 +121,6 @@ class TestTokenSources:
 
 
 class TestTokenSeeding:
-    @pytest.mark.asyncio
     async def test_empty_console_token_regenerated_on_init(self, monkeypatch):
         fd, path = tempfile.mkstemp(suffix=".db", prefix="test_token_seed_")
         os.close(fd)
@@ -145,11 +132,9 @@ class TestTokenSeeding:
                 row = await cursor.fetchone()
                 token_first = row[0]
                 assert token_first, "init_db must seed a console token"
-
                 # Simulate a legacy DB with a blank token, then re-run init
                 await conn.execute("UPDATE settings SET console_token = '' WHERE id = 1;")
                 await conn.commit()
-
             await init_db(path)
             async with aiosqlite.connect(path) as conn:
                 cursor = await conn.execute("SELECT console_token FROM settings WHERE id = 1;")

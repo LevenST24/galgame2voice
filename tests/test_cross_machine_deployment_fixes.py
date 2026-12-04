@@ -1,17 +1,12 @@
-"""
-Unit tests for cross-machine deployment robustness and audio synthesis fixes:
-1. UTF-8 BOM safe path reading for sovits_dir.txt and config files.
-2. Audio duration check & automatic fallback when reference audio is < 3.0s or > 10.0s or missing.
-3. Database auto-healing of missing or legacy hardcoded dev machine paths.
-4. NVIDIA Turing TU116/TU117 GPU compatibility and FP32 precision patching.
-"""
+"""Cross-machine deployment: nested engine discovery, reference fallback, path healing and preflight."""
 
-import io
 import struct
 import wave
 from pathlib import Path
-import pytest
+from types import SimpleNamespace
+
 import aiosqlite
+import pytest
 
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
@@ -20,26 +15,16 @@ from scripts.run_server import (
     _check_sovits_dir,
     build_gpt_sovits_env,
     check_python_environment,
-    run_hardware_diagnostics,
 )
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
 def create_synthetic_wav(path: Path, duration_sec: float, sample_rate: int = 16000) -> Path:
-    """Creates a temporary PCM WAV file of specified duration."""
     n_frames = int(sample_rate * duration_sec)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(sample_rate)
-        frames = bytearray()
-        for i in range(n_frames):
-            val = int(2000 * (1 if (i // 80) % 2 == 0 else -1))
-            frames.extend(struct.pack("<h", val))
-        w.writeframes(frames)
+        w.writeframes(b"".join(struct.pack("<h", 2000 if (i // 80) % 2 == 0 else -2000) for i in range(n_frames)))
     return path
 
 
@@ -59,12 +44,8 @@ async def fallback_voice(tmp_path):
     return reference
 
 
-# ============================================================================
-# 1. UTF-8 BOM-Safe Reading
-# ============================================================================
-
 def test_nested_gpt_sovits_discovery(tmp_path):
-    """Verifies that double-nested directories (e.g. zip extraction output) are discovered."""
+    """A double-nested folder (zip extraction output) is found from the outer folder."""
     outer = tmp_path / "GPT-SoVITS-v2pro-20250604"
     inner = outer / "GPT-SoVITS-v2pro-20250604"
     inner.mkdir(parents=True, exist_ok=True)
@@ -72,50 +53,28 @@ def test_nested_gpt_sovits_discovery(tmp_path):
     (inner / "GPT_SoVITS" / "configs").mkdir(parents=True)
     (inner / "GPT_SoVITS" / "configs" / "tts_infer.yaml").write_text("custom:\n  device: cuda\n  is_half: true\n")
     (inner / "GPT_SoVITS" / "pretrained_models" / "chinese-hubert-base").mkdir(parents=True)
-
-    # Probing outer folder should find inner folder with api_v2.py
-    found = _check_sovits_dir(outer)
-    assert found == inner
+    assert _check_sovits_dir(outer) == inner
 
 
-# ============================================================================
-# 2. Audio Duration Guard & Fallback
-# ============================================================================
-
-
-@pytest.mark.asyncio
 async def test_tts_service_duration_fallback_long_audio(tmp_path, fallback_voice):
-    """Verifies that reference audio over 10.0s automatically falls back to default reference."""
+    """Reference audio over 10.0s falls back to the active voice's reference."""
     long_wav = create_synthetic_wav(tmp_path / "long_12s.wav", duration_sec=12.0)
     dur = TtsService.get_audio_duration(long_wav)
     assert dur is not None and dur > 10.0
-
     tts = TtsService(audio_dir=tmp_path)
-    opts = {"ref_audio_path": str(long_wav), "ai_adaptive_voice": False}
-    populated = await tts._populate_voice_profile_opts(opts)
-
-    # Must fall back to default profile reference audio (not the 12.0s long_wav)
+    populated = await tts._populate_voice_profile_opts({"ref_audio_path": str(long_wav), "ai_adaptive_voice": False})
     assert populated["ref_audio_path"] != str(long_wav)
     assert populated["ref_audio_path"] == str(fallback_voice)
 
 
-# ============================================================================
-# 3. Database Auto-Healing
-# ============================================================================
-
-@pytest.mark.asyncio
 async def test_database_auto_healing_legacy_and_missing_paths(tmp_path, monkeypatch):
     """Startup healing never swaps a broken reference for another voice."""
-    # "Valid Profile" points at the bundled reference audio, which is git-ignored
-    # (audio/* is excluded from version control). Materialise an isolated project
-    # root so this test measures the healing rules instead of the developer's
-    # local media install.
+    # The bundled reference audio is git-ignored, so use an isolated project root that has it.
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
     get_settings.cache_clear()
     bundled_ref = tmp_path / "audio" / "references" / "natsume" / "gentle.ogg"
     bundled_ref.parent.mkdir(parents=True, exist_ok=True)
     bundled_ref.write_bytes(b"OggS" + b"\x00" * 64)
-
     db_path = tmp_path / "test_heal.db"
     async with aiosqlite.connect(str(db_path)) as conn:
         conn.row_factory = aiosqlite.Row
@@ -133,12 +92,6 @@ async def test_database_auto_healing_legacy_and_missing_paths(tmp_path, monkeypa
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
-
-        # Insert 4 test profiles:
-        # 1. Legacy dev path with E:/yuzusoft/...
-        # 2. Non-existent path
-        # 3. Empty path
-        # 4. Valid path to bundled audio
         await conn.execute("""
             INSERT INTO voice_profiles (id, name, ref_audio_path) VALUES
             (1, 'Dev Profile', 'E:/yuzusoft/cafeStella/sikivoice/nat002_032.ogg'),
@@ -147,14 +100,11 @@ async def test_database_auto_healing_legacy_and_missing_paths(tmp_path, monkeypa
             (4, 'Valid Profile', 'audio/references/natsume/gentle.ogg');
         """)
         await conn.commit()
-
         healed_count = await crud.auto_heal_voice_profiles(conn)
         await conn.commit()
-
         # No in-project path needs canonicalizing; foreign, missing and empty
         # references keep their value until a unique package match repairs them.
         assert healed_count == 0
-
         cur = await conn.execute("SELECT id, ref_audio_path FROM voice_profiles ORDER BY id;")
         rows = await cur.fetchall()
         assert [r["ref_audio_path"] for r in rows] == [
@@ -165,10 +115,8 @@ async def test_database_auto_healing_legacy_and_missing_paths(tmp_path, monkeypa
         ]
 
 
-@pytest.mark.asyncio
 async def test_crud_auto_heal_canonicalizes_absolute_project_paths(tmp_path):
-    """Verifies that auto_heal canonicalizes absolute project paths into portable relative paths."""
-    from galgame2voice.config import get_settings
+    """auto_heal rewrites absolute in-project paths as portable relative paths."""
     settings = get_settings()
     abs_gentle = (settings.project_root / "audio" / "references" / "natsume" / "gentle.ogg").resolve()
     created_dummy = False
@@ -176,7 +124,6 @@ async def test_crud_auto_heal_canonicalizes_absolute_project_paths(tmp_path):
         abs_gentle.parent.mkdir(parents=True, exist_ok=True)
         abs_gentle.write_bytes(b"OGG_DUMMY_AUDIO")
         created_dummy = True
-
     try:
         db_path = tmp_path / "test_heal_canonicalize.db"
         async with aiosqlite.connect(str(db_path)) as conn:
@@ -197,13 +144,10 @@ async def test_crud_auto_heal_canonicalizes_absolute_project_paths(tmp_path):
                 (1, 'Absolute In-Project Voice', ?);
             """, (str(abs_gentle),))
             await conn.commit()
-
             healed = await crud.auto_heal_voice_profiles(conn)
             assert healed == 1, "Absolute path in project root should be canonicalized to relative!"
-
             cur = await conn.execute("SELECT ref_audio_path FROM voice_profiles WHERE id = 1;")
-            row = await cur.fetchone()
-            assert row["ref_audio_path"] == "audio/references/natsume/gentle.ogg"
+            assert (await cur.fetchone())["ref_audio_path"] == "audio/references/natsume/gentle.ogg"
     finally:
         if created_dummy and abs_gentle.exists():
             try:
@@ -212,33 +156,23 @@ async def test_crud_auto_heal_canonicalizes_absolute_project_paths(tmp_path):
                 pass
 
 
-# ============================================================================
-# 4. Process-Isolated Precision & Pre-Flight Diagnostics
-# ============================================================================
-
 def test_gpt_sovits_process_isolation_env(tmp_path, monkeypatch):
-    """Verifies that GPT-SoVITS runtime environment sets is_half explicitly (no GPU-name matching)."""
+    """is_half is set explicitly, with no GPU-name matching."""
     monkeypatch.setattr("scripts.run_server.PROJECT_ROOT", tmp_path)
     sovits_dir = tmp_path / "mock_sovits"
     sovits_dir.mkdir()
-
     env_fp32 = build_gpt_sovits_env(sovits_dir, is_half=False)
     assert env_fp32["is_half"] == "False"
     assert "no_proxy" in env_fp32
-
-    env_fp16 = build_gpt_sovits_env(sovits_dir, is_half=True)
-    assert env_fp16["is_half"] == "True"
+    assert build_gpt_sovits_env(sovits_dir, is_half=True)["is_half"] == "True"
 
 
 def test_preflight_diagnostics_calibration_notice(capsys, monkeypatch, tmp_path):
-    """Verifies that pre-flight diagnostics advertises automatic precision calibration."""
     import scripts.run_server as rs
-
     monkeypatch.setattr(rs, "read_precision_cache", lambda root: None)
     monkeypatch.setattr(rs, "detect_gpu_capability", lambda: (True, "NVIDIA GeForce RTX 3080", 1))
     diag = rs.run_hardware_diagnostics()
-    captured = capsys.readouterr()
-    assert "[精度校准]" in captured.out
+    assert "[精度校准]" in capsys.readouterr().out
     assert diag["has_nvidia"] is True
 
 
@@ -253,36 +187,23 @@ def test_low_vram_notice_points_to_settings_center_cpu_mode(capsys, monkeypatch)
 
 
 def test_preflight_python_and_deps_check():
-    """Verifies that pre-flight Python version and dependency validation functions correctly."""
     assert check_python_environment() is True
 
 
-@pytest.mark.asyncio
 async def test_switch_voice_profile_resolves_relative_reference_path(monkeypatch, tmp_path):
-    """Verifies switch_voice_profile passes resolved absolute path to GPT-SoVITS."""
-    from galgame2voice.services.gpt_sovits_client import GptSovitsClient, resolve_reference_audio_path
-
-    # The relative reference below has to resolve against a project root, and the
-    # bundled media is git-ignored, so point the resolver at an isolated root that
-    # actually contains the file. Without this the test only passed on a machine
-    # where someone had installed the assets by hand.
+    """switch_voice_profile sends GPT-SoVITS the resolved absolute reference path."""
+    from galgame2voice.services.gpt_sovits_client import GptSovitsClient
+    # The bundled media is git-ignored, so resolve against an isolated root that has the file.
     from galgame2voice.utils import audio_spec
-
     monkeypatch.setattr(audio_spec, "_PROJECT_ROOT", tmp_path)
     reference = tmp_path / "audio" / "references" / "natsume" / "gentle.ogg"
     reference.parent.mkdir(parents=True, exist_ok=True)
     reference.write_bytes(b"OggS" + b"\x00" * 64)
-
     recorded_params = {}
-
     class MockServer:
         async def handle_request(self, method, path, json_data=None, params=None):
             recorded_params[path] = params or {}
-            class MockResp:
-                status_code = 200
-                text = "ok"
-            return MockResp()
-
+            return SimpleNamespace(status_code=200, text="ok")
     client = GptSovitsClient(server=MockServer())
     profile = {
         "name": "Natsume Test",
@@ -292,12 +213,8 @@ async def test_switch_voice_profile_resolves_relative_reference_path(monkeypatch
         "refer_text": "test text",
         "refer_language": "ja",
     }
-
-    success = await client.switch_voice_profile(profile, force=True)
-    assert success is True
+    assert await client.switch_voice_profile(profile, force=True) is True
     assert "/set_refer_audio" in recorded_params
     sent_path = recorded_params["/set_refer_audio"]["refer_audio_path"]
-
-    # Must be absolute path
     assert Path(sent_path).is_absolute()
     assert sent_path.endswith("gentle.ogg")

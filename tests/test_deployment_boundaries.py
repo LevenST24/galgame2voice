@@ -9,6 +9,25 @@ from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.models import VoiceProfileCreate
 from galgame2voice.database.session import get_db, init_db
+from galgame2voice.routers import voice
+
+
+async def _scan_both_ways():
+    """Return the scan result from voice._scan_models_sync and from GET /api/voice/scan-models."""
+    from httpx import ASGITransport, AsyncClient
+    from galgame2voice.main import create_app
+    voice._scan_cache.clear()
+    results = [voice._scan_models_sync()]
+    voice._scan_cache.clear()
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
+        response = await client.get("/api/voice/scan-models")
+    assert response.status_code == 200
+    results.append(response.json())
+    return results
+
+
+def _paths(result, key):
+    return [item["path"] for item in result[key]]
 
 
 async def test_new_install_has_no_machine_specific_voice(tmp_path):
@@ -77,7 +96,6 @@ def test_runtime_singletons_use_isolated_paths(tmp_path):
 
 
 def test_model_discovery_ignores_archived_test_models_and_audio(tmp_path, monkeypatch):
-    from galgame2voice.routers import voice
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
     get_settings.cache_clear()
     monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [])
@@ -86,114 +104,73 @@ def test_model_discovery_ignores_archived_test_models_and_audio(tmp_path, monkey
         (directory / "model.ckpt").write_bytes(b"model")
         (directory / "gentle.wav").write_bytes(b"audio")
     result = voice._scan_models_sync()
-    assert [item["path"] for item in result["gpt_weights"]] == [str(tmp_path / "characters" / "Demo" / "model.ckpt")]
-    assert [item["path"] for item in result["audio_files"]] == [str(tmp_path / "characters" / "Demo" / "gentle.wav")]
+    assert _paths(result, "gpt_weights") == [str(tmp_path / "characters" / "Demo" / "model.ckpt")]
+    assert _paths(result, "audio_files") == [str(tmp_path / "characters" / "Demo" / "gentle.wav")]
 
 
-@pytest.mark.asyncio
 async def test_model_discovery_includes_data_pth_and_excludes_pretrained_models(tmp_path, monkeypatch):
-    from httpx import ASGITransport, AsyncClient
-    from galgame2voice.main import create_app
-    from galgame2voice.routers import voice
-
     project_root = tmp_path / "portable_app"
     data_dir = project_root / "data"
     data_dir.mkdir(parents=True)
-
     char_ckpt = data_dir / "char_model.ckpt"
     char_ckpt.write_bytes(b"ckpt content")
     char_pth = data_dir / "char_model.pth"
     char_pth.write_bytes(b"pth content")
     char_wav = data_dir / "char_sample.wav"
     char_wav.write_bytes(b"wav content")
-
-    # Excluded built-in directories with both .pth and .ckpt files
+    # Built-in model folders are never offered as user voices.
     for excluded_dir_name in ("pretrained_models", "Pretrained_Models", "g2pwmodel", "uvr5_weights"):
         excluded_dir = project_root / excluded_dir_name
         excluded_dir.mkdir(parents=True, exist_ok=True)
         (excluded_dir / f"{excluded_dir_name}_s2G488k.pth").write_bytes(b"builtin pth")
-
-    # Explicit canonical GPT-SoVITS base models inside pretrained_models
     (project_root / "pretrained_models" / "s2G488k.pth").write_bytes(b"s2G488k pth")
     (project_root / "pretrained_models" / "s1bert25hz-25hz-460k.ckpt").write_bytes(b"s1 ckpt")
-
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(project_root))
     get_settings.cache_clear()
     monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [])
-    voice._scan_cache.clear()
-
     try:
-        # 1. Direct sync scan
-        result_sync = voice._scan_models_sync()
-        discovered_sovits_paths = [item["path"] for item in result_sync["sovits_weights"]]
-        discovered_gpt_paths = [item["path"] for item in result_sync["gpt_weights"]]
-        assert str(char_pth) in discovered_sovits_paths
-        assert str(char_ckpt) in discovered_gpt_paths
-        assert str(char_wav) in [item["path"] for item in result_sync["audio_files"]]
-        assert not any("pretrained_models" in p.lower() for p in discovered_sovits_paths)
-        assert not any("pretrained_models" in p.lower() for p in discovered_gpt_paths)
-        assert not any("g2pwmodel" in p.lower() for p in discovered_sovits_paths)
-        assert not any("uvr5_weights" in p.lower() for p in discovered_sovits_paths)
-
-        # 2. Via HTTP API route GET /api/voice/scan-models
-        voice._scan_cache.clear()
-        async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
-            response = await client.get("/api/voice/scan-models")
-            assert response.status_code == 200
-            payload = response.json()
-            api_sovits_paths = [item["path"] for item in payload["sovits_weights"]]
-            api_gpt_paths = [item["path"] for item in payload["gpt_weights"]]
-            assert str(char_pth) in api_sovits_paths
-            assert not any("s2g488k" in p.lower() for p in api_sovits_paths)
-            assert not any("s1bert" in p.lower() for p in api_gpt_paths)
+        for result in await _scan_both_ways():
+            sovits_paths = _paths(result, "sovits_weights")
+            gpt_paths = _paths(result, "gpt_weights")
+            assert str(char_pth) in sovits_paths
+            assert str(char_ckpt) in gpt_paths
+            assert str(char_wav) in _paths(result, "audio_files")
+            for excluded in ("pretrained_models", "g2pwmodel", "uvr5_weights", "s2g488k"):
+                assert not any(excluded in p.lower() for p in sovits_paths)
+            for excluded in ("pretrained_models", "s1bert"):
+                assert not any(excluded in p.lower() for p in gpt_paths)
     finally:
         get_settings.cache_clear()
         voice._scan_cache.clear()
 
 
 def test_model_discovery_deduplicates_paths_across_slash_styles(tmp_path, monkeypatch):
-    from galgame2voice.routers import voice
-
     project_root = tmp_path / "portable_app"
     data_dir = project_root / "data"
     data_dir.mkdir(parents=True)
     (data_dir / "voice.pth").write_bytes(b"content")
-
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(project_root))
     get_settings.cache_clear()
     # A configured root written with forward slashes duplicates project_root/data.
     forward_slash_data = str(data_dir).replace("\\", "/")
-    monkeypatch.setattr(
-        voice,
-        "_discover_gpt_sovits_roots",
-        lambda: [forward_slash_data],
-    )
+    monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [forward_slash_data])
     voice._scan_cache.clear()
-
     try:
-        scanned = voice._scan_models_sync()
-        pth_paths = [item["path"] for item in scanned["sovits_weights"]]
-        # Exactly 1 occurrence of voice.pth despite forward-slash vs backslash candidate roots
+        pth_paths = _paths(voice._scan_models_sync(), "sovits_weights")
         assert len([p for p in pth_paths if "voice.pth" in p]) == 1
     finally:
         get_settings.cache_clear()
         voice._scan_cache.clear()
 
 
-@pytest.mark.asyncio
 async def test_model_discovery_skips_synth_temp_audio_and_preserves_custom_cache_dirs(tmp_path, monkeypatch):
     import uuid
-    from httpx import ASGITransport, AsyncClient
-    from galgame2voice.main import create_app
-    from galgame2voice.routers import voice
-
     project_root = tmp_path / "portable_app"
     audio_dir = project_root / "audio"
     audio_dir.mkdir(parents=True)
     audio_cache_dir = audio_dir / "cache"
     audio_cache_dir.mkdir(parents=True)
-
-    # 1. Place 55 ephemeral synthesized audio files in audio/ (including multi-digit chunk indices & uppercase extensions)
+    # 55 synthesized temp files in audio/, with multi-digit chunk indices and uppercase extensions.
     synth_prefixes = ["chunk_0", "chunk_12", "full", "repair", "voice"]
     synth_files = []
     for i in range(55):
@@ -203,57 +180,36 @@ async def test_model_discovery_skips_synth_temp_audio_and_preserves_custom_cache
         synth_file = audio_dir / f"{prefix}_{token}{ext}"
         synth_file.write_bytes(b"ephemeral synthesized audio")
         synth_files.append(synth_file)
-
-    # 2. Place files in system tts cache: audio/cache/ and data/engine_cache/
+    # The system caches: audio/cache/ and data/engine_cache/.
     for i in range(10):
         (audio_cache_dir / f"cached_{i:04d}.wav").write_bytes(b"cached audio")
     engine_cache_dir = project_root / "data" / "engine_cache"
     engine_cache_dir.mkdir(parents=True)
     engine_cache_file = engine_cache_dir / "engine_cached.wav"
     engine_cache_file.write_bytes(b"engine cache audio")
-
-    # 3. Place user reference in audio/ (named with 'z' so it sorts after chunk/full/repair/voice)
+    # A user reference in audio/, named to sort after chunk/full/repair/voice.
     user_audio_in_root = audio_dir / "z_user_ref.wav"
     user_audio_in_root.write_bytes(b"user voice reference in audio root")
-
-    # 4. Place user reference in a user-created folder named 'cache' (non-system cache)
+    # A user reference in a user-made folder that happens to be called "cache".
     user_custom_cache_dir = project_root / "data" / "cache"
     user_custom_cache_dir.mkdir(parents=True)
     user_audio_in_custom_cache = user_custom_cache_dir / "user_ref_in_custom_cache.wav"
     user_audio_in_custom_cache.write_bytes(b"user voice reference in user cache folder")
-
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(project_root))
     # conftest points the app's data/audio dirs at sandbox paths; this test needs the portable layout.
     monkeypatch.setenv("DATA_DIR_NAME", "data")
     monkeypatch.setenv("AUDIO_DIR_NAME", "audio")
     get_settings.cache_clear()
     monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: [])
-    voice._scan_cache.clear()
-
     try:
-        # 1. Direct sync scan
-        result_sync = voice._scan_models_sync()
-        audio_paths_sync = [item["path"] for item in result_sync["audio_files"]]
-        assert str(user_audio_in_root) in audio_paths_sync
-        assert str(user_audio_in_custom_cache) in audio_paths_sync
-        assert not any(str(sf) in audio_paths_sync for sf in synth_files)
-        assert not any("cached_" in Path(p).name for p in audio_paths_sync)
-        assert not any("engine_cached" in Path(p).name for p in audio_paths_sync)
-        assert set(audio_paths_sync) == {str(user_audio_in_root), str(user_audio_in_custom_cache)}
-
-        # 2. Via HTTP API route GET /api/voice/scan-models
-        voice._scan_cache.clear()
-        async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as client:
-            response = await client.get("/api/voice/scan-models")
-            assert response.status_code == 200
-            payload = response.json()
-            audio_paths_api = [item["path"] for item in payload["audio_files"]]
-            assert str(user_audio_in_root) in audio_paths_api
-            assert str(user_audio_in_custom_cache) in audio_paths_api
-            assert not any(str(sf) in audio_paths_api for sf in synth_files)
-            assert not any("cached_" in Path(p).name for p in audio_paths_api)
-            assert not any("engine_cached" in Path(p).name for p in audio_paths_api)
-            assert set(audio_paths_api) == {str(user_audio_in_root), str(user_audio_in_custom_cache)}
+        for result in await _scan_both_ways():
+            audio_paths = _paths(result, "audio_files")
+            assert str(user_audio_in_root) in audio_paths
+            assert str(user_audio_in_custom_cache) in audio_paths
+            assert not any(str(sf) in audio_paths for sf in synth_files)
+            assert not any("cached_" in Path(p).name for p in audio_paths)
+            assert not any("engine_cached" in Path(p).name for p in audio_paths)
+            assert set(audio_paths) == {str(user_audio_in_root), str(user_audio_in_custom_cache)}
     finally:
         get_settings.cache_clear()
         voice._scan_cache.clear()

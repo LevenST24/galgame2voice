@@ -19,7 +19,6 @@ async def _get_config(app, headers):
         return await client.get("/api/config", headers=headers)
 
 
-@pytest.mark.asyncio
 async def test_env_token_rejects_non_ascii_with_401(monkeypatch, isolate_test_database):
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
     monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "env_token")
@@ -27,7 +26,6 @@ async def test_env_token_rejects_non_ascii_with_401(monkeypatch, isolate_test_da
     assert resp.status_code == 401
 
 
-@pytest.mark.asyncio
 async def test_stored_token_rejects_non_ascii_with_401(monkeypatch, isolate_test_database):
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
     monkeypatch.delenv("GALGAME2VOICE_CONSOLE_TOKEN", raising=False)
