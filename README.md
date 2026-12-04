@@ -150,6 +150,7 @@ docker compose up -d --build
 
 - GPT-SoVITS 运行在宿主机时，在 `docker-compose.yml` 中取消注释 `GPT_SOVITS_BASE_URL=http://host.docker.internal:9880`。
 - `docker-compose.yml` 会把当前目录下的 `data`、`audio`、`logs`、`characters` 挂载进容器，并以只读方式挂载 `backgrounds`；角色包直接放进宿主机的 `./characters`，背景包放进 `./backgrounds` 即可。容器以 UID 1000 运行，宿主机用户 ID 不同时，请按 `Dockerfile` 中的说明重新构建。
+- 容器默认使用北京时间（`Asia/Shanghai`），每日好感度上限在本地零点重置，备份和日志按本地时间命名。在其他时区游玩时，在 `.env` 中设置 `TZ`（如 `TZ=Asia/Tokyo`）后重新执行 `docker compose up -d`。
 
 ## 第一次使用
 
