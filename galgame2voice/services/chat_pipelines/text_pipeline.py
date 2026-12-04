@@ -23,8 +23,13 @@ class TextSegmentationPipeline:
     3. Emotion metadata
     """
 
-    def __init__(self, parser: StreamingBilingualParser | None = None) -> None:
-        self.parser = parser or StreamingBilingualParser()
+    def __init__(
+        self,
+        parser: StreamingBilingualParser | None = None,
+        *,
+        speaker_name: str | None = None,
+    ) -> None:
+        self.parser = parser or StreamingBilingualParser(speaker_name=speaker_name)
 
     def feed_token(self, token: str) -> tuple[str, list[str], str | None]:
         """

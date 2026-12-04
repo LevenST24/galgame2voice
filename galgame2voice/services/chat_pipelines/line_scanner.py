@@ -250,6 +250,63 @@ def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
 
 
+# A short name label opening a line: 芳乃：, 【芳乃】, 【芳乃】：, [芳乃] or [芳乃]：.
+_RE_LEADING_NAME_LABEL = re.compile(
+    r'^\s*(?:【([^【】]{1,12})】[ \t]*[:：]?|\[([^\[\]]{1,12})\][ \t]*[:：]?|([^\s:：「」『』（）()【】\[\]]{1,12})[ \t]*[:：])\s*'
+)
+
+
+def _match_named_label(text: str, name: str) -> int | None:
+    """Returns slice offset after a leading label matching the character's exact name."""
+    escaped = re.escape(name)
+    match = re.match(
+        rf'^\s*(?:【\s*{escaped}\s*】[ \t]*[:：]?|\[\s*{escaped}\s*\][ \t]*[:：]?|{escaped}[ \t]*[:：])\s*',
+        text,
+    )
+    if not match or not text[match.end():].strip():
+        return None
+    return match.end()
+
+
+def _leading_name_label(text: str) -> tuple[str, int] | None:
+    match = _RE_LEADING_NAME_LABEL.match(text)
+    if not match:
+        return None
+    rest = text[match.end():]
+    if not rest.strip():
+        return None
+    label = next(group for group in match.groups() if group is not None).strip()
+    if match.group(3) is not None and (label.isdigit() or rest.startswith("//")):
+        return None
+    return label, match.end()
+
+
+def strip_speaker_label(zh: str, ja: str, name: str | None) -> tuple[str, str]:
+    """Drops the speaking character's own name written before a line, as in 芳乃：早上好.
+
+    The window already shows who speaks, and the voice would read the name aloud. The
+    Japanese side often spells the name in kana (ムラサメ：), so its label goes too
+    when the Chinese side had one.
+    """
+    name = (name or "").strip()
+    if not name:
+        return zh, ja
+    zh_end = _match_named_label(zh, name)
+    ja_end = _match_named_label(ja, name)
+    zh_named = zh_end is not None
+    if zh_named:
+        zh = zh[zh_end:]
+    if ja_end is not None:
+        ja = ja[ja_end:]
+    elif zh_named:
+        ja_label = _leading_name_label(ja)
+        if ja_label is not None:
+            zh_next = _leading_name_label(zh)
+            if zh_next is None or zh_next[0] != ja_label[0]:
+                ja = ja[ja_label[1]:]
+    return zh, ja
+
+
 _RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|chinese|japanese|emotion)"\s*:\s*"')
 _RE_NEXT_KNOWN_FIELD = re.compile(r'\s*(?:\}\s*$|,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*:)')
 _RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
@@ -422,9 +479,16 @@ class LineScanner:
     lines from streaming LLM responses in O(total length) without regex.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, speaker_name: str | None = None) -> None:
+        self._speaker_name: str | None = speaker_name
         self.orphan_resets: int = 0
         self._reset_state()
+
+    def _record_line(self, line: ScannedLine, emitted_lines: list[ScannedLine]) -> None:
+        if self._speaker_name:
+            line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+        self.lines.append(line)
+        emitted_lines.append(line)
 
     def _reset_state(self) -> None:
         self.format: str = "unknown"
@@ -574,8 +638,7 @@ class LineScanner:
         line, line_issues = validate_line(obj, ordinal=self._line_ordinal)
         self._line_ordinal += 1
         if line is not None:
-            self.lines.append(line)
-            emitted_lines.append(line)
+            self._record_line(line, emitted_lines)
         if line_issues:
             self.issues.extend(line_issues)
 
@@ -836,8 +899,7 @@ class LineScanner:
 
                         self._line_ordinal += 1
                         if line is not None:
-                            self.lines.append(line)
-                            emitted_lines.append(line)
+                            self._record_line(line, emitted_lines)
                         if line_issues:
                             self.issues.extend(line_issues)
         elif self._in_non_obj_elem:
