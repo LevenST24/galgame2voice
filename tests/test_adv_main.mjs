@@ -157,6 +157,191 @@ test('retrying a failed message from LOG keeps the new message the player is typ
   h.app.conversation.stop();
 });
 
+const stageErrorButtons = h => [...h.app.adv.stage.stage.querySelectorAll('.adv-error-btn')];
+test('a failed question still offers 重新发送 on the stage after visiting another chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  await h.stream.requests[0].onEnd('', { error: '无法连接本机服务', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  assert.deepEqual(stageErrorButtons(h).map(b => b.textContent), ['重新发送', '去设置']);
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.app.adv.player.state, 'error');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry, '回到这个会话后，舞台上仍应能重新发送没收到回复的问题');
+  retry.click();
+  assert.equal(h.stream.requests.length, 2);
+  assert.equal(h.stream.requests[1].prompt, '你好');
+  h.app.conversation.stop();
+});
+
+test('a failed question still offers 重新发送 after going home and entering the same chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  await h.stream.requests[0].onEnd('', { error: '无法连接本机服务', errorCode: 'NETWORK_CONNECTION_FAILED' });
+  h.app.adv.prepareHome();
+  await h.app.switchSession('s_0', { enterFromHome: true });
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.ok(stageErrorButtons(h).some(b => b.textContent === '重新发送'));
+});
+
+test('a question cut off by switching chats before the reply started is shown as unanswered on return', async t => {
+  const h = setup(t); h.app.sendMessage('今天去哪玩？'); await tick();
+  await h.stream.requests[0].event('turn_started', { session_id: 's_0', user_message_id: 7 });
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.sessions[0].messages.at(-1).failed?.code, 'cancelled');
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.ok(stageErrorButtons(h).some(b => b.textContent === '重新发送'));
+});
+
+test('startup sync clears a stale stage error when a cached failed question was already answered on server', async t => {
+  const { app } = await bootActiveHistory(t, {
+    id: 's_reconciled_stage_clear', title: '服务端已答复', updatedAt: 1_700_000_999_000,
+    messages: [
+      { id: 'm_10', serverMessageId: 10, role: 'assistant', content: '之前的话', ts: 1_700_000_000_000 },
+      localMsg('m_local_failed', 'user', '你好', {
+        failed: { error: '对话已中断，未收到回复', code: 'cancelled' }, ts: 1_700_000_999_000,
+      }),
+    ],
+    updated_at: '2024-06-01 00:10:02', message_count: 3, last_message: '我在',
+    historyMessages: [
+      srv(10, 'assistant', '之前的话'),
+      srv(11, 'user', '你好', '', '2024-06-01 00:10:01'),
+      srv(12, 'assistant', '我在', '', '2024-06-01 00:10:02'),
+    ],
+  });
+  await app.switchSession('s_reconciled_stage_clear', { enterFromHome: true });
+  assert.equal(app.adv.player.state, 'input', '服务端已答复后，舞台不应残留过期的错误和死重试按钮');
+  assert.equal(app.adv.stage.stage.querySelectorAll('.adv-error-btn').length, 0);
+});
+
+test('stage 重新发送 still works after startup sync replaces the cached failed question with server tail', async t => {
+  const { root, toasts } = mountAdvDocument();
+  const session = localChatSession({
+    id: 's_tail_ref_refresh', title: '末尾未答复同步', updatedAt: 1_700_000_100_000,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 1 },
+    messages: [
+      { id: 'm_1', serverMessageId: 1, role: 'assistant', content: '你好呀', ts: 1_700_000_050_000 },
+      localMsg('m_local_cut', 'user', '今天去哪？', {
+        failed: { error: '无法连接本机服务', code: 'NETWORK_CONNECTION_FAILED' }, ts: 1_700_000_100_000,
+      }),
+    ],
+  });
+  const server = chatServer(session, {
+    voice_profile_id: 1, updated_at: '2024-06-01 00:00:02', message_count: 2, last_message: '今天去哪？',
+  });
+  installChatStorage(storedSessionSnapshot(session));
+  const streamRequests = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions')) return Response.json({ sessions: [server], has_more: false, count: 1 });
+    if (target.includes('/api/chat/history')) {
+      return Response.json(historyPayload(session, {
+        oldest_id: 1, count: 2,
+        messages: [srv(1, 'assistant', '你好呀'), srv(2, 'user', '今天去哪？', '', '2024-06-01 00:00:02')],
+      }));
+    }
+    if (target.includes('/api/chat/stream')) return openChatStream(target, options, streamRequests, { events: true });
+    return startupApiFallback(target);
+  });
+  const app = await bootAdvApp(t, { root, toasts });
+  await app.switchSession(session.id, { enterFromHome: true });
+  assert.equal(app.adv.player.state, 'error');
+  const retry = [...app.adv.stage.stage.querySelectorAll('.adv-error-btn')].find(b => b.textContent === '重新发送');
+  assert.ok(retry);
+  retry.click();
+  for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
+  assert.equal(streamRequests.length, 1, '同步替换消息对象后，舞台上的重新发送仍应能发出重试请求');
+  assert.equal(streamRequests[0].prompt, '今天去哪？');
+});
+
+test('switching to an unloaded chat whose server history ends in an unanswered question offers 重新发送 on stage', async t => {
+  const h = setup(t, {
+    fetchPage: async id => (id === 's_1' ? {
+      messages: [
+        srv(1, 'user', '第一句'),
+        srv(2, 'assistant', '第一答'),
+        srv(3, 'user', '没收到回复的问题'),
+      ],
+      has_more: false,
+      oldest_id: 1,
+    } : { messages: [], has_more: false }),
+  });
+  await h.app.switchSession('s_1');
+  assert.equal(h.app.adv.player.state, 'error');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry, '异步加载历史发现末尾提问未获回复时，舞台应显示重新发送');
+  retry.click();
+  for (let i = 0; i < 5 && h.stream.requests.length === 0; i++) await tick();
+  assert.equal(h.stream.requests.length, 1);
+  assert.equal(h.stream.requests[0].prompt, '没收到回复的问题');
+  h.app.conversation.stop();
+});
+
+test('an unbound session keeps 重新发送 on stage after returning home and re-entering', async t => {
+  const h = await homeVoiceFixture(t, { status: 200 });
+  const active = storedState.sessions[0];
+  active.settings.voiceProfileId = null;
+  active.messages = [{ id: 'm_unbound_fail', role: 'user', content: '未绑定角色的问题',
+    failed: { error: '无法连接本机服务', code: 'NETWORK_CONNECTION_FAILED' } }];
+  await ensureSessionVoice({ id: 'tmp', settings: { voiceProfileId: 1 } });
+  h.app.fullRender();
+  h.app.adv.prepareHome();
+  assert.equal(h.app.adv.player.state, 'error');
+  h.home.open(); await tick();
+  h.home.element.querySelector('.home-continue').click(); await tick();
+  assert.equal(h.app.adv.player.state, 'error', '未绑定角色的会话从首页返回后，舞台仍应显示重新发送');
+  const retry = stageErrorButtons(h).find(b => b.textContent === '重新发送');
+  assert.ok(retry);
+  retry.click();
+  assert.equal(h.stream.requests.length, 1);
+  assert.equal(h.stream.requests[0].prompt, '未绑定角色的问题');
+});
+
+test('startup carryDraft keeps input visible instead of hiding it behind a synced failed question', async t => {
+  const { root, toasts } = mountAdvDocument();
+  const localOnly = localChatSession({
+    id: 's_temp_local', title: '新对话', updatedAt: 1_700_000_000_000, messages: [],
+  });
+  const serverSession = localChatSession({
+    id: 's_server_failed', title: '服务端失败会话', updatedAt: 1_700_000_200_000, messages: [],
+  });
+  const server = chatServer(serverSession, {
+    updated_at: '2024-06-01 00:00:02', message_count: 1, last_message: '上次没发出去的问题',
+  });
+  installChatStorage(storedSessionSnapshot(localOnly));
+  let releaseSessions;
+  const sessionsGate = new Promise(resolve => { releaseSessions = resolve; });
+  installAdvWindow(async url => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions')) {
+      await sessionsGate;
+      return Response.json({ sessions: [server], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/chat/history')) {
+      return Response.json(historyPayload(serverSession, {
+        oldest_id: 1, count: 1, messages: [srv(1, 'user', '上次没发出去的问题', '', '2024-06-01 00:00:02')],
+      }));
+    }
+    return startupApiFallback(target);
+  });
+  const app = initApp({ dom: { advRoot: root }, renderSessionList() {} });
+  t.after(() => {
+    releaseSessions?.();
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    delete globalThis.document;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+    delete globalThis.location;
+  });
+  app.adv.textbox.setDraft('正在写的新草稿');
+  releaseSessions();
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(app.adv.textbox.draft, '正在写的新草稿');
+  assert.equal(app.adv.player.state, 'input', '启动同步带过来的草稿不应被失败提问的错误界面盖住');
+});
+
 test('stored advEnabled false opens in ADV and all session switches reuse the stage', async t => {
   const h = setup(t);
   const original = h.app.adv;
@@ -300,6 +485,17 @@ for (const [label, profile, speed] of [
     await tick();
   });
 }
+
+test('home newWith does not bind a character deleted after the draft picked it', async t => {
+  storedState.sessions = [{ id: 'old_home', settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 7 }, messages: [] }];
+  storedState.activeId = 'old_home';
+  const h = setup(t, { callbacks: { state: storedState, getActive: storedActive, getSession: storedSession,
+    getVoiceProfiles: () => [{ id: 7, name: '角色甲' }] } });
+  const created = h.app.actions.startNewWith({ voiceProfileId: 8, advBackground: 'fake/sea', advBgTime: 'evening' });
+  assert.equal(created.settings.voiceProfileId, null);
+  assert.equal(created.settings.advBackground, 'fake/sea'); assert.equal(created.settings.advBgTime, 'evening');
+  await tick();
+});
 
 test('real startup wiring silences both startup switches and all-session entry retries with an ADV status action', async t => {
   // Fixed times keep 全部会话 in this order; times filled in at load can land a millisecond apart.
@@ -639,7 +835,7 @@ test('startup sync discards interrupted partial assistant reply and retains comp
 });
 
 test('startup sync keeps the cached failed question when it is retried while history is still loading', async t => {
-  const { doc, root, toasts } = mountAdvDocument();
+  const { root, toasts } = mountAdvDocument();
 
   const session = localChatSession({
     id: 's_retry_during_history',
@@ -710,7 +906,7 @@ test('startup sync keeps the cached failed question when it is retried while his
   const question = storedActive().messages.at(-1);
   assert.equal(question.id, 'm_local_failed');
   app.adv.action('log');
-  const retryBtn = [...doc.querySelectorAll('.adv-error-btn')].find(button => button.textContent === '重新发送');
+  const retryBtn = [...app.adv.backlog.element.querySelectorAll('.adv-error-btn')].find(button => button.textContent === '重新发送');
   assert.ok(retryBtn, '历史还在加载时，缓存里的失败问题应能从记录里重试');
   retryBtn.click();
   for (let i = 0; i < 5 && streamRequests.length === 0; i++) await tick();
@@ -1331,6 +1527,20 @@ test('ADV player input: textarea has maxLength 4000 and sending > 4000 chars tri
   assert.equal(h.sessions[0].messages.length, 0);
   assert.equal(textarea.value, longText);
   assert.ok(toasts.some(item => item.msg === '单次发送内容不能超过 4000 字，请删减后再发送。'));
+});
+
+test('ADV player input: a paste past maxLength shows one toast that the rest was cut', async t => {
+  const h = setup(t);
+  const toasts = document.createElement('div'); toasts.id = 'toastRoot'; document.body.appendChild(toasts);
+  t.after(() => { for (const toast of toasts.children) clearTimeout(toast._timer); });
+  h.app.adv.textbox.enterInput({ canSend: true });
+  const textarea = h.dom.advRoot.querySelector('.adv-player-textarea');
+  const paste = text => textarea.dispatchEvent({ type: 'paste', clipboardData: { getData: () => text } });
+  paste('长'.repeat(4000));
+  assert.equal(toasts.children.length, 0);
+  paste('长'.repeat(4001));
+  assert.equal(toasts.children.length, 1);
+  assert.equal(toasts.children[0].textContent, '输入框最多 4000 字，粘贴内容超出的部分没有放进去。');
 });
 
 test('getErrorMessage: FastAPI 422 prompt validation errors return specific character length / empty guidance', () => {
@@ -2595,7 +2805,7 @@ for (const c of [
         ? Response.json({ profiles: c.profiles, active_profile_id: c.activeProfileId })
         : Response.json({ backgrounds: [] }),
     });
-    await tick();
+    await fetchVoiceProfiles();
     const created = h.app.actions.startNew();
     for (const [k, v] of Object.entries(c.expected)) assert.equal(created.settings[k], v, k);
     if (c.switchTo) {
@@ -2604,6 +2814,360 @@ for (const c of [
     }
   });
 }
+
+// 角色与会话 changes the chat's character: the old character's outfit pick must not carry over.
+async function bootOutfitSwitch(t, nextProfile) {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (prefix, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/img/${prefix}/${id}/gentle.png` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A' }, { id: 102, name: '芳乃', system_prompt: 'B' }],
+        active_profile_id: 101 });
+    }
+    if (target.includes('/api/characters/101/portrait')) return Response.json(portrait('murasame', ['uniform', 'casual']));
+    if (target.includes('/api/characters/102/portrait')) return Response.json(portrait('yoshino', ['miko', 'casual']));
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const dom = { advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select') };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.state.outfit); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await fetchVoiceProfiles();
+  await openSessionSettings();
+  dom.sVoice.value = String(nextProfile);
+  dom.sVoice.dispatchEvent({ type: 'change' });
+  for (let i = 0; i < 5; i++) await tick();
+  dom.sSave.click();
+  for (let i = 0; i < 20; i++) await tick();
+  return { app, live: storedActive(), saved: posted.at(-1), painted };
+}
+
+test('saving another character in 角色与会话 drops the old character\'s outfit pick', async t => {
+  const { app, live, saved, painted } = await bootOutfitSwitch(t, 102);
+  assert.equal(live.settings.voiceProfileId, 102);
+  assert.equal(live.settings.advOutfit, '', '芳乃 starts in her own default outfit');
+  assert.equal(saved.settings.voiceProfileId, 102);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+  assert.equal(app.adv.sprite.getModel().defaultCostume, 'miko');
+  assert.equal(painted.at(-1), 'miko');
+});
+
+test('saving the same character in 角色与会话 keeps its outfit pick', async t => {
+  const { live, saved, painted } = await bootOutfitSwitch(t, 101);
+  assert.equal(live.settings.advOutfit, 'casual');
+  assert.equal(saved.settings.advOutfit, 'casual');
+  assert.equal(painted.at(-1), 'casual');
+});
+
+test('creating and binding a custom voice in 角色与会话 drops the old character\'s outfit pick', async t => {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit_cv', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const profiles = [{ id: 101, name: '丛雨', system_prompt: 'A' }];
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/voice/profiles') && options.method === 'POST') {
+      profiles.push({ id: 103, name: '自定义角色', system_prompt: 'C' });
+      return Response.json({ id: 103, name: '自定义角色' }, { status: 201 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [...profiles], active_profile_id: 101 });
+    }
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/switch')) return Response.json({ status: 'ok', profile: '自定义角色' });
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const dom = {
+    advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select'),
+    sCvCreate: doc.createElement('button'), sCvName: doc.createElement('input'), sCvGpt: doc.createElement('select'),
+    sCvSovits: doc.createElement('select'), sCvRef: doc.createElement('select'), sCvPromptText: doc.createElement('input'),
+    sCvLang: doc.createElement('select'),
+  };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location']) delete globalThis[key];
+  });
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await fetchVoiceProfiles();
+  await openSessionSettings();
+  dom.sCvName.value = '自定义角色';
+  dom.sCvGpt.value = 'gpt.ckpt';
+  dom.sCvSovits.value = 'sovits.pth';
+  dom.sCvRef.value = 'ref.wav';
+  dom.sCvPromptText.value = '参考文本';
+  dom.sCvLang.value = 'ja';
+  dom.sCvCreate.click();
+  for (let i = 0; i < 20; i++) await tick();
+  const live = storedActive();
+  const saved = posted.at(-1);
+  assert.equal(live.settings.voiceProfileId, 103);
+  assert.equal(live.settings.advOutfit, '', 'creating & binding a custom voice clears the old outfit');
+  assert.equal(saved.settings.voiceProfileId, 103);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+});
+
+test('importing a character pack into an unbound chat in 角色与会话 drops any stale outfit pick', async t => {
+  const { doc, root, toasts } = mountAdvDocument();
+  const settings = { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: null, advOutfit: 'casual' };
+  const session = localChatSession({ id: 's_outfit_import', title: '对话', updatedAt: 2, settings,
+    messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (prefix, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/img/${prefix}/${id}/gentle.png` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  let profiles = [];
+  const posted = [];
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') {
+      posted.push(JSON.parse(options.body));
+      return Response.json({ status: 'ok' });
+    }
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: null, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [...profiles], active_profile_id: profiles[0]?.id ?? null });
+    }
+    if (target.includes('/api/characters/102/portrait')) return Response.json(portrait('yoshino', ['miko', 'casual']));
+    if (target.includes('/api/voice/switch')) return Response.json({ status: 'ok', profile: '芳乃' });
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  const xhrs = [];
+  globalThis.XMLHttpRequest = class {
+    constructor() { this.upload = {}; xhrs.push(this); }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    send() {}
+  };
+  const dom = {
+    advRoot: root, sessionModal: doc.createElement('div'), sSave: doc.createElement('button'),
+    sSystem: doc.createElement('textarea'), sVoice: doc.createElement('select'), sAiAdaptiveVoice: doc.createElement('select'),
+    sVoiceImportZipInput: doc.createElement('input'),
+  };
+  for (const key of ['sTemp', 'sTopP', 'sFreq', 'sPres', 'sCtx', 'sMaxTokens', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp']) {
+    dom[key] = doc.createElement('input');
+  }
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location', 'XMLHttpRequest']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.state.outfit); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 5; i++) await tick();
+  await openSessionSettings();
+  dom.sVoiceImportZipInput.files = [{ name: 'yoshino.zip', size: 16, type: 'application/zip' }];
+  dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  await tick();
+  assert.equal(xhrs.length, 1);
+  profiles = [{ id: 102, name: '芳乃', system_prompt: 'B' }];
+  xhrs[0].status = 200;
+  xhrs[0].responseText = JSON.stringify({ status: 'ok', imported: [{ name: '芳乃', profile_id: 102 }] });
+  xhrs[0].onload();
+  for (let i = 0; i < 20; i++) await tick();
+  const live = storedActive();
+  const saved = posted.at(-1);
+  assert.equal(live.settings.voiceProfileId, 102);
+  assert.equal(live.settings.advOutfit, '', 'auto-binding an imported character clears stale outfit');
+  assert.equal(saved.settings.voiceProfileId, 102);
+  assert.equal(saved.settings.advOutfit, '', 'the local service gets the cleared outfit too');
+  assert.equal(painted.at(-1), 'miko');
+});
+
+// Updating the on-stage character's pack (同名覆盖 import, or 扫描角色包) shows the new
+// outfits, art and backgrounds without reloading the page.
+async function bootPackUpdate(t, { withWork = false } = {}) {
+  const { doc, root, toasts } = mountAdvDocument();
+  const session = localChatSession({ id: 's_pack', title: '对话', updatedAt: 2,
+    settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId: 101 }, messages: [{ id: 'm_1', role: 'user', content: '你好', ts: 1 }] });
+  installChatStorage(storedSessionSnapshot(session));
+  const portrait = (version, costumes) => ({
+    enabled: true, default_costume: costumes[0],
+    costumes: costumes.map(id => ({ id, name: id, faceRect: { x: 0, y: 0, width: 10, height: 10 } })),
+    sprites: Object.fromEntries(costumes.map(id => [id, { gentle: { file: `/api/media/portrait/101/${id}/gentle.png?v=${version}` } }])),
+    faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] },
+  });
+  let pack = portrait('old', ['uniform']);
+  let profileWork = null;
+  let bgPayload = { works: [], backgrounds: [] };
+  const applyNewPack = () => {
+    pack = portrait('new', ['uniform', 'summer']);
+    if (withWork) {
+      profileWork = 'senren_banka';
+      bgPayload = {
+        works: [{ id: 'senren_banka', name: '千恋万花', default: 'senren_banka/shrine' }],
+        backgrounds: [{ key: 'senren_banka/shrine', work: 'senren_banka', id: 'shrine', name: '神社',
+          variants: { day: '/api/media/background/senren_banka/shrine/day?v=new' } }],
+      };
+    }
+  };
+  const reads = { portrait: 0, backgrounds: 0 };
+  installAdvWindow(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/api/chat/sessions') && (options.method || 'GET') !== 'GET') return Response.json({ status: 'ok' });
+    if (target.includes('/api/chat/sessions')) {
+      return Response.json({ sessions: [chatServer(session, { voice_profile_id: 101, updated_at: '2024-01-01 00:00:01',
+        message_count: 1, last_message: '你好' })], has_more: false, count: 1 });
+    }
+    if (target.includes('/api/characters/rescan')) {
+      applyNewPack();
+      return Response.json({ discovered_count: 1 });
+    }
+    if (target.includes('/api/voice/profiles')) {
+      return Response.json({ profiles: [{ id: 101, name: '丛雨', system_prompt: 'A', work: profileWork }], active_profile_id: 101 });
+    }
+    if (target.includes('/api/characters/101/portrait')) { reads.portrait++; return Response.json(pack); }
+    if (target.includes('/api/backgrounds')) { reads.backgrounds++; return Response.json(bgPayload); }
+    return startupApiFallback(target, { providers: 'empty', engineStatus: false });
+  });
+  globalThis.window.confirm = () => true;
+  // The server answers 409 package_exists, then 200 once the player confirms the overwrite.
+  globalThis.XMLHttpRequest = class {
+    open(method, url) { this.url = url; }
+    setRequestHeader() {}
+    send() {
+      const overwrite = this.url.includes('overwrite=1');
+      this.status = overwrite ? 200 : 409;
+      this.responseText = JSON.stringify(overwrite
+        ? { status: 'ok', imported: [{ name: '丛雨', profile_id: 101, missing_voice_weights: false }], active_profile_id: 101 }
+        : { code: 'package_exists', names: ['丛雨'] });
+      if (overwrite) applyNewPack();
+      queueMicrotask(() => this.onload());
+    }
+  };
+  const dom = { advRoot: root, sVoiceImportZipInput: doc.createElement('input'), sVoiceImport: doc.createElement('button'),
+    sVoiceRescan: doc.createElement('button'), sVoice: doc.createElement('select') };
+  const app = initApp({ dom, renderSessionList() {} });
+  t.after(() => {
+    try { app.conversation.stop(); app.adv?.unmount(); } catch {}
+    for (const toast of toasts.children) clearTimeout(toast._timer);
+    for (const key of ['document', 'window', 'localStorage', 'fetch', 'location', 'XMLHttpRequest']) delete globalThis[key];
+  });
+  const painted = [];
+  const apply = app.adv.sprite.apply;
+  app.adv.sprite.apply = (frame, options) => { painted.push(frame.faceUrl); return apply(frame, options); };
+  await app.ready;
+  for (let i = 0; i < 10; i++) await tick();
+  return { app, dom, reads, painted };
+}
+
+for (const [label, update] of [
+  ['an overwrite import', async dom => {
+    dom.sVoiceImportZipInput.files = [Object.assign(new Blob(['zip'], { type: 'application/zip' }), { name: 'murasame.zip' })];
+    dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  }],
+  ['扫描角色包', async dom => dom.sVoiceRescan.click()],
+]) {
+  test(`${label} of the on-stage character's pack reloads its portrait, outfits and backgrounds`, async t => {
+    const { app, dom, reads, painted } = await bootPackUpdate(t);
+    assert.deepEqual(app.adv.sprite.getModel().costumes.map(c => c.id), ['uniform']);
+    const before = { ...reads };
+    await update(dom);
+    for (let i = 0; i < 40; i++) await tick();
+    assert.ok(reads.portrait > before.portrait, 'the cached portrait is read again');
+    assert.equal(reads.backgrounds, before.backgrounds + 1, 'the background list is read again');
+    assert.deepEqual(app.adv.sprite.getModel().costumes.map(c => c.id), ['uniform', 'summer'], '设置 → 服装 offers the new outfit');
+    assert.equal(painted.at(-1), '/api/media/portrait/101/uniform/gentle.png?v=new');
+  });
+
+  test(`${label} that adds work and backgrounds applies the new default stage background`, async t => {
+    const { app, dom } = await bootPackUpdate(t, { withWork: true });
+    assert.equal(app.adv.stage.background.querySelector('.adv-bg-image.is-visible'), null);
+    await update(dom);
+    for (let i = 0; i < 40; i++) await tick();
+    const visibleBg = app.adv.stage.background.querySelector('.adv-bg-image.is-visible');
+    assert.equal(visibleBg?.src, '/api/media/background/senren_banka/shrine/day?v=new');
+  });
+}
+
+test('an open 聊天体验 panel refreshes 服装 options when a pack update finishes', async t => {
+  const { app, dom } = await bootPackUpdate(t, { withWork: true });
+  app.adv.configPanel.open();
+  assert.deepEqual(
+    app.adv.configPanel.controls.advOutfit.children.map(opt => opt.value),
+    ['', 'uniform'],
+  );
+  dom.sVoiceImportZipInput.files = [Object.assign(new Blob(['zip'], { type: 'application/zip' }), { name: 'murasame.zip' })];
+  dom.sVoiceImportZipInput.dispatchEvent({ type: 'change' });
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(
+    app.adv.configPanel.controls.advOutfit.children.map(opt => opt.value),
+    ['', 'uniform', 'summer'],
+    'open 聊天体验 panel refreshes 服装 options after pack update',
+  );
+});
+
+test('an open 背景 panel rebuilds tiles when a pack update adds backgrounds', async t => {
+  const { app, dom } = await bootPackUpdate(t, { withWork: true });
+  app.adv.bgPanel.open();
+  assert.deepEqual(
+    app.adv.bgPanel.dialog.querySelectorAll('.adv-bg-tile').map(el => el.dataset.background),
+    ['', 'none'],
+  );
+  dom.sVoiceRescan.click();
+  for (let i = 0; i < 40; i++) await tick();
+  assert.deepEqual(
+    app.adv.bgPanel.dialog.querySelectorAll('.adv-bg-tile').map(el => el.dataset.background),
+    ['', 'none', 'senren_banka/shrine'],
+    'open 背景 panel rebuilds tiles when a pack update adds backgrounds',
+  );
+});
 
 // r67 recovery 1: the turn died with the process (启动窗口被关掉). The server kept the
 // question, but no reply; after reopening, the question must still offer 「重新发送」.
@@ -2671,6 +3235,19 @@ for (const c of [
     updated_at: '2024-06-01 00:00:05', message_count: 5, last_message: 'a3',
     historyMessages: [srv(11, 'user', 'u1'), srv(13, 'user', 'u2'), srv(14, 'assistant', 'a2'), srv(15, 'user', 'u3'), srv(16, 'assistant', 'a3')],
     expected: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'],
+  },
+  {
+    // 崩溃前读过的回复只存在本地；重启后再打一次同样的「继续」是新提问，不能吞掉之前那句回复。
+    label: 'same short text sent again after a crash keeps the earlier reply', id: 's_same_short', title: '同一句继续', updatedAt: 1_700_000_200_000,
+    messages: [
+      storedLine('m_11', 11, 'user', '继续', { ts: 1_700_000_050_000 }),
+      localMsg('m_local_a1', 'assistant', '她推开了门。', { serverUserMessageId: 11, ts: 1_700_000_080_000 }),
+      localMsg('m_local_q2', 'user', '继续', { ts: 1_700_000_150_000 }),
+      localMsg('m_local_a2', 'assistant', '门外站着一个人。', { serverMessageId: 14, serverUserMessageId: 13, ts: 1_700_000_160_000 }),
+    ],
+    updated_at: '2024-06-01 00:00:09', message_count: 3, last_message: '门外站着一个人。',
+    historyMessages: [srv(11, 'user', '继续'), srv(13, 'user', '继续'), srv(14, 'assistant', '门外站着一个人。')],
+    expected: ['继续', '她推开了门。', '继续', '门外站着一个人。'],
   },
 ]) {
   test(`startup sync keeps unpersisted local reply with serverUserMessageId: ${c.label}`, async t => {

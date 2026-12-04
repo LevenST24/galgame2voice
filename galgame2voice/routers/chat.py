@@ -18,16 +18,17 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from starlette.requests import ClientDisconnect
 
-from galgame2voice.services.character_identity import identity_key
+from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
+from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
 from galgame2voice.services.chat_backup import export_chat_backup, import_timestamp, is_valid_outfit_id, validate_adv_settings
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.sse import format_sse_frame
 from galgame2voice.utils.active_turns import begin_turn, end_turn
 from galgame2voice.utils.async_tasks import await_protected, cancel_and_drain
@@ -87,6 +88,7 @@ class ChatRequest(BaseModel):
     ai_adaptive_voice: bool | None = Field(default=True, description="Whether AI-driven dynamic voice inference is enabled")
     outfit: str | None = Field(default=None, description="Active character outfit override")
     retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
+    resend: bool = Field(default=False, description="「重新发送」 of the last question, which may answer its unanswered row")
 
     @field_validator("outfit", mode="before")
     @classmethod
@@ -162,7 +164,7 @@ async def sse_event_formatter(
         logger.info("SSE client disconnected from stream.")
     except Exception as exc:
         logger.error("Error during SSE streaming: %s", exc, exc_info=True)
-        safe_err = sanitize_error_detail(exc)
+        safe_err = describe_database_write_error(exc) or sanitize_error_detail(exc)
         err_data = json.dumps({"error": safe_err or "Streaming encountered an internal error"}, ensure_ascii=False)
         yield f"event: error\ndata: {err_data}\n\n"
     finally:
@@ -241,6 +243,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         reply_format="lines",
         outfit=req.outfit,
         retry_of_message_id=req.retry_of_message_id,
+        resend=req.resend,
     )
 
     return ChatStreamingResponse(
@@ -326,7 +329,9 @@ class ImportedMessage(BaseModel):
 
 
 class ImportedSession(BaseModel):
-    id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH, pattern=r"^s_import_[a-zA-Z0-9_]+$")
+    # s_import_ for a backup file; a browser's own chat id when it puts back a chat saved by another
+    # install's database (the import still refuses an id this database already has).
+    id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH, pattern=r"^s_[a-zA-Z0-9_]+$")
     title: str = Field(max_length=200)
     messages: list[ImportedMessage] = Field(max_length=10000)
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -371,10 +376,23 @@ class ChatImportRequest(BaseModel):
         return self
 
 
+async def _profile_id_for_backup_character(profile_rows: list[Any], character_name: str) -> int | None:
+    """A backup made before a pack rename names the character by a name the pack now keeps in ``aliases``."""
+    # CharacterManager.get_character treats "default" as the default-pack sentinel, not an alias.
+    if identity_key(character_name) == "default":
+        return None
+    try:
+        profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, profile_rows, character_name)
+    except AmbiguousProfileName:
+        return None
+    return int(profile["id"]) if profile is not None else None
+
+
 @router.post("/api/chat/import", summary="Import chat history into new sessions atomically")
 async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     """Restore model context as well as browser display, without overwriting IDs."""
     restored_sessions: list[dict[str, Any]] = []
+    message_ids: dict[str, list[int]] = {}
     async with get_db() as conn, immediate_transaction(conn):
         profile_rows = await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall()
         profiles_by_name: dict[str, int | None] = {}
@@ -391,6 +409,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             # Profile IDs are installation-specific; restore binding only when
             # exactly one local voice profile matches the exported character name.
             char_key = identity_key(session.character_name or "")
+            if char_key and char_key not in profiles_by_name:
+                profiles_by_name[char_key] = await _profile_id_for_backup_character(profile_rows, session.character_name)
             voice_profile_id = profiles_by_name.get(char_key) if char_key else None
             settings = {**session.settings, "voiceProfileId": voice_profile_id}
             if voice_profile_id is None and session.character_name:
@@ -411,9 +431,12 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
                   json.dumps([line.to_persisted_dict() for line in message.lines], ensure_ascii=False) if message.lines is not None else None)
                  for message in session.messages],
             )
+            # The browser swaps the other database's message ids in its copy for these, in order.
+            rows = await (await conn.execute("SELECT id FROM messages WHERE session_id = ? ORDER BY id", (session.id,))).fetchall()
+            message_ids[session.id] = [int(row["id"]) for row in rows]
             if voice_profile_id is not None:
                 restored_sessions.append({"id": session.id, "voice_profile_id": voice_profile_id})
-    return {"status": "ok", "count": len(req.sessions), "restored_sessions": restored_sessions}
+    return {"status": "ok", "count": len(req.sessions), "restored_sessions": restored_sessions, "message_ids": message_ids}
 
 
 @router.get("/api/chat/export", summary="Export complete portable chat history")
@@ -463,6 +486,8 @@ async def list_chat_sessions(
             "count": len(results),
             "has_more": has_more,
             "sessions": results,
+            # Lets a browser tell a chat deleted elsewhere from one only it still has.
+            "deleted_session_ids": await crud.deleted_session_ids(conn),
         }
 
 
@@ -488,15 +513,21 @@ async def upsert_chat_session(req: SessionUpsertRequest) -> dict[str, Any]:
 
     settings_str = json.dumps(req.settings, ensure_ascii=False) if req.settings is not None else None
     async with get_db() as conn:
-        session_obj = await crud.upsert_session(
-            conn=conn,
-            session_id=sess_id,
-            title=req.title,
-            voice_profile_id=req.voice_profile_id,
-            custom_system_prompt=req.custom_system_prompt,
-            settings_json=settings_str,
-            update_voice_binding="voice_profile_id" in req.model_fields_set,
-        )
+        try:
+            session_obj = await crud.upsert_session(
+                conn=conn,
+                session_id=sess_id,
+                title=req.title,
+                voice_profile_id=req.voice_profile_id,
+                custom_system_prompt=req.custom_system_prompt,
+                settings_json=settings_str,
+                update_voice_binding="voice_profile_id" in req.model_fields_set,
+            )
+        except crud.SessionDeletedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from None
         return {
             "status": "ok",
             "session": session_obj.model_dump(),
@@ -527,7 +558,9 @@ async def get_turn_reply(
     Look up the assistant reply linked to a specific user message in a session.
     Returns HTTP 200 JSON with session_id, user_message_id, and status:
       - ready: includes message_id (assistant message ID)
-      - pending: user message exists, but reply is not yet committed
+      - pending: user message exists, and a turn for this session may still commit the reply
+      - unanswered: user message exists without a reply, and no turn for this session runs in
+        this process (e.g. the app was closed mid-turn), so the reply will never arrive
       - gone: user message deleted/cleared or does not exist in this session
       - ambiguous: multiple matching replies exist (never return an arbitrary ID)
       - unavailable: database busy/locked (can retry)
@@ -541,11 +574,16 @@ async def get_turn_reply(
 
     service = get_chat_service()
     db_path = getattr(service, "db_path", None) or get_database_path()
+    # Read before the lookup: a turn that ends in between has already committed its reply.
+    in_progress = turn_in_progress(db_path, clean_session_id)
     try:
         async with aiosqlite.connect(db_path, timeout=0.0) as conn:
             conn.row_factory = aiosqlite.Row
             await conn.execute("PRAGMA busy_timeout = 0;")
-            return await crud.lookup_turn_reply(conn, clean_session_id, user_message_id)
+            result = await crud.lookup_turn_reply(conn, clean_session_id, user_message_id)
+        if result["status"] == "pending" and not in_progress:
+            result["status"] = "unanswered"
+        return result
     except (sqlite3.OperationalError, aiosqlite.OperationalError) as exc:
         err_msg = str(exc).lower()
         if "busy" in err_msg or "locked" in err_msg:

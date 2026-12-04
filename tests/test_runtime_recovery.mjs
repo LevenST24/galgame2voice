@@ -43,7 +43,11 @@ assert.equal(
   getErrorMessage({ detail: '模型密钥无效，请在设置中重新填写。' }, '请求失败'),
   '模型密钥无效，请在设置中重新填写。',
 );
-passed += 5;
+assert.equal(
+  getErrorMessage({ detail: '无法连接语音引擎，请确认引擎已启动（端口 9880）' }, '请求失败'),
+  '无法连接语音引擎，请确认引擎已启动（端口 9880）',
+);
+passed += 6;
 {
   let count = 0;
   globalThis.fetch = async () => { count++; throw new TypeError('Failed to fetch'); };
