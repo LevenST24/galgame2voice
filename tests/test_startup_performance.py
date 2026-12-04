@@ -149,3 +149,27 @@ async def test_app_lifespan_lifecycle():
         assert settings.data_dir.exists()
         assert settings.audio_dir.exists()
         assert settings.logs_dir.exists()
+
+
+async def test_lifespan_drains_active_chat_service_and_session_manager(tmp_path, monkeypatch):
+    from galgame2voice.main import _drain_active_services
+    from galgame2voice.routers import chat as chat_router
+    from galgame2voice.services.chat_service import ChatService
+
+    test_db = tmp_path / "drain_chat.db"
+    await init_db(test_db)
+    svc = ChatService(db_path=test_db)
+    svc.session_manager._table_name = "messages"
+    drained = False
+
+    async def bg_job():
+        nonlocal drained
+        await asyncio.sleep(0)
+        drained = True
+
+    svc._bg_tasks.add(asyncio.create_task(bg_job()))
+    monkeypatch.setattr(chat_router, "_explicit_chat_service", svc)
+    await _drain_active_services()
+    assert drained is True
+    assert svc.session_manager._table_name is None
+
