@@ -536,3 +536,63 @@ def test_probe_rejects_oversized_reference_audio_without_reading_or_probing(tmp_
     assert not pkg.is_valid
     assert called == []
     assert any("文件太大" in err for err in pkg.validation_errors), pkg.validation_errors
+
+
+def _filesystem_is_case_sensitive(tmp_path: Path) -> bool:
+    (tmp_path / "case_probe").touch()
+    return not (tmp_path / "CASE_PROBE").exists()
+
+
+def test_pack_loads_when_manifest_filename_case_differs_from_disk(tmp_path):
+    """A pack made on Windows/macOS may say refs/Happy.wav while the file is refs/happy.wav."""
+    if not _filesystem_is_case_sensitive(tmp_path):
+        pytest.skip("filesystem is case-insensitive")
+    char_dir = tmp_path / "yuzu"
+    _create_synthetic_wav(char_dir / "refs" / "gentle.wav", 4.0, amplitude=2000)
+    _create_synthetic_wav(char_dir / "refs" / "happy.wav", 4.0, amplitude=3000)
+    (char_dir / "weights").mkdir()
+    (char_dir / "weights" / "yuzu.ckpt").write_bytes(b"\x00" * 8192)
+    manifest_data = {
+        "id": "yuzu",
+        "name": "柚子",
+        "gpt_weights": "Weights/Yuzu.ckpt",
+        "emotions": {
+            "gentle": {"audio": "refs/gentle.wav", "text": "こんにちは"},
+            "happy": {"audio": "Refs/Happy.wav", "text": "うれしい"},
+        },
+    }
+    mgr, discovered = _discover_temp_character(tmp_path, "yuzu", manifest_data)
+
+    pkg = mgr.get_character("yuzu")
+    assert pkg is not None and pkg.is_valid, pkg.validation_errors if pkg else None
+    assert [p.id for p in discovered] == ["yuzu"]
+    assert pkg.resolve_audio_path("Refs/Happy.wav") == (char_dir / "refs" / "happy.wav").resolve()
+    assert pkg.resolve_weight_path("gpt_weights") == to_project_relative_path(
+        (char_dir / "weights" / "yuzu.ckpt").resolve()
+    )
+
+
+def test_pack_with_two_files_differing_only_in_case_explains_linux_case_sensitivity(tmp_path):
+    if not _filesystem_is_case_sensitive(tmp_path):
+        pytest.skip("filesystem is case-insensitive")
+    char_dir = tmp_path / "yuzu"
+    _create_synthetic_wav(char_dir / "refs" / "gentle.wav", 4.0, amplitude=2000)
+    _create_synthetic_wav(char_dir / "refs" / "happy.wav", 4.0, amplitude=3000)
+    _create_synthetic_wav(char_dir / "refs" / "HAPPY.wav", 4.0, amplitude=4000)
+    manifest_data = {
+        "id": "yuzu",
+        "name": "柚子",
+        "emotions": {
+            "gentle": {"audio": "refs/gentle.wav", "text": "こんにちは"},
+            "happy": {"audio": "refs/Happy.wav", "text": "うれしい"},
+        },
+    }
+    mgr, _ = _discover_temp_character(tmp_path, "yuzu", manifest_data)
+
+    pkg = mgr.get_character("yuzu")
+    assert pkg is not None and not pkg.is_valid
+    assert pkg.resolve_audio_path("refs/Happy.wav") is None
+    assert any(
+        "refs/Happy.wav" in err and "文件名大小写不一致（Linux 区分大小写）" in err
+        for err in pkg.validation_errors
+    ), pkg.validation_errors

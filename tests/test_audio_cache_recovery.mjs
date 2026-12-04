@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, beforeEach, afterEach } from 'node:test';
 import { StreamAudioController } from '../frontend/src/audio_player.js';
 import { createEngineSettingsController } from '../frontend/src/controllers/engine_settings.js';
-import { clearMemAudioCache, getCachedAudioBlob, loadAudioBlob, putCachedAudioBlob, pruneAudioCacheStorage, pruneUnreferencedRecordings } from '../frontend/src/cache.js';
+import { clearMemAudioCache, getCachedAudioBlob, loadAudioBlob, loadAudioBuffer, putCachedAudioBlob, pruneAudioCacheStorage, pruneUnreferencedRecordings } from '../frontend/src/cache.js';
 
 const deferred = () => {
   let resolve, reject;
@@ -240,6 +240,96 @@ test('the original deadline includes the failed decode and the recovery decode',
   await Promise.resolve(); await Promise.resolve();
   assert.equal(p.ctx.sources.length, 0);
   assert.equal(await getCachedAudioBlob(url), null);
+});
+
+test('the line on stage shares the warm-up download of its clip instead of fetching it twice', async () => {
+  const url = '/audio/cache/shared.wav', response = deferred();
+  globalThis.fetch = async (value, options) => { fetched.push({ url: value, options }); return response.promise; };
+  const warm = loadAudioBlob(url);
+  const stage = loadAudioBuffer(async buffer => new TextDecoder().decode(buffer), { url });
+  await tick(); await tick();
+  assert.deepEqual(fetched.map(f => f.url), [url], 'a slow link carried the same clip twice');
+  response.resolve(new Response(audio('valid shared audio')));
+  assert.equal(await (await warm).text(), 'valid shared audio');
+  assert.equal(await stage, 'valid shared audio');
+  assert.equal(fetched.length, 1);
+});
+
+test('a caller that gives up does not cancel the shared download another caller waits for', async () => {
+  const url = '/audio/cache/shared-abort.wav', response = deferred();
+  globalThis.fetch = async (value, options) => { fetched.push({ url: value, options }); return response.promise; };
+  const leaving = new AbortController();
+  const first = loadAudioBlob(url, { signal: leaving.signal });
+  const second = loadAudioBlob(url);
+  await tick(); await tick();
+  leaving.abort();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0].options.signal.aborted, false);
+  response.resolve(new Response(audio('valid audio')));
+  assert.equal(await (await second).text(), 'valid audio');
+});
+
+test('a shared download stops once every caller has given up', async () => {
+  const url = '/audio/cache/shared-all-leave.wav';
+  globalThis.fetch = (value, options) => { fetched.push({ url: value, options }); return new Promise(() => {}); };
+  const callers = [new AbortController(), new AbortController()];
+  const loads = callers.map(c => loadAudioBlob(url, { signal: c.signal }));
+  await tick(); await tick();
+  assert.equal(fetched.length, 1);
+  callers[0].abort(); assert.equal(fetched[0].options.signal.aborted, false);
+  callers[1].abort(); assert.equal(fetched[0].options.signal.aborted, true);
+  for (const load of loads) await assert.rejects(load, { name: 'AbortError' });
+  void loadAudioBlob(url, { signal: AbortSignal.abort() }).catch(() => {});
+  const again = new AbortController(); const retry = loadAudioBlob(url, { signal: again.signal });
+  await tick(); await tick();
+  assert.equal(fetched.length, 2, 'a new request must not join the cancelled download');
+  again.abort(); await assert.rejects(retry, { name: 'AbortError' });
+});
+
+test('the line on stage reuses memory when warm-up finishes during its disk cache lookup', async () => {
+  const url = '/audio/cache/finish-during-lookup.wav', response = deferred();
+  const lookupStarted = deferred(), releaseLookup = deferred();
+  globalThis.fetch = async (value, options) => {
+    fetched.push({ url: value, options });
+    return fetched.length === 1 ? response.promise : new Response(audio('valid duplicate audio'));
+  };
+  const match = storage.match.bind(storage);
+  let calls = 0;
+  storage.match = async req => {
+    const result = await match(req);
+    if (++calls === 2) { lookupStarted.resolve(); await releaseLookup.promise; }
+    return result;
+  };
+  const warm = loadAudioBlob(url);
+  await tick(); await tick();
+  const stage = loadAudioBuffer(async buffer => new TextDecoder().decode(buffer), { url });
+  await lookupStarted.promise;
+  response.resolve(new Response(audio('valid warmed audio')));
+  assert.equal(await (await warm).text(), 'valid warmed audio');
+  releaseLookup.resolve();
+  assert.equal(await stage, 'valid warmed audio');
+  assert.equal(fetched.length, 1, 'stage downloaded the clip again even though memory already held it');
+});
+
+test('clearing audio cache prevents later callers from joining a pre-clear download', async () => {
+  const url = '/audio/cache/pre-clear-shared.wav', oldResponse = deferred(), freshResponse = deferred();
+  globalThis.fetch = async (value, options) => {
+    fetched.push({ url: value, options });
+    return fetched.length === 1 ? oldResponse.promise : freshResponse.promise;
+  };
+  const stale = loadAudioBlob(url);
+  await tick(); await tick();
+  assert.equal(fetched.length, 1);
+  clearMemAudioCache();
+  const fresh = loadAudioBlob(url);
+  await tick(); await tick();
+  assert.equal(fetched.length, 2, 'a post-clear caller joined an in-flight download started before clear');
+  freshResponse.resolve(new Response(audio('valid post-clear audio')));
+  assert.equal(await (await fresh).text(), 'valid post-clear audio');
+  oldResponse.resolve(new Response(audio('valid pre-clear audio')));
+  await stale;
+  assert.equal(await (await getCachedAudioBlob(url))?.text(), 'valid post-clear audio');
 });
 
 test('a healthy burst persists every recording instead of silently dropping busy keys', async () => {

@@ -219,6 +219,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .modal {
   position: relative;
   width: min(560px, 94vw);
+  max-height: 86vh;
   max-height: 86dvh;
   display: flex;
   flex-direction: column;
@@ -518,6 +519,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 /* ============ 全局控制台增强弹窗 ============ */
 .modal-lg {
   width: min(780px, 95vw);
+  height: min(650px, 88vh);
   height: min(650px, 88dvh);
   display: grid;
   grid-template-columns: 156px minmax(0, 1fr);

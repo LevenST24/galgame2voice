@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import stat
 import tarfile
 import time
 import tracemalloc
@@ -74,20 +75,21 @@ def _make_package_bytes(
     include_weights: bool = True,
     extra_entries: dict[str, bytes] | None = None,
     ref_text: str | None = None,
+    weights: tuple[str, str] = ("gpt.ckpt", "sovits.pth"),
 ) -> bytes:
     manifest: dict[str, object] = {"id": pkg_id, "name": name, "system_prompt": system_prompt or f"你是{name}"}
     asset_entries: dict[str, bytes] = {}
     if valid:
         manifest.update({
-            "gpt_weights": "gpt.ckpt",
-            "sovits_weights": "sovits.pth",
+            "gpt_weights": weights[0],
+            "sovits_weights": weights[1],
             "emotions": {"gentle": {"audio": "refs/gentle.wav", "text": ref_text or f"{name}の優しい声。", "lang": "ja"}},
         })
         asset_entries[f"{prefix}refs/gentle.wav"] = _wav_bytes()
         if include_weights:
-            asset_entries[f"{prefix}gpt.ckpt"] = b"x" * 1024
-            asset_entries[f"{prefix}sovits.pth"] = b"y" * 1024
-    entries = {
+            asset_entries[f"{prefix}{weights[0]}"] = b"x" * 1024
+            asset_entries[f"{prefix}{weights[1]}"] = b"y" * 1024
+    entries: dict[str, bytes] = {
         f"{prefix}manifest.json": json.dumps(manifest, ensure_ascii=False).encode("utf-8"),
         **asset_entries,
         **(extra_entries or {}),
@@ -268,6 +270,104 @@ async def test_overwrite_locked_package_folder_returns_409_and_keeps_original(en
     _assert_temp_empty()
 
 
+async def test_failed_overwrite_restores_old_package_when_a_new_file_is_held(tmp_path, monkeypatch):
+    """Antivirus still holds one file of the failed update while the old package is put back."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "natsume", "夏目", prefix="natsume/", system_prompt="第一版人设")
+    bad = _make_package_bytes(
+        "zip", "natsume", "夏目", prefix="natsume/", valid=False, extra_entries={"natsume/held.pth": b"z" * 2048}
+    )
+    pkg_dir = root / "characters" / "natsume"
+    real_unlink = os.unlink
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "n.zip"}, content=v1)).status_code == 200
+        before_files = sorted(p.relative_to(pkg_dir).as_posix() for p in pkg_dir.rglob("*"))
+
+        def held_unlink(path, *args, **kwargs):
+            if Path(path).name == "held.pth":
+                raise PermissionError(13, "另一个程序正在使用此文件，进程无法访问。", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", held_unlink)
+        monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)  # rmtree walks by path, as on Windows
+        res = await client.post("/api/characters/import", params={"filename": "n.zip", "overwrite": "1"}, content=bad)
+        monkeypatch.setattr(os, "unlink", real_unlink)
+
+    assert res.status_code == 422, res.text
+    assert json.loads((pkg_dir / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+    assert sorted(p.relative_to(pkg_dir).as_posix() for p in pkg_dir.rglob("*")) == before_files
+
+
+async def test_failed_overwrite_keeps_backup_and_cleans_temp_when_folder_cannot_be_cleared(tmp_path, monkeypatch):
+    """When a held file blocks both deleting and renaming the failed update folder, keep the backup and leak no imp-* dir."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "natsume", "夏目", prefix="natsume/", system_prompt="第一版人设")
+    bad = _make_package_bytes(
+        "zip", "natsume", "夏目", prefix="natsume/", valid=False, extra_entries={"natsume/held.pth": b"z" * 2048}
+    )
+    pkg_dir = (root / "characters" / "natsume").resolve()
+    real_unlink, real_rename = os.unlink, os.rename
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "n.zip"}, content=v1)).status_code == 200
+
+        def held_unlink(path, *args, **kwargs):
+            if Path(path).name == "held.pth":
+                raise PermissionError(13, "The process cannot access the file", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        def held_rename(src, dst, *args, **kwargs):
+            if Path(src).resolve() == pkg_dir and Path(dst).parent.name.startswith("imp-"):
+                raise PermissionError(13, "Access is denied", str(src))
+            return real_rename(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", held_unlink)
+        monkeypatch.setattr(os, "rename", held_rename)
+        monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)
+        monkeypatch.setattr(cpi.time, "sleep", lambda _: None)
+        res = await client.post("/api/characters/import", params={"filename": "n.zip", "overwrite": "1"}, content=bad)
+        monkeypatch.setattr(os, "unlink", real_unlink)
+        monkeypatch.setattr(os, "rename", real_rename)
+
+    assert res.status_code == 422, res.text
+    backups = list((get_settings().data_dir / "replaced_characters").glob("natsume-*"))
+    assert len(backups) == 1
+    assert json.loads((backups[0] / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+    assert not list(pkg_dir.glob("natsume-*"))
+    _assert_temp_empty()
+
+
+def test_rmtree_force_keeps_directory_execute_bit_when_removal_fails(tmp_path, monkeypatch):
+    """On POSIX, stripping +x from a directory that cannot be removed breaks subsequent scans with EACCES."""
+    pkg_dir = tmp_path / "natsume"
+    pkg_dir.mkdir()
+    (pkg_dir / "held.pth").write_bytes(b"z")
+
+    real_unlink, real_chmod = os.unlink, os.chmod
+    dir_modes: list[int] = []
+
+    def held_unlink(path, *args, **kwargs):
+        if Path(path).name == "held.pth":
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real_unlink(path, *args, **kwargs)
+
+    def record_chmod(path, mode, *args, **kwargs):
+        if Path(path).resolve() == pkg_dir.resolve():
+            dir_modes.append(mode)
+        return real_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", held_unlink)
+    monkeypatch.setattr(os, "chmod", record_chmod)
+    monkeypatch.setattr(cpi.shutil, "_use_fd_functions", False)
+
+    cpi._rmtree_force(pkg_dir)
+
+    assert dir_modes and all(mode & stat.S_IRWXU == stat.S_IRWXU for mode in dir_modes)
+
+
 async def test_update_under_another_file_name_asks_to_overwrite_the_installed_character(env):
     """A browser saves a second download as 「爱丽丝 (1).zip」; that is still an update of 爱丽丝."""
     v2 = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="第二版人设")
@@ -360,6 +460,160 @@ async def test_import_without_voice_weights_succeeds_and_marks_them_missing(env)
     assert half_res.json()["imported"][0]["missing_voice_weights"] is True
     assert [p["name"] for p in profiles] == ["缺权重小灯", "星野爱丽丝", "只有一半"]
     _assert_temp_empty()
+
+
+async def test_update_without_weights_keeps_the_installed_weights(tmp_path, monkeypatch):
+    """An update that leaves out the large model files keeps the ones already installed."""
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    pkg_dir = root / "characters" / "爱丽丝"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        r = await client.post(
+            "/api/characters/import", params={"filename": "爱丽丝.zip"}, content=_make_package_bytes("zip", "alice", "爱丽丝")
+        )
+        assert r.status_code == 200 and r.json()["imported"][0]["missing_voice_weights"] is False
+        upd = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="新版人设", include_weights=False)
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=upd)
+        prof = (await client.get("/api/voice/profiles")).json()["profiles"][0]
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"][0]["missing_voice_weights"] is False
+    assert (prof["gpt_weights_path"], prof["sovits_weights_path"]) == (
+        "characters/爱丽丝/gpt.ckpt", "characters/爱丽丝/sovits.pth"
+    )
+    assert prof["system_prompt"] == "新版人设"
+    assert (pkg_dir / "gpt.ckpt").read_bytes() == b"x" * 1024
+    # The backup stays whole, so the next rollback or a manual restore still has everything.
+    (backup,) = (get_settings().data_dir / "replaced_characters").iterdir()
+    assert (backup / "gpt.ckpt").is_file() and (backup / "sovits.pth").is_file()
+
+
+async def _custom_voice_from(client: AsyncClient, root: Path, gpt: str, sovits: str) -> int:
+    """新建自定义音色 offers the files under characters/, so a voice can use a package's model."""
+    own_ref = root / "audio" / "mine.wav"
+    own_ref.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(own_ref), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x03\x00" * 8000 * 4)
+    made = await client.post(
+        "/api/voice/profiles",
+        json={
+            "name": "爱丽丝 撒娇版",
+            "gpt_weights_path": str(root / "characters" / "爱丽丝" / gpt),
+            "sovits_weights_path": str(root / "characters" / "爱丽丝" / sovits),
+            "ref_audio_path": str(own_ref),
+            "prompt_text": "甘えた声。",
+        },
+    )
+    assert made.status_code in (200, 201), made.text
+    return made.json()["id"]
+
+
+async def test_update_with_renamed_weights_keeps_a_custom_voice_built_from_the_old_ones(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    v1 = _make_package_bytes("zip", "alice", "爱丽丝", weights=("alice-e10.ckpt", "alice_e10_s200.pth"))
+    v2 = _make_package_bytes("zip", "alice", "爱丽丝", weights=("alice-e15.ckpt", "alice_e15_s300.pth"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        own_id = await _custom_voice_from(client, root, "alice-e10.ckpt", "alice_e10_s200.pth")
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=v2)
+        assert r.status_code == 200, r.text
+        own = (await client.get(f"/api/voice/profiles/{own_id}")).json()["profile"]
+        pkg = next(p for p in (await client.get("/api/voice/profiles")).json()["profiles"] if p["name"] == "爱丽丝")
+    for key in ("gpt_weights_path", "sovits_weights_path"):
+        assert (root / own[key]).is_file(), own[key]
+    assert own["gpt_weights_path"].endswith("alice-e10.ckpt")
+    # The character itself moves to the new model.
+    assert (pkg["gpt_weights_path"], pkg["sovits_weights_path"]) == (
+        "characters/爱丽丝/alice-e15.ckpt", "characters/爱丽丝/alice_e15_s300.pth"
+    )
+    (backup,) = (get_settings().data_dir / "replaced_characters").iterdir()
+    assert (backup / "alice-e10.ckpt").is_file() and (backup / "alice_e10_s200.pth").is_file()
+
+
+async def test_failed_update_restores_the_old_folder_after_keeping_a_custom_voices_files(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    pkg_dir = root / "characters" / "爱丽丝"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        v1 = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="第一版人设")
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        await _custom_voice_from(client, root, "gpt.ckpt", "sovits.pth")
+        before = {p.relative_to(pkg_dir).as_posix(): p.read_bytes() for p in pkg_dir.rglob("*") if p.is_file()}
+        bad = _make_package_bytes("zip", "alice", "爱丽丝", valid=False)
+        r = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=bad)
+    assert r.status_code == 422, r.text
+    assert {p.relative_to(pkg_dir).as_posix(): p.read_bytes() for p in pkg_dir.rglob("*") if p.is_file()} == before
+    assert json.loads((pkg_dir / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+    _assert_temp_empty()
+
+
+async def test_overwrite_with_escaped_or_unc_weight_paths_does_not_probe_fs(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        v1 = _make_package_bytes("zip", "alice", "爱丽丝", system_prompt="第一版人设")
+        assert (await client.post("/api/characters/import", params={"filename": "爱丽丝.zip"}, content=v1)).status_code == 200
+        touched: list[str] = []
+        for method in ("is_file", "exists", "resolve"):
+            orig = getattr(Path, method)
+            def _spy(self, *a, _m=method, _orig=orig, **kw):
+                if any(tok in str(self).lower() for tok in ("attacker", "win.ini", "external_secret")):
+                    touched.append(f"{_m}:{self}")
+                    return self if _m == "resolve" else False
+                return _orig(self, *a, **kw)
+            monkeypatch.setattr(Path, method, _spy)
+
+        for bad_gpt in (r" \\attacker\share\x.ckpt", '"\\\\attacker\\share\\x.ckpt"', r"C:\Windows\win.ini", "../external_secret/evil.pth"):
+            upd = _make_package_bytes("zip", "alice", "爱丽丝", include_weights=False, weights=(bad_gpt, "sovits.pth"))
+            res = await client.post("/api/characters/import", params={"filename": "爱丽丝.zip", "overwrite": "1"}, content=upd)
+            assert res.status_code == 422, res.text
+        assert touched == []
+    assert json.loads((root / "characters" / "爱丽丝" / "manifest.json").read_text("utf-8"))["system_prompt"] == "第一版人设"
+
+
+async def test_batch_update_keeps_other_packages_voice_on_carried_weights(tmp_path, monkeypatch):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    alice_v1 = _make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/", weights=("alice-e10.ckpt", "alice-e10.pth"))
+    bob_v1 = _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", weights=("bob.ckpt", "bob.pth"))
+    batch = io.BytesIO()
+    with zipfile.ZipFile(batch, "w") as out:
+        for payload in (
+            _make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/", weights=("alice-e15.ckpt", "alice-e15.pth")),
+            _make_package_bytes("zip", "bob", "鲍勃", prefix="bob/", system_prompt="新版鲍勃", weights=("bob.ckpt", "bob.pth")),
+        ):
+            with zipfile.ZipFile(io.BytesIO(payload)) as src:
+                for entry in src.namelist():
+                    out.writestr(entry, src.read(entry))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        assert (await client.post("/api/characters/import", params={"filename": "alice.zip"}, content=alice_v1)).status_code == 200
+        assert (await client.post("/api/characters/import", params={"filename": "bob.zip"}, content=bob_v1)).status_code == 200
+        profiles = (await client.get("/api/voice/profiles")).json()["profiles"]
+        bob_id = next(p["id"] for p in profiles if p["name"] == "鲍勃")
+        put = await client.put(
+            f"/api/voice/profiles/{bob_id}",
+            json={
+                "gpt_weights_path": str(root / "characters" / "alice" / "alice-e10.ckpt"),
+                "sovits_weights_path": str(root / "characters" / "alice" / "alice-e10.pth"),
+            },
+        )
+        assert put.status_code == 200, put.text
+        res = await client.post("/api/characters/import", params={"filename": "both.zip", "overwrite": "1"}, content=batch.getvalue())
+        assert res.status_code == 200, res.text
+        profiles = {p["name"]: p for p in (await client.get("/api/voice/profiles")).json()["profiles"]}
+
+    assert (profiles["爱丽丝"]["gpt_weights_path"], profiles["爱丽丝"]["sovits_weights_path"]) == (
+        "characters/alice/alice-e15.ckpt", "characters/alice/alice-e15.pth",
+    )
+    assert (profiles["鲍勃"]["gpt_weights_path"], profiles["鲍勃"]["sovits_weights_path"]) == (
+        "characters/alice/alice-e10.ckpt", "characters/alice/alice-e10.pth",
+    )
+    assert (root / "characters" / "alice" / "alice-e10.ckpt").is_file()
+    assert (root / "characters" / "alice" / "alice-e10.pth").is_file()
 
 
 async def test_import_exceeding_size_limit_returns_413(env, monkeypatch):
@@ -938,3 +1192,35 @@ async def test_replace_only_marks_the_replaced_voice_not_other_alias_own_voices(
     assert profiles[id_name]["name"] == "爱丽丝·新"
     assert profiles[id_alias]["name"] == "alice（自建）"
     assert profiles[id_alias]["system_prompt"] == "我自己写的人设"
+class SharingViolation(PermissionError):
+    """What Windows raises while antivirus or OneDrive still holds a file (WinError 32)."""
+
+    def __init__(self, filename):
+        super().__init__(13, "另一个程序正在使用此文件，进程无法访问。", str(filename))
+        self.winerror = 32
+
+
+@pytest.mark.parametrize("held_attempts", [1, 10**6])
+async def test_import_succeeds_when_upload_is_briefly_or_stubbornly_held(tmp_path, monkeypatch, held_attempts):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    monkeypatch.setattr(cpi, "TEMP_FILE_DELETE_WAIT_SECONDS", 0.2, raising=False)
+    real_unlink, held = Path.unlink, {"left": held_attempts}
+
+    def unlink(self, missing_ok=False):
+        if self.name.startswith("up-") and self.name.endswith(".bin") and self.exists() and held["left"] > 0:
+            held["left"] -= 1
+            raise SharingViolation(self)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        res = await client.post(
+            "/api/characters/import",
+            params={"filename": "alice.zip"},
+            content=_make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/"),
+        )
+        profiles = (await client.get("/api/voice/profiles")).json()["profiles"]
+    assert res.status_code == 200, res.text
+    assert (root / "characters" / "alice" / "manifest.json").is_file()
+    assert "爱丽丝" in [p["name"] for p in profiles]

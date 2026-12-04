@@ -76,3 +76,29 @@ def test_english_aliases_do_not_hijack_longer_bracketed_words(text, expected_emo
 def test_bracketed_aliases_still_match_whole_words_and_cjk_phrases(text, expected_emotion):
     emo, _ = extract_bracketed_emotion(text)
     assert emo == expected_emotion
+
+
+def _stream_lines(reply):
+    parser = StreamingBilingualParser()
+    raw = json.dumps(reply, ensure_ascii=False)
+    for i in range(0, len(raw), 5):
+        parser.feed_chunk(raw[i:i + 5])
+    parser.finalize()
+    return parser.normalized_lines()
+
+
+@pytest.mark.parametrize(
+    ("line_extra", "expected"),
+    [
+        ({"emotion": "有点害羞"}, "shy"),
+        ({}, "shy"),
+        ({"emotion": "gentle"}, "gentle"),
+        ({"emotion": "happy"}, "happy"),
+    ],
+)
+def test_line_without_known_emotion_falls_back_to_reply_emotion(line_extra, expected):
+    reply = {
+        "tts": {"speed": 1.0, "emotion": "shy"},
+        "lines": [{"zh": "那个……你能陪我一起回家吗？", "ja": "あの……一緒に帰ってくれる？", **line_extra}],
+    }
+    assert _stream_lines(reply)[0]["emotion"] == expected

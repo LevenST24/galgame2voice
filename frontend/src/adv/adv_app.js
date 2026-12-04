@@ -15,7 +15,7 @@ import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_sta
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
-import { needsModelSettings } from '../ui.js';
+import { needsModelSettings, showToast } from '../ui.js';
 
 const MAX_TIMELINE_TURNS = 5;
 
@@ -56,6 +56,9 @@ export function mountAdv(dom, deps) {
   const stage = createStage(dom.root);
   const disposers = [];
   let destroyed = false, sessionId, characterKey, boundProfileId, outfit, turnId = null;
+  /** @type {symbol | null} */
+  let idleTurn = null;
+  let idleErrorShown = false;
   let settings, model = null, resolved = null, currentLine = null, failedUser = null, liveMessage = null;
   // The controller stores a finished reply under a new id; LOG must still know it is this turn.
   let storedTurnId = null;
@@ -135,6 +138,7 @@ export function mountAdv(dom, deps) {
     isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen),
     onAdvance: () => action('advance'),
     onSend: text => !controller.busy && controller.send(text),
+    onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
       player.beginPlayerEdit();
@@ -292,7 +296,7 @@ export function mountAdv(dom, deps) {
       }
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
-        if (currentLine && player.isPresenting()) {
+        if (currentLine && player.isPresenting() && !player.hidden) {
           player.repaginate();
           textbox.reflow({ pageIndex: player.page });
         }
@@ -308,7 +312,7 @@ export function mountAdv(dom, deps) {
         paint(currentLine, { costume: baselineSettings?.advOutfit || model.defaultCostume, redress: true });
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
-      if (currentLine && player.isPresenting()) {
+      if (currentLine && player.isPresenting() && !player.hidden) {
         player.repaginate();
         textbox.reflow({ pageIndex: player.page });
       }
@@ -702,7 +706,13 @@ export function mountAdv(dom, deps) {
       case 'hide':
         if (player.hidden) unhide();
         // Hiding pauses AUTO and the next line, but a voice already playing (or replaying) finishes.
-        else { player.hide(); sprite.suspend(); }
+        else {
+          player.hide(); sprite.suspend();
+          // The hidden layers drop focus to the page body, where Enter, H and Esc never
+          // reach the stage's shortcuts, so a keyboard player could not bring the window back.
+          const focused = doc.activeElement;
+          if ([stage.textbox, stage.quickmenu, tools].some(layer => layer.contains(focused))) stage.stage.focus?.({ preventScroll: true });
+        }
         break;
       case 'unhide': unhide(); break;
       case 'log': openLog(); break;
@@ -778,7 +788,10 @@ export function mountAdv(dom, deps) {
     syncControls();
   }
   function unhide() {
+    // Show the window before laying out: hidden (display: none) it measures 0 wide.
+    textbox.setHidden(false);
     player.unhide();
+    flushRelayout();
     restoreSprite();
   }
   const shortcuts = createShortcuts(stage.stage, {
@@ -850,7 +863,9 @@ export function mountAdv(dom, deps) {
     if (!character?.id || !deps.loadPortrait) {
       ++affectionRevision; affectionRequest?.abort(); affectionRequest = null; affectionLevel = 1;
       model = null; modelRevision = 0; sprite.setModel(null); status.hidden = false;
-      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择'; return;
+      status.textContent = character?.id ? '此角色暂无立绘' : '还没有选角色，点这里选择';
+      if (configPanel?.isOpen) configPanel.refreshCostumes();
+      return;
     }
     if (!refresh) {
       // Read the saved level beside the art; a slow or failed read never holds the portrait back.
@@ -884,6 +899,7 @@ export function mountAdv(dom, deps) {
       if (!nextModel && refresh && model) throw new Error('立绘刷新失败');
       const previous = resolved;
       model = nextModel; modelRevision = model ? revision : 0; resolved = null; sprite.setModel(model, { preserveCurrent: refresh });
+      if (configPanel?.isOpen) configPanel.refreshCostumes();
       status.hidden = Boolean(model); status.textContent = model ? '' : '此角色暂无立绘';
       if (model && refresh && previous) {
         // Renewal changes signed URLs, not the current facial choice or acting.
@@ -959,6 +975,9 @@ export function mountAdv(dom, deps) {
             player.settle(idle, { kind: 'error', error: {
               message: '已重新选择角色音色，可以重新发送上一条问题。', code: 'VOICE_PROFILE_CHANGED',
             } });
+            idleErrorShown = true;
+          } else {
+            failedUser = null;
           }
         }
       }
@@ -990,10 +1009,15 @@ export function mountAdv(dom, deps) {
         }
       }
     }
+    syncUnansweredQuestion();
     if (changedLanguage && currentLine && player.isPresenting()) {
-      // Reflow presentation only; no activate/live announcement/acting/voice replay.
-      player.repaginate();
-      textbox.reflow({ pageIndex: player.page });
+      if (player.hidden) {
+        relayoutLine = currentLine;
+      } else {
+        // Reflow presentation only; no activate/live announcement/acting/voice replay.
+        player.repaginate();
+        textbox.reflow({ pageIndex: player.page });
+      }
     }
     textbox.refreshSettings();
     if (backlog) {
@@ -1017,9 +1041,42 @@ export function mountAdv(dom, deps) {
     player.reset();
     stopStageReplay({ fadeMs: 0 });
     const idle = Symbol('session input');
+    idleTurn = idle;
+    idleErrorShown = false;
     player.startTurn(idle); player.settle(idle, { ok: true });
     textbox.enterInput({ canSend: !controller.busy });
     return idle;
+  }
+  // A question that got no reply stays open: offer 重新发送 again whenever the
+  // stage comes back to its chat or async history loads it, unless the player
+  // has started a new draft; clear a stale offer if sync reconciled the reply.
+  function syncUnansweredQuestion() {
+    if (turnId !== null || idleTurn === null) return;
+    const last = deps.getSession?.()?.messages?.at(-1);
+    const retryable = last?.role === 'user' && Boolean(last.failed) && Boolean(controller.canRetry(last));
+    if (!retryable) {
+      if (failedUser && last !== failedUser) {
+        failedUser = null;
+        if (idleErrorShown) {
+          idleErrorShown = false;
+          player.settle(idleTurn, { kind: 'cancelled' });
+        }
+      }
+      return;
+    }
+    if (textbox.draft.trim()) {
+      if (idleErrorShown) {
+        idleErrorShown = false;
+        failedUser = null;
+        player.settle(idleTurn, { kind: 'cancelled' });
+      }
+      return;
+    }
+    if (last === failedUser) return;
+    failedUser = last;
+    idleErrorShown = true;
+    const failed = typeof last.failed === 'string' ? { error: last.failed } : last.failed;
+    player.settle(idleTurn, { kind: 'error', error: { message: failed.error || '回复失败', code: failed.code } });
   }
   disposers.push(controller.on('turnstart', event => {
     update();
@@ -1028,6 +1085,7 @@ export function mountAdv(dom, deps) {
     liveMessage = { ...event.assistantMessage, lines: [...event.assistantMessage.lines || []] };
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
+    idleTurn = null; idleErrorShown = false;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
     textbox.releaseInput();
@@ -1114,8 +1172,12 @@ export function mountAdv(dom, deps) {
         syncTelemetryPerfSummary();
       }
     }
-    player.settle(turnId, kind === 'done' ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
-    if (kind !== 'done') stopStageReplay();
+    // A reply cut at 最大生成长度 keeps its complete lines and their voice. Let the player
+    // read them out; the page's toast carries the length message instead of the stage.
+    const keepsReading = kind === 'error' && event.kind === 'stream_truncated_on_length'
+      && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
+    player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
+    if (kind !== 'done' && !keepsReading) stopStageReplay();
     syncControls();
   }));
   // A resize while an overlay or replay holds the player is applied once it resumes,
@@ -1124,6 +1186,8 @@ export function mountAdv(dom, deps) {
   const RELAYOUT_STATES = ['revealing', 'waiting_advance', 'waiting_audio'];
   function relayout() {
     if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
+    // A hidden window measures 0 wide; lay the page out once it is shown again.
+    if (player.hidden) { relayoutLine = currentLine; return; }
     relayoutLine = null;
     const wasRevealing = player.state === 'revealing';
     player.repaginate();
@@ -1136,6 +1200,7 @@ export function mountAdv(dom, deps) {
   disposers.push(player.on('state', syncControls));
   disposers.push(player.on('state', state => {
     if (state === 'suspended') return;
+    if (state === 'input') idleErrorShown = false;
     activeState = state;
     if (!relayoutLine) return;
     // Let resume() finish restoring the line before the page is laid out again.
@@ -1157,7 +1222,8 @@ export function mountAdv(dom, deps) {
       configPanel.close({ revert: true }); closeBgPanel(); closeLog(); closeDrawer();
       renewBackgroundsIfExpiring();
       temporarySkip = false;
-      resetInput(); ++replayToken; turnId = null; currentLine = null;
+      resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
+      syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },
     backgroundUrl: (id, time, work) => {
@@ -1165,6 +1231,18 @@ export function mountAdv(dom, deps) {
       return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
     },
     listBackgrounds: () => backgrounds.map(({ key, name, work }) => ({ key, name, work })),
+    /**
+     * A pack changed on disk (ids, or null when unknown): show its new art, outfits and backgrounds.
+     * @param {Array<number|string> | null} [ids]
+     */
+    reloadCharacters(ids = null) {
+      if (destroyed) return;
+      loadBackgrounds({ keepOnError: true });
+      if (characterKey && (!ids || ids.some(id => Number(id) === Number(characterKey)))) {
+        refreshAttempted = false;
+        loadPortrait();
+      }
+    },
     get backlog() { return backlog; },
     unmount() {
       if (destroyed) return;

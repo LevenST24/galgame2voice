@@ -600,6 +600,7 @@ def _diagnose_transport_fault(
         or "524 timeout" in raw_lower
         or status_code in (408, 504, 524)
     )
+    is_local = any(h in raw_lower for h in ("127.0.0.1", "localhost", "::1"))
 
     if is_timeout:
         is_read_timeout = (
@@ -609,7 +610,6 @@ def _diagnose_transport_fault(
             or "reading stream" in raw_lower
             or "read operation timed out" in raw_lower
         )
-        is_local = any(h in raw_lower for h in ("127.0.0.1", "localhost", "::1"))
 
         if is_local and is_read_timeout:
             return DiagnosticResult(
@@ -661,8 +661,12 @@ def _diagnose_transport_fault(
             )
         return DiagnosticResult(
             error_code="CONNECTION_REFUSED",
-            message="网络连接被拒绝",
-            guidance="目标地址或本地反向代理端口未开放。请在「设置中心 → 对话模型」检查「接口地址」拼写及端口配置，若使用本地反向代理请确认代理软件已启动且监听相应端口。",
+            message="本机模型服务未启动" if is_local else "网络连接被拒绝",
+            guidance=(
+                "本机模型服务没有运行或端口不对。使用 Ollama / LM Studio 时请先启动它（Ollama 默认端口 11434，LM Studio 默认 1234），再到「设置中心 → 对话模型」核对「接口地址」的端口后重试。"
+                if is_local
+                else "目标地址或本地反向代理端口未开放。请在「设置中心 → 对话模型」检查「接口地址」拼写及端口配置，若使用本地反向代理请确认代理软件已启动且监听相应端口。"
+            ),
             status_code=status_code or 502,
             raw_error=sanitized_raw,
         )
@@ -969,7 +973,20 @@ def is_out_of_balance(raw: str) -> bool:
     lowered = raw.lower()
     if _QWEN_TPM_LIMIT_MARKER in lowered:
         return False
+    # Gemini words its free tier's per-minute limit like an empty account, but it clears by itself.
+    if "free_tier" in lowered or "resource_exhausted" in lowered:
+        return False
     return any(marker in lowered for marker in _OUT_OF_BALANCE_MARKERS)
+
+
+_RETRY_IN_RE = re.compile(r"please retry in (\d+(?:\.\d+)?)s", re.IGNORECASE)
+_RETRY_DELAY_RE = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', re.IGNORECASE)
+
+
+def retry_delay_from_body(raw: str) -> float | None:
+    """Seconds a Google API 429 body asks to wait ("Please retry in 41.29s." or RetryInfo retryDelay)."""
+    match = _RETRY_IN_RE.search(raw) or _RETRY_DELAY_RE.search(raw)
+    return float(match.group(1)) if match else None
 
 
 def _diagnose_insufficient_balance(
@@ -1013,7 +1030,7 @@ def _diagnose_gemini(
 ) -> DiagnosticResult | None:
     # Gemini words its per-minute and per-day request limits as "You exceeded your current quota"
     # or "Resource has been exhausted"; the money is fine, and the quotaId says which limit it was.
-    if status_code == 429 and any(marker in raw_lower for marker in _GEMINI_429_MARKERS):
+    if (status_code == 429 and any(marker in raw_lower for marker in _GEMINI_429_MARKERS)) or "resource_exhausted" in raw_lower:
         if "perday" in raw_lower:
             return DiagnosticResult(
                 error_code="GEMINI_DAILY_LIMIT",
@@ -1022,10 +1039,16 @@ def _diagnose_gemini(
                 status_code=429,
                 raw_error=sanitized_raw,
             )
+        wait_s = retry_delay_from_body(raw_lower)
+        wait = (
+            f"请约 {math.ceil(wait_s)} 秒后重试（每分钟上限约一分钟内恢复）"
+            if wait_s
+            else "请稍候重试（通常等一分钟左右即可恢复）"
+        )
         return DiagnosticResult(
             error_code="GEMINI_RATE_LIMIT",
             message="Gemini 请求太频繁",
-            guidance="Google 限制了这个密钥每分钟的请求次数和字数，免费密钥的上限较低。请等一分钟左右再试；如果一直出现，可能是今天的请求次数也已用完。",
+            guidance=f"Google 限制了这个密钥每分钟的请求次数和字数，免费密钥的上限较低。{wait}；如果一直出现，可能是今天的请求次数也已用完。",
             status_code=429,
             raw_error=sanitized_raw,
         )
@@ -1229,8 +1252,12 @@ def _diagnose_provider_specific(
     status_code: int | None,
     sanitized_raw: str,
 ) -> DiagnosticResult | None:
-    if p_id == "gemini" or any(
-        host in raw_lower for host in ("generativelanguage.googleapis.com", "googleapis.com", "ai.google.dev")
+    if (
+        p_id == "gemini"
+        or any(
+            host in raw_lower for host in ("generativelanguage.googleapis.com", "googleapis.com", "ai.google.dev")
+        )
+        or "resource_exhausted" in raw_lower
     ):
         diag = _diagnose_gemini(raw_lower, status_code, sanitized_raw)
         if diag:

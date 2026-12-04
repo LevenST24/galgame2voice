@@ -19,6 +19,7 @@ import {
   createMemorySettingsController,
 } from './memory_settings.js';
 import { initSettingsTabs, onModalChange } from '../settings_ui.js';
+import { setPrivacyMode } from '../cache.js';
 import { createSettingsDraftStore } from './settings_draft_store.js';
 
 const $ = (id) => (typeof document !== 'undefined' ? document.getElementById?.(id) : null);
@@ -51,13 +52,14 @@ const AUTOSAVE_CONFIG_FIELDS = ['gParamSovitsUrl', 'gAudioRetention'];
 let autosaveRunning = false;
 let autosaveQueued = false;
 let autosaveAfterLoad = false;
+let discardConfigAfterClose = false;
 const AUTOSAVE_RETRY_MS = 300;
 
 // A blank, fractional or out-of-range value is refused instead of being saved as another number.
 export function readRetentionMinutes(raw) {
   const minutes = Number(raw);
   if (!String(raw).trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
-    throw new Error('「音频缓存保留时间」请填 1 到 10080 之间的整数分钟');
+    throw new Error('「临时语音保留时间」请填 1 到 10080 之间的整数分钟');
   }
   return minutes;
 }
@@ -124,6 +126,18 @@ function settingsVisible() {
   return _dom.globalModal && !_dom.globalModal.hidden && !_dom.globalModal.classList.contains('hidden');
 }
 
+function discardConfigDraft() {
+  configDirty = false;
+  dirtyConfigFields.clear();
+  autosaveAfterLoad = false;
+}
+
+function discardConfigIfClosed() {
+  if (discardConfigAfterClose && !configSaving && !autosaveRunning && !settingsVisible()) {
+    discardConfigDraft();
+  }
+}
+
 function goToInferenceTab() {
   const tabBtn = _dom.gTabs ? _dom.gTabs.querySelector('[data-gtab="inference"]') : null;
   if (tabBtn) tabBtn.click();
@@ -172,6 +186,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
   autosaveRunning = false;
   autosaveQueued = false;
   autosaveAfterLoad = false;
+  discardConfigAfterClose = false;
 
   // 3. Instantiate domain controllers
   providerController = createProviderSettingsController(_dom, {
@@ -328,7 +343,16 @@ export function initGlobalSettings(dom, callbacks = {}) {
   }
   // Like the other settings pages, closing the settings center drops unsaved model edits.
   coordinatorCleanups.push(onModalChange(() => {
-    if (!settingsVisible()) providerController?.discardDraft();
+    if (settingsVisible()) {
+      discardConfigAfterClose = false;
+      return;
+    }
+    providerController?.discardDraft();
+    // Autosave stores every finished edit, so a field still dirty here was refused (e.g. an
+    // address typed with a full-width colon). Drop it like an unsaved model edit, so the next
+    // visit shows the value in use and a later autosave does not resend the refused one.
+    discardConfigAfterClose = true;
+    discardConfigIfClosed();
   }));
 }
 
@@ -404,6 +428,7 @@ export async function loadGlobalConfig() {
     const configError = $('gConfigError');
     if (configError) { configError.textContent = ''; configError.classList.add('hidden'); }
     const s = cfg.settings || {};
+    setPrivacyMode(cfg.privacy_mode);
     if (privateRevision === privateEndpointRevision && !privateEndpointSaving) {
       privateEndpointSaved = Boolean(s.allow_private_llm_endpoints);
       if (targetDom.gAllowPrivateEndpoints) targetDom.gAllowPrivateEndpoints.checked = privateEndpointSaved;
@@ -467,7 +492,6 @@ export async function loadGlobalConfig() {
       fill('gPrecision', (el) => { el.value = s.inference_precision || 'auto'; });
     }
     fill('gAudioRetention', (el) => { el.value = s.audio_retention_minutes || 30; });
-    if (targetDom.gDashRetentionVal) targetDom.gDashRetentionVal.textContent = `保留时长：${s.audio_retention_minutes || 30} 分钟`;
 
     configLoaded = true;
     if (autosaveAfterLoad) {
@@ -496,13 +520,23 @@ const settingsDraftStore = createSettingsDraftStore({
   setConfigSaving: (saving) => {
     configSaving = saving;
     updateSaveButtons();
+    if (!saving) discardConfigIfClosed();
   },
   getConfigRevision: () => configRevision,
-  readConfigPayload: () => ({
-    gpt_sovits_url: _dom.gParamSovitsUrl ? _dom.gParamSovitsUrl.value.trim() || 'http://127.0.0.1:9880' : undefined,
-    inference_precision: _dom.gPrecision ? _dom.gPrecision.value : undefined,
-    audio_retention_minutes: _dom.gAudioRetention ? readRetentionMinutes(_dom.gAudioRetention.value) : 30,
-  }),
+  // An autosave sends only the fields edited here, so a value another tab or device saved
+  // after this page read the config is not written back from this page's old copy.
+  readConfigPayload: ({ autosave = false } = {}) => {
+    const wanted = field => !autosave || dirtyConfigFields.has(field);
+    const payload = {};
+    if (_dom.gParamSovitsUrl && wanted('gParamSovitsUrl')) {
+      payload.gpt_sovits_url = _dom.gParamSovitsUrl.value.trim() || 'http://127.0.0.1:9880';
+    }
+    if (_dom.gPrecision && wanted('gPrecision')) payload.inference_precision = _dom.gPrecision.value;
+    if (wanted('gAudioRetention')) {
+      payload.audio_retention_minutes = _dom.gAudioRetention ? readRetentionMinutes(_dom.gAudioRetention.value) : 30;
+    }
+    return payload;
+  },
   runSettingsMutation,
   clearConfigDirtyIfUnchanged: (savedRevision) => {
     if (savedRevision === configRevision) {
@@ -546,6 +580,9 @@ export async function autosaveConfig() {
       }
     } while (autosaveQueued);
   } finally {
-    if (revision === settingsCoordinatorRevision) autosaveRunning = false;
+    if (revision === settingsCoordinatorRevision) {
+      autosaveRunning = false;
+      discardConfigIfClosed();
+    }
   }
 }

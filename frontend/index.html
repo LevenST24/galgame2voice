@@ -225,7 +225,7 @@
               </div>
               <div class="status-card-body">
                 <div class="status-card-main" id="gDashCacheVal">0 文件 · 0.0 MB</div>
-                <div class="status-card-sub" id="gDashRetentionVal">保留时长: 30 分钟</div>
+                <div class="status-card-sub" id="gDashRetentionVal">保留 7 天，供「对话记录」重播</div>
               </div>
               <div class="status-card-act">
                 <button type="button" class="btn-card-action btn-card-action-danger" id="gBtnClearCache">
@@ -319,8 +319,9 @@
           </div>
 
           <div class="field">
-            <label>音频缓存保留时间（分钟）</label>
+            <label>临时语音保留时间（分钟）</label>
             <input id="gAudioRetention" type="number" min="1" max="10080" step="1" value="30" />
+            <small>语音缓存和重新生成的台词固定保留 7 天，供「对话记录」重播，不受此项影响。</small>
           </div>
         </div>
 
