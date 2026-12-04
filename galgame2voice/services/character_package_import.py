@@ -98,6 +98,29 @@ def _rmtree_force(path: Path) -> None:
     shutil.rmtree(path, **kw)
 
 
+# Antivirus or OneDrive may hold a just-written file for a moment (WinError 32).
+TEMP_FILE_DELETE_WAIT_SECONDS = 1.5
+
+
+def discard_temp_file(path: Path) -> bool:
+    """Delete a temp file, waiting briefly if another program holds it; never raises.
+
+    Returns True when the path is gone, False when it could not be removed.
+    A file that stays locked is cleaned up later instead of failing the import or redeem that used it.
+    """
+    deadline = time.monotonic() + TEMP_FILE_DELETE_WAIT_SECONDS
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except OSError as exc:
+            held = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33)
+            if not held or time.monotonic() >= deadline:
+                logger.warning("Could not delete temp file %s: %s", path.name, exc)
+                return False
+            time.sleep(0.1)
+
+
 # An upload that is still streaming keeps touching its file; a day without a
 # change means the server that owned it stopped mid-import.
 STALE_IMPORT_TEMP_SECONDS = 24 * 3600
@@ -810,7 +833,7 @@ async def import_character_archive_file(
         def _prepare() -> list[tuple[str, Path]]:
             fmt = detect_archive_format(archive_path)
             extract_archive_safely(archive_path, fmt, staging_dir / "extracted", max_bytes=MAX_IMPORT_BYTES)
-            archive_path.unlink(missing_ok=True)
+            discard_temp_file(archive_path)
             return discover_extracted_packages(staging_dir / "extracted", filename=filename)
 
         staged = await asyncio.to_thread(_prepare)
@@ -977,4 +1000,4 @@ async def import_character_archive(
             request, upload_path, filename=filename, overwrite=overwrite, same_name=same_name
         )
     finally:
-        await asyncio.to_thread(upload_path.unlink, missing_ok=True)
+        await asyncio.to_thread(discard_temp_file, upload_path)

@@ -676,3 +676,38 @@ async def test_import_rejects_oversized_manifest_without_reading_it(tmp_path, mo
     assert read_manifests == []
     assert not (root / "characters").exists() or list((root / "characters").iterdir()) == []
     _assert_temp_empty()
+
+
+class SharingViolation(PermissionError):
+    """What Windows raises while antivirus or OneDrive still holds a file (WinError 32)."""
+
+    def __init__(self, filename):
+        super().__init__(13, "另一个程序正在使用此文件，进程无法访问。", str(filename))
+        self.winerror = 32
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_attempts", [1, 10**6])
+async def test_import_succeeds_when_upload_is_briefly_or_stubbornly_held(tmp_path, monkeypatch, held_attempts):
+    root, app = _setup_app(tmp_path, monkeypatch)
+    await init_db()
+    monkeypatch.setattr(cpi, "TEMP_FILE_DELETE_WAIT_SECONDS", 0.2, raising=False)
+    real_unlink, held = Path.unlink, {"left": held_attempts}
+
+    def unlink(self, missing_ok=False):
+        if self.name.startswith("up-") and self.name.endswith(".bin") and self.exists() and held["left"] > 0:
+            held["left"] -= 1
+            raise SharingViolation(self)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        res = await client.post(
+            "/api/characters/import",
+            params={"filename": "alice.zip"},
+            content=_make_package_bytes("zip", "alice", "爱丽丝", prefix="alice/"),
+        )
+        profiles = (await client.get("/api/voice/profiles")).json()["profiles"]
+    assert res.status_code == 200, res.text
+    assert (root / "characters" / "alice" / "manifest.json").is_file()
+    assert "爱丽丝" in [p["name"] for p in profiles]
