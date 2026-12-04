@@ -110,6 +110,19 @@ NON_AUDIO_RESPONSE_ERROR = (
 )
 
 
+MISSING_VOICE_FILE_ERROR = (
+    "语音引擎找不到所选音色的模型或参考音频文件（可能被移动、改名或删除）。"
+    "请在「设置中心 → 角色与会话」重新选择音色、重新导入角色包，或重新创建自定义音色。"
+)
+# api_v2 opens the path it is sent on its own disk, so an engine on another PC, in WSL or
+# on the Docker host reports this computer's intact files as missing.
+ENGINE_CANNOT_READ_LOCAL_FILES_ERROR = (
+    "语音引擎找不到这台电脑上的音色文件，文件本身都还在。"
+    "GPT-SoVITS 按文件路径读取模型和参考音频；引擎运行在另一台电脑、WSL 或 Docker 容器里时，"
+    "需要让它在同样的路径下也能读到这些文件，否则请把引擎和本程序放在同一台电脑上。文字聊天可继续使用。"
+)
+
+
 def _is_wav_payload(data: bytes) -> bool:
     return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
 
@@ -147,10 +160,32 @@ def describe_sovits_api_error(detail: str | None) -> str | None:
     ):
         return "语音引擎读不出这段参考音频（格式不受支持或文件已损坏），请转成 wav 后重新创建音色。"
     if any(k in text for k in ("no such file or directory", "filenotfounderror", "error opening", "cannot find the path")):
-        return "语音引擎找不到所选音色的模型或参考音频文件（可能被移动、改名或删除）。请在「设置中心 → 角色与会话」重新选择音色、重新导入角色包，或重新创建自定义音色。"
+        return MISSING_VOICE_FILE_ERROR
     if "is not supported" in text and "lang" in text:
         return "语音引擎不认识这个音色的语言代码。请检查角色包 manifest.json 里情感的语言字段（lang），改为 ja、zh 或 en 后，在「设置中心 → 角色与会话」点「扫描」。"
+    # torch.load on an empty or truncated .pth/.ckpt (interrupted copy or extract)
+    if any(k in text for k in ("ran out of input", "invalid load key", "failed finding central directory", "pytorchstreamreader")):
+        return "模型文件不完整或已损坏（可能没复制完或解压失败），语音引擎无法读取。请重新导入该角色包，或在「设置中心 → 角色与会话」切换其他音色。"
     return None
+
+
+def describe_engine_file_error(detail: str | None, sent_path: Any) -> str | None:
+    """Like describe_sovits_api_error, but a 'missing' file that exists here means the engine runs elsewhere."""
+    message = describe_sovits_api_error(detail)
+    if message == MISSING_VOICE_FILE_ERROR:
+        try:
+            p = Path(str(sent_path or ""))
+            if p.is_absolute() and p.is_file():
+                return ENGINE_CANNOT_READ_LOCAL_FILES_ERROR
+        except (OSError, ValueError):
+            pass
+    return message
+
+
+def _tts_status_error(status_code: int, detail: str, payload: dict[str, Any]) -> RuntimeError:
+    if describe_engine_file_error(detail, payload.get("ref_audio_path")) == ENGINE_CANNOT_READ_LOCAL_FILES_ERROR:
+        return RuntimeError(ENGINE_CANNOT_READ_LOCAL_FILES_ERROR)
+    return RuntimeError(f"TTS synthesis failed with status {status_code}: {detail}")
 
 
 def describe_tts_synthesis_error(exc_or_msg: Exception | str | None) -> str | None:
@@ -158,6 +193,8 @@ def describe_tts_synthesis_error(exc_or_msg: Exception | str | None) -> str | No
     raw = str(exc_or_msg or "")
     if NON_AUDIO_RESPONSE_ERROR in raw:
         return NON_AUDIO_RESPONSE_ERROR
+    if ENGINE_CANNOT_READ_LOCAL_FILES_ERROR in raw:
+        return ENGINE_CANNOT_READ_LOCAL_FILES_ERROR
     if raw.startswith("TTS synthesis failed with status"):
         return describe_sovits_api_error(raw)
     return None
@@ -710,7 +747,7 @@ class GptSovitsClient:
             if needs_gpt_update:
                 r1 = await self._request_model_state(ENDPOINT_SET_GPT_WEIGHTS, {PARAM_WEIGHTS_PATH: spec.gpt_weights_path}, generation, SWITCH_TIMEOUT)
                 if r1.status_code != 200:
-                    self.last_switch_error = describe_sovits_api_error(r1.text)
+                    self.last_switch_error = describe_engine_file_error(r1.text, spec.gpt_weights_path)
                     logger.error("Switch to '%s' failed at Step 1 (GPT weights %s): %s", spec.name, spec.gpt_weights_path, r1.text)
                     return False
                 self.current_gpt_weights = spec.gpt_weights_path
@@ -724,7 +761,7 @@ class GptSovitsClient:
             if needs_sovits_update:
                 r2 = await self._request_model_state(ENDPOINT_SET_SOVITS_WEIGHTS, {PARAM_WEIGHTS_PATH: spec.sovits_weights_path}, generation, SWITCH_TIMEOUT)
                 if r2.status_code != 200:
-                    self.last_switch_error = describe_sovits_api_error(r2.text)
+                    self.last_switch_error = describe_engine_file_error(r2.text, spec.sovits_weights_path)
                     logger.error("Switch to '%s' failed at Step 2 (SoVITS weights %s): %s. Initiating rollback...", spec.name, spec.sovits_weights_path, r2.text)
                     await self._rollback_weights(prev_spec, spec, rollback_gpt=True)
                     return False
@@ -747,7 +784,7 @@ class GptSovitsClient:
             if force or not is_same_refer:
                 r3 = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: resolved_ref_audio}, generation)
                 if r3.status_code != 200:
-                    self.last_switch_error = describe_sovits_api_error(r3.text)
+                    self.last_switch_error = describe_engine_file_error(r3.text, resolved_ref_audio)
                     logger.error("Switch to '%s' failed at Step 3 (Refer Audio %s): %s. Initiating rollback...", spec.name, resolved_ref_audio, r3.text)
                     await self._rollback_weights(prev_spec, spec, rollback_sovits=True, rollback_gpt=True, rollback_refer=True)
                     return False
@@ -981,7 +1018,7 @@ class GptSovitsClient:
                         self._dec_inflight(req_client)
                     elapsed_s = time.perf_counter() - t_synth_start
                     if resp.status_code != 200:
-                        raise RuntimeError(f"TTS synthesis failed with status {resp.status_code}: {resp.text[:300]}")
+                        raise _tts_status_error(resp.status_code, resp.text[:300], payload)
                     if not resp.content:
                         raise RuntimeError("TTS synthesis returned empty audio payload")
                     if not _is_wav_payload(resp.content):
@@ -1025,7 +1062,7 @@ class GptSovitsClient:
             generation = self._endpoint_generation
             resp = await self._request("POST", ENDPOINT_TTS, json_data=payload)
             if resp.status_code != 200:
-                raise RuntimeError(f"TTS synthesis failed with status {resp.status_code}: {resp.text}")
+                raise _tts_status_error(resp.status_code, resp.text, payload)
             if options is not None and generation == self._endpoint_generation:
                 self._record_prompt_refer(options["_audio_identity"].reference)
             audio_bytes = resp.content
@@ -1061,9 +1098,7 @@ class GptSovitsClient:
                             mark_engine_launch_ready(before_launch, base_url)
                         if resp.status_code != 200:
                             err_bytes = await resp.aread()
-                            raise RuntimeError(
-                                f"TTS synthesis failed with status {resp.status_code}: {err_bytes.decode('utf-8', errors='ignore')[:300]}"
-                            )
+                            raise _tts_status_error(resp.status_code, err_bytes.decode('utf-8', errors='ignore')[:300], payload)
                         if options is not None and generation == self._endpoint_generation:
                             self._record_prompt_refer(options["_audio_identity"].reference)
                         first_upstream_chunk = True
