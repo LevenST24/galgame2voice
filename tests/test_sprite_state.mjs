@@ -1,14 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  normalizePortrait,
-  faceUrl,
-  facePool,
-  pickFace,
-  blushTier,
-  resolveSpriteState,
-  createActingGate,
-} from '../frontend/src/sprite_state.js';
+import { normalizePortrait, facePool, pickFace, resolveSpriteState, createActingGate } from '../frontend/src/sprite_state.js';
 
 function createSampleModel() {
   const payload = {
@@ -33,18 +25,8 @@ function createSampleModel() {
       },
     ],
     sprites: {
-      casual: {
-        '01': { file: '/casual/01.png' },
-        '01h': { file: '/casual/01h.png' },
-        '02': { file: '/casual/02.png' },
-        '03': { file: '/casual/03.png' },
-        '04': { file: '/casual/04.png' },
-      },
-      uniform: {
-        '01': { file: '/uniform/01.png' },
-        '01h': { file: '/uniform/01h.png' },
-        '02': { file: '/uniform/02.png' },
-      },
+      casual: Object.fromEntries(['01', '01h', '02', '03', '04'].map(id => [id, { file: `/casual/${id}.png` }])),
+      uniform: Object.fromEntries(['01', '01h', '02'].map(id => [id, { file: `/uniform/${id}.png` }])),
     },
     faces: {
       '01': { label: 'Gentle Smile', blush: '01h', parts: [{ romaji: 'brow_a' }, { romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
@@ -67,7 +49,6 @@ test('normalizePortrait parses model and no art returns null', () => {
   assert.equal(normalizePortrait({}), null);
   assert.equal(normalizePortrait({ enabled: false }), null);
   assert.equal(normalizePortrait({ enabled: true, costumes: [] }), null);
-
   const model = createSampleModel();
   assert.ok(model);
   assert.equal(model.defaultCostume, 'casual');
@@ -75,9 +56,8 @@ test('normalizePortrait parses model and no art returns null', () => {
   assert.deepEqual(model.costumes[0].faceRect, { x: 100, y: 50, width: 300, height: 320 });
   assert.deepEqual(model.costumes[0].headAnchor, { x: 250, y: 10 });
   assert.deepEqual(model.costumes[0].stage, { scale: 0.9, offset: { x: 100, y: -50 } });
-
   // Invalid sizes dropped
-  const invalidPayload = {
+  const norm = normalizePortrait({
     enabled: true,
     costumes: [{
       id: 'test',
@@ -86,15 +66,9 @@ test('normalizePortrait parses model and no art returns null', () => {
       crop: { width: 0, height: 10 },
       stage: { scale: -1, offset: { x: 0, y: 0 } },
     }],
-  };
-  const norm = normalizePortrait(invalidPayload);
+  });
   assert.ok(norm);
-  assert.equal(norm.costumes[0].faceRect, undefined);
-  assert.equal(norm.costumes[0].headAnchor, undefined);
-  assert.equal(norm.costumes[0].crop, undefined);
-  assert.equal(norm.costumes[0].stage, undefined);
-
-  // resolveSpriteState on null model returns null
+  for (const key of ['faceRect', 'headAnchor', 'crop', 'stage']) assert.equal(norm.costumes[0][key], undefined, key);
   assert.equal(resolveSpriteState(null, null, { emotion: 'gentle' }), null);
   assert.equal(resolveSpriteState({ costumes: [] }, null, { emotion: 'gentle' }), null);
 });
@@ -104,17 +78,11 @@ test('pools and fallback', () => {
   const happyPool = facePool(model, 'casual', 'happy');
   assert.equal(happyPool.length, 3);
   assert.equal(happyPool[0].id, '02');
-
   // Emotion without pool falls back to gentle
   const sadPool = facePool(model, 'casual', 'sad');
   assert.deepEqual(sadPool.map(e => e.id), ['01', '02']);
-
   // Without gentle pool falls back to costume sprite keys
-  const noGentleModel = {
-    ...model,
-    expressionSets: {},
-  };
-  const fallbackPool = facePool(noGentleModel, 'casual', 'angry');
+  const fallbackPool = facePool({ ...model, expressionSets: {} }, 'casual', 'angry');
   assert.ok(fallbackPool.length > 0);
   assert.ok(fallbackPool.some(e => e.id === '01'));
 });
@@ -134,7 +102,6 @@ test('recent exclusion', () => {
   // If '02' is in recentFaces, should pick '04'.
   const picked = pickFace(model, 'casual', 'happy', '01', ['02']);
   assert.equal(picked, '04', 'Should skip 02 because it is recent, picking 04');
-
   // If all non-active candidates are in recent, it falls back to best candidate
   const fallback = pickFace(model, 'casual', 'happy', '01', ['02', '04']);
   assert.equal(fallback, '02');
@@ -142,51 +109,32 @@ test('recent exclusion', () => {
 
 test('blush by affection, by act.blush:true and act.blush:false', () => {
   const model = createSampleModel();
-
-  // 1. act.blush = true forces blush variant if available
-  const resTrue = resolveSpriteState(model, null, { emotion: 'gentle', act: { face: '01', blush: true } }, { affectionLevel: 1 });
-  assert.equal(resTrue.state.blush, true);
-  assert.equal(resTrue.state.face, '01');
-  assert.equal(resTrue.faceUrl, '/casual/01h.png');
-
-  // 2. act.blush = false forbids blush even when affection is high
-  const resFalse = resolveSpriteState(model, null, { emotion: 'shy', act: { face: '01', blush: false } }, { affectionLevel: 5 });
-  assert.equal(resFalse.state.blush, false);
-  assert.equal(resFalse.state.face, '01');
-  assert.equal(resFalse.faceUrl, '/casual/01.png');
-
-  // 3. Affection fallback (act.blush omitted)
-  // Shy threshold is affection >= 2
-  const shyAff1 = resolveSpriteState(model, null, { emotion: 'shy', act: { face: '01' } }, { affectionLevel: 1 });
-  assert.equal(shyAff1.state.blush, false);
-  assert.equal(shyAff1.faceUrl, '/casual/01.png');
-
-  const shyAff2 = resolveSpriteState(model, null, { emotion: 'shy', act: { face: '01' } }, { affectionLevel: 2 });
-  assert.equal(shyAff2.state.blush, true);
-  assert.equal(shyAff2.faceUrl, '/casual/01h.png');
-
-  // Gentle threshold is affection >= 3
-  const gentleAff2 = resolveSpriteState(model, null, { emotion: 'gentle', act: { face: '01' } }, { affectionLevel: 2 });
-  assert.equal(gentleAff2.state.blush, false);
-
-  const gentleAff3 = resolveSpriteState(model, null, { emotion: 'gentle', act: { face: '01' } }, { affectionLevel: 3 });
-  assert.equal(gentleAff3.state.blush, true);
-  assert.equal(gentleAff3.faceUrl, '/casual/01h.png');
+  // act.blush wins either way; without it, shy blushes from affection 2 and gentle from 3.
+  for (const [emotion, act, affectionLevel, blush] of [
+    ['gentle', { face: '01', blush: true }, 1, true],
+    ['shy', { face: '01', blush: false }, 5, false],
+    ['shy', { face: '01' }, 1, false],
+    ['shy', { face: '01' }, 2, true],
+    ['gentle', { face: '01' }, 2, false],
+    ['gentle', { face: '01' }, 3, true],
+  ]) {
+    const res = resolveSpriteState(model, null, { emotion, act }, { affectionLevel });
+    assert.equal(res.state.blush, blush, `${emotion} ${JSON.stringify(act)} at ${affectionLevel}`);
+    assert.equal(res.state.face, '01');
+    assert.equal(res.faceUrl, blush ? '/casual/01h.png' : '/casual/01.png');
+  }
 });
 
 test('act.face by id and by label, plus an unknown value', () => {
   const model = createSampleModel();
-
   // By id
   const byId = resolveSpriteState(model, null, { emotion: 'gentle', act: { face: '02' } });
   assert.equal(byId.state.face, '02');
   assert.equal(byId.faceUrl, '/casual/02.png');
-
   // By label
   const byLabel = resolveSpriteState(model, null, { emotion: 'gentle', act: { face: 'Shy Look' } });
   assert.equal(byLabel.state.face, '03');
   assert.equal(byLabel.faceUrl, '/casual/03.png');
-
   // Unknown value falls back to emotion pool
   const unknown = resolveSpriteState(model, null, { emotion: 'shy', act: { face: 'nonexistent_face' } });
   assert.equal(unknown.state.face, '03'); // 'shy' pool has '03'
@@ -197,14 +145,12 @@ test('a costume switch keeps the face id', () => {
   const state1 = resolveSpriteState(model, null, { emotion: 'happy', act: { face: '02' } }, { costume: 'casual' });
   assert.equal(state1.state.face, '02');
   assert.equal(state1.state.outfit, 'casual');
-
   // Switch to uniform: 02 exists in uniform
   const state2 = resolveSpriteState(model, state1, null, { costume: 'uniform' });
   assert.equal(state2.state.face, '02');
   assert.equal(state2.state.outfit, 'uniform');
   assert.equal(state2.faceUrl, '/uniform/02.png');
   assert.deepEqual(state2.recentFaces, []);
-
   // Switch to uniform from a face that does not exist in uniform (03)
   const state3 = resolveSpriteState(model, null, { emotion: 'shy', act: { face: '03' } }, { costume: 'casual' });
   const state4 = resolveSpriteState(model, state3, { emotion: 'gentle' }, { costume: 'uniform' });
@@ -215,38 +161,25 @@ test('a costume switch keeps the face id', () => {
 test('thinking keeps the face when no thinking pool exists', () => {
   const model = createSampleModel();
   assert.equal(model.expressionSets.thinking, undefined);
-
   const prev = resolveSpriteState(model, null, { emotion: 'happy', act: { face: '02' } });
   assert.equal(prev.state.face, '02');
-
   const next = resolveSpriteState(model, prev, { emotion: 'thinking' });
   assert.equal(next.state.face, '02', 'thinking should retain previous face when thinking pool is missing');
-
   // If thinking pool exists, it should use it
-  const modelWithThinking = {
-    ...model,
-    expressionSets: {
-      ...model.expressionSets,
-      thinking: [{ id: '04', strength: 1 }],
-    },
-  };
+  const modelWithThinking = { ...model, expressionSets: { ...model.expressionSets, thinking: [{ id: '04', strength: 1 }] } };
   const nextWithPool = resolveSpriteState(modelWithThinking, prev, { emotion: 'thinking' });
   assert.equal(nextWithPool.state.face, '04');
 });
 
 test('the acting gate: consecutive repeats, 2000 ms, 3000 ms fx', () => {
   const gate = createActingGate();
-
   // allowMotion: no repeat on consecutive lines
   assert.equal(gate.allowMotion('nod', 1000), true);
   assert.equal(gate.allowMotion('nod', 4000), false, 'Consecutive repeat of nod must be rejected');
-
   // allowMotion: minimum 2000ms from start to start
   assert.equal(gate.allowMotion('bounce', 4500), true, '3500ms since last started motion');
-  assert.equal(gate.allowMotion('startle', 5000), false, 'Only 500ms since last started motion'
-  );
+  assert.equal(gate.allowMotion('startle', 5000), false, 'Only 500ms since last started motion');
   assert.equal(gate.allowMotion('nod', 6500), true, '2000ms since last started motion');
-
   // allowFx: identical fx suppressed for 3000ms
   assert.equal(gate.allowFx('sweat', 1000), true);
   assert.equal(gate.allowFx('sweat', 2500), false, 'Suppressed within 3000ms');
@@ -254,10 +187,7 @@ test('the acting gate: consecutive repeats, 2000 ms, 3000 ms fx', () => {
   assert.equal(gate.allowFx('sweat', 4000), true, '3000ms elapsed since sweat at 1000ms');
 });
 
-// ---------------------------------------------------------------------------
-// v3 animation partners: only faces whose look entry has `mouth` / `blink`
-// can move, so they win the ties.
-// ---------------------------------------------------------------------------
+// v3 animation partners: only faces whose look entry has `mouth` / `blink` can move, so they win the ties.
 
 function layer(id) {
   return { canvas: 'base', file: `/art/${id}.webp`, rect: { x: 0, y: 0, width: 1000, height: 2000 }, z: 10 };
@@ -298,36 +228,23 @@ function createV3SampleModel({ faces, sets = {}, defaultFace }) {
 
 test('v3 a label shared by two faces takes the one with a mouth partner', () => {
   const model = createV3SampleModel({
-    faces: {
-      calm: { label: 'Happy Look' },
-      grin: { label: 'Happy Look', mouth: true },
-    },
+    faces: { calm: { label: 'Happy Look' }, grin: { label: 'Happy Look', mouth: true } },
     sets: { happy: [{ id: 'calm', strength: 2 }, { id: 'grin', strength: 2 }] },
   });
   const byLabel = resolveSpriteState(model, null, { emotion: 'happy', act: { face: 'Happy Look' } });
   assert.equal(byLabel.state.face, 'grin', 'the partnered face wins an equal strength');
-
   // A face missing from the pool counts as strength 0, yet still beats an
   // unpartnered pool entry of the same strength.
   const outside = createV3SampleModel({
-    faces: {
-      calm: { label: 'Happy Look' },
-      grin: { label: 'Happy Look', blink: true },
-    },
+    faces: { calm: { label: 'Happy Look' }, grin: { label: 'Happy Look', blink: true } },
     sets: { happy: [{ id: 'calm', strength: 0 }] },
   });
-  assert.equal(
-    resolveSpriteState(outside, null, { emotion: 'happy', act: { face: 'Happy Look' } }).state.face,
-    'grin',
-  );
+  assert.equal(resolveSpriteState(outside, null, { emotion: 'happy', act: { face: 'Happy Look' } }).state.face, 'grin');
 });
 
 test('v3 a stronger face without partners beats a weaker face with partners', () => {
   const model = createV3SampleModel({
-    faces: {
-      grin: { label: 'Grin', mouth: true, blink: true },
-      calm: { label: 'Calm' },
-    },
+    faces: { grin: { label: 'Grin', mouth: true, blink: true }, calm: { label: 'Calm' } },
     sets: { happy: [{ id: 'grin', strength: 1 }, { id: 'calm', strength: 3 }] },
   });
   // No current face: grin comes first in the pool.
@@ -337,15 +254,11 @@ test('v3 a stronger face without partners beats a weaker face with partners', ()
 
 test('v3 with no usable current face the partnered face wins equal strengths', () => {
   const model = createV3SampleModel({
-    faces: {
-      plain: { label: 'Plain' },
-      lively: { label: 'Lively', blink: true },
-    },
+    faces: { plain: { label: 'Plain' }, lively: { label: 'Lively', blink: true } },
     sets: { gentle: [{ id: 'plain', strength: 2 }, { id: 'lively', strength: 2 }] },
   });
   const first = resolveSpriteState(model, null, { emotion: 'gentle' });
   assert.equal(first.state.face, 'lively', 'pool order alone would keep the static face');
-
   // Equal strengths and no pool entry at all: the blink partner still wins.
   const noPool = createV3SampleModel({
     faces: { plain: { label: 'Plain' }, lively: { label: 'Lively', mouth: true } },
@@ -360,18 +273,11 @@ test('v3 shared parts continuity still dominates the animation bonus', () => {
       lively: { label: 'Lively', mouth: true, blink: true, parts: [{ romaji: 'eye_z' }] },
       near: { label: 'Near', parts: [{ romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
     },
-    sets: {
-      gentle: [
-        { id: 'base', strength: 0 },
-        { id: 'lively', strength: 3 },
-        { id: 'near', strength: 1 },
-      ],
-    },
+    sets: { gentle: [{ id: 'base', strength: 0 }, { id: 'lively', strength: 3 }, { id: 'near', strength: 1 }] },
   });
   const prev = { state: { outfit: 'casual', pose: 'p', face: 'base', blush: false, fx: null } };
   const kept = resolveSpriteState(model, prev, { emotion: 'gentle' });
   assert.equal(kept.state.face, 'near', 'two shared parts outweigh a stronger animated face');
-
   // Once continuity and strength tie, the partner breaks it.
   const tied = createV3SampleModel({
     faces: {
@@ -379,19 +285,9 @@ test('v3 shared parts continuity still dominates the animation bonus', () => {
       still: { label: 'Still', parts: [{ romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
       lively: { label: 'Lively', mouth: true, parts: [{ romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
     },
-    sets: {
-      gentle: [
-        { id: 'base', strength: 0 },
-        { id: 'still', strength: 2 },
-        { id: 'lively', strength: 2 },
-      ],
-    },
+    sets: { gentle: [{ id: 'base', strength: 0 }, { id: 'still', strength: 2 }, { id: 'lively', strength: 2 }] },
   });
-  assert.equal(
-    resolveSpriteState(tied, prev, { emotion: 'gentle' }).state.face,
-    'lively',
-    'the bonus breaks a continuity tie',
-  );
+  assert.equal(resolveSpriteState(tied, prev, { emotion: 'gentle' }).state.face, 'lively', 'the bonus breaks a continuity tie');
 });
 
 test('v2 packs keep picking without any animation bonus', () => {
@@ -399,13 +295,7 @@ test('v2 packs keep picking without any animation bonus', () => {
     enabled: true,
     default_costume: 'casual',
     costumes: [{ id: 'casual', name: 'Casual Clothes', icon: '👗' }],
-    sprites: {
-      casual: {
-        '01': { file: '/casual/01.png' },
-        '02': { file: '/casual/02.png' },
-        '04': { file: '/casual/04.png' },
-      },
-    },
+    sprites: { casual: Object.fromEntries(['01', '02', '04'].map(id => [id, { file: `/casual/${id}.png` }])) },
     faces: {
       '01': { label: 'Gentle Smile', parts: [{ romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
       '02': { label: 'Happy Grin', parts: [{ romaji: 'eye_a' }, { romaji: 'mouth_a' }] },
@@ -430,10 +320,7 @@ test('v2 packs keep picking without any animation bonus', () => {
 
 test('v3 an unknown face falls back to the emotion pool, not the default face', () => {
   const model = createV3SampleModel({
-    faces: {
-      calm: { label: 'Calm' },
-      angry: { label: 'Angry Look' },
-    },
+    faces: { calm: { label: 'Calm' }, angry: { label: 'Angry Look' } },
     defaultFace: 'calm',
     sets: { angry: [{ id: 'angry', strength: 2 }] },
   });
