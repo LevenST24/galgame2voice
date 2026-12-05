@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -62,8 +64,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         proc.wait.assert_called_once()
 
     def test_stop_browser_process_kills_on_timeout(self) -> None:
-        import subprocess
-
         proc = MagicMock()
         proc.poll.side_effect = [None, None, 0]
         proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="test", timeout=1.0), 0]
@@ -71,13 +71,11 @@ class TestSmokeWindowsUi(unittest.TestCase):
         proc.terminate.assert_called_once()
         proc.kill.assert_called_once()
 
-    def test_cdp_client_handshake_and_json_rpc_exchange(self) -> None:
-        """Runs a loopback WebSocket test server to verify RFC 6455 framing and RPC handling."""
+    def _one_shot_ws_server(self, reply_for) -> tuple[socket.socket, threading.Thread, int]:
+        """Loopback RFC 6455 server: handshake, read one masked frame, answer reply_for(request)."""
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server_sock.bind(("127.0.0.1", 0))
         server_sock.listen(1)
-        port = server_sock.getsockname()[1]
-
         def server_worker() -> None:
             conn, _ = server_sock.accept()
             try:
@@ -87,103 +85,44 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     if not chunk:
                         return
                     data += chunk
-                headers = data.decode("latin1", "replace")
-                key = ""
-                for line in headers.split("\r\n"):
-                    if line.lower().startswith("sec-websocket-key:"):
-                        key = line.split(":", 1)[1].strip()
-                import hashlib
-
+                key = next(
+                    line.split(":", 1)[1].strip()
+                    for line in data.decode("latin1", "replace").split("\r\n")
+                    if line.lower().startswith("sec-websocket-key:")
+                )
                 accept = base64.b64encode(
                     hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
                 ).decode("ascii")
-                resp = (
-                    "HTTP/1.1 101 Switching Protocols\r\n"
-                    "Upgrade: websocket\r\n"
-                    "Connection: Upgrade\r\n"
+                conn.sendall((
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                     f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                )
-                conn.sendall(resp.encode("ascii"))
-
-                # Read client masked frame
+                ).encode("ascii"))
                 head = conn.recv(2)
-                pay_len = head[1] & 0x7F
                 mask = conn.recv(4)
-                raw = conn.recv(pay_len)
-                client_msg = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
-                req_obj = json.loads(client_msg.decode("utf-8"))
-
-                # Send unmasked server frame with matching id
-                resp_obj = {"id": req_obj["id"], "result": {"value": 42}}
-                payload = json.dumps(resp_obj).encode("utf-8")
-                frame = bytearray([0x81, len(payload)]) + payload
-                conn.sendall(frame)
+                raw = conn.recv(head[1] & 0x7F)
+                req_obj = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(raw)).decode("utf-8"))
+                payload = json.dumps(reply_for(req_obj)).encode("utf-8")
+                conn.sendall(bytearray([0x81, len(payload)]) + payload)
             finally:
                 conn.close()
-
         t = threading.Thread(target=server_worker, daemon=True)
         t.start()
+        return server_sock, t, server_sock.getsockname()[1]
 
+    def test_cdp_client_handshake_and_json_rpc_exchange(self) -> None:
+        server_sock, t, port = self._one_shot_ws_server(lambda req: {"id": req["id"], "result": {"value": 42}})
         client = SimpleCdpClient(f"ws://127.0.0.1:{port}/devtools/page/test", timeout=5.0)
         try:
-            res = client.send_command("Runtime.evaluate", {"expression": "1+41"})
-            self.assertEqual(res, {"value": 42})
+            self.assertEqual(client.send_command("Runtime.evaluate", {"expression": "1+41"}), {"value": 42})
         finally:
             client.close()
             server_sock.close()
             t.join(timeout=2.0)
 
     def test_cdp_client_raises_on_rpc_error(self) -> None:
-        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_sock.bind(("127.0.0.1", 0))
-        server_sock.listen(1)
-        port = server_sock.getsockname()[1]
-
-        def server_worker() -> None:
-            conn, _ = server_sock.accept()
-            try:
-                data = b""
-                while b"\r\n\r\n" not in data:
-                    chunk = conn.recv(1024)
-                    if not chunk:
-                        return
-                    data += chunk
-                headers = data.decode("latin1", "replace")
-                key = next(
-                    line.split(":", 1)[1].strip()
-                    for line in headers.split("\r\n")
-                    if line.lower().startswith("sec-websocket-key:")
-                )
-                import hashlib
-
-                accept = base64.b64encode(
-                    hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-                ).decode("ascii")
-                resp = (
-                    "HTTP/1.1 101 Switching Protocols\r\n"
-                    "Upgrade: websocket\r\n"
-                    "Connection: Upgrade\r\n"
-                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                )
-                conn.sendall(resp.encode("ascii"))
-
-                head = conn.recv(2)
-                pay_len = head[1] & 0x7F
-                mask = conn.recv(4)
-                raw = conn.recv(pay_len)
-                client_msg = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
-                req_obj = json.loads(client_msg.decode("utf-8"))
-
-                resp_obj = {"id": req_obj["id"], "error": {"message": "Invalid syntax"}}
-                payload = json.dumps(resp_obj).encode("utf-8")
-                frame = bytearray([0x81, len(payload)]) + payload
-                conn.sendall(frame)
-            finally:
-                conn.close()
-
-        t = threading.Thread(target=server_worker, daemon=True)
-        t.start()
-
+        server_sock, t, port = self._one_shot_ws_server(
+            lambda req: {"id": req["id"], "error": {"message": "Invalid syntax"}}
+        )
         client = SimpleCdpClient(f"ws://127.0.0.1:{port}/devtools/page/test", timeout=5.0)
         try:
             with self.assertRaises(RuntimeError) as ctx:
@@ -207,107 +146,54 @@ class TestSmokeWindowsUi(unittest.TestCase):
             self.assertIn("No supported Chromium or Microsoft Edge", str(ctx.exception))
 
 
-    def test_verify_sqlite_turn_cardinality_enforces_strict_bounds(self) -> None:
-        import sqlite3
-        import tempfile
+    @staticmethod
+    def _make_turn_db(db_file: Path) -> None:
+        conn = sqlite3.connect(str(db_file))
+        try:
+            conn.execute("PRAGMA user_version = 7;")
+            conn.execute(
+                "CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
+                "lines_json TEXT, reply_to_message_id INTEGER);"
+            )
+            audio_data = json.dumps([{"index": 0, "audio": {"chunks": [{"audio_url": "/api/audio/repair.wav"}]}}])
+            conn.execute("INSERT INTO messages VALUES (1, 's1', 'user', '[]', NULL);")
+            conn.execute("INSERT INTO messages VALUES (2, 's1', 'assistant', ?, 1);", (audio_data,))
+            conn.commit()
+        finally:
+            conn.close()
 
+    @staticmethod
+    def _verify_turn(db_file: Path) -> dict[str, Any]:
+        return verify_sqlite_turn_cardinality(
+            db_path=db_file, session_id="s1", u_id=1, assistant_id=2, l_idx=0,
+            repair_audio_url="/api/audio/repair.wav",
+        )
+
+    def test_verify_sqlite_turn_cardinality_enforces_strict_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_file = Path(tmp_dir) / "test.db"
-            conn = sqlite3.connect(db_file)
-            try:
-                conn.execute("PRAGMA user_version = 7;")
-                conn.execute(
-                    "CREATE TABLE messages ("
-                    "id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
-                    "lines_json TEXT, reply_to_message_id INTEGER);"
-                )
-                audio_data = json.dumps([{"index": 0, "audio": {"chunks": [{"audio_url": "/api/audio/repair.wav"}]}}])
-                conn.execute(
-                    "INSERT INTO messages (id, session_id, role, lines_json, reply_to_message_id) "
-                    "VALUES (1, 's1', 'user', '[]', NULL);"
-                )
-                conn.execute(
-                    "INSERT INTO messages (id, session_id, role, lines_json, reply_to_message_id) "
-                    "VALUES (2, 's1', 'assistant', ?, 1);",
-                    (audio_data,),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-            res = verify_sqlite_turn_cardinality(
-                db_path=db_file,
-                session_id="s1",
-                u_id=1,
-                assistant_id=2,
-                l_idx=0,
-                repair_audio_url="/api/audio/repair.wav",
-            )
+            self._make_turn_db(db_file)
+            res = self._verify_turn(db_file)
             self.assertEqual(res["total_messages"], 2)
             self.assertEqual(res["assistant_reply_to"], 1)
-
-            # Extra row fails cardinality
             conn = sqlite3.connect(db_file)
             try:
-                conn.execute(
-                    "INSERT INTO messages (id, session_id, role, lines_json, reply_to_message_id) "
-                    "VALUES (3, 's1', 'user', '[]', NULL);"
-                )
+                conn.execute("INSERT INTO messages VALUES (3, 's1', 'user', '[]', NULL);")
                 conn.commit()
             finally:
                 conn.close()
-
             with self.assertRaises(AssertionError) as ctx:
-                verify_sqlite_turn_cardinality(
-                    db_path=db_file,
-                    session_id="s1",
-                    u_id=1,
-                    assistant_id=2,
-                    l_idx=0,
-                    repair_audio_url="/api/audio/repair.wav",
-                )
+                self._verify_turn(db_file)
             self.assertIn("Expected exactly 2 total messages", str(ctx.exception))
 
     def test_verify_sqlite_turn_cardinality_handles_special_characters_in_path(self) -> None:
-        """Paths containing '#' or '%' must not truncate URI or create ghost files in verify_sqlite_turn_cardinality."""
-        import sqlite3
-        import tempfile
-
+        """Paths containing '#' or '%' must not truncate the URI or create ghost files."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             special_dir = Path(tmp_dir) / "sub#1%20dir"
             special_dir.mkdir(parents=True, exist_ok=True)
             db_file = special_dir / "test.db"
-            conn = sqlite3.connect(str(db_file))
-            try:
-                conn.execute("PRAGMA user_version = 7;")
-                conn.execute(
-                    "CREATE TABLE messages ("
-                    "id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
-                    "lines_json TEXT, reply_to_message_id INTEGER);"
-                )
-                audio_data = json.dumps([{"index": 0, "audio": {"chunks": [{"audio_url": "/api/audio/repair.wav"}]}}])
-                conn.execute(
-                    "INSERT INTO messages (id, session_id, role, lines_json, reply_to_message_id) "
-                    "VALUES (1, 's1', 'user', '[]', NULL);"
-                )
-                conn.execute(
-                    "INSERT INTO messages (id, session_id, role, lines_json, reply_to_message_id) "
-                    "VALUES (2, 's1', 'assistant', ?, 1);",
-                    (audio_data,),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-            res = verify_sqlite_turn_cardinality(
-                db_path=db_file,
-                session_id="s1",
-                u_id=1,
-                assistant_id=2,
-                l_idx=0,
-                repair_audio_url="/api/audio/repair.wav",
-            )
-            self.assertEqual(res["total_messages"], 2)
+            self._make_turn_db(db_file)
+            self.assertEqual(self._verify_turn(db_file)["total_messages"], 2)
             stray_file = Path(tmp_dir) / "sub"
             self.assertFalse(stray_file.exists(), f"Stray file was created at {stray_file}")
 
@@ -316,7 +202,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         script_path = REPO_ROOT / "scripts" / "smoke_windows_turn_reply.py"
         env = dict(os.environ)
         env.pop("PYTHONPATH", None)
-
         # 1. Direct invocation with --help
         res_help = subprocess.run(
             [sys.executable, str(script_path), "--help"],
@@ -328,7 +213,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         )
         self.assertEqual(res_help.returncode, 0, f"Direct script --help failed: {res_help.stderr}")
         self.assertIn("--with-browser-ui", res_help.stdout)
-
         # 2. Direct import of the browser UI helper from smoke_windows_turn_reply context
         code = (
             "import sys; "
@@ -348,11 +232,8 @@ class TestSmokeWindowsUi(unittest.TestCase):
         self.assertIn("IMPORT_RESOLVED", res_import.stdout)
 
     def _run_with_mocked_driver(self, mock_client: MagicMock, timeout: float = 5.0) -> dict[str, Any]:
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp_dir:
             scratch = Path(tmp_dir)
-
             def fake_popen(cmd: list[str], *args: Any, **kwargs: Any) -> MagicMock:
                 proc = MagicMock()
                 proc.poll.return_value = None
@@ -361,7 +242,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                 profile.mkdir(parents=True, exist_ok=True)
                 (profile / "DevToolsActivePort").write_text("9222\n/devtools/browser/fake", encoding="utf-8")
                 return proc
-
             def fake_urlopen(url: str, *args: Any, **kwargs: Any) -> MagicMock:
                 mock_resp = MagicMock()
                 mock_resp.read.return_value = json.dumps([
@@ -369,7 +249,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                 ]).encode("utf-8")
                 mock_resp.__enter__.return_value = mock_resp
                 return mock_resp
-
             with patch("scripts.smoke_windows_ui.find_browser", return_value=Path("C:/dummy/chrome.exe")), \
                  patch("scripts.smoke_windows_ui.subprocess.Popen", side_effect=fake_popen), \
                  patch("scripts.smoke_windows_ui.make_cdp_client", return_value=mock_client), \
@@ -386,7 +265,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_initial_navigation_tolerates_context_destroyed_and_runs_acceptance_once(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -403,7 +281,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     # Business acceptance script
                     return {"result": {"value": {"ok": True, "steps": {"mock": True}}}}
             return {}
-
         mock_client.send_command.side_effect = mock_send
         res = self._run_with_mocked_driver(mock_client)
         self.assertEqual(res, {"ok": True, "steps": {"mock": True}})
@@ -416,7 +293,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_initial_navigation_non_transient_error_propagates_immediately(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -426,7 +302,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     "CDP command Runtime.evaluate failed: {'code': -32000, 'message': 'No target with given id found'}"
                 )
             return {}
-
         mock_client.send_command.side_effect = mock_send
         with self.assertRaises(RuntimeError) as ctx:
             self._run_with_mocked_driver(mock_client, timeout=5.0)
@@ -444,7 +319,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     return {"result": {"value": bad_val}}
                 return {}
             return mock_send
-
         for bad_val in (
             {"url": "about:blank", "readyState": "complete"},
             {"url": "http://127.0.0.1:8000/unexpected", "readyState": "complete"},
@@ -463,7 +337,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def test_business_context_destroyed_propagates_and_executes_once(self) -> None:
         mock_client = MagicMock()
         eval_calls: list[str] = []
-
         def mock_send(method: str, params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
@@ -477,7 +350,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
                         "CDP command Runtime.evaluate failed: {'code': -32000, 'message': 'Execution context was destroyed.'}"
                     )
             return {}
-
         mock_client.send_command.side_effect = mock_send
         with self.assertRaises(RuntimeError) as ctx:
             self._run_with_mocked_driver(mock_client, timeout=5.0)
@@ -489,14 +361,12 @@ class TestSmokeWindowsUi(unittest.TestCase):
     def _make_browser_harness(self, root: Path, outcomes: list[tuple[int | None, int | None]]) -> Any:
         profiles, procs, cmds = [], [], []
         n = 0
-
         def make_profile_dir() -> Path:
             nonlocal n
             n += 1
             p = root / f"profile_{n}"
             p.mkdir(parents=True, exist_ok=True)
             return p
-
         def fake_popen(cmd: list[str], *args: Any, **kwargs: Any) -> MagicMock:
             poll_val, port = outcomes[len(procs)]
             profile = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--user-data-dir=")))
@@ -509,7 +379,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
             if port is not None:
                 (profile / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/fake", encoding="utf-8")
             return proc
-
         return make_profile_dir, fake_popen, procs, profiles, cmds
 
     def test_run_browser_ui_acceptance_retries_with_fresh_profile_when_first_launch_stalls(self) -> None:
@@ -577,7 +446,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
         self, outcomes: list[Any], payloads: list[Any], *, client_factory: Any = None, timeout: float = 0.3
     ) -> tuple[dict[str, Any], list[Any], list[Path], int]:
         calls = 0
-
         def fake_urlopen(*_args: Any, **_kwargs: Any) -> MagicMock:
             nonlocal calls
             resp = MagicMock()
@@ -585,7 +453,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
             calls += 1
             resp.__enter__.return_value = resp
             return resp
-
         with tempfile.TemporaryDirectory() as tmp_dir:
             _, fake_popen, procs, profiles, _ = self._make_browser_harness(Path(tmp_dir), outcomes)
             with patch("scripts.smoke_windows_ui.find_browser", return_value=Path("C:/dummy/chrome.exe")), \
@@ -620,19 +487,15 @@ class TestSmokeWindowsUi(unittest.TestCase):
         self.assertRegex(str(ctx.exception), r"\d+\.\d+s")
 
     def test_run_browser_ui_acceptance_retries_with_fresh_profile_when_page_navigate_stalls(self) -> None:
-        import hashlib
-
         srv = socket.create_server(("127.0.0.1", 0), backlog=4)
         srv.settimeout(5.0)
         stop = threading.Event()
         timeouts: list[str] = []
         orig_nav = smoke_windows_ui.wait_for_initial_navigation
-
         def send_text(conn: socket.socket, obj: dict[str, Any]) -> None:
             data = json.dumps(obj).encode("utf-8")
             hdr = bytes([0x81, len(data)]) if len(data) < 126 else bytes([0x81, 126, *len(data).to_bytes(2, "big")])
             conn.sendall(hdr + data)
-
         def cdp_server() -> None:
             for idx in range(2):
                 if stop.is_set():
@@ -676,14 +539,12 @@ class TestSmokeWindowsUi(unittest.TestCase):
                                 send_text(conn, {"id": msg["id"], "result": {}})
                 except (OSError, EOFError):
                     pass
-
         def spy_nav(*args: Any, **kwargs: Any) -> dict[str, Any]:
             try:
                 return orig_nav(*args, **kwargs)
             except TimeoutError as exc:
                 timeouts.append(str(exc))
                 raise
-
         thread = threading.Thread(target=cdp_server, daemon=True)
         thread.start()
         try:

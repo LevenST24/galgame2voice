@@ -1,6 +1,7 @@
-"""A deleted conversation must not be recreated by an in-flight reply."""
+"""A deleted or cleared conversation must not be recreated by an in-flight reply."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,8 +13,10 @@ from galgame2voice.database.session import get_db, init_db
 from galgame2voice.services.chat_service import ChatService
 
 
-async def _start_pausable_stream(tmp_path, db_name: str, partial_text: str, prompt: str, session_id: str):
-    database = tmp_path / db_name
+@asynccontextmanager
+async def _paused_after_first_text(tmp_path, partial_text, prompt, session_id):
+    """Start a stream, check turn_started and the first text, and hold the reply until release is set."""
+    database = tmp_path / "chat.db"
     await init_db(database)
     release = asyncio.Event()
 
@@ -24,85 +27,61 @@ async def _start_pausable_stream(tmp_path, db_name: str, partial_text: str, prom
 
     service = ChatService(db_path=database)
     service._get_active_llm_adapter = AsyncMock(return_value=(
-        SimpleNamespace(stream_chat=tokens, api_key="synthetic"), "test", "custom",
-    ))
+        SimpleNamespace(stream_chat=tokens, api_key="synthetic"), "test", "custom"))
     service._extract_memory_safe = AsyncMock()
     stream = service.stream_chat(prompt, session_id=session_id)
-    return database, release, service, stream
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("finish", [False, True])
-@pytest.mark.parametrize("recreate", [False, True])
-async def test_deleted_session_is_not_resurrected_by_stream(tmp_path, finish, recreate):
-    database, release, service, stream = await _start_pausable_stream(
-        tmp_path, "chat.db", '{"chinese":"Synthetic partial', "Original question", "deleted"
-    )
     try:
         started = await asyncio.wait_for(stream.__anext__(), 5)
         assert started["event"] == "turn_started"
-        assert started["data"]["session_id"] == "deleted"
+        assert started["data"]["session_id"] == session_id
         assert isinstance(started["data"]["user_message_id"], int) and started["data"]["user_message_id"] > 0
         assert (await asyncio.wait_for(stream.__anext__(), 5))["event"] == "text"
-        async with get_db(database) as conn:
-            assert await crud.delete_session(conn, "deleted")
-            if recreate:
-                await crud.add_message(conn, MessageCreate(
-                    session_id="deleted", role="user", content_chinese="New conversation",
-                ))
-        if finish:
-            release.set()
-            events = [event async for event in stream]
-            assert not any(event["event"] == "done" for event in events)
-        else:
-            await stream.aclose()
-        async with get_db(database) as conn:
-            sessions = await (await conn.execute("SELECT id FROM sessions WHERE id = ?", ("deleted",))).fetchall()
-            rows = await (await conn.execute(
-                "SELECT role, content_chinese FROM messages WHERE session_id = ? ORDER BY id", ("deleted",)
-            )).fetchall()
-        assert bool(sessions) is recreate
-        assert [(row[0], row[1]) for row in rows] == ([('user', 'New conversation')] if recreate else [])
+        yield database, release, stream
     finally:
         release.set()
         await stream.aclose()
         await service.aclose()
 
 
-@pytest.mark.asyncio
+async def _remove(database, session_id, change):
+    async with get_db(database) as conn:
+        if change == "clear":
+            assert await crud.clear_session_messages(conn, session_id)
+        else:
+            assert await crud.delete_session(conn, session_id)
+            if change == "recreate":
+                await crud.add_message(conn, MessageCreate(session_id=session_id, role="user", content_chinese="New conversation"))
+
+
+async def _rows(database, session_id):
+    async with get_db(database) as conn:
+        sessions = await (await conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,))).fetchall()
+        rows = await (await conn.execute(
+            "SELECT role, content_chinese FROM messages WHERE session_id = ? ORDER BY id", (session_id,))).fetchall()
+    return bool(sessions), [(row[0], row[1]) for row in rows]
+
+
+@pytest.mark.parametrize("finish", [False, True])
+@pytest.mark.parametrize("recreate", [False, True])
+async def test_deleted_session_is_not_resurrected_by_stream(tmp_path, finish, recreate):
+    async with _paused_after_first_text(tmp_path, '{"chinese":"Synthetic partial', "Original question", "deleted") as (
+            database, release, stream):
+        await _remove(database, "deleted", "recreate" if recreate else "delete")
+        if finish:
+            release.set()
+            assert not any(event["event"] == "done" for event in [event async for event in stream])
+        else:
+            await stream.aclose()
+        assert await _rows(database, "deleted") == (recreate, [("user", "New conversation")] if recreate else [])
+
+
 @pytest.mark.parametrize("change", ["clear", "delete", "recreate"])
 async def test_removed_stream_turn_reports_error(tmp_path, change):
-    database, release, service, stream = await _start_pausable_stream(
-        tmp_path, "stream.db", '{"chinese":"Partial', "Question", "s"
-    )
-    try:
-        started = await asyncio.wait_for(stream.__anext__(), 5)
-        assert started["event"] == "turn_started"
-        assert started["data"]["session_id"] == "s"
-        assert isinstance(started["data"]["user_message_id"], int) and started["data"]["user_message_id"] > 0
-        assert (await asyncio.wait_for(stream.__anext__(), 5))["event"] == "text"
-        async with get_db(database) as conn:
-            if change == "clear":
-                assert await crud.clear_session_messages(conn, "s")
-            else:
-                assert await crud.delete_session(conn, "s")
-                if change == "recreate":
-                    await crud.add_message(conn, MessageCreate(
-                        session_id="s", role="user", content_chinese="New conversation",
-                    ))
+    async with _paused_after_first_text(tmp_path, '{"chinese":"Partial', "Question", "s") as (database, release, stream):
+        await _remove(database, "s", change)
         release.set()
         events = [event async for event in stream]
         errors = [event["data"] for event in events if event["event"] == "error"]
         assert errors == [{"error": "对话已被删除或清空，本次回复未保存。", "error_code": "turn_unavailable"}]
         assert not any(event["event"] == "done" for event in events)
-        async with get_db(database) as conn:
-            rows = await (await conn.execute(
-                "SELECT role, content_chinese FROM messages WHERE session_id = ? ORDER BY id", ("s",)
-            )).fetchall()
-        assert [(row[0], row[1]) for row in rows] == (
-            [("user", "New conversation")] if change == "recreate" else []
-        )
-    finally:
-        release.set()
-        await stream.aclose()
-        await service.aclose()
+        assert (await _rows(database, "s"))[1] == ([("user", "New conversation")] if change == "recreate" else [])

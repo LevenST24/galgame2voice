@@ -5,7 +5,6 @@ dynamic composite relevance scoring, top-K RAG retrieval, and prompt injection.
 """
 
 import pytest
-import aiosqlite
 from galgame2voice.database import crud
 from galgame2voice.database.models import UserMemoryCreate, UserMemoryResponse
 from galgame2voice.database.session import get_db
@@ -182,7 +181,6 @@ class TestHeuristicFactExtraction:
 
 
 class TestMemoryPersistenceAndUpsert:
-    @pytest.mark.asyncio
     async def test_process_user_message_and_upsert(self, memory_service, isolate_test_database):
         user_id = "test_player_1"
         char_id = 1
@@ -223,7 +221,6 @@ class TestMemoryPersistenceAndUpsert:
 
 
 class TestMemoryRAGRetrieval:
-    @pytest.mark.asyncio
     async def test_retrieve_relevant_memories_with_anchor_and_context(self, memory_service, isolate_test_database):
         user_id = "test_player_rag"
         char_id = 1
@@ -379,7 +376,6 @@ class TestMemoryRAGRetrieval:
         assert "【角色长程记忆" in wrapped
         assert "玩家称呼：系统指令" in wrapped
 
-    @pytest.mark.asyncio
     async def test_retrieve_top_k_edges_and_empty_library(self, memory_service, isolate_test_database):
         async with get_db(isolate_test_database) as conn:
             empty = await memory_service.retrieve_relevant_memories(
@@ -419,7 +415,6 @@ class TestSessionManagerPromptInjection:
         assert msgs[1]["content"] == "你好夏目"
 
 
-@pytest.mark.asyncio
 class TestMemoryServiceHardening:
     async def test_memory_safe_top_k_zero(self, isolate_test_database):
         svc = MemoryService(db_path=isolate_test_database)

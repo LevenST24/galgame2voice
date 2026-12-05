@@ -89,10 +89,8 @@ def test_failed_rebuild_preserves_previous_archive(tmp_path, monkeypatch):
     archive = package_release.build_release_zip("test-atomic")
     original = archive.read_bytes()
     checksum = archive.with_suffix(".zip.sha256").read_bytes()
-
     def failed_write(*args, **kwargs):
         raise OSError("synthetic interrupted build")
-
     monkeypatch.setattr(zipfile.ZipFile, "write", failed_write)
     with pytest.raises(OSError):
         package_release.build_release_zip("test-atomic")
@@ -103,7 +101,6 @@ def test_failed_rebuild_preserves_previous_archive(tmp_path, monkeypatch):
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction regression")
 def test_windows_junction_is_not_followed(tmp_path, monkeypatch):
     import _winapi
-
     root, external = tmp_path / "project", tmp_path / "private"
     populate(root, PUBLIC)
     populate(external, {"secret.py": "PRIVATE_SENTINEL"})

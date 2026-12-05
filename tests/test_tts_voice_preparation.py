@@ -1,4 +1,3 @@
-"""A bound voice must be prepared before inference, under the same engine lock."""
 import asyncio
 import io
 import json
@@ -44,8 +43,7 @@ class Engine:
         elif path == '/set_sovits_weights':
             self.sovits = params['weights_path']
         elif path == '/tts':
-            # Different audio makes a wrong model observable rather than merely
-            # asserting that a configuration endpoint happened to be called.
+            # Distinct audio makes a wrong model audible in the result.
             selected_b = 'voice_b' in self.gpt and 'voice_b' in self.sovits
             return httpx.Response(200, content=wav(600 if selected_b else 200))
         return httpx.Response(200, json={'code': 0})
@@ -93,6 +91,35 @@ async def render(stack, mode, options=None, use_cache=False):
     if mode == 'file':
         return (await stack.service.synthesize_to_file('こんにちは', options=options, use_cache=use_cache))[1].read_bytes()
     return b''.join([chunk async for chunk in stack.service.stream_tts('こんにちは', options=options, use_cache=use_cache)])
+
+
+def _pause_on_voice_b_load(stack, monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = stack.engine.handle_request
+
+    async def paused(method, path, **kwargs):
+        result = await original(method, path, **kwargs)
+        if path == '/set_gpt_weights' and 'voice_b' in kwargs.get('params', {}).get('weights_path', ''):
+            entered.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(stack.engine, 'handle_request', paused)
+    return entered, release
+
+
+def _route_over_http(stack, engine_handler):
+    async def handle(request):
+        return await engine_handler(request.method, request.url.path, params=dict(request.url.params),
+                                    json_data=json.loads(request.content) if request.content else None)
+
+    stack.client.server = None
+    stack.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+
+async def _update_target(stack, **fields):
+    async with get_db(stack.db) as conn:
+        await crud.update_voice_profile(conn, stack.profiles[1].id, VoiceProfileUpdate(**fields))
 
 
 async def test_deleted_selected_voice_reports_missing_instead_of_unavailable(stack):
@@ -170,13 +197,7 @@ async def test_synthesis_connection_loss_recovers_without_health_polling(stack, 
     if transport == 'server':
         monkeypatch.setattr(stack.engine, 'handle_request', restarted_engine)
     else:
-        async def handle(request):
-            return await restarted_engine(request.method, request.url.path,
-                                          params=dict(request.url.params),
-                                          json_data=json.loads(request.content) if request.content else None)
-
-        stack.client.server = None
-        stack.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        _route_over_http(stack, restarted_engine)
     if mode == 'stream':
         # A stream that has already started cannot safely be replayed. The next
         # explicit request must prepare the selected voice before sending audio.
@@ -296,10 +317,7 @@ async def test_incomplete_resolved_voice_never_uses_engine_models(stack, mode, i
 
 async def test_complete_explicit_weights_override_incomplete_profile(stack):
     target = stack.profiles[1]
-    async with get_db(stack.db) as conn:
-        await crud.update_voice_profile(conn, target.id, VoiceProfileUpdate(
-            gpt_weights_path='', sovits_weights_path='',
-        ))
+    await _update_target(stack, gpt_weights_path='', sovits_weights_path='')
     result = await stack.service.synthesize('こんにちは', options={
         'voice_profile_id': target.id,
         'gpt_weights_path': target.gpt_weights_path,
@@ -321,10 +339,7 @@ async def test_selected_pre_resolved_voice_cannot_borrow_missing_models(stack):
 
 async def test_remote_model_paths_do_not_require_local_files(stack):
     target = stack.profiles[1]
-    async with get_db(stack.db) as conn:
-        await crud.update_voice_profile(conn, target.id, VoiceProfileUpdate(
-            gpt_weights_path='remote-only/gpt.ckpt', sovits_weights_path='remote-only/voice.pth',
-        ))
+    await _update_target(stack, gpt_weights_path='remote-only/gpt.ckpt', sovits_weights_path='remote-only/voice.pth')
     options = await stack.service._populate_voice_profile_opts({'voice_profile_id': target.id})
     assert options['gpt_weights_path'] == 'remote-only/gpt.ckpt'
     assert options['sovits_weights_path'] == 'remote-only/voice.pth'
@@ -365,15 +380,7 @@ async def test_cached_audio_does_not_load_models_again(stack, mode):
 
 
 async def test_preparation_and_inference_do_not_allow_an_interleaving_switch(stack, monkeypatch):
-    entered, release = asyncio.Event(), asyncio.Event()
-    original = stack.engine.handle_request
-    async def paused(method, path, **kwargs):
-        result = await original(method, path, **kwargs)
-        if path == '/set_gpt_weights' and 'voice_b' in kwargs.get('params', {}).get('weights_path', ''):
-            entered.set()
-            await release.wait()
-        return result
-    monkeypatch.setattr(stack.engine, 'handle_request', paused)
+    entered, release = _pause_on_voice_b_load(stack, monkeypatch)
     inference = asyncio.create_task(render(stack, 'bytes'))
     later = None
     try:
@@ -396,15 +403,7 @@ async def test_preparation_and_inference_do_not_allow_an_interleaving_switch(sta
 
 
 async def test_cancelled_preparation_sends_no_tts_and_next_request_can_recover(stack, monkeypatch):
-    entered, release = asyncio.Event(), asyncio.Event()
-    original = stack.engine.handle_request
-    async def paused(method, path, **kwargs):
-        result = await original(method, path, **kwargs)
-        if path == '/set_gpt_weights' and 'voice_b' in kwargs.get('params', {}).get('weights_path', ''):
-            entered.set()
-            await release.wait()
-        return result
-    monkeypatch.setattr(stack.engine, 'handle_request', paused)
+    entered, release = _pause_on_voice_b_load(stack, monkeypatch)
     opts = await stack.service._populate_voice_profile_opts({'voice_profile_id': stack.profiles[1].id})
     task = asyncio.create_task(stack.client.synthesize('こんにちは', options=opts))
     try:
@@ -451,11 +450,8 @@ async def test_failed_switch_reports_missing_characters_folder_only_when_file_is
     for name, data in [('gpt.ckpt', b'gpt'), ('sovits.pth', b'sovits'), ('ref.wav', wav(200))]:
         (pkg / name).write_bytes(data)
     target = stack.profiles[1]
-    async with get_db(stack.db) as conn:
-        await crud.update_voice_profile(conn, target.id, VoiceProfileUpdate(
-            name='夏目', gpt_weights_path='characters/natsume/gpt.ckpt',
-            sovits_weights_path='characters/natsume/sovits.pth', ref_audio_path='characters/natsume/ref.wav',
-        ))
+    await _update_target(stack, name='夏目', gpt_weights_path='characters/natsume/gpt.ckpt',
+                         sovits_weights_path='characters/natsume/sovits.pth', ref_audio_path='characters/natsume/ref.wav')
     if missing:
         for child in pkg.iterdir():
             child.unlink()
@@ -475,4 +471,3 @@ async def test_failed_switch_reports_missing_characters_folder_only_when_file_is
         resp = await http.post('/api/voice/switch', json={'profile_id': target.id})
     assert resp.status_code == 502
     assert (resp.json()['detail'] == expected) if missing else ('运行状态' in resp.json()['detail'])
-

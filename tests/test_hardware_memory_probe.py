@@ -41,20 +41,16 @@ def test_get_system_memory_status_returns_floats_or_none():
 )
 def test_linux_proc_meminfo_parsing(monkeypatch, tmp_path, meminfo, expected_avail):
     import galgame2voice.utils.hardware as hw
-
     meminfo_file = tmp_path / "meminfo"
     meminfo_file.write_text(meminfo, encoding="utf-8")
     monkeypatch.setattr(hw.sys, "platform", "linux")
     monkeypatch.setattr(hw.os.path, "exists", lambda p: p == "/proc/meminfo" or str(p) == "/proc/meminfo")
     real_open = open
-
     def fake_open(p, *args, **kwargs):
         if str(p) == "/proc/meminfo":
             return real_open(meminfo_file, *args, **kwargs)
         return real_open(p, *args, **kwargs)
-
     monkeypatch.setattr("builtins.open", fake_open)
-
     total, avail = hw.get_system_memory_status()
     assert total == 15.62
     assert avail == expected_avail
@@ -63,13 +59,11 @@ def test_linux_proc_meminfo_parsing(monkeypatch, tmp_path, meminfo, expected_ava
 @pytest.mark.real_hardware_probe
 def test_macos_sysctl_memory_parsing(monkeypatch):
     import galgame2voice.utils.hardware as hw
-
     monkeypatch.setattr(hw.sys, "platform", "darwin")
     orig_exists = hw.os.path.exists
     monkeypatch.setattr(hw.os.path, "exists", lambda p: False if str(p) == "/proc/meminfo" else orig_exists(p))
     monkeypatch.delattr(hw.os, "sysconf", raising=False)
     monkeypatch.setattr(hw, "_exec_command_output", lambda *args, **kwargs: "17179869184\n")
-
     total, avail = hw.get_system_memory_status()
     assert total == 16.0
     assert avail is None

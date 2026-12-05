@@ -142,22 +142,33 @@ globalThis.fetch = async (url, init = {}) => {
       : { profile: profiles[0]?.name || 'ok' }),
   };
 };
+const z1 = new Blob(['PK\x03\x04']); z1.name = 'alice.zip';
+const lastToast = () => toastRoot.children.at(-1);
+const switchCount = () => fetchCalls.filter((c) => c.url.includes('/api/voice/switch')).length;
+const settle = async () => { await tick(); await tick(); };
+// Picks the zip, answers the upload with status/body (objects become JSON), and waits for the import to finish.
+async function importZip(status, body, beforeAnswer) {
+  dom.sVoiceImportZipInput.files = [z1];
+  const pending = dom.sVoiceImportZipInput.fire('change');
+  await tick();
+  beforeAnswer?.();
+  const xhr = xhrs.at(-1);
+  xhr.status = status;
+  xhr.responseText = typeof body === 'string' ? body : JSON.stringify(body);
+  xhr.onload();
+  await pending;
+}
+const imported = (...entries) => ({ status: 'ok', imported: entries });
+const EXISTS = { code: 'package_exists', names: ['爱丽丝'] };
 
 try {
-  // First-use hint when empty
   await loadSessionVoiceSelect(session);
   assert.equal(dom.sVoiceActive.textContent, FIRST_USE_VOICE_HINT);
   assert.equal(dom.sVoiceImport.classList.contains('primary'), true);
 
   // 409 cancelled -> no retry
   confirmResult = false;
-  const z1 = new Blob(['PK\x03\x04']); z1.name = 'alice.zip';
-  dom.sVoiceImportZipInput.files = [z1];
-  const pCancel = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  xhrs[0].status = 409; xhrs[0].responseText = JSON.stringify({ code: 'package_exists', names: ['爱丽丝'] });
-  xhrs[0].onload();
-  await pCancel;
+  await importZip(409, EXISTS);
   assert.equal(xhrs.length, 1);
 
   // 409 confirmed -> retry with overwrite=1 -> select imported profile & switch hint off
@@ -166,7 +177,7 @@ try {
   const pConfirm = dom.sVoiceImportZipInput.fire('change');
   await tick();
   assert.equal(xhrs.length, 2);
-  xhrs[1].status = 409; xhrs[1].responseText = JSON.stringify({ code: 'package_exists', names: ['爱丽丝'] });
+  xhrs[1].status = 409; xhrs[1].responseText = JSON.stringify(EXISTS);
   xhrs[1].onload();
   await tick();
   assert.equal(xhrs.length, 3);
@@ -178,7 +189,7 @@ try {
   assert.equal(dom.sVoiceImport.textContent, '正在解压和检查角色包…');
   profiles = [{ id: 8, name: '爱丽丝', system_prompt: '你是爱丽丝' }];
   xhrs[2].status = 200;
-  xhrs[2].responseText = JSON.stringify({ status: 'ok', imported: [{ name: '爱丽丝', profile_id: 8 }] });
+  xhrs[2].responseText = JSON.stringify(imported({ name: '爱丽丝', profile_id: 8 }));
   xhrs[2].onload();
   await pConfirm;
   assert.equal(dom.sVoice.value, '8');
@@ -186,114 +197,53 @@ try {
   assert.equal(dom.sVoiceImport.classList.contains('primary'), false);
   assert.equal(dom.sVoiceActive.textContent, '当前加载：爱丽丝');
   // Session had no character bound (voiceProfileId === null), so import must bind & persist immediately.
-  await tick();
-  await tick();
+  await settle();
   assert.equal(session.settings.voiceProfileId, 8);
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '已导入并选用「爱丽丝」，现在可以直接开始聊天');
-  assert.ok(
-    !toastRoot.children.some((c) => String(c.dataset.msg || '').includes('已切换音色')),
-    'auto-bind must switch voice silently without a duplicate 已切换音色 toast',
-  );
-  assert.ok(fetchCalls.some((c) => c.url.includes('/api/chat/sessions') && c.method === 'POST'), 'must persist session binding');
-  assert.ok(fetchCalls.some((c) => c.url.includes('/api/voice/switch') && c.method === 'POST'), 'must trigger ensureSessionVoice');
-  assert.ok(getRenderCounts().sidebar >= 1, 'auto-bind must call renderSidebar');
-  assert.ok(getRenderCounts().header >= 1, 'auto-bind must call renderHeader');
+  assert.equal(lastToast()?.dataset.msg, '已导入并选用「爱丽丝」，现在可以直接开始聊天');
+  assert.ok(!toastRoot.children.some((c) => String(c.dataset.msg || '').includes('已切换音色')));
+  assert.ok(fetchCalls.some((c) => c.url.includes('/api/chat/sessions') && c.method === 'POST'));
+  assert.ok(fetchCalls.some((c) => c.url.includes('/api/voice/switch') && c.method === 'POST'));
+  assert.ok(getRenderCounts().sidebar >= 1);
+  assert.ok(getRenderCounts().header >= 1);
 
-  // Failure response -> error toast
-  dom.sVoiceImportZipInput.files = [z1];
-  const pFail = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  xhrs[3].status = 422; xhrs[3].responseText = JSON.stringify({ detail: '缺少参考音频' });
-  xhrs[3].onload();
-  await pFail;
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '缺少参考音频');
-  assert.match(toastRoot.children.at(-1)?.className || '', /toast-error/);
+  await importZip(422, { detail: '缺少参考音频' });
+  assert.equal(lastToast()?.dataset.msg, '缺少参考音频');
+  assert.match(lastToast()?.className || '', /toast-error/);
 
-  // Manifest names gpt.ckpt / sovits.pth, but the import response says neither file is usable.
-  // The success toast must say the character still cannot speak. A package with weights keeps the old text.
+  // The import response says no voice weights are usable: the success toast says the character cannot speak yet.
   profiles = [{ id: 9, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
-  dom.sVoiceImportZipInput.files = [z1];
-  const pMissing = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const missingXhr = xhrs.at(-1);
-  missingXhr.status = 200;
-  missingXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [{ name: '缺权重小灯', folder: 'walk_noweight', character_id: 'walk_noweight', profile_id: 9, missing_voice_weights: true }],
-  });
-  missingXhr.onload();
-  await pMissing;
+  await importZip(200, imported({ name: '缺权重小灯', folder: 'walk_noweight', character_id: 'walk_noweight', profile_id: 9, missing_voice_weights: true }));
   assert.equal(dom.sVoice.value, '9');
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
-  assert.match(toastRoot.children.at(-1)?.className || '', /toast-success/);
+  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
+  assert.match(lastToast()?.className || '', /toast-success/);
 
   profiles = [{ id: 10, name: '爱丽丝', system_prompt: '你是爱丽丝' }];
-  dom.sVoiceImportZipInput.files = [z1];
-  const pReady = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const readyXhr = xhrs.at(-1);
-  readyXhr.status = 200;
-  readyXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [{ name: '爱丽丝', profile_id: 10, missing_voice_weights: false }],
-  });
-  readyXhr.onload();
-  await pReady;
+  await importZip(200, imported({ name: '爱丽丝', profile_id: 10, missing_voice_weights: false }));
   assert.equal(session.settings.voiceProfileId, 8, 'already-bound session must not be overwritten on import');
   assert.equal(dom.sVoice.value, '10');
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '已导入「爱丽丝」，点「保存」即可使用');
-  assert.match(toastRoot.children.at(-1)?.className || '', /toast-success/);
+  assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」，点「保存」即可使用');
+  assert.match(lastToast()?.className || '', /toast-success/);
 
-  profiles = [
-    { id: 11, name: '爱丽丝', system_prompt: '你是爱丽丝' },
-    { id: 12, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' },
-  ];
-  dom.sVoiceImportZipInput.files = [z1];
-  const pMixed = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const mixedXhr = xhrs.at(-1);
-  mixedXhr.status = 200;
-  mixedXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [
-      { name: '爱丽丝', profile_id: 11, missing_voice_weights: false },
-      { name: '缺权重小灯', profile_id: 12, missing_voice_weights: true },
-    ],
-  });
-  mixedXhr.onload();
-  await pMixed;
-  assert.equal(
-    toastRoot.children.at(-1)?.dataset.msg,
-    '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声，需要补上模型权重',
-  );
+  profiles = [{ id: 11, name: '爱丽丝', system_prompt: '你是爱丽丝' }, { id: 12, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
+  await importZip(200, imported({ name: '爱丽丝', profile_id: 11, missing_voice_weights: false },
+    { name: '缺权重小灯', profile_id: 12, missing_voice_weights: true }));
+  assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声，需要补上模型权重');
 
   // Closing Settings Center mid-import must not mutate hidden form fields, prompt confirm(),
   // or tell the user to click a hidden「保存」button.
   dom.sVoice.value = '11';
   dom.sSystem.value = '用户手写的未保存人设';
   confirmCalls = 0;
-  profiles = [
-    { id: 11, name: '爱丽丝', system_prompt: '你是爱丽丝' },
-    { id: 13, name: '闭窗导入角色', system_prompt: '你是闭窗导入角色' },
-  ];
-  dom.sVoiceImportZipInput.files = [z1];
-  const pClosed = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  dom.sessionModal.hidden = true;
-  dom.sessionModal.classList.add('hidden');
-  const closedXhr = xhrs.at(-1);
-  closedXhr.status = 200;
-  closedXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [{ name: '闭窗导入角色', profile_id: 13, missing_voice_weights: false }],
+  profiles = [{ id: 11, name: '爱丽丝', system_prompt: '你是爱丽丝' }, { id: 13, name: '闭窗导入角色', system_prompt: '你是闭窗导入角色' }];
+  await importZip(200, imported({ name: '闭窗导入角色', profile_id: 13, missing_voice_weights: false }), () => {
+    dom.sessionModal.hidden = true;
+    dom.sessionModal.classList.add('hidden');
   });
-  closedXhr.onload();
-  await pClosed;
   assert.equal(confirmCalls, 0);
   assert.equal(session.settings.voiceProfileId, 8);
   assert.equal(dom.sVoice.value, '11');
   assert.equal(dom.sSystem.value, '用户手写的未保存人设');
-  const closedToast = toastRoot.children.at(-1);
+  const closedToast = lastToast();
   assert.equal(closedToast?.dataset.msg, '已导入「闭窗导入角色」，可在「角色与会话」中选用');
   assert.match(closedToast?.className || '', /toast-success/);
   const actionBtn = closedToast?.children.find((c) => c.className === 'toast-action-btn');
@@ -301,96 +251,50 @@ try {
   await actionBtn.fire('click', { stopPropagation() {} });
   assert.equal(getOpenedSettings(), 1);
 
-  // Reopen modal on an unbound session:
-  // 1) Importing a package with missing_voice_weights must auto-bind & render stage,
-  //    but must NOT call /api/voice/switch or overwrite the missing-weights toast.
+  // Reopened on an unbound session, a missing-weights import auto-binds and renders,
+  // but does not call /api/voice/switch or overwrite the missing-weights toast.
   dom.sessionModal.hidden = false;
   dom.sessionModal.classList.remove('hidden');
   session.settings.voiceProfileId = null;
   profiles = [{ id: 19, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
-  const switchBeforeMissing = fetchCalls.filter((c) => c.url.includes('/api/voice/switch')).length;
+  const switchBeforeMissing = switchCount();
   const countsBeforeMissing = getRenderCounts();
-  dom.sVoiceImportZipInput.files = [z1];
-  const pMissingUnbound = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const missingUnboundXhr = xhrs.at(-1);
-  missingUnboundXhr.status = 200;
-  missingUnboundXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [{ name: '缺权重小灯', profile_id: 19, missing_voice_weights: true }],
-  });
-  missingUnboundXhr.onload();
-  await pMissingUnbound;
-  await tick();
-  await tick();
+  await importZip(200, imported({ name: '缺权重小灯', profile_id: 19, missing_voice_weights: true }));
+  await settle();
   assert.equal(session.settings.voiceProfileId, 19);
-  assert.equal(fetchCalls.filter((c) => c.url.includes('/api/voice/switch')).length, switchBeforeMissing, 'missing_voice_weights must not call /api/voice/switch');
-  assert.equal(getRenderCounts().sidebar, countsBeforeMissing.sidebar + 1, 'must call renderSidebar on missing-weights auto-bind');
-  assert.equal(getRenderCounts().header, countsBeforeMissing.header + 1, 'must call renderHeader on missing-weights auto-bind');
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
+  assert.equal(switchCount(), switchBeforeMissing);
+  assert.equal(getRenderCounts().sidebar, countsBeforeMissing.sidebar + 1);
+  assert.equal(getRenderCounts().header, countsBeforeMissing.header + 1);
+  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
 
-  // 2) Importing into an unbound session when /api/voice/switch fails must still call renderSidebar & renderHeader.
+  // An unbound import whose /api/voice/switch fails must still call renderSidebar & renderHeader.
   session.settings.voiceProfileId = null;
   switchShouldFail = true;
   profiles = [{ id: 20, name: '无引擎小春', system_prompt: '你是无引擎小春。' }];
   const countsBeforeFailSwitch = getRenderCounts();
-  dom.sVoiceImportZipInput.files = [z1];
-  const pFailSwitch = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const failSwitchXhr = xhrs.at(-1);
-  failSwitchXhr.status = 200;
-  failSwitchXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [{ name: '无引擎小春', profile_id: 20, missing_voice_weights: false }],
-  });
-  failSwitchXhr.onload();
-  await pFailSwitch;
-  await tick();
-  await tick();
+  await importZip(200, imported({ name: '无引擎小春', profile_id: 20, missing_voice_weights: false }));
+  await settle();
   switchShouldFail = false;
   assert.equal(session.settings.voiceProfileId, 20);
-  assert.equal(getRenderCounts().sidebar, countsBeforeFailSwitch.sidebar + 1, 'must call renderSidebar even when /api/voice/switch fails');
-  assert.ok(getRenderCounts().header > countsBeforeFailSwitch.header, 'must call renderHeader even when /api/voice/switch fails');
+  assert.equal(getRenderCounts().sidebar, countsBeforeFailSwitch.sidebar + 1);
+  assert.ok(getRenderCounts().header > countsBeforeFailSwitch.header);
 
-  // 3) Importing multiple packages into an unbound session binds only the first and says so clearly.
+  // Importing multiple packages into an unbound session binds only the first and says so clearly.
   session.settings.voiceProfileId = null;
-  profiles = [
-    { id: 21, name: 'A', system_prompt: '你是A' },
-    { id: 22, name: 'B', system_prompt: '你是B' },
-  ];
-  dom.sVoiceImportZipInput.files = [z1];
-  const pMulti = dom.sVoiceImportZipInput.fire('change');
-  await tick();
-  const multiXhr = xhrs.at(-1);
-  multiXhr.status = 200;
-  multiXhr.responseText = JSON.stringify({
-    status: 'ok',
-    imported: [
-      { name: 'A', profile_id: 21, missing_voice_weights: false },
-      { name: 'B', profile_id: 22, missing_voice_weights: false },
-    ],
-  });
-  multiXhr.onload();
-  await pMulti;
-  await tick();
-  await tick();
+  profiles = [{ id: 21, name: 'A', system_prompt: '你是A' }, { id: 22, name: 'B', system_prompt: '你是B' }];
+  await importZip(200, imported({ name: 'A', profile_id: 21, missing_voice_weights: false },
+    { name: 'B', profile_id: 22, missing_voice_weights: false }));
+  await settle();
   assert.equal(session.settings.voiceProfileId, 21);
-  assert.equal(toastRoot.children.at(-1)?.dataset.msg, '已导入「A」、「B」，已选用「A」，现在可以直接开始聊天');
+  assert.equal(lastToast()?.dataset.msg, '已导入「A」、「B」，已选用「A」，现在可以直接开始聊天');
 
   // Non-JSON / English HTTP errors must show actionable Chinese guidance instead of bare HTTP codes.
   for (const [status, body, expected] of [
     [502, '<html>502 Bad Gateway</html>', /运行状态/],
     [429, JSON.stringify({ detail: 'Too Many Requests' }), /稍候再试/],
   ]) {
-    dom.sVoiceImportZipInput.files = [z1];
-    const pErr = dom.sVoiceImportZipInput.fire('change');
-    await tick();
-    const errXhr = xhrs.at(-1);
-    errXhr.status = status;
-    errXhr.responseText = body;
-    errXhr.onload();
-    await pErr;
-    const msg = toastRoot.children.at(-1)?.dataset.msg || '';
+    await importZip(status, body);
+    const msg = lastToast()?.dataset.msg || '';
     assert.match(msg, expected);
     assert.doesNotMatch(msg, /HTTP \d+/);
   }

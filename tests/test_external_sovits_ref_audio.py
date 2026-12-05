@@ -1,7 +1,3 @@
-"""Voice profile creation allows reference audio under an external GPT_SOVITS_DIR
-while rejecting paths outside authorized roots.
-"""
-
 from pathlib import Path
 
 import pytest
@@ -25,7 +21,6 @@ def _profile_payload(engine: Path, ref_audio: Path, name: str = "外部引擎参
 
 @pytest.mark.asyncio
 async def test_profile_accepts_ref_audio_under_external_gpt_sovits_dir(tmp_path, monkeypatch):
-    """Create a profile from an external engine sample and reject stray paths outside authorized roots."""
     # The engine and the stray folder sit beside the project root, outside it, wherever tmp_path is.
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path / "project"))
     get_settings.cache_clear()

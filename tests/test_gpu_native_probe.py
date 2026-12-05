@@ -74,7 +74,6 @@ def test_detect_gpu_capability_with_mocked_nvidia_smi(monkeypatch):
         })
     })
     monkeypatch.setitem(sys.modules, "torch", mock_torch_no_cuda)
-
     import galgame2voice.utils.hardware as hw
     monkeypatch.setattr(hw, "_exec_command_output", lambda *args, **kwargs: "GeForce GTX 1080\n")
     avail, name, count = hw.detect_gpu_capability()

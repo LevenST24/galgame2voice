@@ -1,5 +1,3 @@
-"""A transient metadata failure must never turn reference audio into garbage."""
-
 from contextlib import asynccontextmanager
 import os
 import sqlite3
@@ -146,7 +144,6 @@ async def test_audio_used_as_a_reference_is_protected_inside_the_cache(tmp_path,
 
 
 async def test_moved_cache_directory_expires_live_files_and_keeps_outside_audio(tmp_path, monkeypatch):
-    """A moved project keeps absolute paths from the old disk. Seven-day cleanup must remove the live cache file and its index, and must leave files outside the new cache directory alone."""
     from pathlib import Path
 
     old_cache = tmp_path / "old_location" / "audio" / "cache"
@@ -239,7 +236,6 @@ async def test_moved_cache_directory_expires_live_files_and_keeps_outside_audio(
 
 
 async def test_prune_removes_live_cache_files_when_index_points_outside(tmp_path):
-    """Capacity prune must not treat a missing or external absolute path as the file it deleted."""
     from galgame2voice.services.tts_cache_manager import TtsCacheManager
 
     old_cache = tmp_path / "old_location" / "audio" / "cache"

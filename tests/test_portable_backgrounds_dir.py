@@ -23,7 +23,6 @@ def _write_project_and_archive(root: Path, runtime_entries: dict[str, bytes]) ->
         (folder / "assets/app.js").write_bytes(b"console.log('portable')")
     guide = root / "docs/WINDOWS_PORTABLE.md"
     guide.write_bytes(b"portable guide")
-
     files = {
         "Galgame2Voice.exe": b"exe",
         "启动.bat": b"bat",
@@ -55,13 +54,11 @@ def test_verify_archive_requires_empty_backgrounds_directory(tmp_path):
     missing_archive = _write_project_and_archive(missing_root, without_backgrounds)
     with pytest.raises(ValueError, match=r"Release backgrounds/ must contain only \.keep"):
         verify_archive(missing_archive, missing_root)
-
     valid_entries = {**without_backgrounds, "backgrounds/.keep": b""}
     valid_root = tmp_path / "valid"
     valid_archive = _write_project_and_archive(valid_root, valid_entries)
     result = verify_archive(valid_archive, valid_root)
     assert result["empty_user_folders"] is True
-
     dirty_entries = {**valid_entries, "backgrounds/custom.png": b"residual-bg"}
     dirty_root = tmp_path / "dirty"
     dirty_archive = _write_project_and_archive(dirty_root, dirty_entries)
@@ -87,28 +84,23 @@ def test_build_portable_creates_and_zips_empty_backgrounds_directory(tmp_path, m
     for name in ("LICENSE", "SECURITY.md", ".env.example"):
         (source / name).write_text("public", encoding="utf-8")
     (source / "docs/WINDOWS_PORTABLE.md").write_text("public guide", encoding="utf-8")
-
     ffmpeg = tmp_path / "ffmpeg.exe"
     ffmpeg.write_bytes(b"ffmpeg-bin")
     dist_dir = tmp_path / "Galgame2Voice"
     (dist_dir / "_internal").mkdir(parents=True)
     (dist_dir / "Galgame2Voice.exe").write_bytes(b"exe")
     (dist_dir / "_internal/python312.dll").write_bytes(b"dll")
-
     monkeypatch.setattr(build_windows_portable, "PROJECT_ROOT", source)
     build_windows_portable.assemble_portable_files(dist_dir, ffmpeg)
-
     assert (dist_dir / "backgrounds").is_dir()
     assert list((dist_dir / "backgrounds").iterdir()) == []
     assert "backgrounds" in build_windows_portable.PORTABLE_EMPTY_RUNTIME_DIRS
-
     archive = tmp_path / "portable.zip"
     build_windows_portable.write_zip(dist_dir, archive)
     archive.with_suffix(".zip.sha256").write_text(
         hashlib.sha256(archive.read_bytes()).hexdigest(),
         encoding="utf-8",
     )
-
     with zipfile.ZipFile(archive) as bundle:
         names = bundle.namelist()
         assert "Galgame2Voice/backgrounds/.keep" in names
@@ -123,14 +115,12 @@ def test_smoke_portable_update_relocation_covers_backgrounds():
     guide_text = (PROJECT_ROOT / "docs" / "WINDOWS_PORTABLE.md").read_text(encoding="utf-8")
     for folder in ("data", "audio", "characters", "backgrounds"):
         assert f"`{folder}`" in guide_text
-
     smoke_source = (PROJECT_ROOT / "scripts" / "smoke_windows_portable.py").read_text(encoding="utf-8")
     module = ast.parse(smoke_source)
     smoke_fn = next(
         node for node in module.body
         if isinstance(node, ast.FunctionDef) and node.name == "smoke_test"
     )
-
     seeded_dirs = None
     copied_dirs = None
     verified_dirs = None
@@ -147,7 +137,6 @@ def test_smoke_portable_update_relocation_covers_backgrounds():
             copied_dirs = values
         elif "updated" in body_src and "user-note.txt" in body_src and "read_text" in body_src:
             verified_dirs = values
-
     assert seeded_dirs == ("audio", "characters", "backgrounds")
     assert copied_dirs == ("data", "audio", "characters", "backgrounds")
     assert verified_dirs == ("audio", "characters", "backgrounds")

@@ -93,11 +93,9 @@ def test_redeem_filters_allowed_packages_and_unifies_401(dist_env) -> None:
     _make_zip(tmp_path / "b.zip", name="角色B")
     store.add_package(tmp_path / "a.zip", package_id="pkg_a")
     store.add_package(tmp_path / "b.zip", package_id="pkg_b")
-
     _, secret_a = parse_code(store.create_code(server_url=base_url, packages=["pkg_a"], max_downloads=2)[0])
     st, _, body = _req(f"{base_url}/v1/redeem", method="POST", body=json.dumps({"code_secret": secret_a}).encode())
     assert st == 200 and [p["id"] for p in json.loads(body)["packages"]] == ["pkg_a"]
-
     exp_code, _ = store.create_code(server_url=base_url, allow_all=True, expires_days=1)
     rev_code, rev_id = store.create_code(server_url=base_url, allow_all=True, expires_days=10)
     store.revoke_code(rev_id)
@@ -120,7 +118,6 @@ def test_download_full_package_sha256_cache_control_and_quota(dist_env) -> None:
     store.add_package(tmp_path / "heroine.zip", package_id="heroine")
     _, secret = parse_code(store.create_code(server_url=base_url, packages=["heroine"], max_downloads=2)[0])
     auth = {"Authorization": f"Bearer {secret}"}
-
     for _ in range(2):
         st, hdrs, content = _req(f"{base_url}/v1/packages/heroine", headers=auth)
         assert st == 200 and content == raw_bytes and hashlib.sha256(content).hexdigest() == expected_sha
@@ -136,15 +133,12 @@ def test_range_resume_without_extra_count_and_24h_window(dist_env) -> None:
     store.add_package(tmp_path / "vp.zip", package_id="vp")
     _, secret = parse_code(store.create_code(server_url=base_url, packages=["vp"], max_downloads=1)[0])
     auth = {"Authorization": f"Bearer {secret}"}
-
     assert _req(f"{base_url}/v1/packages/vp", headers={**auth, "Range": "bytes=100-199"})[0] == 403
     st0, h0, p0 = _req(f"{base_url}/v1/packages/vp", headers={**auth, "Range": "bytes=0-99"})
     assert st0 == 206 and p0 == raw_bytes[:100] and h0.get("cache-control") == "private, no-store"
-
     now[0] += 3600
     st1, h1, p1 = _req(f"{base_url}/v1/packages/vp", headers={**auth, "Range": "bytes=100-"})
     assert st1 == 206 and h1.get("cache-control") == "private, no-store" and p0 + p1 == raw_bytes
-
     now[0] += 24 * 3600 + 1
     assert _req(f"{base_url}/v1/packages/vp", headers={**auth, "Range": "bytes=100-199"})[0] == 403
 
@@ -157,7 +151,6 @@ def test_rate_limit_blocks_after_11_failures_and_client_ip_trust(dist_env) -> No
         assert _req(f"{base_url}/v1/redeem", method="POST", body=bad_body, headers=hdrs)[0] == 401
     st_429, h_429, _ = _req(f"{base_url}/v1/redeem", method="POST", body=bad_body, headers=hdrs)
     assert st_429 == 429 and int(h_429["retry-after"]) > 0
-
     assert (
         resolve_client_ip("127.0.0.1", {"CF-Connecting-IP": "198.51.100.1", "X-Forwarded-For": "198.51.100.2"})
         == "198.51.100.1"
@@ -190,7 +183,6 @@ def test_admin_cli_workflow_and_no_plaintext_secret_in_db(dist_env) -> None:
     )
     zip_path = tmp_path / "Sakura Pack!.zip"
     _make_zip(zip_path, manifest_path="nested/manifest.json", name="樱")
-
     assert (
         dist_main(["--state-dir", str(state_dir), "add-package", str(zip_path)], stdout=io.StringIO(), clock=clock) == 0
     )
@@ -217,7 +209,6 @@ def test_admin_cli_workflow_and_no_plaintext_secret_in_db(dist_env) -> None:
     raw_secret = base64.urlsafe_b64decode(code_secret + "=")
     db_bytes = (state_dir / "dist.db").read_bytes()
     assert code_secret.encode() not in db_bytes and raw_secret not in db_bytes
-
     with sqlite3.connect(state_dir / "dist.db") as c:
         code_id = c.execute("SELECT code_id FROM codes").fetchone()[0]
     out_list = io.StringIO()
@@ -227,7 +218,6 @@ def test_admin_cli_workflow_and_no_plaintext_secret_in_db(dist_env) -> None:
         and code_id in out_list.getvalue()
         and code_secret not in out_list.getvalue()
     )
-
     assert dist_main(["--state-dir", str(state_dir), "revoke", code_id], stdout=io.StringIO(), clock=clock) == 0
     assert (
         _req(f"{base_url}/v1/redeem", method="POST", body=json.dumps({"code_secret": code_secret}).encode())[0] == 401

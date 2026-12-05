@@ -12,7 +12,6 @@ async def _status(path: str) -> int:
         return (await client.get(path)).status_code
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("enabled", "expected"), [("false", 404), ("true", 200)])
 async def test_schema_and_docs_follow_the_setting(monkeypatch, enabled, expected):
     monkeypatch.setenv("GALGAME2VOICE_ENABLE_DOCS", enabled)

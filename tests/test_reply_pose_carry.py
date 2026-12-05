@@ -22,7 +22,6 @@ MENU = {
 }
 
 
-@pytest.mark.asyncio
 async def test_get_recent_pose_in_memory_has_no_stored_history():
     assert await get_recent_pose(":memory:", "pose") is None
 
@@ -32,7 +31,6 @@ def line(act):
             "act": act, "audio": {"status": "skipped", "chunks": []}}
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["stream"])
 @pytest.mark.parametrize("case", ["within_reply", "across_turns", "no_stored_pose", "unavailable_stored_pose"])
 async def test_reply_carries_pose(tmp_path, monkeypatch, mode, case):
@@ -71,7 +69,6 @@ async def test_reply_carries_pose(tmp_path, monkeypatch, mode, case):
 
     async def tokens(*args, **kwargs):
         before_reply()
-        # Publish separate lines while the provider is still streaming.
         for item in raw:
             yield item
             await asyncio.sleep(0)
@@ -105,7 +102,6 @@ async def test_reply_carries_pose(tmp_path, monkeypatch, mode, case):
         await service.aclose()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("case", "messages", "expected"), [
     ("newest_message", [("assistant", [line({"pose": "a"})]),
                         ("assistant", [line({"pose": "b"})])], "b"),

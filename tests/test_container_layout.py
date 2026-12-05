@@ -47,7 +47,6 @@ def test_build_context_has_every_copied_path_and_no_user_assets():
         sample = source.replace("*", "")
         sample = f"{sample.rstrip('/')}/sample.txt" if source.endswith("/") else sample
         assert _sent_to_build(sample), f"{source} is copied by the Dockerfile but excluded by .dockerignore"
-
     for private in (
         "characters/爱丽丝/gpt.ckpt", "characters/爱丽丝/refs/gentle.ogg", "data/galgame2voice.db",
         "data/.master_key", "audio/cache/a.wav", "logs/galgame2voice.log", ".env", "dist/release.zip",
@@ -80,21 +79,17 @@ def test_compose_mounts_the_backgrounds_library(monkeypatch):
 def test_startup_continues_without_a_writable_characters_folder(tmp_path, monkeypatch, caplog):
     import galgame2voice.main as main
     from galgame2voice.services.character_manager import CharacterManager
-
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
     get_settings.cache_clear()
     settings = get_settings()
     original_mkdir = Path.mkdir
-
     def read_only_characters(self, *args, **kwargs):
         if self == settings.characters_dir:
             raise PermissionError(13, "Permission denied", str(self))
         return original_mkdir(self, *args, **kwargs)
-
     monkeypatch.setattr(Path, "mkdir", read_only_characters)
     with caplog.at_level(logging.WARNING, logger="galgame2voice.main"):
         main._init_directories(settings)
-
     assert settings.data_dir.is_dir() and settings.audio_dir.is_dir() and settings.logs_dir.is_dir()
     assert not settings.characters_dir.exists()
     assert "character packages disabled" in caplog.text
@@ -122,15 +117,12 @@ def test_container_entrypoint_turns_auth_on_before_the_app_loads(monkeypatch, co
     else:
         monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", configured)
     seen = []
-
     class FakeMain:
         """Importing the real module builds Settings, so record the variable at import."""
-
         @property
         def run(self):
             seen.append(os.environ.get("GALGAME2VOICE_AUTH_DISABLED"))
             return lambda: seen.append("run")
-
     monkeypatch.setitem(sys.modules, "galgame2voice.main", FakeMain())
     runpy.run_path(str(ROOT / "scripts" / "run_container.py"), run_name="__main__")
     assert seen == [expected, "run"]

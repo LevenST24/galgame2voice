@@ -116,10 +116,8 @@ async def test_nonstreaming_mixed_and_models():
 
 async def test_seed_and_injected_timing():
     waits = []
-
     async def record_delay(seconds):
         waits.append(seconds)
-
     options = Options(seed=3)
     async with client_for(create_llm_app(options, sleep=record_delay)) as client:
         first = await client.post("/v1/chat/completions", json={"stream": True})
@@ -164,10 +162,8 @@ async def test_wav_duration_envelope_and_punctuation():
 
 async def test_tts_endpoints_and_latency():
     waits = []
-
     async def record_delay(seconds):
         waits.append(seconds)
-
     app = create_tts_app(Options(seed=4), sleep=record_delay)
     async with client_for(app) as client:
         for path in ("/", "/health", "/control"):

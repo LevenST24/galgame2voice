@@ -1,5 +1,3 @@
-"""Huge or infinite numbers in voice parameters are clamped instead of crashing."""
-
 import pytest
 
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient

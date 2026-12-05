@@ -22,10 +22,23 @@ from scripts.run_server import is_port_in_use
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_cleanup_never_kills_pid_read_from_disk(tmp_path, monkeypatch):
+def _healthy_instance(monkeypatch):
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.read.return_value = b'{"app":"galgame2voice","status":"ok"}'
+    monkeypatch.setattr(desktop_instance.urllib.request, "build_opener", lambda *args: opener)
+    return opener
+
+
+@pytest.fixture
+def launcher_root(tmp_path, monkeypatch):
     monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", None)
     monkeypatch.setattr(run_server, "_WINDOWS_JOB_HANDLE", None)
+    return tmp_path
+
+
+def test_cleanup_never_kills_pid_read_from_disk(launcher_root, monkeypatch):
+    tmp_path = launcher_root
+    monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", None)
     (tmp_path / "data").mkdir()
     (tmp_path / "galgame2voice.pid").write_text(str(os.getpid()))
     (tmp_path / "gptsovits.pid").write_text(str(os.getpid()))
@@ -36,10 +49,9 @@ def test_cleanup_never_kills_pid_read_from_disk(tmp_path, monkeypatch):
     assert not (tmp_path / "gptsovits.pid").exists()
 
 
-def test_cleanup_preserves_other_launchers_tracking_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
+def test_cleanup_preserves_other_launchers_tracking_files(launcher_root, monkeypatch):
+    tmp_path = launcher_root
     monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", None)
-    monkeypatch.setattr(run_server, "_WINDOWS_JOB_HANDLE", None)
     monkeypatch.setattr(psutil, "pid_exists", lambda pid: True)
     (tmp_path / "data").mkdir()
     files = [tmp_path / "galgame2voice.pid", tmp_path / "gptsovits.pid", tmp_path / "data" / "active_port.txt"]
@@ -49,9 +61,7 @@ def test_cleanup_preserves_other_launchers_tracking_files(tmp_path, monkeypatch)
     assert all(file.read_text() == "99999999" for file in files)
 
 
-def test_cleanup_enumerates_live_tree_before_waiting(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(run_server, "_WINDOWS_JOB_HANDLE", None)
+def test_cleanup_enumerates_live_tree_before_waiting(launcher_root, monkeypatch):
     proc = MagicMock(pid=12345)
     proc.poll.return_value = None
     monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", proc)
@@ -66,9 +76,7 @@ def test_cleanup_enumerates_live_tree_before_waiting(tmp_path, monkeypatch):
     assert len(events) == 2
 
 
-def test_cleanup_ignores_exited_process_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(run_server, "_WINDOWS_JOB_HANDLE", None)
+def test_cleanup_ignores_exited_process_pid(launcher_root, monkeypatch):
     proc = MagicMock()
     proc.poll.return_value = 0
     monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", proc)
@@ -80,9 +88,7 @@ def test_cleanup_ignores_exited_process_pid(tmp_path, monkeypatch):
 
 def test_existing_instance_uses_actual_port_without_browser(tmp_path, monkeypatch, capsys):
     desktop_instance.write_instance_address(tmp_path, "0.0.0.0", 18080)
-    opener = MagicMock()
-    opener.open.return_value.__enter__.return_value.read.return_value = b'{"app":"galgame2voice","status":"ok"}'
-    monkeypatch.setattr(desktop_instance.urllib.request, "build_opener", lambda *args: opener)
+    opener = _healthy_instance(monkeypatch)
     browser = MagicMock()
     monkeypatch.setattr(desktop_instance.webbrowser, "open", browser)
     desktop_instance.open_existing_instance(tmp_path, no_browser=True)
@@ -93,9 +99,7 @@ def test_existing_instance_uses_actual_port_without_browser(tmp_path, monkeypatc
 
 def test_existing_instance_opens_browser_when_requested(tmp_path, monkeypatch):
     desktop_instance.write_instance_address(tmp_path, "::1", 18080)
-    opener = MagicMock()
-    opener.open.return_value.__enter__.return_value.read.return_value = b'{"app":"galgame2voice","status":"ok"}'
-    monkeypatch.setattr(desktop_instance.urllib.request, "build_opener", lambda *args: opener)
+    _healthy_instance(monkeypatch)
     browser = MagicMock()
     monkeypatch.setattr(desktop_instance.webbrowser, "open", browser)
     desktop_instance.open_existing_instance(tmp_path, no_browser=False)
@@ -109,9 +113,7 @@ def test_existing_instance_opens_browser_when_requested(tmp_path, monkeypatch):
 ])
 def test_existing_instance_handles_missing_default_browser(tmp_path, monkeypatch, capsys, browser_behavior):
     desktop_instance.write_instance_address(tmp_path, "127.0.0.1", 18080)
-    opener = MagicMock()
-    opener.open.return_value.__enter__.return_value.read.return_value = b'{"app":"galgame2voice","status":"ok"}'
-    monkeypatch.setattr(desktop_instance.urllib.request, "build_opener", lambda *args: opener)
+    opener = _healthy_instance(monkeypatch)
     browser = MagicMock(
         side_effect=browser_behavior if isinstance(browser_behavior, BaseException) else None,
         return_value=browser_behavior if not isinstance(browser_behavior, BaseException) else True,
@@ -121,9 +123,7 @@ def test_existing_instance_handles_missing_default_browser(tmp_path, monkeypatch
     monkeypatch.setattr(desktop_instance, "sleep", sleep_mock)
     ticks = iter([0.0, 0.0, 0.2, 2.0])
     monkeypatch.setattr(desktop_instance, "monotonic", lambda: next(ticks))
-
     desktop_instance.open_existing_instance(tmp_path, no_browser=False, timeout=1.0)
-
     opener.open.assert_called_once_with("http://127.0.0.1:18080/api/health", timeout=0.5)
     browser.assert_called_once_with("http://127.0.0.1:18080/")
     sleep_mock.assert_not_called()
@@ -194,13 +194,11 @@ def test_nested_extract_into_old_folder_stops_before_starting_server(tmp_path, m
     monkeypatch.setattr(desktop_instance, "DesktopInstance", lambda _root: mutex)
     run = MagicMock()
     monkeypatch.setattr(run_server, "main", run)
-
     assert desktop_entry.main() == 1
     assert "解压到了旧版" in capsys.readouterr().out
     assert not (nested / "logs" / "launcher_error.log").exists()
     mutex.acquire.assert_not_called()
     run.assert_not_called()
-
     (nested / "data").mkdir()
     (nested / "data" / "galgame2voice.db").write_bytes(b"own-db")
     assert desktop_entry.main() == 0
@@ -317,7 +315,6 @@ class TestProcessTerminationAndPortReleaseWindows:
             stderr=subprocess.PIPE,
             text=True,
         )
-
         try:
             # Poll /api/health until responsive
             ready = False
@@ -331,10 +328,8 @@ class TestProcessTerminationAndPortReleaseWindows:
                             break
                 except Exception:
                     pass
-
             assert ready, f"Uvicorn server failed to respond on port {test_port} within 30s"
             assert is_port_in_use(test_port), f"Port {test_port} must be marked in use while running"
-
         finally:
             # Terminate server
             proc.terminate()
@@ -343,10 +338,8 @@ class TestProcessTerminationAndPortReleaseWindows:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=2.0)
-
         # Verify process is dead
         assert proc.poll() is not None, "Process failed to terminate"
-
         # Verify the port is reclaimed by the kernel and re-bindable.
         # On Windows, socket handle cleanup after TerminateProcess is asynchronous,
         # so retry within a bounded window instead of demanding instantaneous rebind.
@@ -365,51 +358,23 @@ class TestProcessTerminationAndPortReleaseWindows:
                 time.sleep(0.25)
             finally:
                 test_sock.close()
-
         if last_error is not None:
             pytest.fail(
                 f"Port {test_port} was not released within 10s of process exit: {last_error}"
             )
 
 
-class TestLauncherPidRecovery:
-    """Tests for launcher PID file recovery with stale or corrupt PID files."""
-
-    def test_stale_pid_recovery_in_launcher(self, tmp_path, monkeypatch):
-        """Verify launcher cleanup_subprocesses gracefully handles non-existent stale PID without hanging."""
-        from scripts.run_server import cleanup_subprocesses
-        monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
-        pid_file = tmp_path / "galgame2voice.pid"
-
-        # Write stale dead PID
-        pid_file.write_text("99999999\n", encoding="utf-8")
-        assert pid_file.exists()
-
-        cleanup_subprocesses()
-        assert not pid_file.exists()
-
-    def test_corrupt_pid_file_handling(self, tmp_path, monkeypatch):
-        """Verify launcher handles corrupted PID files (alphanumeric garbage, empty)."""
-        from scripts.run_server import cleanup_subprocesses
-        monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
-        pid_file = tmp_path / "galgame2voice.pid"
-
-        # Case 1: Text garbage
-        pid_file.write_text("INVALID_PID_GARBAGE\n", encoding="utf-8")
-        cleanup_subprocesses()
-        assert not pid_file.exists()
-
-        # Case 2: Empty PID file
-        pid_file.write_text("", encoding="utf-8")
-        cleanup_subprocesses()
-        assert not pid_file.exists()
+@pytest.mark.parametrize("content", ["99999999\n", "INVALID_PID_GARBAGE\n", ""], ids=["stale", "garbage", "empty"])
+def test_cleanup_removes_stale_or_corrupt_pid_file(tmp_path, monkeypatch, content):
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
+    pid_file = tmp_path / "galgame2voice.pid"
+    pid_file.write_text(content, encoding="utf-8")
+    run_server.cleanup_subprocesses()
+    assert not pid_file.exists()
 
 
 class TestSubprocessServerLifecycle:
-    """Verifies real uvicorn subprocess startup and clean process-tree termination."""
-
     def test_subprocess_server_spawn_and_terminate(self, tmp_path):
-        """Simulate spawning real uvicorn worker process and sending termination signal."""
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             test_port = reservation.getsockname()[1]
@@ -425,14 +390,7 @@ class TestSubprocessServerLifecycle:
         ]
         log_path = tmp_path / "subprocess-server.log"
         with log_path.open("w", encoding="utf-8") as server_log:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(PROJECT_ROOT),
-                stdout=server_log,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-
+            proc = subprocess.Popen(cmd, cwd=str(PROJECT_ROOT), stdout=server_log, stderr=subprocess.STDOUT, text=True)
             try:
                 # Wait for our server, without depending on the host proxy.
                 online = False
@@ -448,9 +406,7 @@ class TestSubprocessServerLifecycle:
                                 break
                         except httpx.RequestError:
                             pass
-
                     assert online, log_path.read_text(encoding="utf-8")
-
                     # A different server on this port must not satisfy the test.
                     r_sys = client.get(f"http://127.0.0.1:{test_port}/api/system/status")
                     assert r_sys.status_code == 200
@@ -459,7 +415,6 @@ class TestSubprocessServerLifecycle:
                     # Windows venv python.exe can redirect to a child interpreter.
                     owned_pids = {proc.pid, *(child.pid for child in psutil.Process(proc.pid).children(recursive=True))}
                     assert data["app"]["pid"] in owned_pids
-
             finally:
                 # Terminate the process and any child workers owned by this test with bounded timeouts.
                 _safe_terminate_subprocess(proc, timeout=5.0)
@@ -468,120 +423,70 @@ class TestSubprocessServerLifecycle:
 
 def _safe_terminate_subprocess(proc: subprocess.Popen, timeout: float = 5.0) -> None:
     """Stop the test's server with its workers; a stuck process fails the test instead of hanging CI."""
-    from scripts.run_server import terminate_process_tree
-    terminate_process_tree(proc.pid, timeout=timeout)
+    run_server.terminate_process_tree(proc.pid, timeout=timeout)
     proc.wait(timeout=timeout)
 
 
 def test_posix_signal_registration_and_handling(monkeypatch):
-    """Verifies setup_signal_handlers registers SIGTERM and SIGHUP on non-Windows and calls cleanup."""
     import signal
-
     registered_handlers = {}
-    def mock_signal(sig, handler):
-        registered_handlers[sig] = handler
-
-    monkeypatch.setattr(signal, "signal", mock_signal)
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: registered_handlers.__setitem__(sig, handler))
     monkeypatch.setattr(sys, "platform", "linux")
-
-    # Add mock SIGHUP if not present on Windows platform
-    mock_sighup = getattr(signal, "SIGHUP", 1)
+    mock_sighup = getattr(signal, "SIGHUP", 1)  # SIGHUP does not exist on Windows
     monkeypatch.setattr(signal, "SIGHUP", mock_sighup, raising=False)
-
     run_server.setup_signal_handlers()
-
     assert signal.SIGTERM in registered_handlers
     assert mock_sighup in registered_handlers
-
-    # Simulate receiving SIGTERM
     cleanup_called = [False]
     monkeypatch.setattr(run_server, "cleanup_subprocesses", lambda: cleanup_called.__setitem__(0, True))
-
     with pytest.raises(SystemExit) as exc_info:
         registered_handlers[signal.SIGTERM](signal.SIGTERM, None)
-
     assert cleanup_called[0] is True
     assert exc_info.value.code == 128 + signal.SIGTERM
 
 
 def test_process_tree_termination_and_cleanup(tmp_path, monkeypatch):
-    """Verifies terminate_process_tree terminates process tree with taskkill fallback and cleans files."""
     monkeypatch.setattr(run_server, "PROJECT_ROOT", tmp_path)
     (tmp_path / "data").mkdir(parents=True, exist_ok=True)
-
-    # 1. Test psutil process tree termination
-    mock_parent = MagicMock()
-    mock_child1 = MagicMock()
-    mock_child2 = MagicMock()
+    mock_parent, mock_child1, mock_child2 = MagicMock(), MagicMock(), MagicMock()
     mock_parent.children.return_value = [mock_child1, mock_child2]
-
     mock_psutil = MagicMock()
     mock_psutil.Process.return_value = mock_parent
     # child1 alive after first wait, killed and gone after second wait
     mock_psutil.wait_procs.side_effect = [([], [mock_child1]), ([mock_child1], [])]
-
     taskkill_args = []
-    def mock_subprocess_run(args, **kwargs):
-        taskkill_args.append(args)
-        return MagicMock(returncode=0)
-
-    monkeypatch.setattr(run_server.subprocess, "run", mock_subprocess_run)
+    monkeypatch.setattr(run_server.subprocess, "run", lambda args, **kw: taskkill_args.append(args) or MagicMock(returncode=0))
     monkeypatch.setitem(sys.modules, "psutil", mock_psutil)
     run_server.terminate_process_tree(12345)
-
     mock_parent.terminate.assert_called_once()
     mock_child1.terminate.assert_called_once()
     mock_child2.terminate.assert_called_once()
     mock_child1.kill.assert_called_once()
-
-    # 2. Test taskkill fallback when psutil is missing or fails
+    # taskkill fallback when psutil is missing
     monkeypatch.setitem(sys.modules, "psutil", None)
     monkeypatch.setattr(run_server.sys, "platform", "win32")
-
     taskkill_args.clear()
     run_server.terminate_process_tree(54321)
-
     assert any("taskkill" in str(arg) and "54321" in str(arg) for arg in taskkill_args)
-
-    # 3. Test cleanup_subprocesses removes files and kills pid
     (tmp_path / "data" / "active_port.txt").write_text("8080", encoding="utf-8")
     (tmp_path / "galgame2voice.pid").write_text(str(run_server.os.getpid()), encoding="utf-8")
     (tmp_path / "gptsovits.pid").write_text("54321", encoding="utf-8")
-
     run_server.cleanup_subprocesses()
-
     assert not (tmp_path / "data" / "active_port.txt").exists()
     assert not (tmp_path / "galgame2voice.pid").exists()
     assert not (tmp_path / "gptsovits.pid").exists()
 
 
 def test_terminate_process_tree_safety_and_access_denied_fallback(monkeypatch):
-    """
-    Verifies:
-    1. Safety guard protects PID 0, PID 1, and self (os.getpid()).
-    2. psutil AccessDenied does NOT falsely mark success and triggers OS-level fallback.
-    """
-    # 1. Safety guard checks
+    """PIDs 0, 1 and self are never touched; psutil AccessDenied falls back to the OS command."""
     mock_psutil = MagicMock()
     monkeypatch.setitem(sys.modules, "psutil", mock_psutil)
-
-    run_server.terminate_process_tree(0)
-    run_server.terminate_process_tree(1)
-    run_server.terminate_process_tree(os.getpid())
+    for pid in (0, 1, os.getpid()):
+        run_server.terminate_process_tree(pid)
     mock_psutil.Process.assert_not_called()
-
-    # 2. AccessDenied triggers fallback
     mock_psutil.Process.side_effect = mock_psutil.AccessDenied()
-
     called_commands = []
-    def mock_run(cmd, **kwargs):
-        called_commands.append(cmd)
-        return MagicMock(returncode=0)
-
-    monkeypatch.setattr(run_server.subprocess, "run", mock_run)
+    monkeypatch.setattr(run_server.subprocess, "run", lambda cmd, **kw: called_commands.append(cmd) or MagicMock(returncode=0))
     run_server.terminate_process_tree(99999)
-
-    # Must have invoked fallback command
     assert len(called_commands) > 0
-    cmd_str = " ".join(str(c) for c in called_commands[0])
-    assert "99999" in cmd_str
+    assert "99999" in " ".join(str(c) for c in called_commands[0])

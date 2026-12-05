@@ -9,7 +9,6 @@ from galgame2voice.main import create_app
 DENIED_DETAIL = "已拒绝来自其他网页的请求。"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "headers",
     [
@@ -29,7 +28,6 @@ async def test_cross_site_write_rejected_without_running_route(headers):
     assert sentinel.is_file()
 
 
-@pytest.mark.asyncio
 async def test_same_origin_cors_none_and_get_requests_allowed(monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_CORS_ORIGINS", "https://trusted.example")
     get_settings.cache_clear()

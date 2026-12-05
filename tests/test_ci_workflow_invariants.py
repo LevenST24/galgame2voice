@@ -60,7 +60,6 @@ def _uses_values(workflow: dict) -> list[str]:
 
 def test_ci_jobs_keep_the_branch_protection_check_names():
     jobs = _workflow("ci.yml")["jobs"]
-
     missing = [name for name in REQUIRED_CI_JOBS if name not in jobs]
     assert missing == []
     matrix = jobs["lint-and-test"]["strategy"]["matrix"]["python-version"]
@@ -81,7 +80,6 @@ def test_workflow_actions_are_pinned_to_full_commit_shas():
 def test_frontend_tests_run_only_on_the_312_windows_leg():
     steps = _workflow("ci.yml")["jobs"]["lint-and-test"]["steps"]
     expected = "matrix.python-version == '3.12'"
-
     for name in ("Setup Node.js", "Run frontend tests"):
         matches = [step for step in steps if step.get("name") == name]
         assert len(matches) == 1, name
@@ -96,7 +94,6 @@ def test_python_310_skips_headless_browser_files_only():
     assert headless
     for path in headless:
         assert fnmatch.fnmatch(f"tests/{path.name}", HEADLESS_GLOB)
-
     job = _workflow("ci.yml")["jobs"]["lint-and-test"]
     matches = [
         item
@@ -121,7 +118,6 @@ def test_windows_312_and_linux_still_run_headless_browser_files():
     )
     linux_steps = [item for item in ci["test-linux"]["steps"] if _pytest_lines(item.get("run") or "")]
     assert linux_steps
-
     for step in (windows, *linux_steps):
         assert HEADLESS_IGNORE not in step["run"]
         assert "--ignore-glob" not in step["run"]

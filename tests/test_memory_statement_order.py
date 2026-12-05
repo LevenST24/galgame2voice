@@ -18,25 +18,16 @@ def service(isolate_test_database):
     return MemoryService(db_path=isolate_test_database)
 
 
-async def _memories(db):
-    async with get_db(db) as conn:
+@pytest.mark.parametrize(("text", "expected"), [
+    ("以前我讨厌香菜，现在我喜欢香菜。", ("like_香菜", "香菜")),
+    ("以前我喜欢香菜，现在我讨厌香菜。", ("dislike_香菜", "香菜")),
+    ("我叫小明，不对不对，叫我阿明就好。", ("player_name", "阿明")),
+], ids=["later-like", "later-dislike", "corrected-name"])
+async def test_later_statement_replaces_earlier_one(service, isolate_test_database, text, expected):
+    await service.process_user_message("default_user", 1, text)
+    async with get_db(isolate_test_database) as conn:
         rows = await crud.list_character_memories(conn, "default_user", 1)
-    return sorted((m.fact_key, m.fact_value) for m in rows)
-
-
-async def test_later_like_replaces_earlier_dislike(service, isolate_test_database):
-    await service.process_user_message("default_user", 1, "以前我讨厌香菜，现在我喜欢香菜。")
-    assert await _memories(isolate_test_database) == [("like_香菜", "香菜")]
-
-
-async def test_later_dislike_replaces_earlier_like(service, isolate_test_database):
-    await service.process_user_message("default_user", 1, "以前我喜欢香菜，现在我讨厌香菜。")
-    assert await _memories(isolate_test_database) == [("dislike_香菜", "香菜")]
-
-
-async def test_corrected_name_wins(service, isolate_test_database):
-    await service.process_user_message("default_user", 1, "我叫小明，不对不对，叫我阿明就好。")
-    assert await _memories(isolate_test_database) == [("player_name", "阿明")]
+    assert sorted((m.fact_key, m.fact_value) for m in rows) == [expected]
 
 
 def test_rejected_nickname_is_still_skipped(service):

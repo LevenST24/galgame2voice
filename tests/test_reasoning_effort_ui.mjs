@@ -1,188 +1,104 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { fakeDocument, fakeClock, Element } from './helpers/adv_dom.mjs';
+import { fakeDocument } from './helpers/adv_dom.mjs';
 import { fakeChatStream } from './helpers/chat_stream.mjs';
+import { setup } from './helpers/adv_main.mjs';
 import { createConversation } from '../frontend/src/conversation.js';
 
-// Add the browser append API used by the chat renderer to this ADV DOM fake.
-Element.prototype.append = function (...nodes) { nodes.forEach(node => this.appendChild(node)); };
-
-// Setup fake document globally in Node environment before importing UI code
-const doc = fakeDocument();
-globalThis.document = doc;
-
+// UI modules read document at import time.
+globalThis.document = fakeDocument();
 const { BUILTIN_PRESETS, formatProviderDiagnostic, resolvePresetCapabilities } = await import('../frontend/src/settings.js');
 const { needsModelSettings } = await import('../frontend/src/ui.js');
-const { mountAdv } = await import('../frontend/src/adv/adv_app.js');
-const { DEFAULT_SESSION_SETTINGS } = await import('../frontend/src/store.js');
+const settingsModule = await import('../frontend/src/controllers/global_settings.js');
 
 test('formatProviderDiagnostic passes through backend structured error_title and diagnostic', () => {
-  const structured = formatProviderDiagnostic({
-    success: false,
-    error_code: 'QUOTA_EXCEEDED',
-    error_title: '账户可用余额不足（402）',
-    diagnostic: '当前提供商账户可用余额或额度已耗尽（402）。请前往对应模型服务商控制台充值或检查账单。',
-    status_code: 402,
-    error: '账户可用余额不足（402）',
-    message: 'Provider test returned HTTP 402 (req_28401)',
-  });
-  assert.deepEqual(structured, {
-    title: '账户可用余额不足（402）',
-    guidance: '当前提供商账户可用余额或额度已耗尽（402）。请前往对应模型服务商控制台充值或检查账单。',
-  });
-
-  const legacyFields = formatProviderDiagnostic({
-    success: false,
-    error: 'OpenAI API Key 身份验证失败（401）',
-    message: '身份验证失败。请检查输入的 sk- 密钥是否完整无误。',
-  });
-  assert.deepEqual(legacyFields, {
-    title: 'OpenAI API Key 身份验证失败（401）',
-    guidance: '身份验证失败。请检查输入的 sk- 密钥是否完整无误。',
-  });
+  const guidance = '当前提供商账户可用余额或额度已耗尽（402）。请前往对应模型服务商控制台充值或检查账单。';
+  assert.deepEqual(formatProviderDiagnostic({
+    success: false, error_code: 'QUOTA_EXCEEDED', error_title: '账户可用余额不足（402）', diagnostic: guidance,
+    status_code: 402, error: '账户可用余额不足（402）', message: 'Provider test returned HTTP 402 (req_28401)',
+  }), { title: '账户可用余额不足（402）', guidance });
+  assert.deepEqual(formatProviderDiagnostic({
+    success: false, error: 'OpenAI API Key 身份验证失败（401）', message: '身份验证失败。请检查输入的 sk- 密钥是否完整无误。',
+  }), { title: 'OpenAI API Key 身份验证失败（401）', guidance: '身份验证失败。请检查输入的 sk- 密钥是否完整无误。' });
 });
 
 test('formatProviderDiagnostic falls back safely when structured fields are missing', () => {
-  assert.deepEqual(formatProviderDiagnostic({ success: false }), {
-    title: '连通性测试未通过',
-    guidance: '连接失败，请检查网络或参数配置。',
-  });
-  assert.deepEqual(formatProviderDiagnostic(), {
-    title: '连通性测试未通过',
-    guidance: '连接失败，请检查网络或参数配置。',
-  });
+  for (const input of [{ success: false }, undefined]) {
+    assert.deepEqual(formatProviderDiagnostic(input), { title: '连通性测试未通过', guidance: '连接失败，请检查网络或参数配置。' });
+  }
 });
 
 test('formatProviderDiagnostic prefers summary_zh and action_zh over legacy title and guidance', () => {
-  assert.deepEqual(formatProviderDiagnostic({
-    error_title: '旧标题',
-    summary_zh: '新标题',
-    diagnostic: '旧说明',
-    action_zh: '新说明',
-  }), { title: '新标题', guidance: '新说明' });
+  assert.deepEqual(formatProviderDiagnostic({ error_title: '旧标题', summary_zh: '新标题', diagnostic: '旧说明', action_zh: '新说明' }),
+    { title: '新标题', guidance: '新说明' });
 });
 
 test('resolvePresetCapabilities uses the server preset for key requirement and reasoning effort', () => {
-  assert.equal(typeof resolvePresetCapabilities, 'function');
   const resolved = resolvePresetCapabilities({
-    legacyPreset: { name: 'OpenAI' },
-    builtinPreset: { requires_api_key: false, default_reasoning_effort: 'low' },
-    fallbackPreset: { default_reasoning_effort: 'medium' },
-    providerId: 'openai',
+    legacyPreset: { name: 'OpenAI' }, builtinPreset: { requires_api_key: false, default_reasoning_effort: 'low' },
+    fallbackPreset: { default_reasoning_effort: 'medium' }, providerId: 'openai',
   });
   assert.equal(resolved.requires_api_key, false);
   assert.equal(resolved.default_reasoning_effort, 'low');
 });
 
-function setup(t, options = {}) {
-  const d = fakeDocument();
-  globalThis.document = d;
-  const clock = fakeClock(), frames = new Map(), listeners = new Map(), mediaListeners = new Set();
-  const viewport = d.createElement('div');
-  let frameId = 0, voiceEnd, overlayChange, subscription;
-  const sessions = [0, 1].map(n => ({ id: `s_${n}`, settings: { ...DEFAULT_SESSION_SETTINGS, advEnabled: true, ...options.settings }, messages: [] }));
-  let active = sessions[0], character = { id: 1, name: '测试角色' }, voiceEnabled = options.voice !== false;
-  class Image extends Element {
-    constructor() { super('img', d); }
-    decode() { return Promise.resolve(); }
-  }
-  const controller = {
-    busy: false, sent: [], retried: [], stopped: 0,
-    on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
-    send(text) { if (this.busy || active.loadingOlder || active.deleting) return false; this.sent.push(text); return true; },
-    canRetry(user) { return !this.busy && !active.loadingOlder && !active.deleting && !!user?.failed && active.messages.at(-1) === user; },
-    retry(user) { if (this.canRetry(user)) this.retried.push(user); }, stop() { this.stopped++; },
-  };
-  const audio = {
-    played: [], stopped: [],
-    playLine(index, chunks, opts) { this.played.push({ index, chunks, opts }); return new Promise(resolve => { voiceEnd = resolve; }); },
-    stopLine(opts) { this.stopped.push(opts); voiceEnd?.('interrupted'); },
-  };
-  const dom = Object.fromEntries(['root', 'sidebar', 'messages', 'input', 'micBtn'].map(key => [key, d.createElement(key === 'input' ? 'textarea' : 'div')]));
-  for (const el of Object.values(dom)) d.body.appendChild(el);
-  const mql = { matches: false, addEventListener: (_, fn) => mediaListeners.add(fn), removeEventListener: (_, fn) => mediaListeners.delete(fn) };
-  const calls = { settings: 0, models: 0, newSession: 0, history: 0, mic: 0 };
-  const app = mountAdv(dom, {
-    controller, audio, clock,
-    getSession: () => active, voiceEnabled: () => voiceEnabled,
-    getCharacter: () => character, ImageClass: Image,
-    loadPortrait: options.loadPortrait || (async () => null),
-    raf: fn => { frames.set(++frameId, fn); return frameId; }, cancelRaf: id => frames.delete(id),
-    matchMedia: () => mql, viewport,
-    saveSettings: patch => { Object.assign(active.settings, patch); },
-    onSettings: () => { calls.settings++; }, onModelSettings: () => { calls.models++; },
-    onNewSession: () => { calls.newSession++; }, onMic: () => { calls.mic++; },
-    subscribeOverlay: fn => { overlayChange = fn; return () => { overlayChange = null; }; },
-    subscribe: fn => { subscription = fn; return () => { subscription = null; }; },
-  });
-  t.after(() => app.unmount());
-  const emit = (type, event) => { for (const fn of [...listeners.get(type) || []]) fn(event); };
-  const start = (id = 'turn_0') => {
-    controller.busy = true;
-    const userMessage = { id: 'user_0', role: 'user', content: '问题', recording: 'keep' };
-    active.messages.push(userMessage);
-    emit('turnstart', { originId: active.id, assistantMessage: { id }, userMessage });
-    return userMessage;
-  };
-  return { app, controller, calls, emit, start, active };
-}
-
 test('needsModelSettings considers empty_reply a model setting issue', () => {
-  assert.equal(needsModelSettings('任何信息', 'empty_reply'), true);
-  assert.equal(needsModelSettings('模型把生成长度用完了，却没有写出回复', null), false);
-  assert.equal(needsModelSettings('模型这次没有返回内容。请点「重新发送」再试；仍失败请检查「对话模型」设置。', null), false);
-  assert.equal(needsModelSettings('任何信息', 'EMPTY_REPLY'), true);
-  assert.equal(needsModelSettings('任何信息', 'EMPTY_REPLY_LENGTH_LIMIT'), true);
+  for (const [text, code, expected] of [
+    ['任何信息', 'empty_reply', true],
+    ['模型把生成长度用完了，却没有写出回复', null, false],
+    ['模型这次没有返回内容。请点「重新发送」再试；仍失败请检查「对话模型」设置。', null, false],
+    ['任何信息', 'EMPTY_REPLY', true],
+    ['任何信息', 'EMPTY_REPLY_LENGTH_LIMIT', true],
+  ]) assert.equal(needsModelSettings(text, code), expected);
 });
 
-test('ADV textbox displays empty_reply with 重新发送 and 去设置 actions', t => {
-  const h = setup(t);
-  const userMessage = h.start('turn_empty');
+test('ADV textbox displays empty_reply with 重新发送 and 去设置 actions', async t => {
+  const calls = [];
+  const h = setup(t, { callbacks: { openGlobalSettings: tab => calls.push(['global', tab]), openSessionSettings: () => calls.push(['session']) } });
+  h.app.sendMessage('问题');
   const errorReason = '模型这次没有返回任何内容，可以重新发送或换个模型试试。';
-  userMessage.failed = { error: errorReason, code: 'empty_reply' };
-  h.controller.busy = false;
-  h.emit('error', { originId: h.active.id, error: errorReason, kind: 'empty_reply', code: 'empty_reply' });
-  assert.equal(h.app.player.state, 'error');
-  assert.ok(h.app.stage.stage.querySelector('.adv-error-message').textContent.includes(errorReason));
-
-  const actions = h.app.stage.stage.querySelector('.adv-error-actions').children;
-  assert.equal(actions.length, 2);
-  assert.equal(actions[0].textContent, '重新发送');
-  assert.equal(actions[1].textContent, '去设置');
-
-  actions[0].click();
-  assert.equal(h.controller.retried.length, 1);
-  assert.equal(h.controller.retried[0], userMessage);
-
+  await h.stream.requests[0].event('error', { error: errorReason, kind: 'empty_reply', error_code: 'empty_reply' });
+  const user = h.getActive().messages[0];
+  assert.deepEqual(user.failed, { error: errorReason, code: 'empty_reply' });
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.ok(h.dom.advRoot.querySelector('.adv-error-message').textContent.includes(errorReason));
+  const actions = h.dom.advRoot.querySelector('.adv-error-actions').children;
+  assert.deepEqual(actions.map(action => action.textContent), ['重新发送', '去设置']);
   actions[1].click();
-  assert.equal(h.calls.models, 1);
+  assert.deepEqual(calls, [['global', 'models']]);
+  actions[0].click();
+  assert.equal(h.stream.requests.length, 2, '重新发送 retries the failed question');
+  assert.deepEqual(h.getActive().messages, [user]);
 });
 
-test('provider editor loads and saves 思考强度, defaulting only new Gemini to low', async t => {
-  const { initGlobalSettings, loadProviders, onProviderChange, handleActivateProvider, handleProviderTest } =
-    await import('../frontend/src/controllers/global_settings.js');
+const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+
+// A provider form on a fresh fake document; restores fetch afterwards.
+function providerForm(t, fetchImpl) {
   const d = fakeDocument();
   globalThis.document = d;
   const dom = Object.fromEntries(['gProvider', 'gReasoningEffort', 'gProviderActivate', 'gProviderTest',
     'gProviderTestResult', 'gBaseUrl', 'gChatModel', 'gApiKey'].map(key => [key, d.createElement('input')]));
   const previousFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = previousFetch; });
+  globalThis.fetch = fetchImpl;
+  settingsModule.initGlobalSettings(dom);
+  return dom;
+}
+
+test('provider editor loads and saves 思考强度, defaulting only new Gemini to low', async t => {
+  const { loadProviders, onProviderChange, handleActivateProvider, handleProviderTest } = settingsModule;
   let providers = [], saved, tested;
-  const response = data => ({ ok: true, status: 200, json: async () => data });
-  globalThis.fetch = async (url, options = {}) => {
-    if (url === '/api/providers/test') {
-      tested = JSON.parse(options.body);
-      return response({ success: true, message: 'ok' });
-    }
+  const dom = providerForm(t, async (url, options = {}) => {
+    if (url === '/api/providers/test') { tested = JSON.parse(options.body); return response({ success: true, message: 'ok' }); }
     if (url.endsWith('/activate')) return response({ active_provider: providers[0] });
     if (options.method === 'POST') {
       saved = JSON.parse(options.body); providers = [{ ...saved, api_key: '****' }];
       return response({ provider: saved });
     }
     return response({ providers, presets: BUILTIN_PRESETS });
-  };
-  initGlobalSettings(dom);
+  });
   dom.gProvider.value = 'gemini';
   await loadProviders();
   assert.equal(dom.gReasoningEffort.value, 'low');
@@ -209,22 +125,9 @@ test('provider editor loads and saves 思考强度, defaulting only new Gemini t
 });
 
 test('presetOrder and provider dropdown places moonshot before custom', async t => {
-  const { initGlobalSettings, loadProviders } = await import('../frontend/src/controllers/global_settings.js');
-  const d = fakeDocument();
-  globalThis.document = d;
-  const dom = Object.fromEntries(['gProvider', 'gReasoningEffort', 'gProviderActivate', 'gProviderTest',
-    'gProviderTestResult', 'gBaseUrl', 'gChatModel', 'gApiKey'].map(key => [key, d.createElement('input')]));
-  const previousFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = previousFetch; });
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ providers: [], presets: BUILTIN_PRESETS }),
-  });
-  initGlobalSettings(dom);
-  await loadProviders();
+  const dom = providerForm(t, async () => response({ providers: [], presets: BUILTIN_PRESETS }));
+  await settingsModule.loadProviders();
   const optionValues = dom.gProvider.children.map(opt => opt.value);
-  assert.ok(optionValues.includes('moonshot'), 'moonshot must be in provider options');
   const moonshotIndex = optionValues.indexOf('moonshot');
   const customIndex = optionValues.indexOf('custom');
   assert.ok(moonshotIndex !== -1 && customIndex !== -1 && moonshotIndex < customIndex, 'moonshot must precede custom');
@@ -261,7 +164,7 @@ test('empty_reply travels through SSE and conversation to a retryable inline fai
 });
 
 async function setupProviderFooter(t, { confirmActivation = true } = {}) {
-  const settings = await import('../frontend/src/controllers/global_settings.js');
+  const settings = settingsModule;
   const previousDocument = globalThis.document, previousFetch = globalThis.fetch;
   const d = fakeDocument();
   globalThis.document = d;
@@ -275,12 +178,9 @@ async function setupProviderFooter(t, { confirmActivation = true } = {}) {
   let providers = [{ id: 'openai', name: 'OpenAI', api_key: '****',
     api_base_url: 'https://api.openai.com/v1', chat_model: 'gpt-test', is_active: true }];
   let failure = '';
-  const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url, method: options.method || 'GET', body: options.body && JSON.parse(options.body) });
-    if (options.method === 'POST' && url === failure) {
-      return response({ detail: '测试服务拒绝保存，请检查配置' }, 400);
-    }
+    if (options.method === 'POST' && url === failure) return response({ detail: '测试服务拒绝保存，请检查配置' }, 400);
     if (url === '/api/providers') {
       if (options.method === 'POST') {
         providers = [{ ...JSON.parse(options.body), api_key: '****' }];
@@ -329,18 +229,23 @@ test('save-and-activate saves an edited API key and activates the model', async 
   assert.equal(h.dom.gApiKey.value, '', 'successful save must clear pending API key input');
 });
 
-test('provider confirmation verifies a lost non-secret save without resending it', async t => {
-  const h = await setupProviderFooter(t);
+// The provider POST reaches the server but its answer is lost; readBack serves GET /api/providers/openai.
+function loseProviderPostAnswer({ readBack = false } = {}) {
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
-    if (url === '/api/providers/openai') {
+    if (readBack && url === '/api/providers/openai') {
       const listed = await (await fetch('/api/providers')).json();
-      return { ok: true, status: 200, json: async () => ({ provider: listed.providers[0] }) };
+      return response({ provider: listed.providers[0] });
     }
     const result = await fetch(url, options);
     if (url === '/api/providers' && options.method === 'POST') throw new TypeError('Failed to fetch');
     return result;
   };
+}
+
+test('provider confirmation verifies a lost non-secret save without resending it', async t => {
+  const h = await setupProviderFooter(t);
+  loseProviderPostAnswer({ readBack: true });
   h.edit('gChatModel', 'saved-before-disconnect');
   await h.settings.handleActivateProvider();
   assert.equal(h.writes().length, 1);
@@ -351,12 +256,7 @@ test('provider confirmation verifies a lost non-secret save without resending it
 
 test('provider confirmation retains a new key when the write outcome is unknown', async t => {
   const h = await setupProviderFooter(t);
-  const fetch = globalThis.fetch;
-  globalThis.fetch = async (url, options = {}) => {
-    const result = await fetch(url, options);
-    if (url === '/api/providers' && options.method === 'POST') throw new TypeError('Failed to fetch');
-    return result;
-  };
+  loseProviderPostAnswer();
   h.edit('gApiKey', 'synthetic-unknown-key');
   await h.settings.handleActivateProvider();
   assert.equal(h.writes().length, 1);
@@ -421,16 +321,18 @@ test('switching providers clears model edits', async t => {
   assert.equal(h.writes()[0].body.api_key, undefined);
 });
 
-function holdModelRequest(t, matches) {
+// Holds the first matching request (before it is sent, or after its answer with afterResponse) until release().
+function holdModelRequest(t, matches, { afterResponse = false } = {}) {
   const fetch = globalThis.fetch;
   let entered, release, held = false;
   const started = new Promise(resolve => { entered = resolve; });
   const waiting = new Promise(resolve => { release = resolve; });
   globalThis.fetch = async (url, options = {}) => {
-    if (!held && matches(url, options)) {
-      held = true; entered(); await waiting;
-    }
-    return fetch(url, options);
+    const hold = !held && matches(url, options);
+    if (hold) held = true;
+    const result = afterResponse ? await fetch(url, options) : undefined;
+    if (hold) { entered(); await waiting; }
+    return afterResponse ? result : fetch(url, options);
   };
   t.after(release);
   return { started, release };
@@ -533,22 +435,11 @@ test('model draft reset-to-default URL participates in provider saving', async t
 
 test('model draft ignores a stale provider response after a newer save', { timeout: 3000 }, async t => {
   const h = await setupProviderFooter(t);
-  const fetch = globalThis.fetch;
-  let release, entered, first = true;
-  const started = new Promise(resolve => { entered = resolve; });
-  const blocked = new Promise(resolve => { release = resolve; });
-  t.after(release);
-  globalThis.fetch = async (url, options = {}) => {
-    const response = await fetch(url, options);
-    if (first && url === '/api/providers' && !options.method) {
-      first = false; entered(); await blocked;
-    }
-    return response;
-  };
-  const oldRefresh = h.settings.loadProviders(); await started;
+  const gate = holdModelRequest(t, (url, options) => url === '/api/providers' && !options.method, { afterResponse: true });
+  const oldRefresh = h.settings.loadProviders(); await gate.started;
   h.edit('gChatModel', 'newer-saved-model');
   await h.settings.handleActivateProvider();
-  release(); await oldRefresh;
+  gate.release(); await oldRefresh;
   assert.equal(h.settings.getCurrentActiveProvider().chat_model, 'newer-saved-model');
   assert.equal(h.dom.gChatModel.value, 'newer-saved-model');
 });

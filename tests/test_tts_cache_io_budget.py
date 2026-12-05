@@ -1,5 +1,3 @@
-"""Exercise public cache consumers without full-file reads or unbounded retention."""
-
 import asyncio
 import builtins
 from contextlib import aclosing
@@ -17,8 +15,6 @@ from galgame2voice.services.tts_service import TtsService
 
 
 class FaultyCacheReader:
-    """Inject a read failure around a real file, keeping real close/stat behavior."""
-
     def __init__(self, handle, failure, *, fail_after=1):
         self.handle, self.failure, self.fail_after = handle, failure, fail_after
         self.reads = 0

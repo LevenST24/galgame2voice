@@ -1,10 +1,3 @@
-"""Once the reply text is final, a stalled voice job must not hide that fact.
-
-The stream sends one ``progress`` frame with stage ``voice`` after the last
-line, while that line's audio is still being made, so the client can open the
-input box early. A reply that fails in the model sends no such frame.
-"""
-
 import asyncio
 import json
 import re
@@ -46,8 +39,6 @@ class _TwoLines:
 
 
 class _SlowLastLineTts:
-    """Speaks the first line at once and takes a while over every later one."""
-
     def __init__(self, directory, delay: float = 1.0) -> None:
         self.audio_dir = directory
         self.delay = delay

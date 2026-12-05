@@ -1,9 +1,8 @@
-"""Status and restart operations must refer to the configured engine endpoint."""
-
-import ast
 import asyncio
+from contextlib import closing
+import subprocess
+import sys
 import threading
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -76,6 +75,13 @@ async def test_rejected_restart_preserves_confirmed_models(owned_engine, monkeyp
     assert caught.value.status_code == 409
     assert client.active_profile is profile
     assert client.models_unchanged()
+
+
+_real_sleep = asyncio.sleep
+
+
+async def _fast_sleep(delay):
+    await _real_sleep(0 if delay == 0.25 else delay)
 
 
 @pytest.fixture
@@ -313,14 +319,9 @@ async def test_busy_new_port_preserves_the_owned_engine_at_the_old_address(owned
         precision()
         return "cpu", False, "request"
 
-    sleep = asyncio.sleep
-
-    async def fast_sleep(delay):
-        await sleep(0 if delay == 0.25 else delay)
-
     monkeypatch.setattr(health, "resolve_effective_sovits_endpoint", resolve)
     monkeypatch.setattr(health, "_apply_sovits_precision_config", apply_precision)
-    monkeypatch.setattr(health.asyncio, "sleep", fast_sleep)
+    monkeypatch.setattr(health.asyncio, "sleep", _fast_sleep)
     monkeypatch.setattr(run_server, "is_port_in_use", lambda *args: True)
     terminate, spawn = MagicMock(), MagicMock()
     monkeypatch.setattr(run_server, "terminate_process_tree", terminate)
@@ -353,12 +354,7 @@ async def test_restart_abort_after_stopping_owned_process_clears_launch_and_does
 
     monkeypatch.setattr(health, "_apply_sovits_precision_config", AsyncMock(return_value=("cpu", False, "test")))
 
-    sleep = asyncio.sleep
-
-    async def fast_sleep(delay):
-        await sleep(0 if delay == 0.25 else delay)
-
-    monkeypatch.setattr(health.asyncio, "sleep", fast_sleep)
+    monkeypatch.setattr(health.asyncio, "sleep", _fast_sleep)
 
     if failure_mode == "port_busy":
         monkeypatch.setattr(run_server, "is_port_in_use", lambda port, host=None: True)
@@ -384,20 +380,11 @@ async def test_restart_abort_after_stopping_owned_process_clears_launch_and_does
 @pytest.mark.asyncio
 @pytest.mark.parametrize("port_frees_later", [False, True])
 async def test_restart_when_old_engine_is_slow_to_exit_waits_for_the_port(owned_engine, monkeypatch, port_frees_later):
-    # A large model can take longer than 3s to unload; that used to surface as a 500
-    # telling the user to check the folder is writable or to pick the engine again.
-    import subprocess
-
     endpoint, proc = owned_engine
     proc.wait = MagicMock(side_effect=subprocess.TimeoutExpired("engine", 3))
     monkeypatch.setattr(run_server, "terminate_process_tree", lambda pid: None)
     monkeypatch.setattr(health, "_apply_sovits_precision_config", AsyncMock(return_value=("cpu", False, "test")))
-    sleep = asyncio.sleep
-
-    async def fast_sleep(delay):
-        await sleep(0 if delay == 0.25 else delay)
-
-    monkeypatch.setattr(health.asyncio, "sleep", fast_sleep)
+    monkeypatch.setattr(health.asyncio, "sleep", _fast_sleep)
     checks = iter([True, True, False] if port_frees_later else [True] * 64)
     monkeypatch.setattr(run_server, "is_port_in_use", lambda *args: next(checks))
     next_proc = MagicMock(pid=5678)
@@ -574,42 +561,19 @@ async def test_saving_remote_sovits_url_unlinks_pid_under_settings_project_root_
 
 @pytest.mark.asyncio
 async def test_restart_local_engine_uses_settings_project_root_for_pid_cache_and_logs(
-    tmp_path, monkeypatch
+    owned_engine, tmp_path, monkeypatch
 ):
-    import sys
-
+    _, old_proc = owned_engine
     launcher_root = tmp_path / "launcher"
     custom_root = tmp_path / "custom_project_root"
     launcher_root.mkdir()
     (custom_root / "data").mkdir(parents=True)
-
-    engine_dir = tmp_path / "engine"
-    engine_dir.mkdir()
-    (engine_dir / "api_v2.py").write_text("# synthetic entrypoint, never executed", encoding="utf-8")
-    (engine_dir / "GPT_SoVITS" / "configs").mkdir(parents=True)
-    (engine_dir / "GPT_SoVITS" / "configs" / "tts_infer.yaml").write_text("custom:\n  device: cuda\n  is_half: true\n")
-    (engine_dir / "GPT_SoVITS" / "pretrained_models" / "chinese-hubert-base").mkdir(parents=True)
-    (custom_root / "data" / "sovits_dir.txt").write_text(str(engine_dir), encoding="utf-8")
-
+    (custom_root / "data" / "sovits_dir.txt").write_text(str(tmp_path / "engine"), encoding="utf-8")
     (launcher_root / "gptsovits.pid").write_text("9999", encoding="utf-8")
     (custom_root / "gptsovits.pid").write_text("1234", encoding="utf-8")
-
     monkeypatch.setattr(get_settings(), "project_root", custom_root)
     monkeypatch.setattr(run_server, "PROJECT_ROOT", launcher_root)
-
-    endpoint = parse_sovits_endpoint("http://127.0.0.1:19230", source="db")
-    old_proc = MagicMock(pid=1234)
-    old_proc.poll.return_value = None
-    monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_PROC", old_proc)
-    monkeypatch.setattr(
-        run_server,
-        "_SPAWNED_SOVITS_LAUNCH",
-        EngineLaunch(old_proc, endpoint.host, endpoint.port, "cpu", False),
-    )
     monkeypatch.setattr(run_server, "_SPAWNED_SOVITS_STARTED_AT", 1.0)
-    monkeypatch.setattr(health, "_engine_restart_lock", threading.Lock())
-    monkeypatch.setattr(health, "_engine_restart_target", None, raising=False)
-    monkeypatch.setattr(health, "resolve_effective_sovits_endpoint", AsyncMock(return_value=endpoint))
     monkeypatch.setattr(health, "_apply_sovits_precision_config", AsyncMock(return_value=("cpu", False, "test")))
     monkeypatch.setattr(run_server, "is_port_in_use", lambda *args: False)
 
@@ -622,7 +586,6 @@ async def test_restart_local_engine_uses_settings_project_root_for_pid_cache_and
     monkeypatch.setattr(run_server, "write_sovits_yaml_config", lambda *args, **kwargs: None)
     monkeypatch.setattr(run_server, "setup_windows_job_object", lambda: None)
     monkeypatch.setattr(run_server, "assign_process_to_job", lambda _: False)
-
     new_proc = MagicMock(pid=5678)
     new_proc.poll.return_value = None
     monkeypatch.setattr(run_server.subprocess, "Popen", MagicMock(return_value=new_proc))
@@ -651,34 +614,17 @@ def test_find_custom_voice_ref_audio_does_not_fallback_to_launcher_project_root(
     ghost.write_bytes(b"not-a-real-wav")
 
     db_file = custom_root / "data" / "galgame2voice.db"
-    conn = sqlite3.connect(db_file)
-    try:
+    with closing(sqlite3.connect(db_file)) as conn, conn:
+        conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, active_voice_profile_id INTEGER)")
         conn.execute(
-            "CREATE TABLE settings (id INTEGER PRIMARY KEY, active_voice_profile_id INTEGER)"
+            "CREATE TABLE voice_profiles (id INTEGER PRIMARY KEY, ref_audio_path TEXT, prompt_text TEXT,"
+            " prompt_lang TEXT, is_default INTEGER NOT NULL DEFAULT 0)"
         )
+        conn.execute("INSERT INTO settings (id, active_voice_profile_id) VALUES (1, 1)")
         conn.execute(
-            """
-            CREATE TABLE voice_profiles (
-                id INTEGER PRIMARY KEY,
-                ref_audio_path TEXT,
-                prompt_text TEXT,
-                prompt_lang TEXT,
-                is_default INTEGER NOT NULL DEFAULT 0
-            )
-            """
+            "INSERT INTO voice_profiles (id, ref_audio_path, prompt_text, prompt_lang, is_default)"
+            " VALUES (1, 'audio/ghost_ref.wav', 'テスト', 'ja', 0)"
         )
-        conn.execute(
-            "INSERT INTO settings (id, active_voice_profile_id) VALUES (1, 1)"
-        )
-        conn.execute(
-            """
-            INSERT INTO voice_profiles (id, ref_audio_path, prompt_text, prompt_lang, is_default)
-            VALUES (1, 'audio/ghost_ref.wav', 'テスト', 'ja', 0)
-            """
-        )
-        conn.commit()
-    finally:
-        conn.close()
 
     from galgame2voice.utils import audio_spec
 
@@ -686,8 +632,6 @@ def test_find_custom_voice_ref_audio_does_not_fallback_to_launcher_project_root(
     monkeypatch.setattr(audio_spec, "_PROJECT_ROOT", launcher_root)
     monkeypatch.chdir(launcher_root)
     settings = get_settings()
-    # The autouse fixture points DATA_DIR_NAME at an absolute scratch directory.
-    # Pin the data folder name so db_path stays under the configured project root.
     monkeypatch.setattr(settings, "project_root", custom_root)
     monkeypatch.setattr(settings, "data_dir_name", "data")
     assert settings.db_path == db_file
@@ -729,54 +673,3 @@ def test_calibrate_and_cleanup_use_configured_project_root_and_clear_supervisor_
     assert run_server._SPAWNED_SOVITS_STARTED_AT is None
     assert not (custom_root / "gptsovits.pid").exists()
     assert (launcher_root / "gptsovits.pid").read_text(encoding="utf-8") == "1111"
-
-
-def _is_scripts_module(name: str) -> bool:
-    return name == "scripts" or name.startswith("scripts.")
-
-
-def _dynamic_scripts_import(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    is_import_module = (
-        isinstance(func, ast.Name) and func.id in {"__import__", "import_module"}
-    ) or (
-        isinstance(func, ast.Attribute)
-        and func.attr == "import_module"
-        and isinstance(func.value, ast.Name)
-        and func.value.id == "importlib"
-    )
-    if not is_import_module:
-        return False
-    candidates = list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg == "name"]
-    return any(
-        isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_scripts_module(arg.value)
-        for arg in candidates
-    )
-
-
-def _scripts_reverse_import_lines(source: str) -> list[int]:
-    tree = ast.parse(source)
-    lines: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any(_is_scripts_module(alias.name) for alias in node.names):
-                lines.append(node.lineno)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level == 0 and node.module and _is_scripts_module(node.module):
-                lines.append(node.lineno)
-        elif _dynamic_scripts_import(node):
-            lines.append(node.lineno)
-    return lines
-
-
-def test_galgame2voice_package_has_no_reverse_imports_from_scripts():
-    package_root = Path(__file__).resolve().parents[1] / "galgame2voice"
-    offenders: list[str] = []
-    for py_file in sorted(package_root.rglob("*.py")):
-        source = py_file.read_text(encoding="utf-8")
-        for line in _scripts_reverse_import_lines(source):
-            relative = py_file.relative_to(package_root.parent)
-            offenders.append(f"{relative}:{line}")
-    assert offenders == [], f"galgame2voice must not import scripts: {offenders}"

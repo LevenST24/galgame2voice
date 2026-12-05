@@ -22,5 +22,5 @@
 
 `tests/test_conversation.mjs` 与 `tests/test_adv_app.mjs` 分别覆盖事件补齐、去重、身份、
 请求串行、日文保存以及舞台与文本框的集成播放；
-`tests/test_chat_commit_cancellation.py` 和 `tests/test_chat_session_deletion_race.py`
+`tests/test_stream_shutdown.py` 和 `tests/test_chat_session_deletion_race.py`
 分别覆盖提交边界的取消、回滚和会话删除、清空、同 ID 重建的竞争。

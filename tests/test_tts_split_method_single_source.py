@@ -1,5 +1,3 @@
-"""Regression tests for single-source default text_split_method resolution across pipeline, service, options, and cache."""
-
 from __future__ import annotations
 
 import io
@@ -20,40 +18,25 @@ from galgame2voice.services.tts_service import TtsService
 
 
 def _make_audible_wav_bytes(duration_sec: float = 0.2, sample_rate: int = 32000) -> bytes:
-    """Generates non-silent 16-bit PCM mono WAV bytes passing wav_is_silent."""
     buf = io.BytesIO()
     n_frames = int(sample_rate * duration_sec)
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(sample_rate)
-        frames = bytearray()
-        for i in range(n_frames):
-            val = int(3000 * (1 if (i // 100) % 2 == 0 else -1))
-            frames.extend(struct.pack("<h", val))
-        w.writeframes(frames)
+        w.writeframes(b"".join(struct.pack("<h", 3000 if (i // 100) % 2 == 0 else -3000) for i in range(n_frames)))
     return buf.getvalue()
 
 
 class _CapturingMockServer:
-    """Minimal GPT-SoVITS mock server recording /tts request JSON payloads."""
-
     def __init__(self) -> None:
         self.tts_payloads: list[dict[str, Any]] = []
         self._wav = _make_audible_wav_bytes()
 
-    async def handle_request(
-        self,
-        method: str,
-        path: str,
-        json_data: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> httpx.Response:
+    async def handle_request(self, method, path, json_data=None, params=None) -> httpx.Response:
         if path == "/tts":
             self.tts_payloads.append(dict(json_data or {}))
             return httpx.Response(200, content=self._wav)
-        if path in ("/set_gpt_weights", "/set_sovits_weights"):
-            return httpx.Response(200, json={"status": "ok"})
         return httpx.Response(200, json={"status": "ok"})
 
 
@@ -64,11 +47,9 @@ async def tts_stack(tmp_path, monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db_path))
     await init_db(db_path)
 
-    ref_wav = tmp_path / "ref.wav"
+    ref_wav, gpt_ckpt, sovits_pth = tmp_path / "ref.wav", tmp_path / "model.ckpt", tmp_path / "model.pth"
     ref_wav.write_bytes(_make_audible_wav_bytes(duration_sec=3.5))
-    gpt_ckpt = tmp_path / "model.ckpt"
     gpt_ckpt.write_bytes(b"gpt")
-    sovits_pth = tmp_path / "model.pth"
     sovits_pth.write_bytes(b"sovits")
 
     server = _CapturingMockServer()
@@ -79,14 +60,9 @@ async def tts_stack(tmp_path, monkeypatch):
     service = TtsService(client=client, cache_manager=cache, audio_dir=tmp_path)
 
     profile_opts = {
-        "_pre_resolved": True,
-        "voice_profile_id": 1,
-        "gpt_weights_path": str(gpt_ckpt),
-        "sovits_weights_path": str(sovits_pth),
-        "ref_audio_path": str(ref_wav),
-        "prompt_text": "こんにちは。",
-        "prompt_lang": "ja",
-        "text_lang": "ja",
+        "_pre_resolved": True, "voice_profile_id": 1, "gpt_weights_path": str(gpt_ckpt),
+        "sovits_weights_path": str(sovits_pth), "ref_audio_path": str(ref_wav),
+        "prompt_text": "こんにちは。", "prompt_lang": "ja", "text_lang": "ja",
     }
 
     yield service, cache, server, client, profile_opts
@@ -98,20 +74,10 @@ async def tts_stack(tmp_path, monkeypatch):
 
 def _canonical_split_from_cache(opts: dict[str, Any], clean_text: str) -> str:
     prof_fields = {
-        "voice_profile_id": 1,
-        "gpt_weights": "model.ckpt",
-        "sovits_weights": "model.pth",
-        "ref_audio": "ref.wav",
-        "prompt_text": "こんにちは。",
-        "prompt_lang": "ja",
-        "text_lang": "ja",
+        "voice_profile_id": 1, "gpt_weights": "model.ckpt", "sovits_weights": "model.pth", "ref_audio": "ref.wav",
+        "prompt_text": "こんにちは。", "prompt_lang": "ja", "text_lang": "ja",
     }
     return _build_canonical_params_dict(opts, prof_fields, clean_text)["text_split_method"]
-
-
-# ============================================================================
-# Bug 1: Explicit None / "" / whitespace must not leak "None" / "" to /tts
-# ============================================================================
 
 
 @pytest.mark.parametrize("empty_value", [None, "", "   "])
@@ -146,11 +112,6 @@ def test_bug1_resolve_tts_options_never_emits_none_or_blank(key, empty_value):
     assert resolved["text_split_method"] not in ("None", "", "   ")
 
 
-# ============================================================================
-# Bug 2: Long stage directions (>80 raw, <=80 normalized) must select cut0
-# ============================================================================
-
-
 @pytest.mark.asyncio
 async def test_bug2_long_stage_directions_with_short_dialogue_unifies_on_cut0_and_shares_cache(tts_stack):
     service, cache, server, _client, profile_opts = tts_stack
@@ -179,11 +140,6 @@ async def test_bug2_long_stage_directions_with_short_dialogue_unifies_on_cut0_an
     assert len(server.tts_payloads) == 1, "plain dialogue failed to reuse cut0 cache entry from stage-cue line"
 
 
-# ============================================================================
-# Bug 3 & Full Consistency Matrix across Pipeline / Service / Cache / Options
-# ============================================================================
-
-
 @pytest.mark.parametrize(
     "text,clean_text,options,expected_split",
     [
@@ -206,13 +162,7 @@ async def test_bug2_long_stage_directions_with_short_dialogue_unifies_on_cut0_an
         ("あ" * 10, "あ" * 10, {"how_to_cut": " Cut4 "}, "cut4"),
     ],
 )
-def test_matrix_three_sites_agree_on_text_split_method(
-    text: str,
-    clean_text: str,
-    options: dict[str, Any],
-    expected_split: str,
-    tmp_path,
-):
+def test_matrix_three_sites_agree_on_text_split_method(text, clean_text, options, expected_split, tmp_path):
     dummy_service = TtsService(
         client=GptSovitsClient(base_url="http://127.0.0.1:19880"),
         cache_manager=TtsCacheManager(cache_dir=tmp_path / "c", db_path=str(tmp_path / "m.db")),
@@ -220,18 +170,17 @@ def test_matrix_three_sites_agree_on_text_split_method(
     )
     pipeline = TtsStreamPipeline(tts_service=dummy_service, generation_id="gen-matrix")
 
-    pipe_res = pipeline.prepare_chunk_options(dict(options), None, 0, text)["text_split_method"]
-    svc_res = dummy_service._sanitize_dynamic_voice_options(dict(options), text=text)["text_split_method"]
-    cache_res = _canonical_split_from_cache(dict(options), clean_text)
-
-    assert pipe_res == expected_split
-    assert svc_res == expected_split
-    assert cache_res == expected_split
+    assert pipeline.prepare_chunk_options(dict(options), None, 0, text)["text_split_method"] == expected_split
+    assert dummy_service._sanitize_dynamic_voice_options(dict(options), text=text)["text_split_method"] == expected_split
+    assert _canonical_split_from_cache(dict(options), clean_text) == expected_split
 
 
-def test_resolve_tts_options_alias_precedence_and_normalization():
-    assert resolve_tts_options({"text_split_method": "", "cut_option": "cut3", "how_to_cut": "cut1"})["text_split_method"] == "cut3"
-    assert resolve_tts_options({"text_split_method": None, "cut_option": "  ", "how_to_cut": "cut1"})["text_split_method"] == "cut1"
-    assert resolve_tts_options({"how_to_cut": "cut1", "cut_option": "cut3"})["text_split_method"] == "cut3"
-    assert resolve_tts_options({"text_split_method": " CUT4 ", "cut_option": "cut3", "how_to_cut": "cut1"})["text_split_method"] == "cut4"
-    assert resolve_tts_options({"preset": "balanced", "text_split_method": None})["text_split_method"] == "cut5"
+@pytest.mark.parametrize("options,expected", [
+    ({"text_split_method": "", "cut_option": "cut3", "how_to_cut": "cut1"}, "cut3"),
+    ({"text_split_method": None, "cut_option": "  ", "how_to_cut": "cut1"}, "cut1"),
+    ({"how_to_cut": "cut1", "cut_option": "cut3"}, "cut3"),
+    ({"text_split_method": " CUT4 ", "cut_option": "cut3", "how_to_cut": "cut1"}, "cut4"),
+    ({"preset": "balanced", "text_split_method": None}, "cut5"),
+])
+def test_resolve_tts_options_alias_precedence_and_normalization(options, expected):
+    assert resolve_tts_options(options)["text_split_method"] == expected

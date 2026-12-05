@@ -1,5 +1,3 @@
-"""A reachable engine address does not preserve models across a restart."""
-
 import asyncio
 
 import httpx
@@ -76,7 +74,6 @@ async def test_observed_connection_loss_reloads_same_voice_at_same_address(loade
 
 
 def _install_health_transport(client, handler):
-    """Point health probes at a one-off transport. Caller closes the previous pool."""
     old_pool = client._client
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return old_pool
@@ -84,7 +81,6 @@ def _install_health_transport(client, handler):
 
 @pytest.mark.asyncio
 async def test_refused_control_is_not_retried_on_another_path(loaded_engine):
-    """A refused connection is about the address, so "/" is not probed after it."""
     client, engine, profile = loaded_engine
     original = engine.request
     paths = []
@@ -107,7 +103,6 @@ async def test_refused_control_is_not_retried_on_another_path(loaded_engine):
 
 @pytest.mark.asyncio
 async def test_one_control_protocol_error_keeps_loaded_weights(loaded_engine):
-    """A single stale connection is not an engine restart."""
     client, engine, profile = loaded_engine
     gpt, sovits = client.current_gpt_weights, client.current_sovits_weights
     assert gpt and sovits and client.models_unchanged()
@@ -141,7 +136,6 @@ async def test_one_control_protocol_error_keeps_loaded_weights(loaded_engine):
 
 @pytest.mark.asyncio
 async def test_two_consecutive_connection_errors_still_clear_loaded_weights(loaded_engine):
-    """Two connection failures in a row still mean the engine restarted."""
     client, engine, profile = loaded_engine
     assert client.active_profile is profile
     assert client.current_gpt_weights and client.models_unchanged()

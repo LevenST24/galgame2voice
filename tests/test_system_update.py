@@ -39,18 +39,15 @@ def github(monkeypatch):
 
     Call github(handler) to install the handler; the requests it received are in github.requests.
     """
-
     def serve(handler):
         def record_and_handle(request):
             serve.requests.append(request)
             return handler(request)
-
         monkeypatch.setattr(
             system,
             "create_async_client",
             lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(record_and_handle), **kwargs),
         )
-
     serve.requests = []
     return serve
 
@@ -84,7 +81,6 @@ def local_only(error=None):
     }
 
 
-@pytest.mark.asyncio
 async def test_update_check_and_apply_routes_are_gone(app):
     assert (await get(app, "/api/system/update/check")).status_code == 404
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
@@ -92,29 +88,22 @@ async def test_update_check_and_apply_routes_are_gone(app):
     assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["/api/system/version", "/api/system/version?check_remote=false"])
 async def test_local_version_makes_no_network_or_subprocess_calls(app, monkeypatch, path):
     def forbidden(*args, **kwargs):
         raise AssertionError("the local version read must not reach for the network or spawn a process")
-
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     monkeypatch.setattr(system, "create_async_client", forbidden)
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden)
-
     response = await get(app, path)
-
     assert response.status_code == 200
     assert response.json() == local_only()
 
 
-@pytest.mark.asyncio
 async def test_newer_release_is_reported_with_its_release_page(app, github):
     github(lambda request: release("v99.0.0", published_at="2026-11-10T08:00:00Z"))
-
     response = await get(app, "/api/system/version?check_remote=true")
-
     assert response.status_code == 200
     assert [str(request.url) for request in github.requests] == [LATEST_RELEASE_API]
     assert github.requests[0].headers["accept"] == "application/vnd.github+json"
@@ -127,7 +116,6 @@ async def test_newer_release_is_reported_with_its_release_page(app, github):
     }
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tag", "has_update"),
     [
@@ -140,15 +128,12 @@ async def test_newer_release_is_reported_with_its_release_page(app, github):
 )
 async def test_release_tag_is_compared_with_the_running_version(app, github, tag, has_update):
     github(lambda request: release(tag))
-
     data = (await get(app, "/api/system/version?check_remote=true")).json()
-
     assert data["has_update"] is has_update
     assert data["latest_version"] == tag.lstrip("vV")
     assert data["error"] is None
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "html_url",
     [
@@ -160,14 +145,11 @@ async def test_release_tag_is_compared_with_the_running_version(app, github, tag
 )
 async def test_release_page_outside_this_repository_falls_back_to_the_releases_page(app, github, html_url):
     github(lambda request: httpx.Response(200, json={"tag_name": "v99.1.0", "html_url": html_url}))
-
     data = (await get(app, "/api/system/version?check_remote=true")).json()
-
     assert data["has_update"] is True
     assert data["release_url"] == RELEASES_URL
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("handler", "error"),
     [
@@ -185,35 +167,26 @@ async def test_release_page_outside_this_repository_falls_back_to_the_releases_p
 )
 async def test_github_failures_come_back_as_a_chinese_error_not_a_500(app, github, handler, error):
     github(handler)
-
     response = await get(app, "/api/system/version?check_remote=true")
-
     assert response.status_code == 200
     assert response.json() == local_only(error)
 
 
-@pytest.mark.asyncio
 async def test_http_client_that_cannot_be_built_comes_back_as_a_chinese_error_not_a_500(app, monkeypatch):
     def broken_client(**kwargs):
         raise FileNotFoundError("no CA bundle")
-
     monkeypatch.setattr(system, "create_async_client", broken_client)
-
     response = await get(app, "/api/system/version?check_remote=true")
-
     assert response.status_code == 200
     assert response.json() == local_only(NETWORK_ERROR)
 
 
-@pytest.mark.asyncio
 async def test_version_requires_the_console_token_when_auth_is_enabled(monkeypatch):
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
     monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "secret-test-token-1234")
     app = create_app()
-
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get("/api/system/version")).status_code == 401
-
         headers = {"Authorization": "Bearer secret-test-token-1234"}
         response = await client.get("/api/system/version?check_remote=false", headers=headers)
         assert response.status_code == 200

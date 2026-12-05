@@ -18,7 +18,6 @@ P3_SETTINGS = {
 }
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("legacy_value", [False, True, "obsolete"])
 async def test_old_export_with_removed_adv_toggle_imports_without_data_loss(tmp_path, monkeypatch, legacy_value):
     db = tmp_path / "legacy-adv.db"
@@ -84,7 +83,6 @@ def test_background_settings_reject_keys_that_are_not_one_work_slash_id(backgrou
     assert session.settings["advBgTime"] == "day"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("legacy_format", ["legacy", "old", "lines", "bogus"])
 async def test_old_export_with_removed_reply_format_imports_without_data_loss(tmp_path, monkeypatch, legacy_format):
     assert "advReplyFormat" not in SESSION_SETTINGS
@@ -123,7 +121,6 @@ def test_import_drops_invalid_p3_values_preserving_other_settings(key, value):
     assert session.settings["custom"] == {"keep": True}
 
 
-@pytest.mark.asyncio
 async def test_invalid_p3_export_import_round_trip(tmp_path, monkeypatch):
     db = tmp_path / "invalid-values.db"
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db))
@@ -161,7 +158,6 @@ def test_name_whitespace_matches_javascript_trim(name):
     assert session.settings["advPlayerName"] == name
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("grapheme", ["e\u0301", "👩🏽‍💻", "🇨🇳", "\r\n", "한", "क्ष", "क\u093e"])
 async def test_player_name_of_40_graphemes_round_trips(tmp_path, monkeypatch, grapheme):
     name = "P" + grapheme * 39
@@ -176,7 +172,6 @@ async def test_player_name_of_40_graphemes_round_trips(tmp_path, monkeypatch, gr
         assert (await client.get("/api/chat/export")).json()["sessions"][0]["settings"]["advPlayerName"] == name
 
 
-@pytest.mark.asyncio
 async def test_all_p3_settings_survive_backup_export_and_import(tmp_path, monkeypatch):
     db = tmp_path / "p3.db"
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db))
@@ -203,7 +198,6 @@ async def test_all_p3_settings_survive_backup_export_and_import(tmp_path, monkey
             assert copy["settings"][key] == value
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("settings", [[], "invalid", 17, None])
 async def test_backup_rejects_invalid_settings_container_atomically(tmp_path, monkeypatch, settings):
     db = tmp_path / "invalid.db"
