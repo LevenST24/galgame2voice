@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.2.16] - 2026-12-08
 ### Fixed
 - 修复模型用 Markdown 加粗（如「这是**重点**」）或用星号写动作（如「*脸红*笨蛋！」）时，对话框、字幕和「对话记录」里原样显示星号的问题；现在加粗只留文字，星号动作显示成「（脸红）」，「2*3=6」这类算式照常保留。
 - 修复模型写的台词带尾逗号、文字里直接换行、行尾跟着注释、字段之间用了全角逗号、引号或括号没配对，或改用旧版字段名、先单独写一段语音设置时，这一句和后面的台词消失、回复为空，或整段原始 JSON 被显示和朗读的问题；现在这些台词都会正常显示和朗读。
@@ -538,7 +540,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.15...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.16...HEAD
+[3.2.16]: https://github.com/LevenST24/galgame2voice/compare/v3.2.15...v3.2.16
 [3.2.15]: https://github.com/LevenST24/galgame2voice/compare/v3.2.14...v3.2.15
 [3.2.14]: https://github.com/LevenST24/galgame2voice/compare/v3.2.13...v3.2.14
 [3.2.13]: https://github.com/LevenST24/galgame2voice/compare/v3.2.12...v3.2.13
