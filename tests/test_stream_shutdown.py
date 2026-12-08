@@ -17,6 +17,7 @@ from galgame2voice.routers import chat as chat_router
 from galgame2voice.routers.chat import sse_event_formatter
 from galgame2voice.services.chat_pipelines import stream_coordinator
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
+from galgame2voice.services.chat_pipelines.stream_affection import TurnAffectionSettler
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
 from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_service import ChatService
@@ -189,6 +190,9 @@ async def test_teardown_reaps_cancelled_tasks_and_preserves_their_finally(monkey
     coordinator.user_msg = None
     coordinator.turn_store = TurnReplyStore(db_path=None, session_id="test", user_message_id=None)
     coordinator.turn_store.saved = True
+    coordinator.affection = TurnAffectionSettler(
+        affection_service=None, user_id="u", character_id=None, user_text="", character_name="C",
+    )
     monkeypatch.setattr(stream_coordinator, "get_tts_scheduler", lambda: SimpleNamespace(cancel_generation=lambda _: None))
     teardown = None
     try:
