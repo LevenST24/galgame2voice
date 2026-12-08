@@ -15,7 +15,7 @@ from galgame2voice.database.models import MessageCreate
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.routers.chat import sse_event_formatter
-from galgame2voice.services.chat_pipelines import stream_coordinator
+from galgame2voice.services.chat_pipelines import stream_lifecycle
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.stream_affection import TurnAffectionSettler
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
@@ -193,11 +193,11 @@ async def test_teardown_reaps_cancelled_tasks_and_preserves_their_finally(monkey
     coordinator.affection = TurnAffectionSettler(
         affection_service=None, user_id="u", character_id=None, user_text="", character_name="C",
     )
-    monkeypatch.setattr(stream_coordinator, "get_tts_scheduler", lambda: SimpleNamespace(cancel_generation=lambda _: None))
+    monkeypatch.setattr(stream_lifecycle, "get_tts_scheduler", lambda: SimpleNamespace(cancel_generation=lambda _: None))
     teardown = None
     try:
         if watcher_stops_first:
-            await coordinator._watch_cancel(run)
+            await stream_lifecycle.watch_cancel(run)
             await cleanup_started.wait()
         teardown = asyncio.create_task(coordinator._teardown(run))
         await asyncio.wait_for(cleanup_started.wait(), 1)
