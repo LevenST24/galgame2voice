@@ -145,7 +145,7 @@ async def test_turn_reply_repair_roundtrip_business_contract(tmp_path, monkeypat
         stack.push_async_callback(chat_tts_scheduler.aclose)
         chat_tts_cache = TtsCacheManager(cache_dir=cache_dir, db_path=str(db_file))
         stack.push_async_callback(chat_tts_cache.aclose)
-        for target in ("tts_service", "chat_pipelines.stream_coordinator", "tts_scheduler"):
+        for target in ("tts_service", "chat_pipelines.stream_lifecycle", "tts_scheduler"):
             monkeypatch.setattr(f"galgame2voice.services.{target}.get_tts_scheduler", lambda: chat_tts_scheduler)
         engine = SimpleNamespace(calls=[], current_refer_audio=None, current_gpt_weights=None,
                                  current_sovits_weights=None, synthesize=fake_engine_synthesize)
