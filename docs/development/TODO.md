@@ -34,7 +34,7 @@
     - Phase 2（最终收口）：完成全部剩余业务控制器的生命周期解耦，将遥测轮询与硬件诊断卡片渲染抽离至 `TelemetrySettingsController`（`telemetry_settings.js`），引擎精度自动保存/切换/重启及离线缓存清理抽离至 `EngineSettingsController`（`engine_settings.js`），原 Telegram 相关逻辑当时曾拆至 `TelegramSettingsController`（`telegram_settings.js`，现已随 Telegram 功能一并移除）；`global_settings.js` 收敛为纯粹的公共兼容门面与配置草稿协调器；每个控制器实例独立拥有 AbortController、代数守卫与事件解绑；`waitForEngine` 接入 AbortSignal 退出等待且不影响服务端重启；`initSettingsTabs` 与 `initEngineDirectory` 提供清理接口并在重新初始化时彻底释放旧监听器；消除了旧重启全局阻塞新操作、以及重复初始化堆叠监听器的缺陷；全部 17 项真实 Chromium 浏览器回归与 Node 全套回归（含新增 `test_settings_lifecycle_decomposition.mjs`）验证通过。
 
 - [ ] **T05 / P2：缩小流式协调器的职责边界。**
-  - 证据：[`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 曾约 1,263 行（经两阶段拆分后现约 1,080 行），覆盖上游解析、TTS 队列、SSE、快照、拼接、数据库提交和好感度结算。
+  - 证据：[`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 曾约 1,374 行（经五阶段拆分后现约 1,240 行），覆盖上游解析、TTS 队列、SSE、快照、拼接、数据库提交和好感度结算。
   - 工作：优先提取纯粹的快照状态计算和最终持久化策略；统一由现有轮次生命周期拥有任务与清理。先写清完成、截断、取消、断网的终态，再移动代码。
   - 验收：同一轮只保存一次、只结算一次；中断仍保留有效文本和已完整生成的音频；断连任务全部收束；不新增竞争读取 ASGI `receive()` 的任务，也不改变既有音色隔离。
   - 阶段进展：
@@ -42,8 +42,9 @@
     - 第二阶段（[PR #411](https://github.com/LevenST24/galgame2voice/pull/411)）：新增无 I/O 纯函数模块 [`stream_persist_policy.py`](../../galgame2voice/services/chat_pipelines/stream_persist_policy.py) 与单测 [`test_stream_persist_policy.py`](../../tests/test_stream_persist_policy.py)，将四类终态下的落库动作判定（`decide_completion_policy`、`decide_early_exit_policy`、`decide_teardown_policy`、`decide_turn_message_action`）、空回复分类（`classify_empty_completion_error`）、主音频 WAV 拼接计划（`plan_master_audio_url`、`resolve_concat_pause_seconds`）及 `done` 载荷构造（`build_completion_done_event`）从 [`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 中抽离。
     - 第三阶段：新增 [`stream_turn_store.py`](../../galgame2voice/services/chat_pipelines/stream_turn_store.py) 的 `TurnReplyStore` 与单测 [`test_stream_turn_store.py`](../../tests/test_stream_turn_store.py)，把终态数据库读写执行（完整回复 `save_full`、中断回复 `save_partial`、撤回用户消息 `withdraw_user_message`）及“提交落地后才记为已保存、保留回调只触发一次”的守卫状态从协调器中移出。
     - 第四阶段：新增 [`stream_affection.py`](../../galgame2voice/services/chat_pipelines/stream_affection.py) 的 `TurnAffectionSettler` 与单测 [`test_stream_affection.py`](../../tests/test_stream_affection.py)，把好感度执行（`settle`、失败回退 `fallback`）及“已保存的停止回复留给收束阶段只结算一次”的守卫状态从协调器中移出。
+    - 第五阶段：新增 [`stream_lifecycle.py`](../../galgame2voice/services/chat_pipelines/stream_lifecycle.py) 与单测 [`test_stream_lifecycle.py`](../../tests/test_stream_lifecycle.py)，把取消监听（`watch_cancel`）、只请求一次的停止（`request_pipeline_stop`）及断连收束时对取消监听、生产与合成任务的回收等待（`reap_pipeline_tasks`）从协调器中移出；协调器的收束只剩回收任务、保存或撤回未落库的轮次、结算已保留停止回复的好感度三步。
     - 已覆盖验收：以纯函数单测明确了正常完成、异常截断、用户取消与客户端断网四类终态下的有效文本判定、落库/清理/好感度结算策略及已完成单句音频保留/未完成句标 `failed` 规则；委托切换后不新增竞争读取 ASGI `receive()` 的任务，也不改变既有音色隔离。
-    - 剩余未完成：主音频 WAV 拼接执行（`_concat_audio_chunks`）仍在 [`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 内；后台生产、合成与取消监听任务的生命周期及断连收束清理（`_finish_teardown`）尚未从协调器拆出。
+    - 剩余未完成：主音频 WAV 拼接执行（`_concat_audio_chunks`）仍在 [`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 内；后台任务的启动（`_start_subtasks`）仍由协调器负责，因为生产与合成任务就是协调器自身的方法。
 
 - [ ] **T06 / P2：让 SSE 和恢复接口契约可以被前后端共同核验。**
   - 证据：[`ai.js`](../../frontend/src/ai.js)、[`conversation.js`](../../frontend/src/conversation.js)、后端流式协调器及轮次恢复接口分别维护事件名、字段和身份判定。
