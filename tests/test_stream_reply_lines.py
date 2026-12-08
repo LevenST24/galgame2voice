@@ -229,13 +229,14 @@ async def collect_stream(stream):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["_concat_audio_chunks", "metrics", "save_full", "_update_turn_affection"])
+@pytest.mark.parametrize("operation", ["_concat_audio_chunks", "metrics", "save_full", "affection"])
 async def test_cancel_during_success_finalization_keeps_done(coordinator_factory, monkeypatch, operation):
     cancel = asyncio.Event()
     coordinator, _, database = coordinator_factory(zh="A!", ja="one!", cancel_event=cancel)
     owner, name = {
         "metrics": (coordinator.metrics_collector, "record_chat_turn"),
         "save_full": (coordinator.turn_store, "save_full"),
+        "affection": (coordinator.affection, "settle"),
     }.get(operation, (coordinator, operation))
     original = getattr(owner, name)
 
