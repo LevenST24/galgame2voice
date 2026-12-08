@@ -19,9 +19,6 @@ from galgame2voice.adapters.base import (
     configured_reasoning_effort,
     reset_stream_progress_hook,
 )
-from galgame2voice.database import crud
-from galgame2voice.database.commit_hooks import after_commit
-from galgame2voice.database.session import get_db, immediate_transaction
 from galgame2voice.services.affection_service import AffectionService
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.services.metrics_collector import MetricsCollector
@@ -40,7 +37,6 @@ from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
 from .stream_persist_policy import (
-    build_assistant_message_create,
     build_completion_done_event,
     decide_completion_policy,
     decide_early_exit_policy,
@@ -57,7 +53,8 @@ from .stream_snapshot import (
 )
 from .text_pipeline import TextSegmentationPipeline
 from .tts_pipeline import TtsStreamPipeline
-from .turn_persistence import TurnUnavailableError, require_user_turn
+from .stream_turn_store import TurnReplyStore
+from .turn_persistence import TurnUnavailableError
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_coordinator")
 
@@ -196,8 +193,6 @@ class StreamCoordinator:
         on_turn_kept: Callable[[], None] | None = None,
     ) -> None:
         self.adapter = adapter
-        # Runs once the reply is saved, so a withdrawn prompt teaches nothing.
-        self.on_turn_kept = on_turn_kept
         self.reply_format = "lines"
         self.messages = messages
         self.model_name = model_name
@@ -226,14 +221,26 @@ class StreamCoordinator:
         if self.reasoning_effort is None:
             self.reasoning_effort = configured_reasoning_effort(self.adapter)
 
-        self.persisted_assistant: bool = False
-        self.persisted_message_id: int | None = None
+        self.turn_store = TurnReplyStore(
+            db_path=db_path,
+            session_id=session_id,
+            user_message_id=getattr(user_msg, "id", None),
+            on_turn_kept=on_turn_kept,
+        )
         self.acting_menu = acting_menu if acting_menu is not None else getattr(messages, "menu", None)
         self.character_name = (
             character_name
             or getattr(self.active_prof, "name", None)
             or "Character"
         )
+
+    @property
+    def persisted_assistant(self) -> bool:
+        return self.turn_store.saved
+
+    @property
+    def persisted_message_id(self) -> int | None:
+        return self.turn_store.message_id
 
     def _concat_wav(
         self,
@@ -907,52 +914,6 @@ class StreamCoordinator:
                 run.error_seen = True
                 break
 
-    async def _persist_partial_message(
-        self,
-        partial_ch: str | None,
-        partial_ja: str | None,
-        t_start: float,
-        lines: list[dict[str, Any]] | None = None,
-        on_committed: Callable[[], None] | None = None,
-    ) -> None:
-        """Persist the interrupted turn once, before its stream teardown finishes."""
-        try:
-            async with get_db(self.db_path) as conn:
-                async with immediate_transaction(conn):
-                    await require_user_turn(conn, self.session_id, getattr(self.user_msg, "id", None))
-                    stored_message = await crud.add_message(conn, build_assistant_message_create(
-                        session_id=self.session_id, content_chinese=partial_ch, content_japanese=partial_ja,
-                        lines=lines, audio_url="", latency_ms=int((time.perf_counter() - t_start) * 1000),
-                        reply_to_message_id=getattr(self.user_msg, "id", None),
-                    ))
-                    after_commit(conn, lambda: self._mark_persisted(stored_message.id))
-                    if on_committed is not None:
-                        after_commit(conn, on_committed)
-        except TurnUnavailableError:
-            logger.info("Discarded partial reply for deleted or cleared session %s", self.session_id)
-        except Exception as persist_err:
-            logger.warning("Failed to persist partial assistant message: %s", persist_err)
-
-    def _mark_persisted(self, message_id: int) -> None:
-        first = not self.persisted_assistant
-        self.persisted_assistant = True
-        self.persisted_message_id = message_id
-        if first and self.on_turn_kept is not None:
-            try:
-                self.on_turn_kept()
-            except Exception as exc:
-                logger.warning("Post-turn hook failed: %s", exc)
-
-    async def _prune_orphaned_user_message(self) -> None:
-        """Prunes orphaned user message when no meaningful assistant response was generated."""
-        if self.user_msg is not None and getattr(self.user_msg, "id", None):
-            try:
-                async with get_db(self.db_path) as conn:
-                    async with immediate_transaction(conn):
-                        await crud.delete_message(conn, self.user_msg.id)
-            except Exception as prune_err:
-                logger.warning("Failed to prune orphaned user message %s: %s", self.user_msg.id, prune_err)
-
     def _effective_partial_text(self, run: _StreamRun) -> tuple[str, str]:
         final_result = getattr(run, "final_result", None) or {}
         parser = getattr(run, "parser", None)
@@ -1035,11 +996,11 @@ class StreamCoordinator:
 
         if policy["emit_truncated_done"]:
             if policy["db_action"] == "persist_partial":
-                await self._persist_partial_message(
-                    policy["content_chinese"],
-                    policy["content_japanese"],
-                    run.t_start,
+                await self.turn_store.save_partial(
+                    content_chinese=policy["content_chinese"],
+                    content_japanese=policy["content_japanese"],
                     lines=policy["persisted_lines"],
+                    latency_ms=int((time.perf_counter() - run.t_start) * 1000),
                     on_committed=lambda: self._note_kept_reply_affection(run, policy),
                 )
             reply_format = (
@@ -1085,32 +1046,6 @@ class StreamCoordinator:
     def _build_final_tts_params(parser: Any, ai_adaptive_voice: Any) -> dict[str, Any] | None:
         """Constructs final TTS parameter payload from parser attributes if available."""
         return build_final_tts_params(parser, bool(ai_adaptive_voice))
-
-    async def _persist_turn_message(
-        self,
-        full_chinese: str,
-        full_japanese: str,
-        total_audio_url: str,
-        total_latency: int,
-        lines: list[dict[str, Any]] | None = None,
-    ) -> bool:
-        """Persists the assistant message to the database, or prunes orphaned user message if empty."""
-        db_action, has_meaningful_content = decide_turn_message_action(
-            full_chinese=full_chinese, full_japanese=full_japanese,
-        )
-        if db_action == "persist_full":
-            async with get_db(self.db_path) as conn:
-                async with immediate_transaction(conn):
-                    await require_user_turn(conn, self.session_id, getattr(self.user_msg, "id", None))
-                    stored_message = await crud.add_message(conn, build_assistant_message_create(
-                        session_id=self.session_id, content_chinese=full_chinese, content_japanese=full_japanese,
-                        lines=lines, audio_url=total_audio_url, latency_ms=total_latency,
-                        reply_to_message_id=getattr(self.user_msg, "id", None),
-                    ))
-                    after_commit(conn, lambda: self._mark_persisted(stored_message.id))
-        else:
-            await self._prune_orphaned_user_message()
-        return has_meaningful_content
 
     async def _update_turn_affection(
         self,
@@ -1160,7 +1095,7 @@ class StreamCoordinator:
         run.persisted_lines = policy["persisted_lines"]
 
         if policy["abort_empty_reply"]:
-            await self._prune_orphaned_user_message()
+            await self.turn_store.withdraw_user_message()
             run.error_seen = True
             err = EmptyReplyError(policy["empty_error_text"], stopped_on_length=policy["stopped_on_length"])
             yield {"event": "error", "data": chat_error_payload(err)}
@@ -1188,13 +1123,19 @@ class StreamCoordinator:
             tts_generated_chunks=run.tts_generated_chunks,
         )
 
-        has_meaningful_content = await self._persist_turn_message(
-            full_chinese=full_chinese,
-            full_japanese=full_japanese,
-            total_audio_url=total_audio_url,
-            total_latency=total_latency,
-            lines=policy["persisted_lines"],
+        db_action, has_meaningful_content = decide_turn_message_action(
+            full_chinese=full_chinese, full_japanese=full_japanese,
         )
+        if db_action == "persist_full":
+            await self.turn_store.save_full(
+                content_chinese=full_chinese,
+                content_japanese=full_japanese,
+                lines=policy["persisted_lines"],
+                audio_url=total_audio_url,
+                latency_ms=total_latency,
+            )
+        else:
+            await self.turn_store.withdraw_user_message()
 
         reply_format = (
             "lines"
@@ -1279,15 +1220,15 @@ class StreamCoordinator:
             reply_complete=self._stopped_reply_complete(run),
         )
         if teardown_policy["db_action"] == "persist_partial":
-            await self._persist_partial_message(
-                teardown_policy["content_chinese"],
-                teardown_policy["content_japanese"],
-                run.t_start,
+            await self.turn_store.save_partial(
+                content_chinese=teardown_policy["content_chinese"],
+                content_japanese=teardown_policy["content_japanese"],
                 lines=teardown_policy["lines"],
+                latency_ms=int((time.perf_counter() - run.t_start) * 1000),
                 on_committed=lambda: self._note_kept_reply_affection(run, teardown_policy),
             )
         elif teardown_policy["db_action"] == "prune_user":
-            await self._prune_orphaned_user_message()
+            await self.turn_store.withdraw_user_message()
         # A stopped reply the model had finished counts like a completed turn.
         await self._settle_kept_reply_affection(run)
 

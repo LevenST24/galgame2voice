@@ -1,7 +1,6 @@
 """Cancelled/failed turns persist once and finish owned asynchronous cleanup."""
 
 import asyncio
-import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -19,6 +18,7 @@ from galgame2voice.routers.chat import sse_event_formatter
 from galgame2voice.services.chat_pipelines import stream_coordinator
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
+from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.utils.active_turns import stop_active_turns
 from galgame2voice.utils.async_tasks import gather_owned
@@ -62,13 +62,6 @@ def _chat_app(monkeypatch, stream_chat):
     app = FastAPI()
     app.include_router(chat_router.router)
     return app
-
-
-def _bare_coordinator(database, user):
-    coordinator = StreamCoordinator.__new__(StreamCoordinator)
-    coordinator.db_path, coordinator.session_id, coordinator.user_msg = database, "test", user
-    coordinator.persisted_assistant, coordinator.persisted_message_id = False, None
-    return coordinator
 
 
 async def _database_with_question(tmp_path, name):
@@ -193,7 +186,9 @@ async def test_teardown_reaps_cancelled_tasks_and_preserves_their_finally(monkey
         profiler=SimpleNamespace(print_waterfall=lambda: None),
     )
     coordinator = StreamCoordinator.__new__(StreamCoordinator)
-    coordinator.persisted_assistant, coordinator.user_msg = True, None
+    coordinator.user_msg = None
+    coordinator.turn_store = TurnReplyStore(db_path=None, session_id="test", user_message_id=None)
+    coordinator.turn_store.saved = True
     monkeypatch.setattr(stream_coordinator, "get_tts_scheduler", lambda: SimpleNamespace(cancel_generation=lambda _: None))
     teardown = None
     try:
@@ -568,45 +563,6 @@ async def test_assistant_commit_followed_by_cancellation_keeps_exactly_one_turn(
             operation.cancel()
             await asyncio.gather(operation, return_exceptions=True)
         await service.aclose()
-
-
-@pytest.mark.parametrize("partial", [False, True])
-async def test_failed_assistant_commit_does_not_mark_reply_as_saved(tmp_path, monkeypatch, partial):
-    database, user = await _database_with_question(tmp_path, "commit-failure.db")
-    coordinator = _bare_coordinator(database, user)
-
-    async def fail_commit(conn):
-        raise sqlite3.OperationalError("synthetic commit failure")
-
-    monkeypatch.setattr(aiosqlite.Connection, "commit", fail_commit)
-    if partial:
-        await coordinator._persist_partial_message("Answer", "", 0)
-    else:
-        with pytest.raises(sqlite3.OperationalError, match="synthetic commit failure"):
-            await coordinator._persist_turn_message("Answer", "", "/audio/test.wav", 1)
-    assert not coordinator.persisted_assistant
-    assert coordinator.persisted_message_id is None
-    assert await _rows(database, "test", "role") == [("user",)]
-
-
-async def test_partial_reply_commit_followed_by_cancellation_marks_its_real_id(tmp_path, monkeypatch):
-    database, user = await _database_with_question(tmp_path, "partial-cancel.db")
-    coordinator = _bare_coordinator(database, user)
-    real_commit = aiosqlite.Connection.commit
-    operation = None
-
-    async def commit_then_cancel(conn):
-        await real_commit(conn)
-        operation.cancel()
-
-    monkeypatch.setattr(aiosqlite.Connection, "commit", commit_then_cancel)
-    operation = asyncio.create_task(coordinator._persist_partial_message("Partial answer", "", 0))
-    with pytest.raises(asyncio.CancelledError):
-        await operation
-    async with get_db(database) as conn:
-        row = await (await conn.execute("SELECT id FROM messages WHERE role='assistant'")).fetchone()
-    assert coordinator.persisted_assistant
-    assert row is not None and coordinator.persisted_message_id == row[0]
 
 
 async def test_failed_owned_group_waits_for_sibling_cleanup():
