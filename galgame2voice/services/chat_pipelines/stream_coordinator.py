@@ -22,7 +22,6 @@ from galgame2voice.adapters.base import (
 from galgame2voice.services.affection_service import AffectionService
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.services.metrics_collector import MetricsCollector
-from galgame2voice.services.tts_scheduler import get_tts_scheduler
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.utils.audio_concat import concat_wav_files
 from galgame2voice.utils.error_diagnostics import (
@@ -37,6 +36,13 @@ from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
 from .stream_affection import TurnAffectionSettler
+from .stream_lifecycle import (
+    _CANCEL_SENTINEL,
+    _SENTINEL,
+    reap_pipeline_tasks,
+    request_pipeline_stop,
+    watch_cancel,
+)
 from .stream_persist_policy import (
     build_completion_done_event,
     decide_completion_policy,
@@ -58,10 +64,6 @@ from .stream_turn_store import TurnReplyStore
 from .turn_persistence import TurnUnavailableError
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_coordinator")
-
-# Internal sentinels marking pipeline completion or cancellation
-_SENTINEL = object()
-_CANCEL_SENTINEL = object()
 
 # Reasoning deltas can arrive many times a second. One frame per few seconds
 # renews the client's 120s idle budget. The thinking text is not included.
@@ -294,35 +296,7 @@ class StreamCoordinator:
         run.producer_task = asyncio.create_task(self._llm_producer(run))
         run.worker_task = asyncio.create_task(self._tts_worker(run))
         if run.cancel_event:
-            run.cancel_monitor = asyncio.create_task(self._watch_cancel(run))
-
-    async def _watch_cancel(self, run: _StreamRun) -> None:
-        """Watches for external cancellation and signals pipeline subtasks and queues."""
-        if not run.cancel_event:
-            return
-        await run.cancel_event.wait()
-        try:
-            get_tts_scheduler().cancel_generation(run.stream_gen_id)
-        except Exception as cancel_err:
-            logger.debug("Non-critical: error cancelling generation in _watch_cancel: %s", cancel_err)
-        self._request_pipeline_stop(run)
-        try:
-            run.tts_queue.put_nowait(None)
-        except (asyncio.QueueFull, Exception):
-            pass
-        try:
-            run.event_queue.put_nowait(_CANCEL_SENTINEL)
-        except (asyncio.QueueFull, Exception):
-            pass
-
-    @staticmethod
-    def _request_pipeline_stop(run: _StreamRun) -> None:
-        """Request cancellation once, so a later stop cannot interrupt finally cleanup."""
-        run.shutdown_event.set()
-        for task in (run.producer_task, run.worker_task):
-            if task is not None and not task.done() and task not in run.cancel_requested:
-                run.cancel_requested.add(task)
-                task.cancel()
+            run.cancel_monitor = asyncio.create_task(watch_cancel(run))
 
     async def _put_with_cancel(
         self,
@@ -970,7 +944,7 @@ class StreamCoordinator:
             self.session_id,
         )
         # Request stop immediately; teardown reaps both tasks before persistence.
-        self._request_pipeline_stop(run)
+        request_pipeline_stop(run)
 
         partial_ch, partial_ja = self._effective_partial_text(run)
         policy = decide_early_exit_policy(
@@ -1151,32 +1125,12 @@ class StreamCoordinator:
 
     async def _finish_teardown(self, run: _StreamRun) -> None:
         """Release owned pipeline tasks and settle this turn's database state."""
-        try:
-            get_tts_scheduler().cancel_generation(run.stream_gen_id)
-        except Exception as cancel_err:
-            logger.debug("Non-critical: error cancelling generation in _teardown: %s", cancel_err)
+        await reap_pipeline_tasks(run)
+        await self._settle_unsaved_turn(run)
+        run.profiler.print_waterfall()
 
-        if run.cancel_monitor and not run.cancel_monitor.done():
-            run.cancel_monitor.cancel()
-            try:
-                await run.cancel_monitor
-            except (asyncio.CancelledError, Exception):
-                pass
-
-        # Reap producer/worker no matter how we exited (normal end, error,
-        # client disconnect, or cancellation). This prevents orphan tasks
-        # from holding the TTS inference lock forever.
-        self._request_pipeline_stop(run)
-        for task in (run.producer_task, run.worker_task):
-            if task is None:
-                continue
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception as task_exc:
-                logger.debug("Pipeline task ended with exception: %s", task_exc)
-
+    async def _settle_unsaved_turn(self, run: _StreamRun) -> None:
+        """Keep or withdraw a turn the stream left unsaved, then settle a kept stopped reply's affection."""
         # If the stream exited abruptly (e.g. client disconnect / GeneratorExit)
         # without having persisted the assistant message:
         partial_ch, partial_ja = self._effective_partial_text(run)
@@ -1203,8 +1157,6 @@ class StreamCoordinator:
         # A stopped reply the model had finished counts like a completed turn.
         if self.affection.held_reply is not None:
             await self.affection.settle_held_reply(run.parser.emotion_extracted)
-
-        run.profiler.print_waterfall()
 
     async def stream(self) -> AsyncGenerator[dict[str, Any], None]:
         """
