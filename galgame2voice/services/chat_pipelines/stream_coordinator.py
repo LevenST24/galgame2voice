@@ -36,6 +36,7 @@ from .acting_menu import get_recent_pose, sanitize_act
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
+from .stream_affection import TurnAffectionSettler
 from .stream_persist_policy import (
     build_completion_done_event,
     decide_completion_policy,
@@ -144,8 +145,6 @@ class _StreamRun:
         self.truncation_error: BaseException | None = None
         # The model finished the reply text; only its voice may still be pending.
         self.reply_complete: bool = False
-        # Text of a kept stopped reply whose affection teardown still has to settle.
-        self.kept_reply_affection_due: tuple[str, str] | None = None
         # A cut-short reply's error, sent once the voice of the lines already shown is settled.
         self.held_error: dict[str, Any] | None = None
 
@@ -233,6 +232,13 @@ class StreamCoordinator:
             or getattr(self.active_prof, "name", None)
             or "Character"
         )
+        self.affection = TurnAffectionSettler(
+            affection_service=affection_service,
+            user_id=user_id,
+            character_id=profile_id,
+            user_text=prompt,
+            character_name=self.character_name,
+        )
 
     @property
     def persisted_assistant(self) -> bool:
@@ -252,11 +258,6 @@ class StreamCoordinator:
         if self.concat_wav_fn is not None:
             return self.concat_wav_fn(chunk_paths, output_path, pause_duration)
         return concat_wav_files(chunk_paths, output_path, pause_duration)
-
-    @staticmethod
-    def _affection_fallback(emotion: str) -> dict[str, Any]:
-        """Neutral affection payload used when the affection update fails."""
-        return AffectionService.get_fallback_payload(emotion)
 
     def __aiter__(self) -> AsyncGenerator[dict[str, Any], None]:
         return self.stream()
@@ -949,19 +950,10 @@ class StreamCoordinator:
             and getattr(run, "truncation_error", None) is None
         )
 
-    def _note_kept_reply_affection(self, run: _StreamRun, policy: Mapping[str, Any]) -> None:
+    def _hold_kept_reply_affection(self, policy: Mapping[str, Any]) -> None:
         """Leaves a just-kept finished reply's affection for the shielded teardown to settle once."""
         if policy.get("settle_affection") and self.persisted_assistant:
-            run.kept_reply_affection_due = (policy["content_chinese"] or "", policy["content_japanese"] or "")
-
-    async def _settle_kept_reply_affection(self, run: _StreamRun) -> None:
-        due = getattr(run, "kept_reply_affection_due", None)
-        if due is None:
-            return
-        run.kept_reply_affection_due = None
-        chinese, japanese = due
-        emotion = classify_emotion(chinese, japanese, run.parser.emotion_extracted)
-        await self._update_turn_affection(chinese, emotion)
+            self.affection.hold_kept_reply(policy["content_chinese"], policy["content_japanese"])
 
     async def _finalize_early_exit(
         self,
@@ -1001,7 +993,7 @@ class StreamCoordinator:
                     content_japanese=policy["content_japanese"],
                     lines=policy["persisted_lines"],
                     latency_ms=int((time.perf_counter() - run.t_start) * 1000),
-                    on_committed=lambda: self._note_kept_reply_affection(run, policy),
+                    on_committed=lambda: self._hold_kept_reply_affection(policy),
                 )
             reply_format = (
                 "lines"
@@ -1046,27 +1038,6 @@ class StreamCoordinator:
     def _build_final_tts_params(parser: Any, ai_adaptive_voice: Any) -> dict[str, Any] | None:
         """Constructs final TTS parameter payload from parser attributes if available."""
         return build_final_tts_params(parser, bool(ai_adaptive_voice))
-
-    async def _update_turn_affection(
-        self,
-        full_chinese: str,
-        final_emotion: str,
-    ) -> tuple[dict[str, Any], str]:
-        """Updates character affection state machine based on user prompt and assistant response."""
-        try:
-            affection_res = await self.affection_service.handle_turn_affection(
-                user_id=self.user_id,
-                character_id=self.profile_id,
-                user_text=self.prompt,
-                assistant_text=full_chinese,
-                explicit_emotion=final_emotion,
-                character_name=self.character_name,
-            )
-            final_emotion = affection_res.get("emotion", final_emotion)
-        except Exception as aff_err:
-            logger.warning("Affection update in stream_chat failed: %s", aff_err)
-            affection_res = self._affection_fallback(final_emotion)
-        return affection_res, final_emotion
 
     async def _finalize_success(
         self,
@@ -1144,11 +1115,11 @@ class StreamCoordinator:
         )
         clean_chunks = self._clean_audio_chunks(audio_chunks, include_line=reply_format == "lines")
         if has_meaningful_content:
-            affection_res, final_emotion = await self._update_turn_affection(full_chinese, final_emotion)
+            affection_res, final_emotion = await self.affection.settle(full_chinese, final_emotion)
         else:
             # The empty reply withdrew the user's message, so the turn earns nothing and
             # sending it again cannot count twice.
-            affection_res = self._affection_fallback(final_emotion)
+            affection_res = self.affection.fallback(final_emotion)
         final_tts_params = self._build_final_tts_params(parser, self.ai_adaptive_voice)
 
         # Emit final done event
@@ -1225,12 +1196,13 @@ class StreamCoordinator:
                 content_japanese=teardown_policy["content_japanese"],
                 lines=teardown_policy["lines"],
                 latency_ms=int((time.perf_counter() - run.t_start) * 1000),
-                on_committed=lambda: self._note_kept_reply_affection(run, teardown_policy),
+                on_committed=lambda: self._hold_kept_reply_affection(teardown_policy),
             )
         elif teardown_policy["db_action"] == "prune_user":
             await self.turn_store.withdraw_user_message()
         # A stopped reply the model had finished counts like a completed turn.
-        await self._settle_kept_reply_affection(run)
+        if self.affection.held_reply is not None:
+            await self.affection.settle_held_reply(run.parser.emotion_extracted)
 
         run.profiler.print_waterfall()
 
