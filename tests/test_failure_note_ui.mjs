@@ -142,3 +142,11 @@ test('NETWORK_TIMEOUT and NETWORK_CONNECTION_FAILED 去设置 buttons open 对�
     assert.deepEqual(calls, [['global', 'models'], ['global', 'models']], code);
   }
 });
+test('LOG shows a stopped question once, with retry and no settings shortcut', async t => {
+  const h = setup(t); h.app.sendMessage('停掉的提问'); await new Promise(r => setTimeout(r, 0));
+  h.app.conversation.stop();
+  h.app.adv.action('log');
+  const log = h.app.adv.backlog;
+  assert.equal(log.element.querySelector('.adv-log-failure').textContent, '对话已中断，未收到回复');
+  assert.deepEqual(log.element.querySelectorAll('.adv-error-btn').map(b => b.textContent), ['重新发送']);
+});
