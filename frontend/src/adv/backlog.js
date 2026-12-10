@@ -740,7 +740,9 @@ export function createBacklog(container, deps = {}) {
       const failReason = typeof msg.failed === 'string'
         ? msg.failed
         : (msg.failed.error || '发送失败');
-      failEl.textContent = `未收到回复：${failReason}`;
+      // A stopped turn already says so in full, and no setting would have changed it.
+      const stopped = msg.failed?.code === 'cancelled';
+      failEl.textContent = stopped ? failReason : `未收到回复：${failReason}`;
       textWrap.appendChild(failEl);
       const addAction = (label, run) => {
         const button = doc.createElement('button'); button.type = 'button';
@@ -751,7 +753,7 @@ export function createBacklog(container, deps = {}) {
       if (deps.controller?.canRetry?.(msg)) addAction('重新发送', () => {
         deps.onClose?.(); deps.controller.retry(msg);
       });
-      if (deps.onSettings) addAction('去设置', () => {
+      if (deps.onSettings && !stopped) addAction('去设置', () => {
         deps.onClose?.(); deps.onSettings({ message: failReason, code: msg.failed.code });
       });
     }

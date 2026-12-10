@@ -905,7 +905,7 @@ test('startup sync marks unanswered user prompt as failed when pruned by server 
   assert.ok(log);
   const failureEl = log.element.querySelector('.adv-log-failure');
   assert.ok(failureEl);
-  assert.match(failureEl.textContent, /未收到回复：对话已中断，未收到回复/);
+  assert.equal(failureEl.textContent, '对话已中断，未收到回复');
   await retryFromLog(app, doc, streamRequests, '首字返回前刷新的提问');
   app.conversation.stop();
   // A third server message: with the failed question not counted, local has two saved messages, so history loads
@@ -2232,6 +2232,15 @@ test('startup carryDraft keeps input visible instead of hiding it behind a synce
   for (let i = 0; i < 5; i++) await tick();
   assert.equal(app.adv.textbox.draft, '正在写的新草稿');
   assert.equal(app.adv.player.state, 'input', '启动同步带过来的草稿不应被失败提问的错误界面盖住');
+});
+
+test('a stopped question offers only 重新发送 on the stage after visiting another chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  h.app.conversation.stop();
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.deepEqual(stageErrorButtons(h).map(b => b.textContent), ['重新发送']);
 });
 
 test('leaving the page mid-reply keeps the question as stopped, not as a lost local service', async t => {
