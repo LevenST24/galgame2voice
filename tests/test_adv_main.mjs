@@ -2242,3 +2242,16 @@ test('a stopped question offers only 重新发送 on the stage after visiting an
   assert.equal(h.app.adv.player.state, 'error');
   assert.deepEqual(stageErrorButtons(h).map(b => b.textContent), ['重新发送']);
 });
+
+test('leaving the page mid-reply keeps the question as stopped, not as a lost local service', async t => {
+  const listeners = {};
+  const h = setup(t, { window: { addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener() {} } });
+  h.app.sendMessage('问题'); await tick();
+  listeners.pagehide?.();
+  // The browser then tears down the reply's connection.
+  await h.stream.requests[0].drop();
+  const question = h.getActive().messages.at(-1);
+  assert.equal(question.role, 'user');
+  assert.equal(question.failed?.code, 'cancelled');
+  assert.equal(question.failed?.error, '对话已中断，未收到回复');
+});

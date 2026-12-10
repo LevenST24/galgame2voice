@@ -393,6 +393,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     fetchHistory: (sessionId, opts) => fetchSessionHistoryPage(sessionId, opts),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
   });
+  // Leaving or reloading the page cuts the reply's connection. Stop the turn first, so the
+  // question is kept as stopped instead of blaming a lost connection to the local service.
+  window.addEventListener?.('pagehide', () => conversation.stop());
 
   const closeDrawer = () => advApp?.closeDrawer();
   const regenerateLineAudio = createLineAudioRecovery({
