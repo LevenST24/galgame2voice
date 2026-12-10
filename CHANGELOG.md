@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复点「停止」后，「对话记录」里这个提问显示成「未收到回复：对话已中断，未收到回复」、还多出一个用不上的「去设置」按钮的问题；现在只显示「对话已中断，未收到回复」和「重新发送」。
 
 ## [3.2.16] - 2026-12-08
 ### Fixed
