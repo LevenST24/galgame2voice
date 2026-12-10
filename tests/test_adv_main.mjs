@@ -905,7 +905,7 @@ test('startup sync marks unanswered user prompt as failed when pruned by server 
   assert.ok(log);
   const failureEl = log.element.querySelector('.adv-log-failure');
   assert.ok(failureEl);
-  assert.match(failureEl.textContent, /未收到回复：对话已中断，未收到回复/);
+  assert.equal(failureEl.textContent, '对话已中断，未收到回复');
   await retryFromLog(app, doc, streamRequests, '首字返回前刷新的提问');
   app.conversation.stop();
   // A third server message: with the failed question not counted, local has two saved messages, so history loads
