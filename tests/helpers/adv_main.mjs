@@ -5,7 +5,7 @@ import { fakeChatStream } from './chat_stream.mjs';
 
 export function setup(t, options = {}) {
   const doc = fakeDocument(); globalThis.document = doc;
-  globalThis.window = { innerWidth: 1280 };
+  globalThis.window = { innerWidth: 1280, ...options.window };
   t.after(() => { delete globalThis.document; });
   globalThis.localStorage = { getItem: () => null, setItem() {} };
   globalThis.fetch = options.fetch || (async () => Response.json({ characters: [] }));
