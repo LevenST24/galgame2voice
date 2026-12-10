@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复回复还没出来时刷新或关闭网页，再打开后这个问题被标成「无法连接本机服务…请双击「启动.bat」」的问题；现在和点「停止」一样显示「对话已中断」，点「重新发送」即可。
 
 ## [3.2.16] - 2026-12-08
 ### Fixed
