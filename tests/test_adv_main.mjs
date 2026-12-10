@@ -2233,3 +2233,12 @@ test('startup carryDraft keeps input visible instead of hiding it behind a synce
   assert.equal(app.adv.textbox.draft, '正在写的新草稿');
   assert.equal(app.adv.player.state, 'input', '启动同步带过来的草稿不应被失败提问的错误界面盖住');
 });
+
+test('a stopped question offers only 重新发送 on the stage after visiting another chat', async t => {
+  const h = setup(t); h.app.sendMessage('你好'); await tick();
+  h.app.conversation.stop();
+  await h.app.switchSession('s_1');
+  await h.app.switchSession('s_0');
+  assert.equal(h.app.adv.player.state, 'error');
+  assert.deepEqual(stageErrorButtons(h).map(b => b.textContent), ['重新发送']);
+});

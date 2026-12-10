@@ -226,10 +226,9 @@ export function mountAdv(dom, deps) {
       const retry = controller.canRetry(failedUser)
         ? [{ label: '重新发送', run: () => controller.retry(failedUser) }]
         : [{ label: '继续', run: () => player.dismissError() }];
-      textbox.showError({ message: String(error?.message || error || '回复失败'), actions: [
-        ...retry,
-        { label: '去设置', run: () => openErrorSettings(error) },
-      ] });
+      // A stopped turn needs no setting changed, only another try.
+      const settings = error?.code === 'cancelled' ? [] : [{ label: '去设置', run: () => openErrorSettings(error) }];
+      textbox.showError({ message: String(error?.message || error || '回复失败'), actions: [...retry, ...settings] });
     },
   };
   const player = createLinePlayer({ clock, voice, render,
