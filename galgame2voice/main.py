@@ -6,20 +6,22 @@ Manages application lifespan, CORS, static routing, and router registration.
 import asyncio
 import logging
 import mimetypes
+import posixpath
 import sqlite3
 import sys
 import time
+import zlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
+import anyio.to_thread
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import Receive, Scope, Send
 
 from galgame2voice.config import get_settings, require_settings
@@ -42,6 +44,7 @@ __all__ = [
     "lifespan",
     "run",
     "AudioStaticFiles",
+    "SelectiveGZipMiddleware",
     "_audio_cleanup_loop",
 ]
 
@@ -463,6 +466,219 @@ class AudioStaticFiles(StaticFiles):
         return response
 
 
+class SelectiveGZipMiddleware:
+    """
+    Selective ASGI GZip middleware.
+
+    Compresses compressible responses (JSON, HTML, JS, CSS, text, SVG) at or above
+    ``minimum_size`` with a balanced compression level, while bypassing:
+    - Audio, media, and portrait asset paths
+    - Partial content / range responses (HTTP 206) and bodyless statuses
+    - Streaming and already-compressed or binary Content-Types (SSE, audio/*,
+      video/*, non-SVG image/*, application/octet-stream, zip/gzip archives, fonts)
+    """
+
+    _BYPASS_PATH_PREFIXES = ("/audio/", "/api/media/")
+    _BYPASS_PATH_SEGMENTS = ("/portrait/file/", "/portrait/layers/")
+    _EXCLUDED_CONTENT_TYPES = frozenset({
+        "text/event-stream",
+        "application/octet-stream",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/gzip",
+        "application/x-gzip",
+        "application/ogg",
+        "font/woff",
+        "font/woff2",
+    })
+    _EXCLUDED_CONTENT_TYPE_PREFIXES = ("audio/", "video/", "image/")
+    _COMPRESSIBLE_IMAGE_TYPES = frozenset({"image/svg+xml"})
+    _BYPASS_STATUS_CODES = frozenset({204, 206, 304})
+    _THREAD_OFFLOAD_MIN_BYTES = 128 * 1024
+
+    def __init__(
+        self,
+        app: Any,
+        minimum_size: int = 1024,
+        compresslevel: int = 5,
+    ) -> None:
+        self.app = app
+        self.minimum_size = minimum_size
+        self.compresslevel = compresslevel
+
+    @classmethod
+    def should_bypass_path(cls, raw_path: str) -> bool:
+        if not raw_path:
+            return False
+        norm = posixpath.normpath(raw_path.replace("\\", "/"))
+        if norm.startswith("//"):
+            norm = "/" + norm.lstrip("/")
+        if raw_path.endswith("/") and norm != "/":
+            norm += "/"
+        return (
+            norm.startswith(cls._BYPASS_PATH_PREFIXES)
+            or any(segment in norm for segment in cls._BYPASS_PATH_SEGMENTS)
+        )
+
+    @classmethod
+    def is_non_compressible_content_type(cls, content_type: str) -> bool:
+        media_type = content_type.partition(";")[0].strip().lower()
+        if not media_type:
+            return False
+        if media_type in cls._COMPRESSIBLE_IMAGE_TYPES:
+            return False
+        if media_type in cls._EXCLUDED_CONTENT_TYPES:
+            return True
+        return media_type.startswith(cls._EXCLUDED_CONTENT_TYPE_PREFIXES)
+
+    @staticmethod
+    def _accepts_gzip(accept_encoding: str) -> bool:
+        for raw_item in accept_encoding.split(","):
+            parts = [part.strip().lower() for part in raw_item.split(";")]
+            if not parts or parts[0] not in ("gzip", "x-gzip"):
+                continue
+            q_value = 1.0
+            for param in parts[1:]:
+                if param.startswith("q="):
+                    try:
+                        q_value = float(param[2:].strip())
+                    except ValueError:
+                        q_value = 0.0
+            if q_value > 0.0:
+                return True
+        return False
+
+    @staticmethod
+    def _parse_content_length(raw_value: str | None) -> int | None:
+        if raw_value is None:
+            return None
+        try:
+            length = int(raw_value.strip())
+        except ValueError:
+            return None
+        return length if length >= 0 else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or str(scope.get("method", "")).upper() == "HEAD"
+            or self.should_bypass_path(str(scope.get("path", "")))
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        request_headers = Headers(scope=scope)
+        accepts_gzip = self._accepts_gzip(",".join(request_headers.getlist("accept-encoding")))
+
+        initial_message: dict[str, Any] | None = None
+        started = False
+        bypass = False
+        compressing = False
+        compressor: Any = None
+
+        def _compress_sync(chunk: bytes, finish: bool) -> bytes:
+            nonlocal compressor
+            if compressor is None:
+                compressor = zlib.compressobj(
+                    self.compresslevel,
+                    zlib.DEFLATED,
+                    16 + zlib.MAX_WBITS,
+                )
+            if finish:
+                return compressor.compress(chunk) + compressor.flush()
+            return compressor.compress(chunk) + compressor.flush(zlib.Z_SYNC_FLUSH)
+
+        async def _compress_chunk(chunk: bytes, *, more_body: bool) -> bytes:
+            finish = not more_body
+            if len(chunk) >= self._THREAD_OFFLOAD_MIN_BYTES:
+                return await anyio.to_thread.run_sync(_compress_sync, chunk, finish)
+            return _compress_sync(chunk, finish)
+
+        async def send_with_compression(message: Any) -> None:
+            nonlocal initial_message, started, bypass, compressing
+
+            message_type = message["type"]
+            if message_type == "http.response.start":
+                status_code = int(message.get("status", 200))
+                if status_code < 200:
+                    await send(message)
+                    return
+
+                resp_headers = Headers(raw=message.get("headers", []))
+                declared_length = self._parse_content_length(resp_headers.get("content-length"))
+                bypass = (
+                    status_code in self._BYPASS_STATUS_CODES
+                    or "content-encoding" in resp_headers
+                    or self.is_non_compressible_content_type(resp_headers.get("content-type", ""))
+                    or (declared_length is not None and declared_length < self.minimum_size)
+                )
+                if bypass:
+                    started = True
+                    await send(message)
+                else:
+                    initial_message = {
+                        **message,
+                        "headers": list(message.get("headers", [])),
+                    }
+                return
+
+            if message_type == "http.response.body":
+                if bypass:
+                    await send(message)
+                    return
+
+                if not started:
+                    assert initial_message is not None
+                    started = True
+                    body = message.get("body", b"")
+                    more_body = bool(message.get("more_body", False))
+
+                    if not more_body and len(body) < self.minimum_size:
+                        bypass = True
+                        await send(initial_message)
+                        await send(message)
+                        return
+
+                    mutable_headers = MutableHeaders(scope=initial_message)
+                    mutable_headers.add_vary_header("Accept-Encoding")
+
+                    if not accepts_gzip:
+                        bypass = True
+                        await send(initial_message)
+                        await send(message)
+                        return
+
+                    compressing = True
+                    compressed = await _compress_chunk(body, more_body=more_body)
+                    mutable_headers["Content-Encoding"] = "gzip"
+                    if more_body:
+                        del mutable_headers["Content-Length"]
+                    else:
+                        mutable_headers["Content-Length"] = str(len(compressed))
+                    await send(initial_message)
+                    await send({**message, "body": compressed})
+                    return
+
+                if compressing:
+                    body = message.get("body", b"")
+                    more_body = bool(message.get("more_body", False))
+                    compressed = await _compress_chunk(body, more_body=more_body)
+                    await send({**message, "body": compressed})
+                    return
+
+                await send(message)
+                return
+
+            # Pass through pathsend or any other extension message untouched.
+            if not started and initial_message is not None:
+                started = True
+                bypass = True
+                await send(initial_message)
+            await send(message)
+
+        await self.app(scope, receive, send_with_compression)
+
+
 class StaticCacheControlMiddleware:
     """
     Cache headers middleware: static assets are safe to cache (immutable fingerprinted
@@ -473,8 +689,6 @@ class StaticCacheControlMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        import posixpath
-
         raw_path = scope.get("path", "") if scope["type"] == "http" else ""
         if raw_path:
             norm_path = posixpath.normpath(raw_path.replace("\\", "/"))
@@ -570,8 +784,8 @@ def create_app(*, engine_supervisor: EngineSupervisor | None = None) -> FastAPI:
     ):
         app.add_middleware(HostValidationMiddleware)
 
-    # Compress large static/JS/CSS payloads.
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # Compress large compressible payloads (JSON/HTML/JS/CSS/text/SVG), skipping audio/media/streams.
+    app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
 
     # Cache headers: static assets vs user-generated audio
     app.add_middleware(StaticCacheControlMiddleware)
