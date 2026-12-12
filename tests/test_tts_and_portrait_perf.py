@@ -254,6 +254,39 @@ def test_portrait_manifest_cache_hits_invalidates_and_prevents_mutation(tmp_path
     assert read_calls > reads_after_edit
 
 
+def test_portrait_manifest_cache_reloads_an_image_replaced_in_place(tmp_path, monkeypatch):
+    clear_portrait_manifest_cache()
+    root = tmp_path / "portrait"
+    _make_v3_portrait_pack(root)
+
+    read_calls = 0
+    real_read_object = portrait_manifest._read_object
+
+    def counting_read_object(path: Path):
+        nonlocal read_calls
+        read_calls += 1
+        return real_read_object(path)
+
+    monkeypatch.setattr(portrait_manifest, "_read_object", counting_read_object)
+
+    assert load_portrait_manifest(root) is not None
+    reads_after_cold = read_calls
+
+    # Overwriting a layer under the same name keeps the folder's mtime on NTFS;
+    # restore it here so only the file itself shows the change.
+    canvas_dir = root / "layers" / "A"
+    dir_stat = canvas_dir.stat()
+    layer = canvas_dir / "1001.webp"
+    layer_stat = layer.stat()
+    layer.write_bytes(TINY_WEBP + b"\x00" * 16)
+    os.utime(layer, ns=(layer_stat.st_atime_ns, layer_stat.st_mtime_ns + 5_000_000))
+    os.utime(canvas_dir, ns=(dir_stat.st_atime_ns, dir_stat.st_mtime_ns))
+
+    assert load_portrait_manifest(root) is not None
+    assert read_calls > reads_after_cold, "a replaced image must not be served from the stale manifest"
+    clear_portrait_manifest_cache()
+
+
 def test_portrait_manifest_cache_lru_bound(tmp_path, monkeypatch):
     clear_portrait_manifest_cache()
     monkeypatch.setattr(portrait_manifest, "_PORTRAIT_MANIFEST_CACHE_MAX", 2)
@@ -824,8 +857,10 @@ async def test_pump_events_reuses_waiter_tasks_across_timeouts_and_cleans_up(mon
 
 
 def test_http_client_caches_os_system_proxy_within_ttl_and_reads_env_immediately(monkeypatch):
-    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy", "http_proxy", "https_proxy"):
-        monkeypatch.delenv(name, raising=False)
+    # getproxies_environment() reads every *_proxy variable (DOCKER_HTTPS_PROXY too).
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name, raising=False)
 
     os_calls = 0
     fake_now = 100.0

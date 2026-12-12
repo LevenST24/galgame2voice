@@ -837,18 +837,25 @@ def _clone_json_value(value: Any) -> Any:
     return value
 
 
-def _dir_entry_signature(path: str | os.PathLike[str]) -> tuple[int, tuple[str, ...]]:
+def _dir_entry_signature(path: str | os.PathLike[str]) -> tuple[int, tuple[tuple[str, int, int], ...]]:
+    # An image overwritten in place under the same name leaves the directory's
+    # mtime alone, so each file's own mtime and size are part of the signature.
     dir_stat = os.stat(path)
+    files: list[tuple[str, int, int]] = []
     with os.scandir(path) as entries:
-        names = tuple(sorted(entry.name for entry in entries if entry.is_file()))
-    return (dir_stat.st_mtime_ns, names)
+        for entry in entries:
+            if entry.is_file():
+                st = entry.stat()
+                files.append((entry.name, st.st_mtime_ns, st.st_size))
+    files.sort()
+    return (dir_stat.st_mtime_ns, tuple(files))
 
 
 def _portrait_manifest_signature(resolved_root: Path) -> tuple[Any, ...] | None:
     """Returns a stat/listing signature for manifest JSONs and immediate layer/costume directories."""
     try:
         json_files: list[tuple[str, int, int]] = []
-        image_dirs: list[tuple[str, int, tuple[str, ...]]] = []
+        image_dirs: list[tuple[str, int, tuple[Any, ...]]] = []
         with os.scandir(resolved_root) as entries:
             for entry in entries:
                 if entry.name.lower() in _MANIFEST_FILENAMES and entry.is_file():
