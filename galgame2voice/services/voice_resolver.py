@@ -16,10 +16,9 @@ from dataclasses import dataclass, field
 from typing import Any
 from weakref import WeakValueDictionary
 
-from galgame2voice.config import get_settings
 from galgame2voice.services.character_identity import AmbiguousProfileName, owned_package_for_profile
 
-from galgame2voice.utils.path_guard import resolve_weight_file_path
+from galgame2voice.utils.path_guard import resolve_explicit_audio_path, resolve_weight_file_path
 from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MAX_SECONDS,
     REFERENCE_AUDIO_MIN_SECONDS,
@@ -110,54 +109,6 @@ class _CacheEntry:
 @dataclass
 class _ScopeGeneration:
     value: int = 0
-
-
-def _resolve_explicit_audio_path(
-    ref_audio: str,
-    pkg: Any | None = None,
-    other_folders: set[Path] | None = None,
-) -> Path | None:
-    """Resolves an audio path from explicit locations only (absolute, project_root, audio_dir, or pkg.folder).
-
-    Never falls back to fuzzy/legacy searches across other character packages.
-    """
-    raw = str(ref_audio or "").strip().strip("\"'")
-    if not raw:
-        return None
-    try:
-        p = Path(raw)
-        settings = get_settings()
-        bases: list[Path] = []
-        if p.is_absolute():
-            bases.append(p)
-        else:
-            bases.extend([settings.project_root / p, Path(settings.audio_dir) / p])
-            if pkg is not None and getattr(pkg, "folder", None):
-                bases.append(Path(pkg.folder) / p)
-
-        if other_folders is None and pkg is not None:
-            try:
-                from galgame2voice.services.character_manager import get_character_manager
-                mgr = get_character_manager()
-                if hasattr(mgr, "get_available_characters"):
-                    pkg_id = getattr(pkg, "id", None)
-                    other_folders = {
-                        Path(other.folder).resolve()
-                        for other in mgr.get_available_characters()
-                        if getattr(other, "folder", None) and getattr(other, "id", None) != pkg_id
-                    }
-            except Exception:
-                other_folders = set()
-
-        for cand_path in bases:
-            cand = cand_path.resolve()
-            if cand.is_file():
-                if other_folders and any(cand == of or cand.is_relative_to(of) for of in other_folders):
-                    continue
-                return cand
-    except (OSError, ValueError):
-        pass
-    return None
 
 
 class VoiceProfileResolver:
@@ -355,11 +306,11 @@ class VoiceProfileResolver:
                             prompt_lang = emo.lang
                             break
             else:  # ReferenceOrigin.EXTERNAL_OR_CUSTOM
-                cand = _resolve_explicit_audio_path(ref_audio, pkg, other_folders=other_folders_set)
+                cand = resolve_explicit_audio_path(ref_audio, pkg, other_folders=other_folders_set)
                 if cand is not None:
                     ref_audio = str(cand.resolve())
         elif not is_conflicting:
-            cand = _resolve_explicit_audio_path(ref_audio, None)
+            cand = resolve_explicit_audio_path(ref_audio, None)
             if cand is not None:
                 ref_audio = str(cand.resolve())
 

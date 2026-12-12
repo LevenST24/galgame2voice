@@ -1,6 +1,7 @@
 """Transport failures must not invent a refused port or hide a DNS failure."""
 
 import http.client
+import urllib.request
 
 import httpcore
 import httpx
@@ -54,7 +55,11 @@ def test_refused_loopback_points_at_the_local_model_service_not_a_proxy(url):
     assert "反向代理" not in result.guidance
 
 
-def test_refused_remote_host_keeps_the_proxy_guidance():
+def test_refused_remote_host_keeps_the_proxy_guidance(monkeypatch):
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(urllib.request, "getproxies_registry", lambda: {}, raising=False)
+    monkeypatch.setattr(urllib.request, "getproxies_macosx_sysconf", lambda: {}, raising=False)
     request = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
     refused = httpx.ConnectError("[WinError 10061] No connection could be made", request=request)
     result = diagnose_llm_error(refused, provider_id="custom")

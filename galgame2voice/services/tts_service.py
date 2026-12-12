@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator
 
 from galgame2voice.config import get_settings
-from galgame2voice.utils.path_guard import resolve_existing_audio_path
+from galgame2voice.utils.path_guard import resolve_existing_audio_path, resolve_explicit_audio_path
 from galgame2voice.utils.audio_spec import (
     _AUDIO_SPEC_CACHE,
     async_probe_audio_duration_seconds,
@@ -156,54 +156,6 @@ class TtsService:
         """
         return await async_get_audio_duration(path)
 
-    @staticmethod
-    def _resolve_explicit_ref_file(
-        ref_audio: str | Path | None,
-        pkg: Any | None = None,
-        other_folders: set[Path] | None = None,
-    ) -> Path | None:
-        """Resolves reference audio from explicit locations only (absolute, project_root, audio_dir, or pkg.folder).
-
-        Never falls back to fuzzy/legacy searches across other character packages.
-        """
-        raw = str(ref_audio or "").strip().strip("\"'")
-        if not raw:
-            return None
-        try:
-            p = Path(raw)
-            settings = get_settings()
-            bases: list[Path] = []
-            if p.is_absolute():
-                bases.append(p)
-            else:
-                bases.extend([settings.project_root / p, Path(settings.audio_dir) / p])
-                if pkg is not None and getattr(pkg, "folder", None):
-                    bases.append(Path(pkg.folder) / p)
-
-            if other_folders is None:
-                try:
-                    from galgame2voice.services.character_manager import get_character_manager
-                    mgr = get_character_manager()
-                    if hasattr(mgr, "get_available_characters"):
-                        pkg_id = getattr(pkg, "id", None)
-                        other_folders = {
-                            Path(other.folder).resolve()
-                            for other in mgr.get_available_characters()
-                            if getattr(other, "folder", None) and getattr(other, "id", None) != pkg_id
-                        }
-                except Exception:
-                    other_folders = set()
-
-            for cand_path in bases:
-                cand = cand_path.resolve()
-                if cand.is_file():
-                    if other_folders and any(cand == of or cand.is_relative_to(of) for of in other_folders):
-                        continue
-                    return cand
-        except (OSError, ValueError):
-            pass
-        return None
-
     async def _resolve_fallback_ref_audio(
         self,
         opts: dict[str, Any],
@@ -215,7 +167,7 @@ class TtsService:
         """Validates user-provided reference audio or falls back to profile default reference."""
         user_ref = opts.get("ref_audio_path") or opts.get("refer_audio_path")
         if user_ref:
-            resolved_file = self._resolve_explicit_ref_file(user_ref, pkg)
+            resolved_file = resolve_explicit_audio_path(user_ref, pkg, exclude_packages_when_unowned=True)
             dur = await self.async_get_audio_duration(resolved_file) if resolved_file is not None else None
             needs_fallback = False
             if dur is not None and not (REFERENCE_AUDIO_MIN_SECONDS <= dur <= REFERENCE_AUDIO_MAX_SECONDS):

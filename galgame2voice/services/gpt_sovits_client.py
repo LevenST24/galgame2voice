@@ -482,7 +482,7 @@ class GptSovitsClient:
             # a legitimate slow synthesis can hold a streaming response open
             # for up to TTS_TIMEOUT.read seconds; force-closing earlier would
             # cut off in-flight streams mid-read (RemoteProtocolError).
-            min_grace = float(TTS_TIMEOUT.read) + 30.0
+            min_grace = float(TTS_TIMEOUT.read or 300.0) + 30.0
             grace = max(
                 float(os.getenv("GALGAME2VOICE_CLIENT_CLOSE_GRACE_SECONDS", "30") or 30),
                 min_grace,
@@ -575,14 +575,15 @@ class GptSovitsClient:
         generation = self._endpoint_generation
         revision = self._model_state_revision
         try:
-            mocked = self.server is not None and hasattr(self.server, "handle_request")
-            client = None if mocked else self._get_http_client()
+            server = self.server if (self.server is not None and hasattr(self.server, "handle_request")) else None
+            client = None if server is not None else self._get_http_client()
             connection_errors = HEALTH_CONNECTION_ERRORS
 
             async def probe(path: str) -> httpx.Response:
                 async def once() -> httpx.Response:
-                    if mocked:
-                        return await self.server.handle_request("GET", path)
+                    if server is not None:
+                        return await server.handle_request("GET", path)
+                    assert client is not None
                     return await client.get(f"{base_url}{path}", timeout=HEALTH_TIMEOUT)
 
                 try:
@@ -700,49 +701,50 @@ class GptSovitsClient:
             raise ValueError("语音引擎已切换或重启，请重新选择音色。")
         return response
 
-    async def set_gpt_weights(self, weights_path: str) -> bool:
-        """Sets GPT weights path. Loading onto GPU may take tens of seconds."""
+    async def _set_weights(
+        self,
+        endpoint: str,
+        weights_path: str,
+        *,
+        label: str,
+        weight_attr: str,
+        source_attr: str,
+    ) -> bool:
         async with self.lock:
             generation = self._endpoint_generation
             source = await asyncio.to_thread(SourceFile.capture, weights_path)
             was_uncertain = self._model_state_uncertain
             self._model_state_uncertain = True
             try:
-                resp = await self._request_model_state(ENDPOINT_SET_GPT_WEIGHTS, {PARAM_WEIGHTS_PATH: weights_path}, generation, SWITCH_TIMEOUT)
+                resp = await self._request_model_state(
+                    endpoint, {PARAM_WEIGHTS_PATH: weights_path}, generation, SWITCH_TIMEOUT
+                )
             except (Exception, asyncio.CancelledError):
                 self._model_state_uncertain = True
                 self.active_profile = None
                 raise
             if resp.status_code == 200:
-                self.current_gpt_weights = weights_path
-                self._loaded_gpt_source = source
+                setattr(self, weight_attr, weights_path)
+                setattr(self, source_attr, source)
                 self._model_state_uncertain = was_uncertain
                 return True
-            logger.error("Failed to set GPT weights (%s): HTTP %d %s", weights_path, resp.status_code, resp.text)
+            logger.error("Failed to set %s weights (%s): HTTP %d %s", label, weights_path, resp.status_code, resp.text)
             self._model_state_uncertain = True
             return False
 
+    async def set_gpt_weights(self, weights_path: str) -> bool:
+        """Sets GPT weights path. Loading onto GPU may take tens of seconds."""
+        return await self._set_weights(
+            ENDPOINT_SET_GPT_WEIGHTS, weights_path,
+            label="GPT", weight_attr="current_gpt_weights", source_attr="_loaded_gpt_source",
+        )
+
     async def set_sovits_weights(self, weights_path: str) -> bool:
         """Sets SoVITS weights path. Loading onto GPU may take tens of seconds."""
-        async with self.lock:
-            generation = self._endpoint_generation
-            source = await asyncio.to_thread(SourceFile.capture, weights_path)
-            was_uncertain = self._model_state_uncertain
-            self._model_state_uncertain = True
-            try:
-                resp = await self._request_model_state(ENDPOINT_SET_SOVITS_WEIGHTS, {PARAM_WEIGHTS_PATH: weights_path}, generation, SWITCH_TIMEOUT)
-            except (Exception, asyncio.CancelledError):
-                self._model_state_uncertain = True
-                self.active_profile = None
-                raise
-            if resp.status_code == 200:
-                self.current_sovits_weights = weights_path
-                self._loaded_sovits_source = source
-                self._model_state_uncertain = was_uncertain
-                return True
-            logger.error("Failed to set SoVITS weights (%s): HTTP %d %s", weights_path, resp.status_code, resp.text)
-            self._model_state_uncertain = True
-            return False
+        return await self._set_weights(
+            ENDPOINT_SET_SOVITS_WEIGHTS, weights_path,
+            label="SoVITS", weight_attr="current_sovits_weights", source_attr="_loaded_sovits_source",
+        )
 
     def models_unchanged(self) -> bool:
         """Whether local model and reference files still match the revisions loaded by this client."""

@@ -44,7 +44,6 @@ def _is_duplicate_user_prompt(last_msg: dict[str, str] | None, prompt: str) -> b
 class SessionManager:
     """
     Manages multi-turn conversation context, sliding window history, and prompt templating.
-    Supports dual SQLite schema (messages and session_messages) for maximum test and runtime compatibility.
     """
 
     DEFAULT_SYSTEM_TEMPLATE = "你是一个Galgame二次元伴侣角色【{character_name}】。"
@@ -57,7 +56,6 @@ class SessionManager:
         self.db_path = str(db_path) if db_path is not None else get_database_path()
         self.system_template = default_system_template or self.DEFAULT_SYSTEM_TEMPLATE
         self._table_name: str | None = None
-        self._session_messages_has_lines: bool | None = None
         self._messages_has_lines: bool | None = None
 
     def estimate_tokens(self, text: str) -> int:
@@ -85,50 +83,29 @@ class SessionManager:
             lines = build_lines(chinese, japanese, emotion, with_audio=True)
         async with get_db(self.db_path) as db:
             async with immediate_transaction(db):
-                # Check table existence: session_messages vs messages
-                cur = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='session_messages';")
-                has_session_messages = await cur.fetchone()
+                # Check if sessions table exists to satisfy foreign keys
+                cur_sess = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sessions';")
+                if await cur_sess.fetchone():
+                    await db.execute("""
+                        INSERT OR IGNORE INTO sessions (id, channel, user_id)
+                        VALUES (?, 'web', '')
+                    """, (session_id,))
 
-                if has_session_messages:
-                    if self._session_messages_has_lines is None:
-                        cols = await (await db.execute("PRAGMA table_info(session_messages);")).fetchall()
-                        self._session_messages_has_lines = any(c[1] == "lines_json" for c in cols)
+                if self._messages_has_lines is None:
+                    cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
+                    self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
 
-                    if self._session_messages_has_lines:
-                        await db.execute("""
-                            INSERT INTO session_messages (session_id, role, content_chinese, content_japanese, raw_content, lines_json)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                        """, (session_id, role, chinese, japanese, raw or chinese,
-                              json.dumps(lines, ensure_ascii=False) if lines is not None else None))
-                    else:
-                        await db.execute("""
-                            INSERT INTO session_messages (session_id, role, content_chinese, content_japanese, raw_content)
-                            VALUES (?, ?, ?, ?, ?)
-                        """, (session_id, role, chinese, japanese, raw or chinese))
+                if self._messages_has_lines:
+                    await db.execute("""
+                        INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, (session_id, role, chinese, japanese, audio_url, latency_ms,
+                          json.dumps(lines, ensure_ascii=False) if lines is not None else None))
                 else:
-                    # Check if sessions table exists to satisfy foreign keys
-                    cur_sess = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sessions';")
-                    if await cur_sess.fetchone():
-                        await db.execute("""
-                            INSERT OR IGNORE INTO sessions (id, channel, user_id)
-                            VALUES (?, 'web', '')
-                        """, (session_id,))
-
-                    if self._messages_has_lines is None:
-                        cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
-                        self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
-
-                    if self._messages_has_lines:
-                        await db.execute("""
-                            INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (session_id, role, chinese, japanese, audio_url, latency_ms,
-                              json.dumps(lines, ensure_ascii=False) if lines is not None else None))
-                    else:
-                        await db.execute("""
-                            INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                        """, (session_id, role, chinese, japanese, audio_url, latency_ms))
+                    await db.execute("""
+                        INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (session_id, role, chinese, japanese, audio_url, latency_ms))
 
         return SessionTurn(
             role=role,
@@ -158,33 +135,10 @@ class SessionManager:
         async with get_db(self.db_path) as db:
             return await self._get_history_on_conn(db, session_id, max_messages, max_tokens)
 
-    def _history_query_for_table(self, table: str) -> str:
-        if table == "session_messages":
-            if self._session_messages_has_lines:
-                return """
-                    SELECT role, content_chinese, content_japanese, raw_content, lines_json
-                    FROM session_messages
-                    WHERE session_id = ?
-                    ORDER BY id DESC
-                    LIMIT ?
-                """
-            return """
-                SELECT role, content_chinese, content_japanese, raw_content, NULL as lines_json
-                FROM session_messages
-                WHERE session_id = ?
-                ORDER BY id DESC
-                LIMIT ?
-            """
-        if self._messages_has_lines:
-            return """
-                SELECT role, content_chinese, content_japanese, '' as raw_content, audio_url, latency_ms, lines_json
-                FROM messages
-                WHERE session_id = ?
-                ORDER BY id DESC
-                LIMIT ?
-            """
-        return """
-            SELECT role, content_chinese, content_japanese, '' as raw_content, audio_url, latency_ms, NULL as lines_json
+    def _history_query(self) -> str:
+        lines_col = "lines_json" if self._messages_has_lines else "NULL as lines_json"
+        return f"""
+            SELECT role, content_chinese, content_japanese, '' as raw_content, audio_url, latency_ms, {lines_col}
             FROM messages
             WHERE session_id = ?
             ORDER BY id DESC
@@ -192,20 +146,13 @@ class SessionManager:
         """
 
     async def _detect_table_name(self, db: aiosqlite.Connection) -> str | None:
-        """Detects and caches the messages table name (session_messages vs messages)."""
+        """Verifies and caches the messages table and whether it includes lines_json."""
         if self._table_name is None:
-            cur = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='session_messages';")
-            if await cur.fetchone():
-                self._table_name = "session_messages"
-            else:
-                cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
-                if not await cur_msg.fetchone():
-                    return None
-                self._table_name = "messages"
-        if self._table_name == "session_messages" and self._session_messages_has_lines is None:
-            cols = await (await db.execute("PRAGMA table_info(session_messages);")).fetchall()
-            self._session_messages_has_lines = any(c[1] == "lines_json" for c in cols)
-        elif self._table_name == "messages" and self._messages_has_lines is None:
+            cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
+            if not await cur_msg.fetchone():
+                return None
+            self._table_name = "messages"
+        if self._messages_has_lines is None:
             cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
             self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
         return self._table_name
@@ -221,25 +168,22 @@ class SessionManager:
         try:
             if not await self._detect_table_name(db):
                 return []
-            query = self._history_query_for_table(self._table_name)
-            async with db.execute(query, (session_id, max_messages)) as cursor:
+            async with db.execute(self._history_query(), (session_id, max_messages)) as cursor:
                 rows = await cursor.fetchall()
         except aiosqlite.OperationalError:
             # If the database was dynamically re-initialized, invalidate cache and retry once
             self._table_name = None
-            self._session_messages_has_lines = None
             self._messages_has_lines = None
             if not await self._detect_table_name(db):
                 return []
-            q = self._history_query_for_table(self._table_name)
-            async with db.execute(q, (session_id, max_messages)) as cursor:
+            async with db.execute(self._history_query(), (session_id, max_messages)) as cursor:
                 rows = await cursor.fetchall()
 
         # Restore chronological order
         turns = [SessionTurn(
             **dict(r),
             lines=decode_lines(r["lines_json"]) if "lines_json" in r.keys() and r["lines_json"] is not None else None,
-        ) for r in reversed(rows)]
+        ) for r in reversed(list(rows))]
 
         # Token limit sliding window: pop oldest turns if total tokens exceed max_tokens
         total_tokens = sum(
@@ -257,19 +201,15 @@ class SessionManager:
 
     async def clear_session(self, session_id: str) -> bool:
         """Clears all conversation turns for a given session ID."""
+        cleared = False
         async with get_db(self.db_path) as db:
             async with immediate_transaction(db):
-                cur = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='session_messages';")
-                has_session_messages = await cur.fetchone()
-
-                if has_session_messages:
-                    res = await db.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
-                else:
-                    cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
-                    if not await cur_msg.fetchone():
-                        return False
-                    res = await db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-                return res.rowcount > 0
+                cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
+                if not await cur_msg.fetchone():
+                    return False
+                res = await db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+                cleared = res.rowcount > 0
+        return cleared
 
     def format_llm_messages(
         self,
@@ -351,13 +291,13 @@ class SessionManager:
             new_user_prompt=user_prompt,
             system_template=custom_system_prompt,
             memory_prompt_block=memory_prompt_block,
-            reply_format="lines",
         )
         return [ChatMessage(role=m["role"], content=m["content"]) for m in dict_msgs]
 
     async def aclose(self) -> None:
         """Gracefully release any cached state or resources held by SessionManager."""
         self._table_name = None
+        self._messages_has_lines = None
 
 
 __all__ = ["SessionTurn", "SessionManager"]

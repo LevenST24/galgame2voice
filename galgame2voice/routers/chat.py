@@ -240,7 +240,6 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         frequency_penalty=req.frequency_penalty,
         presence_penalty=req.presence_penalty,
         ai_adaptive_voice=req.ai_adaptive_voice,
-        reply_format="lines",
         outfit=req.outfit,
         retry_of_message_id=req.retry_of_message_id,
         resend=req.resend,
@@ -394,7 +393,7 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     restored_sessions: list[dict[str, Any]] = []
     message_ids: dict[str, list[int]] = {}
     async with get_db() as conn, immediate_transaction(conn):
-        profile_rows = await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall()
+        profile_rows = list(await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall())
         profiles_by_name: dict[str, int | None] = {}
         for row in profile_rows:
             key = identity_key(str(row["name"] or ""))
@@ -409,7 +408,7 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             # Profile IDs are installation-specific; restore binding only when
             # exactly one local voice profile matches the exported character name.
             char_key = identity_key(session.character_name or "")
-            if char_key and char_key not in profiles_by_name:
+            if char_key and session.character_name and char_key not in profiles_by_name:
                 profiles_by_name[char_key] = await _profile_id_for_backup_character(profile_rows, session.character_name)
             voice_profile_id = profiles_by_name.get(char_key) if char_key else None
             settings = {**session.settings, "voiceProfileId": voice_profile_id}
