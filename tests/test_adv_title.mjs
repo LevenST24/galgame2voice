@@ -1467,3 +1467,18 @@ test('saving the access token just before the initial deadline gives the retried
   assert.equal(titles.length, 1, 'home opens once the retried request answers');
   assert.deepEqual(titles[0].listSessions().map(s => s.title), ['电脑上的对话']);
 });
+
+test('all sessions grid: when sessions shrink under a later page, the grid falls back to the last real page', async t => {
+  const h = await fixture(t);
+  h.q('.home-all').click();
+  h.q('.adv-title-page-next').click();
+  assert.match(h.q('.adv-title-page-info').textContent, /第 2 \/ 2 页/);
+  assert.equal(h.ui.element.querySelectorAll('.adv-title-slot').length, 2);
+  // Two chats were deleted on another device; the sync drops them from the list.
+  h.sessions.splice(6, 2);
+  h.clock.tick(5000); await microtasks();
+  const info = h.q('.adv-title-page-info').textContent;
+  const slots = h.ui.element.querySelectorAll('.adv-title-slot').length;
+  assert.match(info, /第 1 \/ 1 页/, `pager reads: ${info}`);
+  assert.equal(slots, 6, `the grid shows ${slots} sessions`);
+});
