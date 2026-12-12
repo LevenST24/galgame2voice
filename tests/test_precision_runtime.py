@@ -1,3 +1,4 @@
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 import sqlite3
@@ -76,7 +77,7 @@ def test_launch_precision_reads_the_configured_database_instead_of_a_stale_defau
     default.parent.mkdir()
     custom = tmp_path / "custom.db"
     for path, precision in ((default, "fp16"), (custom, "cpu")):
-        with sqlite3.connect(path) as connection:
+        with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, inference_precision TEXT)")
             connection.execute("INSERT INTO settings VALUES (1, ?)", (precision,))
     assert resolve_initial_device_and_half(tmp_path, tmp_path, environ={}, db_path=custom) == ("cpu", False, "db")

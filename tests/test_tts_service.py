@@ -1,7 +1,4 @@
 import asyncio
-import io
-import struct
-import wave
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,19 +10,18 @@ from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_service import TtsService, async_get_audio_duration
 from galgame2voice.utils.audio_spec import _AUDIO_SPEC_CACHE, AudioSpecCache
+from tests.helpers.audio import write_test_wav
 
 
 def _make_test_wav(file_path: Path, duration_sec: float = 4.0, sample_rate: int = 16000) -> Path:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(b"".join(
-            struct.pack("<h", 3000 if (i // 100) % 2 == 0 else -3000) for i in range(int(sample_rate * duration_sec))
-        ))
-    file_path.write_bytes(buf.getvalue())
-    return file_path
+    return write_test_wav(
+        file_path,
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=3000,
+        waveform="square",
+        half_period=100,
+    )
 
 
 def setup_function():

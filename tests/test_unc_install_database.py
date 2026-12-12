@@ -13,6 +13,7 @@ server, and //tmp/... is the same file as /tmp/... there).
 """
 
 import asyncio
+from contextlib import closing
 import os
 import socket
 import sqlite3
@@ -56,10 +57,9 @@ def network_dir(tmp_path, monkeypatch):
 
 
 def _make_settings_db(path: Path) -> None:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, gpt_sovits_url TEXT)")
         conn.execute("INSERT INTO settings VALUES (1, 'http://127.0.0.1:9881')")
-    conn.close()
 
 
 def test_unc_path_puts_the_server_in_the_uri_path():
@@ -98,13 +98,10 @@ def test_a_real_unc_path_opens_read_only(network_dir):
 
     with pytest.raises(sqlite3.OperationalError, match="authority"):
         sqlite3.connect(resolved.as_uri() + "?mode=ro", uri=True)
-    conn = sqlite3.connect(sqlite_readonly_uri(resolved), uri=True)
-    try:
+    with closing(sqlite3.connect(sqlite_readonly_uri(resolved), uri=True)) as conn:
         assert conn.execute("SELECT gpt_sovits_url FROM settings").fetchone() == ("http://127.0.0.1:9881",)
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             conn.execute("DELETE FROM settings")
-    finally:
-        conn.close()
 
 
 def test_second_start_on_network_drive_succeeds_and_backs_up(tmp_path, monkeypatch, network_dir):
@@ -135,10 +132,9 @@ def test_doctor_reads_a_network_drive_database(monkeypatch, network_dir):
     from galgame2voice.config import get_settings
 
     db = network_dir / "galgame2voice.db"
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY)")
-    conn.close()
     monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(db))
     monkeypatch.setenv("GALGAME_DB_PATH", str(db))
 

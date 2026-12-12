@@ -76,7 +76,10 @@ _LORE_CHARACTER_KEYS = frozenset(
 
 
 def _uses_character_lore(character_name: str | None) -> bool:
-    """Whether the Natsume-specific keywords apply. ``None`` means the caller doesn't know the character."""
+    """Whether the Natsume-specific keywords, easter eggs, and milestones apply.
+
+    ``None`` means the caller doesn't know the character.
+    """
     if character_name is None:
         return True
     if identity_key(character_name) in _LORE_CHARACTER_KEYS:
@@ -117,7 +120,7 @@ class AffectionService:
     ]
 
     # Galgame Easter Eggs Catalog
-    EASTER_EGGS = {
+    EASTER_EGGS: dict[str, dict[str, Any]] = {
         "easter_egg_zaozi": {
             "id": "easter_egg_zaozi",
             "title": "「枣子姐」的称呼抗议",
@@ -157,7 +160,7 @@ class AffectionService:
     }
 
     # Milestone Voicelines per Level
-    MILESTONES = {
+    MILESTONES: dict[str, dict[str, Any]] = {
         "milestone_lv1": {
             "id": "milestone_lv1",
             "level": 1,
@@ -289,13 +292,15 @@ class AffectionService:
         self,
         updated: Any,
         triggered_egg: dict[str, Any] | None,
+        character_name: str | None = None,
     ) -> list[str]:
         """Collects unlocked milestone and easter egg dialogue IDs for the current affection level."""
         new_dialogue_ids: list[str] = []
-        for lvl in range(1, updated.affection_level + 1):
-            milestone_id = f"milestone_lv{lvl}"
-            if milestone_id in self.MILESTONES and milestone_id not in updated.unlocked_dialogues:
-                new_dialogue_ids.append(milestone_id)
+        if _uses_character_lore(character_name):
+            for lvl in range(1, updated.affection_level + 1):
+                milestone_id = f"milestone_lv{lvl}"
+                if milestone_id in self.MILESTONES and milestone_id not in updated.unlocked_dialogues:
+                    new_dialogue_ids.append(milestone_id)
 
         if triggered_egg and triggered_egg["id"] not in updated.unlocked_dialogues:
             new_dialogue_ids.append(triggered_egg["id"])
@@ -349,7 +354,7 @@ class AffectionService:
             return self._resolve_turn_emotion(current, explicit_emotion, triggered_egg)
 
         def _collect_dialogues(post_increment: Any) -> list[str]:
-            return self._collect_new_dialogue_ids(post_increment, triggered_egg)
+            return self._collect_new_dialogue_ids(post_increment, triggered_egg, character_name)
 
         async with get_db(self.db_path) as conn:
             updated, actual_gain, level_up = await apply_turn_affection(

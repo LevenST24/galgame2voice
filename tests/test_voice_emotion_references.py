@@ -1,6 +1,4 @@
-import io
 import json
-import wave
 from pathlib import Path
 
 import httpx
@@ -18,6 +16,7 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_resolver import VoiceProfileResolver
+from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -92,13 +91,7 @@ async def test_tts_service_populates_emotion_reference(configured_voice):
 
 
 def _make_wav(path: Path, amplitude: int = 1000, duration_s: float = 4.0) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(amplitude.to_bytes(2, "little", signed=True) * int(8000 * duration_s))
-    return path
+    return write_test_wav(path, duration_sec=duration_s, sample_rate=8000, amplitude=amplitude)
 
 
 def _same_path(p1, p2) -> bool:
@@ -179,13 +172,11 @@ class MockEngine:
             return httpx.Response(200, json={"code": 0})
         if path == "/tts":
             self.tts_calls.append(json_data or params or {})
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as audio:
-                audio.setnchannels(1)
-                audio.setsampwidth(2)
-                audio.setframerate(8000)
-                audio.writeframes((1000).to_bytes(2, "little", signed=True) * 8000)
-            return httpx.Response(200, content=buffer.getvalue(), headers={"Content-Type": "audio/wav"})
+            return httpx.Response(
+                200,
+                content=make_test_wav_bytes(duration_sec=1.0, sample_rate=8000, amplitude=1000),
+                headers={"Content-Type": "audio/wav"},
+            )
         return httpx.Response(404, json={"error": "not found"})
 
 

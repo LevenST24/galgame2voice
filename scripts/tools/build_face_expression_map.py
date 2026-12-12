@@ -103,8 +103,8 @@ def decompose(desc: str) -> list[dict]:
         # The authored label names which regions the part drives, e.g.
         # 寂しい眉口 moves brow+mouth while 訝しむ目 only moves the eyes.
         tail = body[match.end(): match.end() + 3]
-        region = re.match(r"[眉眼口頬]+", tail)
-        region = region.group(0) if region else ""
+        region_match = re.match(r"[眉眼口頬]+", tail)
+        region = region_match.group(0) if region_match else ""
         regions = len(region) or 1
         entry = LEXICON[name]
         parts.append(
@@ -197,17 +197,19 @@ def contact_sheet(faces: dict, gallery_dir: Path, out_path: Path, cols: int = 6)
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default=r"E:\extracted_fgimage")
-    ap.add_argument("--out", default=r"E:\extracted_fgimage\faces_map.json")
-    ap.add_argument("--sheet", default=r"E:\extracted_fgimage\faces_sheet.png")
+    ap.add_argument("--src", type=Path, required=True, help="解包立绘 .sinfo.txt 所在目录")
+    ap.add_argument("--out", type=Path, default=None, help="输出 JSON 路径（默认 <src>/faces_map.json）")
+    ap.add_argument("--sheet", type=Path, default=None, help="输出拼图 PNG 路径（默认 <src>/faces_sheet.png）")
     ap.add_argument("--pose", default="ナツメa")
     ap.add_argument("--skip-sheet", action="store_true")
     args = ap.parse_args()
 
     src = Path(args.src)
+    out_path = Path(args.out) if args.out is not None else (src / "faces_map.json")
+    sheet_path = Path(args.sheet) if args.sheet is not None else (src / "faces_sheet.png")
     faces = build([src / f"{args.pose}.sinfo.txt"])
     expression_sets = build_expression_sets(faces)
-    Path(args.out).write_text(
+    out_path.write_text(
         json.dumps(
             {"pose": args.pose, "faces": faces, "expression_sets": expression_sets},
             ensure_ascii=False,
@@ -215,7 +217,7 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
-    print(f"{len(faces)} faces -> {args.out}")
+    print(f"{len(faces)} faces -> {out_path}")
     core = [f for f in faces.values() if f["kind"] == "core"]
     print(f"  core {len(core)} / extra {len(faces) - len(core)}, "
           f"blush variants {sum(1 for f in faces.values() if f['has_blush'])}")
@@ -227,7 +229,7 @@ def main() -> None:
     print(f"  covered {len(covered)}/{len(faces)}, unused {orphaned or '-'}")
 
     if not args.skip_sheet:
-        contact_sheet(faces, src / "gallery" / args.pose / "ウェイトレス" / "diff1", Path(args.sheet))
+        contact_sheet(faces, src / "gallery" / args.pose / "ウェイトレス" / "diff1", sheet_path)
 
 
 if __name__ == "__main__":

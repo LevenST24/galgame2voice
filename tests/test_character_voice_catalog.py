@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import sqlite3
 from unittest.mock import AsyncMock
-import wave
 
 import httpx
 from httpx import ASGITransport, AsyncClient
@@ -23,14 +22,11 @@ from galgame2voice.services import tts_scheduler, voice_manager as voice_manager
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.voice_manager import WARMUP_PROBE_TEXT, VoiceManager, set_voice_manager
+from tests.helpers.audio import write_test_wav
 
 
 def _write_wav(path: Path, seconds: int = 4) -> None:
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * seconds)
+    write_test_wav(path, duration_sec=seconds, sample_rate=8000, amplitude=1)
 
 
 def _install_character_package(root: Path, package_id: str, name: str, seconds: int = 4) -> Path:

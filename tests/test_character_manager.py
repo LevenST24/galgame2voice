@@ -4,10 +4,9 @@ from contextlib import asynccontextmanager
 import hashlib
 import json
 import shutil
-import struct
-import wave
 from pathlib import Path
 import aiosqlite
+from pydantic import ValidationError
 import pytest
 
 from galgame2voice.config import get_settings
@@ -20,19 +19,18 @@ from galgame2voice.services.character_manager import (
 from galgame2voice.services.emotion_references import resolve_emotion_reference
 from galgame2voice.schemas.character_manifest import CharacterManifestV2, validate_character_package
 import scripts.run_server as rs
+from tests.helpers.audio import write_test_wav
 
 
 def _create_synthetic_wav(path: Path, duration_sec: float, sample_rate: int = 16000, amplitude: int = 2000) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sample_rate)
-        w.writeframes(b"".join(
-            struct.pack("<h", int(amplitude * (1 if (i // 80) % 2 == 0 else -1)))
-            for i in range(int(sample_rate * duration_sec))
-        ))
-    return path
+    return write_test_wav(
+        path,
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=amplitude,
+        waveform="square",
+        half_period=80,
+    )
 
 
 def _discover_temp_character(tmp_path: Path, folder: str, manifest_data: dict, wavs: dict[str, float] | None = None):
@@ -70,7 +68,7 @@ def test_manifest_schema_valid():
 
 @pytest.mark.parametrize("data", [{"id": "test_id"}, {"name": "Test Name"}])
 def test_manifest_schema_missing_required(data):
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         CharacterManifest.model_validate(data)
 
 

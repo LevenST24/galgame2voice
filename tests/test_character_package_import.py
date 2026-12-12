@@ -17,7 +17,6 @@ import tracemalloc
 import unicodedata
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-import wave
 import zipfile
 
 from fastapi import HTTPException
@@ -34,18 +33,13 @@ from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.character_package_import import extract_archive_safely
 from galgame2voice.services.portrait_manifest import load_portrait_manifest
 from scripts.g2v_dist.g2v_dist import encode_code
+from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
 BASE_URL = "http://127.0.0.1:8080"
 
 
 def _wav_bytes() -> bytes:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * 4)
-    return buf.getvalue()
+    return make_test_wav_bytes(duration_sec=4.0, sample_rate=8000, amplitude=1)
 
 
 def _archive(fmt: str, entries: dict[str, bytes], *, zip_compression=zipfile.ZIP_STORED,
@@ -489,13 +483,7 @@ async def test_update_without_weights_keeps_the_installed_weights(tmp_path, monk
 
 async def _custom_voice_from(client: AsyncClient, root: Path, gpt: str, sovits: str) -> int:
     """新建自定义音色 offers the files under characters/, so a voice can use a package's model."""
-    own_ref = root / "audio" / "mine.wav"
-    own_ref.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(own_ref), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x03\x00" * 8000 * 4)
+    own_ref = write_test_wav(root / "audio" / "mine.wav", duration_sec=4.0, sample_rate=8000, amplitude=3)
     made = await client.post(
         "/api/voice/profiles",
         json={
@@ -1042,13 +1030,7 @@ def _own_voice_files(root: Path, name: str = "爱丽丝") -> dict[str, str]:
     own.mkdir(exist_ok=True)
     (own / "g.ckpt").write_bytes(b"g" * 1024)
     (own / "s.pth").write_bytes(b"s" * 1024)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x02\x00" * 8000 * 5)
-    (own / "ref.wav").write_bytes(buf.getvalue())
+    write_test_wav(own / "ref.wav", duration_sec=5.0, sample_rate=8000, amplitude=2)
     return {
         "name": name,
         "gpt_weights_path": str(own / "g.ckpt"),

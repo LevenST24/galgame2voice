@@ -1,4 +1,3 @@
-import wave
 from pathlib import Path
 
 import pytest
@@ -9,6 +8,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
 from galgame2voice.main import create_app
 from galgame2voice.utils.audio_spec import probe_audio_spec
+from tests.helpers.audio import write_test_wav
 
 # MPEG-1 Layer III, 44.1 kHz, 128 kbps, mono: 417-byte frames of 1152 samples (418 with padding).
 _MP3_HEADER = b"\xff\xfb\x90\xc0"
@@ -58,16 +58,8 @@ def _write_clip(name: str, seconds: float) -> tuple[str, float]:
 
 
 def _write_wav(name: str, seconds: float) -> str:
-    folder = get_settings().data_dir / "ref_length_test"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / name
-    rate = 16000
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(rate)
-        audio.writeframes(b"\x01\x00" * int(rate * seconds))
-    return str(path)
+    path = get_settings().data_dir / "ref_length_test" / name
+    return str(write_test_wav(path, duration_sec=seconds, sample_rate=16000, amplitude=1))
 
 
 def _profile(ref_audio_path: str) -> dict:

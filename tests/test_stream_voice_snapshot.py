@@ -3,7 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-import wave
 
 import pytest
 
@@ -19,14 +18,11 @@ from galgame2voice.services.tts_cache_manager import _extract_voice_profile_cach
 from galgame2voice.services.tts_options import resolve_tts_options
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_manager import VoiceManager
+from tests.helpers.audio import write_test_wav
 
 
 def make_wave(path, frames=8000 * 4):
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * frames)
+    write_test_wav(path, sample_rate=8000, amplitude=1, num_frames=frames)
 
 
 @pytest.fixture

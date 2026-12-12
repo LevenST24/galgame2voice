@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 import threading
-from contextlib import contextmanager
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,9 +23,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from galgame2voice import __version__
+from galgame2voice.services import engine_state
 from galgame2voice.services.engine_recovery import engine_failure_message
-from galgame2voice.services.engine_supervisor import (get_engine_supervisor, get_managed_launch_for_url,
-    is_engine_launch_ready, mark_engine_launch_ready)
+from galgame2voice.services.engine_state import GptSovitsTelemetry
+from galgame2voice.services.engine_supervisor import (
+    get_engine_supervisor,
+    is_engine_launch_ready,
+    mark_engine_launch_ready,
+)
 from galgame2voice.services.telemetry_jobs import TelemetryJobs, default_telemetry_jobs
 from galgame2voice.services.sovits_installation import _incomplete_message, find_engine_python, missing_engine_parts
 from galgame2voice.config import get_settings
@@ -41,9 +46,8 @@ from galgame2voice.services.sovits_endpoint import (
     DEFAULT_SOVITS_BASE_URL,
     SovitsEndpoint,
     parse_sovits_endpoint,
-    resolve_effective_sovits_endpoint,
 )
-from galgame2voice.utils.logger import describe_storage_error, sanitize_error_detail
+from galgame2voice.utils.logger import describe_storage_error
 from galgame2voice.utils.async_tasks import cancel_and_drain, gather_owned
 from galgame2voice.utils.hardware import (
     detect_gpu_capability,
@@ -61,6 +65,11 @@ logger = logging.getLogger("galgame2voice.routers.health")
 router = APIRouter(tags=["Health & Diagnostics"])
 
 
+def _storage_error_detail(exc: Exception) -> str | None:
+    cause = exc.__cause__ if isinstance(exc.__cause__, Exception) else None
+    return describe_storage_error(exc) or describe_storage_error(cause)
+
+
 async def get_effective_sovits_url() -> str:
     """Returns the unified effective GPT-SoVITS URL.
 
@@ -69,12 +78,12 @@ async def get_effective_sovits_url() -> str:
     uses. Never raises: falls back to the Settings/default layer on error.
     """
     try:
-        return (await resolve_effective_sovits_endpoint()).base_url
+        return (await engine_state.resolve_effective_sovits_endpoint()).base_url
     except Exception as exc:
         logger.debug("Failed resolving effective sovits url: %s", exc)
     try:
         return parse_sovits_endpoint(
-            get_settings().gpt_sovits_base_url, source="dotenv"
+            engine_state.get_settings().gpt_sovits_base_url, source="dotenv"
         ).base_url
     except Exception:
         return DEFAULT_SOVITS_BASE_URL
@@ -83,7 +92,7 @@ async def get_effective_sovits_url() -> str:
 async def _resolve_sovits_endpoint_best_effort() -> SovitsEndpoint | None:
     """Resolves the effective endpoint, returning None (never raising) on failure."""
     try:
-        return await resolve_effective_sovits_endpoint()
+        return await engine_state.resolve_effective_sovits_endpoint()
     except Exception as exc:
         logger.debug("Failed resolving GPT-SoVITS endpoint: %s", exc)
         return None
@@ -122,17 +131,6 @@ class DatabaseTelemetry(BaseModel):
     path: str
 
 
-class GptSovitsTelemetry(BaseModel):
-    """GPT-SoVITS backend reachability telemetry."""
-    status: str  # "reachable" | "busy" | "unreachable"
-    base_url: str
-    latency_ms: float | None = None
-    error: str | None = None
-    # Where the probed base_url came from: "env" | "db" | "dotenv" | "default".
-    # Optional for backward compatibility with older serialized payloads.
-    source: str | None = None
-
-
 class StorageTelemetry(BaseModel):
     """Storage metrics for audio and data directories."""
     audio_files_count: int
@@ -165,86 +163,9 @@ class SystemStatusResponse(BaseModel):
     hardware: HardwareTelemetry
 
 
-async def _probe_custom_gpt_sovits_target(target: str, base_url: str, t0: float) -> GptSovitsTelemetry:
-    """
-    One-shot probe against an explicitly different URL.
-    Connect budget 1s: healthy local engines connect in <50ms;
-    some VPN/TUN stacks delay loopback refusals to ~2s, so a tight
-    budget converts 'engine down' into a fast unreachable verdict.
-    """
-    from galgame2voice.services.gpt_sovits_client import HEALTH_CONNECTION_ERRORS, HEALTH_TIMEOUT
-
-    async with httpx.AsyncClient(trust_env=False, timeout=HEALTH_TIMEOUT) as one_shot:
-        try:
-            resp = await one_shot.get(f"{target}/control")
-        except HEALTH_CONNECTION_ERRORS:
-            raise
-        except httpx.ReadTimeout:
-            return GptSovitsTelemetry(
-                status="busy", base_url=base_url, latency_ms=round((time.perf_counter() - t0) * 1000, 2),
-                error="ReadTimeout: engine accepted the connection but is busy")
-        except Exception:
-            resp = await one_shot.get(f"{target}/")
-        latency = round((time.perf_counter() - t0) * 1000, 2)
-        if resp.status_code in (status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST):
-            return GptSovitsTelemetry(
-                status="reachable", base_url=base_url, latency_ms=latency, error=None)
-        return GptSovitsTelemetry(
-            status="unreachable", base_url=base_url, latency_ms=latency,
-            error=f"Unexpected status code: {resp.status_code}")
-
-
-async def _probe_gpt_sovits(base_url: str) -> GptSovitsTelemetry:
-    """
-    Checks GPT-SoVITS reachability through the shared singleton client pool
-    (probing GET /control; GET / only when /control fails other than by a
-    connection error). Fast health probe budget:
-    long enough for a busy GPU to answer, short enough for a 5s poll.
-    HTTP 200/400 counts as reachable; other codes / network errors do not.
-    """
-    t0 = time.perf_counter()
-    target = (base_url or "").strip().rstrip("/")
-    if not target.startswith(("http://", "https://")):
-        return GptSovitsTelemetry(
-            status="unreachable",
-            base_url=base_url or "",
-            latency_ms=0.0,
-            error="Invalid base_url: scheme must be http or https",
-        )
-
-    try:
-        from galgame2voice.services.gpt_sovits_client import get_gpt_sovits_client
-        client = get_gpt_sovits_client()
-        before_launch = get_managed_launch_for_url(target)
-
-        if target and target != client.base_url.rstrip("/"):
-            telemetry = await _probe_custom_gpt_sovits_target(target, base_url, t0)
-            if telemetry.status == "reachable":
-                mark_engine_launch_ready(before_launch, target)
-            return telemetry
-
-        result = await client.check_health()
-        latency = round((time.perf_counter() - t0) * 1000, 2)
-        reachable = bool(result.get("connected"))
-        if reachable:
-            mark_engine_launch_ready(before_launch, target)
-        raw_err = result.get("error")
-        safe_err = sanitize_error_detail(raw_err) if raw_err else None
-        return GptSovitsTelemetry(
-            status="reachable" if reachable else "busy" if result.get("status") == "busy" else "unreachable",
-            base_url=result.get("url") or target,
-            latency_ms=latency,
-            error=safe_err,
-        )
-    except Exception as exc:
-        latency = round((time.perf_counter() - t0) * 1000, 2)
-        safe_err = sanitize_error_detail(exc)
-        return GptSovitsTelemetry(
-            status="unreachable",
-            base_url=base_url,
-            latency_ms=latency,
-            error=f"{type(exc).__name__}: {safe_err}",
-        )
+_probe_custom_gpt_sovits_target = engine_state._probe_custom_gpt_sovits_target
+_probe_gpt_sovits = engine_state.probe_gpt_sovits
+resolve_effective_sovits_endpoint = engine_state.resolve_effective_sovits_endpoint
 
 
 def _scan_dir_sync(directory: Path) -> tuple[int, float]:
@@ -355,7 +276,7 @@ def _collect_hardware_telemetry_sync(
     device, is_half, source = resolve_initial_device_and_half(
         project_root, sovits_dir, db_path=settings.db_path, gpu_available=gpu_avail,
     )
-    next_prec = "CPU" if device == "cpu" else "FP16" if is_half else "FP32"
+    next_prec: str | None = "CPU" if device == "cpu" else "FP16" if is_half else "FP32"
     if source == "default" and gpu_name == "N/A":
         # A failed native inventory does not prove CPU-only hardware. Explicit
         # env/DB/cache/YAML choices still have a known next launch mode.
@@ -454,7 +375,7 @@ async def _collect_system_status(request: Request, owner: TelemetryJobs) -> Syst
     # with storage scans, memory retrieval, and hardware telemetry (thread-bound) so total latency = max, not sum.
     sovits_endpoint = await _resolve_sovits_endpoint_best_effort()
     gpt_probe_task = asyncio.create_task(
-        _probe_gpt_sovits(
+        engine_state.probe_gpt_sovits(
             sovits_endpoint.base_url if sovits_endpoint else await get_effective_sovits_url()
         )
     )
@@ -583,7 +504,7 @@ async def save_sovits_directory_endpoint(payload: SovitsDirectoryPayload) -> dic
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
         logger.warning("Failed saving engine directory: %s", exc)
-        if storage_msg := (describe_storage_error(exc) or describe_storage_error(exc.__cause__)):
+        if storage_msg := _storage_error_detail(exc):
             raise HTTPException(status_code=507, detail=storage_msg) from exc
         raise HTTPException(status_code=500, detail="无法保存引擎目录，请确认程序目录有写入权限。") from exc
     from galgame2voice.routers.voice import _scan_cache
@@ -613,29 +534,15 @@ def _resolve_sovits_directory(project_root: Path) -> Path:
     return sovits_dir
 
 
-_engine_restart_lock = threading.Lock()
-_engine_restart_target: str | None = None
-
-
-@contextmanager
-def engine_restart_guard(target_url: str):
-    """Hold the restart lock and publish ``target_url`` until the block exits."""
-    global _engine_restart_target
-    with _engine_restart_lock:
-        _engine_restart_target = target_url
-        try:
-            yield
-        finally:
-            _engine_restart_target = None
+_engine_restart_lock = engine_state._engine_restart_lock
+_engine_restart_target = engine_state._engine_restart_target
+engine_restart_guard = engine_state.engine_restart_guard
+_restarting_endpoint = engine_state.is_restarting_endpoint
 
 
 def _engine_state(endpoint: SovitsEndpoint, state: str, message: str) -> dict[str, Any]:
     return {"state": state, "ready": state == "ready", "message": message,
             "base_url": endpoint.base_url, "source": endpoint.source}
-
-
-def _restarting_endpoint(endpoint: SovitsEndpoint) -> bool:
-    return _engine_restart_lock.locked() and _engine_restart_target == endpoint.base_url
 
 
 @router.get("/api/system/engine-status", dependencies=[Depends(require_auth)])
@@ -694,9 +601,8 @@ async def restart_sovits_endpoint(payload: RestartSovitsPayload | None = None) -
     Only a local (loopback) effective endpoint may be restarted by this host;
     a remote endpoint returns 409 and is never touched.
     """
-    global _engine_restart_target
     try:
-        endpoint = await resolve_effective_sovits_endpoint()
+        endpoint = await engine_state.resolve_effective_sovits_endpoint()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -716,15 +622,13 @@ async def restart_sovits_endpoint(payload: RestartSovitsPayload | None = None) -
             },
         )
 
-    if not _engine_restart_lock.acquire(blocking=False):
+    lock = engine_state.try_begin_engine_restart(endpoint.base_url)
+    if lock is None:
         raise HTTPException(status_code=409, detail="语音引擎正在启动或重启，请等待当前操作完成，勿重复点击。")
-    _engine_restart_target = endpoint.base_url
     task = asyncio.create_task(_restart_local_engine(endpoint, payload))
 
     def release(completed):
-        global _engine_restart_target
-        _engine_restart_target = None
-        _engine_restart_lock.release()
+        engine_state.finish_engine_restart(lock)
         if not completed.cancelled():
             completed.exception()  # A disconnected browser must not leave an unobserved failure.
 
@@ -736,7 +640,7 @@ async def restart_sovits_endpoint(payload: RestartSovitsPayload | None = None) -
         raise
     except Exception as exc:
         logger.exception("Engine restart preparation failed")
-        if storage_msg := (describe_storage_error(exc) or describe_storage_error(exc.__cause__)):
+        if storage_msg := _storage_error_detail(exc):
             raise HTTPException(status_code=507, detail=storage_msg) from exc
         raise HTTPException(status_code=500, detail="无法准备语音引擎。请确认程序和引擎目录可写，在「语音服务」重新选择完整引擎包后再试。") from exc
 
@@ -865,9 +769,45 @@ async def _restart_local_engine(endpoint: SovitsEndpoint, payload: RestartSovits
         raise
     except Exception as exc:
         logger.exception("Engine restart failed")
-        if storage_msg := (describe_storage_error(exc) or describe_storage_error(exc.__cause__)):
+        if storage_msg := _storage_error_detail(exc):
             raise HTTPException(status_code=507, detail=storage_msg) from exc
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="语音引擎启动未完成。请确认引擎已完整解压且目录可写，在「语音服务」重新选择文件夹后再试。详细原因已记录在程序日志。",
         ) from exc
+
+
+_ENGINE_STATE_ALIASES: dict[str, str] = {
+    "_engine_restart_lock": "_engine_restart_lock",
+    "_engine_restart_target": "_engine_restart_target",
+    "_probe_gpt_sovits": "probe_gpt_sovits",
+    "_restarting_endpoint": "is_restarting_endpoint",
+    "engine_restart_guard": "engine_restart_guard",
+    "resolve_effective_sovits_endpoint": "resolve_effective_sovits_endpoint",
+    "get_settings": "get_settings",
+}
+
+
+class _HealthModule(types.ModuleType):
+    """Keep legacy routers.health monkeypatch attributes synchronized with services.engine_state."""
+
+    def __getattribute__(self, name: str) -> Any:
+        state_attr = _ENGINE_STATE_ALIASES.get(name)
+        if state_attr is not None:
+            return getattr(engine_state, state_attr)
+        return super().__getattribute__(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        state_attr = _ENGINE_STATE_ALIASES.get(name)
+        if state_attr is not None:
+            setattr(engine_state, state_attr, value)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        state_attr = _ENGINE_STATE_ALIASES.get(name)
+        if state_attr is not None and hasattr(engine_state, state_attr):
+            delattr(engine_state, state_attr)
+        super().__delattr__(name)
+
+
+sys.modules[__name__].__class__ = _HealthModule

@@ -8,7 +8,6 @@ import sqlite3
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-import wave
 
 import aiosqlite
 import pytest
@@ -21,6 +20,7 @@ from galgame2voice.main import create_app
 from galgame2voice.routers import characters
 from galgame2voice.services import character_manager
 from galgame2voice.services.character_manager import CharacterManager
+from tests.helpers.audio import write_test_wav
 
 
 @pytest.fixture
@@ -31,11 +31,7 @@ def project(tmp_path, monkeypatch):
 
 
 def _write_wav(path, frame=b"\x01\x00", seconds=4):
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(frame * 8000 * seconds)
+    write_test_wav(path, duration_sec=seconds, sample_rate=8000, frame=frame)
 
 
 def install(root, package_id, name, aliases=(), folder=None, seconds=4):

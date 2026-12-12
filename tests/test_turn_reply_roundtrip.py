@@ -8,12 +8,10 @@ and browser state transitions:
 
 import asyncio
 from contextlib import AsyncExitStack
-import io
 import json
 import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-import wave
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -33,6 +31,7 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_manager import get_voice_manager, set_voice_manager
+from tests.helpers.audio import make_test_wav_bytes
 
 SESSION_ID = "turn_roundtrip_test"
 ALL_COLUMNS = """
@@ -42,13 +41,7 @@ ALL_COLUMNS = """
 
 
 def create_pcm_wav(amplitude=100, duration_seconds=4.0):
-    output = io.BytesIO()
-    with wave.open(output, "wb") as wav_file:
-        wav_file.setnchannels(1)
-        wav_file.setsampwidth(2)
-        wav_file.setframerate(8000)
-        wav_file.writeframes(amplitude.to_bytes(2, "little", signed=True) * int(8000 * duration_seconds))
-    return output.getvalue()
+    return make_test_wav_bytes(duration_sec=duration_seconds, sample_rate=8000, amplitude=amplitude)
 
 
 async def _all_rows(db_file):

@@ -1,6 +1,7 @@
 """Chat-driven long-term memory extraction and character affection progression over the HTTP stream."""
 
 import asyncio
+from contextlib import closing
 import json
 import sqlite3
 
@@ -17,11 +18,10 @@ from galgame2voice.services.memory_service import MemoryService
 
 @pytest.fixture
 async def client(isolate_test_database):
-    with sqlite3.connect(isolate_test_database) as conn:
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
         conn.execute(
             "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
             "VALUES (1, 'default_char', 'default.ckpt', 'default.pth', 'default.wav', 'テスト', 1);")
-    conn.close()
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
         yield c
 

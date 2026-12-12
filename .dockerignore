@@ -6,6 +6,8 @@
 !frontend/
 !galgame2voice/
 !scripts/
+scripts/*
+!scripts/run_container.py
 !pyproject.toml
 !uv.lock
 !.env.example
@@ -16,6 +18,7 @@
 # Excluded again inside the allowed folders
 frontend/node_modules/
 frontend/dist/
+galgame2voice/static/
 **/__pycache__/
 **/*.py[cod]
 **/.pytest_cache/

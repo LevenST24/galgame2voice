@@ -1,6 +1,7 @@
 """Tests for `galgame2voice doctor`: each finding is classified (OK/WARN/FAIL/SKIP) and aggregated
 into a stable verdict, without a live GPT-SoVITS server, Telegram token or populated database."""
 
+from contextlib import closing
 import json
 import sqlite3
 
@@ -29,11 +30,10 @@ def _use_db(monkeypatch, db_path):
 
 
 def _make_wal_settings_db(db_path, sovits_url):
-    with sqlite3.connect(str(db_path)) as conn:
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, gpt_sovits_url TEXT);")
         conn.execute("INSERT INTO settings (id, gpt_sovits_url) VALUES (1, ?);", (sovits_url,))
-        conn.commit()
 
 
 @pytest.fixture(autouse=True)
@@ -131,11 +131,9 @@ def test_check_database_warns_before_first_start(tmp_path, monkeypatch):
 
 def test_check_database_recognises_a_wal_database(tmp_path, monkeypatch):
     db_path = tmp_path / "wal.db"
-    connection = sqlite3.connect(db_path)
-    connection.execute("PRAGMA journal_mode = WAL;")
-    connection.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY);")
-    connection.commit()
-    connection.close()
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("PRAGMA journal_mode = WAL;")
+        connection.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY);")
     _use_db(monkeypatch, db_path)
     (check,) = doctor.check_database(get_settings())
     assert check.status == doctor.OK
@@ -355,7 +353,7 @@ def test_cli_entrypoint_dispatches_doctor_without_starting_the_server(monkeypatc
 async def test_doctor_respects_db_saved_sovits_url(tmp_path, monkeypatch):
     db_path = tmp_path / "data" / "galgame2voice.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_path)) as conn:
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("CREATE TABLE providers (id TEXT PRIMARY KEY, name TEXT, base_url TEXT);")
         conn.execute(
@@ -366,7 +364,6 @@ async def test_doctor_respects_db_saved_sovits_url(tmp_path, monkeypatch):
             "INSERT INTO settings VALUES (1, 'deepseek', 1, '123456:ABC-DEF', '987654321', ?);",
             ("http://127.0.0.1:19880",),
         )
-        conn.commit()
     monkeypatch.delenv("GALGAME2VOICE_GPT_SOVITS_BASE_URL", raising=False)
     monkeypatch.delenv("GPT_SOVITS_BASE_URL", raising=False)
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))

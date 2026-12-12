@@ -24,7 +24,7 @@ from galgame2voice.services import gpt_sovits_client as gpt_sovits_client_module
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_manager import VoiceManager
 from galgame2voice.utils.error_diagnostics import chat_error_payload, diagnose_llm_error, format_provider_error
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 def test_missing_key_names_the_provider_and_the_settings_page():

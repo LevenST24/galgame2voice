@@ -1,10 +1,47 @@
 """Frozen Windows entry point; no Python installation is required by the user."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import multiprocessing
 import os
+from pathlib import Path
 import sys
+from typing import Any
 
 from galgame2voice.runtime_paths import get_install_root, low_disk_hint
+
+
+@contextmanager
+def single_instance_guard(
+    root: Path,
+    *,
+    no_browser: bool,
+    instance_mod: Any | None = None,
+) -> Iterator[bool]:
+    """Acquire the per-install single-instance lock, or delegate to the running server.
+
+    Yields True when this process acquired ownership (clearing any stale instance address
+    file first), or False after delegating to the already-running instance. Always closes
+    the lock handle cleanly on exit.
+    """
+    if instance_mod is None:
+        from scripts import desktop_instance
+        mod: Any = desktop_instance
+    else:
+        mod = instance_mod
+    instance = mod.DesktopInstance(root)
+    try:
+        if not instance.acquire():
+            instance.close()
+            instance = None
+            mod.open_existing_instance(root, no_browser=no_browser)
+            yield False
+            return
+        (root / "data" / "desktop_instance.json").unlink(missing_ok=True)
+        yield True
+    finally:
+        if instance is not None:
+            instance.close()
 
 
 def verify_portable_runtime() -> None:
@@ -20,7 +57,8 @@ def verify_portable_runtime() -> None:
         raise RuntimeError("Bundled Tcl runtime failed its self-check")
     exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
     expected = get_install_root() / "tools" / exe_name
-    if not find_ffmpeg() or os.path.normcase(find_ffmpeg()) != os.path.normcase(str(expected)):
+    ffmpeg_path = find_ffmpeg()
+    if not ffmpeg_path or os.path.normcase(ffmpeg_path) != os.path.normcase(str(expected)):
         raise RuntimeError("Self-check must use the bundled FFmpeg executable")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as audio:
@@ -40,7 +78,6 @@ def main() -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     root = get_install_root()
-    instance = None
     try:
         os.chdir(root)
         os.environ["GALGAME2VOICE_PROJECT_ROOT"] = str(root)
@@ -48,10 +85,13 @@ def main() -> int:
             from scripts.desktop_instance import DesktopInstance
             from scripts.database_recovery import recover_interactively
             instance = DesktopInstance(root)
-            if not instance.acquire():
-                print("程序仍在运行。请先关闭 Galgame2Voice 的启动窗口，再双击「数据恢复.bat」。")
-                return 1
-            return recover_interactively()
+            try:
+                if not instance.acquire():
+                    print("程序仍在运行。请先关闭 Galgame2Voice 的启动窗口，再双击「数据恢复.bat」。")
+                    return 1
+                return recover_interactively()
+            finally:
+                instance.close()
         if getattr(sys, "frozen", False) and not (root / "tools" / "ffmpeg.exe").is_file():
             raise RuntimeError("缺少 tools/ffmpeg.exe，请重新完整解压便携包。")
         if sys.argv[1:] == ["--portable-check"]:
@@ -68,13 +108,13 @@ def main() -> int:
                     "再把旧版文件夹里的 data、audio、characters、backgrounds 文件夹复制进去，然后双击它里面的「启动.bat」。"
                 )
                 return 1
-            from scripts.desktop_instance import DesktopInstance, open_existing_instance
-            instance = DesktopInstance(root)
-            if not instance.acquire():
-                no_browser = "--no-browser" in sys.argv or os.environ.get("GALGAME_NO_BROWSER", "").lower() in ("1", "true", "yes")
-                open_existing_instance(root, no_browser=no_browser)
-                return 0
-            (root / "data" / "desktop_instance.json").unlink(missing_ok=True)
+            no_browser = "--no-browser" in sys.argv or os.environ.get("GALGAME_NO_BROWSER", "").lower() in ("1", "true", "yes")
+            with single_instance_guard(root, no_browser=no_browser) as acquired:
+                if not acquired:
+                    return 0
+                from scripts.run_server import main as run
+                run()
+            return 0
         from scripts.run_server import main as run
         run()
     except SystemExit as exc:
@@ -96,9 +136,6 @@ def main() -> int:
         except OSError:
             print("无法写入错误日志，请检查解压目录的写入权限。")
         return 1
-    finally:
-        if instance is not None:
-            instance.close()
     return 0
 
 

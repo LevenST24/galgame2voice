@@ -23,19 +23,18 @@ from galgame2voice.services.gpt_sovits_client import (
     validate_reference_audio,
 )
 from galgame2voice.utils.audio_spec import _probe_wav_riff_header, probe_audio_spec
+from tests.helpers.audio import write_test_wav
 
 
 def _make_test_wav(file_path: Path, duration_sec: float = 4.0, sample_rate: int = 16000) -> Path:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(b"".join(
-            struct.pack("<h", 4000 if (i // 100) % 2 == 0 else -4000) for i in range(int(sample_rate * duration_sec))
-        ))
-    file_path.write_bytes(buf.getvalue())
-    return file_path
+    return write_test_wav(
+        file_path,
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=4000,
+        waveform="square",
+        half_period=100,
+    )
 
 
 def test_probe_audio_duration_seconds_none_or_missing(tmp_path):

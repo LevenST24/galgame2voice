@@ -2,13 +2,11 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-import io
 import json
 import os
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-import wave
 
 import aiosqlite
 from fastapi import FastAPI, HTTPException
@@ -30,16 +28,11 @@ from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService, VoiceModelMissingError
 from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.services.voice_resolver import get_voice_resolver
+from tests.helpers.audio import make_test_wav_bytes
 
 
 def wav(amplitude):
-    output = io.BytesIO()
-    with wave.open(output, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(amplitude.to_bytes(2, "little", signed=True) * 32000)
-    return output.getvalue()
+    return make_test_wav_bytes(duration_sec=4.0, sample_rate=8000, amplitude=amplitude)
 
 
 async def _row(db, message_id, columns="lines_json"):

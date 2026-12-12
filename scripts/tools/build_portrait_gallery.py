@@ -75,14 +75,15 @@ def load_index(path: Path) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--faces-map", default=r"E:\extracted_fgimage\faces_map.json")
-    ap.add_argument("--gallery", default=r"E:\extracted_fgimage\gallery")
+    ap.add_argument("--faces-map", type=Path, required=True, help="build_face_expression_map.py 生成的 faces_map.json")
+    ap.add_argument("--gallery", type=Path, required=True, help="解包立绘 gallery 目录")
     ap.add_argument("--pose", default="ナツメa")
     ap.add_argument("--diff", default="diff1")
     ap.add_argument("--costume", default="all", help=f"gallery 目录名或 all: {', '.join(COSTUMES)}")
     ap.add_argument(
         "--out",
-        default=r"E:\galgame2voice\characters\四季夏目\portrait",
+        type=Path,
+        required=True,
         help="角色包 portrait/ 目录",
     )
     ap.add_argument("--default-costume", default="waitress")

@@ -38,7 +38,7 @@ _PROTECTED = ("characters", "backgrounds", "skins", "galgame2voice", "frontend",
 def resolve_output_dir(output_dir: Path, project_root: Path = PROJECT_ROOT) -> Path:
     root, raw = Path(project_root).resolve(), Path(output_dir)
     resolved = (raw if raw.is_absolute() else (root / raw)).resolve()
-    if resolved == root or str(resolved).lower().replace("\\", "/").startswith("e:/yuzusoft"):
+    if resolved == root:
         raise ValueError(f"Refusing protected output directory: {resolved}")
     for rel in _PROTECTED:
         guard = (root / rel).resolve()
