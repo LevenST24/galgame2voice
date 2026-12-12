@@ -55,6 +55,7 @@ import { withAudioDeadline } from './audio_request.js';
 const AUDIO_CACHE_NAME = 'gal2voice-audio-v1';
 const MAX_MEM_AUDIO_ENTRIES = 50;
 const MAX_KEY_STATES = 100;
+const PRUNE_WRITE_INTERVAL = 10;
 /** @type {Map<string, AudioKeyState>} */
 const keyStates = new Map();
 /** @type {WeakMap<Blob, Map<string, string>>} */
@@ -78,6 +79,7 @@ let versionSequence = 0;
 /** @type {Promise<void> | null} */
 let pruneRun = null;
 let pruneAgain = false;
+let writesSincePrune = 0;
 // Server privacy mode: generated voice stays in memory for this page only.
 let privacyMode = false;
 
@@ -199,7 +201,10 @@ function persistMutation(key, mutation) {
                 'X-Cached-At': String(Date.now()),
                 'X-Audio-Version': desired.version,
               } }));
-              scheduleAudioCachePrune();
+              if (isGeneratedAudioKey(key) && ++writesSincePrune >= PRUNE_WRITE_INTERVAL) {
+                writesSincePrune = 0;
+                scheduleAudioCachePrune();
+              }
             } else {
               const existing = await cache.match(request);
               if (desired !== writer.latest) continue;
@@ -527,6 +532,7 @@ function isGeneratedAudioRequest(request) {
  * @returns {Promise<void>}
  */
 export async function clearGeneratedAudioCacheStorage() {
+  writesSincePrune = 0;
   if (typeof window === 'undefined' || !('caches' in window)) return;
   try {
     const cache = await (globalThis.caches || window.caches).open(AUDIO_CACHE_NAME);
@@ -540,6 +546,7 @@ export async function clearGeneratedAudioCacheStorage() {
 }
 
 export async function pruneAudioCacheStorage(maxEntries = 100) {
+  writesSincePrune = 0;
   if (typeof window === 'undefined' || !('caches' in window)) return;
   try {
     const cache = await (globalThis.caches || window.caches).open(AUDIO_CACHE_NAME);

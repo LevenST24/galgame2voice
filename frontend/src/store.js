@@ -186,7 +186,8 @@ function writeState({ allowDamaged = false } = {}) {
     return false;
   }
   try {
-    if (storageChangedByAnotherPage()) {
+    const previous = localStorage.getItem(STORAGE_KEY);
+    if (previous !== lastStoredRaw) {
       reportStorage(
         false,
         damagedRaw === null
@@ -195,7 +196,6 @@ function writeState({ allowDamaged = false } = {}) {
       );
       return false;
     }
-    const previous = localStorage.getItem(STORAGE_KEY);
     let next = JSON.stringify(snapshot());
     try { localStorage.setItem(STORAGE_KEY, next); }
     catch (error) {
@@ -332,9 +332,9 @@ function makeStarterSession() {
   const s = ensureSettings({
     id: uid('s'),
     title: '新对话',
+    messages: [{ id: uid('m'), role: 'assistant', content: GREETING, noVoice: true, ts: now() }],
     createdAt: now(),
     updatedAt: now(),
-    messages: [{ id: uid('m'), role: 'assistant', content: GREETING, noVoice: true, ts: now() }],
   });
   state.sessions.unshift(s);
   state.activeId = s.id;
@@ -350,14 +350,16 @@ export function loadState() {
   damagedRaw = null;
   lastStoredRaw = null;
   skipBackupOnce = false;
+  let loadedFromPrimary = false;
   try {
     lastStoredRaw = localStorage.getItem(STORAGE_KEY);
     for (const key of [STORAGE_KEY, BACKUP_KEY, ...LEGACY_KEYS]) {
-      const raw = localStorage.getItem(key);
+      const raw = key === STORAGE_KEY ? lastStoredRaw : localStorage.getItem(key);
       if (!raw) continue;
       try {
         const data = normalizeSnapshot(JSON.parse(raw), DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL);
         Object.assign(state, data);
+        loadedFromPrimary = key === STORAGE_KEY;
         break;
       } catch {
         if (key === STORAGE_KEY) damagedRaw = raw;
@@ -367,11 +369,23 @@ export function loadState() {
     console.warn('读取本地会话失败', e);
   }
   for (const session of state.sessions) refreshLegacyGreeting(session);
-  if (!state.sessions.length) makeStarterSession();
+  let savedInLoad = false;
+  if (!state.sessions.length) {
+    makeStarterSession();
+    savedInLoad = true;
+  }
+  let activeFixed = false;
   if (!state.sessions.some((s) => s.id === state.activeId)) {
     state.activeId = state.sessions[0]?.id ?? null;
+    activeFixed = true;
   }
-  saveState();
+  if (!savedInLoad || activeFixed) {
+    if (damagedRaw !== null || !loadedFromPrimary || activeFixed || JSON.stringify(snapshot()) !== lastStoredRaw) {
+      saveState();
+    } else {
+      reportStorage(true);
+    }
+  }
 }
 
 /**
@@ -520,9 +534,9 @@ export function createSession(title = '新对话') {
   const s = ensureSettings({
     id: uid('s'),
     title,
+    messages: [],
     createdAt: now(),
     updatedAt: now(),
-    messages: [],
   });
   state.sessions.unshift(s);
   state.activeId = s.id;

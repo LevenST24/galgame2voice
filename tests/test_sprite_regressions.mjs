@@ -97,11 +97,11 @@ for (const order of [[1, 2], [2, 1]]) {
   });
 }
 
-test('a one-sided decode failure preserves both display buffers and drops the other decode', async t => {
+test('a decode failure preserves both display buffers and releases the failed load', async t => {
   const h = setup(t); await h.commit('base');
   const before = h.snapshot();
   const pending = h.view.apply(h.input('broken'));
-  h.finish('broken', 1, true); await tick(); await pending;
+  h.finish('broken', 0, true); await tick(); await pending;
   assert.deepEqual(h.snapshot(), before);
   assert.equal(h.status.length, 1);
   assert.equal(h.status[0].kind, 'decode-failed');

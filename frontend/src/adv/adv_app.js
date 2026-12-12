@@ -296,8 +296,8 @@ export function mountAdv(dom, deps) {
       if (patch.advBlink !== undefined || patch.advLipSync !== undefined) sprite.setAnimationOptions(patch);
       if (patch.advPrimaryLanguage !== undefined || patch.advSubtitleLanguage !== undefined) {
         if (currentLine && player.isPresenting() && !player.hidden) {
-          player.repaginate();
-          textbox.reflow({ pageIndex: player.page });
+          const pages = player.repaginate();
+          textbox.reflow({ pageIndex: player.page, pages });
         }
       }
     },
@@ -312,8 +312,8 @@ export function mountAdv(dom, deps) {
       }
       sprite.setAnimationOptions(animationOptions(baselineSettings || settings));
       if (currentLine && player.isPresenting() && !player.hidden) {
-        player.repaginate();
-        textbox.reflow({ pageIndex: player.page });
+        const pages = player.repaginate();
+        textbox.reflow({ pageIndex: player.page, pages });
       }
     },
     onOpen: () => {
@@ -1014,8 +1014,8 @@ export function mountAdv(dom, deps) {
         relayoutLine = currentLine;
       } else {
         // Reflow presentation only; no activate/live announcement/acting/voice replay.
-        player.repaginate();
-        textbox.reflow({ pageIndex: player.page });
+        const pages = player.repaginate();
+        textbox.reflow({ pageIndex: player.page, pages });
       }
     }
     textbox.refreshSettings();
@@ -1182,20 +1182,56 @@ export function mountAdv(dom, deps) {
   // A resize while an overlay or replay holds the player is applied once it resumes,
   // so the page laid out for the old window size does not stay on screen.
   let relayoutLine = null, activeState = player.state;
+  let resizeRafId = null, resizeTrailing = false;
   const RELAYOUT_STATES = ['revealing', 'waiting_advance', 'waiting_audio'];
+  function cancelResizeThrottle() {
+    if (resizeRafId !== null) {
+      cancelRaf(resizeRafId);
+      resizeRafId = null;
+    }
+    resizeTrailing = false;
+  }
   function relayout() {
     if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
     // A hidden window measures 0 wide; lay the page out once it is shown again.
     if (player.hidden) { relayoutLine = currentLine; return; }
     relayoutLine = null;
     const wasRevealing = player.state === 'revealing';
-    player.repaginate();
-    textbox.reflow({ pageIndex: player.page });
+    const pages = player.repaginate();
+    textbox.reflow({ pageIndex: player.page, pages });
     if (wasRevealing) player.advance();
   }
   function flushRelayout() {
-    if (relayoutLine && relayoutLine === currentLine) relayout();
+    const hasPendingTrailing = resizeTrailing;
+    cancelResizeThrottle();
+    if ((relayoutLine && relayoutLine === currentLine) || hasPendingTrailing) relayout();
   }
+  function handleViewportResize() {
+    if (destroyed) return;
+    if (currentLine && player.state === 'suspended' && RELAYOUT_STATES.includes(activeState)) {
+      relayoutLine = currentLine;
+      return;
+    }
+    if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
+    if (player.hidden) {
+      relayoutLine = currentLine;
+      return;
+    }
+    if (resizeRafId !== null) {
+      resizeTrailing = true;
+      return;
+    }
+    relayout();
+    resizeRafId = raf(() => {
+      resizeRafId = null;
+      if (destroyed) return;
+      if (resizeTrailing) {
+        resizeTrailing = false;
+        handleViewportResize();
+      }
+    });
+  }
+  disposers.push(cancelResizeThrottle);
   disposers.push(player.on('state', syncControls));
   disposers.push(player.on('state', state => {
     if (state === 'suspended') return;
@@ -1207,10 +1243,7 @@ export function mountAdv(dom, deps) {
     else relayoutLine = null;
   }));
   if (deps.subscribe) disposers.push(deps.subscribe(update));
-  listen(deps.viewport || globalThis.window, 'resize', () => {
-    if (currentLine && player.state === 'suspended' && RELAYOUT_STATES.includes(activeState)) relayoutLine = currentLine;
-    else relayout();
-  });
+  listen(deps.viewport || globalThis.window, 'resize', handleViewportResize);
   loadBackgrounds();
   update();
   syncTelemetryPerfSummary();

@@ -519,9 +519,11 @@
 .adv-voice-bar {
   flex: 1;
   background: #38bdf8;
-  height: calc(3 * var(--u));
+  height: calc(16 * var(--u));
   border-radius: calc(1 * var(--u));
-  transition: height 0.1s ease;
+  transform-origin: bottom;
+  transform: scaleY(0.1875);
+  transition: transform 0.1s ease;
 }
 
 .adv-voice-display.is-active .adv-voice-bar {
@@ -534,8 +536,8 @@
 .adv-voice-display.is-active .bar-5 { animation: adv-voice-wave 0.45s infinite ease-in-out 0.2s alternate; }
 
 @keyframes adv-voice-wave {
-  0% { height: calc(3 * var(--u)); }
-  100% { height: calc(16 * var(--u)); }
+  0% { transform: scaleY(0.1875); }
+  100% { transform: scaleY(1); }
 }
 
 .adv-voice-progress {

@@ -266,6 +266,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
   // Tabs
   tabsCleanup = initSettingsTabs(_dom.gTabs, (name) => {
     memoryController.onTabChange(name);
+    telemetryController.onTabChange(name);
     _callbacks.onSettingsTabChange?.(name);
   });
 
@@ -360,13 +361,18 @@ export function initGlobalSettings(dom, callbacks = {}) {
 export function openGlobalSettings(tabName = null) {
   providerController?.invalidateActiveProviderTest();
   providerController?.resetTestResultBox();
+  const targetTabBtn = typeof tabName === 'string' && tabName && _dom.gTabs
+    ? _dom.gTabs.querySelector(`[data-gtab="${tabName}"]`)
+    : null;
+  if (targetTabBtn) telemetryController?.setPendingTab(tabName);
   if (_callbacks.openModal) _callbacks.openModal(_dom.globalModal);
-  if (typeof tabName === 'string' && tabName && _dom.gTabs) {
-    const tabBtn = _dom.gTabs.querySelector(`[data-gtab="${tabName}"]`);
-    if (tabBtn) tabBtn.click();
+  if (targetTabBtn) {
+    targetTabBtn.click();
+    if (telemetryController?.pendingTab !== null) telemetryController?.onTabChange(tabName);
   } else {
     const activeTab = _dom.gTabs?.querySelector('.active')?.dataset.gtab;
     memoryController?.onTabChange(activeTab);
+    telemetryController?.onTabChange(activeTab);
     _callbacks.onSettingsTabChange?.(activeTab);
   }
   loadProviders();
