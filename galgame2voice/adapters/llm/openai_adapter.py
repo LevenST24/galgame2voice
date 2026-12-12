@@ -12,25 +12,27 @@ import httpx
 from galgame2voice.adapters.base import (
     BaseLLMAdapter,
     ChatMessage,
-    MissingApiKeyError,
+    StreamRetryPolicy,
     TestResult,
     TRANSIENT_STATUS_CODES,
-    TRANSIENT_NETWORK_EXCEPTIONS,
-    should_retry_network_error,
-    stream_request_timeout,
-    parse_retry_after,
-    retry_wait_outlasts_page,
+    assert_safe_llm_url,
     calculate_backoff_delay,
-    parse_sse_lines,
-    aclose_stream_context,
-    validate_stream_completion,
+    get_llm_http_client,
     is_html_response,
-    is_json_response,
+    iter_text_lines,
+    parse_retry_after,
+    parse_sse_lines,
+    stream_llm_with_retry,
+    stream_request_timeout,
+    validate_stream_completion,
 )
-from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError, is_out_of_balance
-from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.error_diagnostics import WebpageEndpointError, format_provider_error
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
-from galgame2voice.utils.error_diagnostics import retry_delay_from_body
+from galgame2voice.utils.logger import sanitize_error_detail
+from galgame2voice.utils.provider_diagnostics import (
+    get_provider_default_chat_model,
+    resolve_preset_default_model_by_url,
+)
 
 logger = logging.getLogger("galgame2voice.adapters.llm.openai")
 
@@ -54,8 +56,16 @@ _AUTH_ERROR_KEYWORDS: tuple[str, ...] = (
     "authentication",
 )
 
-
 _CHAT_COMPLETIONS_SUFFIX = "/chat/completions"
+
+_OPENAI_STREAM_RETRY_POLICY = StreamRetryPolicy(
+    auth_error_template="Authentication error ({status}): {body}",
+    rate_limit_template="Rate limit exceeded ({status}): {body}",
+    status_error_template="API returned status {status}: {body}",
+    check_body_retry_delay=True,
+    check_out_of_balance=True,
+    log_prefix="Streaming",
+)
 
 
 def _strip_chat_completions_suffix(base_url: str) -> str:
@@ -66,11 +76,6 @@ def _strip_chat_completions_suffix(base_url: str) -> str:
     return url
 
 
-async def _mock_lines_iter(text: str) -> AsyncIterator[str]:
-    for line in text.split("\n"):
-        yield line
-
-
 def _has_choices(resp: httpx.Response) -> bool:
     """A real chat completion: a JSON object with choices and no error."""
     try:
@@ -78,6 +83,27 @@ def _has_choices(resp: httpx.Response) -> bool:
     except ValueError:
         return False
     return isinstance(data, dict) and bool(data.get("choices")) and not data.get("error")
+
+
+def _failed_test_result(
+    diag: dict[str, Any],
+    diag_guide: str,
+    *,
+    message: str,
+    latency_ms: float | None,
+    fallback_error: str | None = None,
+    fallback_status: int | None = None,
+) -> TestResult:
+    status = diag.get("status_code")
+    return TestResult(
+        success=False,
+        message=message,
+        latency_ms=latency_ms,
+        error_code=diag.get("error_code"),
+        error=diag.get("error") if diag.get("error") is not None else fallback_error,
+        diagnostic=diag_guide,
+        status_code=status if status is not None else fallback_status,
+    )
 
 
 class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
@@ -101,17 +127,19 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
     def _endpoint_base_url(self) -> str:
         return _strip_chat_completions_suffix(self.base_url)
 
-    def _record_finish_reason(self, chunk: dict[str, Any]) -> None:
+    def _record_finish_reason(self, chunk: dict[str, Any]) -> str | None:
         choices = chunk.get("choices")
         if isinstance(choices, list) and choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
-            self.last_finish_reason = choices[0]["finish_reason"]
+            reason = str(choices[0]["finish_reason"])
+            self.last_finish_reason = reason
+            return reason
+        return None
 
     def _resolve_test_model(self, model: str | None = None) -> str:
         """Resolves the test model: arg, then configured default, then preset/domain map, then OpenAI default."""
         if model and str(model).strip():
             return str(model).strip()
-        from galgame2voice.adapters.registry import get_provider_preset, resolve_preset_default_model_by_url
-        openai_default = get_provider_preset("openai")["default_chat_model"]
+        openai_default = get_provider_default_chat_model("openai") or "gpt-6-luna"
         default_model = str(getattr(self, "default_model", "") or "").strip()
         if default_model and default_model != openai_default:
             return default_model
@@ -120,12 +148,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             return str(chat_model).strip()
         pid = self.extra_config.get("provider_id") or self.extra_config.get("provider_type") or getattr(self, "provider_id", None)
         if pid:
-            try:
-                preset = get_provider_preset(str(pid))
-                if preset and preset.get("default_chat_model"):
-                    return str(preset["default_chat_model"]).strip()
-            except Exception as exc:
-                logger.debug("Failed getting provider preset for default model: %s", exc)
+            preset_model = get_provider_default_chat_model(str(pid))
+            if preset_model:
+                return preset_model
         return resolve_preset_default_model_by_url(self.base_url) or openai_default
 
     def _get_headers(self) -> dict[str, str]:
@@ -138,11 +163,6 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         if isinstance(custom_headers, dict):
             headers.update(custom_headers)
         return headers
-
-    def _validate_credentials(self) -> None:
-        """Validates that an API key is present."""
-        if not self.api_key:
-            raise MissingApiKeyError()
 
     @property
     def _is_gemini(self) -> bool:
@@ -173,8 +193,8 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             "model": model,
             "messages": [
                 {
-                    "role": m.role if hasattr(m, "role") else m.get("role"),
-                    "content": m.content if hasattr(m, "content") else m.get("content"),
+                    "role": m.get("role") if isinstance(m, dict) else m.role,
+                    "content": m.get("content") if isinstance(m, dict) else m.content,
                 }
                 for m in messages
             ],
@@ -193,6 +213,41 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     payload[k] = v
         return payload
 
+    def _parse_non_stream_json_reply(self, data: Any, body: str, status_code: int) -> tuple[str | None, str | None]:
+        choices = data.get("choices") if isinstance(data, dict) and not data.get("error") else None
+        first = choices[0] if isinstance(choices, list) and choices else None
+        message = first.get("message") if isinstance(first, dict) else None
+        if not isinstance(first, dict) or not isinstance(message, dict):
+            raise RuntimeError(f"API returned status {status_code}: {body}")
+        self._record_finish_reason(data)
+        content = message.get("content") or ""
+        return (str(content) if content else None), first.get("finish_reason")
+
+    async def _consume_sse_stream(self, lines_iter: AsyncIterator[str]) -> AsyncIterator[str]:
+        saw_done = False
+        local_finish_reason: str | None = None
+
+        def _on_done() -> None:
+            nonlocal saw_done
+            saw_done = True
+
+        def _on_chunk(chunk: dict[str, Any]) -> None:
+            nonlocal local_finish_reason
+            reason = self._record_finish_reason(chunk)
+            if reason:
+                local_finish_reason = reason
+
+        yielded_any = False
+        async for token in parse_sse_lines(lines_iter, _on_chunk, _on_done):
+            yielded_any = True
+            yield token
+
+        validate_stream_completion(
+            yielded_any=yielded_any,
+            saw_terminal=saw_done,
+            finish_reason=local_finish_reason,
+        )
+
     async def _stream_chat_mock(
         self,
         messages: list[ChatMessage],
@@ -203,8 +258,11 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         kwargs: dict[str, Any],
     ) -> AsyncIterator[str]:
         """Executes streaming completion against test mock server with retry logic."""
+        mock_server = self.mock_server
+        if mock_server is None:
+            raise RuntimeError("Mock server is not configured")
         for attempt in range(max_retries + 1):
-            resp = await self.mock_server.handle_chat_completion(
+            resp = await mock_server.handle_chat_completion(
                 self._build_payload(messages, model, temperature=temperature, stream=True, extra=kwargs),
                 headers={"authorization": f"Bearer {self.api_key}"},
             )
@@ -222,7 +280,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             if resp.status_code != 200:
                 raise RuntimeError(f"API returned status {resp.status_code}: {resp.text}")
 
-            async for token in parse_sse_lines(_mock_lines_iter(resp.text), self._record_finish_reason):
+            async for token in parse_sse_lines(iter_text_lines(resp.text), self._record_finish_reason):
                 yield token
             return
 
@@ -237,10 +295,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         Asynchronously streams text tokens via Server-Sent Events (SSE) with retries.
         """
         self.last_finish_reason = None
-        client = kwargs.get("client_override")
-        if client is not None:
+        client_override = kwargs.get("client_override")
+        if client_override is not None:
             # Client provided by caller (e.g. test mock); execute directly without retry loop
-            resp = await client.post(
+            resp = await client_override.post(
                 f"{self._endpoint_base_url()}/chat/completions",
                 json=self._build_payload(messages, model, temperature=temperature, stream=True, extra=kwargs),
                 headers={"Authorization": f"Bearer {self.api_key}"},
@@ -252,14 +310,15 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             if resp.status_code != 200:
                 raise RuntimeError(f"API returned status {resp.status_code}: {resp.text}")
 
-            async for token in parse_sse_lines(_mock_lines_iter(resp.text), self._record_finish_reason):
+            async for token in parse_sse_lines(iter_text_lines(resp.text), self._record_finish_reason):
                 yield token
             return
-        self._validate_credentials()
 
-        max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
-        default_base_delay = 0.01 if self.mock_server else 1.0
-        base_delay = float(kwargs.get("base_delay", self.extra_config.get("base_delay", default_base_delay)))
+        self._validate_credentials()
+        max_retries, base_delay = self._resolve_retry_config(
+            kwargs,
+            default_base_delay=0.01 if self.mock_server else 1.0,
+        )
 
         # Handle mock server for test environments
         if self.mock_server:
@@ -276,152 +335,28 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
 
         url = f"{self._endpoint_base_url()}/chat/completions"
         payload = self._build_payload(messages, model, temperature=temperature, stream=True, extra=kwargs)
-
         timeout_s = self.extra_config.get("timeout_s", kwargs.get("timeout_s"))
         timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
 
-        allow_private = bool(self.extra_config.get("allow_private", False))
-        from galgame2voice.security.url_guard import assert_llm_url_safe
-        await assert_llm_url_safe(url, allow_private=allow_private)
-
-        retry_wait_s = 0.0
-        for attempt in range(max_retries + 1):
-            if attempt:
-                await assert_llm_url_safe(url, allow_private=allow_private)
-            client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
-            stream_ctx = None
-            try:
-                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout)
-                response = await stream_ctx.__aenter__()
-            except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                await aclose_stream_context(stream_ctx)
-                if attempt < max_retries and should_retry_network_error(exc):
-                    delay = calculate_backoff_delay(attempt, base_delay)
-                    logger.warning(
-                        "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
-                        url, exc, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
-            except BaseException:
-                await aclose_stream_context(stream_ctx)
-                raise
-
-            if response.status_code in (401, 403):
-                try:
-                    error_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                raise ValueError(f"Authentication error ({response.status_code}): {error_body.decode('utf-8', errors='ignore')}")
-
-            if response.status_code in TRANSIENT_STATUS_CODES:
-                try:
-                    error_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                retry_after = parse_retry_after(response.headers) or retry_delay_from_body(
-                    error_body.decode("utf-8", errors="ignore")
-                )
-                out_of_balance = response.status_code == 429 and is_out_of_balance(
-                    error_body.decode("utf-8", errors="ignore")
-                )
-                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
-                if attempt < max_retries and not out_of_balance and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
-                    retry_wait_s += delay
-                    logger.warning(
-                        "Streaming endpoint %s returned HTTP %d. Retrying (%d/%d) in %.2fs...",
-                        url, response.status_code, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                if response.status_code == 429:
-                    raise RateLimitedError(
-                        f"Rate limit exceeded (429): {error_body.decode('utf-8', errors='ignore')}",
-                        retry_after_s=retry_after,
-                    )
-                raise RuntimeError(f"API returned status {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
-
-            if response.status_code != 200:
-                try:
-                    error_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                raise RuntimeError(f"API returned status {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
-
-            if is_html_response(response):
-                await aclose_stream_context(stream_ctx)
-                raise WebpageEndpointError(url)
-
-            yielded_any = False
-            saw_done = False
-            local_finish_reason: str | None = None
-
-            def _on_done() -> None:
-                nonlocal saw_done
-                saw_done = True
-
-            def _on_chunk(chunk: dict[str, Any]) -> None:
-                nonlocal local_finish_reason
-                self._record_finish_reason(chunk)
-                choices = chunk.get("choices")
-                if isinstance(choices, list) and choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
-                    local_finish_reason = choices[0]["finish_reason"]
-            try:
-                if is_json_response(response):
-                    # Some relays ignore stream:true and send one JSON body: an error, or the whole reply.
-                    body = (await response.aread()).decode("utf-8", errors="ignore")
-                    await aclose_stream_context(stream_ctx)
-                    stream_ctx = None
-                    try:
-                        data = response.json()
-                    except ValueError:
-                        # Not JSON: SSE sent under the wrong content type.
-                        lines = _mock_lines_iter(body)
-                    else:
-                        choices = data.get("choices") if isinstance(data, dict) and not data.get("error") else None
-                        first = choices[0] if isinstance(choices, list) and choices else None
-                        message = first.get("message") if isinstance(first, dict) else None
-                        if not isinstance(message, dict):
-                            raise RuntimeError(f"API returned status {response.status_code}: {body}")
-                        self._record_finish_reason(data)
-                        content = message.get("content") or ""
-                        if content:
-                            yielded_any = True
-                            yield content
-                        validate_stream_completion(
-                            yielded_any=yielded_any,
-                            saw_terminal=True,
-                            finish_reason=first.get("finish_reason"),
-                        )
-                        return
-                else:
-                    lines = response.aiter_lines()
-
-                async for token in parse_sse_lines(lines, _on_chunk, _on_done):
-                    yielded_any = True
-                    yield token
-
-                validate_stream_completion(
-                    yielded_any=yielded_any,
-                    saw_terminal=saw_done,
-                    finish_reason=local_finish_reason,
-                )
-                return
-            except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if not yielded_any and attempt < max_retries and should_retry_network_error(exc):
-                    delay = calculate_backoff_delay(attempt, base_delay)
-                    logger.warning(
-                        "Transient network error reading stream from %s (%s). Retrying (%d/%d) in %.2fs...",
-                        url, exc, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
-            finally:
-                await aclose_stream_context(stream_ctx)
+        async for token in stream_llm_with_retry(
+            url=url,
+            payload=payload,
+            headers=headers,
+            timeout=timeout,
+            allow_private=self._allow_private,
+            max_retries=max_retries,
+            base_delay=base_delay,
+            get_client=lambda: get_llm_http_client(
+                url, get_shared=get_shared_async_client, factory=create_async_client
+            ),
+            parse_json_reply=self._parse_non_stream_json_reply,
+            consume_sse=self._consume_sse_stream,
+            policy=_OPENAI_STREAM_RETRY_POLICY,
+            log=logger,
+        ):
+            yield token
 
     @staticmethod
     def _diagnose_failure(
@@ -431,7 +366,6 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         *,
         api_key_configured: bool | None = None,
     ) -> tuple[dict[str, Any], str]:
-        from galgame2voice.utils.error_diagnostics import format_provider_error
         diag = format_provider_error(
             provider_id=provider_id,
             status_code=status_code,
@@ -484,14 +418,13 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             WebpageEndpointError(chat_url) if webpage else chat_text,
             api_key_configured=self.api_key_configured,
         )
-        return TestResult(
-            success=False,
+        return _failed_test_result(
+            diag,
+            diag_guide,
             message=f"Provider test returned HTTP {chat_resp.status_code}: {diag_guide or chat_text[:200]}",
             latency_ms=latency_ms,
-            error_code=diag.get("error_code"),
-            error=diag.get("error", f"HTTP {chat_resp.status_code}"),
-            diagnostic=diag_guide,
-            status_code=diag.get("status_code") if diag.get("status_code") is not None else chat_resp.status_code,
+            fallback_error=f"HTTP {chat_resp.status_code}",
+            fallback_status=chat_resp.status_code,
         )
 
     async def test_connection(self, model: str | None = None) -> TestResult:
@@ -510,14 +443,11 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 "Authentication failed: API key is not configured",
                 api_key_configured=False,
             )
-            return TestResult(
-                success=False,
+            return _failed_test_result(
+                diag,
+                diag_guide,
                 message="Authentication failed: Invalid API key",
                 latency_ms=None,
-                error_code=diag.get("error_code"),
-                error=diag.get("error"),
-                diagnostic=diag_guide,
-                status_code=diag.get("status_code"),
             )
 
         if self.mock_server:
@@ -537,8 +467,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         t0 = time.perf_counter()
         test_model = self._resolve_test_model(model)
         url = f"{self._endpoint_base_url()}/models"
-        from galgame2voice.security.url_guard import assert_llm_url_safe
-        await assert_llm_url_safe(url, allow_private=bool(self.extra_config.get("allow_private", False)))
+        await assert_safe_llm_url(url, allow_private=self._allow_private)
         headers = self._get_headers()
 
         async with create_async_client(timeout=10.0, trust_env=not is_local_or_lan_url(url)) as client:
@@ -570,24 +499,22 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                         latency_ms=latency_ms,
                         models=models if models else None,
                     )
-                elif is_auth_error:
+                if is_auth_error:
                     diag, diag_guide = self._diagnose_failure(
                         provider_id,
                         resp.status_code,
                         resp_text,
                         api_key_configured=self.api_key_configured,
                     )
-                    return TestResult(
-                        success=False,
+                    return _failed_test_result(
+                        diag,
+                        diag_guide,
                         message=f"Authentication failed ({resp.status_code}): {diag_guide or 'Invalid credentials'}",
                         latency_ms=latency_ms,
-                        error_code=diag.get("error_code"),
-                        error=diag.get("error", "Authentication failed"),
-                        diagnostic=diag_guide,
-                        status_code=diag.get("status_code") if diag.get("status_code") is not None else resp.status_code,
+                        fallback_error="Authentication failed",
+                        fallback_status=resp.status_code,
                     )
-                else:
-                    return await self._probe_chat_fallback(client, test_model, headers, provider_id, t0)
+                return await self._probe_chat_fallback(client, test_model, headers, provider_id, t0)
             except Exception as exc:
                 latency_ms = round((time.perf_counter() - t0) * 1000, 2)
                 diag, diag_guide = self._diagnose_failure(
@@ -596,14 +523,12 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                     exc,
                     api_key_configured=self.api_key_configured,
                 )
-                return TestResult(
-                    success=False,
+                return _failed_test_result(
+                    diag,
+                    diag_guide,
                     message=f"Connection error: {type(exc).__name__} - {sanitize_error_detail(exc)}",
                     latency_ms=latency_ms,
-                    error_code=diag.get("error_code"),
-                    error=diag.get("error", type(exc).__name__),
-                    diagnostic=diag_guide,
-                    status_code=diag.get("status_code"),
+                    fallback_error=type(exc).__name__,
                 )
 
     async def list_models(self) -> list[str]:
@@ -620,8 +545,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             return [m["id"] for m in data.get("data", []) if "id" in m]
 
         url = f"{self._endpoint_base_url()}/models"
-        from galgame2voice.security.url_guard import assert_llm_url_safe
-        await assert_llm_url_safe(url, allow_private=bool(self.extra_config.get("allow_private", False)))
+        await assert_safe_llm_url(url, allow_private=self._allow_private)
         headers = self._get_headers()
 
         async with create_async_client(timeout=10.0, trust_env=not is_local_or_lan_url(url)) as client:

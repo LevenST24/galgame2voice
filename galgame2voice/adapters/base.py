@@ -5,6 +5,7 @@ Base abstract interfaces and common data models for LLM and STT adapters in galg
 from abc import ABC, abstractmethod
 import asyncio
 from contextvars import ContextVar, Token
+from dataclasses import dataclass
 import datetime
 import email.utils
 import json
@@ -15,7 +16,18 @@ from typing import AsyncIterator, Any, Callable
 import httpx
 from pydantic import BaseModel, Field
 
-from galgame2voice.utils.error_diagnostics import CONTENT_FILTER_FINISH_REASONS
+from galgame2voice.utils.error_diagnostics import (
+    CONTENT_FILTER_FINISH_REASONS,
+    RateLimitedError,
+    STREAM_TRUNCATED_CONTENT_FILTERED,
+    STREAM_TRUNCATED_ON_LENGTH,
+    StreamIncompleteError,
+    StreamTruncatedError,
+    WebpageEndpointError,
+    is_out_of_balance,
+    retry_delay_from_body,
+)
+from galgame2voice.utils.http_client import is_local_or_lan_url
 
 logger = logging.getLogger("galgame2voice.adapters.base")
 
@@ -212,7 +224,7 @@ def _notify_stream_progress(chunk: dict[str, Any]) -> None:
         hook(stage)
 
 
-def _parse_and_extract_token(text: str, on_chunk: Callable[[dict[str, Any]], None] | None = None) -> tuple[bool, str | None]:
+def _parse_and_extract_token(text: str, on_chunk: Callable[[dict[str, Any]], Any] | None = None) -> tuple[bool, str | None]:
     """Attempts to decode JSON and extract token. Returns (is_valid_json, token)."""
     try:
         chunk = json.loads(text)
@@ -237,7 +249,7 @@ def _extract_sse_data(line: str, has_buffer: bool) -> str | None:
     return None
 
 
-def _flush_sse_data_buffer(data_buffer: list[str], on_chunk: Callable[[dict[str, Any]], None] | None = None) -> tuple[str | None, bool]:
+def _flush_sse_data_buffer(data_buffer: list[str], on_chunk: Callable[[dict[str, Any]], Any] | None = None) -> tuple[str | None, bool]:
     """Flushes data buffer into a combined payload. Returns (token, is_done)."""
     if not data_buffer:
         return None, False
@@ -255,7 +267,7 @@ def _flush_sse_data_buffer(data_buffer: list[str], on_chunk: Callable[[dict[str,
 
 async def parse_sse_lines(
     lines_iter: AsyncIterator[str],
-    on_chunk: Callable[[dict[str, Any]], None] | None = None,
+    on_chunk: Callable[[dict[str, Any]], Any] | None = None,
     on_done: Callable[[], None] | None = None,
 ) -> AsyncIterator[str]:
     """
@@ -360,6 +372,261 @@ def is_json_response(response: Any) -> bool:
     return content_type.split(";", 1)[0].strip().lower() == "application/json"
 
 
+async def iter_text_lines(text: str) -> AsyncIterator[str]:
+    """Yields newline-delimited lines asynchronously from an in-memory string."""
+    for line in text.split("\n"):
+        yield line
+
+
+async def assert_safe_llm_url(url: str, *, allow_private: bool = False) -> None:
+    """Runs SSRF/DNS-rebinding preflight for an LLM endpoint URL."""
+    from galgame2voice.security import url_guard
+
+    await url_guard.assert_llm_url_safe(url, allow_private=allow_private)
+
+
+def get_llm_http_client(
+    url: str,
+    *,
+    get_shared: Callable[..., Any],
+    factory: Callable[..., Any],
+) -> Any:
+    """Returns a shared async HTTP client, bypassing ambient proxies for local/LAN URLs."""
+    if is_local_or_lan_url(url):
+        return get_shared(factory=factory, trust_env=False)
+    return get_shared(factory=factory)
+
+
+@dataclass(frozen=True)
+class StreamRetryPolicy:
+    """Provider-specific error formatting and 429 inspection rules for retried HTTP calls."""
+
+    auth_error_template: str = "Authentication error ({status}): {body}"
+    rate_limit_template: str = "Rate limit exceeded ({status}): {body}"
+    status_error_template: str = "API returned status {status}: {body}"
+    check_body_retry_delay: bool = False
+    check_out_of_balance: bool = False
+    log_prefix: str = "Streaming"
+
+
+_DEFAULT_STREAM_RETRY_POLICY = StreamRetryPolicy()
+
+
+async def _read_error_body_and_close(response: Any, stream_ctx: Any) -> str:
+    try:
+        error_body = await response.aread()
+    finally:
+        await aclose_stream_context(stream_ctx)
+    return error_body.decode("utf-8", errors="ignore")
+
+
+async def _sleep_before_retry(
+    log: logging.Logger,
+    message: str,
+    *args: Any,
+    delay: float,
+) -> None:
+    log.warning(message, *args, delay)
+    await asyncio.sleep(delay)
+
+
+async def _handle_stream_http_error(
+    response: Any,
+    stream_ctx: Any,
+    *,
+    url: str,
+    attempt: int,
+    attempts: int,
+    base_delay: float,
+    retry_wait_s: float,
+    policy: StreamRetryPolicy,
+    log: logging.Logger,
+) -> float:
+    """Reads and classifies a non-200 streaming HTTP response; returns next sleep delay or raises."""
+    body_text = await _read_error_body_and_close(response, stream_ctx)
+    status = response.status_code
+    if status in (401, 403):
+        raise ValueError(policy.auth_error_template.format(status=status, body=body_text))
+    if status not in TRANSIENT_STATUS_CODES:
+        raise RuntimeError(policy.status_error_template.format(status=status, body=body_text))
+
+    retry_after = parse_retry_after(response.headers) or (
+        retry_delay_from_body(body_text) if policy.check_body_retry_delay else None
+    )
+    out_of_balance = policy.check_out_of_balance and status == 429 and is_out_of_balance(body_text)
+    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+    if (
+        attempt < attempts
+        and not out_of_balance
+        and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay)
+    ):
+        await _sleep_before_retry(
+            log,
+            "%s endpoint %s returned HTTP %d. Retrying (%d/%d) in %.2fs...",
+            policy.log_prefix,
+            url,
+            status,
+            attempt + 1,
+            attempts,
+            delay=delay,
+        )
+        return delay
+    if status == 429:
+        raise RateLimitedError(
+            policy.rate_limit_template.format(status=status, body=body_text),
+            retry_after_s=retry_after,
+        )
+    raise RuntimeError(policy.status_error_template.format(status=status, body=body_text))
+
+
+async def post_json_with_retry(
+    *,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float | httpx.Timeout,
+    allow_private: bool,
+    max_retries: int,
+    base_delay: float,
+    get_client: Callable[[], Any],
+    policy: StreamRetryPolicy = _DEFAULT_STREAM_RETRY_POLICY,
+    log: logging.Logger = logger,
+) -> Any:
+    """Executes a non-streaming JSON POST with per-attempt SSRF preflight and backoff retries."""
+    attempts = max(0, max_retries)
+    for attempt in range(attempts + 1):
+        await assert_safe_llm_url(url, allow_private=allow_private)
+        try:
+            resp = await get_client().post(url, json=payload, headers=headers, timeout=timeout)
+        except TRANSIENT_NETWORK_EXCEPTIONS as exc:
+            if attempt < attempts:
+                delay = calculate_backoff_delay(attempt, base_delay)
+                await _sleep_before_retry(
+                    log,
+                    "Transient network error connecting to %s (%s: %s). Retrying (%d/%d) in %.2fs...",
+                    url, type(exc).__name__, exc, attempt + 1, attempts,
+                    delay=delay,
+                )
+                continue
+            raise RuntimeError(f"Network error connecting to {url}: {exc}") from exc
+
+        if resp.status_code in (401, 403):
+            raise ValueError(policy.auth_error_template.format(status=resp.status_code, body=resp.text))
+        if resp.status_code in TRANSIENT_STATUS_CODES and attempt < attempts:
+            delay = calculate_backoff_delay(attempt, base_delay, parse_retry_after(resp.headers))
+            await _sleep_before_retry(
+                log,
+                "%s returned HTTP %d. Retrying (%d/%d) in %.2fs...",
+                policy.log_prefix, resp.status_code, attempt + 1, attempts,
+                delay=delay,
+            )
+            continue
+        if resp.status_code != 200:
+            raise RuntimeError(policy.status_error_template.format(status=resp.status_code, body=resp.text))
+        if is_html_response(resp):
+            raise WebpageEndpointError(url)
+        return resp
+    raise RuntimeError("Max retries exceeded without a response")
+
+
+async def stream_llm_with_retry(
+    *,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: httpx.Timeout,
+    allow_private: bool,
+    max_retries: int,
+    base_delay: float,
+    get_client: Callable[[], Any],
+    parse_json_reply: Callable[[Any, str, int], tuple[str | None, str | None]],
+    consume_sse: Callable[[AsyncIterator[str]], AsyncIterator[str]],
+    policy: StreamRetryPolicy = _DEFAULT_STREAM_RETRY_POLICY,
+    log: logging.Logger = logger,
+) -> AsyncIterator[str]:
+    """Streams an LLM HTTP POST response with per-attempt SSRF preflight and bounded retries."""
+    attempts = max(0, max_retries)
+    retry_wait_s = 0.0
+    for attempt in range(attempts + 1):
+        await assert_safe_llm_url(url, allow_private=allow_private)
+        stream_ctx = None
+        try:
+            stream_ctx = get_client().stream("POST", url, json=payload, headers=headers, timeout=timeout)
+            response = await stream_ctx.__aenter__()
+        except TRANSIENT_NETWORK_EXCEPTIONS as exc:
+            await aclose_stream_context(stream_ctx)
+            if attempt < attempts and should_retry_network_error(exc):
+                delay = calculate_backoff_delay(attempt, base_delay)
+                await _sleep_before_retry(
+                    log,
+                    "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
+                    url, exc, attempt + 1, attempts,
+                    delay=delay,
+                )
+                continue
+            raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
+        except BaseException:
+            await aclose_stream_context(stream_ctx)
+            raise
+
+        if response.status_code != 200:
+            retry_wait_s += await _handle_stream_http_error(
+                response,
+                stream_ctx,
+                url=url,
+                attempt=attempt,
+                attempts=attempts,
+                base_delay=base_delay,
+                retry_wait_s=retry_wait_s,
+                policy=policy,
+                log=log,
+            )
+            continue
+
+        if is_html_response(response):
+            await aclose_stream_context(stream_ctx)
+            raise WebpageEndpointError(url)
+
+        yielded_any = False
+        try:
+            if is_json_response(response):
+                # Some relays ignore stream:true and send one JSON body: an error, or the whole reply.
+                body = (await response.aread()).decode("utf-8", errors="ignore")
+                await aclose_stream_context(stream_ctx)
+                stream_ctx = None
+                try:
+                    data = response.json()
+                except ValueError:
+                    lines: AsyncIterator[str] = iter_text_lines(body)
+                else:
+                    content, finish_reason = parse_json_reply(data, body, response.status_code)
+                    if content:
+                        yielded_any = True
+                        yield content
+                    validate_stream_completion(yielded_any=yielded_any, saw_terminal=True, finish_reason=finish_reason)
+                    return
+            else:
+                lines = response.aiter_lines()
+
+            async for token in consume_sse(lines):
+                yielded_any = True
+                yield token
+            return
+        except TRANSIENT_NETWORK_EXCEPTIONS as exc:
+            if not yielded_any and attempt < attempts and should_retry_network_error(exc):
+                delay = calculate_backoff_delay(attempt, base_delay)
+                await _sleep_before_retry(
+                    log,
+                    "%s read error from %s (%s). Retrying (%d/%d) in %.2fs...",
+                    policy.log_prefix, url, exc, attempt + 1, attempts,
+                    delay=delay,
+                )
+                continue
+            raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
+        finally:
+            await aclose_stream_context(stream_ctx)
+
+
 def validate_stream_completion(
     *,
     yielded_any: bool,
@@ -375,29 +642,17 @@ def validate_stream_completion(
     or if the provider reported that inference was interrupted after yielding tokens.
     """
     if yielded_any and finish_reason in length_reasons:
-        from galgame2voice.utils.error_diagnostics import (
-            STREAM_TRUNCATED_ON_LENGTH,
-            StreamTruncatedError,
-        )
-
         raise StreamTruncatedError(
             STREAM_TRUNCATED_ON_LENGTH,
             stopped_on_length=True,
         )
     if yielded_any and finish_reason in content_filter_reasons:
-        from galgame2voice.utils.error_diagnostics import (
-            STREAM_TRUNCATED_CONTENT_FILTERED,
-            StreamTruncatedError,
-        )
-
         raise StreamTruncatedError(
             STREAM_TRUNCATED_CONTENT_FILTERED,
             stopped_on_length=False,
         )
     interrupted = yielded_any and finish_reason in ("insufficient_system_resource", "network_error")
     if interrupted or (not saw_terminal and not finish_reason):
-        from galgame2voice.utils.error_diagnostics import StreamIncompleteError
-
         raise StreamIncompleteError("上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。")
 
 
@@ -495,6 +750,25 @@ class BaseLLMAdapter(ABC):
     @property
     def api_key_configured(self) -> bool:
         return bool(self.api_key)
+
+    @property
+    def _allow_private(self) -> bool:
+        return bool(self.extra_config.get("allow_private", False))
+
+    def _validate_credentials(self) -> None:
+        """Validates that an API key is present."""
+        if not self.api_key:
+            raise MissingApiKeyError()
+
+    def _resolve_retry_config(
+        self,
+        kwargs: dict[str, Any],
+        *,
+        default_base_delay: float = 1.0,
+    ) -> tuple[int, float]:
+        max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
+        base_delay = float(kwargs.get("base_delay", self.extra_config.get("base_delay", default_base_delay)))
+        return max_retries, base_delay
 
     @abstractmethod
     def stream_chat(
