@@ -1,6 +1,7 @@
 // @ts-check
 // Telemetry Settings Controller: System status polling, engine diagnostic card, hardware/cache telemetry
 import { requestJson } from '../api.js';
+import { openedFromAnotherDevice } from '../request.js';
 import { onModalChange } from '../settings_ui.js';
 
 export const UNCONFIRMED_RESTART_MESSAGE = '重启请求结果未确认；当前引擎已在线。计算方式以「启动计算方式」显示的状态为准。';
@@ -366,7 +367,9 @@ class TelemetrySettingsController {
           }
         } else if (!statusRes && this.dom.gDashSovitsStatus) {
           this.lastEngineState = 'checking';
-          this.dom.gDashSovitsStatus.textContent = '无法刷新状态，请保留启动窗口；若已关闭，请重新双击启动。';
+          this.dom.gDashSovitsStatus.textContent = openedFromAnotherDevice()
+            ? '无法刷新状态，请确认这台设备和电脑连着同一个 Wi-Fi，且电脑上的启动窗口没有关。'
+            : '无法刷新状态，请保留启动窗口；若已关闭，请重新双击启动。';
           if (this.dom.gDashSovitsBadge) {
             this.dom.gDashSovitsBadge.textContent = '待检查';
             this.dom.gDashSovitsBadge.className = 'badge-status-pill badge-pill-yellow';
