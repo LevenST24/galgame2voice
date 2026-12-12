@@ -19,11 +19,15 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-# Ensure project root is in sys.path
-PROJECT_ROOT = (
-    Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent.parent
-)
+# Ensure repository root is importable when running scripts/run_server.py directly.
+if not getattr(sys, "frozen", False):
+    _repo_root = str(Path(__file__).resolve().parent.parent)
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from galgame2voice.runtime_paths import get_install_root, low_disk_hint  # noqa: E402
+
+PROJECT_ROOT = get_install_root()
 # Captured before tests monkeypatch PROJECT_ROOT. A redirected settings root
 # wins over this default; otherwise the patched module global still applies.
 _DEFAULT_PROJECT_ROOT = PROJECT_ROOT
@@ -162,7 +166,6 @@ try:
         sync_runtime_precision,
     )
     from galgame2voice.utils.hardware import get_gpu_vram_status  # noqa: E402
-    from galgame2voice.runtime_paths import low_disk_hint  # noqa: E402
     from galgame2voice.services.sovits_installation import (  # noqa: E402, F401
         find_engine_python,
         missing_engine_parts,
@@ -204,18 +207,34 @@ except ImportError as exc:
     _print_python_recovery_command(["-m", "ensurepip", "--upgrade"])
     sys.exit(1)
 
-# Ensure runtime directories
-for d in ["logs", "data", "audio"]:
-    (PROJECT_ROOT / d).mkdir(parents=True, exist_ok=True)
+def configure_windows_console() -> None:
+    """Configure UTF-8 stdio and console window title on Windows during CLI startup."""
+    if sys.platform == "win32":
+        try:
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            if hasattr(sys.stderr, "reconfigure"):
+                sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+            import ctypes
 
-if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-        import ctypes
-        ctypes.windll.kernel32.SetConsoleTitleW("Galgame2Voice 启动器")
-    except Exception:
-        pass
+            ctypes.windll.kernel32.SetConsoleTitleW("Galgame2Voice 启动器")
+        except Exception:
+            pass
+
+
+def ensure_runtime_directories(root: Path | None = None) -> None:
+    """Ensure writable runtime directories exist under the resolved project root."""
+    target_root = _resolve_project_root() if root is None else Path(root)
+    for dirname in ("logs", "data", "audio"):
+        (target_root / dirname).mkdir(parents=True, exist_ok=True)
+
+
+def init_launcher_runtime(root: Path | None = None, *, create_dirs: bool = True) -> None:
+    """Explicit CLI startup initializer (replaces import-time filesystem/console side effects)."""
+    configure_windows_console()
+    if create_dirs:
+        ensure_runtime_directories(root)
+
 
 _SPAWNED_SOVITS_PROC = None
 _SPAWNED_SOVITS_STARTED_AT: float | None = None
@@ -1144,8 +1163,7 @@ def ensure_gpt_sovits_running(
 def reserve_available_socket(preferred_port: int = 8080, host: str = "127.0.0.1") -> socket.socket:
     """Bind and retain a listening socket until the server takes ownership."""
     candidates = [preferred_port, 8081, 8082, 8085, 8088, 8888, 18080, 28080]
-    seen = set()
-    unique_candidates = [p for p in candidates if not (p in seen or seen.add(p))]
+    unique_candidates = list(dict.fromkeys(candidates))
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
     for p in [*unique_candidates, 0]:
@@ -1377,20 +1395,17 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(args: list[str] | None = None):
+    init_launcher_runtime(create_dirs=False)
     parsed = parse_args(args)
     if not parsed.check_only and not getattr(sys, "frozen", False):
         require_settings()  # an invalid setting stops here with its Chinese message, not as a crash
         root = _resolve_project_root()
-        instance = desktop_instance.DesktopInstance(root)
-        if not instance.acquire():
-            instance.close()
-            desktop_instance.open_existing_instance(root, no_browser=parsed.no_browser)
-            sys.exit(0)
-        (root / "data" / "desktop_instance.json").unlink(missing_ok=True)
-        try:
+        from scripts.desktop_entry import single_instance_guard
+
+        with single_instance_guard(root, no_browser=parsed.no_browser, instance_mod=desktop_instance) as acquired:
+            if not acquired:
+                sys.exit(0)
             return _run_main(parsed)
-        finally:
-            instance.close()
     return _run_main(parsed)
 
 
@@ -1455,6 +1470,7 @@ def _run_main(parsed: argparse.Namespace):
             print("两个同时开着时，这个会换到别的端口，浏览器里的本地记录和录音会看不到。")
             sys.exit(1)
 
+    ensure_runtime_directories()
     setup_windows_job_object()
     setup_signal_handlers()
     setup_console_close_handler()
