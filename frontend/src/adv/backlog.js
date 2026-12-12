@@ -95,6 +95,11 @@ export function createBacklog(container, deps = {}) {
   let activeRegeneration = null;
   const regenerationFeedback = new Map();
   const regenerationKey = (messageId, lineIndex) => `${messageId}:${lineIndex}`;
+  /** @type {Map<string, any>} */
+  const assistantLineEntries = new Map();
+  /** @type {Map<string, any>} */
+  const legacyEntries = new Map();
+  const entryKey = (messageId, lineIndex) => `${String(messageId ?? '')}:${String(lineIndex)}`;
   const failedAudio = new Set();
   const loadNotes = new Map();
   const audioKey = line => JSON.stringify(line?.audio?.chunks || []);
@@ -531,6 +536,7 @@ export function createBacklog(container, deps = {}) {
           audio: structuredClone(result.audio),
         };
         entryEl.dataset.lineIndex = '0';
+        assistantLineEntries.set(entryKey(msg.id, 0), entryEl);
       },
     });
 
@@ -556,6 +562,7 @@ export function createBacklog(container, deps = {}) {
       if (!repairedLine && Array.isArray(msg.lines) && msg.lines.length > 0) {
         repairedLine = msg.lines[0];
         entryEl.dataset.lineIndex = '0';
+        assistantLineEntries.set(entryKey(msg.id, 0), entryEl);
       }
       const targetLine = getTargetLine();
       updateReplayButtonState(replayBtn, targetLine, msg, statusSpan);
@@ -778,21 +785,41 @@ export function createBacklog(container, deps = {}) {
     return [];
   }
 
+  function registerRenderedEntry(entryEl) {
+    if (!entryEl?.classList?.contains('is-assistant')) return;
+    const msgId = String(entryEl.dataset?.msgId ?? '');
+    if (entryEl.classList.contains('is-legacy')) {
+      legacyEntries.set(msgId, entryEl);
+    }
+    if (entryEl.dataset?.lineIndex !== undefined) {
+      assistantLineEntries.set(entryKey(msgId, entryEl.dataset.lineIndex), entryEl);
+    }
+  }
+
   function renderAll() {
     if (destroyed) return;
     const hadFocus = listEl.contains(doc.activeElement);
-    listEl.replaceChildren();
+    assistantLineEntries.clear();
+    legacyEntries.clear();
     const session = deps.getSession?.();
     const settings = deps.getSettings?.() || {};
     renderedMessages = session?.messages;
     renderRevision += 1;
+
+    const fragment = typeof doc.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
+    /** @type {any[] | null} */
+    const nodes = fragment ? null : [];
+    const appendNode = (node) => {
+      if (fragment) fragment.appendChild(node);
+      else /** @type {any[]} */ (nodes).push(node);
+    };
 
     if (session?.hasMoreHistory) {
       moreBtn.hidden = false;
       moreBtn.disabled = Boolean(session.loadingOlder || loadingOlder || deps.controller?.busy);
       moreBtn.textContent = session.loadingOlder || loadingOlder ? '正在加载更早的记录…'
         : deps.controller?.busy ? '回复完成后可查看更早的记录' : '加载更早的记录';
-      listEl.appendChild(moreBtn);
+      appendNode(moreBtn);
     } else {
       moreBtn.hidden = true;
     }
@@ -809,8 +836,14 @@ export function createBacklog(container, deps = {}) {
     for (const msg of messages) {
       const entries = buildEntriesForMessage(msg, settings, storedMessages);
       for (const entry of entries) {
-        listEl.appendChild(entry);
+        registerRenderedEntry(entry);
+        appendNode(entry);
       }
+    }
+    if (fragment) {
+      listEl.replaceChildren(fragment);
+    } else {
+      listEl.replaceChildren(.../** @type {any[]} */ (nodes));
     }
     if (hadFocus) closeBtn.focus();
   }
@@ -941,23 +974,26 @@ export function createBacklog(container, deps = {}) {
         if (isHiddenLine(msg, event.line)) return;
         const settings = deps.getSettings?.() || {};
         const atBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight <= 20;
-        const existing = [...listEl.querySelectorAll('.adv-log-entry')].find(el =>
-          el.dataset.msgId === String(event.messageId) &&
-          (el.dataset.lineIndex === String(event.line.index) || el.classList.contains('is-legacy')));
+        const msgIdStr = String(event.messageId);
+        const key = entryKey(msgIdStr, event.line.index);
+        let existing = assistantLineEntries.get(key) || legacyEntries.get(msgIdStr) || null;
+        if (existing && existing.parentNode !== listEl) existing = null;
         const entryEl = renderAssistantLineEntry(event.line, msg, settings);
-        if (existing) existing.replaceWith(entryEl);
-        else listEl.appendChild(entryEl);
+        if (existing) {
+          existing.replaceWith(entryEl);
+          if (legacyEntries.get(msgIdStr) === existing) legacyEntries.delete(msgIdStr);
+        } else {
+          listEl.appendChild(entryEl);
+        }
+        assistantLineEntries.set(key, entryEl);
         if (atBottom) listEl.scrollTop = listEl.scrollHeight;
       })
     );
 
     disposers.push(
       controller.on('line_audio', (event) => {
-        const lineIdxStr = String(event.line);
-        const match = [...listEl.querySelectorAll('.adv-log-entry.is-assistant')].find(
-          (el) => el.dataset.msgId === String(event.messageId) && el.dataset.lineIndex === lineIdxStr
-        );
-        if (match?._updateLineAudio) {
+        const match = assistantLineEntries.get(entryKey(event.messageId, event.line));
+        if (match?.parentNode === listEl && match._updateLineAudio) {
           match._updateLineAudio(event.status, event.chunks);
         }
       })
@@ -1017,6 +1053,8 @@ export function createBacklog(container, deps = {}) {
       destroyed = true;
       cancelRegeneration();
       stopReplay();
+      assistantLineEntries.clear();
+      legacyEntries.clear();
       for (const off of disposers.splice(0)) off();
       overlayEl.remove();
     },

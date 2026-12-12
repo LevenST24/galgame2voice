@@ -239,6 +239,7 @@ export function createSpriteView({
   random = Math.random,
 }) {
   let model = null;
+  let modelSupportsLipSync = true;
   let revision = 0;
   let activeSlot = 'A';
   let fxTimeout = null;
@@ -483,13 +484,30 @@ export function createSpriteView({
     preloads.cancelPending();
   }
 
+  function hasMouthFrames(targetModel) {
+    if (!targetModel?.looks || typeof targetModel.looks !== 'object') return false;
+    for (const look of Object.values(targetModel.looks)) {
+      const faces = look?.faces;
+      if (!faces || typeof faces !== 'object') continue;
+      for (const entry of Object.values(faces)) {
+        if (entry?.mouth?.open) return true;
+      }
+    }
+    return false;
+  }
+
   function setModel(newModel, { preserveCurrent = false } = {}) {
     if (destroyed) return;
     if (preserveCurrent && model && newModel) {
       invalidate(); preloads.clear(); clearFx(); clearMotion();
     } else clear();
     model = newModel;
+    modelSupportsLipSync = model === null ? true : hasMouthFrames(model);
     actingGate = createActingGate();
+    if (speech) {
+      if (!lipSyncAllowed()) pauseSpeech();
+      else if (speech.timer === null) pollSpeech();
+    }
   }
 
   function clearLayers() {
@@ -765,13 +783,13 @@ export function createSpriteView({
     }
     const { request, promise, current } = createRequest(rev);
     try {
-      for (let i = 0; i < 2; i++) request.loads.push(loadImage(ImageClass, faceUrl));
+      request.loads.push(loadImage(ImageClass, faceUrl));
     } catch (error) {
       request.finish({ stale: false, error });
       onStatus?.({ kind: 'decode-failed', error });
       return promise;
     }
-    Promise.all(request.loads.map(load => load.promise)).then(([decoded]) => {
+    request.loads[0].promise.then(decoded => {
       if (!current()) return;
       const width = decoded.naturalWidth || decoded.width;
       const height = decoded.naturalHeight || decoded.height;
@@ -823,10 +841,12 @@ export function createSpriteView({
       onStage.blush === plan.blush && onStage.fxName === plan.fxName) {
       return keepStage(state, options, rev);
     }
+    const framing = computeFraming(plan.look, plan.crop.width, plan.crop.height);
+    const copies = framing.faceStyle ? 2 : 1;
     const { request, promise, current } = createRequest(rev);
     try {
-      // Two decoded copies of every layer: one for the stage, one for the face window.
-      for (let copy = 0; copy < 2; copy++) {
+      // Decode one copy per layer for the stage, plus a second copy for the face window only when shown.
+      for (let copy = 0; copy < copies; copy++) {
         for (const item of plan.items) request.loads.push(loadImage(ImageClass, item.file));
       }
     } catch (error) {
@@ -837,7 +857,6 @@ export function createSpriteView({
     }
     Promise.all(request.loads.map(load => load.promise)).then(images => {
       if (!current()) return;
-      const framing = computeFraming(plan.look, plan.crop.width, plan.crop.height);
       updateStagingBounds(plan.look, plan.crop.width, plan.crop.height, framing.anchor, framing.centerX, Boolean(options.reducedMotion));
       request.frame = nextFrame(() => {
         request.frame = null;
@@ -887,6 +906,13 @@ export function createSpriteView({
     return { groups, fx };
   }
 
+  function clearLayerContainer(container) {
+    for (const image of layerImages.get(container) || []) releaseImage(image);
+    layerImages.delete(container);
+    container.replaceChildren();
+    return { groups: new Map(), fx: [] };
+  }
+
   function commitLayers(plan, images, { stageStyle, faceStyle, anchor, centerX }, state, options, rev) {
     cancelBlink();
     const buffers = ensureLayerBuffers();
@@ -899,7 +925,9 @@ export function createSpriteView({
     prepareBack(faceBack);
     const count = plan.items.length;
     const stage = fillLayers(stageBack, plan, images.slice(0, count));
-    const face = fillLayers(faceBack, plan, images.slice(count));
+    const face = faceStyle
+      ? fillLayers(faceBack, plan, images.slice(count))
+      : clearLayerContainer(faceBack);
     Object.assign(stageBack.style, stageStyle);
     setPortraitCenter(centerX);
     if (faceStyle) Object.assign(faceBack.style, faceStyle);
@@ -999,7 +1027,7 @@ export function createSpriteView({
   }
 
   function lipSyncAllowed() {
-    return enabledAnimations.lipSync && !reducedMotion && !documentObj.hidden && !destroyed;
+    return modelSupportsLipSync && enabledAnimations.lipSync && !reducedMotion && !documentObj.hidden && !destroyed;
   }
 
   function pauseSpeech() {

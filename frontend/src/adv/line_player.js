@@ -51,6 +51,9 @@ export function createLinePlayer({
   let currentIndex = null;
   let page = 0;
   let pages = [];
+  /** @type {number[]} */
+  let pageCumulativeGraphemes = [];
+  let totalPageGraphemes = 0;
   let lines = [];
   const lineAudio = new Map(); // index -> { status, chunks }
   let turnSettled = false;
@@ -143,6 +146,17 @@ export function createLinePlayer({
     }
   }
 
+  function setPages(nextPages) {
+    pages = nextPages;
+    pageCumulativeGraphemes = new Array(pages.length);
+    let cumulative = 0;
+    for (let i = 0; i < pages.length; i++) {
+      cumulative += countGraphemes(pages[i] ?? '');
+      pageCumulativeGraphemes[i] = cumulative;
+    }
+    totalPageGraphemes = cumulative;
+  }
+
   function getPagesForLine(line) {
     const primaryField = settings.primary || 'zh';
     const selected = line?.[primaryField] || '';
@@ -198,8 +212,8 @@ export function createLinePlayer({
       followTimerId = null;
       if (skip || hidden || page >= pages.length - 1 || (!voicePlaying && !replaying && !voiceEnded)) return;
       const heard = voiceEnded ? 1 : voice.progress();
-      const before = countGraphemes(pages.slice(0, page + 1).join(''));
-      const reached = typeof heard === 'number' && heard * countGraphemes(pages.join('')) >= before;
+      const before = pageCumulativeGraphemes[page] ?? 0;
+      const reached = typeof heard === 'number' && heard * totalPageGraphemes >= before;
       if (reached && replaying) showPage(page + 1);
       else if (reached && state === 'waiting_advance') advance();
       if (page >= pages.length - 1) voiceEnded = false;
@@ -271,7 +285,7 @@ export function createLinePlayer({
     pendingAdvance = false;
     clearFollowTimer();
     const line = lines[index];
-    pages = getPagesForLine(line);
+    setPages(getPagesForLine(line));
 
     const skipping = !!skip;
     const reducedMotion = !!settings.reducedMotion;
@@ -334,7 +348,10 @@ export function createLinePlayer({
     }
 
     const isInstant = settings.reducedMotion || settings.revealMsPerGrapheme === 0;
-    const durationMs = isInstant ? 0 : countGraphemes(pageText) * settings.revealMsPerGrapheme;
+    const pageGraphemes = pageIndex < pageCumulativeGraphemes.length
+      ? pageCumulativeGraphemes[pageIndex] - (pageIndex > 0 ? pageCumulativeGraphemes[pageIndex - 1] : 0)
+      : countGraphemes(pageText);
+    const durationMs = isInstant ? 0 : pageGraphemes * settings.revealMsPerGrapheme;
 
     if (durationMs === 0) {
       changeState('revealing');
@@ -793,7 +810,7 @@ export function createLinePlayer({
     suspendedFrom = null;
     currentIndex = null;
     page = 0;
-    pages = [];
+    setPages([]);
     lines = [];
     lineAudio.clear();
 
@@ -814,7 +831,7 @@ export function createLinePlayer({
     currentTurnId = turnId;
     currentIndex = null;
     page = 0;
-    pages = [];
+    setPages([]);
     lines = [];
     lineAudio.clear();
     turnSettled = false;
@@ -840,7 +857,7 @@ export function createLinePlayer({
       }
       currentIndex = null;
       page = 0;
-      pages = [];
+      setPages([]);
       lines = [];
       lineAudio.clear();
       textDone = false;
@@ -1030,9 +1047,9 @@ export function createLinePlayer({
   }
 
   function repaginate() {
-    if (currentIndex === null || !lines[currentIndex]) return;
+    if (currentIndex === null || !lines[currentIndex]) return null;
     const offset = pages.slice(0, page).join('').length;
-    pages = getPagesForLine(lines[currentIndex]);
+    setPages(getPagesForLine(lines[currentIndex]));
     let start = 0;
     page = pages.findIndex(text => { start += text.length; return start > offset; });
     if (page < 0) page = Math.max(0, pages.length - 1);
@@ -1043,6 +1060,7 @@ export function createLinePlayer({
       // A wider window can leave one page, a narrower one can need more.
       followVoice();
     }
+    return pages;
   }
 
   function isPresenting() {

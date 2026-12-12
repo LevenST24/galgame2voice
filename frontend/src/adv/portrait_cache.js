@@ -5,6 +5,15 @@ import { planLayers } from './sprite.js';
 /** Share the stage's signed manifests with home avatars; refresh stale URLs. */
 export function createPortraitCache(load, now = () => Date.now()) {
   const cache = new Map();
+  /** @type {WeakMap<object, ReturnType<typeof normalizePortrait>>} */
+  const normalized = new WeakMap();
+  function normalizeCached(raw) {
+    if (!raw || typeof raw !== 'object') return normalizePortrait(raw);
+    if (normalized.has(raw)) return normalized.get(raw) ?? null;
+    const model = normalizePortrait(raw);
+    normalized.set(raw, model);
+    return model;
+  }
   async function get(id, { refresh = false } = {}) {
     const entry = cache.get(id);
     if (!refresh && entry && entry.until > now()) return entry.promise;
@@ -22,7 +31,7 @@ export function createPortraitCache(load, now = () => Date.now()) {
   async function avatar(session) {
     const id = session.settings?.voiceProfileId;
     if (!id) return null;
-    const model = normalizePortrait(await get(id));
+    const model = normalizeCached(await get(id));
     const frame = resolveSpriteState(model, null, { emotion: 'gentle', act: {} }, { costume: session.settings.advOutfit });
     const costume = model?.costumes.find(c => c.id === frame?.state.outfit);
     if (!frame) return null;

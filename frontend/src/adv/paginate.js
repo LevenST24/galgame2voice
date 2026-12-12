@@ -56,68 +56,87 @@ export function paginate(text, fits) {
   // If the whole text fits, return single page immediately
   if (fits(text)) return [text];
 
-  const pages = [];
-  let remaining = text;
+  const clusters = splitGraphemes(text);
+  const total = clusters.length;
+  if (total === 0) return [''];
 
-  while (remaining.length > 0) {
-    if (fits(remaining)) {
-      pages.push(remaining);
-      break;
+  // Precompute UTF-16 boundary offsets once so candidate slicing is O(1) without re-segmenting.
+  const offsets = new Array(total + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < total; i++) {
+    offsets[i + 1] = offsets[i] + clusters[i].length;
+  }
+
+  // A page of nothing but marks (the 「、」 left over after a forced split) is not a page.
+  // A break before …… or —— also needs a later word, so a trailing pause is not its own page.
+  const lastWordIndex = clusters.findLastIndex(c => !PUNCT_OR_SPACE_BREAK.test(c));
+
+  const pages = [];
+  let start = 0;
+
+  while (start < total) {
+    if (start > 0) {
+      const remaining = text.slice(offsets[start]);
+      if (fits(remaining)) {
+        pages.push(remaining);
+        break;
+      }
     }
 
-    const clusters = splitGraphemes(remaining);
-    if (clusters.length === 0) break;
+    // Binary search for the longest prefix starting at `start` that fits.
+    // `total - 1` (the full remaining text) is already known not to fit.
+    let lo = start;
+    let hi = total - 2;
+    let longestFitIndex = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (fits(text.slice(offsets[start], offsets[mid + 1]))) {
+        longestFitIndex = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
 
     let bestPunctIndex = -1;
-    let longestFitIndex = -1;
-    let candidate = '';
-    // A page of nothing but marks (the 「、」 left over after a forced split) is not a page.
-    // A break before …… or —— also needs a later word, so a trailing pause is not its own page.
-    let hasWords = false;
-    const lastWordIndex = clusters.findLastIndex(c => !PUNCT_OR_SPACE_BREAK.test(c));
-
-    for (let i = 0; i < clusters.length; i++) {
-      candidate += clusters[i];
-      if (fits(candidate)) {
-        longestFitIndex = i;
+    if (longestFitIndex >= start) {
+      let hasWords = false;
+      for (let i = start; i <= longestFitIndex; i++) {
+        const cluster = clusters[i];
         const next = clusters[i + 1] ?? '';
-        if (!PUNCT_OR_SPACE_BREAK.test(clusters[i])) {
+        if (!PUNCT_OR_SPACE_BREAK.test(cluster)) {
           hasWords = true;
         } else if (
           hasWords &&
           i < lastWordIndex &&
           (!SENTENCE_PUNCT_BREAK.test(next) ||
-            (LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(clusters[i])))
+            (LEADING_PAUSE_PUNCT.test(next) && !LEADING_PAUSE_PUNCT.test(cluster)))
         ) {
           // 好。」 breaks after its last mark, so the next page does not open with 」.
           // A comma or period that already fits stays the break before …… or ——
           // when another word still follows that pause.
           bestPunctIndex = i;
         }
-      } else {
-        // Once candidate exceeds the box, longer candidates will not fit
-        break;
       }
     }
 
     let splitIndex;
-    if (bestPunctIndex >= 0) {
+    if (bestPunctIndex >= start) {
       splitIndex = bestPunctIndex;
-    } else if (longestFitIndex >= 0) {
+    } else if (longestFitIndex >= start) {
       // Unbreakable run: force-split at the longest grapheme cluster sequence that fits,
       // moved back so a mark that does not fit stays with the character before it
       // (…真好。 → …真 | 好。, and a full line plus ， does not open the next page with ，).
       splitIndex = longestFitIndex;
-      while (splitIndex > 0 && SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
+      while (splitIndex > start && SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
     } else {
       // Even a single grapheme cluster exceeded the predicate:
       // Force at least one grapheme cluster to make forward progress
-      splitIndex = 0;
+      splitIndex = start;
     }
 
-    const pageText = clusters.slice(0, splitIndex + 1).join('');
-    pages.push(pageText);
-    remaining = clusters.slice(splitIndex + 1).join('');
+    pages.push(text.slice(offsets[start], offsets[splitIndex + 1]));
+    start = splitIndex + 1;
   }
 
   return pages.length > 0 ? pages : [''];
@@ -164,6 +183,12 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     return pages;
   }
 
+  const offsets = new Array(totalClusters + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < totalClusters; i++) {
+    offsets[i + 1] = offsets[i] + clusters[i].length;
+  }
+
   // A cut right before another mark (「…吗？」 → 吗？ | 」…) would open the next page with that mark,
   // except …… or —— that opens the next clause.
   const opensWithMark = i => {
@@ -181,10 +206,22 @@ export function pairSubtitle(subtitle, pageCount, fits) {
     const minCut = prevCut + 1;
     let maxCut = Math.min(totalClusters - (count - p), lastWordIndex);
     if (minCut > maxCut) break;
-    if (typeof fits === 'function') {
-      let fitEnd = minCut;
-      while (fitEnd < maxCut && fits(clusters.slice(prevCut, fitEnd + 1).join(''))) fitEnd++;
-      maxCut = fitEnd;
+    if (typeof fits === 'function' && maxCut > minCut) {
+      if (!fits(subtitle.slice(offsets[prevCut], offsets[maxCut]))) {
+        let lo = minCut + 1;
+        let hi = maxCut - 1;
+        let fitEnd = minCut;
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (fits(subtitle.slice(offsets[prevCut], offsets[mid]))) {
+            fitEnd = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        maxCut = fitEnd;
+      }
     }
 
     // A cut before the first word on this page would leave a page of nothing but marks (「……」 | 「バカ。」).
@@ -195,7 +232,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
         break;
       }
     }
-    if (firstWordIndex >= lastWordIndex && (typeof fits !== 'function' || fits(clusters.slice(prevCut).join('')))) {
+    if (firstWordIndex >= lastWordIndex && (typeof fits !== 'function' || fits(subtitle.slice(offsets[prevCut])))) {
       break;
     }
 
@@ -238,7 +275,7 @@ export function pairSubtitle(subtitle, pageCount, fits) {
 
     if (bestCut === -1) {
       // No break point: a rest that fits stays whole on this page (「バカ。」, not 「バ」 | 「カ。」).
-      if (typeof fits === 'function' && fits(clusters.slice(prevCut).join(''))) break;
+      if (typeof fits === 'function' && fits(subtitle.slice(offsets[prevCut]))) break;
       const minWordCut = firstWordIndex >= 0 && firstWordIndex < maxCut ? firstWordIndex + 1 : minCut;
       bestCut = Math.max(minWordCut, Math.min(maxCut, idealTarget));
       while (bestCut > minWordCut && SENTENCE_PUNCT_BREAK.test(clusters[bestCut] ?? '')) bestCut--;
@@ -251,10 +288,10 @@ export function pairSubtitle(subtitle, pageCount, fits) {
   const pages = [];
   let start = 0;
   for (const cut of cutIndices) {
-    pages.push(clusters.slice(start, cut).join(''));
+    pages.push(subtitle.slice(offsets[start], offsets[cut]));
     start = cut;
   }
-  pages.push(clusters.slice(start).join(''));
+  pages.push(subtitle.slice(offsets[start]));
   while (pages.length < count) pages.push('');
 
   return pages;

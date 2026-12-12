@@ -324,6 +324,7 @@ export class StreamAudioController {
         }
 
         const buffer = head.audioBuffer;
+        head.audioBuffer = null;
         const startTime = self.nextStartTime;
         const duration = buffer.duration || 0;
         const fadeDur = Math.min(self.crossFadeMs, duration / 4);
@@ -365,7 +366,7 @@ export class StreamAudioController {
 
         const entry = { source, chunkGain, startTime, duration };
         lineState.activeSources.push(entry);
-        lineState.timeline.push(entry);
+        lineState.timeline.push({ startTime, duration });
         lineState.playedCount++;
 
         source.onended = () => {

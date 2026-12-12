@@ -19,6 +19,10 @@ class TelemetrySettingsController {
     /** @type {any} */
     this.startError = null;
     this.lockedForLoading = false;
+    /** @type {string | null} */
+    this.activeTab = null;
+    /** @type {string | null} */
+    this.pendingTab = null;
     this.unsubscribeVisibility = null;
     this.disposed = false;
     this.cleanups = [];
@@ -77,20 +81,57 @@ class TelemetrySettingsController {
     this.coordinator = {};
   }
 
+  isDashboardVisible() {
+    if (!this.coordinator.settingsVisible?.()) return false;
+    if (typeof this.coordinator.dashboardVisible === 'function') {
+      return Boolean(this.coordinator.dashboardVisible());
+    }
+    if (this.pendingTab !== null) {
+      return this.pendingTab === 'dashboard';
+    }
+    const doc = typeof document !== 'undefined' ? document : null;
+    const panel = this.dom.gpDashboard || doc?.getElementById?.('gp-dashboard') || null;
+    if (panel) {
+      return !panel.hidden && !panel.classList?.contains('hidden');
+    }
+    const activeTab = this.dom.gTabs?.querySelector?.('.active')?.dataset?.gtab;
+    if (activeTab) return activeTab === 'dashboard';
+    if (this.activeTab !== null) return this.activeTab === 'dashboard';
+    return true;
+  }
+
+  /** @param {string | null} name */
+  setPendingTab(name) {
+    if (this.disposed) return;
+    this.pendingTab = name || null;
+  }
+
+  /** @param {string | null | undefined} name */
+  onTabChange(name) {
+    if (this.disposed) return;
+    this.pendingTab = null;
+    this.activeTab = name || null;
+    this.syncTelemetryVisibility();
+  }
+
   syncTelemetryVisibility() {
     if (this.disposed) return;
     const doc = typeof document !== 'undefined' ? document : null;
-    if (this.coordinator.settingsVisible?.() && !doc?.hidden) {
+    if (!this.coordinator.settingsVisible?.() || doc?.hidden) {
+      this.stopTelemetryRefresh();
+      this.coordinator.onTelemetryHidden?.();
+      return;
+    }
+    if (this.isDashboardVisible()) {
       this.startTelemetryRefresh();
     } else {
       this.stopTelemetryRefresh();
-      this.coordinator.onTelemetryHidden?.();
     }
   }
 
   startTelemetryRefresh() {
     const doc = typeof document !== 'undefined' ? document : null;
-    if (this.disposed || this.telemetryActive || doc?.hidden || !this.coordinator.settingsVisible?.()) return;
+    if (this.disposed || this.telemetryActive || doc?.hidden || !this.isDashboardVisible()) return;
     this.telemetryActive = true;
     const generation = ++this.telemetryGeneration;
     const refresh = async () => {
@@ -98,7 +139,7 @@ class TelemetrySettingsController {
         await this.fetchSystemTelemetry();
       }
       if (this.disposed || generation !== this.telemetryGeneration) return;
-      if (!this.coordinator.settingsVisible?.()) {
+      if (!this.isDashboardVisible()) {
         this.stopTelemetryRefresh();
         return;
       }

@@ -338,6 +338,7 @@ export function createTextbox(container, opts = {}) {
   let currentPageIndex = 0;
   let pageRevealed = false;
   let currentSubPages = [];
+  let reflowRevision = 0;
   let typewriterTimerId = null;
   let isHidden = false;
   let canSendInput = false;
@@ -739,6 +740,14 @@ export function createTextbox(container, opts = {}) {
 
   function paginate(line, primaryText) {
     const speakerMode = line?.mode || currentSpeaker?.mode || 'character';
+    /** @type {number | null} */
+    let cachedColWidth = null;
+    function getColWidth() {
+      if (cachedColWidth === null) {
+        cachedColWidth = textColumnEl.getBoundingClientRect?.()?.width || 0;
+      }
+      return cachedColWidth;
+    }
 
     function fitsPrimary(candidate) {
       const displayCandidate = formatDisplayQuote(candidate, speakerMode);
@@ -746,11 +755,13 @@ export function createTextbox(container, opts = {}) {
         return opts.fits(candidate);
       }
       if (measurerEl && typeof measurerEl.getBoundingClientRect === 'function') {
-        measurerEl.textContent = displayCandidate;
-        const rect = measurerEl.getBoundingClientRect();
-        const colRect = textColumnEl.getBoundingClientRect?.() || {};
-        if (rect.width > 0 && colRect.width > 0) {
-          return rect.width <= colRect.width;
+        const colWidth = getColWidth();
+        if (colWidth > 0) {
+          measurerEl.textContent = displayCandidate;
+          const rect = measurerEl.getBoundingClientRect();
+          if (rect.width > 0) {
+            return rect.width <= colWidth;
+          }
         }
       }
       return countGraphemes(displayCandidate) <= 32;
@@ -762,11 +773,13 @@ export function createTextbox(container, opts = {}) {
         return opts.fitsSubtitle(candidate);
       }
       if (subMeasurerEl && typeof subMeasurerEl.getBoundingClientRect === 'function') {
-        subMeasurerEl.textContent = displayCandidate;
-        const rect = subMeasurerEl.getBoundingClientRect();
-        const colRect = textColumnEl.getBoundingClientRect?.() || {};
-        if (rect.width > 0 && colRect.width > 0) {
-          return rect.width <= colRect.width;
+        const colWidth = getColWidth();
+        if (colWidth > 0) {
+          subMeasurerEl.textContent = displayCandidate;
+          const rect = subMeasurerEl.getBoundingClientRect();
+          if (rect.width > 0) {
+            return rect.width <= colWidth;
+          }
         }
       }
       return countGraphemes(displayCandidate) <= 37;
@@ -888,12 +901,20 @@ export function createTextbox(container, opts = {}) {
     const newPrimary = oldSubtitle;
     const newSubtitle = oldPrimary;
 
+    const revBefore = reflowRevision;
     opts.onAction?.('swap_languages', { primary: newPrimary, subtitle: newSubtitle });
 
+    // If the host already repaginated and reflowed the swapped languages during onAction,
+    // skip the redundant second pagination pass.
+    if (reflowRevision !== revBefore) {
+      return true;
+    }
+
     const p = getBoundPlayer();
+    let repaginatedPages = null;
     if (p) {
       p.setSettings?.({ primary: newPrimary });
-      p.repaginate?.();
+      repaginatedPages = p.repaginate?.() ?? null;
     }
 
     if (currentLine) {
@@ -902,9 +923,11 @@ export function createTextbox(container, opts = {}) {
       currentSubText = resolved.subText;
 
       // Reflow current page without replaying voice
-      const newPages = paginate(currentLine, currentPrimaryText);
+      const newPages = Array.isArray(repaginatedPages) && repaginatedPages.length > 0
+        ? repaginatedPages
+        : paginate(currentLine, currentPrimaryText);
       const newPageCount = newPages.length;
-      const targetPageIdx = Math.min(currentPageIndex, newPageCount - 1);
+      const targetPageIdx = Math.min(p ? p.page : currentPageIndex, newPageCount - 1);
       const newPageText = newPages[targetPageIdx] ?? '';
 
       // Reflow updates language and pagination, but the line player alone opens
@@ -921,12 +944,16 @@ export function createTextbox(container, opts = {}) {
     return true;
   }
 
-  function reflow({ pageIndex = currentPageIndex } = {}) {
+  /** @param {{ pageIndex?: number, pages?: string[] | null }} [options] */
+  function reflow({ pageIndex = currentPageIndex, pages = null } = {}) {
     if (!currentLine) return;
+    reflowRevision += 1;
     const resolved = resolveLineTexts(currentLine, getEffectiveSettings());
     currentPrimaryText = resolved.primaryText;
     currentSubText = resolved.subText;
-    const newPages = paginate(currentLine, currentPrimaryText);
+    const newPages = Array.isArray(pages) && pages.length > 0
+      ? pages
+      : paginate(currentLine, currentPrimaryText);
     const target = Math.min(pageIndex, newPages.length - 1);
     if (!pageRevealed) return;
     reveal(newPages[target] || '', { durationMs: 0, pageIndex: target, pageCount: newPages.length });
