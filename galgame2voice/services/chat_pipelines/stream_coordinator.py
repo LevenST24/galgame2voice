@@ -356,7 +356,8 @@ class StreamCoordinator:
                         chunk_index += 1
                         continue
 
-                    if not tts_pipe.is_vocal_sentence(sentence):
+                    cleaned_sentence = tts_pipe.normalize_vocal_sentence(sentence)
+                    if cleaned_sentence is None:
                         logger.debug("Skipping non-vocal sentence chunk: '%s'", sentence)
                         async with run.line_audio_lock:
                             self._settle_chunk(run, chunk_index)
@@ -383,6 +384,7 @@ class StreamCoordinator:
                         self.active_prof,
                         chunk_index,
                         sentence,
+                        normalized_text=cleaned_sentence,
                     )
                     if not await self._put_with_cancel(event_queue, {
                         "event": "voice_job", "data": {"index": chunk_index, "status": "started"},
@@ -829,65 +831,87 @@ class StreamCoordinator:
         keep_alive_interval = 5.0
         cancel_event = run.cancel_event
         event_queue = run.event_queue
+        get_task: asyncio.Task[Any] | None = None
+        cancel_wait_task: asyncio.Task[Any] | None = None
 
-        while sentinels_received < 2:
-            if cancel_event and cancel_event.is_set():
-                break
-            try:
-                event = event_queue.get_nowait()
-                last_event_time = time.monotonic()
-            except asyncio.QueueEmpty:
-                get_task = asyncio.create_task(event_queue.get())
-                cancel_wait_task = asyncio.create_task(cancel_event.wait()) if cancel_event else None
-                wait_set = {get_task}
-                if cancel_wait_task:
-                    wait_set.add(cancel_wait_task)
-
-                try:
-                    done, _ = await asyncio.wait(wait_set, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    # A disconnected consumer can cancel us while waiting. Neither
-                    # queue.get nor Event.wait may outlive the stream in that case.
-                    for waiter in wait_set:
-                        if not waiter.done():
-                            waiter.cancel()
-                    await asyncio.gather(*wait_set, return_exceptions=True)
-
+        try:
+            while sentinels_received < 2:
                 if cancel_event and cancel_event.is_set():
                     break
 
-                if get_task in done:
-                    try:
-                        event = get_task.result()
-                        last_event_time = time.monotonic()
-                    except asyncio.CancelledError:
+                if get_task is not None and get_task.done():
+                    finished_get = get_task
+                    get_task = None
+                    if finished_get.cancelled():
                         continue
+                    event = finished_get.result()
+                    last_event_time = time.monotonic()
                 else:
-                    now = time.monotonic()
-                    if now - last_event_time >= keep_alive_interval:
-                        yield SseKeepAlive()
-                        last_event_time = now
+                    if get_task is None:
+                        try:
+                            event = event_queue.get_nowait()
+                            last_event_time = time.monotonic()
+                        except asyncio.QueueEmpty:
+                            get_task = asyncio.create_task(event_queue.get())
+                    if get_task is not None:
+                        if cancel_event is not None and cancel_wait_task is None:
+                            cancel_wait_task = asyncio.create_task(cancel_event.wait())
+                        wait_set = {get_task}
+                        if cancel_wait_task is not None:
+                            wait_set.add(cancel_wait_task)
+
+                        remaining = max(0.0, keep_alive_interval - (time.monotonic() - last_event_time))
+                        done, _ = await asyncio.wait(
+                            wait_set,
+                            timeout=min(0.5, remaining),
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+
+                        if cancel_event and cancel_event.is_set():
+                            break
+
+                        if get_task in done:
+                            finished_get = get_task
+                            get_task = None
+                            if finished_get.cancelled():
+                                continue
+                            event = finished_get.result()
+                            last_event_time = time.monotonic()
+                        else:
+                            now = time.monotonic()
+                            if now - last_event_time >= keep_alive_interval:
+                                yield SseKeepAlive()
+                                last_event_time = now
+                            continue
+
+                if event is _CANCEL_SENTINEL or (cancel_event and cancel_event.is_set()):
+                    break
+
+                if event is _SENTINEL:
+                    sentinels_received += 1
                     continue
 
-            if event is _CANCEL_SENTINEL or (cancel_event and cancel_event.is_set()):
-                break
+                if isinstance(event, dict) and ("_generation" in event or "_history" in event):
+                    generation = event.pop("_generation", None)
+                    history = event.pop("_history", False)
+                    if generation is not None and generation < run.obsolete_before:
+                        continue
+                    if history and event.get("event") == "line":
+                        run.announced_lines.append(event["data"])
 
-            if event is _SENTINEL:
-                sentinels_received += 1
-                continue
-
-            if isinstance(event, dict) and ("_generation" in event or "_history" in event):
-                generation = event.pop("_generation", None)
-                history = event.pop("_history", False)
-                if generation is not None and generation < run.obsolete_before:
-                    continue
-                if history and event.get("event") == "line":
-                    run.announced_lines.append(event["data"])
-
-            yield event
-            if event.get("event") == "error":
-                run.error_seen = True
-                break
+                yield event
+                if event.get("event") == "error":
+                    run.error_seen = True
+                    break
+        finally:
+            # A disconnected consumer can cancel us while waiting. Neither
+            # queue.get nor Event.wait may outlive the stream in that case.
+            pending_waiters = [w for w in (get_task, cancel_wait_task) if w is not None]
+            for waiter in pending_waiters:
+                if not waiter.done():
+                    waiter.cancel()
+            if pending_waiters:
+                await asyncio.gather(*pending_waiters, return_exceptions=True)
 
     def _effective_partial_text(self, run: _StreamRun) -> tuple[str, str]:
         final_result = getattr(run, "final_result", None) or {}

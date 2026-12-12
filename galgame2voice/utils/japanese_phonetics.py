@@ -303,9 +303,14 @@ BRACKET_REGEX_PAIRS = [
 ]
 
 
+_KATAKANA_TO_HIRAGANA_TRANS = str.maketrans(
+    {chr(code): chr(code - 0x60) for code in range(ord("ァ"), ord("ヶ") + 1)}
+)
+
+
 def _fold_katakana_to_hiragana(text: str) -> str:
     """フフフ -> ふふふ. Anything outside full-width katakana stays as written."""
-    return "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in text)
+    return text.translate(_KATAKANA_TO_HIRAGANA_TRANS)
 
 
 # A heart mark or a gesture sound alone in brackets, お兄ちゃん（はぁと） or （ぷいっ）知らない！,
@@ -467,6 +472,8 @@ def strip_reasoning_tags(text: str) -> str:
     """
     if not text:
         return ""
+    if "<" not in text:
+        return text
     cleaned = text
     prev = None
     while prev != cleaned:
@@ -487,6 +494,8 @@ def strip_reasoning_tags(text: str) -> str:
 # can be its hands, (*ﾉωﾉ), (っ´ω`c), (*´艸`*), and ロ its mouth, (゜ロ゜).
 # Left behind, the engine reads ノ as "no" and Σ as "sigma".
 _KAOMOJI_KANA = "ノヽヾゝゞロっ艸"
+_KAOMOJI_KANA_TRANS = str.maketrans("", "", _KAOMOJI_KANA)
+_STRAY_BRACKETS_TRANS = str.maketrans('', '', '（）()【】[]〖〗〔〕')
 _RE_KAOMOJI_WITH_ARMS = re.compile(
     r"(?:[ヾヽ＼\\٩ლΣ∑]|(?<![A-Za-z])[dm])*[（(]([^（）()]{1,24})[）)](?:[ゞ／/وงლ]|[obm](?![A-Za-z])|ノ(?![\u30a1-\u30fa\u30fc]))*"
 )
@@ -495,7 +504,7 @@ _RE_KAOMOJI_WITH_ARMS = re.compile(
 def _strip_kaomoji_with_arms(text: str) -> str:
     """Drops bracketed kaomoji together with the arms around them; other brackets stay."""
     def _replace(m: re.Match) -> str:
-        face = m.group(1).translate(str.maketrans("", "", _KAOMOJI_KANA))
+        face = m.group(1).translate(_KAOMOJI_KANA_TRANS)
         if not face.strip() or _RE_HAS_CJK_OR_KANA.search(face) or _RE_LATIN_WORD_OR_NUM.search(face):
             return m.group(0)
         return ""
@@ -587,7 +596,7 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
 
     # 3. Drop unbracketed inner-voice labels, stray brackets, and Japanese laugh w's after kaomoji removal
     cleaned = _RE_INNER_VOICE_LABEL.sub('', cleaned)
-    cleaned = cleaned.translate(str.maketrans('', '', '（）()【】[]〖〗〔〕'))
+    cleaned = cleaned.translate(_STRAY_BRACKETS_TRANS)
     cleaned = _RE_BARE_EMOTICON.sub('', cleaned)
     cleaned = _strip_japanese_laugh_w(cleaned)
     cleaned = _RE_MULTI_SPACE.sub(' ', cleaned)
@@ -906,10 +915,12 @@ def normalize_japanese_for_tts(text: str) -> str:
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
     # 5. Symbols nobody reads aloud
+    before_decor = s
     s = _drop_unspoken_decoration(s)
     s = _strip_japanese_laugh_w(s)
     s = _RE_MULTI_SPACE.sub(" ", s)
-    s = normalize_galgame_names_and_readings(s)
+    if s != before_decor:
+        s = normalize_galgame_names_and_readings(s)
     s = read_wave_dash(s)
     s = drop_quote_marks(s)
     s = read_middle_dots(s)

@@ -18,7 +18,7 @@ from typing import Any, AsyncGenerator
 
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
-from galgame2voice.database.session import get_db, get_database_path
+from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 from galgame2voice.services.gpt_sovits_client import (
     normalize_japanese_for_tts,
 )
@@ -56,6 +56,7 @@ _CACHE_KEY_VERSION = 3
 # None ("no previous row exists" = this write is an INSERT).
 _STATS_UNKNOWN = object()
 _MAX_FAILED_READS = 256
+_DISK_STREAM_READ_BYTES = 65536
 
 
 class CachedAudioReadError(OSError):
@@ -128,7 +129,10 @@ def _build_canonical_params_dict(
     top_p_str = f"{top_p:.3f}"
     seed = resolved["seed"]
     batch_size = resolved["batch_size"]
-    text_split_method = resolve_default_text_split_method(clean_text, opts)
+    if any(isinstance(opts.get(k), str) and opts[k].strip() for k in ("text_split_method", "cut_option", "how_to_cut")):
+        text_split_method = resolve_default_text_split_method(None, opts)
+    else:
+        text_split_method = "cut0" if len(clean_text) <= 80 else "cut2"
     fragment_interval = resolved["fragment_interval"]
     frag_str = f"{fragment_interval:.3f}"
 
@@ -396,10 +400,9 @@ class TtsCacheManager:
         await drain_background_tasks(self._bg_tasks, timeout=5.0)
 
     def _record_hit_locked(self, cache_key: str) -> None:
-        """Records a cache hit, queues throttled DB touch, and triggers flusher. Must be called under self._lock."""
+        """Records a cache hit, queues batched DB touch, and ensures flusher is running. Must be called under self._lock."""
         self._hits += 1
         self._dirty_touches[cache_key] = self._dirty_touches.get(cache_key, 0) + 1
-        self._throttle_touch(cache_key)
         self._ensure_flusher_running()
 
     def _record_miss_discard_locked(self, cache_key: str, *, record_miss: bool = True) -> None:
@@ -419,8 +422,14 @@ class TtsCacheManager:
         Returns:
             (cache_key_sha256, clean_text, params_hash_sha256)
         """
-        clean_text = normalize_japanese_for_tts(text).strip()
         opts = dict(options or {})
+        cached_clean = opts.get("_normalized_text")
+        if isinstance(cached_clean, str) and (
+            "_normalized_source_text" not in opts or opts["_normalized_source_text"] == text
+        ):
+            clean_text = cached_clean.strip()
+        else:
+            clean_text = normalize_japanese_for_tts(text).strip()
 
         prof_fields = _extract_voice_profile_cache_fields(opts, voice_profile)
         params_dict = _build_canonical_params_dict(opts, prof_fields, clean_text)
@@ -609,35 +618,43 @@ class TtsCacheManager:
         short_read = False
         try:
             # Opening the file is a syscall too: keep it off the event loop, the
-            # same way the reads below already are.
-            file_handle = await asyncio.to_thread(open, file_path, "rb")
+            # same way the reads below already are. Use unbuffered FileIO so the
+            # first read stays bounded to chunk_size (no oversized hidden buffer
+            # pre-read) while subsequent reads batch 64 KiB per thread hop.
+            file_handle = await asyncio.to_thread(open, file_path, "rb", buffering=0)
             try:
                 opened_stat = await asyncio.to_thread(os.fstat, file_handle.fileno())
                 revision = self._file_revision(opened_stat)
                 expected_size = opened_stat.st_size
                 bytes_read = 0
+                batch_read_size = max(bounded_chunk_size, _DISK_STREAM_READ_BYTES)
                 while True:
-                    chunk = await asyncio.to_thread(file_handle.read, bounded_chunk_size)
-                    if not chunk:
+                    read_size = bounded_chunk_size if bytes_read == 0 else batch_read_size
+                    block = await asyncio.to_thread(file_handle.read, read_size)
+                    if not block:
                         if bytes_read < expected_size:
                             short_read = True
                             raise OSError("Cached audio ended before its recorded size")
                         break
-                    if bytes_read == 0 and _is_corrupt_cached_wav(chunk[:12], expected_size):
+                    if bytes_read == 0 and _is_corrupt_cached_wav(block[:12], expected_size):
                         break
-                    bytes_read += len(chunk)
+                    bytes_read += len(block)
                     if not hit_recorded:
                         async with self._lock:
                             self._record_hit_locked(cache_key)
                         hit_recorded = True
                     if should_buffer and collected is not None:
-                        if len(collected) + len(chunk) <= self.max_mem_bytes:
-                            collected.extend(chunk)
+                        if len(collected) + len(block) <= self.max_mem_bytes:
+                            collected.extend(block)
                         else:
                             # A file may grow between stat and read. Drop its
                             # optional RAM copy while continuing bounded reads.
                             collected = None
-                    yield chunk
+                    if len(block) <= bounded_chunk_size:
+                        yield block
+                    else:
+                        for offset in range(0, len(block), bounded_chunk_size):
+                            yield block[offset : offset + bounded_chunk_size]
             finally:
                 await asyncio.to_thread(file_handle.close)
             if not hit_recorded:
@@ -891,7 +908,7 @@ class TtsCacheManager:
                         oldest_entries = await crud.get_oldest_tts_cache_entries(conn, limit=200)
                         if not oldest_entries:
                             break
-                        batch_pruned = 0
+                        evicted_keys: list[str] = []
                         for entry in oldest_entries:
                             if total_bytes <= target_bytes and total_files <= target_files:
                                 break
@@ -905,16 +922,22 @@ class TtsCacheManager:
                                 continue
                             unlink_ok = await self._try_unlink_cache_file(cache_file)
                             if unlink_ok:
-                                await crud.delete_tts_cache_entry(conn, entry.cache_key)
-                                async with self._lock:
-                                    self._mem_cache_discard(entry.cache_key)
-                                    self._failed_reads.pop(entry.cache_key, None)
+                                evicted_keys.append(entry.cache_key)
                                 total_bytes -= entry.file_size
                                 total_files -= 1
-                                pruned_count += 1
-                                batch_pruned += 1
-                        if batch_pruned == 0:
+                        if not evicted_keys:
                             break
+                        placeholders = ",".join("?" for _ in evicted_keys)
+                        async with immediate_transaction(conn):
+                            await conn.execute(
+                                f"DELETE FROM tts_cache_entries WHERE cache_key IN ({placeholders});",
+                                evicted_keys,
+                            )
+                        async with self._lock:
+                            for evicted_key in evicted_keys:
+                                self._mem_cache_discard(evicted_key)
+                                self._failed_reads.pop(evicted_key, None)
+                        pruned_count += len(evicted_keys)
 
                     async with self._lock:
                         self._disk_bytes_total = max(total_bytes, 0)

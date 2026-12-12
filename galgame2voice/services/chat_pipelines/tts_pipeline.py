@@ -43,12 +43,17 @@ class TtsStreamPipeline:
         self.generation_id = generation_id
 
     @staticmethod
+    def normalize_vocal_sentence(sentence: str | None) -> str | None:
+        """Normalizes a sentence once and returns it if speakable, otherwise None."""
+        if not sentence or not sentence.strip():
+            return None
+        cleaned = normalize_japanese_for_tts(sentence)
+        return cleaned if has_vocal_text(cleaned) else None
+
+    @staticmethod
     def is_vocal_sentence(sentence: str | None) -> bool:
         """Determines if a sentence contains speakable phonetic content."""
-        if not sentence or not sentence.strip():
-            return False
-        cleaned = normalize_japanese_for_tts(sentence)
-        return has_vocal_text(cleaned)
+        return TtsStreamPipeline.normalize_vocal_sentence(sentence) is not None
 
     def prepare_chunk_options(
         self,
@@ -56,6 +61,8 @@ class TtsStreamPipeline:
         active_profile: Any | None,
         chunk_index: int,
         sentence: str,
+        *,
+        normalized_text: str | None = None,
     ) -> dict[str, Any]:
         """Prepares options dictionary for a specific sentence chunk."""
         opts = dict(base_options) if base_options else {}
@@ -71,7 +78,29 @@ class TtsStreamPipeline:
             # The turn's profile may predate an edit. The TTS resolver supplies
             # reference, transcript, languages and weights from one snapshot.
 
-        opts["text_split_method"] = resolve_default_text_split_method(sentence, opts)
+        if normalized_text is None:
+            cached = opts.get("_normalized_text")
+            if isinstance(cached, str) and (
+                "_normalized_source_text" not in opts or opts["_normalized_source_text"] == sentence
+            ):
+                normalized_text = cached
+
+        has_explicit_split = any(
+            isinstance(opts.get(k), str) and opts[k].strip()
+            for k in ("text_split_method", "cut_option", "how_to_cut")
+        )
+        if has_explicit_split:
+            opts["text_split_method"] = resolve_default_text_split_method(None, opts)
+            if normalized_text is not None:
+                opts["_normalized_text"] = normalized_text
+                opts["_normalized_source_text"] = sentence
+        else:
+            if normalized_text is None:
+                normalized_text = normalize_japanese_for_tts(sentence)
+            clean = normalized_text.strip()
+            opts["_normalized_text"] = clean
+            opts["_normalized_source_text"] = sentence
+            opts["text_split_method"] = "cut0" if len(clean) <= 80 else "cut2"
 
         opts["_generation_id"] = self.generation_id
         opts["_priority"] = 0 if chunk_index == 0 else 1

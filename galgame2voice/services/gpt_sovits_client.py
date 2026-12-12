@@ -10,11 +10,14 @@ Single shared async client with:
   - Hot base_url reload (settings console changes take effect immediately)
 """
 
+import array
 import asyncio
 import logging
 import os
 from pathlib import Path
 import re
+import struct
+import sys
 import time
 from typing import Any, AsyncGenerator
 
@@ -123,8 +126,127 @@ ENGINE_CANNOT_READ_LOCAL_FILES_ERROR = (
 )
 
 
-def _is_wav_payload(data: bytes) -> bool:
+def _is_wav_payload(data: bytes | bytearray) -> bool:
     return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+
+
+_NON_ZERO_BYTE_RE = re.compile(rb"[^\x00]")
+
+
+def _resolve_cleaned_tts_text(text: str, options: dict[str, Any] | None) -> str:
+    """Reuses pre-normalized text from internal pipeline options when its source matches."""
+    if options:
+        cached = options.get("_normalized_text")
+        if isinstance(cached, str) and (
+            "_normalized_source_text" not in options or options["_normalized_source_text"] == text
+        ):
+            return cached
+    return normalize_japanese_for_tts(text)
+
+
+class _IncrementalWavPeakScanner:
+    """Incrementally scans newly arrived WAV PCM bytes for non-zero peak amplitude in O(N) total time."""
+
+    __slots__ = (
+        "_header_parsed",
+        "_unsupported",
+        "_audio_format",
+        "_sample_width",
+        "_data_offset",
+        "_data_end_limit",
+        "_scanned_offset",
+        "_max_peak",
+    )
+
+    def __init__(self) -> None:
+        self._header_parsed: bool = False
+        self._unsupported: bool = False
+        self._audio_format: int = 0
+        self._sample_width: int = 0
+        self._data_offset: int = 0
+        self._data_end_limit: int = 0
+        self._scanned_offset: int = 0
+        self._max_peak: float | None = None
+
+    def _try_parse_header(self, buf: bytearray | bytes | memoryview) -> bool:
+        if self._header_parsed:
+            return not self._unsupported
+        buf_len = len(buf)
+        if buf_len < 44:
+            return False
+        if buf[:4] != b"RIFF" or buf[8:12] != b"WAVE":
+            self._header_parsed = True
+            self._unsupported = True
+            return False
+
+        pos = 12
+        fmt_start: int | None = None
+        fmt_len = 0
+        while pos + 8 <= buf_len:
+            chunk_id = bytes(buf[pos : pos + 4])
+            chunk_size = int.from_bytes(buf[pos + 4 : pos + 8], "little")
+            chunk_data_start = pos + 8
+            if chunk_id == b"fmt ":
+                if chunk_data_start + chunk_size > buf_len:
+                    return False
+                fmt_start = chunk_data_start
+                fmt_len = chunk_size
+            elif chunk_id == b"data":
+                self._header_parsed = True
+                if fmt_start is None or fmt_len < 16:
+                    self._unsupported = True
+                    return False
+                audio_format, _channels, _rate, _byte_rate, _align, bits = struct.unpack_from(
+                    "<HHIIHH", buf, fmt_start
+                )
+                if audio_format == 0xFFFE and fmt_len >= 26:
+                    audio_format = struct.unpack_from("<H", buf, fmt_start + 24)[0]
+                if audio_format == 1 and bits == 16:
+                    self._audio_format = 1
+                    self._sample_width = 2
+                elif audio_format == 3 and bits == 32:
+                    self._audio_format = 3
+                    self._sample_width = 4
+                else:
+                    self._unsupported = True
+                    return False
+                self._data_offset = chunk_data_start
+                self._data_end_limit = chunk_data_start + chunk_size
+                self._scanned_offset = chunk_data_start
+                return True
+            next_pos = chunk_data_start + chunk_size + (chunk_size & 1)
+            if next_pos > buf_len:
+                return False
+            pos = next_pos
+        return False
+
+    def scan(self, buf: bytearray | bytes | memoryview) -> float | None:
+        if not self._try_parse_header(buf):
+            return None
+
+        available_end = min(len(buf), self._data_end_limit)
+        new_bytes = available_end - self._scanned_offset
+        sample_width = self._sample_width
+        complete_bytes = (new_bytes // sample_width) * sample_width
+        if complete_bytes > 0:
+            mv = memoryview(buf)[self._scanned_offset : self._scanned_offset + complete_bytes]
+            if _NON_ZERO_BYTE_RE.search(mv) is None:
+                chunk_peak = 0.0
+            elif self._audio_format == 1:
+                samples = array.array("h")
+                samples.frombytes(mv)
+                if sys.byteorder == "big":
+                    samples.byteswap()
+                chunk_peak = max(abs(min(samples)), abs(max(samples))) / 32768.0
+            else:
+                float_samples = array.array("f")
+                float_samples.frombytes(mv)
+                if sys.byteorder == "big":
+                    float_samples.byteswap()
+                chunk_peak = max(abs(s) for s in float_samples)
+            self._max_peak = chunk_peak if self._max_peak is None else max(self._max_peak, chunk_peak)
+            self._scanned_offset += complete_bytes
+        return self._max_peak
 
 
 def describe_sovits_api_error(detail: str | None) -> str | None:
@@ -996,7 +1118,7 @@ class GptSovitsClient:
         """
         opts = await bind_audio_options(dict(options or {}), self)
         async with self.lock:
-            cleaned_text = normalize_japanese_for_tts(text)
+            cleaned_text = _resolve_cleaned_tts_text(text, opts)
             if not cleaned_text:
                 raise ValueError("Text is empty after cleaning stage directions")
 
@@ -1138,7 +1260,7 @@ class GptSovitsClient:
         to finish buffering. The inference lock is released immediately once the upstream
         HTTP response body is consumed, decoupling slow downstream consumers from the GPU mutex.
         """
-        cleaned_text = normalize_japanese_for_tts(text)
+        cleaned_text = _resolve_cleaned_tts_text(text, options)
         if not cleaned_text:
             raise ValueError("Text is empty after cleaning stage directions")
 
@@ -1175,6 +1297,7 @@ class GptSovitsClient:
             )
         )
         pre_buffer = bytearray()
+        peak_scanner = _IncrementalWavPeakScanner()
         checked_silence = False
         total_bytes_streamed = 0
 
@@ -1188,10 +1311,10 @@ class GptSovitsClient:
 
                 if not checked_silence:
                     pre_buffer.extend(item)
-                    if len(pre_buffer) >= 12 and not _is_wav_payload(bytes(pre_buffer[:12])):
+                    if len(pre_buffer) >= 12 and not _is_wav_payload(pre_buffer[:12]):
                         raise RuntimeError(NON_AUDIO_RESPONSE_ERROR)
-                    # Inspect initial WAV PCM samples
-                    peak = wav_peak_amplitude(bytes(pre_buffer))
+                    # Incrementally inspect newly arrived WAV PCM samples in O(N) total time
+                    peak = peak_scanner.scan(pre_buffer)
                     if peak is not None and peak > 0.0:
                         checked_silence = True
                         if profiler and hasattr(profiler, "record_app_first_chunk"):
