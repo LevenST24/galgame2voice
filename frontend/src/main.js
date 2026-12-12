@@ -742,10 +742,23 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           }
           serverTail.failed = matchedLocal?.failed || { error: '对话已中断，未收到回复', code: 'cancelled' };
         }
-        session.messages = incoming;
+        // A long chat is held only as a window, so every refresh re-reads its newest page. When that
+        // page still overlaps what is here, keep the older pages the player already scrolled back to.
+        const freshOldestId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(incoming);
+        const keptOlder = data.has_more && freshOldestId !== null
+          && Number.isInteger(session.oldestMessageId) && session.oldestMessageId < freshOldestId
+          && session.messages.some((m) => extractServerId(m) === freshOldestId)
+          ? session.messages.filter((m) => {
+            const sid = extractServerId(m);
+            return sid !== null && sid < freshOldestId;
+          })
+          : [];
+        session.messages = keptOlder.length ? [...keptOlder, ...incoming] : incoming;
         session.hasServerMessages = Boolean(data.has_more) || incoming.some((m) => m.role === 'user');
-        session.hasMoreHistory = Boolean(data.has_more);
-        session.oldestMessageId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(session.messages);
+        session.hasMoreHistory = keptOlder.length ? session.hasMoreHistory : Boolean(data.has_more);
+        session.oldestMessageId = keptOlder.length
+          ? session.oldestMessageId
+          : Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(session.messages);
         autoTitle(session);
         sessionsBehindServer.delete(session.id);
         saveState();
