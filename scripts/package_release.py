@@ -44,6 +44,12 @@ EXCLUDE_DIRS = {
 }
 PUBLIC_ASSET_TYPES = {".js", ".css", ".svg", ".woff", ".woff2"}
 CODE_TYPES = {".py", ".js", ".mjs", ".css", ".html", ".md"}
+SCRIPT_SUPPORT_FILES = {
+    ("dev_standins_replies.json",),
+    ("g2v_dist", "README.md"),
+    ("g2v_dist", "g2v-dist.service"),
+    ("g2v_dist", "nginx-location.conf"),
+}
 
 
 def should_include(rel_path: Path) -> bool:
@@ -69,12 +75,12 @@ def should_include(rel_path: Path) -> bool:
                     or (parts[2] == "assets" and suffix in PUBLIC_ASSET_TYPES))
         return suffix == ".py"
     if root == "scripts":
-        return suffix == ".py" or parts[1:] == ("dev_standins_replies.json",)
+        return suffix == ".py" or parts[1:] in SCRIPT_SUPPORT_FILES
     if root == "docs":
         return suffix == ".md" or (parts[1] == "licenses" and suffix == ".txt")
     if root == "frontend":
         return (suffix in CODE_TYPES
-                or (len(parts) == 2 and filename in ("package.json", "package-lock.json"))
+                or (len(parts) == 2 and filename in ("package.json", "package-lock.json", "jsconfig.json"))
                 or (parts[1] == "src" and suffix in PUBLIC_ASSET_TYPES))
     return suffix in {".py", ".js", ".mjs", ".json"}
 
