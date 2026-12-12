@@ -472,3 +472,19 @@ def test_connect_error_guidance_mentions_stale_system_proxy_without_claiming_res
     assert result.error_code == "NETWORK_CONNECTION_FAILED"
     assert "系统代理" in result.guidance and "接口地址" in result.guidance
     assert "启动时已配置" not in result.guidance
+
+
+def test_status_named_only_in_error_text_keeps_endpoint_and_gateway_hints():
+    """A 404 or 524 named in the error text still drives the hint when the resolved status differs."""
+    payload = format_provider_error(
+        provider_id="custom", status_code=500, raw_error="upstream returned (404) Not Found"
+    )
+    assert payload["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert payload["status_code"] == 404
+
+    payload = format_provider_error(
+        provider_id="custom", status_code=504, raw_error="proxy timeout: origin returned error 524 after waiting"
+    )
+    assert payload["error_code"] == "NETWORK_TIMEOUT"
+    assert payload["status_code"] == 524
+    assert payload["error"] == "网关连接超时"
