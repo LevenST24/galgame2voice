@@ -194,7 +194,6 @@ class StreamCoordinator:
         on_turn_kept: Callable[[], None] | None = None,
     ) -> None:
         self.adapter = adapter
-        self.reply_format = "lines"
         self.messages = messages
         self.model_name = model_name
         self.actual_provider_id = actual_provider_id
@@ -916,8 +915,8 @@ class StreamCoordinator:
     def _effective_partial_text(self, run: _StreamRun) -> tuple[str, str]:
         final_result = getattr(run, "final_result", None) or {}
         parser = getattr(run, "parser", None)
-        partial_ch = final_result.get("chinese") or getattr(parser, "chinese_extracted", "")
-        partial_ja = final_result.get("japanese") or getattr(parser, "japanese_extracted", "")
+        partial_ch = str(final_result.get("chinese") or getattr(parser, "chinese_extracted", "") or "")
+        partial_ja = str(final_result.get("japanese") or getattr(parser, "japanese_extracted", "") or "")
         if (
             not (partial_ch or "").strip()
             and not (partial_ja or "").strip()
@@ -1198,12 +1197,13 @@ class StreamCoordinator:
         run = self._init_stream_run()
 
         try:
-            if getattr(self.user_msg, "id", None) is not None:
+            user_msg_id = getattr(self.user_msg, "id", None)
+            if user_msg_id is not None:
                 yield {
                     "event": "turn_started",
                     "data": {
                         "session_id": self.session_id,
-                        "user_message_id": self.user_msg.id,
+                        "user_message_id": user_msg_id,
                     },
                 }
             run.initial_pose = await get_recent_pose(self.db_path, self.session_id)
@@ -1218,7 +1218,9 @@ class StreamCoordinator:
             if run.held_error is not None and not run.error_seen and not (
                 run.cancel_event and run.cancel_event.is_set()
             ):
-                await asyncio.gather(run.producer_task, run.worker_task, return_exceptions=True)
+                tasks = [t for t in (run.producer_task, run.worker_task) if t is not None]
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
                 run.error_seen = True
                 yield run.held_error
 
@@ -1228,7 +1230,9 @@ class StreamCoordinator:
                 return
 
             # Ensure both tasks are fully finished before touching shared state.
-            await asyncio.gather(run.producer_task, run.worker_task, return_exceptions=True)
+            tasks = [t for t in (run.producer_task, run.worker_task) if t is not None]
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
             if run.cancel_event and run.cancel_event.is_set():
                 async for event in self._finalize_early_exit(run, error_seen=False):

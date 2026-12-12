@@ -5,6 +5,7 @@ synthesis and records the verified is_half setting in data/precision.json,
 keyed to the engine directory so swapping engine packages recalibrates.
 """
 
+from contextlib import closing
 import json
 import logging
 import os
@@ -185,10 +186,8 @@ def read_db_precision(project_root: Path, *, db_path: Path | None = None) -> str
         return None
     try:
         import sqlite3
-        with sqlite3.connect(str(db_path), timeout=2.0) as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT inference_precision FROM settings WHERE id = 1 LIMIT 1;")
-            row = cur.fetchone()
+        with closing(sqlite3.connect(str(db_path), timeout=2.0)) as conn:
+            row = conn.execute("SELECT inference_precision FROM settings WHERE id = 1 LIMIT 1;").fetchone()
             if row and row[0]:
                 return str(row[0]).strip().lower()
     except Exception as exc:

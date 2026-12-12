@@ -27,6 +27,7 @@ writable. It never modifies the database.
 
 import argparse
 import asyncio
+from contextlib import closing
 import dataclasses
 import json
 import os
@@ -189,12 +190,13 @@ def check_database(settings: Settings) -> List[Check]:
         ]
 
     try:
-        journal_mode = connection.execute("PRAGMA journal_mode;").fetchone()
-        mode = str(journal_mode[0]).upper() if journal_mode else "UNKNOWN"
-        tables = connection.execute(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table';"
-        ).fetchone()
-        table_count = int(tables[0]) if tables else 0
+        with closing(connection):
+            journal_mode = connection.execute("PRAGMA journal_mode;").fetchone()
+            mode = str(journal_mode[0]).upper() if journal_mode else "UNKNOWN"
+            tables = connection.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table';"
+            ).fetchone()
+            table_count = int(tables[0]) if tables else 0
     except sqlite3.Error as exc:
         return [
             Check(
@@ -204,8 +206,6 @@ def check_database(settings: Settings) -> List[Check]:
                 "请先另存这个文件，再从 data/backups 里的备份恢复（便携版可用「数据恢复.bat」）。",
             )
         ]
-    finally:
-        connection.close()
 
     if mode != "WAL":
         return [
@@ -462,8 +462,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """CLI entry point. Returns the process exit code."""
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     _configure_stdout()
-
-    import asyncio
 
     checks = asyncio.run(collect_checks(settings=require_settings(), offline=args.offline))
 
