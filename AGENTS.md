@@ -78,7 +78,8 @@ cd frontend && npm run deploy
 
 10. **代码提交规范**：
     - 提交信息必须使用英文 Conventional Commits 格式（例如：`fix(adv): ...`、`feat(api): ...`、`docs: ...`）。
-    - 严禁在提交信息中添加 `Co-Authored-By`、`Generated with ...` 等自动化署名后缀。
+    - 严禁在提交信息中添加 `Co-Authored-By`、`Claude-Session`、`Generated with ...` 等自动化署名后缀；PR 描述里也不得写 `Co-Authored-By`。
+    - 提交的作者和提交者必须是维护者本人。AI Agent 一律以 `LevenST24 <128229102+LevenST24@users.noreply.github.com>` 提交，禁止使用 Claude、Codex 等工具的默认身份或 `xxx@local` 之类的占位身份。仓库是 squash 合并，PR 分支上任何非维护者作者都会被 GitHub 写进 `main` 合并提交的 `Co-authored-by`，从而出现在贡献者列表里。细则见 `CLAUDE.md`；CI 的 `Authorship` 检查会拦下违规的 PR。
 
 ---
 
