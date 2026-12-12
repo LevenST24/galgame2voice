@@ -351,13 +351,22 @@ def _promise_value(text: str, match: re.Match, value: str) -> str | None:
     return value
 
 
-def _opposite_preference_key(fact_key: str) -> str | None:
-    """like_猫 <-> dislike_猫: the newer statement replaces the one it contradicts."""
+def _opposite_preference_keys(fact_key: str) -> list[str]:
+    """like_猫 <-> dislike_猫: the newer statement replaces the ones it contradicts.
+
+    Keys keep a leading 吃/喝/看... verb, so 我讨厌吃草莓 (dislike_吃草莓) also replaces a
+    plain 我喜欢草莓 (like_草莓), and 我讨厌草莓 replaces like_吃草莓 / like_看草莓 too.
+    我讨厌看鱼 leaves 我喜欢吃鱼 alone: those two are about different things.
+    """
     if fact_key.startswith("dislike_"):
-        return "like_" + fact_key[len("dislike_"):]
-    if fact_key.startswith("like_"):
-        return "dislike_" + fact_key[len("like_"):]
-    return None
+        prefix, stem = "like_", fact_key[len("dislike_"):]
+    elif fact_key.startswith("like_"):
+        prefix, stem = "dislike_", fact_key[len("like_"):]
+    else:
+        return []
+    if len(stem) > 1 and stem[0] in _LOVE_TO_VERBS:
+        return [prefix + stem, prefix + stem[1:]]
+    return [prefix + stem, *(prefix + verb + stem for verb in _LOVE_TO_VERBS)]
 
 
 class MemoryService:
@@ -590,8 +599,7 @@ class MemoryService:
                 )
                 saved = await crud.upsert_memory(db_conn, mem_create)
                 saved_list.append(saved)
-                opposite_key = _opposite_preference_key(item["fact_key"])
-                if opposite_key:
+                for opposite_key in _opposite_preference_keys(item["fact_key"]):
                     await crud.delete_memory_by_key(db_conn, u_id, char_id, opposite_key)
 
                 # If nickname learned, update character affection custom_nickname
