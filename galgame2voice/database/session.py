@@ -26,6 +26,24 @@ _init_lock = asyncio.Lock()
 # journal_mode=WAL is persistent in the database file; remember paths already
 # in WAL so per-connection setup skips the (lock-taking) SET.
 _wal_confirmed_paths: set[str] = set()
+_MAX_WAL_CONFIRMED_PATHS = 512
+# Parent directories already created/confirmed for SQLite files so get_db()
+# avoids hopping to a worker thread for os.makedirs on every query.
+_ensured_parent_dirs: set[str] = set()
+_MAX_ENSURED_PARENT_DIRS = 512
+
+
+def _is_special_sqlite_path(path: str) -> bool:
+    return path == ":memory:" or path.startswith("file:")
+
+
+def _normalize_db_path(resolved_path: str) -> tuple[str, str, str]:
+    """Returns (normalized_path, parent_dir, normalized_parent_dir) without disk I/O."""
+    absolute_path = os.path.abspath(resolved_path)
+    normalized_path = os.path.normcase(absolute_path)
+    parent_dir = os.path.dirname(absolute_path)
+    parent_key = os.path.normcase(parent_dir) if parent_dir else ""
+    return normalized_path, parent_dir, parent_key
 
 
 def get_database_path() -> str:
@@ -40,15 +58,24 @@ def get_database_path() -> str:
         return DEFAULT_DB_PATH
 
 
-async def configure_connection(conn: aiosqlite.Connection, resolved_path: str | None = None) -> None:
+async def configure_connection(
+    conn: aiosqlite.Connection,
+    resolved_path: str | None = None,
+    *,
+    normalized_path: str | None = None,
+) -> None:
     """Configure SQLite pragmas for performance and data integrity."""
     conn.row_factory = aiosqlite.Row
-    key = await asyncio.to_thread(os.path.abspath, resolved_path) if resolved_path else None
+    key = normalized_path
+    if key is None and resolved_path and not _is_special_sqlite_path(resolved_path):
+        key, _, _ = _normalize_db_path(resolved_path)
     if key is None or key not in _wal_confirmed_paths:
         mode = (await (await conn.execute("PRAGMA journal_mode;")).fetchone())[0]
         if str(mode).lower() != "wal":
             await conn.execute("PRAGMA journal_mode = WAL;")
         if key is not None:
+            if len(_wal_confirmed_paths) >= _MAX_WAL_CONFIRMED_PATHS:
+                _wal_confirmed_paths.clear()
             _wal_confirmed_paths.add(key)
     await conn.executescript(
         "PRAGMA foreign_keys = ON; "
@@ -122,17 +149,41 @@ def _get_conn_imm_tx_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
 async def get_db(db_path: str | Path | None = None) -> AsyncGenerator[aiosqlite.Connection, None]:
     """Async context manager yielding an active, configured aiosqlite connection."""
     resolved_path = str(db_path) if db_path is not None else get_database_path()
-    def prepare_path() -> str:
-        absolute_path = os.path.abspath(resolved_path)
-        parent_dir = os.path.dirname(absolute_path)
+    is_special = _is_special_sqlite_path(resolved_path)
+    parent_dir = ""
+    parent_key: str | None = None
+    if is_special:
+        normalized_path = resolved_path
+    else:
+        normalized_path, parent_dir, normalized_parent = _normalize_db_path(resolved_path)
         if parent_dir:
-            os.makedirs(parent_dir, exist_ok=True)
-        return os.path.normcase(absolute_path)
-    normalized_path = await asyncio.to_thread(prepare_path)
-    async with aiosqlite.connect(resolved_path, timeout=30.0) as conn:
+            parent_key = normalized_parent
+            if parent_key not in _ensured_parent_dirs:
+                await asyncio.to_thread(os.makedirs, parent_dir, exist_ok=True)
+                if len(_ensured_parent_dirs) >= _MAX_ENSURED_PARENT_DIRS:
+                    _ensured_parent_dirs.clear()
+                _ensured_parent_dirs.add(parent_key)
+
+    try:
+        conn = await aiosqlite.connect(resolved_path, timeout=30.0)
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        if not parent_dir or parent_key is None or parent_key not in _ensured_parent_dirs:
+            raise
+        _ensured_parent_dirs.discard(parent_key)
+        await asyncio.to_thread(os.makedirs, parent_dir, exist_ok=True)
+        _ensured_parent_dirs.add(parent_key)
+        conn = await aiosqlite.connect(resolved_path, timeout=30.0)
+
+    try:
         conn._db_path = normalized_path
-        await configure_connection(conn, resolved_path)
+        await configure_connection(
+            conn,
+            resolved_path,
+            normalized_path=None if is_special else normalized_path,
+        )
         yield conn
+    finally:
+        await conn.close()
 
 
 async def _run_uncancellable(coro):

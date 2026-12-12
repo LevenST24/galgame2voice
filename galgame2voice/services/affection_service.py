@@ -9,7 +9,7 @@ import re
 from typing import Any
 from pathlib import Path
 
-from galgame2voice.database import crud
+from galgame2voice.database.crud_modules.memory_affection import apply_turn_affection
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.services.character_identity import _bilingual_parts, identity_key
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS, EMOTION_NAME_MAP
@@ -341,31 +341,26 @@ class AffectionService:
 
         delta_points, reasons = self.calculate_interaction_points(u_text, a_text, character_name)
 
-        async with get_db(self.db_path) as conn:
-            current = await crud.get_or_create_character_affection(conn, u_id, char_id)
-            triggered_egg = self.check_easter_eggs(u_text, current.affection_level, character_name)
-            emotion = self._resolve_turn_emotion(current, explicit_emotion, triggered_egg)
+        triggered_egg: dict[str, Any] | None = None
 
-            # Increment points atomically
-            updated, actual_gain, level_up = await crud.increment_affection(
+        def _resolve_emotion(current: Any) -> str:
+            nonlocal triggered_egg
+            triggered_egg = self.check_easter_eggs(u_text, current.affection_level, character_name)
+            return self._resolve_turn_emotion(current, explicit_emotion, triggered_egg)
+
+        def _collect_dialogues(post_increment: Any) -> list[str]:
+            return self._collect_new_dialogue_ids(post_increment, triggered_egg)
+
+        async with get_db(self.db_path) as conn:
+            updated, actual_gain, level_up = await apply_turn_affection(
                 conn=conn,
                 user_id=u_id,
                 character_id=char_id,
                 delta_points=delta_points,
-                emotion=emotion,
                 daily_limit=d_limit,
+                resolve_emotion=_resolve_emotion,
+                collect_dialogue_ids=_collect_dialogues,
             )
-
-            # Collect new dialogues to unlock (unlock all milestone lines up to current level)
-            new_dialogue_ids = self._collect_new_dialogue_ids(updated, triggered_egg)
-            if new_dialogue_ids:
-                await crud.unlock_character_dialogues(
-                    conn=conn,
-                    user_id=u_id,
-                    character_id=char_id,
-                    dialogue_ids_to_add=new_dialogue_ids,
-                )
-                updated = await crud.get_character_affection(conn, u_id, char_id) or updated
 
         return {
             "score": updated.affection_score,

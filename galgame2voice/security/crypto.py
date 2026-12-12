@@ -12,6 +12,7 @@ import os
 import secrets
 import sys
 import tempfile
+import threading
 from typing import Optional
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -20,6 +21,13 @@ logger = logging.getLogger("galgame2voice.security.crypto")
 
 _DPAPI_PREFIX = "dpapi:"
 _ENC_PREFIX = "enc:"
+
+# Cache the 32-byte fallback master key per path validated against file stat
+# metadata so repeated encrypt/decrypt calls avoid reopening data/.master_key
+# while immediately reflecting replacements, edits, or deletions.
+_FALLBACK_KEY_CACHE_LOCK = threading.Lock()
+_FALLBACK_KEY_CACHE: dict[str, tuple[tuple[int, int, int], bytes]] = {}
+_FALLBACK_KEY_CACHE_MAX = 16
 
 
 class MasterKeyError(RuntimeError):
@@ -39,9 +47,18 @@ def _get_fallback_key(*, create: bool = True) -> bytes:
 
     from galgame2voice.config import get_settings
     key_path = get_settings().data_dir / ".master_key"
+    path_key = os.fspath(key_path)
     try:
+        st = key_path.stat()
+        stat_sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with _FALLBACK_KEY_CACHE_LOCK:
+            cached = _FALLBACK_KEY_CACHE.get(path_key)
+            if cached is not None and cached[0] == stat_sig:
+                return cached[1]
         key_bytes = key_path.read_bytes()
     except FileNotFoundError:
+        with _FALLBACK_KEY_CACHE_LOCK:
+            _FALLBACK_KEY_CACHE.pop(path_key, None)
         if not create:
             raise MasterKeyError(f"Master key is missing at {key_path}; restore it before decrypting credentials") from None
         new_key = secrets.token_bytes(32)
@@ -58,6 +75,20 @@ def _get_fallback_key(*, create: bool = True) -> bytes:
                     os.link(temporary_key, key_path)
                 except FileExistsError:
                     return _get_fallback_key(create=False)
+                try:
+                    st_new = key_path.stat()
+                    with _FALLBACK_KEY_CACHE_LOCK:
+                        if (
+                            len(_FALLBACK_KEY_CACHE) >= _FALLBACK_KEY_CACHE_MAX
+                            and path_key not in _FALLBACK_KEY_CACHE
+                        ):
+                            _FALLBACK_KEY_CACHE.pop(next(iter(_FALLBACK_KEY_CACHE)), None)
+                        _FALLBACK_KEY_CACHE[path_key] = (
+                            (st_new.st_mtime_ns, st_new.st_size, st_new.st_ino),
+                            new_key,
+                        )
+                except OSError:
+                    pass
                 return new_key
             finally:
                 os.unlink(temporary_key)
@@ -66,7 +97,13 @@ def _get_fallback_key(*, create: bool = True) -> bytes:
     except OSError as exc:
         raise MasterKeyError(f"Cannot read master key at {key_path}") from exc
     if len(key_bytes) != 32:
+        with _FALLBACK_KEY_CACHE_LOCK:
+            _FALLBACK_KEY_CACHE.pop(path_key, None)
         raise MasterKeyError(f"Invalid master key at {key_path}: expected 32 bytes; restore the original key")
+    with _FALLBACK_KEY_CACHE_LOCK:
+        if len(_FALLBACK_KEY_CACHE) >= _FALLBACK_KEY_CACHE_MAX and path_key not in _FALLBACK_KEY_CACHE:
+            _FALLBACK_KEY_CACHE.pop(next(iter(_FALLBACK_KEY_CACHE)), None)
+        _FALLBACK_KEY_CACHE[path_key] = (stat_sig, key_bytes)
     return key_bytes
 
 
