@@ -31,6 +31,7 @@ from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
     LAYER_FILE_NAME_RE,
+    find_portrait_file,
     load_portrait_manifest,
 )
 from galgame2voice.services.voice_manager import get_voice_manager
@@ -101,7 +102,7 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
                     file_name = str(sprite_copy["file"]).rsplit("/", 1)[-1]
                     v = None
                     try:
-                        info = (root / costume_id / file_name).stat()
+                        info = (find_portrait_file(root, f"{costume_id}/{file_name}") or root / costume_id / file_name).stat()
                         v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
                     except OSError:
                         pass
@@ -145,7 +146,7 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
             file_name = raw_file.rsplit("/", 1)[-1]
             v = None
             try:
-                info = (root / raw_file).stat()
+                info = (find_portrait_file(root, raw_file) or root / raw_file).stat()
                 v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
             except OSError:
                 pass
@@ -445,7 +446,8 @@ async def get_character_portrait_file(character_id: int, costume: str, file_name
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     portraits_root = (pkg.folder / "portrait").resolve()
-    file_path = (portraits_root / costume / file_name).resolve()
+    found = find_portrait_file(portraits_root, f"{costume}/{file_name}")
+    file_path = (found or portraits_root / costume / file_name).resolve()
     if not file_path.is_relative_to(portraits_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
 
@@ -538,7 +540,8 @@ async def get_media_portrait(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     portraits_root = (pkg.folder / "portrait").resolve()
-    file_path = (portraits_root / costume / file_name).resolve()
+    found = find_portrait_file(portraits_root, f"{costume}/{file_name}")
+    file_path = (found or portraits_root / costume / file_name).resolve()
     if not file_path.is_relative_to(portraits_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
 
@@ -578,8 +581,10 @@ async def _resolve_layer_file(character_id: int, canvas: str, file_name: str) ->
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     # Keep the expected canvas directory literal so symlinks cannot switch canvases.
-    canvas_root = (pkg.folder / "portrait").resolve() / "layers" / canvas
-    file_path = (canvas_root / file_name).resolve()
+    portraits_root = (pkg.folder / "portrait").resolve()
+    found = find_portrait_file(portraits_root, f"layers/{canvas}/{file_name}")
+    canvas_root = found.parent if found is not None else portraits_root / "layers" / canvas
+    file_path = (canvas_root / (found.name if found is not None else file_name)).resolve()
     if not file_path.is_relative_to(canvas_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
     return file_path
