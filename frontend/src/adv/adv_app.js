@@ -220,6 +220,17 @@ export function mountAdv(dom, deps) {
       preloadNextLine();
     },
     enterInput(options) { textbox.enterInput(options); sprite.suspend(); },
+    logOnly(line) {
+      textbox.logOnly(line);
+      // A line that goes only to LOG (the player is typing) still moves the pose the server
+      // carries into the next reply, so the next line painted starts from it.
+      const pose = line?.act?.pose;
+      if (!pose || !model || !resolved) return;
+      const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
+        face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
+      } }, { costume: resolved.state.outfit, affectionLevel });
+      if (next) resolved = next;
+    },
     showError(error) {
       sprite.suspend();
       // Saved partial lines are not resent from here. 继续 only leaves the error.
