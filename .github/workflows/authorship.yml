@@ -1,0 +1,88 @@
+name: Authorship
+
+# The contributors list must show only the maintainers. GitHub credits commit
+# authors, committers and Co-authored-by trailers, and a squash merge turns any
+# other author on a PR branch into a Co-authored-by trailer on main. This check
+# fails a pull request whose commits were made under another identity (such as
+# an AI tool's default "Claude <noreply@anthropic.com>") and flags such a commit
+# if one reaches main anyway. The rules are in CLAUDE.md and AGENTS.md.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  authorship:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check commit authors, committers and co-author lines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub accounts that may author and commit; GitHub's own web-flow account may
+          # also commit (squash merges, edits in the web UI).
+          maintainers=" LevenST24 zako0721 "
+          coauthor_ok='<([0-9]+[+])?(LevenST24|zako0721)@users[.]noreply[.]github[.]com>[[:space:]]*$'
+          fields='.sha, (.author.login // "-"), (.committer.login // "-"), (.commit.author.name + " <" + .commit.author.email + ">"), (.commit.message | @base64)'
+
+          if [ "$EVENT_NAME" = pull_request ]; then
+            gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits" --jq ".[] | [$fields] | @tsv" >commits.tsv
+          elif [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+            gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq ".commits[] | [$fields] | @tsv" >commits.tsv; then
+            :
+          else
+            gh api "repos/$REPO/commits/$AFTER" --jq "[$fields] | @tsv" >commits.tsv
+          fi
+
+          bad=0
+          count=0
+          shopt -s nocasematch
+          while IFS=$'\t' read -r sha author committer ident message64; do
+            count=$((count + 1))
+            short=${sha:0:8}
+            if [[ "$maintainers" != *" $author "* ]]; then
+              echo "::error::$short is authored by $ident (GitHub account: $author), not by a maintainer."
+              bad=1
+            fi
+            if [[ "$maintainers web-flow " != *" $committer "* ]]; then
+              echo "::error::$short was committed by GitHub account $committer, not by a maintainer."
+              bad=1
+            fi
+            while IFS= read -r line; do
+              if ! [[ "$line" =~ $coauthor_ok ]]; then
+                echo "::error::$short credits someone else in its message: $line"
+                bad=1
+              fi
+            done < <(printf '%s' "$message64" | base64 -d | grep -i '^[[:space:]]*co-authored-by:' || true)
+          done <commits.tsv
+
+          if [ "$EVENT_NAME" = pull_request ] &&
+            printf '%s\n' "${PR_BODY:-}" | grep -qi '^[[:space:]]*co-authored-by:'; then
+            echo "::error::The pull request description has a Co-authored-by line."
+            bad=1
+          fi
+
+          if [ "$bad" -ne 0 ]; then
+            echo "Commits must be authored and committed as LevenST24 <128229102+LevenST24@users.noreply.github.com> (or zako0721), with no Co-authored-by lines: GitHub lists every other name as a contributor. See CLAUDE.md."
+            echo "Fix the identity (git config user.name LevenST24; git config user.email 128229102+LevenST24@users.noreply.github.com), recreate the commits on a new branch and open a new pull request. Do not merge this one."
+            exit 1
+          fi
+          echo "$count commit(s) checked: all by maintainers, no co-author lines."
