@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol
 
 from fastapi import Request
 
+from galgame2voice.services import engine_state
 from galgame2voice.services.engine_recovery import ENGINE_LOG_START, ENGINE_ON_HOST_PYTHON
 from galgame2voice.services.engine_runtime import EngineLaunch, prepare_engine_entrypoint, write_engine_guard
 from galgame2voice.services.sovits_endpoint import SovitsEndpoint, parse_sovits_endpoint
@@ -118,6 +119,9 @@ def mark_engine_launch_ready(launch: Any, base_url: str | None = None) -> None:
 
 def is_engine_launch_ready(launch: Any) -> bool:
     return launch is not None and launch is _READY_SOVITS_LAUNCH
+
+
+engine_state.register_launch_state_hooks(get_managed_launch_for_url, mark_engine_launch_ready)
 
 
 def get_managed_engine_precision(endpoint: Any) -> str | None:
@@ -280,19 +284,24 @@ def terminate_process_tree(pid: int, timeout: float = 2.0) -> None:
             except Exception:
                 pass
 
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
             try:
-                pgid = os.getpgid(pid)
-                if pgid != os.getpgrp() and pgid > 1:
-                    os.killpg(pgid, signal.SIGTERM)
-                    time.sleep(0.1)
-                    os.killpg(pgid, signal.SIGKILL)
+                getpgid = getattr(os, "getpgid", None)
+                getpgrp = getattr(os, "getpgrp", None)
+                killpg = getattr(os, "killpg", None)
+                if getpgid is not None and getpgrp is not None and killpg is not None:
+                    pgid = getpgid(pid)
+                    if pgid != getpgrp() and pgid > 1:
+                        killpg(pgid, signal.SIGTERM)
+                        time.sleep(0.1)
+                        killpg(pgid, sigkill)
             except Exception:
                 pass
 
             try:
                 os.kill(pid, signal.SIGTERM)
                 time.sleep(0.1)
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, sigkill)
             except (OSError, ProcessLookupError):
                 pass
 
@@ -528,14 +537,10 @@ class DefaultEngineSupervisor:
     """Production adapter delegating dynamically to the registered runtime host."""
 
     async def resolve_endpoint(self) -> SovitsEndpoint:
-        from galgame2voice.routers import health
-
-        return await health.resolve_effective_sovits_endpoint()
+        return await engine_state.resolve_effective_sovits_endpoint()
 
     def is_restarting(self, endpoint: SovitsEndpoint) -> bool:
-        from galgame2voice.routers import health
-
-        return health._restarting_endpoint(endpoint)
+        return engine_state.is_restarting_endpoint(endpoint)
 
     def get_managed_launch(self, endpoint: SovitsEndpoint) -> Any | None:
         return _host().get_managed_engine_launch(endpoint)
@@ -544,18 +549,14 @@ class DefaultEngineSupervisor:
         return _host().get_managed_engine_precision(endpoint)
 
     async def probe_endpoint(self, base_url: str) -> bool | Literal["busy"]:
-        from galgame2voice.routers import health
-
-        probe_status = (await health._probe_gpt_sovits(base_url)).status
+        probe_status = (await engine_state.probe_gpt_sovits(base_url)).status
         return "busy" if probe_status == "busy" else probe_status == "reachable"
 
     def monotonic(self) -> float:
         return _host().time.monotonic()
 
     def engine_log_path(self) -> Path:
-        from galgame2voice.routers import health
-
-        return health.get_settings().project_root / "logs" / "gpt_sovits.log"
+        return engine_state.get_settings().project_root / "logs" / "gpt_sovits.log"
 
     def is_port_in_use(self, port: int, host: str = "127.0.0.1") -> bool:
         return _host().is_port_in_use(port, host)
@@ -580,9 +581,7 @@ class DefaultEngineSupervisor:
 
     def restart_guard(self, target_url: str):
         """Coordinate the restart lock and the in-progress target URL."""
-        from galgame2voice.routers import health
-
-        return health.engine_restart_guard(target_url)
+        return engine_state.engine_restart_guard(target_url)
 
     def spawn_process(
         self,
@@ -612,11 +611,10 @@ class DefaultEngineSupervisor:
         *,
         project_root: Path | None = None,
     ) -> None:
-        from galgame2voice.routers import health
         from galgame2voice.services.gpt_sovits_client import get_gpt_sovits_client
 
         runtime_host = _host()
-        health._engine_restart_lock.acquire()
+        lock = engine_state.acquire_engine_restart_lock()
         try:
             if get_gpt_sovits_client().base_url != str(target_url).strip().rstrip("/"):
                 return
@@ -652,7 +650,7 @@ class DefaultEngineSupervisor:
                     getattr(proc, "pid", None),
                 )
         finally:
-            health._engine_restart_lock.release()
+            lock.release()
 
 
 def get_engine_supervisor(request: Request | None = None) -> EngineSupervisor:
