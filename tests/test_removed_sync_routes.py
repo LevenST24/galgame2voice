@@ -9,7 +9,7 @@ from galgame2voice.routers.chat import set_chat_service
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.tts_service import TtsService
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 class StreamOnlyAdapter(BaseLLMAdapter):

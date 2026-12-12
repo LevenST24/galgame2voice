@@ -6,7 +6,7 @@ import pytest
 
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.voice_manager import VoiceManager
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 async def _tts_payloads(db, voice, engine, tokens):

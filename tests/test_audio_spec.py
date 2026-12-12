@@ -1,5 +1,3 @@
-import io
-import wave
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
@@ -12,15 +10,11 @@ from galgame2voice.utils.audio_spec import (
     resolve_reference_audio_path,
     validate_reference_audio,
 )
+from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
 
 def _write_wav(path: Path, duration_seconds: int, sample_rate: int = 16000) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(sample_rate)
-        audio.writeframes(b"\x01\x00" * (sample_rate * duration_seconds))
+    write_test_wav(path, duration_sec=duration_seconds, sample_rate=sample_rate, amplitude=1)
 
 
 def test_reference_audio_prefers_project_root_over_cwd(tmp_path, monkeypatch):
@@ -65,13 +59,7 @@ def test_reference_audio_prefers_project_root_over_cwd(tmp_path, monkeypatch):
 
 def _streamed_wav(seconds: float, sample_rate: int = 32000) -> bytes:
     """A WAV as ffmpeg writes it to a pipe: RIFF and data sizes left as 0xFFFFFFFF."""
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(sample_rate)
-        audio.writeframes(b"\x01\x00" * int(sample_rate * seconds))
-    data = bytearray(buf.getvalue())
+    data = bytearray(make_test_wav_bytes(duration_sec=seconds, sample_rate=sample_rate, amplitude=1))
     data[4:8] = b"\xff\xff\xff\xff"
     pos = data.index(b"data")
     data[pos + 4 : pos + 8] = b"\xff\xff\xff\xff"

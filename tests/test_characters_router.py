@@ -1,5 +1,6 @@
 """Tests for /api/characters list and switch endpoints."""
 
+from contextlib import closing
 import sqlite3
 from unittest.mock import AsyncMock, patch
 
@@ -11,15 +12,13 @@ from galgame2voice.main import create_app
 
 @pytest.fixture
 async def client(isolate_test_database):
-    conn = sqlite3.connect(isolate_test_database)
-    conn.executemany(
-        "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
-        "VALUES (?, ?, ?, ?, ?, 'テスト', ?);",
-        [(1, "default_char", "default.ckpt", "default.pth", "default.wav", 1),
-         (2, "alt_char", "alt.ckpt", "alt.pth", "alt.wav", 0)],
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
+            "VALUES (?, ?, ?, ?, ?, 'テスト', ?);",
+            [(1, "default_char", "default.ckpt", "default.pth", "default.wav", 1),
+             (2, "alt_char", "alt.ckpt", "alt.pth", "alt.wav", 0)],
+        )
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
         yield c
 

@@ -9,6 +9,7 @@ Targeted tests verifying fixes for the 7 user-reported issues:
 7. Character switching: Session and request-level voice_profile_id propagation in chat_service and tts_service.
 """
 
+from contextlib import closing
 import json
 import sqlite3
 
@@ -142,8 +143,8 @@ def test_database_persistence_and_protagonist_lore():
     for db_path in (root_dir / "data" / "galgame2voice.db", root_dir / "galgame2voice.db"):
         if not db_path.exists():
             continue
-        conn = sqlite3.connect(db_path)
-        rows = conn.execute("SELECT id, name, description, system_prompt FROM voice_profiles").fetchall()
+        with closing(sqlite3.connect(db_path)) as conn:
+            rows = conn.execute("SELECT id, name, description, system_prompt FROM voice_profiles").fetchall()
         assert len(rows) >= 13, f"Expected at least 13 profiles in {db_path}, found {len(rows)}"
 
         for _p_id, p_name, p_desc, p_sys in rows:
@@ -158,8 +159,6 @@ def test_database_persistence_and_protagonist_lore():
             if p_name in all_13:
                 for stage in AFFECTION_STAGES:
                     assert stage in p_sys, f"Missing stage {stage} in {db_path} profile {p_name}"
-
-        conn.close()
 
 
 @pytest.mark.parametrize("text,expected", [

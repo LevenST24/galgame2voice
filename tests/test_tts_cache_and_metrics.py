@@ -1,8 +1,5 @@
 import asyncio
-import io
-import struct
 import time
-import wave
 from typing import Any
 
 import pytest
@@ -16,18 +13,18 @@ from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_service import TtsService
+from tests.helpers.audio import make_test_wav_bytes as _shared_wav_bytes
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 def make_test_wav_bytes(duration_sec: float = 0.5, sample_rate: int = 32000) -> bytes:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sample_rate)
-        w.writeframes(b"".join(
-            struct.pack("<h", 3000 if (i // 100) % 2 == 0 else -3000) for i in range(int(sample_rate * duration_sec))
-        ))
-    return buf.getvalue()
+    return _shared_wav_bytes(
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=3000,
+        waveform="square",
+        half_period=100,
+    )
 
 
 class MockGptSovitsForCache:
@@ -301,8 +298,6 @@ def test_cache_stats_and_clear_api(api_client):
 
 @pytest.mark.asyncio
 async def test_stream_chat_telemetry_emission(tmp_path):
-    from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
-
     db_p, _, _, tts_svc = await _cache_stack(tmp_path)
     chat_svc = ChatService(tts_service=tts_svc, db_path=str(db_p), metrics_collector=MetricsCollector(db_path=str(db_p)))
     mock_adapter = MockStreamingLLMAdapter(stream_chunks=[

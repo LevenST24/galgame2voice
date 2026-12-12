@@ -5,6 +5,7 @@ Includes Mock GPT-SoVITS Server, Mock LLM/STT Providers, In-Memory SQLite DB, an
 
 import asyncio
 import atexit
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -167,9 +168,36 @@ def _probe_process_termination() -> bool:
             pass
 
 
-HOST_SUPPORTS_WRITABLE_TEMP_DIR = _probe_writable_private_temp_dir()
-HOST_SUPPORTS_PIPED_SUBPROCESS = _probe_piped_subprocess()
-HOST_SUPPORTS_PROCESS_TERMINATION = _probe_process_termination()
+_CAPABILITY_PROBE_NAMES = {
+    "HOST_SUPPORTS_WRITABLE_TEMP_DIR": "_probe_writable_private_temp_dir",
+    "HOST_SUPPORTS_PIPED_SUBPROCESS": "_probe_piped_subprocess",
+    "HOST_SUPPORTS_PROCESS_TERMINATION": "_probe_process_termination",
+}
+_CAPABILITY_CACHE: Dict[str, bool] = {}
+
+_MARKER_CAPABILITY_SPECS = (
+    ("requires_piped_subprocess", "HOST_SUPPORTS_PIPED_SUBPROCESS", PIPED_SUBPROCESS_SKIP_REASON),
+    ("requires_writable_temp_dir", "HOST_SUPPORTS_WRITABLE_TEMP_DIR", WRITABLE_TEMP_DIR_SKIP_REASON),
+    ("requires_process_termination", "HOST_SUPPORTS_PROCESS_TERMINATION", PROCESS_TERMINATION_SKIP_REASON),
+)
+
+
+def _host_supports(capability_name: str) -> bool:
+    """Lazily evaluate and cache a host capability probe on first need."""
+    if capability_name in globals():
+        return bool(globals()[capability_name])
+    cached = _CAPABILITY_CACHE.get(capability_name)
+    if cached is None:
+        probe = globals()[_CAPABILITY_PROBE_NAMES[capability_name]]
+        cached = bool(probe())
+        _CAPABILITY_CACHE[capability_name] = cached
+    return cached
+
+
+def __getattr__(name: str) -> Any:
+    if name in _CAPABILITY_PROBE_NAMES:
+        return _host_supports(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -186,18 +214,11 @@ def pytest_collection_modifyitems(config, items):
                     reason="wall-clock assertion is meaningless under coverage instrumentation"
                 ))
 
-    if not HOST_SUPPORTS_PIPED_SUBPROCESS:
-        for item in items:
-            if "requires_piped_subprocess" in item.keywords:
-                item.add_marker(pytest.mark.skip(reason=PIPED_SUBPROCESS_SKIP_REASON))
-    if not HOST_SUPPORTS_WRITABLE_TEMP_DIR:
-        for item in items:
-            if "requires_writable_temp_dir" in item.keywords:
-                item.add_marker(pytest.mark.skip(reason=WRITABLE_TEMP_DIR_SKIP_REASON))
-    if not HOST_SUPPORTS_PROCESS_TERMINATION:
-        for item in items:
-            if "requires_process_termination" in item.keywords:
-                item.add_marker(pytest.mark.skip(reason=PROCESS_TERMINATION_SKIP_REASON))
+    for marker_name, capability_name, skip_reason in _MARKER_CAPABILITY_SPECS:
+        matching = [item for item in items if marker_name in item.keywords]
+        if matching and not _host_supports(capability_name):
+            for item in matching:
+                item.add_marker(pytest.mark.skip(reason=skip_reason))
 
 
 
@@ -517,12 +538,9 @@ def _ensure_migrated_template_dir() -> Path:
                 os.environ[k] = old_val
         get_settings.cache_clear()
 
-    conn = sqlite3.connect(str(template_db_path))
-    try:
+    with closing(sqlite3.connect(str(template_db_path))) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         conn.commit()
-    finally:
-        conn.close()
 
     for suffix in ("-wal", "-shm"):
         Path(f"{template_db_path}{suffix}").unlink(missing_ok=True)
@@ -540,17 +558,12 @@ def mock_gpt_sovits():
 @pytest.fixture
 async def configured_voice(tmp_path):
     """Supply an explicit neutral voice for tests that exercise audio output."""
-    import wave
     from galgame2voice.database import crud
     from galgame2voice.database.models import VoiceProfileCreate
     from galgame2voice.database.session import get_db, init_db
+    from tests.helpers.audio import write_test_wav
     await init_db()
-    reference = tmp_path / "test_reference.wav"
-    with wave.open(str(reference), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(16000)
-        audio.writeframes(b"\x00\x00" * 16000 * 4)
+    reference = write_test_wav(tmp_path / "test_reference.wav", duration_sec=4.0, sample_rate=16000)
     async with get_db() as conn:
         profile = await crud.create_voice_profile(conn, VoiceProfileCreate(
             name="Test voice", gpt_weights_path="test.ckpt", sovits_weights_path="test.pth",

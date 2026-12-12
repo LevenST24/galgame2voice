@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import threading
 from unittest.mock import patch
-import wave
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -19,6 +18,7 @@ from galgame2voice.main import create_app
 from galgame2voice.services import character_manager, character_package
 from galgame2voice.services.character_manager import CharacterManager, CharacterManifest, CharacterPackage
 from galgame2voice.services.voice_resolver import get_voice_resolver
+from tests.helpers.audio import write_test_wav
 
 
 def _manager(tmp_path, monkeypatch):
@@ -134,11 +134,7 @@ async def test_rescans_serialize_scan_and_db_sync_per_app(monkeypatch):
 
 
 def _write_wav(path: Path, frame: bytes = b"\x01\x00", rate: int = 8000, seconds: int = 4) -> None:
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(rate)
-        audio.writeframes(frame * rate * seconds)
+    write_test_wav(path, duration_sec=seconds, sample_rate=rate, frame=frame)
 
 
 def _install_package(characters_dir: Path, package_id: str, name: str, aliases: list[str] | None = None) -> Path:

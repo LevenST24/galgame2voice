@@ -1,6 +1,7 @@
 """Tests for scripts/g2v_dist/g2v_dist.py distribution server and admin CLI."""
 
 import base64
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -209,7 +210,7 @@ def test_admin_cli_workflow_and_no_plaintext_secret_in_db(dist_env) -> None:
     raw_secret = base64.urlsafe_b64decode(code_secret + "=")
     db_bytes = (state_dir / "dist.db").read_bytes()
     assert code_secret.encode() not in db_bytes and raw_secret not in db_bytes
-    with sqlite3.connect(state_dir / "dist.db") as c:
+    with closing(sqlite3.connect(state_dir / "dist.db")) as c:
         code_id = c.execute("SELECT code_id FROM codes").fetchone()[0]
     out_list = io.StringIO()
     assert dist_main(["--state-dir", str(state_dir), "list"], stdout=out_list, clock=clock) == 0

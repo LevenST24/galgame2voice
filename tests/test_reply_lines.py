@@ -1,5 +1,6 @@
 """Legacy reply line alignment and portable persistence contracts."""
 
+from contextlib import closing
 import json
 import sqlite3
 
@@ -78,7 +79,7 @@ def test_japanese_sentence_splitter_prefix_stability():
 async def test_migration_adds_nullable_column_without_version_bump(tmp_path):
     database = tmp_path / "legacy.db"
     await init_db(database)
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("ALTER TABLE messages DROP COLUMN lines_json")
         conn.execute("INSERT INTO sessions(id) VALUES ('old')")
         conn.execute("INSERT INTO messages(session_id, role, content_chinese) VALUES ('old', 'assistant', '旧消息')")

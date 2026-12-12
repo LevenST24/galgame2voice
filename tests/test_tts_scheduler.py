@@ -1,7 +1,4 @@
 import asyncio
-import io
-import struct
-import wave
 from pathlib import Path
 from typing import AsyncGenerator, List
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,6 +12,7 @@ from galgame2voice.services.tts_scheduler import (
     TtsScheduler,
     get_tts_scheduler,
 )
+from tests.helpers.audio import make_test_wav_bytes
 
 
 @pytest.fixture
@@ -157,14 +155,13 @@ async def test_schedule_stream_caller_abort(scheduler):
 
 
 def _generate_synthetic_wav_bytes(duration_s: float = 3.5, sample_rate: int = 32000, amplitude: int = 12000) -> bytes:
-    samples = [int(amplitude * 0.5 * (1.0 if (i // 72) % 2 == 0 else -1.0)) for i in range(int(duration_s * sample_rate))]
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
-    return buf.getvalue()
+    return make_test_wav_bytes(
+        duration_sec=duration_s,
+        sample_rate=sample_rate,
+        amplitude=int(amplitude * 0.5),
+        waveform="square",
+        half_period=72,
+    )
 
 
 @pytest.mark.asyncio
