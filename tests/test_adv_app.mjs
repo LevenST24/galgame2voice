@@ -2823,3 +2823,41 @@ test('lines received before a max-length cut stay on stage with their voice', as
   app.action('advance');
   assert.equal(app.player.state, 'input');
 });
+
+const layeredPack = () => {
+  const rect = { x: 0, y: 0, width: 800, height: 1600 };
+  const calibration = { crop: { left: 0, top: 0, width: 800, height: 1600 },
+    faceRect: { x: 200, y: 0, width: 400, height: 450 }, headAnchor: { x: 400, y: 0 } };
+  return { enabled: true, version: 3, defaultCostume: 'uniform', defaultPose: 'stand',
+    costumes: [{ id: 'uniform', ...calibration }], outfits: { uniform: { name: '制服' } },
+    poses: { stand: { name: '站', canvas: 'c' } }, canvases: { c: { width: 800, height: 1600 } },
+    faces: { smile: { label: '微笑' }, cry: { label: '哭' } },
+    expressionSets: { gentle: [{ id: 'smile', strength: 3 }], sad: [{ id: 'cry', strength: 3 }] },
+    layers: {
+      body: { canvas: 'c', file: '/body.png', rect, z: 0, opacity: 1 },
+      f_smile: { canvas: 'c', file: '/smile.png', rect, z: 1, opacity: 1 },
+      f_cry: { canvas: 'c', file: '/cry.png', rect, z: 1, opacity: 1 },
+    },
+    looks: { 'stand/uniform': { pose: 'stand', outfit: 'uniform', ...calibration, body: ['body'], defaultFace: 'smile',
+      faces: { smile: { layers: ['f_smile'], eyesClosed: false }, cry: { layers: ['f_cry'], eyesClosed: false } } } },
+  };
+};
+
+test('the art error notice clears once a later line paints again', async t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => layeredPack() });
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) {
+      for (const load of h.loads.splice(0)) (load.url === '/cry.png' ? load.reject(new Error('404')) : load.resolve());
+      await microtasks(); h.flush(); await microtasks();
+    }
+  };
+  await settle();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, true);
+  h.start(); h.line(0, { emotion: 'sad' }); await settle();
+  assert.equal(status.hidden, false, 'the missing face layer shows the notice');
+  h.line(1, { emotion: 'gentle' }); h.app.action('advance'); await settle();
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.sprite.getLastCommitted().state.face, 'smile', 'the next line paints');
+  assert.equal(status.hidden, true, 'a painted sprite must not keep saying it cannot be shown');
+});
