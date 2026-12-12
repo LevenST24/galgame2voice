@@ -3,6 +3,7 @@ OpenAI-compatible LLM Adapter implementation for galgame2voice.
 Supports standard OpenAI REST endpoints, streaming SSE parsing, connection testing, and model discovery.
 """
 
+import contextlib
 import asyncio
 import logging
 import time
@@ -340,7 +341,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
 
-        async for token in stream_llm_with_retry(
+        token_stream = stream_llm_with_retry(
             url=url,
             payload=payload,
             headers=headers,
@@ -355,8 +356,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             consume_sse=self._consume_sse_stream,
             policy=_OPENAI_STREAM_RETRY_POLICY,
             log=logger,
-        ):
-            yield token
+        )
+        async with contextlib.aclosing(token_stream):
+            async for token in token_stream:
+                yield token
 
     @staticmethod
     def _diagnose_failure(

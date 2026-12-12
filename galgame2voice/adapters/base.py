@@ -2,6 +2,7 @@
 Base abstract interfaces and common data models for LLM and STT adapters in galgame2voice.
 """
 
+import contextlib
 from abc import ABC, abstractmethod
 import asyncio
 from contextvars import ContextVar, Token
@@ -608,9 +609,11 @@ async def stream_llm_with_retry(
             else:
                 lines = response.aiter_lines()
 
-            async for token in consume_sse(lines):
-                yielded_any = True
-                yield token
+            tokens = consume_sse(lines)
+            async with contextlib.aclosing(tokens):
+                async for token in tokens:
+                    yielded_any = True
+                    yield token
             return
         except TRANSIENT_NETWORK_EXCEPTIONS as exc:
             if not yielded_any and attempt < attempts and should_retry_network_error(exc):

@@ -4,6 +4,7 @@ Implements native Anthropic /v1/messages API with x-api-key headers,
 system parameter separation, content_block_delta streaming, and exponential backoff retry.
 """
 
+import contextlib
 import asyncio
 import logging
 import time
@@ -359,7 +360,7 @@ class AnthropicAdapter(BaseLLMAdapter):
                 yield token
             return
 
-        async for token in stream_llm_with_retry(
+        token_stream = stream_llm_with_retry(
             url=url,
             payload=payload,
             headers=headers,
@@ -374,8 +375,10 @@ class AnthropicAdapter(BaseLLMAdapter):
             consume_sse=self._consume_sse_stream,
             policy=_ANTHROPIC_STREAM_RETRY_POLICY,
             log=logger,
-        ):
-            yield token
+        )
+        async with contextlib.aclosing(token_stream):
+            async for token in token_stream:
+                yield token
 
     async def list_models(self) -> list[str]:
         """Returns known Anthropic Claude models."""

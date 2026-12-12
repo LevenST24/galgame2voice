@@ -457,7 +457,9 @@ _PARAM_REJECTED_MARKERS = (
 )
 _TIMEOUT_MARKERS = ("timeouterror", "timed out", "readtimeout", "connecttimeout", "a timeout occurred", "524 timeout")
 _READ_TIMEOUT_MARKERS = ("readtimeout", "read timeout", "reading stream", "read operation timed out")
-_GATEWAY_524_MARKERS = ("524 timeout", "a timeout occurred")
+_GATEWAY_524_MARKERS = ("524 timeout", "a timeout occurred", " 524 ", "(524)", "'524'", '"524"')
+# Adapter errors such as "status 404: ..." name the status in text even when no status code was resolved.
+_ENDPOINT_404_MARKERS = (" 404 ", "status 404", "(404)")
 _REFUSED_MARKERS = ("10061", "connection refused", "refused")
 _DNS_MARKERS = ("getaddrinfo failed", "dns", "nodename nor servname provided")
 _RESET_TYPES = (
@@ -705,7 +707,7 @@ _DIAGNOSTIC_PIPELINE: tuple[_DiagnosticRule, ...] = (
         "ENDPOINT_NOT_FOUND",
         "接口地址未找到",
         "提供商未找到请求的接口路径。请在「设置中心 → 对话模型」检查「接口地址」配置（特别是路径部分，例如是否缺少或多写了 /v1 等后缀）。",
-        lambda ctx: ctx.status_code == 404,
+        lambda ctx: ctx.status_code == 404 or _has(ctx, _ENDPOINT_404_MARKERS),
         status_code=404,
         override_status=True,
     ),
