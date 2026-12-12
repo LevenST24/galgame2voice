@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
-import io
 import json
-import struct
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-import wave
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -28,17 +25,11 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_manager import get_voice_manager
+from tests.helpers.audio import make_test_wav_bytes
 
 
 def _make_pcm_wav(duration_ms=120):
-    frames = int(16000 * duration_ms / 1000)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(16000)
-        wf.writeframes(struct.pack("<" + "h" * frames, *([0] * frames)))
-    return buf.getvalue()
+    return make_test_wav_bytes(sample_rate=16000, num_frames=int(16000 * duration_ms / 1000))
 
 
 def _make_tts_stub(audio_dir):

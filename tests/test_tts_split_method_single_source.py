@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import io
-import struct
-import wave
 from typing import Any
 
 import httpx
@@ -15,17 +12,17 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager, _build_can
 from galgame2voice.services.tts_options import resolve_tts_options
 from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService
+from tests.helpers.audio import make_test_wav_bytes
 
 
 def _make_audible_wav_bytes(duration_sec: float = 0.2, sample_rate: int = 32000) -> bytes:
-    buf = io.BytesIO()
-    n_frames = int(sample_rate * duration_sec)
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sample_rate)
-        w.writeframes(b"".join(struct.pack("<h", 3000 if (i // 100) % 2 == 0 else -3000) for i in range(n_frames)))
-    return buf.getvalue()
+    return make_test_wav_bytes(
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=3000,
+        waveform="square",
+        half_period=100,
+    )
 
 
 class _CapturingMockServer:

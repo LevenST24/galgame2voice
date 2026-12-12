@@ -1,9 +1,9 @@
 """A mistyped token with a non-ASCII character is rejected with 401, never a 500."""
 
+from contextlib import closing
 import sqlite3
 
 import httpx
-import pytest
 
 from galgame2voice.main import create_app
 from galgame2voice.security.media_urls import verify_media_url_signature
@@ -29,14 +29,12 @@ async def test_env_token_rejects_non_ascii_with_401(monkeypatch, isolate_test_da
 async def test_stored_token_rejects_non_ascii_with_401(monkeypatch, isolate_test_database):
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
     monkeypatch.delenv("GALGAME2VOICE_CONSOLE_TOKEN", raising=False)
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute(
-        "INSERT INTO settings (id, console_token) VALUES (1, ?) "
-        "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
-        (DB_TOKEN,),
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute(
+            "INSERT INTO settings (id, console_token) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
+            (DB_TOKEN,),
+        )
     app = create_app()
     resp = await _get_config(app, {"Authorization": BAD_TOKEN_HEADER})
     assert resp.status_code == 401

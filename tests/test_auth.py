@@ -4,16 +4,16 @@ Re-enables authentication (the global conftest autouse fixture disables it)
 and exercises the 401/200 paths, token sources, and docs gating.
 """
 
+from contextlib import closing
 import os
+import sqlite3
 import tempfile
 
 import httpx
 import pytest
-from fastapi import FastAPI
 
 from galgame2voice.main import create_app
 from galgame2voice.database.session import init_db
-from galgame2voice.security.auth import require_auth
 
 
 TEST_TOKEN = "test_console_token"
@@ -28,15 +28,12 @@ def auth_enabled(monkeypatch):
 
 @pytest.fixture
 async def app_client(auth_enabled, isolate_test_database):
-    import sqlite3
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute(
-        "INSERT INTO settings (id, console_token) VALUES (1, ?) "
-        "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
-        (TEST_TOKEN,),
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute(
+            "INSERT INTO settings (id, console_token) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
+            (TEST_TOKEN,),
+        )
     app = create_app()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -101,15 +98,12 @@ class TestConsoleTokenAuth:
 
 class TestTokenSources:
     async def test_env_token_overrides_db(self, auth_enabled, isolate_test_database, monkeypatch):
-        import sqlite3
-        conn = sqlite3.connect(isolate_test_database)
-        conn.execute(
-            "INSERT INTO settings (id, console_token) VALUES (1, ?) "
-            "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
-            (TEST_TOKEN,),
-        )
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+            conn.execute(
+                "INSERT INTO settings (id, console_token) VALUES (1, ?) "
+                "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
+                (TEST_TOKEN,),
+            )
         monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "env-secret-token")
         app = create_app()
         transport = httpx.ASGITransport(app=app)
@@ -141,5 +135,7 @@ class TestTokenSeeding:
                 row = await cursor.fetchone()
                 assert row[0], "blank console token must be regenerated"
         finally:
-            if os.path.exists(path):
+            try:
                 os.remove(path)
+            except FileNotFoundError:
+                pass

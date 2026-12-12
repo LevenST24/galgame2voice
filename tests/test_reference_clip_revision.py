@@ -5,21 +5,16 @@ string: /tts only re-reads the file when the path differs from the cached one,
 while /set_refer_audio always re-reads it. So a clip trimmed and saved over the
 same file must be sent with /set_refer_audio again.
 """
-import wave
-
 import pytest
 
 from galgame2voice.config import get_settings
 from galgame2voice.services.voice_manager import VoiceManager
 from tests.conftest import MockGptSovitsServer
+from tests.helpers.audio import write_test_wav
 
 
 def _write_wav(path, seconds, amplitude):
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(32000)
-        audio.writeframes(amplitude.to_bytes(2, "little", signed=True) * int(32000 * seconds))
+    write_test_wav(path, duration_sec=seconds, sample_rate=32000, amplitude=amplitude)
 
 
 def _refer_calls(server):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import errno
 import hashlib
 import io
@@ -11,7 +12,6 @@ from pathlib import Path
 import secrets
 import sqlite3
 import threading
-import wave
 import zipfile
 
 import httpx
@@ -31,15 +31,11 @@ from galgame2voice.services.package_redeem import (
     parse_redeem_code,
 )
 from scripts.g2v_dist.g2v_dist import DistRequestHandler, create_server, encode_code, parse_code
+from tests.helpers.audio import make_test_wav_bytes
 
 
 def _package(path: Path, folder: str, name: str) -> None:
-    wav = io.BytesIO()
-    with wave.open(wav, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * 4)
+    wav_bytes = make_test_wav_bytes(duration_sec=4.0, sample_rate=8000, amplitude=1)
     manifest = {
         "id": folder,
         "name": name,
@@ -53,7 +49,7 @@ def _package(path: Path, folder: str, name: str) -> None:
         zf.writestr(f"{folder}/manifest.json", json.dumps(manifest, ensure_ascii=False))
         zf.writestr(f"{folder}/gpt.ckpt", b"x" * 1024)
         zf.writestr(f"{folder}/sovits.pth", b"y" * 1024)
-        zf.writestr(f"{folder}/refs/gentle.wav", wav.getvalue())
+        zf.writestr(f"{folder}/refs/gentle.wav", wav_bytes)
     path.write_bytes(buf.getvalue())
 
 
@@ -111,7 +107,7 @@ def _no_parts() -> None:
 
 
 def _download_count(env: dict):
-    with sqlite3.connect(env["state"] / "dist.db") as db:
+    with closing(sqlite3.connect(env["state"] / "dist.db")) as db:
         return db.execute("SELECT SUM(download_count) FROM downloads").fetchone()[0]
 
 
@@ -527,7 +523,7 @@ async def test_next_download_keeps_verified_and_partial_archives(api: AsyncClien
     assert (await _download(api, bob, "bob")).status_code == 200
     assert (await _download(api, alice, "alice", True)).status_code == 200
     assert (await _download(api, carol, "carol")).status_code == 200
-    with sqlite3.connect(dist_env["state"] / "dist.db") as db:
+    with closing(sqlite3.connect(dist_env["state"] / "dist.db")) as db:
         assert dict(db.execute("SELECT package_id, download_count FROM downloads")) == {"alice": 1, "bob": 1, "carol": 1}
 
 
@@ -602,7 +598,7 @@ async def test_redeem_overwrite_confirm_succeeds_when_import_link_stays_locked(
     confirmed = await api.post("/api/characters/redeem/download", json={"code": code, "package_id": "held", "overwrite": True})
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["imported"][0]["name"] == "爱丽丝"
-    with sqlite3.connect(dist_env["state"] / "dist.db") as db:
+    with closing(sqlite3.connect(dist_env["state"] / "dist.db")) as db:
         assert db.execute("SELECT download_count FROM downloads WHERE package_id = 'held'").fetchone()[0] == 1
 
 

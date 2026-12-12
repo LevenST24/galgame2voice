@@ -1,6 +1,7 @@
 """Turn reply linkage (reply_to_message_id) and the turn-reply status lookup endpoint."""
 
 import asyncio
+from contextlib import closing
 import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -79,24 +80,23 @@ async def test_migration_idempotency_and_schema_version(lookup_db):
 async def test_legacy_v0_migration_without_reply_to_column(tmp_path):
     """A user_version=0 messages table without reply_to_message_id upgrades without premature index creation."""
     v0_path = tmp_path / "legacy_v0.db"
-    sync_conn = sqlite3.connect(str(v0_path))
-    sync_conn.executescript("""
-        CREATE TABLE sessions (
-            id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT 'web', user_id TEXT NOT NULL DEFAULT '',
-            voice_profile_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            role TEXT NOT NULL, content_chinese TEXT NOT NULL, content_japanese TEXT NOT NULL DEFAULT '',
-            audio_url TEXT NOT NULL DEFAULT '', latency_ms INTEGER NOT NULL DEFAULT 0,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        PRAGMA user_version = 0;
-    """)
-    sync_conn.commit()
-    sync_conn.close()
+    with closing(sqlite3.connect(str(v0_path))) as sync_conn:
+        sync_conn.executescript("""
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, channel TEXT NOT NULL DEFAULT 'web', user_id TEXT NOT NULL DEFAULT '',
+                voice_profile_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                role TEXT NOT NULL, content_chinese TEXT NOT NULL, content_japanese TEXT NOT NULL DEFAULT '',
+                audio_url TEXT NOT NULL DEFAULT '', latency_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            PRAGMA user_version = 0;
+        """)
+        sync_conn.commit()
     async with get_db(v0_path) as conn:
         assert await run_schema_migrations(conn) == CURRENT_SCHEMA_VERSION == 7
         cols = {row["name"] for row in await (await conn.execute("PRAGMA table_info(messages);")).fetchall()}

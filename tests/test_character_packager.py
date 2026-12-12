@@ -1,20 +1,16 @@
 """The character packager CLI keeps installs inside --target-dir and packs without its own output zip."""
 
 import json
-import wave
 import zipfile
 
 import pytest
 
 from scripts.tools.character_packager import cmd_install, cmd_pack, cmd_validate
+from tests.helpers.audio import write_test_wav
 
 
 def _wav(path, seconds=4):
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * seconds)
+    write_test_wav(path, duration_sec=seconds, sample_rate=8000, amplitude=1)
 
 
 def _package(root, name):

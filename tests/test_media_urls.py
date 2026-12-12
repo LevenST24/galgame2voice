@@ -1,5 +1,6 @@
 """Signed media URLs (sign/verify, expiry, tampering, traversal, auth) and face-window metadata pass-through."""
 
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -129,14 +130,12 @@ def test_character_pack(tmp_path, monkeypatch):
 @pytest.fixture
 async def setup_test_character_db(isolate_test_database, test_character_pack):
     """Inserts a matching voice profile in SQLite."""
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute(
-        "INSERT INTO settings (id, console_token) VALUES (1, ?) "
-        "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
-        (TEST_CONSOLE_TOKEN,),
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute(
+            "INSERT INTO settings (id, console_token) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET console_token = excluded.console_token;",
+            (TEST_CONSOLE_TOKEN,),
+        )
     async with get_db(isolate_test_database) as db_conn:
         profile = await crud.create_voice_profile(
             db_conn,

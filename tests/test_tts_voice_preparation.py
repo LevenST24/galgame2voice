@@ -1,9 +1,7 @@
 import asyncio
-import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
-import wave
 
 import httpx
 import pytest
@@ -17,16 +15,11 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_scheduler import TtsScheduler
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_resources import InsufficientMemoryError, VoiceResourceGuard
+from tests.helpers.audio import make_test_wav_bytes
 
 
 def wav(amplitude):
-    buffer = io.BytesIO()
-    with wave.open(buffer, 'wb') as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(amplitude.to_bytes(2, 'little', signed=True) * 8000 * 4)
-    return buffer.getvalue()
+    return make_test_wav_bytes(duration_sec=4.0, sample_rate=8000, amplitude=amplitude)
 
 
 class Engine:

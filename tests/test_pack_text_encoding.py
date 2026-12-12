@@ -6,7 +6,6 @@ system_prompt.txt showed a raw 'utf-8' codec error.
 
 import io
 import json
-import wave
 import zipfile
 
 import pytest
@@ -16,17 +15,14 @@ from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.character_package_import import extract_archive_safely
 from galgame2voice.services.character_voice_catalog import _stage_manifest_system_prompt
 from scripts.tools.character_packager import cmd_install, cmd_validate
+from tests.helpers.audio import write_test_wav
 
 MANIFEST = {"id": "alice", "name": "爱丽丝",
             "emotions": {"gentle": {"audio": "gentle.wav", "text": "こんにちは", "lang": "ja"}}}
 
 
 def _wav(path, seconds=4):
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(8000)
-        audio.writeframes(b"\x01\x00" * 8000 * seconds)
+    write_test_wav(path, duration_sec=seconds, sample_rate=8000, amplitude=1)
 
 
 def _package(tmp_path, manifest_bytes):
