@@ -99,14 +99,41 @@ async def _get_table_columns(conn: aiosqlite.Connection, table_name: str) -> set
 
 
 async def _add_column_if_missing(
-    conn: aiosqlite.Connection, table_name: str, column_name: str, column_type: str
+    conn: aiosqlite.Connection,
+    table_name: str,
+    column_name: str,
+    column_type: str,
+    *,
+    existing_columns: set[str] | None = None,
 ) -> bool:
     """Idempotently adds a column to a table if it does not already exist."""
-    existing = await _get_table_columns(conn, table_name)
+    existing = existing_columns if existing_columns is not None else await _get_table_columns(conn, table_name)
     if column_name not in existing:
         await conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type};")
+        existing.add(column_name)
         return True
     return False
+
+
+async def _ensure_table_columns(
+    conn: aiosqlite.Connection,
+    table_name: str,
+    columns: list[tuple[str, str]] | tuple[tuple[str, str], ...],
+    *,
+    column_cache: dict[str, set[str]] | None = None,
+) -> None:
+    """Idempotently ensures multiple columns exist on a table with a single PRAGMA table_info."""
+    if column_cache is not None:
+        existing = column_cache.get(table_name)
+        if existing is None:
+            existing = await _get_table_columns(conn, table_name)
+            column_cache[table_name] = existing
+    else:
+        existing = await _get_table_columns(conn, table_name)
+    for col_name, col_type in columns:
+        await _add_column_if_missing(
+            conn, table_name, col_name, col_type, existing_columns=existing
+        )
 
 
 def _read_console_token_file() -> str:
@@ -264,6 +291,10 @@ async def _migration_v1_base_schema(conn: aiosqlite.Connection) -> None:
     await conn.execute(f"CREATE TABLE IF NOT EXISTS user_memories {_USER_MEMORIES_TABLE_BODY};")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_user_memories_user_cat ON user_memories(user_id, category);")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_user_memories_char_key ON user_memories(character_id, fact_key);")
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_memories_user_char_updated "
+        "ON user_memories(user_id, character_id, updated_at DESC);"
+    )
 
     await conn.execute(f"CREATE TABLE IF NOT EXISTS character_affection {_CHARACTER_AFFECTION_TABLE_BODY};")
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_affection_user_char ON character_affection(user_id, character_id);")
@@ -363,38 +394,54 @@ async def _migration_v1_base_schema(conn: aiosqlite.Connection) -> None:
         """, (_initial_audio_retention_minutes(), encrypted_token))
 
 
-async def _migration_v2_columns(conn: aiosqlite.Connection) -> None:
+async def _migration_v2_columns(
+    conn: aiosqlite.Connection, column_cache: dict[str, set[str]] | None = None
+) -> None:
     """Migration 2: Ensure providers and voice_profiles tables have all required columns."""
-    for col, col_type in [
-        ("name", "TEXT NOT NULL DEFAULT ''"),
-        ("api_base_url", "TEXT NOT NULL DEFAULT ''"),
-        ("chat_model", "TEXT NOT NULL DEFAULT ''"),
-        ("stt_model", "TEXT NOT NULL DEFAULT ''"),
-        ("custom_headers", "TEXT NOT NULL DEFAULT '{}'"),
-    ]:
-        await _add_column_if_missing(conn, "providers", col, col_type)
+    await _ensure_table_columns(
+        conn,
+        "providers",
+        [
+            ("name", "TEXT NOT NULL DEFAULT ''"),
+            ("api_base_url", "TEXT NOT NULL DEFAULT ''"),
+            ("chat_model", "TEXT NOT NULL DEFAULT ''"),
+            ("stt_model", "TEXT NOT NULL DEFAULT ''"),
+            ("custom_headers", "TEXT NOT NULL DEFAULT '{}'"),
+        ],
+        column_cache=column_cache,
+    )
 
-    for col, col_type in [
-        ("description", "TEXT NOT NULL DEFAULT ''"),
-        ("system_prompt", "TEXT NOT NULL DEFAULT ''"),
-        ("prompt_lang", "TEXT NOT NULL DEFAULT 'ja'"),
-        ("text_lang", "TEXT NOT NULL DEFAULT 'ja'"),
-        ("ref_audio_path", "TEXT NOT NULL DEFAULT ''"),
-        ("prompt_text", "TEXT NOT NULL DEFAULT ''"),
-    ]:
-        await _add_column_if_missing(conn, "voice_profiles", col, col_type)
+    await _ensure_table_columns(
+        conn,
+        "voice_profiles",
+        [
+            ("description", "TEXT NOT NULL DEFAULT ''"),
+            ("system_prompt", "TEXT NOT NULL DEFAULT ''"),
+            ("prompt_lang", "TEXT NOT NULL DEFAULT 'ja'"),
+            ("text_lang", "TEXT NOT NULL DEFAULT 'ja'"),
+            ("ref_audio_path", "TEXT NOT NULL DEFAULT ''"),
+            ("prompt_text", "TEXT NOT NULL DEFAULT ''"),
+        ],
+        column_cache=column_cache,
+    )
 
 
-async def _migration_v3_security_and_indexes(conn: aiosqlite.Connection) -> None:
+async def _migration_v3_security_and_indexes(
+    conn: aiosqlite.Connection, column_cache: dict[str, set[str]] | None = None
+) -> None:
     """Migration 3: Settings security columns, memory uniqueness, and composite query indexes."""
-    for col, col_type in [
-        ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
-        ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
-        ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
-        ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
-        ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
-    ]:
-        await _add_column_if_missing(conn, "settings", col, col_type)
+    await _ensure_table_columns(
+        conn,
+        "settings",
+        [
+            ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
+            ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
+            ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
+        ],
+        column_cache=column_cache,
+    )
 
     # user_memories uniqueness cleanup and index
     try:
@@ -458,22 +505,37 @@ async def _migration_v4_prompts_and_self_healing(conn: aiosqlite.Connection) -> 
         pass
 
 
-async def _migration_v5_precision_and_column_integrity(conn: aiosqlite.Connection) -> None:
+async def _migration_v5_precision_and_column_integrity(
+    conn: aiosqlite.Connection, column_cache: dict[str, set[str]] | None = None
+) -> None:
     """Migration 5: Ensure settings table has inference_precision and all security/runtime columns."""
-    for col, col_type in [
-        ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
-        ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
-        ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
-        ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
-        ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
-    ]:
-        await _add_column_if_missing(conn, "settings", col, col_type)
+    await _ensure_table_columns(
+        conn,
+        "settings",
+        [
+            ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
+            ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
+            ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
+        ],
+        column_cache=column_cache,
+    )
 
 
-async def _migration_v6_session_titles_and_settings(conn: aiosqlite.Connection) -> None:
+async def _migration_v6_session_titles_and_settings(
+    conn: aiosqlite.Connection, column_cache: dict[str, set[str]] | None = None
+) -> None:
     """Migration 6: Ensure sessions table has title and settings_json columns."""
-    await _add_column_if_missing(conn, "sessions", "title", "TEXT NOT NULL DEFAULT ''")
-    await _add_column_if_missing(conn, "sessions", "settings_json", "TEXT DEFAULT NULL")
+    await _ensure_table_columns(
+        conn,
+        "sessions",
+        [
+            ("title", "TEXT NOT NULL DEFAULT ''"),
+            ("settings_json", "TEXT DEFAULT NULL"),
+        ],
+        column_cache=column_cache,
+    )
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_id_desc ON messages(session_id, id DESC);")
     except Exception as exc:
@@ -534,7 +596,11 @@ async def _migration_v7_legacy_character_fk_rebuild(conn: aiosqlite.Connection) 
                 ", ".join(spec.table for spec, _, _ in pending))
 
 
-async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
+async def run_schema_migrations(
+    conn: aiosqlite.Connection,
+    *,
+    _column_cache: dict[str, set[str]] | None = None,
+) -> int:
     """
     Executes SQLite schema migrations idempotently using PRAGMA user_version.
     Guarantees that databases upgrade safely without losing any user data.
@@ -546,18 +612,20 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
             "请使用对应的新版本程序，原数据已保留。"
         )
 
+    column_cache = _column_cache if _column_cache is not None else {}
+
     if current_version < 1:
         await _migration_v1_base_schema(conn)
         current_version = 1
         await set_schema_version(conn, 1)
 
     if current_version < 2:
-        await _migration_v2_columns(conn)
+        await _migration_v2_columns(conn, column_cache=column_cache)
         current_version = 2
         await set_schema_version(conn, 2)
 
     if current_version < 3:
-        await _migration_v3_security_and_indexes(conn)
+        await _migration_v3_security_and_indexes(conn, column_cache=column_cache)
         current_version = 3
         await set_schema_version(conn, 3)
 
@@ -567,12 +635,12 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
         await set_schema_version(conn, 4)
 
     if current_version < 5:
-        await _migration_v5_precision_and_column_integrity(conn)
+        await _migration_v5_precision_and_column_integrity(conn, column_cache=column_cache)
         current_version = 5
         await set_schema_version(conn, 5)
 
     if current_version < 6:
-        await _migration_v6_session_titles_and_settings(conn)
+        await _migration_v6_session_titles_and_settings(conn, column_cache=column_cache)
         current_version = 6
         await set_schema_version(conn, 6)
 
@@ -582,10 +650,27 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
         await set_schema_version(conn, 7)
 
     # Additive reply metadata: keep user_version compatible with older builds.
-    await _add_column_if_missing(conn, "messages", "lines_json", "TEXT DEFAULT NULL")
-    await _add_column_if_missing(conn, "messages", "reply_to_message_id", "INTEGER DEFAULT NULL")
-    await _add_column_if_missing(conn, "providers", "reasoning_effort", "TEXT DEFAULT NULL")
-    await _add_column_if_missing(conn, "voice_profiles", "package_id", "TEXT DEFAULT NULL")
+    await _ensure_table_columns(
+        conn,
+        "messages",
+        [
+            ("lines_json", "TEXT DEFAULT NULL"),
+            ("reply_to_message_id", "INTEGER DEFAULT NULL"),
+        ],
+        column_cache=column_cache,
+    )
+    await _ensure_table_columns(
+        conn,
+        "providers",
+        [("reasoning_effort", "TEXT DEFAULT NULL")],
+        column_cache=column_cache,
+    )
+    await _ensure_table_columns(
+        conn,
+        "voice_profiles",
+        [("package_id", "TEXT DEFAULT NULL")],
+        column_cache=column_cache,
+    )
     # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;
     # the voiced lines are always Japanese.
     await conn.execute(
@@ -599,30 +684,54 @@ async def run_schema_migrations(conn: aiosqlite.Connection) -> int:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:
         logger.debug("idx_messages_session_reply_to index creation skipped: %s", exc)
+    try:
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_user_memories_user_char_updated "
+            "ON user_memories(user_id, character_id, updated_at DESC);"
+        )
+    except Exception as exc:
+        logger.debug("idx_user_memories_user_char_updated index creation skipped: %s", exc)
     return current_version
 
 
 async def init_schema_and_seeds(conn: aiosqlite.Connection) -> None:
     """Create tables, indexes, apply schema version migrations, and guarantee credentials."""
     conn.row_factory = aiosqlite.Row
-    await run_schema_migrations(conn)
+    column_cache: dict[str, set[str]] = {}
+    await run_schema_migrations(conn, _column_cache=column_cache)
 
     # Always ensure settings columns exist even on existing databases with legacy schema history
-    for col, col_type in [
-        ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
-        ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
-        ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
-        ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
-        ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
-    ]:
-        await _add_column_if_missing(conn, "settings", col, col_type)
+    await _ensure_table_columns(
+        conn,
+        "settings",
+        [
+            ("inference_precision", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("telegram_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("telegram_admin_ids", "TEXT NOT NULL DEFAULT ''"),
+            ("allow_private_llm_endpoints", "INTEGER NOT NULL DEFAULT 0"),
+            ("stt_engine", "TEXT NOT NULL DEFAULT 'browser'"),
+        ],
+        column_cache=column_cache,
+    )
 
     # Always ensure sessions columns exist even on legacy databases
-    await _add_column_if_missing(conn, "sessions", "title", "TEXT NOT NULL DEFAULT ''")
-    await _add_column_if_missing(conn, "sessions", "settings_json", "TEXT DEFAULT NULL")
+    await _ensure_table_columns(
+        conn,
+        "sessions",
+        [
+            ("title", "TEXT NOT NULL DEFAULT ''"),
+            ("settings_json", "TEXT DEFAULT NULL"),
+        ],
+        column_cache=column_cache,
+    )
 
     # Composite query index for recent message history retrieval
-    await _add_column_if_missing(conn, "messages", "reply_to_message_id", "INTEGER DEFAULT NULL")
+    await _ensure_table_columns(
+        conn,
+        "messages",
+        [("reply_to_message_id", "INTEGER DEFAULT NULL")],
+        column_cache=column_cache,
+    )
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_id_desc ON messages(session_id, id DESC);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")

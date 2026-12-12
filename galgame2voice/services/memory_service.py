@@ -610,16 +610,32 @@ class MemoryService:
         async with get_db(self.db_path) as local_conn:
             return await _save_with_conn(local_conn)
 
-    def _calculate_overlap_score(self, prompt: str, fact_value: str, fact_key: str) -> float:
+    def _calculate_overlap_score(
+        self,
+        prompt: str,
+        fact_value: str,
+        fact_key: str,
+        *,
+        _prompt_lower: str | None = None,
+        _prompt_chars: set[str] | None = None,
+    ) -> float:
         """
         Calculates character-level and word overlap score between prompt and memory.
         Defensively handles empty strings, extreme lengths, and special characters.
         """
-        if not prompt or not fact_value or not isinstance(prompt, str) or not isinstance(fact_value, str):
+        if _prompt_lower is None:
+            if not prompt or not isinstance(prompt, str):
+                return 0.0
+            # Clamp extreme lengths to bounded window for security and fast execution
+            p_lower = prompt[:4000].lower()
+        else:
+            p_lower = _prompt_lower
+            if not p_lower:
+                return 0.0
+
+        if not fact_value or not isinstance(fact_value, str):
             return 0.0
 
-        # Clamp extreme lengths to bounded window for security and fast execution
-        p_lower = prompt[:4000].lower()
         v_lower = fact_value[:500].lower()
 
         # Exact substring match
@@ -631,7 +647,8 @@ class MemoryService:
         if not fact_chars:
             return 0.0
 
-        overlap_chars = fact_chars.intersection(set(p_lower))
+        prompt_chars = _prompt_chars if _prompt_chars is not None else set(p_lower)
+        overlap_chars = fact_chars.intersection(prompt_chars)
         char_score = len(overlap_chars) / len(fact_chars)
 
         # Keyword key match (must be non-empty after prefix stripping to avoid empty string matching everything)
@@ -685,43 +702,42 @@ class MemoryService:
                         loaded_ids.add(m.id)
             return memories
 
-        if conn is not None:
-            all_memories = await _load(conn)
-        else:
-            async with get_db(self.db_path) as local_conn:
-                all_memories = await _load(local_conn)
+        async def _retrieve_with_conn(db_conn: aiosqlite.Connection) -> list[UserMemoryResponse]:
+            all_memories = await _load(db_conn)
+            if not all_memories:
+                return []
 
-        if not all_memories:
-            return []
+            # 1. Separate Anchors from Contextual Memories
+            anchor_memories: list[UserMemoryResponse] = []
+            candidate_memories: list[UserMemoryResponse] = []
 
-        # 1. Separate Anchors from Contextual Memories
-        anchor_memories: list[UserMemoryResponse] = []
-        candidate_memories: list[UserMemoryResponse] = []
+            for m in all_memories:
+                if m.category in ("nickname", "identity") or m.fact_key in ("player_name", "occupation"):
+                    anchor_memories.append(m)
+                else:
+                    candidate_memories.append(m)
 
-        for m in all_memories:
-            if m.category in ("nickname", "identity") or m.fact_key in ("player_name", "occupation"):
-                anchor_memories.append(m)
-            else:
-                candidate_memories.append(m)
+            # 2. Score candidate memories
+            scored_candidates = self._score_candidate_memories(candidate_memories, safe_prompt, time.time())
 
-        # 2. Score candidate memories
-        scored_candidates = self._score_candidate_memories(candidate_memories, safe_prompt, time.time())
+            # 3. Combine anchors and top candidates up to safe_top_k
+            selected = self._select_top_memories(anchor_memories, scored_candidates, safe_top_k)
 
-        # 3. Combine anchors and top candidates up to safe_top_k
-        selected = self._select_top_memories(anchor_memories, scored_candidates, safe_top_k)
-
-        # 4. Asynchronously record recall timestamp & count (single batched transaction)
-        try:
+            # 4. Record recall timestamp & count in a single batched transaction
             selected_ids = [sel.id for sel in selected]
-            if conn is not None:
-                await crud.record_memory_recall_batch(conn, selected_ids)
-            else:
-                async with get_db(self.db_path) as local_conn:
-                    await crud.record_memory_recall_batch(local_conn, selected_ids)
-        except Exception as e:
-            logger.warning("Failed to record memory recall count for memory IDs %s: %s", selected_ids, e)
+            if selected_ids:
+                try:
+                    await crud.record_memory_recall_batch(db_conn, selected_ids)
+                except Exception as e:
+                    logger.warning("Failed to record memory recall count for memory IDs %s: %s", selected_ids, e)
 
-        return selected
+            return selected
+
+        if conn is not None:
+            return await _retrieve_with_conn(conn)
+
+        async with get_db(self.db_path) as local_conn:
+            return await _retrieve_with_conn(local_conn)
 
     def _score_candidate_memories(
         self,
@@ -730,9 +746,21 @@ class MemoryService:
         now_ts: float,
     ) -> list[tuple[float, UserMemoryResponse]]:
         """Scores candidate memories by composite overlap, recency, and confidence."""
+        p_lower = safe_prompt[:4000].lower() if isinstance(safe_prompt, str) and safe_prompt else ""
+        prompt_chars = set(p_lower) if p_lower else set()
         scored: list[tuple[float, UserMemoryResponse]] = []
         for m in candidate_memories:
-            overlap = self._calculate_overlap_score(safe_prompt, m.fact_value, m.fact_key)
+            overlap = (
+                self._calculate_overlap_score(
+                    safe_prompt,
+                    m.fact_value,
+                    m.fact_key,
+                    _prompt_lower=p_lower,
+                    _prompt_chars=prompt_chars,
+                )
+                if p_lower
+                else 0.0
+            )
             confidence = m.confidence
 
             # Recency factor

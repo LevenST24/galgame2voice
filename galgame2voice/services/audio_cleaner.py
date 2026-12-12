@@ -126,10 +126,9 @@ async def _clean_lru_cache_from_db(
     cur = await conn.execute(
         """
         SELECT cache_key, file_path FROM tts_cache_entries
-        WHERE datetime(last_accessed_at) < datetime(?)
-           OR last_accessed_at < ?;
+        WHERE last_accessed_at < ?;
         """,
-        (cutoff_iso, cutoff_iso),
+        (cutoff_iso,),
     )
     rows = await cur.fetchall()
     unlinked_keys = await asyncio.to_thread(_unlink_expired_cache_files, cache_dir, rows, protected_audio_names)
@@ -192,16 +191,15 @@ async def _fetch_protected_audio_names(conn: aiosqlite.Connection) -> set[str]:
 
 async def _purge_unlinked_cache_entries(conn: aiosqlite.Connection, unlinked_keys: list[str]) -> None:
     """Purges database records for unlinked cache files in batches."""
+    if not unlinked_keys:
+        return
     async with immediate_transaction(conn):
         for batch_idx in range(0, len(unlinked_keys), PURGE_BATCH_SIZE):
             batch = unlinked_keys[batch_idx:batch_idx + PURGE_BATCH_SIZE]
-            filenames = [f"{k}.wav" for k in batch]
-            all_params = batch + filenames + batch
-            p_batch = ",".join(["?"] * len(batch))
-            p_files = ",".join(["?"] * len(filenames))
+            placeholders = ",".join(["?"] * len(batch))
             await conn.execute(
-                f"DELETE FROM tts_cache_entries WHERE cache_key IN ({p_batch}) OR audio_filename IN ({p_files}) OR audio_filename IN ({p_batch});",
-                all_params,
+                f"DELETE FROM tts_cache_entries WHERE cache_key IN ({placeholders});",
+                batch,
             )
 
 

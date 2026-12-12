@@ -6,8 +6,10 @@ into model-ready ChatMessage lists.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any
 import aiosqlite
@@ -57,13 +59,15 @@ async def _resolve_context_voice_profile(
 
 
 _ACTING_MENU_CACHE: dict[tuple[Any, ...], dict | None] = {}
+_ACTING_MENU_CACHE_LOCK = threading.Lock()
 _ACTING_MENU_CACHE_MAX = 256
 _MISSING = object()
 
 
 def clear_acting_menu_cache() -> None:
     """Clears cached acting menus."""
-    _ACTING_MENU_CACHE.clear()
+    with _ACTING_MENU_CACHE_LOCK:
+        _ACTING_MENU_CACHE.clear()
 
 
 def _dir_file_names(path: str | os.PathLike[str]) -> tuple[str, ...]:
@@ -109,7 +113,8 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
         portrait_dir = package.folder / "portrait"
         cache_key = _portrait_menu_cache_key(portrait_dir, outfit)
         if cache_key is not None:
-            cached = _ACTING_MENU_CACHE.get(cache_key, _MISSING)
+            with _ACTING_MENU_CACHE_LOCK:
+                cached = _ACTING_MENU_CACHE.get(cache_key, _MISSING)
             if cached is not _MISSING:
                 return cached
         portrait = load_portrait_manifest(portrait_dir)
@@ -118,9 +123,10 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
         return None
     menu = build_acting_menu(portrait, outfit)
     if cache_key is not None:
-        if len(_ACTING_MENU_CACHE) >= _ACTING_MENU_CACHE_MAX:
-            _ACTING_MENU_CACHE.pop(next(iter(_ACTING_MENU_CACHE)))
-        _ACTING_MENU_CACHE[cache_key] = menu
+        with _ACTING_MENU_CACHE_LOCK:
+            if len(_ACTING_MENU_CACHE) >= _ACTING_MENU_CACHE_MAX and cache_key not in _ACTING_MENU_CACHE:
+                _ACTING_MENU_CACHE.pop(next(iter(_ACTING_MENU_CACHE)), None)
+            _ACTING_MENU_CACHE[cache_key] = menu
     return menu
 
 
@@ -169,6 +175,7 @@ async def build_chat_context(
     session: Any | None = None,
     reply_format: str = "lines",
     outfit: str | None = None,
+    db_settings: Any | None = None,
 ) -> BuiltContext:
     """
     Builds the complete message history and prompt context for LLM execution:
@@ -198,7 +205,7 @@ async def build_chat_context(
 
     char_name = character_name or (active_profile.name if active_profile else "Character")
 
-    menu = _build_acting_menu(char_name, outfit)
+    menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
@@ -206,8 +213,11 @@ async def build_chat_context(
         f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract
     )
 
-    settings_raw = await crud.get_settings_raw(conn)
-    max_history = max_history_override or settings_raw.max_history_messages
+    if max_history_override:
+        max_history = max_history_override
+    else:
+        settings_raw = db_settings if db_settings is not None else await crud.get_settings_raw(conn)
+        max_history = settings_raw.max_history_messages
 
     user_id = session.user_id if session and session.user_id else "default_user"
     profile_id = active_profile.id if active_profile else 1

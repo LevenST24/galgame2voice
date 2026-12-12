@@ -157,7 +157,14 @@ class ChatService:
         outfit: str | None = None,
     ) -> tuple[BaseLLMAdapter, str, str, list[ChatMessage]]:
         """Resolves active LLM adapter, model name, provider ID, and prepared chat messages."""
-        res = await self._get_active_llm_adapter(conn=conn, provider_id=provider_id)
+        db_settings: Any | None = None
+        if getattr(self._get_active_llm_adapter, "__func__", None) is _DEFAULT_GET_ACTIVE_LLM_ADAPTER:
+            db_settings = await crud.get_settings_raw(conn)
+            res = await self._get_active_llm_adapter(
+                conn=conn, provider_id=provider_id, db_settings=db_settings
+            )
+        else:
+            res = await self._get_active_llm_adapter(conn=conn, provider_id=provider_id)
         adapter, model_name, actual_provider_id = await self._resolve_adapter_triple(
             res, conn, provider_id
         )
@@ -172,15 +179,21 @@ class ChatService:
             session=session,
             outfit=outfit,
             reply_format="lines",
+            db_settings=db_settings,
         )
         return adapter, model_name, actual_provider_id, messages
 
-    async def _get_active_llm_adapter(self, conn: aiosqlite.Connection | None = None, provider_id: str | None = None) -> tuple[BaseLLMAdapter, str, str]:
+    async def _get_active_llm_adapter(
+        self,
+        conn: aiosqlite.Connection | None = None,
+        provider_id: str | None = None,
+        db_settings: Any | None = None,
+    ) -> tuple[BaseLLMAdapter, str, str]:
         """
         Loads the configured or requested LLM adapter, target chat model, and resolved provider ID from DB.
         """
         async def _fetch(active_conn: aiosqlite.Connection) -> tuple[BaseLLMAdapter, str, str]:
-            settings = await crud.get_settings_raw(active_conn)
+            settings = db_settings if db_settings is not None else await crud.get_settings_raw(active_conn)
             allow_private = bool(getattr(settings, "allow_private_llm_endpoints", False))
             if provider_id:
                 provider = await crud.get_provider_raw(active_conn, provider_id)
@@ -226,6 +239,7 @@ class ChatService:
         session: Any | None = None,
         reply_format: str = "lines",
         outfit: str | None = None,
+        db_settings: Any | None = None,
     ) -> list[ChatMessage]:
         """
         Constructs system prompt and conversation history messages for LLM using SessionManager.
@@ -244,6 +258,7 @@ class ChatService:
             session=session,
             outfit=outfit,
             reply_format="lines",
+            db_settings=db_settings,
         )
 
     def _concat_wav_files(
@@ -413,16 +428,6 @@ class ChatService:
                             _require_existing_session, resend,
                         )
 
-                    # Init the character affection record in a background task (off the TTFT path)
-                    async def _bg_affection_init() -> None:
-                        try:
-                            async with get_db(self.db_path) as conn_bg:
-                                await crud.get_or_create_character_affection(
-                                    conn_bg, user_id=user_id, character_id=profile_id or 1
-                                )
-                        except Exception as exc:
-                            logger.debug("Failed background affection record init: %s", exc)
-
                     (
                         adapter,
                         model_name,
@@ -441,7 +446,6 @@ class ChatService:
                         outfit=outfit,
                         reply_format="lines",
                     )
-                    self._spawn_background(_bg_affection_init())
 
             if existing_reply is not None:
                 yield {
@@ -527,6 +531,9 @@ class ChatService:
                 # The request scope may be cancelled; the prune still has to land.
                 with CancelScope(shield=True):
                     await self._prune_orphaned_user_message(getattr(user_msg, "id", None))
+
+
+_DEFAULT_GET_ACTIVE_LLM_ADAPTER = ChatService._get_active_llm_adapter
 
 
 __all__ = [
