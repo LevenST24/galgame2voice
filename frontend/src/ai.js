@@ -26,10 +26,11 @@ function formatChatErrorPayload(data, fallback, receivedReply = false) {
   const action = pickText(data.action_zh);
   if (summary && action) {
     if (!receivedReply) return `${summary}：${action}`;
-    // Saved lines are not resent from the stage. Rewrite only a step that says
-    // 「重新发送」. A retryable rate limit or billing note must keep its own next step.
+    // Saved lines are not resent. Rewrite only a step that says 「重新发送」; a toast shown
+    // while the kept lines are read has no 「继续」 button to name. A retryable rate limit
+    // or billing note must keep its own next step.
     const nextStep = /重新发送/.test(action)
-      ? '点「继续」即可回到对话继续输入。'
+      ? '直接输入下一句即可继续对话。'
       : action;
     return `${summary}。${KEPT_LINES}${nextStep}`;
   }

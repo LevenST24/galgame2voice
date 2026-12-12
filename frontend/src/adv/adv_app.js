@@ -18,6 +18,8 @@ import { requestJson } from '../request.js';
 import { needsModelSettings, showToast } from '../ui.js';
 
 const MAX_TIMELINE_TURNS = 5;
+// Errors the server sends only after the lines it kept are voiced (its truncation errors).
+const KEPT_LINES_ERRORS = new Set(['stream_truncated_on_length', 'stream_incomplete', 'stream_truncated_content_filtered']);
 
 export function formatTurnTimelineEntry(entry) {
   const fmt = v => (v != null && Number.isFinite(v) ? `${Math.round(v)}ms` : '--');
@@ -1171,9 +1173,10 @@ export function mountAdv(dom, deps) {
         syncTelemetryPerfSummary();
       }
     }
-    // A reply cut at 最大生成长度 keeps its complete lines and their voice. Let the player
-    // read them out; the page's toast carries the length message instead of the stage.
-    const keepsReading = kind === 'error' && event.kind === 'stream_truncated_on_length'
+    // A reply cut short (最大生成长度, a dropped model connection, a content filter) keeps its
+    // complete lines and their voice; the server holds the error until they are voiced. Let
+    // the player read them out; the page's toast carries the message instead of the stage.
+    const keepsReading = kind === 'error' && KEPT_LINES_ERRORS.has(event.kind)
       && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
     player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
     if (kind !== 'done' && !keepsReading) stopStageReplay();
