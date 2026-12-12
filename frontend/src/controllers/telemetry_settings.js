@@ -165,6 +165,10 @@ class TelemetrySettingsController {
     this.startError = status.state === 'failed' || status.state === 'checking' ? status : null;
   }
 
+  clearStartError() {
+    this.startError = null;
+  }
+
   _applyEngineStatus(status = {}) {
     if (this.disposed) return;
     const wasDown = this.lastEngineState != null && this.lastEngineState !== 'ready';

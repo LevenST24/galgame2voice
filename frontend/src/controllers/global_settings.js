@@ -259,7 +259,11 @@ export function initGlobalSettings(dom, callbacks = {}) {
   engineDirectory = initEngineDirectory(
     _dom,
     showToast,
-    () => _callbacks.onSovitsDirectorySaved?.(),
+    () => {
+      // A start refused for the old folder no longer applies once a folder is saved.
+      telemetryController?.clearStartError();
+      _callbacks.onSovitsDirectorySaved?.();
+    },
     () => goToDashboardTab({ focusRestart: true }),
   );
 
