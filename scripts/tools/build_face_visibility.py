@@ -35,7 +35,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--index",
-        default=r"E:\galgame2voice\characters\四季夏目\portrait\expressions.json",
+        type=Path,
+        required=True,
+        help="角色包 portrait/expressions.json 路径",
     )
     ap.add_argument("--top", type=int, default=6, help="每个情绪池内保留几个最有视觉反差的邻居")
     args = ap.parse_args()
@@ -84,8 +86,10 @@ def main() -> None:
     # largest vs smallest contrast neighbour.
     sample = next(iter(visibility.values()), {}).get("tsundere", {})
     for fid, neighbours in list(sample.items())[:4]:
-        best = neighbours[0] if neighbours else None
-        worst = neighbours[-1] if neighbours else None
+        if not neighbours:
+            continue
+        best = neighbours[0]
+        worst = neighbours[-1]
         print(
             f"  tsundere {fid}: 最大反差 -> {best['id']} ({best['delta']:.1%}) | "
             f"最小反差 -> {worst['id']} ({worst['delta']:.1%})"

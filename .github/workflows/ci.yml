@@ -57,8 +57,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Run frontend tests
         if: matrix.python-version == '3.12'
@@ -81,14 +79,14 @@ jobs:
         env:
           GALGAME2VOICE_RATE_LIMIT_DISABLED: "1"
 
+      # Every @pytest.mark.serial test also carries @pytest.mark.wall_clock and is
+      # skipped under --cov (tests/conftest.py); they still run on the 3.10 and test-linux legs.
       - name: Run test suite with coverage
         if: matrix.python-version == '3.12'
         shell: pwsh
         run: |
           uv run pytest -q -n auto --dist loadfile -m "not serial" --cov=galgame2voice --cov-report=
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv run pytest -q -m serial --basetemp=.local/cache/pytest-basetemp-serial --cov=galgame2voice --cov-append --cov-report=
-          if ($LASTEXITCODE -notin @(0, 5)) { exit $LASTEXITCODE }
           uv run coverage report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run coverage xml
@@ -162,8 +160,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Frontend dependency audit
         working-directory: frontend
@@ -174,11 +170,17 @@ jobs:
         run: |
           npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
           node -e '
-            const report = require(process.argv[1]);
+            const fs = require("fs");
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (report.error || !report.vulnerabilities || typeof report.vulnerabilities !== "object" || Array.isArray(report.vulnerabilities)) {
+              const detail = report.error ? (report.error.summary || report.error.code || JSON.stringify(report.error)) : "missing vulnerabilities object";
+              console.error(`npm audit failed to produce a valid report: ${detail}`);
+              process.exit(1);
+            }
             const allow = new Set(["GHSA-fc5q-39xc-vjpf"]);
-            const bad = Object.entries(report.vulnerabilities || {}).flatMap(([name, v]) =>
-              v.via.filter((x) => typeof x === "object" && ["high", "critical"].includes(x.severity)
-                && !allow.has(x.url.split("/").pop())).map((x) => `${name}: ${x.title} ${x.url}`));
+            const bad = Object.entries(report.vulnerabilities).flatMap(([name, v]) =>
+              (Array.isArray(v.via) ? v.via : []).filter((x) => typeof x === "object" && x !== null && ["high", "critical"].includes(x.severity)
+                && !allow.has(String(x.url || "").split("/").pop())).map((x) => `${name}: ${x.title} ${x.url}`));
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
             console.log("npm audit: no high or critical advisory outside the allowlist");
           ' "$RUNNER_TEMP/npm-audit.json"

@@ -90,4 +90,5 @@ cache_dir = ".local/cache/mypy"
 python_version = "3.10"
 ignore_missing_imports = true
 check_untyped_defs = false
+explicit_package_bases = true
 
