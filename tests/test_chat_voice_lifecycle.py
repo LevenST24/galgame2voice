@@ -12,7 +12,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.voice_manager import VoiceManager
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 @pytest.fixture

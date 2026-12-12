@@ -1,5 +1,6 @@
 """Within one message, a later statement about the same thing replaces the earlier one,
 so the character remembers what the player said last."""
+from contextlib import closing
 import sqlite3
 
 import pytest
@@ -11,10 +12,8 @@ from galgame2voice.services.memory_service import MemoryService
 
 @pytest.fixture
 def service(isolate_test_database):
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute("INSERT OR IGNORE INTO voice_profiles (id, name, ref_audio_path, prompt_text) VALUES (1, '夏目', 'a.wav', 't')")
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO voice_profiles (id, name, ref_audio_path, prompt_text) VALUES (1, '夏目', 'a.wav', 't')")
     return MemoryService(db_path=isolate_test_database)
 
 

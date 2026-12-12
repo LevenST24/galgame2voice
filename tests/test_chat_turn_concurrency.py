@@ -13,7 +13,7 @@ from galgame2voice.database.session import get_db, init_db
 from galgame2voice.routers.chat import ChatRequest, chat_stream_endpoint, set_chat_service
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.voice_manager import VoiceManager
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 BOTH_TURNS = [("user", "A"), ("assistant", "answer to A"), ("user", "B"), ("assistant", "answer to B")]
 

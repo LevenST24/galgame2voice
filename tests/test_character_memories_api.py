@@ -1,5 +1,6 @@
 """The memory tab's list and delete endpoints, checked against the prompt chat actually builds."""
 
+from contextlib import closing
 import sqlite3
 
 import pytest
@@ -15,15 +16,13 @@ from galgame2voice.services.session_manager import SessionManager
 
 @pytest.fixture
 async def client(isolate_test_database):
-    conn = sqlite3.connect(isolate_test_database)
-    for pid, name in ((1, "芳乃"), (2, "夏目")):
-        conn.execute(
-            "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path,"
-            " prompt_text, is_default) VALUES (?, ?, 'a.ckpt', 'a.pth', 'a.wav', 'テスト', ?);",
-            (pid, name, int(pid == 1)),
-        )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        for pid, name in ((1, "芳乃"), (2, "夏目")):
+            conn.execute(
+                "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path,"
+                " prompt_text, is_default) VALUES (?, ?, 'a.ckpt', 'a.pth', 'a.wav', 'テスト', ?);",
+                (pid, name, int(pid == 1)),
+            )
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://127.0.0.1:8080") as c:
         yield c
 

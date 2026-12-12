@@ -107,7 +107,7 @@ class TestYamlPrecisionSync:
         data_dir = tmp_path / "data"
         data_dir.mkdir(parents=True)
         db_file = data_dir / "galgame2voice.db"
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn, conn:
             conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, inference_precision TEXT);")
             conn.execute("INSERT INTO settings (id, inference_precision) VALUES (1, ?);", (precision,))
         return db_file
@@ -134,7 +134,7 @@ class TestYamlPrecisionSync:
         assert read_db_precision(tmp_path) == "fp32"
 
         # Update DB to fp16
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn, conn:
             conn.execute("UPDATE settings SET inference_precision = 'fp16' WHERE id = 1;")
         assert read_db_precision(tmp_path) == "fp16"
 
@@ -170,7 +170,7 @@ class TestYamlPrecisionSync:
 
         # 4. Cache source detection for CPU
         write_precision_cache(tmp_path, str(tmp_path), is_half=False, device="cpu")
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn, conn:
             conn.execute("UPDATE settings SET inference_precision = 'auto' WHERE id = 1;")
 
         assert resolve_initial_device_and_half(tmp_path, tmp_path) == ("cpu", False, "cache")
@@ -801,9 +801,6 @@ class TestProbeSynthCustomVoiceFallback:
         import sqlite3
 
         db_file = self._setup_probe_env(tmp_path, monkeypatch)
-        conn = sqlite3.connect(str(db_file))
-        try:
+        with closing(sqlite3.connect(str(db_file))) as conn:
             conn.execute("BEGIN EXCLUSIVE;")
             assert run_server._probe_synth_peak("127.0.0.1", 9999) is None
-        finally:
-            conn.close()

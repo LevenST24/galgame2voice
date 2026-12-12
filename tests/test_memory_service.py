@@ -4,6 +4,9 @@ Covers heuristic fact extraction, SQLite persistence & upsert deduplication,
 dynamic composite relevance scoring, top-K RAG retrieval, and prompt injection.
 """
 
+from contextlib import closing
+import sqlite3
+
 import pytest
 from galgame2voice.database import crud
 from galgame2voice.database.models import UserMemoryCreate, UserMemoryResponse
@@ -14,14 +17,11 @@ from galgame2voice.services.session_manager import SessionManager
 
 @pytest.fixture
 def memory_service(isolate_test_database):
-    import sqlite3
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute(
-        "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
-        "VALUES (1, 'default_char', 'default.ckpt', 'default.pth', 'default.wav', 'テスト', 1);"
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
+            "VALUES (1, 'default_char', 'default.ckpt', 'default.pth', 'default.wav', 'テスト', 1);"
+        )
     return MemoryService(db_path=isolate_test_database)
 
 

@@ -1,8 +1,6 @@
 import asyncio
 import json
 import re
-import struct
-import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +23,7 @@ from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.voice_resolver import VoiceProfileResolver, get_voice_resolver
 from galgame2voice.utils.path_guard import resolve_existing_audio_path
+from tests.helpers.audio import write_test_wav
 from tests.test_character_identity import install
 
 NO_VOICE = "尚未配置角色包或参考音频，请在「设置中心 → 角色与会话」导入角色包或创建自定义音色后重试。"
@@ -32,26 +31,18 @@ SHIKI_GENTLE = "四季夏目、よろしくお願いします。（gentle）"
 
 
 def _create_wav(path: Path, duration_sec: float = 4.0, sample_rate: int = 16000, freq: int = 440) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    step = max(1, sample_rate // (freq * 2))
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sample_rate)
-        w.writeframes(b"".join(
-            struct.pack("<h", 2000 if (i // step) % 2 == 0 else -2000) for i in range(int(sample_rate * duration_sec))
-        ))
-    return path
+    return write_test_wav(
+        path,
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=2000,
+        waveform="square",
+        half_period=max(1, sample_rate // (freq * 2)),
+    )
 
 
 def _write_wav(path: Path, seconds: int = 1) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(8000)
-        w.writeframes(b"\x01\x00" * 8000 * seconds)
-    return path
+    return write_test_wav(path, duration_sec=seconds, sample_rate=8000, amplitude=1)
 
 
 def _make_package(char_dir: Path, name: str, emotions: dict, *, gpt_name="char.ckpt", sovits_name="char.pth",

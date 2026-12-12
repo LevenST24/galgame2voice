@@ -1,5 +1,6 @@
 """Long-term memory keeps the right facts: names, opposite preferences, old anchors and stages."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 import sqlite3
 
@@ -13,13 +14,11 @@ from galgame2voice.services.memory_service import MemoryService
 
 @pytest.fixture
 def memory_service(isolate_test_database):
-    conn = sqlite3.connect(isolate_test_database)
-    conn.execute(
-        "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
-        "VALUES (1, 'default_char', 'default.ckpt', 'default.pth', 'default.wav', 'テスト', 1);"
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(isolate_test_database)) as conn, conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO voice_profiles (id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text, is_default) "
+            "VALUES (1, 'default_char', 'default.ckpt', 'default.pth', 'default.wav', 'テスト', 1);"
+        )
     return MemoryService(db_path=isolate_test_database)
 
 

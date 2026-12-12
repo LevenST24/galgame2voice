@@ -1,6 +1,7 @@
 """Multi-turn session memory, history truncation, session isolation and prompt templates."""
 
 import asyncio
+from contextlib import closing
 import sqlite3
 
 import pytest
@@ -143,23 +144,22 @@ async def test_high_concurrency_multi_session_burst(temp_db_path):
 def messages_table_db(tmp_path):
     """messages + sessions only, so SessionManager uses the production messages table."""
     path = str(tmp_path / "test_messages_table.db")
-    conn = sqlite3.connect(path)
-    conn.executescript("""
-        PRAGMA journal_mode = WAL;
-        PRAGMA foreign_keys = ON;
-        CREATE TABLE sessions (
-            id TEXT PRIMARY KEY, channel TEXT NOT NULL, user_id TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL,
-            content_chinese TEXT, content_japanese TEXT, audio_url TEXT, latency_ms INTEGER DEFAULT 0,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-        );
-    """)
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript("""
+            PRAGMA journal_mode = WAL;
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, channel TEXT NOT NULL, user_id TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL,
+                content_chinese TEXT, content_japanese TEXT, audio_url TEXT, latency_ms INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+        """)
+        conn.commit()
     return path
 
 

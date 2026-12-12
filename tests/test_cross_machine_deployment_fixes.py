@@ -1,7 +1,5 @@
 """Cross-machine deployment: nested engine discovery, reference fallback, path healing and preflight."""
 
-import struct
-import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,16 +14,18 @@ from scripts.run_server import (
     build_gpt_sovits_env,
     check_python_environment,
 )
+from tests.helpers.audio import write_test_wav
 
 
 def create_synthetic_wav(path: Path, duration_sec: float, sample_rate: int = 16000) -> Path:
-    n_frames = int(sample_rate * duration_sec)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sample_rate)
-        w.writeframes(b"".join(struct.pack("<h", 2000 if (i // 80) % 2 == 0 else -2000) for i in range(n_frames)))
-    return path
+    return write_test_wav(
+        path,
+        duration_sec=duration_sec,
+        sample_rate=sample_rate,
+        amplitude=2000,
+        waveform="square",
+        half_period=80,
+    )
 
 
 @pytest.fixture
