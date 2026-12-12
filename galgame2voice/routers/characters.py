@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from galgame2voice.database import crud
-from galgame2voice.database.session import get_db
+from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.routers.common import validate_user_id
 from galgame2voice.security.media_urls import (
     get_media_signing_key,
@@ -34,6 +34,11 @@ from galgame2voice.services.portrait_manifest import (
     load_portrait_manifest,
 )
 from galgame2voice.services.voice_manager import get_voice_manager
+from galgame2voice.services.voice_resolver import (
+    VoiceContextChangedError,
+    VoiceContextUnavailableError,
+    get_voice_resolver,
+)
 from galgame2voice.utils.logger import sanitize_error_detail
 
 logger = logging.getLogger("galgame2voice.routers.characters")
@@ -53,52 +58,90 @@ async def _get_voice_profile_or_404(conn: aiosqlite.Connection, character_id: in
     return prof
 
 
+async def _get_character_name_or_404(character_id: int) -> str:
+    """Resolves character_id -> voice profile name via VoiceProfileResolver cache, raising 404 if missing."""
+    if character_id < 1:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Character with ID {character_id} not found",
+        )
+    try:
+        ctx = await get_voice_resolver().resolve_context(
+            db_path=get_database_path(),
+            profile_id=character_id,
+        )
+    except (VoiceContextChangedError, VoiceContextUnavailableError):
+        async with get_db() as conn:
+            prof = await _get_voice_profile_or_404(conn, character_id)
+            return prof.name
+    if ctx is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Character with ID {character_id} not found",
+        )
+    return ctx.name
+
+
 def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) -> None:
     """把立绘清单里 sprites 和 v3 layers 的 file 路径改写为签名媒体 URL（密钥不可用时回退为旧版文件接口 URL）。"""
     sprites = data.get("sprites") or {}
     if not isinstance(sprites, dict):
         return
-    for costume_id, faces in sprites.items():
-        if not isinstance(faces, dict):
-            continue
-        for _face_key, sprite in faces.items():
-            if isinstance(sprite, dict) and "file" in sprite:
-                file_name = str(sprite["file"]).rsplit("/", 1)[-1]
-                v = None
-                try:
-                    info = (root / costume_id / file_name).stat()
-                    v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
-                except OSError:
-                    pass
+    signing_key = get_media_signing_key()
+    if sprites:
+        rewritten_sprites: dict[str, Any] = {}
+        for costume_id, faces in sprites.items():
+            if not isinstance(faces, dict):
+                rewritten_sprites[costume_id] = faces
+                continue
+            rewritten_faces: dict[str, Any] = {}
+            for face_key, sprite in faces.items():
+                if isinstance(sprite, dict) and "file" in sprite:
+                    sprite_copy = dict(sprite)
+                    file_name = str(sprite_copy["file"]).rsplit("/", 1)[-1]
+                    v = None
+                    try:
+                        info = (root / costume_id / file_name).stat()
+                        v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
+                    except OSError:
+                        pass
 
-                signing_key = get_media_signing_key()
-                if signing_key is None:
-                    url = (
-                        f"/api/characters/{character_id}/portrait/file/"
-                        f"{quote(costume_id, safe='')}/{quote(file_name, safe='')}"
-                    )
-                    if v:
-                        url += f"?v={v}"
-                    sprite["file"] = url
+                    if signing_key is None:
+                        url = (
+                            f"/api/characters/{character_id}/portrait/file/"
+                            f"{quote(costume_id, safe='')}/{quote(file_name, safe='')}"
+                        )
+                        if v:
+                            url += f"?v={v}"
+                        sprite_copy["file"] = url
+                    else:
+                        media_path = (
+                            f"/api/media/portrait/{character_id}/"
+                            f"{quote(costume_id, safe='')}/{quote(file_name, safe='')}"
+                        )
+                        sprite_copy["file"] = sign_media_url(media_path, v=v)
+                    rewritten_faces[face_key] = sprite_copy
                 else:
-                    media_path = (
-                        f"/api/media/portrait/{character_id}/"
-                        f"{quote(costume_id, safe='')}/{quote(file_name, safe='')}"
-                    )
-                    sprite["file"] = sign_media_url(media_path, v=v)
+                    rewritten_faces[face_key] = sprite
+            rewritten_sprites[costume_id] = rewritten_faces
+        data["sprites"] = rewritten_sprites
 
     legacy = data.get("legacy")
     if isinstance(legacy, dict):
-        _rewrite_sprite_urls(legacy, character_id, root)
+        legacy_copy = dict(legacy)
+        _rewrite_sprite_urls(legacy_copy, character_id, root)
+        data["legacy"] = legacy_copy
 
     layers = data.get("layers") or {}
-    if isinstance(layers, dict):
-        signing_key = get_media_signing_key()
-        for layer in layers.values():
+    if isinstance(layers, dict) and layers:
+        rewritten_layers: dict[str, Any] = {}
+        for layer_key, layer in layers.items():
             if not isinstance(layer, dict) or "file" not in layer:
+                rewritten_layers[layer_key] = layer
                 continue
-            raw_file = layer["file"]
-            canvas = layer["canvas"]
+            layer_copy = dict(layer)
+            raw_file = layer_copy["file"]
+            canvas = layer_copy["canvas"]
             file_name = raw_file.rsplit("/", 1)[-1]
             v = None
             try:
@@ -113,13 +156,15 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
                 )
                 if v:
                     url += f"?v={v}"
-                layer["file"] = url
+                layer_copy["file"] = url
             else:
                 media_path = (
                     f"/api/media/portrait/{character_id}/layers/"
                     f"{quote(canvas, safe='')}/{quote(file_name, safe='')}"
                 )
-                layer["file"] = sign_media_url(media_path, v=v)
+                layer_copy["file"] = sign_media_url(media_path, v=v)
+            rewritten_layers[layer_key] = layer_copy
+        data["layers"] = rewritten_layers
 
 
 def _resolve_character_portrait(char_name: str, character_id: int | None = None) -> dict[str, Any] | None:
@@ -152,6 +197,17 @@ class CharacterSwitchRequest(BaseModel):
     force: bool = False
 
 
+def _resolve_character_list_metadata(
+    profiles: list[Any],
+) -> tuple[list[tuple[str | None, dict[str, Any] | None]], str | None]:
+    """Resolves character works and portraits off the event loop in a single worker call."""
+    resolved = [
+        (get_character_work(prof.name), _resolve_character_portrait(prof.name, prof.id))
+        for prof in profiles
+    ]
+    return resolved, get_character_manager().catalog_warning
+
+
 @router.get(
     "",
     summary="List Characters",
@@ -162,8 +218,8 @@ async def list_characters(
 ) -> dict[str, Any]:
     clean_user = validate_user_id(user_id)
 
-    async with get_db() as conn:
-        try:
+    try:
+        async with get_db() as conn:
             profiles = await crud.list_voice_profiles(conn)
             active_profile = await crud.get_active_voice_profile(conn)
             active_id = active_profile.id if active_profile else (profiles[0].id if profiles else None)
@@ -173,34 +229,36 @@ async def list_characters(
                 conn, user_id=clean_user, profile_ids=profile_ids
             )
 
-            results = []
-            for prof in profiles:
-                affection = affections_by_id.get(prof.id)
-                results.append({
-                    "id": prof.id,
-                    "name": prof.name,
-                    "description": prof.description,
-                    "work": get_character_work(prof.name),
-                    "is_active": (prof.id == active_id),
-                    "is_default": prof.is_default,
-                    "prompt_lang": prof.prompt_lang,
-                    "text_lang": prof.text_lang,
-                    "affection": affection.model_dump() if affection else None,
-                    "portrait": _resolve_character_portrait(prof.name, prof.id),
-                })
+        resolved_meta, catalog_warning = await asyncio.to_thread(_resolve_character_list_metadata, profiles)
 
-            return {
-                "characters": results,
-                "active_character_id": active_id,
-                "total": len(results),
-                "catalog_warning": get_character_manager().catalog_warning,
-            }
-        except Exception as exc:
-            safe_err = sanitize_error_detail(exc)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to list characters: {safe_err}",
-            ) from exc
+        results = []
+        for prof, (work, portrait) in zip(profiles, resolved_meta, strict=True):
+            affection = affections_by_id.get(prof.id)
+            results.append({
+                "id": prof.id,
+                "name": prof.name,
+                "description": prof.description,
+                "work": work,
+                "is_active": (prof.id == active_id),
+                "is_default": prof.is_default,
+                "prompt_lang": prof.prompt_lang,
+                "text_lang": prof.text_lang,
+                "affection": affection.model_dump() if affection else None,
+                "portrait": portrait,
+            })
+
+        return {
+            "characters": results,
+            "active_character_id": active_id,
+            "total": len(results),
+            "catalog_warning": catalog_warning,
+        }
+    except Exception as exc:
+        safe_err = sanitize_error_detail(exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to list characters: {safe_err}",
+        ) from exc
 
 
 @router.post(
@@ -344,12 +402,11 @@ async def delete_character_memory_endpoint(
     description="Returns available standing CG sprites, outfits, emotions and coordinates.",
 )
 async def get_character_portrait(character_id: int) -> dict[str, Any]:
-    async with get_db() as conn:
-        prof = await _get_voice_profile_or_404(conn, character_id)
-        portrait = _resolve_character_portrait(prof.name, character_id)
-        if not portrait:
-            return {"enabled": False, "message": "No standing CG portrait available for this character"}
-        return {"enabled": True, **portrait}
+    prof_name = await _get_character_name_or_404(character_id)
+    portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id)
+    if not portrait:
+        return {"enabled": False, "message": "No standing CG portrait available for this character"}
+    return {"enabled": True, **portrait}
 
 
 _PORTRAIT_IMAGE_MEDIA_TYPES = {
@@ -380,11 +437,10 @@ async def get_character_portrait_file(character_id: int, costume: str, file_name
     if media_type is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
 
-    async with get_db() as conn:
-        prof = await _get_voice_profile_or_404(conn, character_id)
+    prof_name = await _get_character_name_or_404(character_id)
 
     mgr = get_character_manager()
-    pkg = mgr.get_character(prof.name)
+    pkg = mgr.get_character(prof_name)
     if pkg is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
@@ -474,11 +530,10 @@ async def get_media_portrait(
     if character_id < 1:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character not found")
 
-    async with get_db() as conn:
-        prof = await _get_voice_profile_or_404(conn, character_id)
+    prof_name = await _get_character_name_or_404(character_id)
 
     mgr = get_character_manager()
-    pkg = mgr.get_character(prof.name)
+    pkg = mgr.get_character(prof_name)
     if pkg is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
@@ -517,9 +572,8 @@ def _validate_layer_segments(request: Request, canvas: str, file_name: str) -> t
 async def _resolve_layer_file(character_id: int, canvas: str, file_name: str) -> Path:
     if character_id < 1:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character not found")
-    async with get_db() as conn:
-        prof = await _get_voice_profile_or_404(conn, character_id)
-    pkg = get_character_manager().get_character(prof.name)
+    prof_name = await _get_character_name_or_404(character_id)
+    pkg = get_character_manager().get_character(prof_name)
     if pkg is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 

@@ -34,6 +34,7 @@ import functools
 import ipaddress
 import logging
 import ssl
+import time
 import urllib.request
 from urllib.parse import urlsplit
 import weakref
@@ -210,10 +211,41 @@ def environment_proxy_for(url: str | httpx.URL) -> str | None:
     return next((proxy for pattern, proxy in patterns if pattern.matches(target)), None)
 
 
+_ORIG_GETPROXIES = urllib.request.getproxies
+_ORIG_GETPROXIES_REGISTRY = getattr(urllib.request, "getproxies_registry", None)
+_ORIG_GETPROXIES_MACOSX = getattr(urllib.request, "getproxies_macosx_sysconf", None)
+_SYSTEM_PROXY_CACHE_TTL: float = 2.0
+_system_proxy_cache: tuple[float, Any, dict[str, str]] | None = None
+
+
+def _get_os_system_proxies() -> dict[str, str]:
+    """Reads OS system proxies (Windows Registry / macOS sysconf), caching only the unpatched OS call."""
+    global _system_proxy_cache
+    getter = getattr(urllib.request, "getproxies_registry", None)
+    orig = _ORIG_GETPROXIES_REGISTRY
+    if getter is None:
+        getter = getattr(urllib.request, "getproxies_macosx_sysconf", None)
+        orig = _ORIG_GETPROXIES_MACOSX
+    if getter is None:
+        return {}
+    if getter is not orig:
+        return getter()
+    now = time.monotonic()
+    cached = _system_proxy_cache
+    if cached is not None and cached[1] is getter and now < cached[0]:
+        return cached[2]
+    proxies = getter()
+    _system_proxy_cache = (now + _SYSTEM_PROXY_CACHE_TTL, getter, proxies)
+    return proxies
+
+
 def _current_proxy_key() -> tuple[tuple[str, str], ...]:
     """Snapshots the active ambient/system proxy settings so proxy toggles get a fresh pool."""
     try:
-        proxies = urllib.request.getproxies()
+        if urllib.request.getproxies is not _ORIG_GETPROXIES:
+            proxies = urllib.request.getproxies()
+        else:
+            proxies = urllib.request.getproxies_environment() or _get_os_system_proxies()
     except Exception:
         return ()
     return tuple(sorted((str(k).lower(), str(v)) for k, v in proxies.items()))
@@ -301,6 +333,8 @@ def get_shared_async_client(*, factory: Any = None, trust_env: bool = True) -> h
 
 async def close_shared_async_clients() -> None:
     """Closes all cached and retired shared async clients for the current loop."""
+    global _system_proxy_cache
+    _system_proxy_cache = None
     bucket, retired = _loop_client_stores()
     to_close: list[httpx.AsyncClient] = [client for _, client in bucket.values()]
     to_close.extend(retired)

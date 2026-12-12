@@ -23,6 +23,7 @@ from galgame2voice.services.gpt_sovits_client import (
     GptSovitsClient,
     get_gpt_sovits_client,
     clean_japanese_parentheses,
+    normalize_japanese_for_tts,
     resolve_tts_options,
     TTS_PRESETS,
     DYNAMIC_SPEED_MIN,
@@ -364,19 +365,25 @@ class TtsService:
             emo = opts.get("emotion")
             target_text = text or opts.get("prompt_text", "")
             if emo or target_text:
-                calc = calculate_adaptive_prosody(text=target_text, emotion=emo, base_params=opts)
-                if "speed" not in opts and "speed_factor" not in opts:
-                    opts["speed"] = calc["speed"]
-                    opts["speed_factor"] = calc["speed"]
-                if "temperature" not in opts and "temp" not in opts:
-                    opts["temperature"] = calc["temperature"]
-                    opts["temp"] = calc["temperature"]
-                if "top_k" not in opts:
-                    opts["top_k"] = calc["top_k"]
-                if "top_p" not in opts:
-                    opts["top_p"] = calc["top_p"]
-                if "fragment_interval" not in opts:
-                    opts["fragment_interval"] = calc["fragment_interval"]
+                needs_speed = "speed" not in opts and "speed_factor" not in opts
+                needs_temp = "temperature" not in opts and "temp" not in opts
+                needs_top_k = "top_k" not in opts
+                needs_top_p = "top_p" not in opts
+                needs_frag = "fragment_interval" not in opts
+                if needs_speed or needs_temp or needs_top_k or needs_top_p or needs_frag:
+                    calc = calculate_adaptive_prosody(text=target_text, emotion=emo, base_params=opts)
+                    if needs_speed:
+                        opts["speed"] = calc["speed"]
+                        opts["speed_factor"] = calc["speed"]
+                    if needs_temp:
+                        opts["temperature"] = calc["temperature"]
+                        opts["temp"] = calc["temperature"]
+                    if needs_top_k:
+                        opts["top_k"] = calc["top_k"]
+                    if needs_top_p:
+                        opts["top_p"] = calc["top_p"]
+                    if needs_frag:
+                        opts["fragment_interval"] = calc["fragment_interval"]
 
             if "speed" in opts or "speed_factor" in opts:
                 sp_val = opts.get("speed", opts.get("speed_factor"))
@@ -395,7 +402,23 @@ class TtsService:
                 opts["batch_size"] = clamp_dynamic_batch_size(opts["batch_size"], fallback=1)
 
         if text is not None:
-            opts["text_split_method"] = resolve_default_text_split_method(text, opts)
+            has_explicit_split = any(
+                isinstance(opts.get(k), str) and opts[k].strip()
+                for k in ("text_split_method", "cut_option", "how_to_cut")
+            )
+            if has_explicit_split:
+                opts["text_split_method"] = resolve_default_text_split_method(None, opts)
+            else:
+                cached = opts.get("_normalized_text")
+                if isinstance(cached, str) and (
+                    "_normalized_source_text" not in opts or opts["_normalized_source_text"] == text
+                ):
+                    clean = cached.strip()
+                else:
+                    clean = normalize_japanese_for_tts(text).strip()
+                    opts["_normalized_text"] = clean
+                    opts["_normalized_source_text"] = text
+                opts["text_split_method"] = "cut0" if len(clean) <= 80 else "cut2"
 
         return opts
 
@@ -418,6 +441,8 @@ class TtsService:
         params_hash = ""
         if use_cache:
             cache_key, clean_text, params_hash = self.cache_manager.compute_cache_key(text, options=opts)
+            opts["_normalized_text"] = clean_text
+            opts["_normalized_source_text"] = text
             cached = await self.cache_manager.get(cache_key)
             if cached is not None:
                 logger.debug("TTS Cache HIT for key %s ('%s')", cache_key[:12], clean_text[:20])
@@ -505,6 +530,8 @@ class TtsService:
         use_cache = use_cache and not get_settings().privacy_mode
         if use_cache:
             cache_key, clean_text, params_hash = self.cache_manager.compute_cache_key(text, options=opts)
+            opts["_normalized_text"] = clean_text
+            opts["_normalized_source_text"] = text
             cached = await self.cache_manager.get_file(cache_key)
             if cached is not None:
                 logger.debug("TTS Cache HIT (file) for key %s -> %s", cache_key[:12], cached[0])
@@ -587,6 +614,8 @@ class TtsService:
         params_hash = ""
         if use_cache:
             cache_key, clean_text, params_hash = self.cache_manager.compute_cache_key(text, options=opts)
+            opts["_normalized_text"] = clean_text
+            opts["_normalized_source_text"] = text
             # Probe by reading the first bounded chunk, rather than loading the
             # whole clip before streaming it. One playback records one hit.
             async with aclosing(self.cache_manager.stream_cached(

@@ -3,7 +3,10 @@
 import json
 import logging
 import math
+import os
 import re
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -813,16 +816,79 @@ def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def load_portrait_manifest(root: Path) -> dict[str, Any] | None:
-    """Prefer layered portrait packs (v3), then numbered differentials (v2), then legacy packs (v1)."""
-    resolved_root: Path | None = None
+_PORTRAIT_MANIFEST_CACHE_MAX = 128
+_PORTRAIT_MANIFEST_CACHE_LOCK = threading.Lock()
+_PORTRAIT_MANIFEST_CACHE: OrderedDict[str, tuple[tuple[Any, ...], dict[str, Any] | None]] = OrderedDict()
+_MANIFEST_FILENAMES = frozenset({"layers.json", "expressions.json", "manifest.json"})
+
+
+def clear_portrait_manifest_cache() -> None:
+    """Clears cached portrait manifests."""
+    with _PORTRAIT_MANIFEST_CACHE_LOCK:
+        _PORTRAIT_MANIFEST_CACHE.clear()
+
+
+def _clone_json_value(value: Any) -> Any:
+    """Deep-copies JSON-compatible nested dicts/lists so callers cannot mutate cached manifests."""
+    if isinstance(value, dict):
+        return {k: _clone_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone_json_value(v) for v in value]
+    return value
+
+
+def _dir_entry_signature(path: str | os.PathLike[str]) -> tuple[int, tuple[str, ...]]:
+    dir_stat = os.stat(path)
+    with os.scandir(path) as entries:
+        names = tuple(sorted(entry.name for entry in entries if entry.is_file()))
+    return (dir_stat.st_mtime_ns, names)
+
+
+def _portrait_manifest_signature(resolved_root: Path) -> tuple[Any, ...] | None:
+    """Returns a stat/listing signature for manifest JSONs and immediate layer/costume directories."""
+    try:
+        json_files: list[tuple[str, int, int]] = []
+        image_dirs: list[tuple[str, int, tuple[str, ...]]] = []
+        with os.scandir(resolved_root) as entries:
+            for entry in entries:
+                if entry.name.lower() in _MANIFEST_FILENAMES and entry.is_file():
+                    st = entry.stat()
+                    json_files.append((entry.name, st.st_mtime_ns, st.st_size))
+                elif entry.is_dir():
+                    if entry.name == "layers":
+                        layers_stat = entry.stat()
+                        canvas_found = False
+                        with os.scandir(entry.path) as canvases:
+                            for canvas in canvases:
+                                if canvas.is_dir():
+                                    canvas_found = True
+                                    dir_mtime, names = _dir_entry_signature(canvas.path)
+                                    image_dirs.append((f"layers/{canvas.name}", dir_mtime, names))
+                        if not canvas_found:
+                            image_dirs.append(("layers", layers_stat.st_mtime_ns, ()))
+                    else:
+                        dir_mtime, names = _dir_entry_signature(entry.path)
+                        image_dirs.append((entry.name, dir_mtime, names))
+    except OSError:
+        return None
+    json_files.sort()
+    image_dirs.sort()
+    return (tuple(json_files), tuple(image_dirs))
+
+
+def _load_portrait_manifest_uncached(
+    root: Path,
+    *,
+    resolved_root: Path | None = None,
+) -> dict[str, Any] | None:
     raw_v3 = _read_object(root / "layers.json")
     if raw_v3 is not None:
-        try:
-            resolved_root = root.resolve()
-        except (OSError, ValueError):
-            logger.warning("Invalid layers.json in %s: portrait root path resolution failed", root)
-            return None
+        if resolved_root is None:
+            try:
+                resolved_root = root.resolve()
+            except (OSError, ValueError):
+                logger.warning("Invalid layers.json in %s: portrait root path resolution failed", root)
+                return None
         valid, reason = _validate_v3(root, raw_v3, resolved_root=resolved_root)
         if valid:
             payload = _normalize_v3(root, raw_v3)
@@ -835,6 +901,35 @@ def load_portrait_manifest(root: Path) -> dict[str, Any] | None:
             logger.warning("Invalid layers.json in %s: %s", root, reason)
 
     return _load_whole_image_manifest(root, resolved_root=resolved_root)
+
+
+def load_portrait_manifest(root: Path) -> dict[str, Any] | None:
+    """Prefer layered portrait packs (v3), then numbered differentials (v2), then legacy packs (v1)."""
+    try:
+        resolved_root = root.resolve()
+    except (OSError, ValueError):
+        if (root / "layers.json").is_file():
+            logger.warning("Invalid layers.json in %s: portrait root path resolution failed", root)
+        return None
+
+    signature = _portrait_manifest_signature(resolved_root)
+    if signature is None:
+        return _load_portrait_manifest_uncached(root, resolved_root=resolved_root)
+
+    root_key = os.fspath(resolved_root)
+    with _PORTRAIT_MANIFEST_CACHE_LOCK:
+        cached = _PORTRAIT_MANIFEST_CACHE.get(root_key)
+        if cached is not None and cached[0] == signature:
+            _PORTRAIT_MANIFEST_CACHE.move_to_end(root_key)
+            return _clone_json_value(cached[1]) if cached[1] is not None else None
+
+    payload = _load_portrait_manifest_uncached(root, resolved_root=resolved_root)
+    with _PORTRAIT_MANIFEST_CACHE_LOCK:
+        _PORTRAIT_MANIFEST_CACHE[root_key] = (signature, payload)
+        _PORTRAIT_MANIFEST_CACHE.move_to_end(root_key)
+        while len(_PORTRAIT_MANIFEST_CACHE) > _PORTRAIT_MANIFEST_CACHE_MAX:
+            _PORTRAIT_MANIFEST_CACHE.popitem(last=False)
+    return _clone_json_value(payload) if payload is not None else None
 
 
 def _load_whole_image_manifest(
