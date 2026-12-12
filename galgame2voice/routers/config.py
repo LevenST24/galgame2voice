@@ -8,7 +8,7 @@ import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, status
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from galgame2voice.database import crud
 from galgame2voice.database.models import SettingsUpdate
@@ -38,7 +38,6 @@ router.include_router(providers_router)
 
 __all__ = [
     "router",
-    "ConfigPayload",
     "ProviderTestRequest",
     "ProviderTestResponse",
     "_allow_private_endpoints",
@@ -52,11 +51,6 @@ __all__ = [
     "activate_provider",
     "test_provider",
 ]
-
-
-class ConfigPayload(BaseModel):
-    """Flexible configuration update payload accepting nested settings or direct attributes."""
-    settings: dict[str, Any] | None = None
 
 
 # ============================================================================
@@ -225,7 +219,7 @@ def _sync_precision_cache(new_precision: str | None, previous_precision: str | N
 )
 async def update_config(payload: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
     # Read the raw JSON object. Declaring a model union here let FastAPI fall
-    # back to an empty ConfigPayload whenever a flat body (what the settings
+    # back to an empty model whenever a flat body (what the settings
     # page sends) held one invalid value, so nothing was saved yet the reply
     # still said success.
     raw_settings = payload.get("settings")

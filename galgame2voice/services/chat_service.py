@@ -60,6 +60,7 @@ from galgame2voice.utils.prosody import (
 )
 from galgame2voice.services.streaming_parser import StreamingBilingualParser
 from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAlive, StreamCoordinator
+from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
@@ -153,7 +154,6 @@ class ChatService:
         max_context: int | None = None,
         active_prof: Any | None = None,
         session: Any | None = None,
-        reply_format: str = "lines",
         outfit: str | None = None,
     ) -> tuple[BaseLLMAdapter, str, str, list[ChatMessage]]:
         """Resolves active LLM adapter, model name, provider ID, and prepared chat messages."""
@@ -178,7 +178,6 @@ class ChatService:
             active_profile=active_prof,
             session=session,
             outfit=outfit,
-            reply_format="lines",
             db_settings=db_settings,
         )
         return adapter, model_name, actual_provider_id, messages
@@ -257,7 +256,6 @@ class ChatService:
             active_profile=active_profile,
             session=session,
             outfit=outfit,
-            reply_format="lines",
             db_settings=db_settings,
         )
 
@@ -350,17 +348,6 @@ class ChatService:
         profile_id = active_prof.id if active_prof else None
         return sess_obj, user_msg, active_prof, user_id, profile_id
 
-    async def _prune_orphaned_user_message(self, user_msg_id: int | None) -> None:
-        """Prunes orphaned user message when downstream processing fails before assistant reply persistence."""
-        if not user_msg_id:
-            return
-        try:
-            async with get_db(self.db_path) as conn:
-                async with immediate_transaction(conn):
-                    await crud.delete_message(conn, user_msg_id)
-        except Exception as prune_err:
-            logger.warning("Failed to prune orphaned user message %s: %s", user_msg_id, prune_err)
-
     @serialize_stream_turn
     async def stream_chat(
         self,
@@ -444,7 +431,6 @@ class ChatService:
                         active_prof=active_prof,
                         session=sess_obj,
                         outfit=outfit,
-                        reply_format="lines",
                     )
 
             if existing_reply is not None:
@@ -490,13 +476,12 @@ class ChatService:
                 presence_penalty=presence_penalty,
                 t_start=t_start,
                 reasoning_effort=reasoning_effort if reasoning_effort is not None else configured_reasoning_effort(adapter),
-                reply_format="lines",
                 character_name=character_name or (active_prof.name if active_prof else None),
                 acting_menu=getattr(messages, "menu", None),
                 # Learn from the prompt only once its reply is kept; a withdrawn
                 # prompt (empty reply, error, stop before any line) teaches nothing.
                 on_turn_kept=lambda: self._spawn_background(
-                    self._extract_memory_safe(user_id, profile_id, prompt, user_msg.id)
+                    self._extract_memory_safe(user_id, profile_id, prompt, getattr(user_msg, "id", 0))
                 ),
             )
 
@@ -530,7 +515,11 @@ class ChatService:
             if coordinator is None and user_msg is not None:
                 # The request scope may be cancelled; the prune still has to land.
                 with CancelScope(shield=True):
-                    await self._prune_orphaned_user_message(getattr(user_msg, "id", None))
+                    await TurnReplyStore(
+                        db_path=self.db_path,
+                        session_id=session_id,
+                        user_message_id=getattr(user_msg, "id", None),
+                    ).withdraw_user_message()
 
 
 _DEFAULT_GET_ACTIVE_LLM_ADAPTER = ChatService._get_active_llm_adapter

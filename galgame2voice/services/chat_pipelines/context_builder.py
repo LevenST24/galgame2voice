@@ -61,7 +61,6 @@ async def _resolve_context_voice_profile(
 _ACTING_MENU_CACHE: dict[tuple[Any, ...], dict | None] = {}
 _ACTING_MENU_CACHE_LOCK = threading.Lock()
 _ACTING_MENU_CACHE_MAX = 256
-_MISSING = object()
 
 
 def clear_acting_menu_cache() -> None:
@@ -114,9 +113,8 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
         cache_key = _portrait_menu_cache_key(portrait_dir, outfit)
         if cache_key is not None:
             with _ACTING_MENU_CACHE_LOCK:
-                cached = _ACTING_MENU_CACHE.get(cache_key, _MISSING)
-            if cached is not _MISSING:
-                return cached
+                if cache_key in _ACTING_MENU_CACHE:
+                    return _ACTING_MENU_CACHE[cache_key]
         portrait = load_portrait_manifest(portrait_dir)
     except Exception as exc:
         logger.warning("Failed to build acting menu for %s: %s", character_name, exc)
@@ -238,6 +236,5 @@ async def build_chat_context(
         max_messages=max_history,
         memory_prompt_block=memory_block,
         conn=conn,
-        reply_format="lines",
     )
     return BuiltContext(raw_messages, menu=menu)

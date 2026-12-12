@@ -10,7 +10,7 @@ import os
 import re
 import urllib.parse
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from galgame2voice.config import get_settings
 
@@ -473,6 +473,56 @@ def resolve_existing_audio_path(
         return None
 
 
+def resolve_explicit_audio_path(
+    ref_audio: str | Path | None,
+    pkg: Any | None = None,
+    other_folders: set[Path] | None = None,
+    *,
+    exclude_packages_when_unowned: bool = False,
+) -> Path | None:
+    """Resolves an audio path from explicit locations only (absolute, project_root, audio_dir, or pkg.folder).
+
+    Never falls back to fuzzy/legacy searches across other character packages.
+    """
+    raw = str(ref_audio or "").strip().strip("\"'")
+    if not raw:
+        return None
+    try:
+        p = Path(raw)
+        settings = get_settings()
+        bases: list[Path] = []
+        if p.is_absolute():
+            bases.append(p)
+        else:
+            bases.extend([settings.project_root / p, Path(settings.audio_dir) / p])
+            if pkg is not None and getattr(pkg, "folder", None):
+                bases.append(Path(pkg.folder) / p)
+
+        if other_folders is None and (pkg is not None or exclude_packages_when_unowned):
+            try:
+                from galgame2voice.services.character_manager import get_character_manager
+                mgr = get_character_manager()
+                if hasattr(mgr, "get_available_characters"):
+                    pkg_id = getattr(pkg, "id", None)
+                    other_folders = {
+                        Path(other.folder).resolve()
+                        for other in mgr.get_available_characters()
+                        if getattr(other, "folder", None) and getattr(other, "id", None) != pkg_id
+                    }
+            except Exception:
+                other_folders = set()
+
+        for cand_path in bases:
+            cand = cand_path.resolve()
+            if cand.is_file():
+                if other_folders and any(cand == of or cand.is_relative_to(of) for of in other_folders):
+                    continue
+                return cand
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def resolve_weight_file_path(path: str) -> str:
     """
     Absolutizes a model-weight path so the engine can load it regardless of its own
@@ -538,6 +588,7 @@ __all__ = [
     "validate_voice_profile_paths",
     "find_moved_engine_file",
     "resolve_existing_audio_path",
+    "resolve_explicit_audio_path",
     "resolve_weight_file_path",
     "to_project_relative_path",
 ]
