@@ -196,7 +196,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const checking = !status.modelLoaded || enginePending;
     const firstUse = status.modelLoaded && !status.model?.readFailed
       && (!modelReady || (!anySessionHasMessages && !enginePending && (!voiceStepDone || !characterStepDone)));
-    const signature = JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
+    // The draft shows no status: a poll must not close its dropdown or move focus.
+    const signature = mode === 'new'
+      ? JSON.stringify([mode, characters.map(p => [p.id, p.name, p.work]), (actions.getBackgrounds?.() || []).map(b => [b.key, b.name, b.work])])
+      : JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
       isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone,
       canReplayLine(session?.excerpt?.line, session?.excerpt, actions.voiceEnabled?.() ?? true, now().getTime())]);
     if (!force && rendered === signature) return;
