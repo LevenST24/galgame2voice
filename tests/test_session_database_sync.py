@@ -121,6 +121,16 @@ async def test_session_overview_and_history_sync(api):
     assert (await client.get("/api/chat/history?session_id=s_test_1")).json()["count"] == 0
 
 
+async def test_session_overview_previews_a_japanese_only_last_reply(api):
+    async with get_db(api.db) as conn:
+        await crud.upsert_session(conn, session_id="s_ja_only", title="只回了日语")
+        await crud.add_message(conn, MessageCreate(session_id="s_ja_only", role="user", content_chinese="早上好", content_japanese=""))
+        await crud.add_message(conn, MessageCreate(session_id="s_ja_only", role="assistant", content_chinese="",
+                                                   content_japanese="おはようございます！"))
+    # A browser that has not loaded this chat shows this line in the drawer and on home.
+    assert (await _sessions(api.client))["s_ja_only"]["last_message"] == "おはようございます！"
+
+
 async def test_session_history_cursor_pagination(api):
     async with get_db(api.db) as conn:
         await crud.upsert_session(conn, session_id="s_long_chat", title="长对话分页测试")

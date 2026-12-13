@@ -303,6 +303,23 @@ def test_asking_what_my_name_is_learns_no_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
 
 
+@pytest.mark.parametrize("text", [
+    "如果我是老师，我会对你更严格", "假如我是医生", "要是我是医生，我一定治好你", "万一我是医生呢",
+    "如果说我是老师呢", "如果有一天我是老师", "如果我叫小明，你会喜欢吗", "假如我讨厌香菜呢", "如果我喜欢猫，你会怎样",
+])
+def test_a_fact_said_after_if_is_imagined_and_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("主要是我是学生，没时间", "occupation", "学生"), ("如果你问的话，我是学生", "occupation", "学生"),
+    ("如果可以的话叫我小明吧", "player_name", "小明"), ("如果你想知道，我喜欢猫", "like_猫", "猫"),
+])
+def test_a_fact_after_an_if_clause_has_ended_is_still_stored(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
 @pytest.mark.parametrize("text,key,value", [
     ("叫我小明～", "player_name", "小明"), ("我叫小明〜", "player_name", "小明"), ("我叫小明……", "player_name", "小明"),
     ("叫我小明♪", "player_name", "小明"),
@@ -337,6 +354,21 @@ def test_an_occupation_said_on_its_own_is_stored(memory_service, text, value):
 @pytest.mark.parametrize("text", ["我是医生的女儿", "我是学生会主席", "你以为我是老师吗", "我是老师？", "我是一个学生会主席", "我是护士长的朋友",
                                   "我以前是老师", "我不是学生", "我还是学生会的", "我是高二的"])
 def test_an_occupation_word_inside_other_words_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,value", [
+    ("我是学生哟", "学生"), ("我是学生呗", "学生"), ("我是学生诶", "学生"), ("我是学生耶", "学生"),
+    ("我是学生～", "学生"), ("我是学生〜", "学生"), ("我是学生…", "学生"), ("我是学生...我很忙", "学生"),
+    ("我是学生😊", "学生"), ("我是学生♪", "学生"), ("我是程序员（笑）", "程序员"), ("我只是个学生啦～", "学生"),
+])
+def test_an_occupation_followed_by_a_chat_mark_or_particle_is_stored(memory_service, text, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("occupation", value)]
+
+
+@pytest.mark.parametrize("text", ["我是学生吧", "我是学生哦？", "我是老师?", "我是学生会主席～", "我是医生的女儿😊"])
+def test_an_occupation_asked_about_or_inside_other_words_is_still_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
 
 
