@@ -59,6 +59,7 @@ import {
   openGlobalSettings,
   ensureProvidersLoaded,
   getCurrentActiveProvider,
+  getActiveProviderCheck,
   haveProvidersLoaded,
   hasProviderReadError,
 } from './controllers/global_settings.js';
@@ -427,7 +428,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           return { id, name: profile?.name || '角色', work: profile?.work ?? null };
         },
         getModelStatus: () => {
-          const model = getModelStatus({ getCurrentActiveProvider, getActive, getVoiceProfiles, haveProvidersLoaded, hasProviderReadError });
+          const model = getModelStatus({ getCurrentActiveProvider, getActive, getVoiceProfiles, haveProvidersLoaded,
+            hasProviderReadError, getActiveProviderCheck });
           return { ...model, state: conversation.busy ? 'busy' : model.state };
         },
         loadPortrait: (id, options) => portraits.get(id, options),
@@ -978,7 +980,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   let onModelStatus = null;
   const sampleModel = () => ({
     model: getModelStatus({ getCurrentActiveProvider, getActive,
-      getVoiceProfiles, haveProvidersLoaded, hasProviderReadError }),
+      getVoiceProfiles, haveProvidersLoaded, hasProviderReadError, getActiveProviderCheck }),
     modelLoaded: haveProvidersLoaded(), hasModel: Boolean(getCurrentActiveProvider()),
   });
   const actions = createTitleActions({

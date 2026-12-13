@@ -327,6 +327,12 @@ def _normalize_valid_emotion(val: Any) -> str | None:
     return norm if norm in VALID_EMOTIONS else None
 
 
+# 情绪：开心 on a line of its own after the 日文： part names the emotion; it is not a line to voice.
+_RE_EMOTION_LABEL_LINE = re.compile(
+    r"(?:^|\n)[ \t]*\**[ \t]*(?:情绪|心情|emotion)[ \t]*\**[ \t]*[:：][ \t]*([^\n]*)", flags=re.IGNORECASE
+)
+
+
 def _fallback_sections(labelled: str, chinese: bool) -> tuple[str, bool] | None:
     """
     All the 中文： parts (or all the 日文： parts) of a labelled plain reply, in order.
@@ -342,6 +348,8 @@ def _fallback_sections(labelled: str, chinese: bool) -> tuple[str, bool] | None:
             continue
         end = labels[i + 1].start() if i + 1 < len(labels) else len(labelled)
         part = labelled[label.end():end]
+        if not chinese:
+            part = _RE_EMOTION_LABEL_LINE.sub("", part)
         if joined and part and not joined[-1].isspace():
             joined += "\n"
         joined += part
@@ -991,6 +999,11 @@ class StreamingBilingualParser:
                 self.chinese_extracted = ch_fallback[0].strip()
             if ja_fallback:
                 self.japanese_extracted = ja_fallback[0].strip()
+                emotion_label = _RE_EMOTION_LABEL_LINE.search(labelled)
+                if emotion_label and not self.emotion_extracted:
+                    label_emo = _normalize_valid_emotion(emotion_label.group(1).strip(" \t*。."))
+                    if label_emo:
+                        self._set_lead_emotion(label_emo)
             if not self.chinese_extracted or self._unlabeled_text_mode:
                 # Streaming plain text stops at a brace or an open 【; the reply is the whole buffer,
                 # up to a 日文： label that follows the unlabeled Chinese.

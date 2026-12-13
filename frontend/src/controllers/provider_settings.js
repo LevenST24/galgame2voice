@@ -66,6 +66,11 @@ function isLoopbackOrPrivateBaseUrl(rawUrl) {
   return false;
 }
 
+/** A test only speaks for the saved model when it used the same service, address, model name and stored key. */
+function providerCheckKey(provider) {
+  return provider ? [provider.id, provider.api_base_url || '', provider.chat_model || ''].join('\n') : '';
+}
+
 export class ProviderSettingsController {
   constructor(dom = {}, coordinator = {}) {
     this.dom = dom || {};
@@ -85,6 +90,8 @@ export class ProviderSettingsController {
     this.dirtyProviderFields = new Set();
     this.providerTestRevision = 0;
     this.providerTestController = null;
+    // Outcome of the last connectivity test of the saved active model: { key, state, revision }.
+    this.activeCheck = null;
     this.providerTestInitialHtml = dom.gProviderTest?.innerHTML || '<svg class="icon" style="width:14px;height:14px;vertical-align:-2px;"><use href="#i-activity"></use></svg><span>测试连通性</span>';
     this.disposed = false;
     this.cleanups = [];
@@ -156,6 +163,21 @@ export class ProviderSettingsController {
     return this.providerReadError;
   }
 
+  /** 'checking' | 'ok' | 'failed' for the saved active model's last connectivity test, or null if untested. */
+  getActiveProviderCheck() {
+    const check = this.activeCheck;
+    return check && check.key === providerCheckKey(this.currentActiveProvider) ? check.state : null;
+  }
+
+  _setActiveCheck(check) {
+    this.activeCheck = check;
+    this.coordinator.updateBadge?.();
+  }
+
+  _settleActiveCheck(revision, state) {
+    if (this.activeCheck?.revision === revision) this._setActiveCheck({ ...this.activeCheck, state });
+  }
+
   ensureProvidersLoaded() {
     if (this.disposed || (this.providersLoaded && !this.providerReadError) || this.providerLoadingLoad !== 0) {
       return Promise.resolve();
@@ -168,6 +190,7 @@ export class ProviderSettingsController {
   }
 
   invalidateActiveProviderTest() {
+    if (this.activeCheck?.state === 'checking') this._setActiveCheck(null);
     this.providerTestRevision += 1;
     if (this.providerTestController) {
       this.providerTestController.abort();
@@ -662,9 +685,18 @@ export class ProviderSettingsController {
     if (apiKey && !apiKey.includes('****')) {
       payload.api_key = apiKey;
     }
+    const active = this.currentActiveProvider;
+    if (!payload.api_key && active && active.id === pid && (active.api_base_url || '') === baseUrl
+      && (active.chat_model || '') === chatModel) {
+      this._setActiveCheck({ key: providerCheckKey(active), state: 'checking', revision });
+    }
 
     try {
       const data = await testProviderConnection(payload, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        this._settleActiveCheck(revision,
+          data.success && describeProviderModelCheck(chatModel, data.models).ok ? 'ok' : 'failed');
+      }
 
       if (!this.isProviderTestCurrent(revision, snapshot)) return;
 
@@ -701,6 +733,7 @@ export class ProviderSettingsController {
       if (e.name === 'AbortError' || controller.signal.aborted) {
         return;
       }
+      this._settleActiveCheck(revision, 'failed');
       if (!this.isProviderTestCurrent(revision, snapshot)) return;
       showToast(`测试请求异常: ${e.message || e}`, 'error');
       if (this.dom.gProviderTestResult) {
@@ -804,6 +837,7 @@ export class ProviderSettingsController {
       if (this.disposed) return true;
 
       this.currentActiveProvider = active || { name: payload.name, chat_model: chatModel };
+      this.activeCheck = null;
       this.loadedProviderId = active?.id || pid;
       if (this.coordinator.updateBadge) this.coordinator.updateBadge();
 
