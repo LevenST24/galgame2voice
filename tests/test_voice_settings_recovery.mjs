@@ -633,8 +633,8 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   globalThis.window = { confirm: () => true };
   dom.sVoiceDelete = element();
   initVoiceSettings(dom);
-  first.settings.voiceProfileId = 1; first.updatedAt = 3000;
-  second.settings.voiceProfileId = 2; second.updatedAt = 1000;
+  first.settings.voiceProfileId = 1; first.updatedAt = 3000; first.settings.advOutfit = 'casual';
+  second.settings.voiceProfileId = 2; second.updatedAt = 1000; second.settings.advOutfit = 'casual';
   const saved = [];
   globalThis.fetch = async (url, options = {}) => {
     if (url === '/api/voice/profiles') return response({ profiles: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], active_profile_id: 1 });
@@ -645,6 +645,9 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   dom.sVoice.value = '2';
   await dom.sVoiceDelete.click(); await tick();
   assert.equal(second.settings.voiceProfileId, null, 'the deleted voice is unbound locally');
+  // The chat now shows whoever the engine has loaded; B's outfit must not dress that character.
+  assert.equal(second.settings.advOutfit, '', "the deleted character's outfit is dropped with its binding");
+  assert.equal(first.settings.advOutfit, 'casual', "another character's outfit is kept");
   assert.equal(second.updatedAt, 1000, 'an old chat must not become the most recent one');
   assert.equal(first.updatedAt, 3000);
   assert.ok(!saved.includes(second.id), 'the server already unbound its copy; saving again would reorder it');
