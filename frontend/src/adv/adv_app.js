@@ -577,8 +577,9 @@ export function mountAdv(dom, deps) {
     element.setAttribute('role', 'dialog'); element.setAttribute('aria-modal', 'true');
     element.setAttribute('aria-label', '会话列表');
     const close = doc.createElement('button'); close.type = 'button'; close.textContent = '关闭';
-    // Drawer nodes are disposed on close; don't retain their handlers in the app.
-    close.onclick = closeDrawer;
+    // Drawer nodes are disposed on close; don't retain their handlers in the app. The drawer is
+    // gone once this runs, so a click left to bubble would reach the stage as an advance.
+    close.onclick = event => { event.stopPropagation(); closeDrawer(); };
     moved.set(node, { parent: node.parentNode, next: node.nextSibling, inert: node.inert });
     element.appendChild(close); element.appendChild(node); node.inert = false;
     stage.overlay.appendChild(element); drawer = { element, node, kind };
