@@ -113,6 +113,38 @@ test('when the open chat was deleted on another device, the chat used most recen
   assert.equal(state.activeId, 's_recent');
 });
 
+test('the chat to open next is picked from the server\'s times, not this page\'s older ones', async (t) => {
+  // On the other device the player deleted s_deleted and went on chatting in s_a.
+  const a = { ...localSession('s_a', '在手机上接着聊的对话', 1), updatedAt: T + 100 };
+  const b = { ...localSession('s_b', '另一段对话', 3), updatedAt: T + 200 };
+  const deleted = localSession('s_deleted', '在手机上删掉的对话', 5);
+  await boot(t, {
+    sessions: [a, b, deleted], activeId: 's_deleted',
+    server: {
+      sessions: [serverRow(b), { ...serverRow(a), updated_at: '2025-11-24 00:10:00' }],
+      deleted: ['s_deleted'],
+    },
+  });
+
+  assert.equal(state.activeId, 's_a');
+});
+
+test('a chat started on the other device after the delete opens next when it is the newest', async (t) => {
+  const a = { ...localSession('s_a', '在手机上接着聊的对话', 1), updatedAt: T + 100 };
+  const b = { ...localSession('s_b', '另一段对话', 3), updatedAt: T + 200 };
+  const deleted = localSession('s_deleted', '在手机上删掉的对话', 5);
+  const fresh = { ...serverRow({ id: 's_new', title: '在手机上新建的对话' }), updated_at: '2025-11-24 00:20:00' };
+  await boot(t, {
+    sessions: [a, b, deleted], activeId: 's_deleted',
+    server: {
+      sessions: [serverRow(b), { ...serverRow(a), updated_at: '2025-11-24 00:10:00' }, fresh],
+      deleted: ['s_deleted'],
+    },
+  });
+
+  assert.equal(state.activeId, 's_new');
+});
+
 test('sending into a chat another tab deleted says so, leaves no unanswered question and keeps the typed text', async (t) => {
   const chat = localSession('s_x', '和芳乃的旧对话', 1);
   const other = localSession('s_y', '另一段对话', 3);
