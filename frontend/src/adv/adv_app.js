@@ -18,6 +18,9 @@ import { requestJson } from '../request.js';
 import { needsModelSettings, showToast } from '../ui.js';
 
 const MAX_TIMELINE_TURNS = 5;
+// Errors the server sends only after the lines it kept are voiced (its truncation errors).
+const KEPT_LINES_ERRORS = new Set(['stream_truncated_on_length', 'stream_incomplete', 'stream_truncated_content_filtered']);
+const ART_DECODE_NOTICE = '立绘暂时无法显示，点击重试';
 
 export function formatTurnTimelineEntry(entry) {
   const fmt = v => (v != null && Number.isFinite(v) ? `${Math.round(v)}ms` : '--');
@@ -161,7 +164,7 @@ export function mountAdv(dom, deps) {
     now: () => clock.now(), clock, raf, cancelRaf, random: deps.random,
     onStatus: () => {
       if (destroyed) return;
-      status.hidden = false; status.textContent = '立绘暂时无法显示，点击重试';
+      status.hidden = false; status.textContent = ART_DECODE_NOTICE;
       if (!refreshAttempted) { refreshAttempted = true; loadPortrait(true); }
     },
   });
@@ -220,6 +223,17 @@ export function mountAdv(dom, deps) {
       preloadNextLine();
     },
     enterInput(options) { textbox.enterInput(options); sprite.suspend(); },
+    logOnly(line) {
+      textbox.logOnly(line);
+      // A line that goes only to LOG (the player is typing) still moves the pose the server
+      // carries into the next reply, so the next line painted starts from it.
+      const pose = line?.act?.pose;
+      if (!pose || !model || !resolved) return;
+      const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
+        face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
+      } }, { costume: resolved.state.outfit, affectionLevel });
+      if (next) resolved = next;
+    },
     showError(error) {
       sprite.suspend();
       // Saved partial lines are not resent from here. 继续 only leaves the error.
@@ -456,7 +470,11 @@ export function mountAdv(dom, deps) {
   // Once art from the current portrait manifest shows, a later expiry may renew it again.
   function applySprite(state, options, revision = modelRevision) {
     return sprite.apply(state, options).then(result => {
-      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) refreshAttempted = false;
+      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) {
+        refreshAttempted = false;
+        // One face that failed to load must not keep the notice over sprites that paint again.
+        if (status.textContent === ART_DECODE_NOTICE) status.hidden = true;
+      }
       return result;
     });
   }
@@ -1171,9 +1189,10 @@ export function mountAdv(dom, deps) {
         syncTelemetryPerfSummary();
       }
     }
-    // A reply cut at 最大生成长度 keeps its complete lines and their voice. Let the player
-    // read them out; the page's toast carries the length message instead of the stage.
-    const keepsReading = kind === 'error' && event.kind === 'stream_truncated_on_length'
+    // A reply cut short (最大生成长度, a dropped model connection, a content filter) keeps its
+    // complete lines and their voice; the server holds the error until they are voiced. Let
+    // the player read them out; the page's toast carries the message instead of the stage.
+    const keepsReading = kind === 'error' && KEPT_LINES_ERRORS.has(event.kind)
       && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
     player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
     if (kind !== 'done' && !keepsReading) stopStageReplay();
