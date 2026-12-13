@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import time
 from typing import Annotated, Any
 
@@ -19,6 +20,7 @@ from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text
 from galgame2voice.services.tts_service import VoiceModelMissingError, VoiceReferenceMissingError
 from galgame2voice.services.voice_resolver import VoiceContextUnavailableError
 from galgame2voice.services.voice_manager import get_voice_manager
+from galgame2voice.services.voice_resources import InsufficientMemoryError
 from galgame2voice.services.audio_artifacts import REPAIR_AUDIO_PREFIX, discard_repair_audio
 from galgame2voice.utils.async_tasks import cancel_and_drain
 from galgame2voice.services.engine_supervisor import get_engine_supervisor
@@ -177,6 +179,9 @@ async def regenerate_line(req: LineAudioRequest, request: Request, manager: Anno
             base_url=client_base_url,
             supervisor=get_engine_supervisor(request),
         ) or describe_tts_synthesis_error(exc)
+        if not guidance and isinstance(exc, (ValueError, InsufficientMemoryError)) and re.search(r"[\u3400-\u9fff]", str(exc)):
+            # The voice could not be prepared (weights rejected, files missing, engine down): say why, as the chat does.
+            guidance = str(exc)
         if guidance:
             raise HTTPException(502, f"{guidance}原音频与文字已保留。") from exc
         storage_message = describe_storage_error(exc)

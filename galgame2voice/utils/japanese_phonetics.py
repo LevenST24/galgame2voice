@@ -115,6 +115,8 @@ _RE_ZH_ONLY_CHAR = re.compile(
 _RE_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa]')
 
 STAGE_CUE_MODIFIERS_PATTERN = re.compile(r"(?:ながら|そうに|つつ|顔で|声で|气味に|気味に|風に|する|して|んで|った|よく|いて)$")
+# Verb endings that are also said aloud: （元気出して！）, （目、合っちゃった！）. ながら or 顔で is never speech.
+_RE_JA_SPOKEN_VERB_END = re.compile(r"(?:して|った|いて|んで)$")
 STAGE_CUE_EXACT_SET = {
     "汗", "苦笑", "照れ", "溜息", "ため息", "ためいき", "沈黙", "赤面", "困惑", "微笑", "微笑み", "笑顔", "爆笑", "失笑",
     "笑い", "クスクス", "クスクス笑い", "くすくす", "くすくす笑い", "クスッ", "クスッと笑う",
@@ -397,8 +399,9 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     if cand_emo in STAGE_CUE_EMOTION_MAP or cand_emo in ("gentle", "shy", "happy", "tsundere", "cool", "sad", "angry"):
         return False
 
-    # If it matches common Japanese stage direction action keywords or prefixes
-    if (STAGE_CUE_ACTION_PATTERN.search(c) or STAGE_CUE_ACTION_PATTERN.search(c_bare)) and (
+    # If it matches common Japanese stage direction action keywords or prefixes.
+    # A sentence end marks a thought said aloud: （泣いてるの？）, （元気出して！）.
+    if not _RE_SENTENCE_END_PUNCT.search(c) and (STAGE_CUE_ACTION_PATTERN.search(c) or STAGE_CUE_ACTION_PATTERN.search(c_bare)) and (
         len(c_bare) < 20 and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or "心の声" in c_bare or len(c_bare) <= 8)
     ):
         return False
@@ -437,7 +440,11 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     ):
         return False
 
-    if len(c_bare) <= 12 and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or CHINESE_STAGE_MODIFIERS_PATTERN.search(c_bare)):
+    if (
+        not (_RE_SENTENCE_END_PUNCT.search(c) and _RE_JA_SPOKEN_VERB_END.search(c_bare))
+        and len(c_bare) <= 12
+        and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or CHINESE_STAGE_MODIFIERS_PATTERN.search(c_bare))
+    ):
         return False
 
     # If it contains dialogue terminal punctuation marks and is not an action cue, it is spoken text
