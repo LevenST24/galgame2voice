@@ -2950,6 +2950,32 @@ test('stopping a reply carries the pose of its unread lines to the next reply', 
   assert.equal(next.state.face, 'wink');
 });
 
+test('a reply that replaces a draft starts from the pose the turn began in, not the draft pose', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = pose => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: { smile: { layers: ['face_smile'] } } });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png') },
+    faces: { smile: { primary: 'gentle' } },
+    looks: { 'a/uniform': look('a'), 'b/uniform': look('b') },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.start('turn_1');
+  // A draft written before an unmatched </think> sits down; the stage shows it.
+  h.line(0, { act: { pose: 'b' } });
+  assert.equal((await shown()).lookKey, 'b/uniform');
+  h.line(1, {});
+  // The real reply starts again at line 0 without a pose; the server resets its pose to the
+  // one the turn began with and saves only these lines.
+  h.line(0, { zh: '正式回复。' });
+  assert.equal((await shown()).lookKey, 'a/uniform', 'the discarded draft pose must not stay on stage');
+});
+
 test('lines received before the model connection drops stay on stage with their voice', async t => {
   const stream = fakeChatStream();
   const { app, controller, audio, endVoice } = mountConversationAdv(t, {

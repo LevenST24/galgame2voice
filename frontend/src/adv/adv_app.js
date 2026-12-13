@@ -71,6 +71,9 @@ export function mountAdv(dom, deps) {
   let pendingOutfit = null;
   /** @type {string | null | undefined} */
   let seededPose;
+  // The pose the stage showed when this turn began, which the server starts the reply from.
+  /** @type {string | undefined} */
+  let turnStartPose;
   let portraitRevision = 0, modelRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
   // The shown character's affection level (1-5). Higher levels let lines blush
   // without an explicit act.blush, as the resolver's affection fallback says.
@@ -1174,6 +1177,7 @@ export function mountAdv(dom, deps) {
     liveMessage = { ...event.assistantMessage, lines: [...event.assistantMessage.lines || []] };
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
+    turnStartPose = resolved?.state.pose;
     idleTurn = null; idleErrorShown = false;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
@@ -1202,6 +1206,14 @@ export function mountAdv(dom, deps) {
           liveMessage.lines.length = 0;
           currentLine = null;
           replacedDraft = true;
+          // The server drops the draft's acting with its lines and starts the reply again
+          // from the pose the turn began in; the draft's pose must not carry over either.
+          if (model && resolved && turnStartPose && resolved.state.pose !== turnStartPose) {
+            const next = resolveSpriteState(model, { ...resolved, state: { ...resolved.state, pose: turnStartPose } },
+              { emotion: 'gentle', act: { face: resolved.state.face, blush: resolved.state.blush, fx: null } },
+              { costume: resolved.state.outfit, affectionLevel });
+            if (next) resolved = next;
+          }
         }
         const index = liveMessage.lines.findIndex(l => l.index === event.line.index);
         if (index < 0) liveMessage.lines.push(event.line);
