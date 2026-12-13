@@ -122,7 +122,7 @@ class AffectionService:
         with self._rule_state_lock:
             if cooldown_turns > 0:
                 last_turn = self._rule_last_turn.get(cooldown_key)
-                if last_turn is not None and (current_turn - last_turn) <= cooldown_turns:
+                if last_turn is not None and 0 <= (current_turn - last_turn) <= cooldown_turns:
                     return 0
 
             allowed = requested_abs_delta

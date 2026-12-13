@@ -128,11 +128,20 @@ def classify_memory_layer(category: str | None, fact_key: str | None = None) -> 
 _CLAUSE_STOPS = r"\s,，。！!？?~～〜…；;：:、♪♡♥☆★（("
 _CLAUSE_BREAK_RE = re.compile(r"[\s,，。！!？?~～…、；;：:]")
 _TRAILING_PARTICLES = "了啊呀哦呢嘛啦喔噢哈哟呗吧"
-_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么", "为什么", "几")
+_QUESTION_WORDS = (
+    "什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么", "为什么", "几",
+    "是不是", "会不会", "有没有", "能不能", "可不可以", "好不好", "要不要",
+)
 _CONDITIONAL_RE = re.compile(r"(?:如果|假如|假设|假使|假若|倘若|如若|若是|(?<![主只需重])要是|万一)")
-_NEGATION_BEFORE_EVENT_RE = re.compile(r"(?:从来没|从没|还没|没有|没|未|不曾|从未|别|不要|不)$")
+_NEGATION_BEFORE_EVENT_RE = re.compile(
+    r"(?:从来没|从没|还没|没能|未能|不能|无法|没法|没机会|没有机会|来不及|没有|没|未|不曾|从未|别|不要|不)$"
+)
 _NEGATION_BEFORE_EMOTION_RE = re.compile(
-    r"(?:不会|并不会|并不|不想|不要|不能|不可|没|没有|从未|从没|(?<![特离告分区差个类])别|才不|不|好想|想|希望|打算|准备|试图|尽量)$"
+    r"(?:不会|并不会|并不|不想|不要|不能|不可|没|没有|从未|从没|(?<![特离告分区差个类])别|才不|不"
+    r"|(?:好想|想要|想|希望|盼望|期待|打算|准备|试图|尽量|努力)(?:能|能够|可以|会|要)?)$"
+)
+_APOLOGY_OR_UNINTENDED_RE = re.compile(
+    r"(?:抱歉|对不起|不好意思|不是故意|不是有意|并非故意|并非有意|无意|不是想|并不是想)$"
 )
 
 _POINTING_ONLY = frozenset({
@@ -140,10 +149,19 @@ _POINTING_ONLY = frozenset({
     "这样子", "那样子", "这里", "那里", "这儿", "那儿", "我", "你", "您", "他", "她", "它",
     "自己", "大家", "别人", "一切", "这一切", "这些东西", "那些东西",
 })
+# Sentence-initial discourse particles that can be safely trimmed before an emotional cause
+# (never temporal nouns like 今天/昨天/刚才 which often modify a following noun phrase with 的).
+_STRIPPABLE_LEADINS: tuple[str, ...] = tuple(
+    sorted(
+        ("其实", "但是", "不过", "而且", "然后", "所以", "因为", "原来", "确实", "真的", "只是", "本来", "反正", "话说"),
+        key=len,
+        reverse=True,
+    )
+)
 _DISCOURSE_FILLERS = frozenset({
-    "其实", "但是", "不过", "而且", "然后", "所以", "因为", "原来", "确实", "真的",
-    "只是", "今天", "昨天", "前天", "现在", "刚才", "一直", "总是", "经常", "有时候",
-    "有时", "好像", "似乎", "应该", "可能", "也许", "或许", "已经", "还是", "本来",
+    *_STRIPPABLE_LEADINS,
+    "今天", "昨天", "前天", "现在", "刚才", "一直", "总是", "经常", "有时候",
+    "有时", "好像", "似乎", "应该", "可能", "也许", "或许", "已经", "还是",
 })
 
 _SHARED_EVENT_PAST_VERBS = (
@@ -237,10 +255,13 @@ def clean_emotional_value(text: str, match: re.Match[str], value: str, *, style:
         return None
 
     if style == "cause":
-        # Strip leading discourse filler like "其实" so "其实提到离别会让你难过" -> "提到离别会让你难过".
-        for filler in sorted(_DISCOURSE_FILLERS, key=len, reverse=True):
+        # Strip leading discourse lead-in like "其实" so "其实提到离别会让你难过" -> "提到离别会让你难过",
+        # never stripping when the remainder begins with "的" (preserving noun phrases like "今天的事").
+        for filler in _STRIPPABLE_LEADINS:
             if cleaned.startswith(filler) and len(cleaned) > len(filler) + 4:
-                cleaned = cleaned[len(filler):].strip()
+                remainder = cleaned[len(filler):].strip()
+                if remainder and not remainder.startswith("的"):
+                    cleaned = remainder
                 break
         bridge = _EMOTION_CAUSE_BRIDGE_RE.match(cleaned)
         if not bridge:
@@ -251,6 +272,7 @@ def clean_emotional_value(text: str, match: re.Match[str], value: str, *, style:
             or subject in _POINTING_ONLY
             or subject in _DISCOURSE_FILLERS
             or _NEGATION_BEFORE_EMOTION_RE.search(subject)
+            or _APOLOGY_OR_UNINTENDED_RE.search(subject)
         ):
             return None
         return cleaned

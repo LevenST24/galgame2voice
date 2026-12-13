@@ -476,3 +476,44 @@ class TestCustomBehaviorEndToEnd:
         assert "来自角色包的专属阶段提示" not in sys_prompt
         assert "角色包专属解锁说明" not in sys_prompt
         assert "阶段一（0-19分【初识相识】）" in sys_prompt
+
+    async def test_cooldown_does_not_freeze_when_interaction_count_decreases_after_db_restore(
+        self, tmp_path, isolate_test_database
+    ):
+        pack_dir = tmp_path / "restore_char"
+        pack_dir.mkdir()
+        (pack_dir / "behavior.json").write_text(
+            json.dumps({
+                "positive_keywords": [
+                    {"id": "tea", "keyword": "红茶", "delta": 3, "reason": "tea_topic", "cooldown_turns": 2}
+                ],
+            }),
+            encoding="utf-8",
+        )
+        svc = AffectionService(db_path=isolate_test_database)
+
+        # Simulate high interaction_count before a DB restore
+        async with get_db(isolate_test_database) as conn:
+            await crud.update_character_affection(
+                conn, user_id="u_restore", character_id=5,
+                updates=CharacterAffectionUpdate(interaction_count=20),
+            )
+        r1 = await svc.handle_turn_affection(
+            user_id="u_restore", character_id=5, user_text="来杯红茶吧",
+            character_name="测试角色", pack_dir=pack_dir,
+        )
+        assert r1["points_earned"] == 4
+        assert "tea_topic" in r1["reasons"]
+
+        # Simulate DB restore lowering interaction_count from 21 down to 2
+        async with get_db(isolate_test_database) as conn:
+            await crud.update_character_affection(
+                conn, user_id="u_restore", character_id=5,
+                updates=CharacterAffectionUpdate(interaction_count=2),
+            )
+        r2 = await svc.handle_turn_affection(
+            user_id="u_restore", character_id=5, user_text="再来杯红茶吧",
+            character_name="测试角色", pack_dir=pack_dir,
+        )
+        assert r2["points_earned"] == 4
+        assert "tea_topic" in r2["reasons"]
