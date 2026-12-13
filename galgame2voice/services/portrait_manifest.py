@@ -14,6 +14,7 @@ from typing import Any, BinaryIO, TypeGuard
 from pydantic import ValidationError
 
 from galgame2voice.schemas.character_manifest import read_manifest_text
+from galgame2voice.services.character_package import _match_path_ignoring_case
 from galgame2voice.schemas.portrait_manifest import (
     CANVAS_ID_RE,
     LAYER_FILE_NAME_RE,
@@ -26,6 +27,19 @@ from galgame2voice.schemas.portrait_manifest import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def find_portrait_file(base: Path, relative: str) -> Path | None:
+    """base/relative, or the one file whose names differ from it only in letter case.
+
+    Packs made on Windows or macOS may say uniform/01.png for Uniform/01.PNG; reference audio
+    and weights already allow that, so a Linux or Docker install shows their portraits too.
+    """
+    path = base / relative
+    if path.is_file():
+        return path
+    match, _ambiguous = _match_path_ignoring_case(base, relative)
+    return match if match is not None and match.is_file() else None
 
 EMOTION_FACES = {
     "gentle": ("gentle", "normal"), "happy": ("happy", "smile", "wink"),
@@ -138,7 +152,8 @@ def _get_costume_sprite_size(root: Path, costume_id: str, available: dict[str, A
                 return int(w), int(h)
     for sp in available.values():
         if isinstance(sp, dict) and "file" in sp:
-            size = _read_image_size(root / costume_id / str(sp["file"]))
+            path = find_portrait_file(root, f"{costume_id}/{sp['file']}")
+            size = _read_image_size(path) if path is not None else None
             if size is not None:
                 return size
     return None
@@ -191,11 +206,13 @@ def _resolve_valid_sprite_filename(
         return None
     # Legacy indexes used /static/characters/... URLs; files live in the pack.
     filename = raw_file.replace("\\", "/").rsplit("/", 1)[-1]
-    path = root / costume / filename
-    if path.suffix.lower() not in _IMAGE_EXTENSIONS:
+    if Path(filename).suffix.lower() not in _IMAGE_EXTENSIONS:
+        return None
+    path = find_portrait_file(root, f"{costume}/{filename}")
+    if path is None:
         return None
     try:
-        if path.resolve().is_relative_to(resolved_root) and path.is_file():
+        if path.resolve().is_relative_to(resolved_root):
             return filename
     except (OSError, ValueError):
         return None
@@ -441,7 +458,7 @@ def _find_missing_layers(root: Path, layers: dict[str, Any]) -> set[str]:
     missing: set[str] = set()
     for lid, layer in layers.items():
         path = root / layer["file"]
-        if not path.is_file():
+        if find_portrait_file(root, layer["file"]) is None:
             missing.add(lid)
             if path not in _warned_missing_layers:
                 _warned_missing_layers.add(path)

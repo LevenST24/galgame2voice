@@ -123,10 +123,11 @@ class TtsStreamPipeline:
             profiler.record_tts_dispatch(chunk_index)
             options["profiler"] = profiler
 
+        cache_outcome: dict[str, bool] = {}
         try:
             synthesis = asyncio.create_task(self.tts_service.synthesize_to_file(
                 sentence,
-                options=options,
+                options={**options, "_cache_outcome": cache_outcome},
                 filename_prefix=f"chunk_{chunk_index}",
             ))
             try:
@@ -136,7 +137,7 @@ class TtsStreamPipeline:
                 audio_url, local_path, _ = synthesis.result()
             finally:
                 await cancel_and_drain((synthesis,))
-            is_cached = "/audio/cache/" in str(audio_url)
+            is_cached = cache_outcome.get("cached") is True
             if profiler:
                 profiler.record_tts_inference(chunk_index, cached=is_cached)
                 profiler.record_first_audio()

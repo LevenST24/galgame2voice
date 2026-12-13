@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   initGlobalSettings, openGlobalSettings, handleProviderTest, handleActivateProvider, saveGlobalConfig,
-  loadGlobalConfig, getCurrentActiveProvider, onProviderChange, loadProviders,
+  loadGlobalConfig, getCurrentActiveProvider, onProviderChange, loadProviders, getActiveProviderCheck,
 } from '../frontend/src/controllers/global_settings.js';
 import { openModal, closeModal } from '../frontend/src/settings_ui.js';
 
@@ -221,6 +221,34 @@ test('normal current test failure renders error title, guidance, and error toast
   assert.match(dom.gTestResultTitle.textContent, /API Key/);
   assert.match(dom.gTestResultBody.textContent, /请前往控制台检查/);
   assert.ok(toasts.some(msg => /连通性测试未通过/.test(msg)));
+});
+
+test('a test of the saved model with its stored key decides whether home may call the model available', async t => {
+  let answer = response({ success: false, error_title: '连接被拒绝', error: 'Connection refused' });
+  let release = null;
+  let updates = 0;
+  installFetch({ providers: [OPENAI], onTest: () => (release ? new Promise(r => { release = r; }).then(() => answer) : answer) });
+  const { dom } = await openFixture(t, { updateBadge: () => { updates++; } });
+  dom.gApiKey.value = '';
+  assert.equal(getActiveProviderCheck(), null, 'an untested model has no connection result');
+  await handleProviderTest();
+  assert.equal(getActiveProviderCheck(), 'failed');
+  assert.ok(updates > 0, 'home and the stage badge are told about the result');
+
+  answer = response({ success: true, latency_ms: 30, models: ['gpt-4o'] });
+  release = true;
+  const testing = handleProviderTest();
+  await settle();
+  assert.equal(getActiveProviderCheck(), 'checking');
+  release(); await testing;
+  assert.equal(getActiveProviderCheck(), 'ok');
+
+  // A key typed into the form is not the saved one, so its result says nothing about the saved model.
+  answer = response({ success: false, error: '401' });
+  dom.gApiKey.value = 'sk-draft-key';
+  await dom.gApiKey.dispatch('input');
+  await handleProviderTest();
+  assert.equal(getActiveProviderCheck(), 'ok');
 });
 
 function countTests() {

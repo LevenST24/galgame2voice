@@ -258,25 +258,8 @@ def _manifest_strings(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> set[str]:
     return found
 
 
-def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
-    """Pick the one code page for the archive's unflagged names.
-
-    UTF-8 wins when every name is valid UTF-8. Otherwise the candidate under
-    which most names match the paths its manifest.json and portrait
-    expressions.json files refer to is used, falling back to GBK, which
-    decodes almost any byte string.
-    """
-    raw_names = [(info, raw) for info in zf.infolist() if (raw := _raw_zip_member_name(info)) is not None]
-    if not any(any(b >= 0x80 for b in raw) for _, raw in raw_names):
-        return "utf-8"
-    decoded: dict[str, list[str]] = {}
-    for enc in _LEGACY_ZIP_ENCODINGS:
-        try:
-            decoded[enc] = [raw.decode(enc) for _, raw in raw_names]
-        except UnicodeDecodeError:
-            continue
-    if "utf-8" in decoded:
-        return "utf-8"
+def _zip_name_references(zf: zipfile.ZipFile) -> set[str]:
+    """Paths (and their parent folders) that the archive's manifest.json and expressions.json name."""
     references: set[str] = set()
     probed = 0
     for info in zf.infolist():
@@ -285,34 +268,93 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
                 break
             probed += 1
             references |= _manifest_strings(zf, info)
+    for ref in list(references):
+        parts = ref.split("/")
+        references.update("/".join(parts[:i]) for i in range(1, len(parts)))
+    return references
+
+
+def _reference_score(name: str, references: set[str]) -> int:
+    """How many trailing path parts of an archive name match a path the manifest refers to."""
+    parts = unicodedata.normalize("NFC", name.replace("\\", "/")).strip("/").split("/")
+    return max((len(parts) - i for i in range(len(parts)) if "/".join(parts[i:]) in references), default=0)
+
+
+def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> tuple[str, set[str]]:
+    """Pick the one code page for the archive's unflagged names, with the manifest's paths.
+
+    The candidate under which most names match the paths its manifest.json and
+    portrait expressions.json files refer to is used. UTF-8 wins ties, so an
+    archive whose names are all valid UTF-8 stays UTF-8 unless the manifest
+    shows otherwise: some GBK names (微笑, 笑) happen to be valid UTF-8 bytes.
+    Without a better match the fallback is GBK, which decodes almost any byte
+    string.
+    """
+    raw_names = [(info, raw) for info in zf.infolist() if (raw := _raw_zip_member_name(info)) is not None]
+    if not any(any(b >= 0x80 for b in raw) for _, raw in raw_names):
+        return "utf-8", set()
+    decoded: dict[str, list[str]] = {}
+    for enc in _LEGACY_ZIP_ENCODINGS:
+        try:
+            decoded[enc] = [raw.decode(enc) for _, raw in raw_names]
+        except UnicodeDecodeError:
+            continue
+    references = _zip_name_references(zf)
 
     def matches(names: list[str]) -> int:
-        count = 0
-        for name in names:
-            parts = unicodedata.normalize("NFC", name.replace("\\", "/")).strip("/").split("/")
-            count += max((len(parts) - i for i in range(len(parts)) if "/".join(parts[i:]) in references), default=0)
-        return count
+        return sum(_reference_score(name, references) for name in names)
 
     best, score = "gb18030", matches(decoded.get("gb18030", []))
     for enc in ("cp932", "cp950"):
         if enc in decoded and (enc_score := matches(decoded[enc])) > score:
             best, score = enc, enc_score
-    return best
+    if "utf-8" in decoded and matches(decoded["utf-8"]) >= score:
+        return "utf-8", references
+    # A tie (say ASCII clip names under a Japanese folder name): Japanese bytes read as GBK land outside
+    # GB2312's common characters, and GBK hanzi read as cp932 turn into half-width katakana.
+    if (
+        best == "gb18030"
+        and "cp932" in decoded
+        and matches(decoded["cp932"]) == score
+        and not _plausible_gbk(decoded.get("gb18030"))
+        and not any("\uff61" <= ch <= "\uff9f" for name in decoded["cp932"] for ch in name)
+    ):
+        return "cp932", references
+    return best, references
 
 
-def _decode_zip_member_name(info: zipfile.ZipInfo, encoding: str = "gb18030") -> str:
+def _plausible_gbk(names: list[str] | None) -> bool:
+    if names is None:
+        return False
+    for name in names:
+        for ch in name:
+            if ord(ch) >= 0x80:
+                try:
+                    ch.encode("gb2312")
+                except UnicodeEncodeError:
+                    return False
+    return True
+
+
+def _decode_zip_member_name(
+    info: zipfile.ZipInfo, encoding: str = "gb18030", references: set[str] | None = None
+) -> str:
     raw = _raw_zip_member_name(info)
     if raw is None:
         return info.filename
     # UTF-8 goes first for GBK archives: GBK decodes almost anything, so a
     # genuinely UTF-8 name in a mixed archive would otherwise be garbled.
     order = ("utf-8", encoding) if encoding == "gb18030" else (encoding, "utf-8")
+    candidates: list[str] = []
     for enc in dict.fromkeys((*order, *_LEGACY_ZIP_ENCODINGS)):
         try:
-            return raw.decode(enc)
+            candidates.append(raw.decode(enc))
         except UnicodeDecodeError:
             continue
-    return info.filename
+    if not candidates:
+        return info.filename
+    # A GBK name like 笑 is valid UTF-8 too: the reading the manifest refers to wins.
+    return max(candidates, key=lambda name: _reference_score(name, references or set()))
 
 
 def _resolve_safe_extract_path(member_name: str, extract_root: Path) -> Path | None:
@@ -414,14 +456,14 @@ def extract_archive_safely(
             with zipfile.ZipFile(archive_path, "r") as zf:
                 if len(zf.infolist()) > MAX_IMPORT_MEMBERS:
                     raise HTTPException(413, MEMBER_LIMIT_EXCEEDED_DETAIL)
-                name_encoding = _choose_zip_name_encoding(zf)
+                name_encoding, name_references = _choose_zip_name_encoding(zf)
 
                 def _zip_members() -> Iterable[tuple[str, bool, Callable[[], IO[bytes] | None] | None]]:
                     for info in zf.infolist():
                         mode = (info.external_attr >> 16) & 0xFFFF
                         if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
                             raise HTTPException(400, "压缩包内包含符号链接或特殊文件，已拒绝导入。")
-                        name = _decode_zip_member_name(info, name_encoding)
+                        name = _decode_zip_member_name(info, name_encoding, name_references)
                         is_dir = info.is_dir() or name.endswith(("/", "\\"))
                         yield name, is_dir, None if is_dir else (lambda i=info: zf.open(i, "r"))
 
