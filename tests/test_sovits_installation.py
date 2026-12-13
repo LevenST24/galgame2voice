@@ -183,6 +183,20 @@ def test_pretrained_model_folder_names_the_engine_folder(tmp_path):
     assert str(caught.value) == f"你选的是引擎里面的“chinese-hubert-base”，请改选引擎文件夹“{engine.resolve()}”。"
 
 
+@pytest.mark.parametrize(("parts", "folder", "where"), [
+    (("GPT_SoVITS", "configs", "tts_infer.yaml"), "configs", "引擎文件夹"),
+    (("GPT_SoVITS", "pretrained_models", "chinese-hubert-base", "pytorch_model.bin"), "chinese-hubert-base", "引擎文件夹"),
+])
+def test_file_pasted_from_deeper_in_the_engine_names_the_engine_folder(tmp_path, parts, folder, where):
+    engine = make_engine(tmp_path / "GPT-SoVITS")
+    chosen = engine.joinpath(*parts)
+    chosen.parent.mkdir(parents=True, exist_ok=True)
+    chosen.write_bytes(b"x")
+    with pytest.raises(ValueError) as caught:
+        installation.save_sovits_directory(tmp_path, str(chosen))
+    assert str(caught.value) == f"你选的是引擎里面的“{folder}”，请改选{where}“{engine.resolve()}”。"
+
+
 def test_valid_directory_message_names_the_tab_that_starts_the_engine(tmp_path):
     # The tab was renamed from 状态诊断 to 运行状态; this message kept the old name.
     make_engine(tmp_path / "engine")

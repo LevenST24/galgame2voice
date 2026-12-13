@@ -190,12 +190,19 @@ class SessionManager:
             self.estimate_tokens(t.content_chinese) + self.estimate_tokens(t.content_japanese)
             for t in turns
         )
+        trimmed = False
         while turns and total_tokens > max_tokens:
             removed = turns.pop(0)
+            trimmed = True
             total_tokens -= (
                 self.estimate_tokens(removed.content_chinese) +
                 self.estimate_tokens(removed.content_japanese)
             )
+        # A cut can land between a question and its answer; the model would then read a
+        # reply with nothing before it. Drop such leading replies, never the newest row.
+        if trimmed:
+            while len(turns) > 1 and turns[0].role != "user":
+                turns.pop(0)
 
         return turns
 
