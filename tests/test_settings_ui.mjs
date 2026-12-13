@@ -110,6 +110,18 @@ test('a dialog whose trigger is gone hands focus to the stage, so its keyboard s
     assert.notEqual(document.activeElement, stage);
   } finally { app.querySelector = oldQuery; }
 });
+test('holding Escape closes only the top dialog: the key repeat does not close the one beneath', () => {
+  const settings = dialog(), token = dialog();
+  openModal(settings.overlay); openModal(token.overlay, { focus: token.last });
+  key('Escape');
+  assert.equal(token.overlay.hidden, true); assert.equal(hasOpenModal(), true);
+  const repeat = key('Escape', false, { repeat: true });
+  // Still swallowed, so the held key does not reach a field's own Escape handler either.
+  assert.equal(repeat.prevented, true); assert.equal(repeat.stopped, true);
+  assert.notEqual(settings.overlay.hidden, true); assert.equal(hasOpenModal(), true);
+  key('Escape');
+  assert.equal(hasOpenModal(), false);
+});
 test('reopening an already open dialog does not leave duplicate focus ownership', () => {
   const d = dialog(); openModal(d.overlay); openModal(d.overlay); closeModal(d.overlay);
   assert.equal(hasOpenModal(), false); assert.equal(app.inert, false);
