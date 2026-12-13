@@ -50,6 +50,12 @@ export function closeModal(el) {
   notifyModals();
   if (previousFocus?.isConnected && !previousFocus.closest('[inert], [hidden], .hidden')) previousFocus.focus({ preventScroll: true });
   else if (top()) top().el.querySelector('.modal')?.focus({ preventScroll: true });
+  // The trigger can be gone (a toast's action button removes itself), and focus would stay on
+  // <body>, where Space, Enter and Esc never reach the stage's shortcuts. Hand it to the stage.
+  const stage = /** @type {HTMLElement | null | undefined} */ (document.getElementById?.('advRoot')?.querySelector?.('.adv-stage'));
+  const active = document.activeElement;
+  if (stage && !top() && !stage.classList?.contains?.('is-home') &&
+      (!active || active === document.body || el.contains?.(active))) stage.focus?.({ preventScroll: true });
 }
 
 export function closeAllModals() {
