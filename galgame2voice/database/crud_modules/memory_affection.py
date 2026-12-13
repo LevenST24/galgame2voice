@@ -163,23 +163,24 @@ async def delete_character_memory(
     conn: aiosqlite.Connection, memory_id: int, user_id: str, character_id: int
 ) -> bool:
     """Deletes one memory owned by (user_id, character_id); deleting a nickname also clears it as custom_nickname."""
+    deleted = False
     async with immediate_transaction(conn):
         cursor = await conn.execute(
             "SELECT category, fact_value FROM user_memories WHERE id = ? AND user_id = ? AND character_id = ?;",
             (memory_id, user_id, character_id),
         )
         row = await cursor.fetchone()
-        if not row:
-            return False
-        category, fact_value = row[0], row[1]
-        await conn.execute("DELETE FROM user_memories WHERE id = ?;", (memory_id,))
-        if category == "nickname":
-            await conn.execute(
-                "UPDATE character_affection SET custom_nickname = NULL, updated_at = CURRENT_TIMESTAMP "
-                "WHERE user_id = ? AND character_id = ? AND custom_nickname = ?;",
-                (user_id, character_id, fact_value),
-            )
-        return True
+        if row:
+            category, fact_value = row[0], row[1]
+            await conn.execute("DELETE FROM user_memories WHERE id = ?;", (memory_id,))
+            if category == "nickname":
+                await conn.execute(
+                    "UPDATE character_affection SET custom_nickname = NULL, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE user_id = ? AND character_id = ? AND custom_nickname = ?;",
+                    (user_id, character_id, fact_value),
+                )
+            deleted = True
+    return deleted
 
 
 async def upsert_memory(conn: aiosqlite.Connection, memory: UserMemoryCreate) -> UserMemoryResponse | None:
@@ -477,7 +478,7 @@ async def unlock_character_dialogues(
                 "WHERE user_id = ? AND character_id = ?;",
                 (json.dumps(current_list, ensure_ascii=False), user_id, character_id),
             )
-        return current_list
+    return current_list
 
 
 async def increment_affection(
@@ -551,11 +552,12 @@ async def apply_turn_affection(
     resolve_emotion: Callable[[CharacterAffectionResponse], str | None] | None = None,
     collect_dialogue_ids: Callable[[CharacterAffectionResponse], list[str]] | None = None,
     today_date_str: str | None = None,
+    resolve_delta: Callable[[CharacterAffectionResponse], int] | None = None,
 ) -> tuple[CharacterAffectionResponse, int, bool]:
     """
-    Atomically reads current affection, resolves emotion, applies daily-capped points,
-    and unlocks milestone/easter-egg dialogues in a single immediate transaction
-    (1 SELECT + 1 UPDATE ... RETURNING * on existing rows).
+    Atomically reads current affection, resolves emotion, applies daily-capped points
+    (or bounded negative penalties), and unlocks milestone/easter-egg dialogues in a
+    single immediate transaction (1 SELECT + 1 UPDATE ... RETURNING * on existing rows).
     """
     today = today_date_str or date.today().isoformat()
     conn.row_factory = aiosqlite.Row
@@ -573,14 +575,20 @@ async def apply_turn_affection(
             current = _format_affection_response(dict(row))
 
         emotion = resolve_emotion(current) if resolve_emotion is not None else None
+        effective_delta = resolve_delta(current) if resolve_delta is not None else delta_points
 
         old_score = current.affection_score
         old_level, _ = calculate_affection_level(old_score)
         daily_before = current.daily_points_earned if current.last_interaction_date == today else 0
-        daily_remaining = max(0, daily_limit - daily_before)
-        pts_to_add = min(max(0, delta_points), daily_remaining)
-        new_score = min(100, max(0, old_score + pts_to_add))
-        new_daily = daily_before + pts_to_add
+        if effective_delta >= 0:
+            daily_remaining = max(0, daily_limit - daily_before)
+            pts_to_add = min(effective_delta, daily_remaining)
+            new_score = min(100, max(0, old_score + pts_to_add))
+            new_daily = daily_before + pts_to_add
+        else:
+            new_score = max(0, old_score + effective_delta)
+            pts_to_add = new_score - old_score
+            new_daily = daily_before
         new_level, new_level_name = calculate_affection_level(new_score)
 
         unlocked_list = list(current.unlocked_dialogues)
