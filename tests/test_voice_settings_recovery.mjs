@@ -628,6 +628,32 @@ await withToastEnv(async ({ dom, toastRoot }) => {
   assert.equal(scans, 2); assert.equal(dom.sCvGpt.value, '');
   passed++;
 }, { captureError: true });
+{
+  // Deleting a package voice takes its bundled backgrounds and portrait with its folder;
+  // the stage must reload them, or the background picker keeps offering images that 404.
+  const changed = [];
+  await withToastEnv(async ({ dom }) => {
+    globalThis.window = { confirm: () => true };
+    dom.sVoiceDelete = element();
+    dom.sVoice.value = '2';
+    let deleted = false;
+    globalThis.fetch = async (url, options = {}) => {
+      if (url === '/api/voice/profiles') {
+        return response({ profiles: deleted ? [{ id: 1, name: 'A' }] : [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], active_profile_id: 1 });
+      }
+      if (url === '/api/voice/profiles/2' && options.method === 'DELETE') {
+        deleted = true;
+        return response({ status: 'deleted', profile_id: 2, moved_to: 'data/deleted_characters/b-20261213-120000' });
+      }
+      return response({});
+    };
+    await loadSessionVoiceSelect();
+    dom.sVoice.value = '2';
+    await deleteVoiceProfile();
+    assert.deepEqual(changed, [[2]], 'the stage reloads the deleted pack\'s backgrounds and art');
+    passed++;
+  }, { callbacks: { onCharactersChanged: ids => changed.push(ids) } });
+}
 await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   // Deleting a voice unbinds its old chats without making them the most recent ones.
   globalThis.window = { confirm: () => true };
