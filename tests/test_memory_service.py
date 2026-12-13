@@ -41,6 +41,19 @@ class TestHeuristicFactExtraction:
         facts3 = memory_service.extract_facts_heuristic("你可以叫我✨翔太（Shota）✨就好啦！")
         assert any(f["fact_key"] == "player_name" and "翔太" in f["fact_value"] for f in facts3)
 
+    @pytest.mark.parametrize("text,name", [
+        ("我叫小明.", "小明"),
+        ("我叫小明...", "小明"),
+        ("我叫小明...你呢", "小明"),
+        ("叫我阿明就好..", "阿明"),
+        ("我的名字是Alex.", "Alex"),
+        ("我叫Mr.Smith", "Mr.Smith"),
+    ])
+    def test_half_width_dots_after_a_name_are_not_part_of_it(self, memory_service, text, name):
+        # Typed with half-width punctuation, 我叫小明... must teach 小明, the same as 我叫小明…….
+        facts = memory_service.extract_facts_heuristic(text)
+        assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("player_name", name)]
+
     def test_extract_preference(self, memory_service):
         facts = memory_service.extract_facts_heuristic("夏目，我平时喜欢在咖啡里加大量牛奶和糖！")
         pref_fact = next((f for f in facts if f["category"] == "preference"), None)

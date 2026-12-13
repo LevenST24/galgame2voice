@@ -155,12 +155,16 @@ export function paginate(text, fits) {
  * When `fits` is given, a cut never makes a page longer than the box allows,
  * as long as the next grapheme on its own fits.
  *
+ * `shares` (one per cut, 0..1) moves the cuts toward where the other language's
+ * pages end, so both rows turn at the same point of the line.
+ *
  * @param {string} subtitle
  * @param {number} pageCount
  * @param {(candidate: string) => boolean} [fits]
+ * @param {number[]} [shares]
  * @returns {string[]}
  */
-export function pairSubtitle(subtitle, pageCount, fits) {
+export function pairSubtitle(subtitle, pageCount, fits, shares) {
   if (typeof subtitle !== 'string') subtitle = String(subtitle ?? '');
   const count = Math.max(1, Math.floor(pageCount || 1));
 
@@ -203,7 +207,8 @@ export function pairSubtitle(subtitle, pageCount, fits) {
   const lastWordIndex = clusters.findLastIndex(isWordCluster);
 
   for (let p = 1; p < count; p++) {
-    const idealTarget = Math.round((totalClusters * p) / count);
+    const share = shares && Number.isFinite(shares[p - 1]) ? shares[p - 1] : p / count;
+    const idealTarget = Math.round(totalClusters * share);
     const minCut = prevCut + 1;
     let maxCut = Math.min(totalClusters - (count - p), lastWordIndex);
     if (minCut > maxCut) break;
@@ -309,11 +314,12 @@ export function pairSubtitle(subtitle, pageCount, fits) {
  * @param {string} text
  * @param {number} pageCount
  * @param {(candidate: string) => boolean} fits
+ * @param {number[]} [shares] Where the other language's pages end (see pairSubtitle).
  * @returns {string[]}
  */
-export function pairToFit(text, pageCount, fits) {
+export function pairToFit(text, pageCount, fits, shares) {
   if (typeof text !== 'string') text = String(text ?? '');
-  const paired = pairSubtitle(text, pageCount, fits);
+  const paired = pairSubtitle(text, pageCount, fits, shares);
   if (paired.every(page => !page || fits(page))) return paired;
 
   const count = Math.max(1, Math.floor(pageCount || 1));

@@ -65,6 +65,22 @@ async def test_session_overview_does_not_restore_a_deleted_voice(api):
     assert overview["s_kept"]["settings"] == {"voiceProfileId": profiles["kept"].id, "temperature": 0.7}
 
 
+async def test_deleting_a_voice_drops_its_outfit_from_unbound_sessions(api):
+    profiles = {name: await _voice(api.db, name) for name in ("kept", "deleted")}
+    for name, profile in profiles.items():
+        saved = await api.client.post("/api/chat/sessions", json={
+            "id": f"s_{name}", "voice_profile_id": profile.id,
+            "settings": {"voiceProfileId": profile.id, "advOutfit": "casual"}})
+        assert saved.status_code == 200
+    async with get_db(api.db) as conn:
+        assert await crud.delete_voice_profile(conn, profiles["deleted"].id)
+    overview = await _sessions(api.client)
+    # The unbound chat shows whichever character is loaded; the deleted one's outfit must not dress it,
+    # and a page syncing this copy must not bring the outfit back.
+    assert overview["s_deleted"]["settings"] == {"voiceProfileId": None, "advOutfit": ""}
+    assert overview["s_kept"]["settings"] == {"voiceProfileId": profiles["kept"].id, "advOutfit": "casual"}
+
+
 async def test_session_overview_and_history_sync(api):
     async with get_db(api.db) as conn:
         await crud.upsert_session(conn, session_id="s_test_1", title="夏目初次见面")

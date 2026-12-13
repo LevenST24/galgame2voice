@@ -319,7 +319,6 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.adv-error-btn:hover { background: rgba(180, 30, 40, 1); }
 .adv-error-btn:first-child { background: #fff; border-color: #fff; color: #12141f; }
 .adv-stage:not(.is-home) .adv-log-text-wrap .adv-error-btn {
   margin: calc(10 * var(--u)) calc(8 * var(--u)) 0 0;

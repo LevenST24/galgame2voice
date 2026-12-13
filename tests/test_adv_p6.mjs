@@ -150,6 +150,17 @@ test('effectiveBackgroundKey: auto follows the work default, none is the sky, ke
   assert.equal(at('onsen/hot', 'cafe'), 'onsen/hot', 'an explicit key wins over the work');
   assert.equal(at('cafe_hall', 'cafe'), 'cafe/beach', 'a bare id from before per-work packs is auto');
   assert.equal(at(undefined, 'cafe'), 'cafe/beach');
+  assert.equal(at('cafe/gone', 'cafe'), 'cafe/beach', 'a deleted background follows the work default');
+  assert.equal(at('lost/hall', 'onsen'), 'onsen/hot', 'a deleted pack follows the work default');
+  assert.equal(at('lost/hall', null), '', 'with no character work it is the sky');
+  assert.equal(at('cafe/gone', 'cafe', []), 'cafe/gone', 'before the list loads the key is kept');
+});
+
+test('a chat whose background was deleted shows its character default, on stage and as a thumbnail', async t => {
+  const h = setupApp(t, { characterWork: 'cafe', settings: { advBackground: 'cafe/gone', advBgTime: 'day' } });
+  await microtasks(); await flush(h.loads);
+  assert.equal(h.shown()[0]?.src, '/bg/cafe/day.png', 'not the bare sky');
+  assert.equal(h.app.backgroundUrl('cafe/gone', 'day', 'cafe'), '/bg/cafe/day.png');
 });
 
 test('background view: waits for decode, then crossfades between two buffers', async t => {

@@ -218,7 +218,7 @@ def _resolve_character_list_metadata(
 ) -> tuple[list[tuple[str | None, dict[str, Any] | None]], str | None]:
     """Resolves character works and portraits off the event loop in a single worker call."""
     resolved = [
-        (get_character_work(prof.name), _resolve_character_portrait(prof.name, prof.id, profiles=profiles))
+        (get_character_work(prof.name, profiles=profiles), _resolve_character_portrait(prof.name, prof.id, profiles=profiles))
         for prof in profiles
     ]
     return resolved, get_character_manager().catalog_warning

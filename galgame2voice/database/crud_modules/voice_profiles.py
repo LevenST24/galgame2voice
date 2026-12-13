@@ -254,6 +254,9 @@ async def delete_voice_profile(conn: aiosqlite.Connection, profile_id: int) -> b
                 continue
             if isinstance(data, dict) and _matches_profile_id(data.get("voiceProfileId"), profile_id):
                 data["voiceProfileId"] = None
+                # The outfit was the deleted character's; the page clears its copy too.
+                if "advOutfit" in data:
+                    data["advOutfit"] = ""
                 await conn.execute(
                     "UPDATE sessions SET settings_json = ? WHERE id = ?;",
                     (json.dumps(data, ensure_ascii=False), sess_id),

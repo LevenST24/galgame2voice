@@ -628,13 +628,39 @@ await withToastEnv(async ({ dom, toastRoot }) => {
   assert.equal(scans, 2); assert.equal(dom.sCvGpt.value, '');
   passed++;
 }, { captureError: true });
+{
+  // Deleting a package voice takes its bundled backgrounds and portrait with its folder;
+  // the stage must reload them, or the background picker keeps offering images that 404.
+  const changed = [];
+  await withToastEnv(async ({ dom }) => {
+    globalThis.window = { confirm: () => true };
+    dom.sVoiceDelete = element();
+    dom.sVoice.value = '2';
+    let deleted = false;
+    globalThis.fetch = async (url, options = {}) => {
+      if (url === '/api/voice/profiles') {
+        return response({ profiles: deleted ? [{ id: 1, name: 'A' }] : [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], active_profile_id: 1 });
+      }
+      if (url === '/api/voice/profiles/2' && options.method === 'DELETE') {
+        deleted = true;
+        return response({ status: 'deleted', profile_id: 2, moved_to: 'data/deleted_characters/b-20261213-120000' });
+      }
+      return response({});
+    };
+    await loadSessionVoiceSelect();
+    dom.sVoice.value = '2';
+    await deleteVoiceProfile();
+    assert.deepEqual(changed, [[2]], 'the stage reloads the deleted pack\'s backgrounds and art');
+    passed++;
+  }, { callbacks: { onCharactersChanged: ids => changed.push(ids) } });
+}
 await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   // Deleting a voice unbinds its old chats without making them the most recent ones.
   globalThis.window = { confirm: () => true };
   dom.sVoiceDelete = element();
   initVoiceSettings(dom);
-  first.settings.voiceProfileId = 1; first.updatedAt = 3000;
-  second.settings.voiceProfileId = 2; second.updatedAt = 1000;
+  first.settings.voiceProfileId = 1; first.updatedAt = 3000; first.settings.advOutfit = 'casual';
+  second.settings.voiceProfileId = 2; second.updatedAt = 1000; second.settings.advOutfit = 'casual';
   const saved = [];
   globalThis.fetch = async (url, options = {}) => {
     if (url === '/api/voice/profiles') return response({ profiles: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], active_profile_id: 1 });
@@ -645,6 +671,9 @@ await withToastEnv(async ({ first, second, dom, toastRoot }) => {
   dom.sVoice.value = '2';
   await dom.sVoiceDelete.click(); await tick();
   assert.equal(second.settings.voiceProfileId, null, 'the deleted voice is unbound locally');
+  // The chat now shows whoever the engine has loaded; B's outfit must not dress that character.
+  assert.equal(second.settings.advOutfit, '', "the deleted character's outfit is dropped with its binding");
+  assert.equal(first.settings.advOutfit, 'casual', "another character's outfit is kept");
   assert.equal(second.updatedAt, 1000, 'an old chat must not become the most recent one');
   assert.equal(first.updatedAt, 3000);
   assert.ok(!saved.includes(second.id), 'the server already unbound its copy; saving again would reorder it');
