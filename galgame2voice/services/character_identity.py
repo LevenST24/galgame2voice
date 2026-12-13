@@ -14,6 +14,20 @@ from typing import Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from galgame2voice.services.character_package import CharacterPackage
 
+# Owner id for the memories and affection of a chat bound to no character.
+# Voice profile ids start at 1, so the first character imported later never
+# inherits what was said before any character existed.
+UNBOUND_CHARACTER_ID = 0
+
+
+def memory_owner_id(character_id: Any) -> int:
+    """The character id a chat's memories and affection are stored under."""
+    try:
+        owner = int(character_id) if character_id is not None else UNBOUND_CHARACTER_ID
+    except (TypeError, ValueError):
+        return UNBOUND_CHARACTER_ID
+    return owner if owner > 0 else UNBOUND_CHARACTER_ID
+
 
 def identity_key(value: str) -> str:
     return "".join(unicodedata.normalize("NFKC", value).casefold().split())
