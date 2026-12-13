@@ -170,7 +170,17 @@ export function pickFace(model, costume, emotion, activeFace, recentFaces = []) 
   const faces = model?.faces || {};
   const current = faces[activeFace];
   if (!current || !pool.some((e) => e.id === activeFace)) {
-    return pool[0].id;
+    // Entering an emotion shows its strongest face; ties keep the pool order.
+    let pick = pool[0].id;
+    let score = -Infinity;
+    for (const entry of pool) {
+      const s = Number(entry.strength) || 0;
+      if (s > score) {
+        score = s;
+        pick = entry.id;
+      }
+    }
+    return pick;
   }
   const recent = new Set(recentFaces || []);
   const ranked = (skipRecent) => {

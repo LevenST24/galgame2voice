@@ -345,3 +345,24 @@ test('v3 a stored pose seeds the first frame, never a later one', () => {
   assert.equal(resolveSpriteState(model, { state: { ...first.state, pose: 'a' } }, { act: {} }, { pose: 'b' }).state.pose, 'a',
     'the shown pose outranks the stored one');
 });
+
+test('v2 a line entering an emotion shows its strongest face, whatever the pool order', () => {
+  const model = normalizePortrait({
+    enabled: true,
+    default_costume: 'casual',
+    costumes: [{ id: 'casual', name: 'Casual Clothes', icon: '👗' }],
+    sprites: { casual: Object.fromEntries(['01', '02', '03'].map(id => [id, { file: `/casual/${id}.png` }])) },
+    faces: { '01': { label: '平常' }, '02': { label: '大笑' }, '03': { label: '害羞' } },
+    // An expressions.json may list a pool weakest first; strength still decides.
+    expression_sets: {
+      gentle: [{ id: '01', strength: 2 }],
+      happy: [{ id: '01', strength: 1 }, { id: '02', strength: 3 }],
+      shy: [{ id: '03', strength: 2 }],
+    },
+  });
+  const shy = resolveSpriteState(model, null, { emotion: 'shy', act: {} });
+  assert.equal(shy.state.face, '03');
+  const happy = resolveSpriteState(model, shy, { emotion: 'happy', act: {} });
+  assert.equal(happy.state.face, '02', 'a happy line must not open on the weaker, gentle face');
+  assert.equal(resolveSpriteState(model, null, { emotion: 'happy', act: {} }).state.face, '02');
+});
