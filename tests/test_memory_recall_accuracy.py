@@ -460,3 +460,24 @@ def test_allergy_modifiers_and_hedges(memory_service):
 ])
 def test_empty_verb_de_shi_and_relative_clauses_are_not_stored(memory_service, text):
     assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("我喜欢猫哟", "like_猫", "猫"), ("我讨厌香菜哈", "dislike_香菜", "香菜"), ("我喜欢吃火锅呗", "like_吃火锅", "吃火锅"),
+    ("我最喜欢草莓了哟", "like_草莓", "草莓"), ("我讨厌下雨天噢", "dislike_下雨天", "下雨天"), ("我喜欢猫喔", "like_猫", "猫"),
+    ("我喜欢猫哈哈哈", "like_猫", "猫"),
+    ("我喜欢哈士奇", "like_哈士奇", "哈士奇"), ("我喜欢哈密瓜", "like_哈密瓜", "哈密瓜"), ("我喜欢猫呢", "like_猫", "猫"),
+])
+def test_a_chat_particle_after_a_like_is_not_part_of_it(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
+@pytest.mark.parametrize("text", ["我也喜欢你哟", "我好喜欢你哈", "我讨厌你哟", "我喜欢你呗", "我最喜欢你了哟"])
+def test_a_like_said_to_the_character_with_a_particle_is_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text", ["我喜欢你么？", "你觉得我喜欢猫么", "你以为我讨厌你么", "我讨厌香菜么"])
+def test_a_preference_question_ending_in_me_is_not_saved_as_one(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
