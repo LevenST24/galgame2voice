@@ -70,6 +70,7 @@ EMOTION_SYNONYMS: dict[str, str] = {
     "gentle": "gentle",
     "calm": "gentle",
     "normal": "gentle",
+    "neutral": "gentle",
     "温柔": "gentle",
     "平稳": "gentle",
     "優しい": "gentle",
