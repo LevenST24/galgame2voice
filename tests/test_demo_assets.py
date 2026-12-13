@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 from pathlib import Path
 import re
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
 from scripts.tools import build_demo_assets
@@ -97,5 +101,45 @@ def test_build_demo_assets_script_hygiene():
     script_path = ROOT / "scripts" / "tools" / "build_demo_assets.py"
     text = script_path.read_text(encoding="utf-8")
     assert re.findall(r"(?<![A-Za-z0-9_])[A-Za-z]:[/\\]", text) == []
+    assert "--with imageio-ffmpeg" in text
+    assert "npm run deploy" in text
     result = subprocess.run([sys.executable, str(script_path)], capture_output=True, text=True)
     assert result.returncode == 2
+
+
+def test_resolve_ffmpeg_prefers_env_then_path_then_imageio_and_errors_cleanly(tmp_path, monkeypatch):
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    env_bin = tmp_path / exe_name
+    env_bin.write_bytes(b"fake-ffmpeg")
+
+    # 1. Explicit FFMPEG_PATH file
+    monkeypatch.setenv("FFMPEG_PATH", str(env_bin))
+    monkeypatch.setattr("shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    assert build_demo_assets._resolve_ffmpeg() == str(env_bin.resolve())
+
+    # 1b. Explicit FFMPEG_PATH directory containing ffmpeg
+    monkeypatch.setenv("FFMPEG_PATH", str(tmp_path))
+    assert build_demo_assets._resolve_ffmpeg() == str(env_bin.resolve())
+
+    # 2. System PATH fallback when FFMPEG_PATH is unset
+    monkeypatch.delenv("FFMPEG_PATH", raising=False)
+    monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/ffmpeg" if cmd == "ffmpeg" else None)
+    assert build_demo_assets._resolve_ffmpeg() == "/usr/bin/ffmpeg"
+
+    # 3. imageio_ffmpeg fallback when FFMPEG_PATH and PATH are unavailable
+    monkeypatch.setattr("shutil.which", lambda _cmd: None)
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", SimpleNamespace(get_ffmpeg_exe=lambda: "/bundled/ffmpeg"))
+    assert build_demo_assets._resolve_ffmpeg() == "/bundled/ffmpeg"
+
+    # 4. Clear RuntimeError when neither env, PATH, nor imageio_ffmpeg is available
+    monkeypatch.delitem(sys.modules, "imageio_ffmpeg", raising=False)
+    real_import = builtins.__import__
+
+    def missing_imageio(name, *args, **kwargs):
+        if name == "imageio_ffmpeg":
+            raise ModuleNotFoundError("No module named 'imageio_ffmpeg'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_imageio)
+    with pytest.raises(RuntimeError, match=r"--with imageio-ffmpeg.*FFMPEG_PATH"):
+        build_demo_assets._resolve_ffmpeg()

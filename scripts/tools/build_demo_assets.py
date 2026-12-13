@@ -1,8 +1,11 @@
 """Build and verify built-in offline demo assets (sprites, background, Japanese MP3s).
 
 Usage (from repository root, without modifying pyproject.toml / uv.lock):
-    uv run --with pillow --with numpy --with pyopenjtalk-plus python scripts/tools/build_demo_assets.py \\
-        --raw-dir <path-to-local-greenscreen-originals>
+    uv run --with pillow --with numpy --with pyopenjtalk-plus --with imageio-ffmpeg \\
+        python scripts/tools/build_demo_assets.py --raw-dir <path-to-local-greenscreen-originals>
+
+After regenerating assets in frontend/public/demo/, sync galgame2voice/static/demo/:
+    cd frontend && npm run deploy
 
 Raw image files expected in --raw-dir (never committed to Git):
     gentle.jpg|png, happy.jpg|png, shy.jpg|png, tsundere.jpg|png, cool.jpg|png, bg.jpg|png
@@ -36,7 +39,9 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -201,9 +206,37 @@ def _render_composite_preview(bg_rgb, cutouts: dict, preview_path: Path) -> None
 
 
 def _resolve_ffmpeg() -> str:
-    import imageio_ffmpeg
+    """Locate FFmpeg via FFMPEG_PATH, PATH, or imageio-ffmpeg."""
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    env_value = os.environ.get("FFMPEG_PATH", "").strip().strip('"').strip("'").strip()
+    if env_value:
+        candidate = Path(env_value)
+        if candidate.is_dir():
+            for inner in (candidate / exe_name, candidate / "bin" / exe_name):
+                if inner.is_file():
+                    return str(inner.resolve())
+        elif candidate.is_file():
+            return str(candidate.resolve())
+        elif resolved := shutil.which(env_value):
+            return resolved
 
-    return str(imageio_ffmpeg.get_ffmpeg_exe())
+    system_ffmpeg = shutil.which("ffmpeg") or (shutil.which("ffmpeg.exe") if sys.platform == "win32" else None)
+    if system_ffmpeg:
+        return system_ffmpeg
+
+    try:
+        import imageio_ffmpeg
+
+        bundled = imageio_ffmpeg.get_ffmpeg_exe()
+        if bundled:
+            return str(bundled)
+    except (ImportError, RuntimeError):
+        pass
+
+    raise RuntimeError(
+        "FFmpeg executable not found. Run with `--with imageio-ffmpeg`, "
+        "set FFMPEG_PATH, or ensure `ffmpeg` is available on PATH."
+    )
 
 
 def synthesize_demo_audio(script_path: Path, out_dir: Path) -> list[tuple[int, float, int]]:
