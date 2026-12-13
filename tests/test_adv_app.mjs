@@ -2860,3 +2860,30 @@ test('lines logged while the player types away still carry their pose to the sta
   assert.equal(next.lookKey, 'b/uniform', 'the stage should be in the pose the server carries');
   assert.equal(next.state.face, 'wink');
 });
+
+test('lines received before the model connection drops stay on stage with their voice', async t => {
+  const stream = fakeChatStream();
+  const { app, controller, audio, endVoice } = mountConversationAdv(t, {
+    holdAudio: true, settings: { advTextIntervalMs: 0 }, fetch: stream.fetch,
+  });
+  assert.equal(controller.send('讲个长故事'), true);
+  await tick();
+  const reply = stream.requests[0];
+  const line = i => ['line', { index: i, zh: `第${i}句。`, ja: `${i}番目の台詞です。`, emotion: 'gentle', act: {} }];
+  const voiced = i => ['line_audio', { line: i, status: 'ready',
+    chunks: [{ index: i, line: i, audio_url: `/audio/chunk_${i}.wav`, sentence: `${i}番目の台詞です。` }] }];
+  await reply.packet([line(0), voiced(0)]);
+  await microtasks();
+  assert.equal(app.player.currentIndex, 0);
+  // The server holds a dropped-connection error until lines 1 and 2 are voiced, then sends
+  // it while line 0 is still being spoken.
+  await reply.packet([line(1), voiced(1), line(2), voiced(2), ['error', {
+    error: '上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。', error_code: 'stream_incomplete',
+    diagnostic_code: 'STREAM_INCOMPLETE', status_code: 200,
+  }]]);
+  for (let i = 0; i < 5; i++) await tick();
+  await microtasks();
+  assert.equal(controller.busy, false);
+  assert.deepEqual(audio.stopped, [], 'line 0 keeps speaking');
+  assert.notEqual(app.player.state, 'error');
+});
