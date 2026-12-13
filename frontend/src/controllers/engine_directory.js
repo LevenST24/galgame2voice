@@ -19,11 +19,19 @@ export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashb
   /** @type {{ dir: string, promise: Promise<boolean> } | null} */
   let inFlight = null;
   let savedDirectory = '';
+  let savedMessage = '';
   const setStatus = (text) => { if (status) status.textContent = text; };
   const onInput = () => {
     if (disposed) return;
-    edited = true;
     revision += 1;
+    // Typed or pasted back to the saved folder: nothing is left to save, and later loads
+    // must keep showing the folder's own status instead of a pending save that never comes.
+    if (input.value.trim() === savedDirectory) {
+      edited = false;
+      setStatus(savedMessage);
+      return;
+    }
+    edited = true;
     setStatus('目录已修改，离开输入框后自动保存。');
   };
   // Like the other fields on this page, a finished edit saves itself.
@@ -51,6 +59,7 @@ export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashb
       const data = await request('/api/system/sovits-directory');
       if (!disposed && loadRequest === currentRequest) {
         savedDirectory = (data.directory || '').trim();
+        savedMessage = data.message || '';
         if (!edited && revision === currentRevision) {
           input.value = data.directory || '';
           setStatus(data.message || '');
@@ -114,12 +123,14 @@ export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashb
       });
       if (!disposed) {
         savedDirectory = (data.directory || directory).trim();
+        savedMessage = data.message || '目录已保存。';
         loadRequest += 1;
         if (revision === savedRevision && input.value.trim() === directory) {
           edited = false;
           input.value = data.directory || directory;
-          setStatus(data.message || '目录已保存。');
+          setStatus(savedMessage);
         } else {
+          edited = true;
           setStatus('之前选择的目录已保存；当前修改尚未保存。');
         }
         onSaved();

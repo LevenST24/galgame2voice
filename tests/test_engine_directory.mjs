@@ -151,4 +151,20 @@ await scenario(async () => {
   assert.equal(openedDashboard, 1);
 });
 
+// Typing or pasting back the saved folder leaves nothing to save: the status must not keep
+// promising a save that never comes, and later loads must show the folder's status again.
+await scenario(async () => {
+  let message = 'ready';
+  const t = setup(async () => response({ directory: 'D:/voice', message }));
+  await t.controller.load();
+  t.type('D:/voice-x');
+  assert.match(t.status(), /目录已修改/);
+  t.type('D:/voice');
+  assert.equal(t.controller.isDirty(), false);
+  assert.equal(t.status(), 'ready');
+  message = 'moved';
+  await t.controller.load();
+  assert.equal(t.status(), 'moved');
+});
+
 console.log(`Engine directory: ${passed} scenarios passed`);
