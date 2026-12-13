@@ -20,6 +20,7 @@ import { needsModelSettings, showToast } from '../ui.js';
 const MAX_TIMELINE_TURNS = 5;
 // Errors the server sends only after the lines it kept are voiced (its truncation errors).
 const KEPT_LINES_ERRORS = new Set(['stream_truncated_on_length', 'stream_incomplete', 'stream_truncated_content_filtered']);
+const ART_DECODE_NOTICE = '立绘暂时无法显示，点击重试';
 
 export function formatTurnTimelineEntry(entry) {
   const fmt = v => (v != null && Number.isFinite(v) ? `${Math.round(v)}ms` : '--');
@@ -163,7 +164,7 @@ export function mountAdv(dom, deps) {
     now: () => clock.now(), clock, raf, cancelRaf, random: deps.random,
     onStatus: () => {
       if (destroyed) return;
-      status.hidden = false; status.textContent = '立绘暂时无法显示，点击重试';
+      status.hidden = false; status.textContent = ART_DECODE_NOTICE;
       if (!refreshAttempted) { refreshAttempted = true; loadPortrait(true); }
     },
   });
@@ -469,7 +470,11 @@ export function mountAdv(dom, deps) {
   // Once art from the current portrait manifest shows, a later expiry may renew it again.
   function applySprite(state, options, revision = modelRevision) {
     return sprite.apply(state, options).then(result => {
-      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) refreshAttempted = false;
+      if (!result.stale && !result.error && revision > 0 && revision === portraitRevision) {
+        refreshAttempted = false;
+        // One face that failed to load must not keep the notice over sprites that paint again.
+        if (status.textContent === ART_DECODE_NOTICE) status.hidden = true;
+      }
       return result;
     });
   }
