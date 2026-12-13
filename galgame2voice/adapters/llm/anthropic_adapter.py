@@ -4,6 +4,7 @@ Implements native Anthropic /v1/messages API with x-api-key headers,
 system parameter separation, content_block_delta streaming, and exponential backoff retry.
 """
 
+import contextlib
 import asyncio
 import logging
 import time
@@ -13,25 +14,23 @@ from galgame2voice.adapters.base import (
     BaseLLMAdapter,
     ChatMessage,
     LLMResponse,
-    MissingApiKeyError,
+    StreamRetryPolicy,
     TestResult,
     TRANSIENT_STATUS_CODES,
-    TRANSIENT_NETWORK_EXCEPTIONS,
-    should_retry_network_error,
-    stream_request_timeout,
-    configured_reasoning_effort,
-    parse_retry_after,
-    retry_wait_outlasts_page,
     calculate_backoff_delay,
+    configured_reasoning_effort,
+    get_llm_http_client,
+    iter_text_lines,
+    parse_retry_after,
     parse_sse_lines,
-    aclose_stream_context,
+    post_json_with_retry,
+    stream_llm_with_retry,
+    stream_request_timeout,
     validate_stream_completion,
-    is_html_response,
-    is_json_response,
 )
-from galgame2voice.utils.error_diagnostics import RateLimitedError, WebpageEndpointError
+from galgame2voice.utils.error_diagnostics import format_provider_error
+from galgame2voice.utils.http_client import create_async_client, get_shared_async_client
 from galgame2voice.utils.logger import sanitize_error_detail
-from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
 logger = logging.getLogger("galgame2voice.adapters.llm.anthropic")
 
@@ -43,6 +42,18 @@ _SKIP_PAYLOAD_KEYS = (
     "reasoning_effort", "top_p", "top_k", "frequency_penalty", "presence_penalty",
     "client_override", "custom_headers", "timeout_s", "max_retries", "base_delay",
 )
+_ANTHROPIC_CHAT_RETRY_POLICY = StreamRetryPolicy(
+    auth_error_template="Anthropic authentication failed ({status}): {body}",
+    rate_limit_template="Anthropic API error ({status}): {body}",
+    status_error_template="Anthropic API error ({status}): {body}",
+    log_prefix="Anthropic API",
+)
+_ANTHROPIC_STREAM_RETRY_POLICY = StreamRetryPolicy(
+    auth_error_template="Anthropic auth failed ({status}): {body}",
+    rate_limit_template="Anthropic API error ({status}): {body}",
+    status_error_template="Anthropic API error ({status}): {body}",
+    log_prefix="Anthropic streaming",
+)
 
 
 def _extract_content_text(data: dict[str, Any]) -> str:
@@ -52,6 +63,31 @@ def _extract_content_text(data: dict[str, Any]) -> str:
         for block in data.get("content", [])
         if block.get("type") == "text"
     )
+
+
+def _normalize_anthropic_messages(messages: list[ChatMessage]) -> tuple[str, list[dict[str, str]]]:
+    """Separates system prompt and normalizes alternating non-empty user/assistant turns."""
+    system_parts: list[str] = []
+    merged_msgs: list[dict[str, str]] = []
+
+    for m in messages:
+        role = m.get("role") if isinstance(m, dict) else m.role
+        raw_content = m.get("content") if isinstance(m, dict) else m.content
+        if role == "system":
+            if raw_content:
+                system_parts.append(str(raw_content))
+            continue
+        norm_role = "user" if role == "user" else "assistant"
+        content = str(raw_content or "").strip() or "..."
+        if merged_msgs and merged_msgs[-1]["role"] == norm_role:
+            merged_msgs[-1]["content"] += "\n\n" + content
+        else:
+            merged_msgs.append({"role": norm_role, "content": content})
+
+    if not merged_msgs or merged_msgs[0]["role"] != "user":
+        merged_msgs.insert(0, {"role": "user", "content": "Hello"})
+
+    return "\n".join(system_parts).strip(), merged_msgs
 
 
 class AnthropicAdapter(BaseLLMAdapter):
@@ -98,11 +134,6 @@ class AnthropicAdapter(BaseLLMAdapter):
             url = f"{url}/v1"
         return f"{url}/messages"
 
-    def _validate_credentials(self) -> None:
-        """Validates that an API key is present."""
-        if not self.api_key:
-            raise MissingApiKeyError()
-
     def _record_finish_reason(self, chunk: dict[str, Any]) -> str | None:
         chunk_type = chunk.get("type")
         reason = None
@@ -115,6 +146,17 @@ class AnthropicAdapter(BaseLLMAdapter):
         if reason:
             self.last_finish_reason = reason
         return reason
+
+    def _parse_non_stream_json_reply(self, data: Any, body: str, status_code: int) -> tuple[str | None, str | None]:
+        if (
+            not isinstance(data, dict)
+            or data.get("error")
+            or data.get("type") not in (None, "message")
+            or not isinstance(data.get("content"), list)
+        ):
+            raise RuntimeError(f"Anthropic API error ({status_code}): {body}")
+        content = _extract_content_text(data)
+        return (content or None), self._record_finish_reason(data)
 
     async def _consume_sse_stream(
         self,
@@ -167,42 +209,7 @@ class AnthropicAdapter(BaseLLMAdapter):
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Separates system prompt and formats messages for Anthropic API."""
-        system_content = ""
-        user_assistant_msgs: list[dict[str, str]] = []
-
-        for m in messages:
-            role = m.role if hasattr(m, "role") else m.get("role")
-            content = m.content if hasattr(m, "content") else m.get("content")
-            if role == "system":
-                system_content = (system_content + "\n" + content).strip() if system_content else content
-            else:
-                user_assistant_msgs.append({
-                    "role": "user" if role == "user" else "assistant",
-                    "content": content,
-                })
-
-        # Anthropic requires:
-        # 1. Non-empty string for each message content (>= 1 char)
-        # 2. Alternating user/assistant roles (consecutive same roles must be merged)
-        # 3. First message must be 'user'
-        merged_msgs: list[dict[str, str]] = []
-        for msg_dict in user_assistant_msgs:
-            role = msg_dict["role"]
-            raw_content = msg_dict.get("content") or ""
-            content = str(raw_content).strip()
-            if not content:
-                content = "..."
-
-            if merged_msgs and merged_msgs[-1]["role"] == role:
-                merged_msgs[-1]["content"] += "\n\n" + content
-            else:
-                merged_msgs.append({"role": role, "content": content})
-
-        if not merged_msgs:
-            merged_msgs.append({"role": "user", "content": "Hello"})
-        elif merged_msgs[0]["role"] != "user":
-            merged_msgs.insert(0, {"role": "user", "content": "Hello"})
-
+        system_content, merged_msgs = _normalize_anthropic_messages(messages)
         resolved_model = model or self.default_model
         payload: dict[str, Any] = {
             "model": resolved_model,
@@ -228,6 +235,36 @@ class AnthropicAdapter(BaseLLMAdapter):
 
         return payload
 
+    def _resolve_client_override(self, kwargs: dict[str, Any]) -> Any:
+        return kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
+
+    async def _post_client_override(
+        self,
+        client_override: Any,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+        max_retries: int,
+        base_delay: float,
+        *,
+        status_template: str,
+    ) -> Any:
+        for attempt in range(max_retries + 1):
+            resp = await client_override.post(url, json=payload, headers=headers)
+            if resp.status_code in (401, 403):
+                raise ValueError(f"Anthropic authentication failed ({resp.status_code}): {resp.text}")
+            if resp.status_code in TRANSIENT_STATUS_CODES:
+                if attempt < max_retries:
+                    retry_after = parse_retry_after(getattr(resp, "headers", None))
+                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
+                    await asyncio.sleep(delay)
+                    continue
+                raise RuntimeError(status_template.format(status=resp.status_code, body=resp.text))
+            if resp.status_code != 200:
+                raise RuntimeError(status_template.format(status=resp.status_code, body=resp.text))
+            return resp
+        raise RuntimeError("Max retries exceeded without a response")
+
     async def chat(
         self,
         messages: list[ChatMessage],
@@ -247,76 +284,43 @@ class AnthropicAdapter(BaseLLMAdapter):
         )
         headers = self._get_headers()
         timeout_s = float(kwargs.get("timeout_s", self.extra_config.get("timeout_s", 60.0)))
-
-        max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
-        client_override = kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
-        default_base_delay = 0.01 if client_override else 1.0
-        base_delay = float(kwargs.get("base_delay", self.extra_config.get("base_delay", default_base_delay)))
+        client_override = self._resolve_client_override(kwargs)
+        max_retries, base_delay = self._resolve_retry_config(
+            kwargs,
+            default_base_delay=0.01 if client_override else 1.0,
+        )
 
         if client_override:
-            for attempt in range(max_retries + 1):
-                resp = await client_override.post(url, json=payload, headers=headers)
-                if resp.status_code in (401, 403):
-                    raise ValueError(f"Anthropic authentication failed ({resp.status_code}): {resp.text}")
-                if resp.status_code in TRANSIENT_STATUS_CODES:
-                    if attempt < max_retries:
-                        retry_after = parse_retry_after(getattr(resp, "headers", None))
-                        delay = calculate_backoff_delay(attempt, base_delay, retry_after)
-                        logger.warning("Anthropic client_override returned %d. Retrying (%d/%d) in %.2fs...", resp.status_code, attempt + 1, max_retries, delay)
-                        await asyncio.sleep(delay)
-                        continue
-                    raise RuntimeError(f"Anthropic API returned {resp.status_code}: {resp.text}")
-                if resp.status_code != 200:
-                    raise RuntimeError(f"Anthropic API returned {resp.status_code}: {resp.text}")
-                data = resp.json()
-                self._record_finish_reason(data)
-                return LLMResponse(content=_extract_content_text(data), usage=None)
-
-        allow_private = bool(self.extra_config.get("allow_private", False))
-        from galgame2voice.security.url_guard import assert_llm_url_safe
-        await assert_llm_url_safe(url, allow_private=allow_private)
-
-        for attempt in range(max_retries + 1):
-            if attempt:
-                await assert_llm_url_safe(url, allow_private=allow_private)
-            client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
-            try:
-                resp = await client.post(url, json=payload, headers=headers, timeout=timeout_s)
-            except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if attempt < max_retries:
-                    delay = calculate_backoff_delay(attempt, base_delay)
-                    logger.warning(
-                        "Transient network error connecting to %s (%s: %s). Retrying (%d/%d) in %.2fs...",
-                        url, type(exc).__name__, exc, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Network error connecting to {url}: {exc}") from exc
-
-            if resp.status_code in (401, 403):
-                raise ValueError(f"Anthropic authentication failed ({resp.status_code}): {resp.text}")
-
-            if resp.status_code in TRANSIENT_STATUS_CODES:
-                if attempt < max_retries:
-                    retry_after = parse_retry_after(resp.headers)
-                    delay = calculate_backoff_delay(attempt, base_delay, retry_after)
-                    logger.warning(
-                        "Anthropic API returned HTTP %d. Retrying (%d/%d) in %.2fs...",
-                        resp.status_code, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Anthropic API error ({resp.status_code}): {resp.text}")
-
-            if resp.status_code != 200:
-                raise RuntimeError(f"Anthropic API error ({resp.status_code}): {resp.text}")
-
-            if is_html_response(resp):
-                raise WebpageEndpointError(url)
+            resp = await self._post_client_override(
+                client_override,
+                url,
+                payload,
+                headers,
+                max_retries,
+                base_delay,
+                status_template="Anthropic API returned {status}: {body}",
+            )
             data = resp.json()
             self._record_finish_reason(data)
             return LLMResponse(content=_extract_content_text(data), usage=None)
-        raise RuntimeError("Max retries exceeded without a response")
+
+        resp = await post_json_with_retry(
+            url=url,
+            payload=payload,
+            headers=headers,
+            timeout=timeout_s,
+            allow_private=self._allow_private,
+            max_retries=max_retries,
+            base_delay=base_delay,
+            get_client=lambda: get_llm_http_client(
+                url, get_shared=get_shared_async_client, factory=create_async_client
+            ),
+            policy=_ANTHROPIC_CHAT_RETRY_POLICY,
+            log=logger,
+        )
+        data = resp.json()
+        self._record_finish_reason(data)
+        return LLMResponse(content=_extract_content_text(data), usage=None)
 
     async def stream_chat(
         self,
@@ -336,156 +340,45 @@ class AnthropicAdapter(BaseLLMAdapter):
         headers["Accept"] = "text/event-stream"
         timeout_s = self.extra_config.get("timeout_s", kwargs.get("timeout_s"))
         timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
-
-        max_retries = int(kwargs.get("max_retries", self.extra_config.get("max_retries", 3)))
-        client_override = kwargs.get("client_override") or getattr(self, "mock_server", None) or getattr(self, "client_override", None)
-        default_base_delay = 0.01 if client_override else 1.0
-        base_delay = float(kwargs.get("base_delay", self.extra_config.get("base_delay", default_base_delay)))
+        client_override = self._resolve_client_override(kwargs)
+        max_retries, base_delay = self._resolve_retry_config(
+            kwargs,
+            default_base_delay=0.01 if client_override else 1.0,
+        )
 
         if client_override:
-            for attempt in range(max_retries + 1):
-                resp = await client_override.post(url, json=payload, headers=headers)
-                if resp.status_code in (401, 403):
-                    raise ValueError(f"Anthropic authentication failed ({resp.status_code}): {resp.text}")
-                if resp.status_code in TRANSIENT_STATUS_CODES:
-                    if attempt < max_retries:
-                        retry_after = parse_retry_after(getattr(resp, "headers", None))
-                        delay = calculate_backoff_delay(attempt, base_delay, retry_after)
-                        await asyncio.sleep(delay)
-                        continue
-                    raise RuntimeError(f"Anthropic API returned status {resp.status_code}: {resp.text}")
-                if resp.status_code != 200:
-                    raise RuntimeError(f"Anthropic API returned status {resp.status_code}: {resp.text}")
+            resp = await self._post_client_override(
+                client_override,
+                url,
+                payload,
+                headers,
+                max_retries,
+                base_delay,
+                status_template="Anthropic API returned status {status}: {body}",
+            )
+            async for token in self._consume_sse_stream(iter_text_lines(resp.text)):
+                yield token
+            return
 
-                async def _mock_lines_iter(text: str = resp.text) -> AsyncGenerator[str, None]:
-                    for line in text.split("\n"):
-                        yield line
-
-                async for token in self._consume_sse_stream(_mock_lines_iter()):
-                    yield token
-                return
-
-        allow_private = bool(self.extra_config.get("allow_private", False))
-        from galgame2voice.security.url_guard import assert_llm_url_safe
-        await assert_llm_url_safe(url, allow_private=allow_private)
-
-        retry_wait_s = 0.0
-        for attempt in range(max_retries + 1):
-            if attempt:
-                await assert_llm_url_safe(url, allow_private=allow_private)
-            client = get_shared_async_client(factory=create_async_client, trust_env=False) if is_local_or_lan_url(url) else get_shared_async_client(factory=create_async_client)
-            stream_ctx = None
-            try:
-                stream_ctx = client.stream("POST", url, json=payload, headers=headers, timeout=timeout)
-                response = await stream_ctx.__aenter__()
-            except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                await aclose_stream_context(stream_ctx)
-                if attempt < max_retries and should_retry_network_error(exc):
-                    delay = calculate_backoff_delay(attempt, base_delay)
-                    logger.warning(
-                        "Streaming connection error to %s (%s). Retrying (%d/%d) in %.2fs...",
-                        url, exc, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
-            except BaseException:
-                await aclose_stream_context(stream_ctx)
-                raise
-
-            if response.status_code in (401, 403):
-                try:
-                    err_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                raise ValueError(f"Anthropic auth failed ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
-
-            if response.status_code in TRANSIENT_STATUS_CODES:
-                try:
-                    err_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                retry_after = parse_retry_after(response.headers)
-                delay = calculate_backoff_delay(attempt, base_delay, retry_after)
-                if attempt < max_retries and not retry_wait_outlasts_page(retry_after, retry_wait_s + delay):
-                    retry_wait_s += delay
-                    logger.warning(
-                        "Anthropic streaming endpoint returned HTTP %d. Retrying (%d/%d) in %.2fs...",
-                        response.status_code, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                if response.status_code == 429:
-                    raise RateLimitedError(
-                        f"Anthropic API error (429): {err_body.decode('utf-8', errors='ignore')}",
-                        retry_after_s=retry_after,
-                    )
-                raise RuntimeError(f"Anthropic API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
-
-            if response.status_code != 200:
-                try:
-                    err_body = await response.aread()
-                finally:
-                    await aclose_stream_context(stream_ctx)
-                raise RuntimeError(f"Anthropic API error ({response.status_code}): {err_body.decode('utf-8', errors='ignore')}")
-
-            if is_html_response(response):
-                await aclose_stream_context(stream_ctx)
-                raise WebpageEndpointError(url)
-
-            yielded_any = False
-            try:
-                if is_json_response(response):
-                    # Some relays ignore stream:true and send one JSON body: an error, or the whole message.
-                    body = (await response.aread()).decode("utf-8", errors="ignore")
-                    await aclose_stream_context(stream_ctx)
-                    stream_ctx = None
-                    try:
-                        data = response.json()
-                    except ValueError:
-                        # Not JSON: SSE sent under the wrong content type.
-                        async def _body_lines(text: str = body) -> AsyncGenerator[str, None]:
-                            for line in text.split("\n"):
-                                yield line
-
-                        lines: AsyncIterator[str] = _body_lines()
-                    else:
-                        if (
-                            not isinstance(data, dict)
-                            or data.get("error")
-                            or data.get("type") not in (None, "message")
-                            or not isinstance(data.get("content"), list)
-                        ):
-                            raise RuntimeError(f"Anthropic API error ({response.status_code}): {body}")
-                        content = _extract_content_text(data)
-                        if content:
-                            yielded_any = True
-                            yield content
-                        validate_stream_completion(
-                            yielded_any=yielded_any,
-                            saw_terminal=True,
-                            finish_reason=self._record_finish_reason(data),
-                        )
-                        return
-                else:
-                    lines = response.aiter_lines()
-
-                async for token in self._consume_sse_stream(lines):
-                    yielded_any = True
-                    yield token
-                return
-            except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-                if not yielded_any and attempt < max_retries and should_retry_network_error(exc):
-                    delay = calculate_backoff_delay(attempt, base_delay)
-                    logger.warning(
-                        "Anthropic streaming read error from %s (%s). Retrying (%d/%d) in %.2fs...",
-                        url, exc, attempt + 1, max_retries, delay
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise RuntimeError(f"Streaming request failed to {url}: {exc}") from exc
-            finally:
-                await aclose_stream_context(stream_ctx)
+        token_stream = stream_llm_with_retry(
+            url=url,
+            payload=payload,
+            headers=headers,
+            timeout=timeout,
+            allow_private=self._allow_private,
+            max_retries=max_retries,
+            base_delay=base_delay,
+            get_client=lambda: get_llm_http_client(
+                url, get_shared=get_shared_async_client, factory=create_async_client
+            ),
+            parse_json_reply=self._parse_non_stream_json_reply,
+            consume_sse=self._consume_sse_stream,
+            policy=_ANTHROPIC_STREAM_RETRY_POLICY,
+            log=logger,
+        )
+        async with contextlib.aclosing(token_stream):
+            async for token in token_stream:
+                yield token
 
     async def list_models(self) -> list[str]:
         """Returns known Anthropic Claude models."""
@@ -497,8 +390,6 @@ class AnthropicAdapter(BaseLLMAdapter):
 
     async def test_connection(self, model: str | None = None) -> TestResult:
         """Tests Anthropic API credentials with a minimal prompt."""
-        from galgame2voice.utils.error_diagnostics import format_provider_error
-
         if not self.api_key:
             diag = format_provider_error(
                 provider_id="anthropic",
