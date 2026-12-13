@@ -1375,6 +1375,8 @@ export async function deleteVoiceProfile() {
       // every old chat of this voice to the top of the recents.
       for (const sess of cleared) {
         sess.settings.voiceProfileId = null;
+        // An outfit belongs to the deleted character, not to whoever the chat shows next.
+        sess.settings.advOutfit = '';
         delete sess.characterName;
       }
       _callbacks.invalidateSessionSync?.();
