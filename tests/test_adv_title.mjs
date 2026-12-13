@@ -1309,6 +1309,28 @@ test('startup 401 after cancelling token prompt shows action toast to re-enter t
   btn.click(); await settle(6);
   assert.equal(listCalls, 2);
 });
+test('entering the token from the startup 401 toast also loads the stage backgrounds the cancelled prompt left empty', async t => {
+  let tok = '';
+  const authed = init => init.headers?.get?.('Authorization') === 'Bearer ok-tok';
+  const env = bootTitleStartupEnv(t, { fetchImpl: async (url, init = {}) => {
+    const p = String(url);
+    if (p.startsWith('/api/chat/sessions') || p === '/api/backgrounds') {
+      if (!authed(init)) return Response.json({ detail: 'unauthorized' }, { status: 401 });
+      return p === '/api/backgrounds'
+        ? Response.json({ backgrounds: [{ key: 'sea', name: '海边', work: null, variants: {} }], works: [] })
+        : Response.json({ sessions: [], has_more: false });
+    }
+    return Response.json({ providers: [], presets: [], profiles: [], state: 'ready', settings: {} });
+  } });
+  globalThis.window.sessionStorage = { getItem: () => tok, setItem: (_k, v) => { tok = String(v); }, removeItem: () => { tok = ''; } };
+  globalThis.window.prompt = () => null;
+  t.mock.method(console, 'debug', () => {});
+  await env.app.ready; await settle(4);
+  assert.deepEqual(env.app.adv.listBackgrounds(), []);
+  globalThis.window.prompt = () => 'ok-tok';
+  env.doc.getElementById('toastRoot').querySelector('.toast-action-btn').click(); await settle(10);
+  assert.deepEqual(env.app.adv.listBackgrounds().map(b => b.key), ['sea']);
+});
 
 test('unreadable saved API key updates home onboarding prompt while keeping existing chat link', async t => {
   const ts = '2026-11-20T10:00:00Z';

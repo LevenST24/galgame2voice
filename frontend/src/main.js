@@ -1472,7 +1472,12 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     if (error?.status === 401) {
       showToast('需要输入访问令牌才能读取对话，请点右侧按钮重新输入。', 'error', {
         actionLabel: '输入访问令牌',
-        onAction: () => { promptConsoleToken().then(token => { if (token) void startTitleSync(); }); },
+        onAction: () => { promptConsoleToken().then(token => {
+          if (!token) return;
+          // The cancelled prompt also failed the stage's startup reads (backgrounds, portrait).
+          advApp?.reloadCharacters();
+          void startTitleSync();
+        }); },
       });
     }
   });
