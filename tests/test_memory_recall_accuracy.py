@@ -358,6 +358,21 @@ def test_an_occupation_word_inside_other_words_is_not_stored(memory_service, tex
 
 
 @pytest.mark.parametrize("text,value", [
+    ("我是学生哟", "学生"), ("我是学生呗", "学生"), ("我是学生诶", "学生"), ("我是学生耶", "学生"),
+    ("我是学生～", "学生"), ("我是学生〜", "学生"), ("我是学生…", "学生"), ("我是学生...我很忙", "学生"),
+    ("我是学生😊", "学生"), ("我是学生♪", "学生"), ("我是程序员（笑）", "程序员"), ("我只是个学生啦～", "学生"),
+])
+def test_an_occupation_followed_by_a_chat_mark_or_particle_is_stored(memory_service, text, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [("occupation", value)]
+
+
+@pytest.mark.parametrize("text", ["我是学生吧", "我是学生哦？", "我是老师?", "我是学生会主席～", "我是医生的女儿😊"])
+def test_an_occupation_asked_about_or_inside_other_words_is_still_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,value", [
     ("我们约定好了周末去看海", "周末去看海"),
     ("我们约定了下周去游乐园", "下周去游乐园"),
     ("以后一起吃饭吧", "以后一起吃饭"),
