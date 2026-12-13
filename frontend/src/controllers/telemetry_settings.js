@@ -1,6 +1,7 @@
 // @ts-check
 // Telemetry Settings Controller: System status polling, engine diagnostic card, hardware/cache telemetry
 import { requestJson } from '../api.js';
+import { openedFromAnotherDevice } from '../request.js';
 import { onModalChange } from '../settings_ui.js';
 
 export const UNCONFIRMED_RESTART_MESSAGE = '重启请求结果未确认；当前引擎已在线。计算方式以「启动计算方式」显示的状态为准。';
@@ -165,6 +166,10 @@ class TelemetrySettingsController {
     this.startError = status.state === 'failed' || status.state === 'checking' ? status : null;
   }
 
+  clearStartError() {
+    this.startError = null;
+  }
+
   _applyEngineStatus(status = {}) {
     if (this.disposed) return;
     const wasDown = this.lastEngineState != null && this.lastEngineState !== 'ready';
@@ -189,7 +194,8 @@ class TelemetrySettingsController {
     }
     const button = this.dom.gBtnRestartSovits;
     const restarting = Boolean(this.coordinator.isRestarting?.());
-    const restartable = ready || (checking && status.was_ready === true);
+    // A slow load is a running engine: 「重启」 is what helps, as when it was started from another tab.
+    const restartable = ready || status.state === 'loading_slow' || (checking && status.was_ready === true);
     // While a fresh launch is still loading (started from another tab or before a reload),
     // pressing 启动/重启 would kill it and load from scratch. Lock both buttons until it
     // settles; a slow or unconfirmed load unlocks them so a stuck engine can be restarted.
@@ -366,7 +372,9 @@ class TelemetrySettingsController {
           }
         } else if (!statusRes && this.dom.gDashSovitsStatus) {
           this.lastEngineState = 'checking';
-          this.dom.gDashSovitsStatus.textContent = '无法刷新状态，请保留启动窗口；若已关闭，请重新双击启动。';
+          this.dom.gDashSovitsStatus.textContent = openedFromAnotherDevice()
+            ? '无法刷新状态，请确认这台设备和电脑连着同一个 Wi-Fi，且电脑上的启动窗口没有关。'
+            : '无法刷新状态，请保留启动窗口；若已关闭，请重新双击启动。';
           if (this.dom.gDashSovitsBadge) {
             this.dom.gDashSovitsBadge.textContent = '待检查';
             this.dom.gDashSovitsBadge.className = 'badge-status-pill badge-pill-yellow';

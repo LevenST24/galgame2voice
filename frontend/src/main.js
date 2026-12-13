@@ -359,6 +359,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // Set while the page re-reads the server after the player comes back to it.
   /** @type {Promise<unknown> | null} */
   let returnRefresh = null;
+  // Set when the player came back while a reply or an editor was open, so the re-read was put off.
+  let missedReturnRefresh = false;
+  /** @type {() => Promise<unknown> | null} */
+  let refreshBeforeSessionSave = () => returnRefresh;
   const sessionsBehindServer = new Set();
   /** @type {ReturnType<typeof mountAdv> | null} */
   let advApp = null;
@@ -466,8 +470,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
           };
           // A save now would cancel the return refresh and post this page's old copy of the session.
-          if (returnRefresh) {
-            const later = returnRefresh.then(() => {
+          const pendingRefresh = refreshBeforeSessionSave();
+          if (pendingRefresh) {
+            const later = pendingRefresh.then(() => {
               const result = apply();
               updateControls();
               return result;
@@ -744,10 +749,23 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           }
           serverTail.failed = matchedLocal?.failed || { error: '对话已中断，未收到回复', code: 'cancelled' };
         }
-        session.messages = incoming;
+        // A long chat is held only as a window, so every refresh re-reads its newest page. When that
+        // page still overlaps what is here, keep the older pages the player already scrolled back to.
+        const freshOldestId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(incoming);
+        const keptOlder = data.has_more && freshOldestId !== null
+          && Number.isInteger(session.oldestMessageId) && session.oldestMessageId < freshOldestId
+          && session.messages.some((m) => extractServerId(m) === freshOldestId)
+          ? session.messages.filter((m) => {
+            const sid = extractServerId(m);
+            return sid !== null && sid < freshOldestId;
+          })
+          : [];
+        session.messages = keptOlder.length ? [...keptOlder, ...incoming] : incoming;
         session.hasServerMessages = Boolean(data.has_more) || incoming.some((m) => m.role === 'user');
-        session.hasMoreHistory = Boolean(data.has_more);
-        session.oldestMessageId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(session.messages);
+        session.hasMoreHistory = keptOlder.length ? session.hasMoreHistory : Boolean(data.has_more);
+        session.oldestMessageId = keptOlder.length
+          ? session.oldestMessageId
+          : Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(session.messages);
         autoTitle(session);
         sessionsBehindServer.delete(session.id);
         saveState();
@@ -890,7 +908,16 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       }
     }
     const switched = id === state.activeId && state.sessions.some((item) => item.id !== id);
+    const wasLast = !state.sessions.some((item) => item.id !== id);
     deleteSession(id);
+    const starter = wasLast ? getActive() : null;
+    if (starter && sess?.settings) {
+      // The starter chat that replaces the last one keeps 聊天体验, as 新对话 does.
+      for (const field of CONFIG_PANEL_FIELDS) {
+        if (field !== 'advOutfit' && sess.settings[field] !== undefined) starter.settings[field] = sess.settings[field];
+      }
+      saveState();
+    }
     fullRender();
     const active = getActive();
     ensureSessionVoice(active);
@@ -1059,7 +1086,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
-    waitForSessionRefresh: () => returnRefresh,
+    waitForSessionRefresh: () => refreshBeforeSessionSave(),
   });
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
@@ -1389,15 +1416,26 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const RETURN_REFRESH_AFTER_MS = 5000;
   let awaySince = document.visibilityState === 'hidden' ? Date.now() : 0;
   const leavePage = () => { if (!awaySince) awaySince = Date.now(); };
+  const startReturnRefresh = () => {
+    missedReturnRefresh = false;
+    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
+      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
+    returnRefresh = refresh;
+  };
   const returnToPage = () => {
     const away = awaySince ? Date.now() - awaySince : 0;
     awaySince = 0;
     if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
-    // A reply in progress, an open editor or another tab of this browser keeps its own handling.
-    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen || storageChangedByAnotherPage()) return;
-    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
-      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
-    returnRefresh = refresh;
+    if (storageChangedByAnotherPage()) return;
+    // A reply in progress or an open editor keeps its own handling; the re-read still has to run
+    // before the next save, or that save posts this page's old copy of every setting.
+    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen) { missedReturnRefresh = true; return; }
+    startReturnRefresh();
+  };
+  refreshBeforeSessionSave = () => {
+    if (missedReturnRefresh && !returnRefresh && !homeStarting && !sessionSyncInFlight
+        && !conversation.busy && !storageChangedByAnotherPage()) startReturnRefresh();
+    return returnRefresh;
   };
   document.addEventListener?.('visibilitychange', () => {
     if (document.visibilityState === 'hidden') leavePage();

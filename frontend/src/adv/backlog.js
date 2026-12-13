@@ -857,6 +857,8 @@ export function createBacklog(container, deps = {}) {
     const session = deps.getSession?.();
     if (destroyed || !session || session.loadingOlder || loadingOlder || deps.controller?.busy) return;
     loadingOlder = true;
+    // Disabling and re-rendering the button drops its focus; a keyboard player pages on with Enter.
+    const hadFocus = doc.activeElement === moreBtn;
     moreBtn.disabled = true;
     moreBtn.textContent = '正在加载更早的记录…';
 
@@ -881,6 +883,7 @@ export function createBacklog(container, deps = {}) {
     }
     const delta = listEl.scrollHeight - prevScrollHeight;
     listEl.scrollTop = Math.max(0, prevScrollTop + delta);
+    if (hadFocus) (moreBtn.hidden ? closeBtn : moreBtn).focus();
   };
 
   // Close handlers

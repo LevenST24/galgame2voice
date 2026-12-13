@@ -345,7 +345,10 @@ export async function fetchVoiceProfiles({ silent = false } = {}) {
   const activeRevision = activeProfileRevision;
   const data = await requestJson('/api/voice/profiles');
   if (revision === profilesRevision) {
-    voiceProfiles = data.profiles || [];
+    // A pack persona saved by Notepad keeps CR LF, but the persona <textarea> hands its text back
+    // with LF only: compare like with like so an untouched persona never reads as edited.
+    voiceProfiles = (data.profiles || []).map(p => (typeof p?.system_prompt === 'string'
+      ? { ...p, system_prompt: p.system_prompt.replace(/\r\n?/g, '\n') } : p));
     if (!data.catalog_warning) {
       lastShownCatalogWarning = '';
     } else if (!silent || data.catalog_warning !== lastShownCatalogWarning) {
