@@ -8,7 +8,7 @@ import logging
 import re
 import unicodedata
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import Any
 from pathlib import Path
 import aiosqlite
@@ -380,7 +380,9 @@ def _opposite_preference_keys(fact_key: str) -> list[str]:
     return [prefix + stem, *(prefix + verb + stem for verb in _LOVE_TO_VERBS)]
 
 
-def _promise_said_label(updated_at: str | None, now: datetime | None = None) -> str | None:
+def _promise_said_label(
+    updated_at: str | None, now: datetime | None = None, tz: tzinfo | None = None
+) -> str | None:
     """How long ago, in the player's own calendar days, a promise was last said; None for today."""
     if not updated_at:
         return None
@@ -391,8 +393,9 @@ def _promise_said_label(updated_at: str | None, now: datetime | None = None) -> 
     if said.tzinfo is None:
         # SQLite CURRENT_TIMESTAMP is UTC.
         said = said.replace(tzinfo=timezone.utc)
-    today = (now or datetime.now(timezone.utc)).astimezone().date()
-    days = (today - said.astimezone().date()).days
+    # tz=None is the machine's own zone, the player's on a local or LAN install.
+    today = (now or datetime.now(timezone.utc)).astimezone(tz).date()
+    days = (today - said.astimezone(tz).date()).days
     if days <= 0:
         return None
     return "昨天约的" if days == 1 else f"{days}天前约的"
