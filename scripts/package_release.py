@@ -43,6 +43,7 @@ EXCLUDE_DIRS = {
     "temp_audio", "temp_cache_mem", "temp_test", "tmp_check",
 }
 PUBLIC_ASSET_TYPES = {".js", ".css", ".svg", ".woff", ".woff2"}
+DEMO_ASSET_TYPES = {".json", ".webp", ".mp3", ".txt"}
 CODE_TYPES = {".py", ".js", ".mjs", ".css", ".html", ".md"}
 SCRIPT_SUPPORT_FILES = {
     ("dev_standins_replies.json",),
@@ -50,6 +51,13 @@ SCRIPT_SUPPORT_FILES = {
     ("g2v_dist", "g2v-dist.service"),
     ("g2v_dist", "nginx-location.conf"),
 }
+
+
+def _is_demo_path(parts: tuple[str, ...]) -> bool:
+    return len(parts) >= 3 and parts[:3] in (
+        ("frontend", "public", "demo"),
+        ("galgame2voice", "static", "demo"),
+    )
 
 
 def should_include(rel_path: Path) -> bool:
@@ -61,8 +69,13 @@ def should_include(rel_path: Path) -> bool:
         return parts[0] in ROOT_FILES
     if parts[0] not in SOURCE_ROOTS:
         return False
-    if any(part.startswith(".") or part in EXCLUDE_DIRS
-           or part.startswith(("pytest-of-", "g2v_cap_")) for part in parts):
+    demo_path = _is_demo_path(parts)
+    if any(
+        part.startswith(".")
+        or (part in EXCLUDE_DIRS and not (demo_path and idx == 3 and part == "audio"))
+        or part.startswith(("pytest-of-", "g2v_cap_"))
+        for idx, part in enumerate(parts)
+    ):
         return False
     filename = parts[-1]
     if filename.startswith(("_probe_", "temp_", "debug_", "scratch_")):
@@ -72,7 +85,8 @@ def should_include(rel_path: Path) -> bool:
     if root == "galgame2voice":
         if len(parts) > 2 and parts[1] == "static":
             return (parts[2:] == ("index.html",)
-                    or (parts[2] == "assets" and suffix in PUBLIC_ASSET_TYPES))
+                    or (parts[2] == "assets" and suffix in PUBLIC_ASSET_TYPES)
+                    or (parts[2] == "demo" and suffix in DEMO_ASSET_TYPES))
         return suffix == ".py"
     if root == "scripts":
         return suffix == ".py" or parts[1:] in SCRIPT_SUPPORT_FILES
@@ -81,7 +95,8 @@ def should_include(rel_path: Path) -> bool:
     if root == "frontend":
         return (suffix in CODE_TYPES
                 or (len(parts) == 2 and filename in ("package.json", "package-lock.json", "jsconfig.json"))
-                or (parts[1] == "src" and suffix in PUBLIC_ASSET_TYPES))
+                or (parts[1] == "src" and suffix in PUBLIC_ASSET_TYPES)
+                or (len(parts) > 3 and parts[1:3] == ("public", "demo") and suffix in DEMO_ASSET_TYPES))
     return suffix in {".py", ".js", ".mjs", ".json"}
 
 
@@ -96,11 +111,18 @@ def _is_link(path: Path) -> bool:
 def _iter_release_files():
     for root, dirs, files in os.walk(PROJECT_ROOT, followlinks=False):
         folder = Path(root)
-        dirs[:] = sorted(name for name in dirs
-                         if not name.startswith(".") and name not in EXCLUDE_DIRS
-                         and not _is_link(folder / name)
-                         and ((folder == PROJECT_ROOT and name in SOURCE_ROOTS)
-                              or folder != PROJECT_ROOT))
+        allow_demo_audio = folder.relative_to(PROJECT_ROOT).parts in (
+            ("frontend", "public", "demo"),
+            ("galgame2voice", "static", "demo"),
+        )
+        dirs[:] = sorted(
+            name
+            for name in dirs
+            if not name.startswith(".")
+            and (name not in EXCLUDE_DIRS or (allow_demo_audio and name == "audio"))
+            and not _is_link(folder / name)
+            and ((folder == PROJECT_ROOT and name in SOURCE_ROOTS) or folder != PROJECT_ROOT)
+        )
         for filename in sorted(files):
             source = folder / filename
             relative = source.relative_to(PROJECT_ROOT)

@@ -124,3 +124,41 @@ def test_invalid_version_cannot_select_an_output_path(tmp_path, monkeypatch, ver
     monkeypatch.setattr(package_release, "PROJECT_ROOT", tmp_path)
     with pytest.raises(ValueError):
         package_release.build_release_zip(version)
+
+
+def test_offline_demo_assets_included_while_other_media_stays_excluded(tmp_path, monkeypatch):
+    demo_files = {
+        "frontend/public/demo/script.json": "{}",
+        "frontend/public/demo/ATTRIBUTION.txt": "CC BY 3.0",
+        "frontend/public/demo/bg.webp": "webp",
+        "frontend/public/demo/sprites/gentle.webp": "webp",
+        "frontend/public/demo/audio/00.mp3": "mp3",
+        "galgame2voice/static/demo/script.json": "{}",
+        "galgame2voice/static/demo/ATTRIBUTION.txt": "CC BY 3.0",
+        "galgame2voice/static/demo/bg.webp": "webp",
+        "galgame2voice/static/demo/sprites/gentle.webp": "webp",
+        "galgame2voice/static/demo/audio/00.mp3": "mp3",
+        "docs/licenses/DEMO_ASSETS_LICENSE.txt": "CC BY 3.0",
+    }
+    rejected = [
+        "frontend/public/other/voice.mp3",
+        "frontend/public/demo/raw.png",
+        "galgame2voice/static/demo/raw.wav",
+        "galgame2voice/static/characters/Demo/00.mp3",
+        "audio/demo/00.mp3",
+        "characters/Demo/00.mp3",
+    ]
+    for path in demo_files:
+        assert package_release.should_include(Path(path)), f"{path} should be included"
+    for path in rejected:
+        assert not package_release.should_include(Path(path)), f"{path} should be excluded"
+
+    populate(tmp_path, {**PUBLIC, **demo_files, **dict.fromkeys(rejected, "EXCLUDED_SENTINEL")})
+    monkeypatch.setattr(package_release, "PROJECT_ROOT", tmp_path)
+    archive = package_release.build_release_zip("test-demo")
+    prefix = "galgame2voice-vtest-demo/"
+    with zipfile.ZipFile(archive) as bundle:
+        names = {name.removeprefix(prefix) for name in bundle.namelist()}
+        assert set(demo_files) <= names
+        assert not (set(rejected) & names)
+        assert all(b"EXCLUDED_SENTINEL" not in bundle.read(name) for name in bundle.namelist())

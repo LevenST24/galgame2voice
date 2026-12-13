@@ -68,6 +68,49 @@ def test_portable_assets_do_not_copy_user_secrets_or_characters(tmp_path, monkey
     assert '"%~dp0Galgame2Voice.exe" %*' in (target / "启动.bat").read_text(encoding="utf-8")
 
 
+def test_portable_assets_copy_demo_bundle_and_project_licenses(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    static = source / "galgame2voice" / "static"
+    for folder in (
+        static / "assets",
+        static / "demo" / "sprites",
+        static / "demo" / "audio",
+        static / "characters",
+        source / "docs" / "licenses",
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+    (static / "index.html").write_text("<html>application</html>", encoding="utf-8")
+    (static / "assets" / "app.js").write_text("console.log('app')", encoding="utf-8")
+    (static / "demo" / "script.json").write_text('{"version":1}', encoding="utf-8")
+    (static / "demo" / "bg.webp").write_bytes(b"RIFFdemo")
+    (static / "demo" / "sprites" / "gentle.webp").write_bytes(b"RIFFsprite")
+    (static / "demo" / "audio" / "00.mp3").write_bytes(b"ID3demo")
+    (static / "demo" / "ATTRIBUTION.txt").write_text("CC BY 3.0", encoding="utf-8")
+    (static / "characters" / "private.png").write_bytes(b"private")
+    for name in ("LICENSE", "SECURITY.md", ".env.example"):
+        (source / name).write_text("public template", encoding="utf-8")
+    (source / "docs" / "WINDOWS_PORTABLE.md").write_text("public guide", encoding="utf-8")
+    (source / "docs" / "licenses" / "FFmpeg-LGPLv2.1.txt").write_text("lgpl", encoding="utf-8")
+    (source / "docs" / "licenses" / "DEMO_ASSETS_LICENSE.txt").write_text("CC BY 3.0", encoding="utf-8")
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffmpeg.write_bytes(b"test binary")
+    target = tmp_path / "package"
+    target.mkdir()
+    monkeypatch.setattr(build_windows_portable, "PROJECT_ROOT", source)
+
+    build_windows_portable.assemble_portable_files(target, ffmpeg)
+    build_windows_portable.copy_project_licenses(target / "THIRD_PARTY_LICENSES")
+
+    assert (target / "galgame2voice" / "static" / "demo" / "script.json").is_file()
+    assert (target / "galgame2voice" / "static" / "demo" / "bg.webp").read_bytes() == b"RIFFdemo"
+    assert (target / "galgame2voice" / "static" / "demo" / "sprites" / "gentle.webp").read_bytes() == b"RIFFsprite"
+    assert (target / "galgame2voice" / "static" / "demo" / "audio" / "00.mp3").read_bytes() == b"ID3demo"
+    assert (target / "galgame2voice" / "static" / "demo" / "ATTRIBUTION.txt").is_file()
+    assert not (target / "galgame2voice" / "static" / "characters").exists()
+    assert (target / "THIRD_PARTY_LICENSES" / "DEMO_ASSETS_LICENSE.txt").read_text(encoding="utf-8") == "CC BY 3.0"
+    assert (target / "THIRD_PARTY_LICENSES" / "FFmpeg-LGPLv2.1.txt").read_text(encoding="utf-8") == "lgpl"
+
+
 def test_frozen_missing_dependencies_never_spawn_executable_as_pip(monkeypatch, capsys):
     original_import = builtins.__import__
     def missing(name, *args, **kwargs):

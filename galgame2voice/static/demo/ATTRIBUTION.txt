@@ -1,0 +1,29 @@
+Galgame2Voice Built-in Offline Demo Assets — Attribution & Licenses
+===================================================================
+
+1. Character Sprites (sprites/*.webp) & Background (bg.webp)
+   - Original placeholder assets generated with an AI image generation tool
+     specifically for Galgame2Voice's built-in offline demo ("Sumikawa Shiori" /
+     澄川 栞, seaside sunset background).
+   - They do not depict or derive from any existing game, anime, or commercial work.
+   - Provided with this project under the MIT License (see repository LICENSE).
+
+2. Japanese Demo Voice Clips (audio/00.mp3 - audio/07.mp3)
+   - Synthesized using HTS Voice "Mei" (mei_normal.htsvoice) bundled with
+     pyopenjtalk-plus:
+       HTS Voice "Mei"
+       Released by MMDAgent Project Team (http://www.mmdagent.jp/)
+       Copyright (c) 2009-2013 Nagoya Institute of Technology,
+                               Department of Computer Science
+   - License for the voice model / synthesized voice output:
+       Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+       https://creativecommons.org/licenses/by/3.0/
+     Use of HTS Voice "Mei" does not imply endorsement by the MMDAgent Project
+     Team or Nagoya Institute of Technology.
+   - Synthesis tooling & dictionaries (build-time only, not bundled in releases):
+       - pyopenjtalk / pyopenjtalk-plus: MIT License, Copyright (c) 2018 Ryuichi Yamamoto
+       - Open JTalk: BSD-3-Clause, Copyright (c) 2008-2016 Nagoya Institute of Technology
+       - NAIST Japanese Dictionary: BSD-3-Clause, Copyright (c) 2009 NAIST
+       - UniDic: BSD-3-Clause, Copyright (c) 2011-2017 The UniDic Consortium
+
+Full license details: docs/licenses/DEMO_ASSETS_LICENSE.txt

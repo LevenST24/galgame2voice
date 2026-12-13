@@ -37,6 +37,17 @@ def copy_runtime_licenses(destination: Path) -> None:
             shutil.copy2(source, destination / f"Python-{source.name}")
 
 
+def copy_project_licenses(destination: Path) -> None:
+    """Copy project-shipped third-party notices (FFmpeg, demo assets, etc.)."""
+    destination.mkdir(parents=True, exist_ok=True)
+    licenses_dir = PROJECT_ROOT / "docs" / "licenses"
+    if not licenses_dir.is_dir():
+        return
+    for source in sorted(licenses_dir.glob("*.txt")):
+        if source.is_file():
+            shutil.copy2(source, destination / source.name)
+
+
 def assemble_portable_files(folder: Path, ffmpeg_binary: Path) -> None:
     """Only copy distributable application assets; never take user runtime data."""
     static_source = PROJECT_ROOT / "galgame2voice" / "static"
@@ -45,6 +56,8 @@ def assemble_portable_files(folder: Path, ffmpeg_binary: Path) -> None:
     shutil.copy2(static_source / "index.html", static_target / "index.html")
     if (static_source / "assets").is_dir():
         shutil.copytree(static_source / "assets", static_target / "assets", dirs_exist_ok=True)
+    if (static_source / "demo").is_dir():
+        shutil.copytree(static_source / "demo", static_target / "demo", dirs_exist_ok=True)
     for name in ("LICENSE", "SECURITY.md", ".env.example"):
         shutil.copy2(PROJECT_ROOT / name, folder / name)
     shutil.copy2(PROJECT_ROOT / "docs" / "WINDOWS_PORTABLE.md", folder / "使用说明.md")
@@ -117,8 +130,7 @@ def build_portable() -> Path:
     folder = staging / "app" / "Galgame2Voice"
     assemble_portable_files(folder, ffmpeg_candidates[0])
     copy_runtime_licenses(folder / "THIRD_PARTY_LICENSES")
-    for source in (PROJECT_ROOT / "docs" / "licenses").glob("FFmpeg-*.txt"):
-        shutil.copy2(source, folder / "THIRD_PARTY_LICENSES" / source.name)
+    copy_project_licenses(folder / "THIRD_PARTY_LICENSES")
     for argument, name in (("-version", "FFmpeg-build.txt"), ("-L", "FFmpeg-notice.txt")):
         result = subprocess.run(
             [str(ffmpeg_candidates[0]), argument], check=True, capture_output=True, timeout=15,

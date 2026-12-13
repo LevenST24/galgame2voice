@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "character": {
+    "id": "demo_shiori",
+    "name": "澄川 栞",
+    "work": "demo"
+  },
+  "background": {
+    "key": "demo/seaside_sunset",
+    "name": "海边黄昏",
+    "work": "demo",
+    "variants": {
+      "evening": "/static/demo/bg.webp"
+    }
+  },
+  "portrait": {
+    "enabled": true,
+    "defaultCostume": "cardigan",
+    "costumes": [
+      {
+        "id": "cardigan",
+        "name": "针织开衫",
+        "icon": "🎀",
+        "faceRect": {
+          "x": 236,
+          "y": 115,
+          "width": 360,
+          "height": 340
+        },
+        "headAnchor": {
+          "x": 416,
+          "y": 115
+        }
+      }
+    ],
+    "sprites": {
+      "cardigan": {
+        "gentle": {
+          "file": "/static/demo/sprites/gentle.webp",
+          "width": 832,
+          "height": 1248
+        },
+        "happy": {
+          "file": "/static/demo/sprites/happy.webp",
+          "width": 832,
+          "height": 1248
+        },
+        "shy": {
+          "file": "/static/demo/sprites/shy.webp",
+          "width": 832,
+          "height": 1248
+        },
+        "tsundere": {
+          "file": "/static/demo/sprites/tsundere.webp",
+          "width": 832,
+          "height": 1248
+        },
+        "cool": {
+          "file": "/static/demo/sprites/cool.webp",
+          "width": 832,
+          "height": 1248
+        }
+      }
+    },
+    "faces": {
+      "gentle": {
+        "label": "温柔"
+      },
+      "happy": {
+        "label": "开心"
+      },
+      "shy": {
+        "label": "害羞"
+      },
+      "tsundere": {
+        "label": "傲娇"
+      },
+      "cool": {
+        "label": "冷静"
+      }
+    },
+    "expressionSets": {
+      "gentle": [
+        {
+          "id": "gentle",
+          "strength": 3
+        }
+      ],
+      "happy": [
+        {
+          "id": "happy",
+          "strength": 3
+        }
+      ],
+      "shy": [
+        {
+          "id": "shy",
+          "strength": 3
+        }
+      ],
+      "tsundere": [
+        {
+          "id": "tsundere",
+          "strength": 3
+        }
+      ],
+      "cool": [
+        {
+          "id": "cool",
+          "strength": 3
+        }
+      ]
+    }
+  },
+  "lines": [
+    {
+      "index": 0,
+      "zh": "初次见面！我是澄川栞，欢迎来到 Galgame2Voice。",
+      "ja": "はじめまして！澄川栞です。Galgame2Voiceへようこそ。",
+      "tts": "はじめまして！すみかわしおりです。ギャルゲーツーボイスへようこそ。",
+      "halfTone": 1.0,
+      "emotion": "gentle",
+      "act": {
+        "face": "gentle",
+        "motion": "nod"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 0,
+            "line": 0,
+            "audio_url": "/static/demo/audio/00.mp3",
+            "sentence": "はじめまして！澄川栞です。Galgame2Voiceへようこそ。"
+          }
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "zh": "只要用中文搭话，我就会用日语的声音回答你哦。",
+      "ja": "中国語で話しかけると、日本語の声で答えますよ。",
+      "tts": "中国語で話しかけると、日本語の声で答えますよ。",
+      "halfTone": 2.0,
+      "emotion": "happy",
+      "act": {
+        "face": "happy",
+        "motion": "bounce",
+        "fx": "sparkle"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 1,
+            "line": 1,
+            "audio_url": "/static/demo/audio/01.mp3",
+            "sentence": "中国語で話しかけると、日本語の声で答えますよ。"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "zh": "表情也会随着心情变化。你看，笑起来啦！",
+      "ja": "気持ちに合わせて表情も変わります。ほら、にっこり！",
+      "tts": "気持ちに合わせて表情も変わります。ほら、にっこり！",
+      "halfTone": 2.0,
+      "emotion": "happy",
+      "act": {
+        "face": "happy"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 2,
+            "line": 2,
+            "audio_url": "/static/demo/audio/02.mp3",
+            "sentence": "気持ちに合わせて表情も変わります。ほら、にっこり！"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "zh": "被你这样一直盯着看……我、我也会害羞的呀。",
+      "ja": "じっと見られたら……わ、私も照れちゃいますよ。",
+      "tts": "じっと見られたら……わ、私も照れちゃいますよ。",
+      "halfTone": 1.5,
+      "emotion": "shy",
+      "act": {
+        "face": "shy",
+        "motion": "fidget"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 3,
+            "line": 3,
+            "audio_url": "/static/demo/audio/03.mp3",
+            "sentence": "じっと見られたら……わ、私も照れちゃいますよ。"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "zh": "刚才那句不算数啦！好好听我介绍嘛！",
+      "ja": "今のはナシだからね！ちゃんと説明を聞いてよ！",
+      "tts": "今のはナシだからね！ちゃんと説明を聞いてよ！",
+      "halfTone": 2.0,
+      "emotion": "tsundere",
+      "act": {
+        "face": "tsundere",
+        "fx": "exclamation"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 4,
+            "line": 4,
+            "audio_url": "/static/demo/audio/04.mp3",
+            "sentence": "今のはナシだからね！ちゃんと説明を聞いてよ！"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "zh": "点下方的按钮，就能开启「自动」播放或「快进」。",
+      "ja": "下のボタンで「自動」再生や「早送り」もできます。",
+      "tts": "下のボタンで、自動再生や早送りもできます。",
+      "halfTone": 0.5,
+      "emotion": "cool",
+      "act": {
+        "face": "cool",
+        "move": "approach"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 5,
+            "line": 5,
+            "audio_url": "/static/demo/audio/05.mp3",
+            "sentence": "下のボタンで「自動」再生や「早送り」もできます。"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "zh": "点「记录」可以回看台词，点「重播」就能再听一遍哦。",
+      "ja": "「記録」で台詞を見返し、「再生」で聞き直せますよ。",
+      "tts": "記録で台詞を見返し、再生で聞き直せますよ。",
+      "halfTone": 1.0,
+      "emotion": "gentle",
+      "act": {
+        "face": "gentle"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 6,
+            "line": 6,
+            "audio_url": "/static/demo/audio/06.mp3",
+            "sentence": "「記録」で台詞を見返し、「再生」で聞き直せますよ。"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "zh": "导入你喜欢的角色，开启属于你们的故事吧！",
+      "ja": "好きなキャラクターを迎えて、物語を始めましょう！",
+      "tts": "好きなキャラクターを迎えて、物語を始めましょう！",
+      "halfTone": 2.0,
+      "emotion": "happy",
+      "act": {
+        "face": "happy",
+        "motion": "nod",
+        "fx": "heart"
+      },
+      "audio": {
+        "status": "ready",
+        "chunks": [
+          {
+            "index": 7,
+            "line": 7,
+            "audio_url": "/static/demo/audio/07.mp3",
+            "sentence": "好きなキャラクターを迎えて、物語を始めましょう！"
+          }
+        ]
+      }
+    }
+  ]
+}
