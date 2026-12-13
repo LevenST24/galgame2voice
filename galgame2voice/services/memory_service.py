@@ -18,6 +18,7 @@ from galgame2voice.database.models import (
     UserMemoryCreate, UserMemoryResponse, CharacterAffectionUpdate
 )
 from galgame2voice.database.session import get_database_path, get_db
+from galgame2voice.services.character_identity import memory_owner_id
 
 logger = logging.getLogger("galgame2voice.services.memory_service")
 
@@ -564,10 +565,7 @@ class MemoryService:
         and synchronizes custom nickname if recognized.
         """
         u_id = (user_id or "").strip() or "default_user"
-        try:
-            char_id = int(character_id) if character_id is not None and int(character_id) > 0 else 1
-        except (TypeError, ValueError):
-            char_id = 1
+        char_id = memory_owner_id(character_id)
 
         if not message_text or not isinstance(message_text, str):
             return []
@@ -679,10 +677,7 @@ class MemoryService:
             return []
 
         u_id = (user_id or "").strip() or "default_user"
-        try:
-            char_id = int(character_id) if character_id is not None and int(character_id) > 0 else 1
-        except (TypeError, ValueError):
-            char_id = 1
+        char_id = memory_owner_id(character_id)
         safe_prompt = ((prompt or "") if isinstance(prompt, str) else "")[:4000]
 
         async def _load(db_conn: aiosqlite.Connection) -> list[UserMemoryResponse]:
