@@ -348,9 +348,9 @@ async def test_character_portrait_endpoints_offload_to_thread_and_avoid_per_laye
     resolve_threads: list[int] = []
     real_resolve = characters_router._resolve_character_portrait
 
-    def spy_resolve(char_name: str, character_id: int | None = None):
+    def spy_resolve(char_name: str, character_id: int | None = None, **kwargs):
         resolve_threads.append(threading.get_ident())
-        return real_resolve(char_name, character_id)
+        return real_resolve(char_name, character_id, **kwargs)
 
     monkeypatch.setattr(characters_router, "_resolve_character_portrait", spy_resolve)
 

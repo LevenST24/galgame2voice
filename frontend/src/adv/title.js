@@ -137,7 +137,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     pills[kind].wrap.appendChild(popup); focus(popup.querySelector('button'));
   }
   function explanation(kind) {
-    if (kind === 'chat') return status.model?.apiKeyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写' : (status.model?.label || '正在读取模型配置…');
+    if (kind === 'chat') {
+      if (status.model?.apiKeyUnreadable) return '换了电脑或账户，之前保存的 API 密钥需要重新填写';
+      if (status.model?.connection === 'failed') return status.model.title;
+      return status.model?.connection == null && chatOK()
+        ? `${status.model.label} · 已配置，还没测试过连通性` : (status.model?.label || '正在读取模型配置…');
+    }
     const engine = status.engine || {};
     if (engine.state === 'ready') {
       if (isTextOnly()) return '语音引擎已连接，但当前已关闭自动播放语音。请点下方「去设置」开启「自动播放语音（全局）」，或进入聊天后点左上角「语音：关」。';
@@ -147,7 +152,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     return isTextOnly() ? `${base}（已关闭自动播放语音，恢复请到「设置中心 → 聊天体验」开启「自动播放语音（全局）」）` : base;
   }
   function renderStatus() {
-    const states = { chat: !status.modelLoaded ? ['warn', '对话 检查中'] : status.model?.readFailed ? ['warn', '对话 状态未确认'] : chatOK() ? ['ok', '对话 可用'] : ['bad', '对话 未设置'],
+    const connection = status.model?.connection;
+    const states = { chat: !status.modelLoaded ? ['warn', '对话 检查中'] : status.model?.readFailed ? ['warn', '对话 状态未确认']
+      : connection === 'failed' ? ['bad', '对话 连接失败']
+      : !chatOK() ? ['bad', '对话 未设置']
+      : connection === 'checking' ? ['warn', '对话 检查中']
+      : connection === 'ok' ? ['ok', '对话 可用'] : ['ok', '对话 已配置'],
       voice: status.engine?.state === 'ready' ? (isTextOnly() ? ['warn', '语音 已关闭'] : ['ok', '语音 可用'])
         : status.engine?.state === 'starting' ? ['warn', '语音 启动中']
         : status.engine?.state === 'loading_slow' ? ['warn', '语音 加载较慢']

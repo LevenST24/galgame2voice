@@ -6,9 +6,10 @@
  * @param {() => any[]} deps.getVoiceProfiles
  * @param {() => boolean} deps.haveProvidersLoaded
  * @param {() => boolean} [deps.hasProviderReadError]
+ * @param {() => ('checking' | 'ok' | 'failed' | null)} [deps.getActiveProviderCheck] last connectivity test of the saved model
  */
 export function getModelStatus({ getCurrentActiveProvider, getActive, getVoiceProfiles, haveProvidersLoaded,
-  hasProviderReadError = () => false }) {
+  hasProviderReadError = () => false, getActiveProviderCheck = () => null }) {
   if (hasProviderReadError()) {
     return { label: '模型配置暂时无法读取', title: '请检查本机服务连接，然后打开「设置中心 → 对话模型」重试',
       state: 'error', readFailed: true };
@@ -39,5 +40,13 @@ export function getModelStatus({ getCurrentActiveProvider, getActive, getVoicePr
       : missingKey
         ? `「${activeProvider.name || activeProvider.id}」尚未填写 API Key${boundProfile?.name ? `；当前音色：${boundProfile.name}` : ''}，发送消息前请点击这里配置`
         : `当前模型：${modelText}${boundProfile?.name ? ` | 当前音色：${boundProfile.name}` : ''}（点击配置模型）`;
-  return { label, title, state: activeProvider && !missingKey ? 'ok' : 'error', ...(apiKeyUnreadable ? { apiKeyUnreadable: true } : {}) };
+  if (!activeProvider || missingKey) {
+    return { label, title, state: 'error', ...(apiKeyUnreadable ? { apiKeyUnreadable: true } : {}) };
+  }
+  const connection = getActiveProviderCheck();
+  if (connection === 'failed') {
+    return { label: '连接失败', state: 'error', connection,
+      title: `「${activeProvider.name || activeProvider.id}」上次连通性测试未通过，请到「设置中心 → 对话模型」检查地址、密钥和模型名称后重新测试` };
+  }
+  return { label, title, state: 'ok', connection };
 }
