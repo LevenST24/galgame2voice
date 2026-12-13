@@ -81,7 +81,8 @@ async def test_repeated_cancel_cannot_interrupt_voice_job_cleanup():
 
 
 async def test_successful_voice_job_keeps_its_audio_metadata():
-    async def synthesize(*args, **kwargs):
+    async def synthesize(*args, options=None, **kwargs):
+        options["_cache_outcome"]["cached"] = True
         return "/audio/cache/synthetic.wav", Path("synthetic.wav"), 32
     pipeline = tts_pipeline.TtsStreamPipeline(SimpleNamespace(synthesize_to_file=synthesize), "synthetic")
     result, error = await pipeline.synthesize_chunk("こんにちは", 2, {})

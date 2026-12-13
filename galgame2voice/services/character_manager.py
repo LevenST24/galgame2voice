@@ -55,6 +55,8 @@ from galgame2voice.services.character_identity import (
 logger = logging.getLogger("galgame2voice.services.character_manager")
 
 MAX_REFERENCE_AUDIO_BYTES = 64 * 1024 * 1024  # 64 MiB
+# Left in a deleted pack's backup folder: the profile id its memories and affection stay under.
+DELETED_PROFILE_ID_FILE = ".deleted_profile_id"
 
 
 # ============================================================================
@@ -901,7 +903,7 @@ class CharacterManager:
         manifest: Any,
         defaults: dict[str, Any],
         is_default_val: int,
-    ) -> None:
+    ) -> int:
         """Inserts a new voice_profile record from character package manifest and defaults."""
         from galgame2voice.database.crud_modules.voice_profiles import create_voice_profile
         from galgame2voice.database.models import VoiceProfileCreate
@@ -915,6 +917,32 @@ class CharacterManager:
             system_prompt=defaults["system_prompt"], is_default=bool(is_default_val),
         ))
         await conn.execute("UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (manifest.id, created.id))
+        return created.id
+
+    @staticmethod
+    async def _adopt_deleted_profile_data(
+        conn: aiosqlite.Connection, pkg: CharacterPackage, new_id: int,
+    ) -> None:
+        """A pack moved back from data/deleted_characters gets its memories and affection back.
+
+        Deleting a pack voice keeps both under the old profile id and leaves that id in the
+        moved folder, so putting the folder back and rescanning picks up where the player left.
+        """
+        marker = pkg.folder_path / DELETED_PROFILE_ID_FILE
+        try:
+            old_id = int(marker.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return
+        cur = await conn.execute("SELECT 1 FROM voice_profiles WHERE id = ?;", (old_id,))
+        if old_id != new_id and await cur.fetchone() is None:
+            for table in ("user_memories", "character_affection"):
+                await conn.execute(
+                    f"UPDATE {table} SET character_id = ? WHERE character_id = ?;", (new_id, old_id)
+                )
+        try:
+            marker.unlink()
+        except OSError:
+            pass
 
     async def sync_with_db(self, conn: aiosqlite.Connection) -> int:
         """
@@ -981,7 +1009,8 @@ class CharacterManager:
                         is_default_val = 1
                         has_default = True
 
-                    await self._insert_new_profile(conn, char_name, manifest, defaults, is_default_val)
+                    new_id = await self._insert_new_profile(conn, char_name, manifest, defaults, is_default_val)
+                    await self._adopt_deleted_profile_data(conn, pkg, new_id)
                     existing_count += 1
                     synced_count += 1
 
