@@ -20,6 +20,15 @@ def _decode_log_tail(raw: bytes) -> str:
     return "\n".join(lines)
 
 
+ENGINE_GENERIC_FAILURE_MESSAGE = (
+    "语音引擎未能启动。请确认选择的是完整解压的引擎目录，或在「语音服务」把「计算方式」改为「CPU 模式」后再启动；"
+    "文字聊天仍可使用。详细原因保存在 logs/gpt_sovits.log，可随问题反馈一并提供。"
+)
+# An engine that already ran and then exited with no recognised cause was closed (its window, or the
+# process ended); it needs a plain start, not a different folder or CPU mode.
+ENGINE_CLOSED_MESSAGE = "语音引擎已关闭（引擎窗口被关闭或进程已退出）。点击「启动 SoVITS 引擎」即可重新启动；文字聊天可继续使用。"
+
+
 def engine_failure_message(log_path: Path) -> str:
     try:
         with log_path.open("rb") as handle:
@@ -44,4 +53,4 @@ def engine_failure_message(log_path: Path) -> str:
         return "语音引擎缺少模型或配置文件。请完整解压引擎包，并在「设置中心 → 角色与会话」重新选择角色包的音色、点「导入角色包」重新导入完整角色包，或新建自定义音色。"
     if "permissionerror" in tail or "permission denied" in tail or "access is denied" in tail:
         return "语音引擎无法读写当前目录。请将完整引擎文件夹移到「文档」等可写位置，在「语音服务」重新选择目录后启动。"
-    return "语音引擎未能启动。请确认选择的是完整解压的引擎目录，或在「语音服务」把「计算方式」改为「CPU 模式」后再启动；文字聊天仍可使用。详细原因保存在 logs/gpt_sovits.log，可随问题反馈一并提供。"
+    return ENGINE_GENERIC_FAILURE_MESSAGE
