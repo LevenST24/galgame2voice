@@ -312,6 +312,45 @@ class TestMemoryRAGRetrieval:
         assert "Lv.3 (友好/信任)" in prompt_block
         assert "gentle" in prompt_block
 
+    def test_old_promise_says_when_it_was_made(self, memory_service):
+        from datetime import datetime, timedelta, timezone
+
+        def promise(mid, value, days_ago):
+            said = datetime.now(timezone.utc) - timedelta(days=days_ago)
+            return UserMemoryResponse(
+                id=mid, user_id="u1", character_id=1, category="promise", fact_key=f"promise_{mid}",
+                fact_value=value, confidence=0.9, recall_count=0, updated_at=said.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+
+        block = memory_service.format_memory_prompt_block(
+            [promise(1, "明天一起去看电影", 10), promise(2, "明天早上叫我起床", 1), promise(3, "今晚一起看烟花", 0)],
+            {"level": 1, "level_name": "初识/生疏", "emotion": "normal"},
+        )
+        # "明天" said ten days ago must not read as tomorrow.
+        assert "- 重要约定：明天一起去看电影（10天前约的）" in block
+        assert "- 重要约定：明天早上叫我起床（昨天约的）" in block
+        assert "- 重要约定：今晚一起看烟花\n" in block
+
+    def test_promise_age_counts_the_players_calendar_days(self, monkeypatch):
+        import time
+        from datetime import datetime, timezone
+
+        from galgame2voice.services.memory_service import _promise_said_label
+
+        monkeypatch.setenv("TZ", "Asia/Shanghai")
+        time.tzset()
+        try:
+            now = datetime(2026, 12, 13, 2, 0, tzinfo=timezone.utc)  # 10:00 in Shanghai
+            # 01:00 Shanghai time today, though the stored UTC date is yesterday.
+            assert _promise_said_label("2026-12-12 17:00:00", now) is None
+            # 23:30 Shanghai time yesterday.
+            assert _promise_said_label("2026-12-12 15:30:00", now) == "昨天约的"
+            assert _promise_said_label("2026-12-10T15:30:00Z", now) == "3天前约的"
+            assert _promise_said_label(None, now) is None
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
     def test_stage_guidance_for_low_mid_and_max_scores(self, memory_service):
         low = memory_service.format_memory_prompt_block(
             memories=None,
