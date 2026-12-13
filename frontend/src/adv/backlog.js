@@ -19,6 +19,8 @@
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // A double-click's second hit lands on the button that just became「取消生成」.
 const REGENERATE_CANCEL_GRACE_MS = 500;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+const LINE_SCROLL_PX = 40;
 
 function resolveLogTexts(lineOrMsg, settings = {}) {
   const primaryLang = settings.advPrimaryLanguage || 'zh';
@@ -71,6 +73,9 @@ export function createBacklog(container, deps = {}) {
   // List
   const listEl = doc.createElement('div');
   listEl.className = 'adv-log-list';
+  // Clicking a line's text focuses the list itself rather than the stage behind it,
+  // so the arrow and page keys go on scrolling the LOG afterwards.
+  listEl.setAttribute('tabindex', '-1');
 
   // More button for older history paging
   const moreBtn = doc.createElement('button');
@@ -845,7 +850,8 @@ export function createBacklog(container, deps = {}) {
     } else {
       listEl.replaceChildren(.../** @type {any[]} */ (nodes));
     }
-    if (hadFocus) closeBtn.focus();
+    // The list itself stays in place; only a focused entry inside it is gone.
+    if (hadFocus && doc.activeElement !== listEl) closeBtn.focus();
   }
 
   function rendersMessages(messages) {
@@ -912,6 +918,23 @@ export function createBacklog(container, deps = {}) {
       e.preventDefault();
       e.stopPropagation();
       handleClose();
+      return;
+    }
+    // The LOG opens with focus on 关闭, which sits outside the scrolling list, so the
+    // browser has nothing to scroll for these keys. Inside the list it scrolls natively.
+    if (SCROLL_KEYS.has(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !listEl.contains(e.target)) {
+      e.preventDefault();
+      const max = Math.max(0, listEl.scrollHeight - listEl.clientHeight);
+      const page = Math.max(LINE_SCROLL_PX, listEl.clientHeight - LINE_SCROLL_PX);
+      const next = {
+        ArrowUp: listEl.scrollTop - LINE_SCROLL_PX,
+        ArrowDown: listEl.scrollTop + LINE_SCROLL_PX,
+        PageUp: listEl.scrollTop - page,
+        PageDown: listEl.scrollTop + page,
+        Home: 0,
+        End: max,
+      }[e.key];
+      listEl.scrollTop = Math.min(max, Math.max(0, next));
       return;
     }
     if (e.key === 'Tab') {
