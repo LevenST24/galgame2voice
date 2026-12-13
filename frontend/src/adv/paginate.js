@@ -126,9 +126,10 @@ export function paginate(text, fits) {
     } else if (longestFitIndex >= start) {
       // Unbreakable run: force-split at the longest grapheme cluster sequence that fits,
       // moved back so a mark that does not fit stays with the character before it
-      // (…真好。 → …真 | 好。, and a full line plus ， does not open the next page with ，).
+      // (…真好。 → …真 | 好。, and a full line plus ， does not open the next page with ，),
+      // and an opening 「 goes with the words it opens instead of ending the page.
       splitIndex = longestFitIndex;
-      while (splitIndex > start && SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '')) splitIndex--;
+      while (splitIndex > start && (SENTENCE_PUNCT_BREAK.test(clusters[splitIndex + 1] ?? '') || OPENING_PUNCT.test(clusters[splitIndex]))) splitIndex--;
     } else {
       // Even a single grapheme cluster exceeded the predicate:
       // Force at least one grapheme cluster to make forward progress
@@ -283,7 +284,7 @@ export function pairSubtitle(subtitle, pageCount, fits, shares) {
       if (typeof fits === 'function' && fits(subtitle.slice(offsets[prevCut]))) break;
       const minWordCut = firstWordIndex >= 0 && firstWordIndex < maxCut ? firstWordIndex + 1 : minCut;
       bestCut = Math.max(minWordCut, Math.min(maxCut, idealTarget));
-      while (bestCut > minWordCut && SENTENCE_PUNCT_BREAK.test(clusters[bestCut] ?? '')) bestCut--;
+      while (bestCut > minWordCut && (SENTENCE_PUNCT_BREAK.test(clusters[bestCut] ?? '') || OPENING_PUNCT.test(clusters[bestCut - 1]))) bestCut--;
     }
 
     cutIndices.push(bestCut);
