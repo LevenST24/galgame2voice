@@ -32,7 +32,9 @@ _RE_CLAUSE_BREAK = re.compile(r"[\s,，。！!？?~～…、；;：:]")
 # 叫我小明～, 我叫小明……, 叫我小明♪, 我叫小明(笑).
 _FACT_STOPS = r"\s,，。！!？?~～〜…；、♪♡♥☆★（("
 _FACT_CHARS = r"[^" + _FACT_STOPS + r"]"
-_FACT_END = r"(?:[" + _FACT_STOPS + r"]|$)"
+# Half-width dots end it too: 我叫小明..., 我叫小明...你呢, 叫我小明. One dot inside a word
+# does not (我叫Mr.Smith).
+_FACT_END = r"(?:\.{2,}|\.*(?:[" + _FACT_STOPS + r"]|$))"
 # 我喜欢「孤独摇滚」 / 我叫小明」: outer or unmatched quote marks around a fact are not part of it,
 # while paired quotes inside a fact (我喜欢看「孤独摇滚」) stay balanced.
 _QUOTE_PAIRS: tuple[tuple[str, str], ...] = (("「", "」"), ("『", "』"))
