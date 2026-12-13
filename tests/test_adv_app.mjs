@@ -2823,3 +2823,40 @@ test('lines received before a max-length cut stay on stage with their voice', as
   app.action('advance');
   assert.equal(app.player.state, 'input');
 });
+
+test('lines logged while the player types away still carry their pose to the stage', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  // Reply: line 0 plain, line 1 sits down (pose b). The player starts typing while line 0 shows.
+  h.start('turn_1');
+  h.line(0, {});
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.app.action('input');
+  const input = h.app.textbox.inputElement;
+  input.value = '等等'; input.dispatchEvent({ type: 'compositionstart' }); input.dispatchEvent({ type: 'compositionend' });
+  assert.equal(h.app.player.state, 'input');
+  h.line(1, { act: { pose: 'b' } });
+  // The saved reply, as the server stores it: its last pose is b, which the next reply starts from.
+  h.sessions[0].messages.push({ id: 'turn_1', role: 'assistant', content: 'x', lines: [
+    { index: 0, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: {} },
+    { index: 1, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: { pose: 'b' } }] });
+  h.done(); await shown();
+  // Next reply: no pose (server keeps b) and a face only pose b has, which the server accepts.
+  h.start('turn_2');
+  h.line(0, { act: { face: 'wink' } });
+  const next = await shown();
+  assert.equal(next.lookKey, 'b/uniform', 'the stage should be in the pose the server carries');
+  assert.equal(next.state.face, 'wink');
+});
