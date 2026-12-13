@@ -502,6 +502,19 @@ def test_web_novel_ruby_is_read_once(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
 
 
+@pytest.mark.parametrize("text,spoken", [
+    ("王小明（ワン・シャオミン）さん", "ワン、シャオミンさん"),
+    ("王小明(ワン・シャオミン)さん", "ワン、シャオミンさん"),
+    ("王小明《ワン・シャオミン》さん", "ワン、シャオミンさん"),
+    ("｜王小明《ワン・シャオミン》さん", "ワン、シャオミンさん"),
+    ("白雪乃愛（しらゆき・のあ）", "しらゆき、のあ"),
+])
+def test_a_full_name_reading_with_a_middle_dot_replaces_the_kanji(text, spoken):
+    # A Chinese player name is read in katakana with ・ between surname and given name;
+    # the kanji must not be read as well.
+    assert normalize_japanese_for_tts(text) == spoken
+
+
 def test_ruby_shorter_than_its_kanji_run_keeps_the_kanji():
     # Without ｜ the base is the whole kanji run, so a short reading only drops the ruby.
     assert normalize_japanese_for_tts("生徒会長白雪《しらゆき》") == "生徒会長白雪"
