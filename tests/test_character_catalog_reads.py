@@ -59,7 +59,7 @@ def test_default_tts_speed_reads_a_valid_manifest_only(monkeypatch):
 
 
 async def test_profile_list_exposes_manifest_default_tts_speed(monkeypatch):
-    def fake_speed(char_name: str):
+    def fake_speed(char_name: str, **_):
         return 0.88 if char_name == "有默认语速" else None
 
     for target in ("galgame2voice.services.character_manager", "galgame2voice.routers.voice"):

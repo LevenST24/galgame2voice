@@ -1027,22 +1027,38 @@ def get_character_manager(characters_dir: Path | None = None) -> CharacterManage
     return CharacterManager.get_instance(characters_dir)
 
 
-def get_character_work(char_name: str) -> str | None:
-    """The background work a character package declares; None when absent or invalid."""
+def _voice_package(char_name: str, profiles: Any = None) -> CharacterPackage | None:
+    """The valid package a voice of this name belongs to.
+
+    With ``profiles``, a voice that only shares the package's alias or id while another voice carries
+    the package's own name is a separate voice the player made, so it gets nothing from the package.
+    """
     if not char_name:
         return None
     pkg = get_character_manager().get_character(char_name)
     if pkg is None or not pkg.is_valid:
+        return None
+    if profiles is not None:
+        own_key = identity_key(pkg.manifest.name)
+        if identity_key(char_name) != own_key and any(
+            identity_key(getattr(row, "name", "") or "") == own_key for row in profiles
+        ):
+            return None
+    return pkg
+
+
+def get_character_work(char_name: str, *, profiles: Any = None) -> str | None:
+    """The background work a character package declares; None when absent or invalid."""
+    pkg = _voice_package(char_name, profiles)
+    if pkg is None:
         return None
     return clean_character_work(getattr(pkg.manifest, "work", None))
 
 
-def get_character_default_tts_speed(char_name: str) -> float | None:
+def get_character_default_tts_speed(char_name: str, *, profiles: Any = None) -> float | None:
     """Manifest default speech speed; None when the package is missing or invalid."""
-    if not char_name:
-        return None
-    pkg = get_character_manager().get_character(char_name)
-    if pkg is None or not pkg.is_valid:
+    pkg = _voice_package(char_name, profiles)
+    if pkg is None:
         return None
     params = getattr(pkg.manifest, "default_voice_params", None)
     speed = getattr(params, "speed", None) if params is not None else None
