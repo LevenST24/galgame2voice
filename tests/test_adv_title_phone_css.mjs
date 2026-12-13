@@ -55,6 +55,11 @@ const ROWS = [
   ['.adv-title-screen .home-pill', 'height', 44, 32],
   ['.adv-title-screen .home-gear', 'height', 44, 32],
   ['.adv-title-screen .home-gear', 'width', 44, 32],
+  ['.adv-title-screen .home-demo-btn', 'font-size', 22, 12],
+  ['.adv-title-screen .home-demo-btn', 'height', 44, 32],
+  ['.adv-title-screen .home-demo-tag', 'font-size', 20, 11],
+  ['.adv-title-screen .home-demo-quote', 'font-size', 28, 12],
+  ['.adv-title-screen .home-demo-note', 'font-size', 21, 11],
 ];
 
 const HIERARCHY_PAIRS = [

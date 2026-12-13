@@ -9,7 +9,7 @@ const JSCONFIG_PATH = path.join(FRONTEND_DIR, 'jsconfig.json');
 const PACKAGE_JSON_PATH = path.join(FRONTEND_DIR, 'package.json');
 
 const EXPECTED_CORE_FILES = [
-  ...['actions', 'adv_app', 'background', 'backlog', 'bg_panel', 'config_panel', 'graphemes', 'line_player', 'paginate',
+  ...['actions', 'adv_app', 'background', 'backlog', 'bg_panel', 'config_panel', 'demo_runner', 'graphemes', 'line_player', 'paginate',
     'portrait_cache', 'quick_menu', 'replay', 'settings', 'shortcuts', 'sprite', 'sprite_fx', 'stage', 'staging', 'textbox',
     'title', 'title_hook', 'transitions'].map(name => `src/adv/${name}.js`),
   ...['ai', 'api', 'audio_player', 'audio_request', 'auth', 'cache', 'chat_backup'].map(name => `src/${name}.js`),
@@ -21,8 +21,8 @@ const EXPECTED_CORE_FILES = [
     'sprite_state', 'store', 'tar_pack', 'ui', 'voice'].map(name => `src/${name}.js`),
 ];
 
-test('frontend/jsconfig.json enables checkJs + noEmit and covers all 59 checked modules with // @ts-check', () => {
-  assert.equal(EXPECTED_CORE_FILES.length, 59);
+test('frontend/jsconfig.json enables checkJs + noEmit and covers all 60 checked modules with // @ts-check', () => {
+  assert.equal(EXPECTED_CORE_FILES.length, 60);
   assert.equal(fs.existsSync(JSCONFIG_PATH), true, 'frontend/jsconfig.json must exist');
   const jsconfig = JSON.parse(fs.readFileSync(JSCONFIG_PATH, 'utf8'));
   assert.equal(jsconfig?.compilerOptions?.checkJs, true);

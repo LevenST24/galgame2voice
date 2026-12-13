@@ -21,6 +21,7 @@ import {
 import { createConversation } from './conversation.js';
 import { createLineAudioRecovery } from './controllers/line_audio_recovery.js';
 import { mountAdv } from './adv/adv_app.js';
+import { startOfflineDemo } from './adv/demo_runner.js';
 import { CONFIG_PANEL_FIELDS } from './adv/config_panel.js';
 import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
@@ -366,6 +367,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const sessionsBehindServer = new Set();
   /** @type {ReturnType<typeof mountAdv> | null} */
   let advApp = null;
+  /** @type {ReturnType<typeof startOfflineDemo> | null} */
+  let activeDemo = null;
+  /** @type {AbortController | null} */
+  let statusProbeAbort = null;
   let syncingAdv = false;
   // Home opens after the startup sync; a voice result that arrives earlier belongs to it too.
   let homeStarting = true;
@@ -400,7 +405,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   // Leaving or reloading the page cuts the reply's connection. Stop the turn first, so the
   // question is kept as stopped instead of blaming a lost connection to the local service.
-  window.addEventListener?.('pagehide', () => conversation.stop());
+  window.addEventListener?.('pagehide', () => { activeDemo?.stop?.(); conversation.stop(); });
 
   const closeDrawer = () => advApp?.closeDrawer();
   const regenerateLineAudio = createLineAudioRecovery({
@@ -997,6 +1002,42 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       getVoiceProfiles, haveProvidersLoaded, hasProviderReadError, getActiveProviderCheck }),
     modelLoaded: haveProvidersLoaded(), hasModel: Boolean(getCurrentActiveProvider()),
   });
+  /** @param {{ trigger?: HTMLElement | null, onExit?: ((opts?: { restoreFocus?: boolean }) => void) | null }} [options] */
+  function startDemo({ trigger = null, onExit: onTitleExit = null } = {}) {
+    if (activeDemo) return activeDemo;
+    const advRoot = dom.advRoot || (!injectedDom && $('advRoot'));
+    let demoRoot = dom.demoRoot || (!injectedDom && $('demoRoot'));
+    if (!demoRoot && document?.body) {
+      demoRoot = document.createElement('div');
+      demoRoot.id = 'demoRoot';
+      demoRoot.hidden = true;
+      document.body.appendChild(demoRoot);
+    }
+    const finishDemo = ({ importCharacter = false } = {}) => {
+      activeDemo = null;
+      if (advRoot) advRoot.inert = hasOpenModal();
+      onTitleExit?.({ restoreFocus: !importCharacter });
+      if (importCharacter) openSessionSettings();
+    };
+    const handle = startOfflineDemo({
+      root: demoRoot,
+      audio: streamAudioController,
+      documentObj: document,
+      fetchImpl: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
+      triggerElement: trigger,
+      onBeforeStart: () => {
+        statusProbeAbort?.abort();
+        statusProbeAbort = null;
+        stopCurrentVoice();
+        if (advRoot) advRoot.inert = true;
+      },
+      onImportCharacter: () => finishDemo({ importCharacter: true }),
+      onExit: () => finishDemo({ importCharacter: false }),
+      onError: message => showToast(message, 'info'),
+    });
+    activeDemo = handle;
+    return handle;
+  }
   const actions = createTitleActions({
     getSessions: () => state.sessions, getProfiles: getVoiceProfiles,
     getActiveId: () => state.activeId,
@@ -1005,10 +1046,12 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     loadSession: id => switchSession(id, { enterFromHome: true }),
     previewSession: id => switchSession(id, { focusInput: false, homePreview: true }),
     openCharacters: openSessionSettings, openSettings: page => openGlobalSettings(page),
+    startDemo,
     getBackgroundUrl: (id, time, work) => advApp?.backgroundUrl(id, time, work) || '',
     getBackgrounds: () => advApp?.listBackgrounds() || [],
     getAvatar: session => portraits.avatar(session),
     getStatus: async onModel => {
+      if (activeDemo) return null;
       if (onModel) {
         onModelStatus = onModel;
         if (haveProvidersLoaded()) onModel(sampleModel());
@@ -1021,17 +1064,29 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           ? sessionSyncInFlight.promise : syncSessionsFromBackend();
         sync.then(synced => { if (synced) onModel?.({}); }).catch(() => {});
       }
+      statusProbeAbort?.abort();
+      const probe = new AbortController();
+      statusProbeAbort = probe;
       let engine, engineRead = true;
-      try { engine = await requestJson('/api/system/engine-status', {}, { timeoutMs: 10000 }); }
-      catch (error) { engine = { state: 'unavailable', message: error.message }; engineRead = false; }
+      try { engine = await requestJson('/api/system/engine-status', { signal: probe.signal }, { timeoutMs: 10000 }); }
+      catch (error) {
+        if (activeDemo || probe.signal.aborted) return null;
+        engine = { state: 'unavailable', message: error.message }; engineRead = false;
+      }
+      if (activeDemo || probe.signal.aborted) return null;
       // A remote address or an unreadable status is fixed in 「语音服务」, not with the start button.
       if (engineRead && engine?.state !== 'ready' && engine?.directory_configured == null
         && isManagedEngineUrl(engine?.base_url)) {
         try {
-          const dir = await requestJson('/api/system/sovits-directory', {}, { timeoutMs: 5000 });
+          const dir = await requestJson('/api/system/sovits-directory', { signal: probe.signal }, { timeoutMs: 5000 });
+          if (activeDemo || probe.signal.aborted) return null;
           engine = { ...engine, directory_configured: Boolean(dir?.valid) };
-        } catch (_) {}
+        } catch (_) {
+          if (activeDemo || probe.signal.aborted) return null;
+        }
       }
+      if (statusProbeAbort === probe) statusProbeAbort = null;
+      if (activeDemo || probe.signal.aborted) return null;
       syncAdv();
       // Read the model fields together. Providers may finish during the engine
       // request; do not pair that flag with a snapshot taken earlier.
@@ -1053,6 +1108,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   Object.assign(advActions, actions);
   function returnHome() {
+    activeDemo?.stop?.();
+    activeDemo = null;
     interruptAll();
     cancelSessionSettingsLoad();
     closeAllModals();
@@ -1432,7 +1489,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const returnToPage = () => {
     const away = awaySince ? Date.now() - awaySince : 0;
     awaySince = 0;
-    if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
+    if (away < RETURN_REFRESH_AFTER_MS || activeDemo || returnRefresh || homeStarting || sessionSyncInFlight) return;
     if (storageChangedByAnotherPage()) return;
     // A reply in progress or an open editor keeps its own handling; the re-read still has to run
     // before the next save, or that save posts this page's old copy of every setting.

@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 首页新增「离线体验」，不用 API Key 和语音引擎就能看一段约 30 秒的示例演出（原创示例角色、表情切换、日语语音、自动/快进/记录/重播），以及没有角色时首页右侧不再空着。
 
 ## [3.2.17] - 2026-12-13
 ### Fixed

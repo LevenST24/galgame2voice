@@ -24,6 +24,7 @@
     "src/adv/backlog.js",
     "src/adv/bg_panel.js",
     "src/adv/config_panel.js",
+    "src/adv/demo_runner.js",
     "src/adv/graphemes.js",
     "src/adv/line_player.js",
     "src/adv/paginate.js",

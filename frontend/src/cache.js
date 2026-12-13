@@ -40,6 +40,7 @@ import { withAudioDeadline } from './audio_request.js';
  * @typedef {object} AudioLoadOptions
  * @property {boolean} [bypassCache]
  * @property {boolean} [cacheResult]
+ * @property {boolean} [skipStorage]
  * @property {AbortSignal | null} [signal]
  * @property {number} [timeoutMs]
  */
@@ -48,6 +49,7 @@ import { withAudioDeadline } from './audio_request.js';
  * @typedef {object} AudioBufferLoadOptions
  * @property {string} [url]
  * @property {Blob | null} [blob]
+ * @property {boolean} [cacheResult]
  * @property {AbortSignal | null} [signal]
  * @property {number} [timeoutMs]
  */
@@ -93,6 +95,12 @@ export function setPrivacyMode(enabled) { privacyMode = Boolean(enabled); }
 function isGeneratedAudioKey(key) {
   const safeKey = String(key || '').replace(/^[/\\]+/, '');
   return safeKey.startsWith('audio/') || safeKey.startsWith('msg_');
+}
+
+/** Static offline-demo audio clips stay out of persistent Cache Storage. @param {string} key @returns {boolean} */
+function isDemoAudioKey(key) {
+  const normalized = String(key || '').replace(/^https?:\/\/[^/]+/i, '').replace(/^[/\\]+/, '');
+  return normalized.startsWith('static/demo/');
 }
 
 // L1 Memory cache for synchronous fast access within session (bounded LRU)
@@ -168,6 +176,7 @@ function decodeFailure(cause) {
  */
 function persistMutation(key, mutation) {
   if (typeof window === 'undefined' || !('caches' in window)) return Promise.resolve();
+  if (isDemoAudioKey(key)) return Promise.resolve();
   if (privacyMode && mutation.kind === 'put' && isGeneratedAudioKey(key)) return Promise.resolve();
   const api = globalThis.caches || window.caches;
   let writer = storageWriters.get(key);
@@ -293,6 +302,7 @@ export async function getCachedAudioBlob(key, options = {}) {
     return blob;
   }
   if (typeof window === 'undefined' || !('caches' in window)) return null;
+  if (isDemoAudioKey(key)) return null;
   if (privacyMode && isGeneratedAudioKey(key)) return null;
 
   try {
@@ -402,9 +412,10 @@ async function joinAudioDownload(url, signal) {
  * @returns {Promise<Blob>}
  */
 export async function loadAudioBlob(url, options = {}) {
-  const { bypassCache = false, cacheResult = true, ...deadline } = options;
+  const { bypassCache = false, cacheResult = true, skipStorage = false, ...deadline } = options;
+  const shouldUseStorage = !bypassCache && !skipStorage && !isDemoAudioKey(url);
   return withAudioDeadline(async signal => {
-    const cached = bypassCache ? null : await getCachedAudioBlob(url, { signal });
+    const cached = shouldUseStorage ? await getCachedAudioBlob(url, { signal }) : null;
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     if (cached?.size) return cached;
     if (!bypassCache) {
@@ -419,7 +430,9 @@ export async function loadAudioBlob(url, options = {}) {
     else ({ blob, state, revision } = await joinAudioDownload(url, signal));
     if (signal.aborted) throw new DOMException('播放已取消', 'AbortError');
     // Memory is populated immediately; a slow disk cache must not delay playback.
-    if (cacheResult && state.active && state.revision === revision) void putCachedAudioBlob(url, blob);
+    if (cacheResult && !skipStorage && !isDemoAudioKey(url) && state.active && state.revision === revision) {
+      void putCachedAudioBlob(url, blob);
+    }
     return blob;
   }, deadline);
 }
@@ -431,22 +444,25 @@ export async function loadAudioBlob(url, options = {}) {
  * @param {AudioBufferLoadOptions} [options]
  * @returns {Promise<TDecoded>}
  */
-export async function loadAudioBuffer(decode, { url = '', blob = null, signal, timeoutMs = 15000 } = {}) {
+export async function loadAudioBuffer(decode, { url = '', blob = null, cacheResult = true, signal, timeoutMs = 15000 } = {}) {
   return withAudioDeadline(async ownedSignal => {
     const checkCancelled = () => {
       if (ownedSignal.aborted) throw new DOMException('播放已取消', 'AbortError');
     };
     const canRefresh = /^(?:\/|https?:\/\/)/i.test(url);
+    const shouldCache = Boolean(cacheResult) && !isDemoAudioKey(url);
     /** @param {Blob} value */
     const decodeBlob = async value => {
       const buffer = await value.arrayBuffer(); checkCancelled();
       const decoded = await decode(buffer); checkCancelled(); return decoded;
     };
     let state = stateForKey(url), revision = state.revision;
-    const initial = blob || await loadAudioBlob(url, { signal: ownedSignal, timeoutMs, cacheResult: false });
+    const initial = blob || await loadAudioBlob(url, {
+      signal: ownedSignal, timeoutMs, cacheResult: false, skipStorage: !shouldCache,
+    });
     try {
       const decoded = await decodeBlob(initial);
-      if (canRefresh && !blobVersion(url, initial) && state.active && state.revision === revision) {
+      if (shouldCache && canRefresh && !blobVersion(url, initial) && state.active && state.revision === revision) {
         void putCachedAudioBlob(url, initial);
       }
       return decoded;
@@ -470,7 +486,7 @@ export async function loadAudioBuffer(decode, { url = '', blob = null, signal, t
     }
     state = stateForKey(url); revision = state.revision;
     const fresh = await loadAudioBlob(url, {
-      signal: ownedSignal, timeoutMs, bypassCache: true, cacheResult: false,
+      signal: ownedSignal, timeoutMs, bypassCache: true, cacheResult: false, skipStorage: !shouldCache,
     });
     let decoded;
     try { decoded = await decodeBlob(fresh); }
@@ -479,7 +495,7 @@ export async function loadAudioBuffer(decode, { url = '', blob = null, signal, t
       if (error.name === 'EncodingError') throw decodeFailure(error);
       throw error;
     }
-    if (state.active && state.revision === revision) void putCachedAudioBlob(url, fresh);
+    if (shouldCache && state.active && state.revision === revision) void putCachedAudioBlob(url, fresh);
     return decoded;
   }, { signal, timeoutMs });
 }

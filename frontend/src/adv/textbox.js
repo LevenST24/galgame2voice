@@ -114,6 +114,7 @@ export function createTextbox(container, opts = {}) {
 
   const eventDisposers = [];
   const errorDisposers = [];
+  const demoEndDisposers = [];
   function listen(el, type, handler, disposers = eventDisposers) {
     el.addEventListener(type, handler);
     disposers.push(() => el.removeEventListener(type, handler));
@@ -277,9 +278,25 @@ export function createTextbox(container, opts = {}) {
   errorWrapEl.appendChild(errorMessageEl);
   errorWrapEl.appendChild(errorActionsEl);
 
+  // Offline demo ending bar
+  const demoEndEl = document.createElement('div');
+  demoEndEl.className = 'adv-demo-end is-hidden';
+  demoEndEl.setAttribute('role', 'region');
+  demoEndEl.setAttribute('aria-label', '离线体验结束');
+
+  const demoEndMsgEl = document.createElement('p');
+  demoEndMsgEl.className = 'adv-demo-end-message';
+
+  const demoEndActionsEl = document.createElement('div');
+  demoEndActionsEl.className = 'adv-demo-end-actions';
+
+  demoEndEl.appendChild(demoEndMsgEl);
+  demoEndEl.appendChild(demoEndActionsEl);
+
   textColumnEl.appendChild(speechViewEl);
   textColumnEl.appendChild(inputWrapEl);
   textColumnEl.appendChild(errorWrapEl);
+  textColumnEl.appendChild(demoEndEl);
 
   // 5. Click-wait glyph (x=1640, y=990, w=30, h=36)
   const clickGlyphEl = document.createElement('div');
@@ -589,6 +606,7 @@ export function createTextbox(container, opts = {}) {
     updateSpeakerUI();
 
     syncInputView();
+    clearDemoEnd();
     errorWrapEl.classList.add('is-hidden');
     waitingForAudio(false);
 
@@ -674,6 +692,7 @@ export function createTextbox(container, opts = {}) {
     clearTypewriter();
     if (on) {
       pageRevealed = false;
+      clearDemoEnd();
       syncInputView();
       primaryTextEl.textContent = '';
       subtitleTextEl.textContent = '';
@@ -699,6 +718,7 @@ export function createTextbox(container, opts = {}) {
     voicePendingInput = Boolean(voicePending);
     setCanSend(canSend);
     clearError();
+    clearDemoEnd();
 
     setSpeaker({ name: '', mode: 'player' });
 
@@ -850,6 +870,7 @@ export function createTextbox(container, opts = {}) {
   function showError({ message = '', actions = [] } = {}) {
     inputHeld = false;
     pageRevealed = false;
+    clearDemoEnd();
     clearError();
     clearTypewriter();
     glyph(false);
@@ -880,6 +901,50 @@ export function createTextbox(container, opts = {}) {
     errorMessageEl.textContent = '';
     errorWrapEl.classList.add('is-hidden');
     speechViewEl.classList.remove('is-hidden');
+  }
+
+  /** @param {{ message?: string, actions?: Array<{ id?: string, label?: string, run?: () => void }> }} [opts] */
+  function showDemoEnd({ message = '', actions = [] } = {}) {
+    inputHeld = false;
+    pageRevealed = false;
+    clearError();
+    clearDemoEnd();
+    clearTypewriter();
+    glyph(false);
+
+    demoEndMsgEl.textContent = message;
+    demoEndActionsEl.innerHTML = '';
+
+    /** @type {HTMLButtonElement | null} */
+    let firstButton = null;
+    actions.forEach((act, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = idx === 0 ? 'adv-demo-end-btn is-primary' : 'adv-demo-end-btn';
+      if (act.id) btn.dataset.demoEndAction = act.id;
+      btn.textContent = act.label || '';
+      listen(btn, 'click', (e) => {
+        e.stopPropagation();
+        act.run?.();
+      }, demoEndDisposers);
+      demoEndActionsEl.appendChild(btn);
+      if (idx === 0) firstButton = btn;
+    });
+
+    speechViewEl.classList.add('is-hidden');
+    inputWrapEl.classList.add('is-hidden');
+    errorWrapEl.classList.add('is-hidden');
+    demoEndEl.classList.remove('is-hidden');
+    if (firstButton && !isOverlayBlocked()) {
+      try { /** @type {HTMLButtonElement} */ (firstButton).focus?.({ preventScroll: true }); } catch {}
+    }
+  }
+
+  function clearDemoEnd() {
+    for (const off of demoEndDisposers.splice(0)) off();
+    demoEndActionsEl.innerHTML = '';
+    demoEndMsgEl.textContent = '';
+    demoEndEl.classList.add('is-hidden');
   }
 
   // Kept until sending opens, so a later setCanSend(false) from the app keeps the note.
@@ -970,6 +1035,7 @@ export function createTextbox(container, opts = {}) {
 
   function destroy() {
     clearError();
+    clearDemoEnd();
     for (const off of eventDisposers.splice(0)) off();
     clearTypewriter();
     clearJustComposed();
@@ -1005,6 +1071,8 @@ export function createTextbox(container, opts = {}) {
     setSpeaker,
     setVoice,
     clearError,
+    showDemoEnd,
+    clearDemoEnd,
     clearAnnouncement() { liveRegionEl.textContent = ''; },
     setHidden,
     swapLanguages,
