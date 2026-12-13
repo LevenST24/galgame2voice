@@ -54,3 +54,45 @@ async def test_plain_chinese_reply_with_stage_cue_persists_matching_zh_and_ja(
     assistant = next(m for m in messages if m.role == "assistant")
     assert assistant.content_chinese == "你好呀，今天过得怎么样？"
     assert assistant.content_japanese == assistant.content_chinese
+
+
+async def test_lines_reply_with_chinese_copied_into_ja_is_voiced_as_chinese(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    reply = (
+        '{"tts":{"speed":1,"temp":1,"emotion":"gentle"},"lines":['
+        '{"zh":"早上好！你今天过得怎么样？","ja":"早上好！你今天过得怎么样？","emotion":"happy"},'
+        '{"zh":"真的吗？","ja":"本当？","emotion":"gentle"}]}'
+    )
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
+    assert [p["text_lang"] for p in payloads] == ["zh", "ja"]
+
+
+@pytest.mark.parametrize("tokens", [
+    ['{"chinese":"早上好！你今天过得怎么样？","japanese":"早上好！你今天过得怎么样？","emotion":"happy"}'],
+    ['{"chinese": "你今天过得', '怎么样？", "japanese": "你今天', '过得怎么样？"}'],
+])
+async def test_json_reply_with_chinese_copied_into_japanese_is_voiced_as_chinese(
+    isolate_test_database, configured_voice, mock_gpt_sovits, tokens
+):
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, tokens)
+    assert payloads
+    assert [p["text_lang"] for p in payloads] == ["zh"] * len(payloads)
+
+
+async def test_json_reply_with_kanji_only_japanese_stays_japanese(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    reply = '{"chinese":"明白了。","japanese":"了解。","emotion":"gentle"}'
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
+    assert [p["text_lang"] for p in payloads] == ["ja"]
+
+
+async def test_streamed_json_kanji_only_first_sentence_shared_with_chinese_stays_japanese(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    # 了解。 opens both fields; the Japanese goes on with kana, so it is Japanese all along.
+    tokens = ['{"chinese": "了解。那我们走吧。", "japanese": "了解。', 'じゃあ行こう。"}']
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, tokens)
+    assert payloads
+    assert {p["text_lang"] for p in payloads} == {"ja"}

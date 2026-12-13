@@ -678,3 +678,16 @@ async def test_structured_kanji_only_line_with_identical_zh_ja_stays_japanese(re
     response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, "了解。"))
     assert response.status_code == 200, response.text
     assert repair.engine.calls[-1][1]["text_lang"] == "ja"
+
+
+async def test_structured_line_with_chinese_in_ja_regenerates_as_chinese(repair):
+    text = "你今天过得怎么样？"
+    async with get_db(repair.db) as conn:
+        msg = await crud.add_message(conn, MessageCreate(
+            session_id="repair-session", role="assistant", content_chinese=text, content_japanese=text,
+            lines=[{"index": 0, "zh": text, "ja": text, "emotion": "gentle", "act": {},
+                    "audio": {"status": "failed", "chunks": []}}],
+        ))
+    response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, text))
+    assert response.status_code == 200, response.text
+    assert repair.engine.calls[-1][1]["text_lang"] == "zh"

@@ -271,6 +271,22 @@ def has_kana(text: str | None) -> bool:
     return bool(text and _RE_HAS_KANA.search(text))
 
 
+def is_chinese_voice_text(text: str | None) -> bool:
+    """True for text with no kana and a hanzi Japanese never writes (outside JIS, like 你 or 吗).
+
+    Weaker models copy the Chinese into the Japanese slot; the Japanese front-end garbles it.
+    """
+    if not text or has_kana(text):
+        return False
+    for ch in text:
+        if "\u4e00" <= ch <= "\u9fff":
+            try:
+                ch.encode("cp932")
+            except UnicodeEncodeError:
+                return True
+    return False
+
+
 def _strip_japanese_laugh_w(text: str) -> str:
     """Drops net laughter (w, www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
     cleaned = text
