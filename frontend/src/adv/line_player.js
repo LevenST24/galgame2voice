@@ -1071,8 +1071,17 @@ export function createLinePlayer({
 
   function repaginate() {
     if (currentIndex === null || !lines[currentIndex]) return null;
-    const offset = pages.slice(0, page).join('').length;
+    const before = pages.join('');
+    let offset = pages.slice(0, page).join('').length;
+    const middle = offset + (pages[page]?.length ?? 0) / 2;
     setPages(getPagesForLine(lines[currentIndex]));
+    const after = pages.join('');
+    if (after !== before && before.length > 0) {
+      // The other language is now primary, so a text offset of the old one points
+      // elsewhere in this one. Both are paired to turn at the same points of the
+      // line: open the page holding the middle of the old page at the same share.
+      offset = middle / before.length * after.length;
+    }
     let start = 0;
     page = pages.findIndex(text => { start += text.length; return start > offset; });
     if (page < 0) page = Math.max(0, pages.length - 1);

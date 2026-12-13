@@ -564,6 +564,34 @@ test('swap_languages repaginates a multi-page target language in place without r
   assert.equal(sub.textContent, '「第二句。」');
 });
 
+test('swap_languages on the second page of a line keeps the player on that page', t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  stage.querySelector('.adv-text-column').clientWidth = 17;
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length, height: 100 });
+  }
+  const primary = stage.querySelector('.adv-primary-text');
+  const sub = stage.querySelector('.adv-subtitle-text');
+  h.start();
+  // Both languages take two pages, but the Chinese one is shorter: its second
+  // page starts before the point where the Japanese first page ends.
+  h.line(0, { zh: '短中文的第一句话很长哦。第二句。', ja: 'とても長い日本語の文章です。分割が必要です。' });
+  h.audioEvent(0);
+  h.app.action('advance');
+  assert.equal(h.app.player.page, 1);
+  assert.equal(primary.textContent, '「第二句。」');
+  h.app.action('swap_languages');
+  assert.equal(h.app.player.page, 1, 'the Japanese line opens on its second page, not back on the first');
+  assert.equal(primary.textContent, '「分割が必要です。」');
+  assert.equal(sub.textContent, '「第二句。」');
+  h.app.action('swap_languages');
+  assert.equal(h.app.player.page, 1);
+  assert.equal(primary.textContent, '「第二句。」');
+  assert.equal(h.audio.played.length, 1);
+});
+
 function setupResize(t, options = {}) {
   const h = setup(t, options), stage = h.app.stage.stage, column = stage.querySelector('.adv-text-column');
   column.clientWidth = 100;
