@@ -174,6 +174,14 @@ export class ProviderSettingsController {
     this.coordinator.updateBadge?.();
   }
 
+  /** A reply from the saved model proves it is reachable, so an earlier failed test no longer holds. */
+  noteActiveProviderReplied() {
+    const check = this.activeCheck;
+    if (check?.state === 'failed' && check.key === providerCheckKey(this.currentActiveProvider)) {
+      this._setActiveCheck({ ...check, state: 'ok' });
+    }
+  }
+
   _settleActiveCheck(revision, state) {
     if (this.activeCheck?.revision === revision) this._setActiveCheck({ ...this.activeCheck, state });
   }

@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   initGlobalSettings, openGlobalSettings, handleProviderTest, handleActivateProvider, saveGlobalConfig,
   loadGlobalConfig, getCurrentActiveProvider, onProviderChange, loadProviders, getActiveProviderCheck,
+  noteActiveProviderReplied,
 } from '../frontend/src/controllers/global_settings.js';
 import { openModal, closeModal } from '../frontend/src/settings_ui.js';
 
@@ -249,6 +250,19 @@ test('a test of the saved model with its stored key decides whether home may cal
   await dom.gApiKey.dispatch('input');
   await handleProviderTest();
   assert.equal(getActiveProviderCheck(), 'ok');
+});
+
+test('a reply from the saved model clears an earlier failed connectivity test', async t => {
+  installFetch({ providers: [OPENAI], onTest: () => response({ success: false, error: 'Connection refused' }) });
+  let updates = 0;
+  const { dom } = await openFixture(t, { updateBadge: () => { updates++; } });
+  dom.gApiKey.value = '';
+  await handleProviderTest();
+  assert.equal(getActiveProviderCheck(), 'failed');
+  const before = updates;
+  noteActiveProviderReplied();
+  assert.equal(getActiveProviderCheck(), 'ok', 'the stage and home no longer say 连接失败');
+  assert.ok(updates > before, 'the badge is redrawn');
 });
 
 function countTests() {
