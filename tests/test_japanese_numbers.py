@@ -54,6 +54,32 @@ def test_other_text_is_left_as_written(text):
     assert normalize_japanese_for_tts(text) == text
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The engine drops the hyphen before 3度 as well as before 3℃, so -3度 was read as plus three degrees.
+        ("気温は-3度だって。", "気温はマイナス3度だって。"),
+        ("明日は－５度まで下がるよ。", "明日はマイナス5度まで下がるよ。"),
+        ("今夜は-10度〜-2度だって。", "今夜はマイナス10度からマイナス2度だって。"),
+        ("気温は-0.5度だよ。", "気温はマイナス0点5度だよ。"),
+    ],
+)
+def test_minus_before_degrees_written_in_kanji_is_read(text, expected):
+    assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A hyphen between numbers is a range, and 3度目 is the third time, not a temperature.
+        "気温は5-10度くらい。",
+        "これで-3度目の正直だね。",
+    ],
+)
+def test_hyphen_before_kanji_degrees_that_is_not_a_minus_stays(text):
+    assert normalize_japanese_for_tts(text) == text
+
+
 def test_wave_dash_after_word_is_not_read_as_kara():
     assert spell_out_japanese_numbers("待って〜！") == "待って〜！"
     assert normalize_japanese_for_tts("待って〜！") == "待ってー！"
