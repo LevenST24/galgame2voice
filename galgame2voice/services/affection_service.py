@@ -11,7 +11,7 @@ from pathlib import Path
 
 from galgame2voice.database.crud_modules.memory_affection import apply_turn_affection
 from galgame2voice.database.session import get_database_path, get_db
-from galgame2voice.services.character_identity import _bilingual_parts, identity_key
+from galgame2voice.services.character_identity import _bilingual_parts, identity_key, memory_owner_id
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS, EMOTION_NAME_MAP
 from galgame2voice.services.emotion_references import EMOTION_SYNONYMS
 
@@ -311,11 +311,7 @@ class AffectionService:
     def _normalize_user_and_character_ids(user_id: Any, character_id: Any) -> tuple[str, int]:
         """Normalizes user_id string and character_id integer with safe defaults."""
         u_id = (user_id or "").strip() or "default_user"
-        try:
-            char_id = int(character_id) if character_id is not None and int(character_id) > 0 else 1
-        except (TypeError, ValueError):
-            char_id = 1
-        return u_id, char_id
+        return u_id, memory_owner_id(character_id)
 
     async def handle_turn_affection(
         self,

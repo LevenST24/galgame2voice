@@ -206,10 +206,18 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const checking = !status.modelLoaded || enginePending;
     const firstUse = status.modelLoaded && !status.model?.readFailed
       && (!modelReady || (!anySessionHasMessages && !enginePending && (!voiceStepDone || !characterStepDone)));
-    const signature = JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
+    // The draft shows no status: a poll must not close its dropdown or move focus.
+    const signature = mode === 'new'
+      ? JSON.stringify([mode, characters.map(p => [p.id, p.name, p.work]), (actions.getBackgrounds?.() || []).map(b => [b.key, b.name, b.work])])
+      : JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
       isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone,
       canReplayLine(session?.excerpt?.line, session?.excerpt, actions.voiceEnabled?.() ?? true, now().getTime())]);
-    if (!force && rendered === signature) return;
+    if (!force && rendered === signature) {
+      // Same page: only the time label moves on (今天 becomes 昨天 after midnight).
+      const time = pane.querySelector('.home-time');
+      if (time && session) time.textContent = ` · ${formatHomeTime(session.updatedAt, now())}`;
+      return;
+    }
     rendered = signature;
     pane.classList.toggle('is-reading', mode === 'home' && !firstUse);
     screen.classList.toggle('is-first', mode === 'home' && firstUse);
@@ -396,7 +404,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       const text = el('span', 'home-recent-text');
       add(text, el('b', '', session.characterName || session.title));
       if (chatTitle(session)) text.appendChild(el('span', 'home-recent-title', chatTitle(session)));
-      text.appendChild(el('span', '', formatHomeTime(session.updatedAt, now())));
+      text.appendChild(el('span', 'home-recent-time', formatHomeTime(session.updatedAt, now())));
       button.replaceChildren(avatar, text); recents.appendChild(button);
       updateAvatar(avatar, session);
     }
@@ -465,8 +473,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const slice = sessions.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     return JSON.stringify([page, sessions.length, slice.map(s => [s.id, s.title, s.characterName, s.lastLine, s.updatedAt, s.background])]);
   }
-  function setPage(value) { page = Math.max(0, Math.min(value, Math.ceil(sessions.length / PAGE_SIZE) - 1)); renderGrid(); }
+  function setPage(value) { page = value; renderGrid(); }
   function renderGrid() {
+    // A refresh can drop chats deleted elsewhere; stay on a page that still exists.
+    page = Math.max(0, Math.min(page, Math.ceil(sessions.length / PAGE_SIZE) - 1));
     // A poll that changes the page rebuilds it; the focused session keeps focus.
     const focusedId = doc.activeElement?.closest('.adv-title-slot')?.getAttribute('data-session');
     grid.dataset.key = gridSignature();
@@ -497,7 +507,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       if (recents.dataset.key !== recentKey) { recents.dataset.key = recentKey; renderRecents(); }
       else for (const button of recents.querySelectorAll('.home-recent')) {
         const session = sessions.find(s => s.id === button.dataset.session);
-        if (session) updateAvatar(button.querySelector('.home-avatar'), session);
+        if (!session) continue;
+        updateAvatar(button.querySelector('.home-avatar'), session);
+        const time = button.querySelector('.home-recent-time');
+        if (time) time.textContent = formatHomeTime(session.updatedAt, now());
       }
     };
     const syncGrid = () => {
