@@ -1074,7 +1074,9 @@ class StreamCoordinator:
 
         total_latency = int((time.perf_counter() - t_start) * 1000)
         ttft_ms = run.ttft_ms if run.ttft_ms != 0.0 else float(total_latency)
-        tts_first_chunk_ms = run.tts_first_chunk_ms if run.tts_first_chunk_ms != 0.0 else float(total_latency)
+        # 0.0 means the turn produced no audio (same as the column default),
+        # not that the first line arrived as late as the whole turn.
+        tts_first_chunk_ms = run.tts_first_chunk_ms
 
         metric_record = await self.metrics_collector.record_chat_turn(
             session_id=self.session_id,
