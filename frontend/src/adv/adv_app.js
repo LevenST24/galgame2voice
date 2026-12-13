@@ -128,13 +128,21 @@ export function mountAdv(dom, deps) {
     // An image that will not load may only have an expired signed URL.
     onLoadFailed: () => { renewBackgroundsIfExpiring(); },
   });
-  const playerSettings = () => ({
-    primary: settings.advPrimaryLanguage, subtitle: settings.advSubtitleLanguage,
-    playerName: settings.advPlayerName, advWindowOpacity: settings.advWindowOpacity,
-    revealMsPerGrapheme: settings.advTextIntervalMs, interruptVoice: settings.advInterruptVoice,
-    autoBaseMs: settings.advAutoBaseMs, autoPerCharMs: settings.advAutoPerCharMs,
-    autoMode: settings.advAutoMode, voiceEnabled: Boolean(deps.voiceEnabled?.()), reducedMotion,
-  });
+  // Unsaved reading-settings previews shown on the stage while the panel is open. They sit
+  // over the saved settings, so the stage reads them and an update() does not undo them.
+  const PREVIEW_KEYS = ['advWindowOpacity', 'advPrimaryLanguage', 'advSubtitleLanguage', 'advBlink', 'advLipSync'];
+  let preview = {};
+  const shown = () => ({ ...settings, ...preview });
+  const playerSettings = () => {
+    const view = shown();
+    return {
+      primary: view.advPrimaryLanguage, subtitle: view.advSubtitleLanguage,
+      playerName: view.advPlayerName, advWindowOpacity: view.advWindowOpacity,
+      revealMsPerGrapheme: view.advTextIntervalMs, interruptVoice: view.advInterruptVoice,
+      autoBaseMs: view.advAutoBaseMs, autoPerCharMs: view.advAutoPerCharMs,
+      autoMode: view.advAutoMode, voiceEnabled: Boolean(deps.voiceEnabled?.()), reducedMotion,
+    };
+  };
   settings = pickSettings(deps.getSession()?.settings, DEFAULT_SESSION_SETTINGS);
   const textbox = createTextbox(stage.textbox, {
     clock, matchMedia, getSettings: playerSettings,
@@ -299,6 +307,8 @@ export function mountAdv(dom, deps) {
     onOpenSettings: deps.onOpenSettings,
     onReturnHome: deps.onHome ? () => action('home') : undefined,
     onPreview: patch => {
+      for (const key of PREVIEW_KEYS) if (patch[key] !== undefined) preview[key] = patch[key];
+      player.setSettings(playerSettings());
       if (patch.advWindowOpacity !== undefined) {
         const band = stage.textbox.querySelector('.adv-band');
         if (band) band.style.setProperty('--adv-window-opacity', String(patch.advWindowOpacity));
@@ -316,6 +326,8 @@ export function mountAdv(dom, deps) {
       }
     },
     onRevert: baselineSettings => {
+      preview = {};
+      player.setSettings(playerSettings());
       if (baselineSettings?.advWindowOpacity !== undefined) {
         const band = stage.textbox.querySelector('.adv-band');
         if (band) band.style.setProperty('--adv-window-opacity', String(baselineSettings.advWindowOpacity));
@@ -343,6 +355,8 @@ export function mountAdv(dom, deps) {
       syncControls();
     },
     onClose: () => {
+      preview = {};
+      player.setSettings(playerSettings());
       const panelOpen = Boolean(drawer || backlog || bgPanel?.isOpen);
       stage.textbox.inert = panelOpen;
       stage.quickmenu.inert = panelOpen;
@@ -971,7 +985,7 @@ export function mountAdv(dom, deps) {
     }
     sessionId = session?.id; characterKey = character?.id; boundProfileId = nextSettings.voiceProfileId; outfit = settings.advOutfit;
     player.setSettings(playerSettings());
-    sprite.setAnimationOptions(animationOptions(settings));
+    sprite.setAnimationOptions(animationOptions(shown()));
     // Another session's artwork must not outlive a failed load of this session's.
     syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
