@@ -24,7 +24,11 @@ from pydantic import BaseModel, Field
 
 from galgame2voice import __version__
 from galgame2voice.services import engine_state
-from galgame2voice.services.engine_recovery import engine_failure_message
+from galgame2voice.services.engine_recovery import (
+    ENGINE_CLOSED_MESSAGE,
+    ENGINE_GENERIC_FAILURE_MESSAGE,
+    engine_failure_message,
+)
 from galgame2voice.services.engine_state import GptSovitsTelemetry
 from galgame2voice.services.engine_supervisor import (
     get_engine_supervisor,
@@ -572,6 +576,8 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
             return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
         if launch is not supervisor.get_managed_launch(endpoint):
             return _engine_state(endpoint, "checking", "引擎进程已变更，正在重新核对服务状态。请稍候，无需再次重启。")
+        if is_engine_launch_ready(launch) and message == ENGINE_GENERIC_FAILURE_MESSAGE:
+            return _engine_state(endpoint, "unavailable", ENGINE_CLOSED_MESSAGE)
         return _engine_state(endpoint, "failed", message)
     # A busy engine (app-launched or run by the player) took the connection; it is not gone.
     if busy or is_engine_launch_ready(launch):

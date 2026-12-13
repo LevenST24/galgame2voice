@@ -229,8 +229,9 @@ class Settings(BaseSettings):
         **values: Any,
     ) -> None:
         if _env_file is _DEFAULT_ENV_FILE:
-            candidate = get_install_root() / ".env"
-            _env_file = candidate if candidate.is_file() else None
+            root = get_install_root()
+            # Explorer hides ".txt", so a new text file renamed to ".env" is really ".env.txt".
+            _env_file = next((c for c in (root / ".env", root / ".env.txt") if c.is_file()), None)
         if _env_file_encoding is None and isinstance(_env_file, (str, Path)):
             path = Path(_env_file).expanduser()
             if path.is_file():

@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict';
 import { getModelStatus } from '../frontend/src/model_badge.js';
 
-function render(provider, { profile = null, loaded = true, readFailed = false } = {}) {
+function render(provider, { profile = null, loaded = true, readFailed = false, check = null } = {}) {
   const callbacks = {
     getCurrentActiveProvider: () => provider,
     haveProvidersLoaded: () => loaded,
     hasProviderReadError: () => readFailed,
+    getActiveProviderCheck: () => check,
     getActive: () => ({ settings: { voiceProfileId: profile ? 7 : null } }),
     getVoiceProfiles: () => (profile ? [{ id: 7, name: profile }] : []),
   };
   const status = getModelStatus(callbacks);
-  return { text: status.label, title: status.title, state: status.state };
+  return { text: status.label, title: status.title, state: status.state, connection: status.connection };
 }
 let passed = 0;
+{
+  // A saved, enabled model whose connectivity test just failed is not ready, whatever its configuration says.
+  const provider = { id: 'custom', name: '本地模型', chat_model: 'qwen3', api_key: '' };
+  const failed = render(provider, { check: 'failed' });
+  assert.equal(failed.text, '连接失败');
+  assert.equal(failed.state, 'error');
+  assert.equal(failed.connection, 'failed');
+  assert.match(failed.title, /本地模型.*连通性测试未通过/);
+  assert.deepEqual([render(provider, { check: 'checking' }).state, render(provider, { check: 'checking' }).connection], ['ok', 'checking']);
+  assert.deepEqual([render(provider, { check: 'ok' }).state, render(provider).connection], ['ok', null]);
+  passed++;
+}
 {
   const failed = render(null, { readFailed: true });
   assert.match(failed.text, /无法读取/);

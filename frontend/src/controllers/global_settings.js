@@ -88,6 +88,10 @@ export function hasProviderReadError() {
   return providerController ? providerController.hasProviderReadError() : false;
 }
 
+export function getActiveProviderCheck() {
+  return providerController ? providerController.getActiveProviderCheck() : null;
+}
+
 export function loadProviders(options) {
   return providerController ? providerController.loadProviders(options) : Promise.resolve();
 }
