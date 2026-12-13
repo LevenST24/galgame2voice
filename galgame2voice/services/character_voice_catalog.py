@@ -37,7 +37,7 @@ from galgame2voice.services.character_identity import (
     owned_package_for_profile,
     resolve_profile_for_query,
 )
-from galgame2voice.services.character_manager import get_character_manager
+from galgame2voice.services.character_manager import DELETED_PROFILE_ID_FILE, get_character_manager
 from galgame2voice.services.voice_manager import VoiceManager, get_voice_manager
 from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
@@ -619,6 +619,12 @@ class CharacterVoiceCatalog:
                 await asyncio.to_thread(_move_folder, moved, folder)
                 moved = None
             if moved is not None:
+                try:
+                    await asyncio.to_thread(
+                        (moved / DELETED_PROFILE_ID_FILE).write_text, str(profile_id), encoding="utf-8"
+                    )
+                except OSError as exc:  # Restoring the folder then starts the character afresh.
+                    logger.warning("没能在备份文件夹里记下音色编号：%s", sanitize_error_detail(exc))
                 try:
                     await asyncio.to_thread(char_mgr.discover_characters)
                 except Exception as exc:  # The row is gone; a stale catalog only lasts until the next scan.
