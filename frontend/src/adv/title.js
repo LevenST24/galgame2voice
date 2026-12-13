@@ -6,6 +6,8 @@ import { splitGraphemes } from './graphemes.js';
 import { isPlaceholderTitle } from '../store.js';
 
 const PAGE_SIZE = 6;
+const DEMO_SPRITE_URL = '/static/demo/sprites/gentle.webp';
+const DEMO_SHOWCASE_QUOTE = '「初次见面！我是澄川栞，欢迎来到 Galgame2Voice。」';
 export function formatHomeTime(value, now = new Date()) {
   const date = new Date(value);
   if (value == null || Number.isNaN(date.getTime())) return '';
@@ -61,9 +63,16 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     button.setAttribute('aria-expanded', 'false');
     wrap.appendChild(button); tools.appendChild(wrap); pills[kind] = { wrap, button, dot, text };
   }
+  const demoTopBtn = btn('home-demo-btn', '离线体验', () => launchDemo(demoTopBtn), '离线体验演示');
+  demoTopBtn.hidden = true;
+  tools.appendChild(demoTopBtn);
   tools.appendChild(btn('home-gear', '⚙', () => { stopListen(); actions.openSettings?.(); }, '设置中心'));
   screen.appendChild(top);
   const pane = el('section', 'home-excerpt'); screen.appendChild(pane);
+  const showcase = el('aside', 'home-demo-showcase');
+  showcase.setAttribute('aria-label', '离线体验');
+  showcase.hidden = true;
+  screen.appendChild(showcase);
   const recents = el('section', 'home-recents'); screen.appendChild(recents);
   const load = el('section', 'adv-title-load'); load.hidden = true;
   load.setAttribute('aria-label', '全部会话');
@@ -76,7 +85,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   const next = btn('adv-title-page-next', '下一页', () => setPage(page + 1));
   add(pager, prev, info, next); add(load, head, grid, pager); screen.appendChild(load);
   root.appendChild(screen);
-  let opened = false, destroyed = false, mode = 'home', page = 0, sessions = [], mainId = null;
+  let opened = false, destroyed = false, paused = false, mode = 'home', page = 0, sessions = [], mainId = null;
   let recentOrder = [];
   let status = createInitialStatus(), textOnly = false, draft = null;
   const isTextOnly = () => (typeof actions.setVoiceEnabled === 'function' && typeof actions.voiceEnabled === 'function'
@@ -169,6 +178,63 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     }
     if (popup) popup.querySelector('p').textContent = explanation(popupButton === pills.chat.button ? 'chat' : 'voice');
   }
+  function launchDemo(trigger) {
+    if (!opened || paused) return;
+    stopListen(); closePopup(); closeDropdown();
+    paused = true;
+    ++revision;
+    clock.clearTimeout(timer); timer = null;
+    let resumed = false;
+    const resumeFromDemo = ({ restoreFocus = true } = {}) => {
+      if (resumed) return;
+      resumed = true;
+      paused = false;
+      if (!opened || destroyed) return;
+      schedule();
+      if (restoreFocus) {
+        if (trigger?.isConnected && !trigger.hidden) focus(trigger);
+        else focusPrimary();
+      }
+    };
+    const handle = actions.startDemo?.({ trigger, onExit: resumeFromDemo });
+    if (!handle) resumeFromDemo({ restoreFocus: false });
+  }
+  function hasBoundCharacter(session = main(), characters = actions.listCharacters?.() || []) {
+    return characters.some(p => p.id === session?.settings?.voiceProfileId);
+  }
+  function ensureShowcaseDom() {
+    if (showcase.children.length > 0) return;
+    const art = el('img', 'home-demo-art');
+    art.src = DEMO_SPRITE_URL;
+    art.alt = '';
+    art.setAttribute('aria-hidden', 'true');
+    const card = el('div', 'home-demo-card');
+    const head = el('div', 'home-demo-head');
+    const avatar = el('span', 'home-demo-avatar');
+    avatar.setAttribute('aria-hidden', 'true');
+    const avatarImg = el('img', '');
+    avatarImg.src = DEMO_SPRITE_URL;
+    avatarImg.alt = '';
+    avatar.appendChild(avatarImg);
+    const headText = el('div', 'home-demo-head-text');
+    add(headText, el('span', 'home-demo-tag', '离线体验'), el('span', 'home-demo-name', '澄川 栞 · 示例角色'));
+    add(head, avatar, headText);
+    const quote = el('p', 'home-demo-quote', DEMO_SHOWCASE_QUOTE);
+    const foot = el('div', 'home-demo-foot');
+    const startBtn = btn('home-primary home-demo-start', '▶ 体验 30 秒演示', () => launchDemo(startBtn));
+    const note = el('p', 'home-demo-note', '无需 API Key，也不用语音引擎');
+    add(foot, startBtn, note);
+    add(card, head, quote, foot);
+    add(showcase, art, card);
+  }
+  function syncShowcase(bound = hasBoundCharacter()) {
+    const showShowcase = mode === 'home' && !bound;
+    if (showShowcase) ensureShowcaseDom();
+    showcase.hidden = !showShowcase;
+    screen.classList.toggle('is-empty-stage', showShowcase);
+    screen.classList.toggle('has-recents', !recents.hidden);
+    demoTopBtn.hidden = mode !== 'home' || showShowcase;
+  }
   function enter(id = mainId) {
     close(); if (id != null) actions.loadSession?.(id); else actions.startNew?.();
   }
@@ -216,11 +282,13 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       // Same page: only the time label moves on (今天 becomes 昨天 after midnight).
       const time = pane.querySelector('.home-time');
       if (time && session) time.textContent = ` · ${formatHomeTime(session.updatedAt, now())}`;
+      syncShowcase(characterStepDone);
       return;
     }
     rendered = signature;
     pane.classList.toggle('is-reading', mode === 'home' && !firstUse);
     screen.classList.toggle('is-first', mode === 'home' && firstUse);
+    syncShowcase(characterStepDone);
     const hadFocus = pane.contains(doc.activeElement);
     stopListen(); closeDropdown(); pane.replaceChildren(); listenButton = null;
     if (mode === 'new') renderDraft();
@@ -387,6 +455,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   function releaseMedia() {
     clearImages(recents); delete recents.dataset.key;
     clearImages(grid); delete grid.dataset.key;
+    clearImages(showcase);
     failedAudio.clear();
   }
   function renderRecents() {
@@ -394,6 +463,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const others = [...new Set([...recentOrder, ...sessions.map(s => s.id)])]
       .filter(id => id !== mainId).map(id => sessions.find(s => s.id === id)).filter(Boolean);
     recents.hidden = !others.length || mode === 'all';
+    screen.classList.toggle('has-recents', !recents.hidden);
     if (!others.length) return;
     recents.appendChild(el('p', 'home-recent-label', '最近还聊过'));
     for (const session of others.slice(0, 3)) {
@@ -411,7 +481,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     recents.appendChild(btn('home-link home-all', '全部会话 →', () => {
       ++previewRevision; screen.removeAttribute('aria-busy');
       stopListen(); closePopup(); closeDropdown(); mode = 'all'; page = 0;
-      pane.hidden = true; recents.hidden = true; load.hidden = false; renderGrid(); focus(grid.querySelector('button'));
+      pane.hidden = true; recents.hidden = true; load.hidden = false; syncShowcase(); renderGrid(); focus(grid.querySelector('button'));
     }));
   }
   function updateAvatar(avatar, session) {
@@ -500,7 +570,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     }
   }
   async function refresh() {
-    if (!opened) return;
+    if (!opened || paused) return;
     const syncRecents = () => {
       // Keep recent buttons stable during polling so keyboard focus is preserved.
       const recentKey = JSON.stringify(sessions.map(s => [s.id, s.characterName, s.title, s.updatedAt, s.settings?.voiceProfileId]));
@@ -555,8 +625,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     } finally { if (polling === request) polling = null; }
   }
   function schedule() {
+    if (!opened || paused) return;
     // A hidden tab keeps the home screen open; skip its status reads until it is shown again.
-    timer = clock.setTimeout(() => { timer = null; if (!doc?.hidden) refresh().catch(() => {}); if (opened) schedule(); }, 5000);
+    timer = clock.setTimeout(() => { timer = null; if (!doc?.hidden && !paused) refresh().catch(() => {}); if (opened && !paused) schedule(); }, 5000);
     timer?.unref?.();
   }
   function setStageHome(on) {
@@ -571,7 +642,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   }
   function open() {
     if (opened || destroyed) return;
-    opened = true; ++revision; screen.hidden = false; screen.removeAttribute('hidden');
+    opened = true; paused = false; ++revision; screen.hidden = false; screen.removeAttribute('hidden');
     mode = 'home'; pane.hidden = false; load.hidden = true; textOnly = false;
     status = createInitialStatus();
     setStageHome(true); readSessions(); recentOrder = [];
@@ -584,7 +655,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   }
   function close() {
     if (!opened) return;
-    opened = false; ++revision; ++previewRevision; screen.removeAttribute('aria-busy');
+    opened = false; paused = false; ++revision; ++previewRevision; screen.removeAttribute('aria-busy');
     closePopup(); closeDropdown(); stopListen();
     clock.clearTimeout(timer); timer = null; unsubscribe?.(); unsubscribe = null;
     pendingFocus = null;
@@ -593,7 +664,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     else if (mode !== 'all') { clearImages(grid); delete grid.dataset.key; }
   }
   function keydown(event) {
-    if (!opened || event.isComposing || event.keyCode === 229) return;
+    if (!opened || paused || event.isComposing || event.keyCode === 229) return;
     // Keep home keystrokes away from stage shortcuts and its hidden input.
     event.stopPropagation();
     if (event.key !== 'Escape') return;
@@ -606,7 +677,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   }
   function outside(event) { if (!screen.contains(event.target) || !event.target.closest?.('.home-pill-wrap')) closePopup(); if (!event.target.closest?.('.home-pick-wrap')) closeDropdown(); }
   screen.addEventListener('keydown', keydown); doc.addEventListener('click', outside);
-  const onVisibility = () => { if (opened && !doc.hidden) refresh().catch(() => {}); };
+  const onVisibility = () => { if (opened && !paused && !doc.hidden) refresh().catch(() => {}); };
   doc.addEventListener?.('visibilitychange', onVisibility);
   disposers.push(() => screen.removeEventListener('keydown', keydown), () => doc.removeEventListener('click', outside),
     () => doc.removeEventListener?.('visibilitychange', onVisibility));

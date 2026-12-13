@@ -50,6 +50,8 @@ function earliestExpiry(urls) {
 
 export function mountAdv(dom, deps) {
   const { controller, audio } = deps;
+  const demoMode = deps.demoMode || null;
+  let demoStarted = false;
   const doc = dom.root.ownerDocument || globalThis.document;
   const clock = deps.clock || {
     now: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id),
@@ -222,7 +224,26 @@ export function mountAdv(dom, deps) {
       paint(line, options)?.then(() => { if (!destroyed) preloadNextLine(); });
       preloadNextLine();
     },
-    enterInput(options) { textbox.enterInput(options); sprite.suspend(); },
+    enterInput(options) {
+      if (demoMode) {
+        sprite.suspend();
+        textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '澄川 栞', mode: 'character' });
+        if (!demoStarted) {
+          textbox.clearDemoEnd();
+          return;
+        }
+        textbox.showDemoEnd({
+          message: demoMode.endMessage || '这就是 Galgame2Voice 的舞台演出',
+          actions: [
+            { id: 'replay', label: '再看一遍', run: () => demoMode.onReplay?.() },
+            { id: 'import', label: '导入我的角色', run: () => demoMode.onImportCharacter?.() },
+            { id: 'home', label: '返回首页', run: () => demoMode.onExit?.() },
+          ],
+        });
+        return;
+      }
+      textbox.enterInput(options); sprite.suspend();
+    },
     logOnly(line) {
       textbox.logOnly(line);
       // A line that goes only to LOG (the player is typing) still moves the pose the server
@@ -257,7 +278,7 @@ export function mountAdv(dom, deps) {
     player.resume('replay');
     return true;
   }
-  const quickMenu = createQuickMenu(stage.quickmenu, { onAction: action });
+  const quickMenu = createQuickMenu(stage.quickmenu, { onAction: action, demoMode: Boolean(demoMode) });
   const tools = doc.createElement('div'); tools.className = 'adv-app-tools';
   let voiceModeButton;
   stage.stage.appendChild(tools);
@@ -266,13 +287,26 @@ export function mountAdv(dom, deps) {
   const focusStageAfterPointer = (event, button) => {
     if (event?.detail > 0 && doc.activeElement === button) stage.stage.focus?.({ preventScroll: true });
   };
-  for (const [label, name] of [['会话', 'sessions'], ['输入', 'input'], ['语音开关', 'voice_mode'], ['停止', 'stop']]) {
+  const toolDefs = demoMode
+    ? [
+      ['语音开关', 'voice_mode', '语音开关', ''],
+      ['重播', 'demo_replay', '重播整段演示', '从头重播演示'],
+      ['退出体验', 'demo_exit', '退出体验', '退出体验 (Esc)'],
+    ]
+    : [
+      ['会话', 'sessions', '会话', ''],
+      ['输入', 'input', '输入', ''],
+      ['语音开关', 'voice_mode', '语音开关', ''],
+      ['停止', 'stop', '停止', ''],
+    ];
+  for (const [label, name, ariaLabel, title] of toolDefs) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
-    button.setAttribute('aria-label', label); button.dataset.action = name;
+    button.setAttribute('aria-label', ariaLabel); button.dataset.action = name;
+    if (title) button.title = title;
     if (name === 'voice_mode') voiceModeButton = button;
     listen(button, 'click', event => { focusStageAfterPointer(event, button); action(name); }); tools.appendChild(button);
   }
-  if (deps.onHome) {
+  if (!demoMode && deps.onHome) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = '首页';
     button.dataset.action = 'home'; button.setAttribute('aria-label', '返回首页');
     listen(button, 'click', () => action('home')); tools.appendChild(button);
@@ -734,8 +768,8 @@ export function mountAdv(dom, deps) {
         break;
       case 'unhide': unhide(); break;
       case 'log': openLog(); break;
-      case 'background': openBgPanel(); break;
-      case 'sessions': openDrawer('sessions'); break;
+      case 'background': if (!demoMode) openBgPanel(); break;
+      case 'sessions': if (!demoMode) openDrawer('sessions'); break;
       case 'close_overlay':
         ++bgPanelOpenToken;
         if (backlog) closeLog();
@@ -746,6 +780,7 @@ export function mountAdv(dom, deps) {
         break;
       case 'settings':
       case 'config':
+        if (demoMode) break;
         if (deps.onOpenSettings) {
           closeBgPanel(); closeLog(); closeDrawer();
           configPanel.close({ revert: true });
@@ -754,25 +789,33 @@ export function mountAdv(dom, deps) {
         }
         // A standalone stage can still host its local experience editor.
       case 'reading_settings':
+        if (demoMode) break;
         closeBgPanel();
         closeLog();
         if (deps.onOpenReadingSettings) deps.onOpenReadingSettings();
         else configPanel.open();
         break;
-      case 'home': deps.onHome?.(); break;
-      case 'model_status': deps.onModelSettings?.(); break;
+      case 'home': if (!demoMode) deps.onHome?.(); break;
+      case 'demo_replay': demoMode?.onReplay?.(); break;
+      case 'demo_exit': demoMode?.onExit?.(); break;
+      case 'model_status': if (!demoMode) deps.onModelSettings?.(); break;
       case 'swap_languages':
         // Only swap while presenting a visible line; hidden, input, error and their suspended states have no line on stage.
         if (!player.isPresenting() || player.hidden) break;
         textbox.swapLanguages(); break;
-      case 'new_session': deps.onNewSession?.(); break;
+      case 'new_session': if (!demoMode) deps.onNewSession?.(); break;
       case 'stop':
+        if (demoMode) {
+          demoMode.onExit?.();
+          break;
+        }
         ++bgPanelOpenToken;
         stopStageReplay();
         controller.stop();
         if (player.isPresenting()) player.beginPlayerEdit();
         break;
       case 'input':
+        if (demoMode) break;
         // AUTO or SKIP would advance to the next line and hide the box the player just opened.
         // Lines stay queued; they are only dropped once the player actually starts typing.
         temporarySkip = false;
@@ -1062,7 +1105,8 @@ export function mountAdv(dom, deps) {
     idleTurn = idle;
     idleErrorShown = false;
     player.startTurn(idle); player.settle(idle, { ok: true });
-    textbox.enterInput({ canSend: !controller.busy });
+    if (demoMode) textbox.clearDemoEnd();
+    else textbox.enterInput({ canSend: !controller.busy });
     return idle;
   }
   // A question that got no reply stays open: offer 重新发送 again whenever the
@@ -1099,6 +1143,10 @@ export function mountAdv(dom, deps) {
   disposers.push(controller.on('turnstart', event => {
     update();
     if (event.originId !== sessionId) return;
+    if (demoMode) {
+      demoStarted = true;
+      textbox.clearDemoEnd();
+    }
     deps.cancelMic?.();
     liveMessage = { ...event.assistantMessage, lines: [...event.assistantMessage.lines || []] };
     turnLines = liveMessage.lines;
@@ -1160,7 +1208,7 @@ export function mountAdv(dom, deps) {
         ++affectionRevision; affectionRequest?.abort(); affectionLevel = level;
       }
     }
-    if (!turnId) { textbox.enterInput({ canSend: !controller.busy }); syncControls(); return; }
+    if (!turnId) { if (!demoMode) textbox.enterInput({ canSend: !controller.busy }); syncControls(); return; }
     storedTurnId = event.message?.id ?? null;
     const hasContent = msg => Boolean(msg?.content?.trim() || msg?.japanese?.trim() ||
       msg?.lines?.some(l => l.zh?.trim() || l.ja?.trim()));

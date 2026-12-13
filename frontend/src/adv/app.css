@@ -1,5 +1,7 @@
 #advRoot { position: fixed; inset: 0; z-index: 45; }
 #advRoot[hidden] { display: none; }
+#demoRoot { position: fixed; inset: 0; z-index: 55; }
+#demoRoot[hidden] { display: none; }
 .toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); }
 /* A declaration containing var() is accepted at parse time, so a dvh value would overwrite the vh
    fallback and become invalid at computed-value time on browsers without dvh. */

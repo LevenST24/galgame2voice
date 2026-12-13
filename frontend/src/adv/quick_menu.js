@@ -9,9 +9,10 @@
  * @param {HTMLElement} container
  * @param {object} [options]
  * @param {(action: string, data?: any) => void} [options.onAction]
+ * @param {boolean} [options.demoMode]
  * @returns {object} { element, setToggle, setEnabled, setModelStatus, destroy }
  */
-export function createQuickMenu(container, { onAction } = {}) {
+export function createQuickMenu(container, { onAction, demoMode = false } = {}) {
   const eventDisposers = [];
   function listen(el, type, handler) {
     el.addEventListener(type, handler);
@@ -131,10 +132,12 @@ export function createQuickMenu(container, { onAction } = {}) {
   track.appendChild(btnSkip);
   track.appendChild(btnLog);
   track.appendChild(btnVoice);
-  track.appendChild(btnBackground);
+  if (!demoMode) track.appendChild(btnBackground);
   track.appendChild(btnHide);
-  track.appendChild(btnConfig);
-  track.appendChild(statusBtn);
+  if (!demoMode) {
+    track.appendChild(btnConfig);
+    track.appendChild(statusBtn);
+  }
 
   element.appendChild(track);
 

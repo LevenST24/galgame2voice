@@ -1523,3 +1523,75 @@ test('all sessions grid: when sessions shrink under a later page, the grid falls
   assert.match(info, /第 1 \/ 1 页/, `pager reads: ${info}`);
   assert.equal(slots, 6, `the grid shows ${slots} sessions`);
 });
+
+test('home shows demo showcase when no character is bound, hides it when bound while showing topbar demo button, and pauses polling during demo', async t => {
+  let demoArgs = null;
+  const session = { ...snapshot('a'), settings: { voiceProfileId: null }, hasUserMessages: false };
+  const characters = [];
+  const status = { modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } };
+  const h = await fixture(t, {
+    status,
+    sessions: [session],
+    actions: {
+      listCharacters: () => characters,
+      startDemo: args => { demoArgs = args; return { stop() {} }; },
+    },
+  });
+
+  // Unbound / first use: right-side demo showcase visible, topbar demo pill hidden.
+  const showcase = h.q('.home-demo-showcase');
+  assert.ok(showcase && showcase.hidden === false, 'demo showcase must be visible when no character is bound');
+  assert.equal(h.ui.element.classList.contains('is-empty-stage'), true);
+  assert.equal(h.q('.home-demo-btn')?.hidden, true, 'topbar demo button stays hidden while showcase card is visible');
+  assert.match(textTree(showcase), /离线体验/);
+  assert.match(textTree(showcase), /无需 API Key，也不用语音引擎/);
+  const startBtn = h.q('.home-demo-start');
+  assert.equal(textTree(startBtn), '▶ 体验 30 秒演示');
+  assert.ok(showcase.querySelector('.home-demo-art')?.src?.includes('/static/demo/sprites/gentle.webp'));
+
+  // Clicking showcase CTA starts demo, passes trigger, and pauses 5s polling until demo exits.
+  const statusCallsBefore = h.calls.filter(c => c === 'status').length;
+  startBtn.click();
+  assert.ok(demoArgs, 'startDemo must be invoked');
+  assert.equal(demoArgs.trigger, startBtn);
+  h.clock.tick(20000); await microtasks();
+  assert.equal(h.calls.filter(c => c === 'status').length, statusCallsBefore, 'home polling must pause during offline demo');
+
+  // Exiting demo resumes polling and restores focus to the trigger button.
+  h.doc.body.focus();
+  demoArgs.onExit({ restoreFocus: true });
+  assert.equal(h.doc.activeElement, startBtn, 'exiting demo must restore focus to the entry button');
+  h.clock.tick(5000); await microtasks();
+  assert.ok(h.calls.filter(c => c === 'status').length > statusCallsBefore, 'polling resumes after demo exits');
+
+  // Once a character is installed and bound: showcase hides and topbar「离线体验」button appears.
+  characters.push({ id: 7, name: '角色甲' });
+  session.settings.voiceProfileId = 7;
+  h.setStatus({ modelLoaded: true, hasModel: true, model: { state: 'ok', label: '测试模型' }, engine: { state: 'ready' } });
+  await h.ui.refresh();
+  assert.equal(showcase.hidden, true, 'demo showcase hides once a character is bound');
+  assert.equal(h.ui.element.classList.contains('is-empty-stage'), false);
+  const topBtn = h.q('.home-demo-btn');
+  assert.ok(topBtn && topBtn.hidden === false, 'topbar demo button shows when a character is bound');
+  assert.equal(textTree(topBtn), '离线体验');
+  demoArgs = null;
+  topBtn.click();
+  assert.equal(demoArgs?.trigger, topBtn);
+  demoArgs.onExit({ restoreFocus: true });
+  assert.equal(h.doc.activeElement, topBtn);
+});
+
+test('portrait phone layout keeps first-run onboarding buttons visible with compact demo showcase card', async t => {
+  const portrait = titleCss.match(/@media \(orientation: portrait\) \{([\s\S]*?)\r?\n\}/)?.[1] || '';
+  assert.match(portrait, /\.adv-title-screen\.is-first \.home-demo-showcase/);
+  assert.match(portrait, /\.home-demo-art\s*\{[^}]*display:\s*none/);
+  const status = { modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } };
+  const session = { ...snapshot('a'), settings: { voiceProfileId: null }, hasUserMessages: false };
+  const h = await fixture(t, { status, sessions: [session], actions: { listCharacters: () => [] } });
+  assert.equal(h.ui.element.classList.contains('is-first'), true);
+  assert.equal(h.ui.element.classList.contains('is-empty-stage'), true);
+  const stepBtns = h.ui.element.querySelectorAll('.home-step-button');
+  assert.equal(stepBtns.length, 3, 'all 3 onboarding step buttons remain rendered and accessible');
+  assert.equal(textTree(stepBtns[2]), '去导入');
+  assert.ok(h.q('.home-demo-avatar')?.querySelector('img'), 'compact card has portrait avatar for portrait view');
+});

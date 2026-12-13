@@ -39,13 +39,14 @@ export function homeExcerpt(messages = []) {
  * @param {() => boolean} [deps.voiceEnabled]
  * @param {(enabled: boolean) => any} [deps.setVoiceEnabled]
  * @param {(id?: any) => boolean} [deps.isBehindServer]
+ * @param {(options?: any) => any} [deps.startDemo]
  */
 export function createTitleActions({ getSessions, getProfiles, getActiveId = () => null,
   startNew, loadSession, previewSession = loadSession, openCharacters, openSettings,
   getBackgroundUrl = () => '', getStatus = () => ({}), getBackgrounds = () => [],
   getAvatar = async () => null, playExcerpt = async () => 'ended', stopExcerpt = () => {},
   subscribeSettings = () => () => {}, voiceEnabled = () => true, setVoiceEnabled = () => {},
-  isBehindServer = () => false }) {
+  isBehindServer = () => false, startDemo = () => null }) {
   function listSessions() {
     const profiles = getProfiles();
     return [...getSessions()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(session => {
@@ -76,5 +77,6 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
     listSessions, getActiveId, getStatus, getBackgrounds,
     listCharacters: () => getProfiles().map(({ id, name, work }) => ({ id, name, work })),
     getAvatar, playExcerpt, stopExcerpt, subscribeSettings, voiceEnabled, setVoiceEnabled,
+    startDemo: opts => startDemo(opts),
   };
 }

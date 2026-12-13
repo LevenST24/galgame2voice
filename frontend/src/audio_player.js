@@ -202,10 +202,11 @@ export class StreamAudioController {
    * @param {Object} [options]
    * @param {string | null} [options.msgId]
    * @param {(() => void) | null} [options.onStart] 首个切片进入排定播放时刻时触发一次
+   * @param {boolean} [options.cacheResult] 是否将下载的音频写入持久化 Cache Storage
    * @returns {Promise<'ended'|'interrupted'|'failed'|'timeout'|'network'|'blocked'>}
    * `'timeout'` 与 `'network'` 表示这次没有播出声音，且还不能确定文件已损坏或丢失。
    */
-  async playLine(lineIndex, chunks, { msgId = null, onStart = null } = {}) {
+  async playLine(lineIndex, chunks, { msgId = null, onStart = null, cacheResult = true } = {}) {
     // 上一句的解码错误不能把后面单句的提示一起吞掉。
     this._reportedError = false;
     if (this._linePlayState) {
@@ -419,7 +420,7 @@ export class StreamAudioController {
         try {
           if (!ctx) throw new Error('Web Audio not supported');
           const audioBuffer = await loadAudioBuffer(buffer => ctx.decodeAudioData(buffer), {
-            url: item.url, blob: item.blob, signal: abortController.signal, timeoutMs: self.fetchTimeoutMs,
+            url: item.url, blob: item.blob, cacheResult, signal: abortController.signal, timeoutMs: self.fetchTimeoutMs,
           });
 
           if (lineState.settled) return;
