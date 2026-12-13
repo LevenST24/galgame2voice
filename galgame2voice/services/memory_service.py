@@ -214,9 +214,9 @@ _PREFERENCE_ABOUT_THE_CHARACTER = frozenset({"你", "您"})
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
 _BA_PLACE = ("咖啡吧", "茶吧", "书吧", "水吧", "氧吧", "清吧", "迪吧", "冰吧")
 _BA_PLACE_BOUNDARY = "去到来在进的家个"
-# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫. Only these adverbs, at
-# most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
-_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|也|还){1,2})"
+# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫 / 我已经不喜欢猫了. Only these
+# adverbs, at most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
+_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|已经|也|还){1,2})"
 # 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜 / 我有点喜欢猫: how much, not whether.
 _PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真|有点|有一点|有些)"
 # 我爱吃草莓 / 我不爱喝咖啡: 爱 before what one does with the thing. 爱 alone stays out,
@@ -236,8 +236,9 @@ _LIKE_TRIGGER = (
     + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_COMPLEMENT + r")"
 )
 # 我不太喜欢猫 / 我不是很喜欢香菜 / 我一点也不喜欢: a softer or stronger 不, still a dislike.
+# 我不再喜欢猫了 / 我再也不喜欢猫了: no longer, the usual way to take back a like.
 # 我不是不喜欢 says the opposite and matches none of these.
-_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不)"
+_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不再|再也不|不)"
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"喜欢"
     + r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"爱" + _LOVE_TO
@@ -315,6 +316,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
 # 以前我是老师 / 小时候我讨厌青椒 / 曾经我喜欢猫: a time word before 我 in the same clause makes it a
 # past statement, like 我以前是老师, so it is not remembered as how the player is now.
 _PAST_TIME_BEFORE_WO = ("以前", "小时候", "曾经", "过去", "从前", "之前", "以往")
+# 如果我是老师，… / 假如我叫小明 / 要是我讨厌香菜呢: an "if" right before 我 imagines the fact instead
+# of stating it. 主要是我是学生 is not an "if".
+_RE_IF_BEFORE_WO = re.compile(
+    r"(?:如果|假如|假设|假使|假若|倘若|如若|若是|(?<![主只需重])要是|万一)(?:说)?(?:有一天|哪天|将来|以后)?$"
+)
 
 
 _PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
@@ -439,8 +445,9 @@ class MemoryService:
             "key": "occupation",
             # 我是一名/一个/一位/个/名 学生. The word ends the statement: 我是医生的女儿, 我是学生会主席
             # and 我是老师吗 say no occupation. 我现在是 / 我也是 / 我还是 / 我只是个 / 我是个普通的
-            # say it too; 我以前是老师 and 我不是学生 do not.
-            "regex": re.compile(r'(?:我(?:现在|目前|已经|也|还|只|就)?是(?:一名|一个|一位|个|名)?(?:普通的)?)\s*((?:高|初)[一二三](?:学生|生)?|大[一二三四](?:学生|新生)?|程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生|高中生|初中生|中学生|小学生|研究生|留学生|上班族|公务员|护士|律师|厨师|警察|会计|主播|演员|歌手|编辑|记者|翻译|自由职业者|自由职业|打工人)(?=[了啦哦喔噢呀啊呢嘛哈]*(?:[\s,，。！!~、；;]|$))', re.IGNORECASE),
+            # say it too; 我以前是老师 and 我不是学生 do not. Any mark but a question mark may follow,
+            # so 我是学生～, 我是学生… and 我是学生😊 are kept like 我是学生。
+            "regex": re.compile(r'(?:我(?:现在|目前|已经|也|还|只|就)?是(?:一名|一个|一位|个|名)?(?:普通的)?)\s*((?:高|初)[一二三](?:学生|生)?|大[一二三四](?:学生|新生)?|程序员|学生|老师|医生|工程师|店员|同班同学|店长|前辈|后辈|作家|画师|设计师|社畜|大学生|高三生|高中生|初中生|中学生|小学生|研究生|留学生|上班族|公务员|护士|律师|厨师|警察|会计|主播|演员|歌手|编辑|记者|翻译|自由职业者|自由职业|打工人)(?=[了啦哦喔噢呀啊呢嘛哈哟呗诶欸耶哇咯]*(?:[^\w?？]|$))', re.IGNORECASE),
             "confidence": 1.0,
         },
     ]
@@ -514,7 +521,7 @@ class MemoryService:
             return None
         if pat["category"] != "promise":
             clause_before = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
-            if clause_before.endswith(_PAST_TIME_BEFORE_WO):
+            if clause_before.endswith(_PAST_TIME_BEFORE_WO) or _RE_IF_BEFORE_WO.search(clause_before):
                 return None
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50

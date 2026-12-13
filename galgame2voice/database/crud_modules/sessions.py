@@ -233,7 +233,9 @@ async def list_sessions_overview(conn: aiosqlite.Connection, limit: int = 50, of
             SELECT
                 s.*,
                 (SELECT COUNT(*) FROM messages WHERE session_id = s.id) as message_count,
-                (SELECT content_chinese FROM messages WHERE session_id = s.id ORDER BY id DESC LIMIT 1) as last_message,
+                -- A reply the model gave only in Japanese still has a last line to preview.
+                (SELECT CASE WHEN TRIM(content_chinese) <> '' THEN content_chinese ELSE content_japanese END
+                 FROM messages WHERE session_id = s.id ORDER BY id DESC LIMIT 1) as last_message,
                 (SELECT content_chinese FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY id ASC LIMIT 1) as first_user_message
             FROM sessions s
             ORDER BY s.updated_at DESC, s.id DESC

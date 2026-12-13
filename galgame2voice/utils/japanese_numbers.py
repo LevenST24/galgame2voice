@@ -21,13 +21,19 @@ _RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
 _RE_DECIMAL = re.compile(r"(?<![\d.．])(\d+)[.．](\d+)(?![\d.．])")
 _RE_PERCENT = re.compile(r"(?<=\d)[ \t]*[%％]")
 _DEGREE_UNIT = r"(?:℃|°[CcＣｃ](?![A-Za-z])|°)"
+# -3℃ and -3度 alike: the engine drops the hyphen and reads 3度. Not 3度目 (the third time).
+_MINUS_DEGREE_UNIT = rf"(?:{_DEGREE_UNIT}|度(?!目))"
 _RE_MINUS_DEGREES = re.compile(
-    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_DEGREE_UNIT})"
+    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_MINUS_DEGREE_UNIT})"
 )
 _RE_DEGREES = re.compile(rf"(?<=\d)[ \t]*{_DEGREE_UNIT}")
-# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 20度〜25度 -> 20度から25度; the wave dash between numbers is read as nothing.
+# 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 3キロ〜5キロ -> 3キロから5キロ, 1か月〜2か月 -> 1か月から2か月,
+# 第1話〜第3話 -> 第1話から第3話; the wave dash between numbers is read as nothing, and after a
+# counter it would otherwise be read as a drawn-out vowel (3キロー5キロ, 1時間ー2時間).
+# か counts only before a counter kanji (か月, か国, か所): in 3時か〜5時 it is a particle.
 _RE_NUMBER_RANGE = re.compile(
-    r"(?:(?<=\d)|(?<=\d[時分秒円人個回日月年歳度])|(?<=\dパーセント))[ \t]*[〜～~][ \t]*(?=(?:マイナス)?\d)"
+    r"(?<=\d)(パーセント|(?:[々ァ-ヺー㐀-䶿一-鿿つ]|か(?=[々㐀-䶿一-鿿])){0,4})"
+    r"[ \t]*[〜～~][ \t]*(?=(?:マイナス|第)?\d)"
 )
 
 
@@ -53,4 +59,4 @@ def spell_out_japanese_numbers(text: str) -> str:
     text = _RE_PERCENT.sub("パーセント", text)
     text = _RE_MINUS_DEGREES.sub("マイナス", text)
     text = _RE_DEGREES.sub("度", text)
-    return _RE_NUMBER_RANGE.sub("から", text)
+    return _RE_NUMBER_RANGE.sub(r"\1から", text)
