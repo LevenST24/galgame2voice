@@ -167,7 +167,7 @@ export function mountAdv(dom, deps) {
   };
   settings = pickSettings(deps.getSession()?.settings, DEFAULT_SESSION_SETTINGS);
   const isVoiceTailNow = () => (typeof controller.inVoiceTail === 'boolean'
-    ? controller.inVoiceTail
+    ? (controller.inVoiceTail && (controller.originId == null || controller.originId === (deps.getSession?.()?.id ?? sessionId)))
     : Boolean(player?.inVoiceTail));
   const canSendNow = () => (typeof controller.canSend === 'boolean'
     ? controller.canSend

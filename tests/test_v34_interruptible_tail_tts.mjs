@@ -10,14 +10,16 @@ import { fakeChatStream, tick } from './helpers/chat_stream.mjs';
 
 const advSettings = () => ({ ...DEFAULT_SESSION_SETTINGS, advEnabled: true, advTextIntervalMs: 0 });
 
-function mountFullStage(t, { voiceMode = true, clockMs = 1000, audioOverride = null } = {}) {
+function mountFullStage(t, { voiceMode = true, clockMs = 1000, audioOverride = null, extraSessions = [] } = {}) {
   const doc = fakeDocument();
   globalThis.document = doc;
   let nowMs = clockMs;
   const clock = { ...fakeClock(), now: () => nowMs, setNow: ms => { nowMs = ms; } };
   const stream = fakeChatStream();
   const session = { id: 's_v34', title: 'v3.4', settings: advSettings(), messages: [] };
+  const sessions = [session, ...extraSessions.map(s => ({ settings: advSettings(), messages: [], ...s }))];
   const state = { activeId: session.id, global: { voiceMode, ttsPreset: '' } };
+  const getActive = () => sessions.find(s => s.id === state.activeId) || null;
   let seq = 0;
   let stopOtherVoiceCalls = 0;
 
@@ -51,11 +53,11 @@ function mountFullStage(t, { voiceMode = true, clockMs = 1000, audioOverride = n
 
   const controller = createConversation({
     state,
-    getActive: () => session,
-    getSession: id => (id === session.id ? session : null),
+    getActive,
+    getSession: id => sessions.find(s => s.id === id) || null,
     addMessage(role, content) {
       const msg = { id: `m_${++seq}`, role, content, ts: Date.now() };
-      session.messages.push(msg);
+      getActive()?.messages.push(msg);
       return msg;
     },
     uid: (prefix = 'm') => `${prefix}_${++seq}`,
@@ -90,7 +92,7 @@ function mountFullStage(t, { voiceMode = true, clockMs = 1000, audioOverride = n
     controller,
     audio,
     clock,
-    getSession: () => session,
+    getSession: getActive,
     voiceEnabled: () => state.global.voiceMode,
     getCharacter: () => ({ id: 1, name: '澄川 栞' }),
     stopOtherVoice: () => { stopOtherVoiceCalls += 1; },
@@ -106,7 +108,7 @@ function mountFullStage(t, { voiceMode = true, clockMs = 1000, audioOverride = n
   });
 
   return {
-    app, controller, session, stream, audio, dom, clock,
+    app, controller, session, sessions, state, stream, audio, dom, clock,
     get stopOtherVoiceCalls() { return stopOtherVoiceCalls; },
   };
 }
@@ -369,4 +371,43 @@ test('double-clicking send button during voice tail fires strictly one follow-up
   assert.equal(h.stream.requests[1].prompt, '只发一次');
   assert.equal(h.stream.requests[1].interrupt_voice_tail, true);
   assert.equal(sendBtn.disabled, true);
+});
+
+test('switching to another session while Session A is in voice tail shows normal input chrome and still allows immediate send', async t => {
+  const h = mountFullStage(t, { extraSessions: [{ id: 's_other', title: 'Other' }] });
+  assert.equal(h.controller.send('会话A第一句'), true);
+  await tick();
+  const reqA = h.stream.requests[0];
+  await reqA.event('line', { index: 0, zh: '会话A回复。', ja: 'テストA。', emotion: 'gentle', act: {} });
+  await reqA.event('line_audio', { line: 0, status: 'failed', chunks: [] });
+  h.app.action('advance');
+  await reqA.event('progress', { stage: 'voice' });
+
+  const input = h.app.textbox.inputElement;
+  const sendBtn = h.app.stage.stage.querySelector('.adv-player-send-btn');
+  assert.equal(sendBtn.disabled, false);
+  assert.equal(sendBtn.title, '发送并跳过剩余语音 (Enter)');
+  assert.equal(input.placeholder, '语音还在准备，可直接发送下一句（发送将跳过剩余语音）');
+
+  // Switch active session to Session B while Session A's voice tail is still active.
+  h.state.activeId = 's_other';
+  h.app.update();
+
+  assert.equal(sendBtn.disabled, false, 'Session B remains ready to send immediately');
+  assert.equal(sendBtn.title, '发送 (Enter)', 'Session B must not display Session A voice-tail title');
+  assert.equal(
+    input.placeholder,
+    '请输入你的回答（Enter 发送，Shift+Enter 换行）',
+    'Session B must not display Session A voice-tail placeholder',
+  );
+
+  // Sending from Session B cleanly stops Session A's tail without sending interrupt_voice_tail for Session B.
+  input.value = '会话B的新消息';
+  input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  await tick();
+  assert.equal(reqA.options.signal.aborted, true);
+  assert.equal(h.stream.requests.length, 2);
+  assert.equal(h.stream.requests[1].session_id, 's_other');
+  assert.equal(h.stream.requests[1].prompt, '会话B的新消息');
+  assert.equal(h.stream.requests[1].interrupt_voice_tail, undefined);
 });
