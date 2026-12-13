@@ -67,12 +67,25 @@ export function getErrorMessage(data, fallback = '请求失败') {
 }
 
 /**
+ * True when the page was opened from another device, such as a phone on the same Wi-Fi,
+ * where the player cannot double-click 启动.bat.
+ * @returns {boolean}
+ */
+export function openedFromAnotherDevice() {
+  const host = globalThis.location?.hostname || '';
+  return Boolean(host) && host !== 'localhost' && host !== '[::1]' && !/^127\./.test(host);
+}
+
+/**
  * @param {any} error
  * @returns {string}
  */
 export function connectionMessage(error) {
   if (error?.code === 'REQUEST_TIMEOUT') return error.message;
   if (error?.name === 'TypeError' || /failed to fetch|network|load failed|fetch failed/i.test(error?.message || '')) {
+    if (openedFromAnotherDevice()) {
+      return '连不上电脑上的服务。请确认这台设备和电脑连着同一个 Wi-Fi，电脑上的启动窗口没有关、电脑没有睡眠，然后再试；仍不行请刷新网页。';
+    }
     return '无法连接本机服务。请保留启动窗口；若已关闭，请双击「启动.bat」，然后刷新网页再试。';
   }
   return /[\u3400-\u9fff]/.test(error?.message || '') ? error.message : '连接中断，请检查服务与网络后再试。';

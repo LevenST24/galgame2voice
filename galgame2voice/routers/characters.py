@@ -22,7 +22,7 @@ from galgame2voice.security.media_urls import (
     sign_media_url,
     verify_media_url_signature,
 )
-from galgame2voice.services.character_identity import identity_key
+from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
@@ -380,7 +380,7 @@ async def list_character_memories_endpoint(
         # (chat_service resolves request -> tts_options -> session), so the list follows the same order.
         hinted = await crud.get_voice_profile(conn, character_id) if character_id else None
         profile = await _resolve_context_voice_profile(conn, session, None, active_profile=hinted)
-        resolved_char_id = profile.id if profile else 1
+        resolved_char_id = memory_owner_id(profile.id if profile else None)
         memories = await crud.list_character_memories(conn, user_id, resolved_char_id)
         return {
             "character_id": resolved_char_id,
