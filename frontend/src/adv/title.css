@@ -86,6 +86,9 @@
 /* --sprite-cx comes from the actual framing of each character, including overrides. */
 .adv-stage .adv-layer-sprite, .adv-stage .adv-layer-fx { translate: 0; transition: translate 300ms ease; }
 .adv-stage.is-home .adv-layer-sprite, .adv-stage.is-home .adv-layer-fx { translate: calc((1380 - var(--sprite-cx, 1100)) * var(--u)) 0; }
+/* Home places the character by its framing alone: a chat's 站位 (left, right, closeup) would push the sprite under
+   the excerpt or off the edge. Leaving home moves it back to where the chat left it. */
+.adv-stage.is-home .adv-sprite-staging { transform: none !important; }
 .adv-stage .adv-layer-textbox, .adv-stage .adv-layer-quickmenu { transition: opacity 300ms ease; }
 .adv-stage.is-home .adv-layer-textbox, .adv-stage.is-home .adv-layer-quickmenu,
 .adv-stage.is-home .adv-app-tools, .adv-stage.is-home .adv-art-status,
