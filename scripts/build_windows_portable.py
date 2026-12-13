@@ -53,6 +53,8 @@ def assemble_portable_files(folder: Path, ffmpeg_binary: Path) -> None:
     shutil.copy2(ffmpeg_binary, folder / "tools" / "ffmpeg.exe")
     bat_header = (
         '@echo off\nchcp 65001 >nul 2>&1\ncd /d "%~dp0"\n'
+        # This file pauses after a failure itself, so the program must not wait for Enter too.
+        'set "GALGAME2VOICE_BATCH_PAUSES=1"\n'
         'if not exist "%~dp0Galgame2Voice.exe" goto missing\n'
         'if not exist "%~dp0_internal\\" goto missing\n'
     )

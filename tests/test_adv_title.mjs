@@ -361,6 +361,23 @@ test('first use does not tick the character step for a character id kept from an
   assert.equal(step().classList.contains('is-done'), true);
 });
 
+test('chat pill tells a configured model apart from a tested, failing or checking one', async t => {
+  const h = await fixture(t);
+  const pill = () => h.q('.home-pill');
+  const show = async model => { h.setStatus({ modelLoaded: true, hasModel: true, model, engine: { state: 'ready' } }); await h.ui.refresh(); };
+  await show({ state: 'ok', label: 'qwen3', connection: null });
+  assert.match(textTree(pill()), /对话 已配置/);
+  pill().children[1].click(); assert.match(textTree(h.q('.home-popover')), /还没测试过连通性/); pill().children[1].click();
+  await show({ state: 'ok', label: 'qwen3', connection: 'checking' });
+  assert.match(textTree(pill()), /对话 检查中/);
+  await show({ state: 'ok', label: 'qwen3', connection: 'ok' });
+  assert.match(textTree(pill()), /对话 可用/);
+  await show({ state: 'error', label: '连接失败', connection: 'failed', title: '「本地模型」上次连通性测试未通过' });
+  assert.match(textTree(pill()), /对话 连接失败/);
+  assert.equal(h.q('.home-dot').className, 'home-dot bad');
+  pill().children[1].click(); assert.match(textTree(h.q('.home-popover')), /上次连通性测试未通过/);
+});
+
 test('status colors/text, explanations, settings tabs, polling and disposal with fake clock', async t => {
   const h = await fixture(t);
   assert.deepEqual(h.ui.element.querySelectorAll('.home-dot').map(n => n.className), ['home-dot ok','home-dot ok']);
@@ -651,7 +668,7 @@ async function reopenedWhilePending(t) {
 
 test('reopening home starts a fresh status request while the old one is pending', async t => {
   const h = await reopenedWhilePending(t);
-  h.pending[1]({ modelLoaded: true, hasModel: true, model: { state: 'ok' }, engine: { state: 'ready' } }); await microtasks();
+  h.pending[1]({ modelLoaded: true, hasModel: true, model: { state: 'ok', connection: 'ok' }, engine: { state: 'ready' } }); await microtasks();
   assert.match(textTree(h.q('.home-pill')), /对话 可用/);
   h.pending[0]({ modelLoaded: true, hasModel: false, model: { state: 'error' }, engine: { state: 'failed' } }); await microtasks();
   assert.match(textTree(h.q('.home-pill')), /对话 可用/, 'old results must not replace current status');
@@ -1132,7 +1149,7 @@ test('home refresh retries after initial /api/providers failure, recovers home a
   const pill = () => title.element.querySelector('.home-pill-text').textContent, stage = () => env.root.querySelector('.adv-qm-status-label').textContent;
   assert.equal(pill(), '对话 状态未确认'); assert.equal(stage(), '模型配置暂时无法读取');
   await title.refresh(); await settle();
-  assert.equal(calls, 2); assert.equal(pill(), '对话 可用'); assert.equal(stage(), 'deepseek-chat');
+  assert.equal(calls, 2); assert.equal(pill(), '对话 已配置'); assert.equal(stage(), 'deepseek-chat');
   await title.refresh(); await settle();
   assert.equal(calls, 2);
 });
