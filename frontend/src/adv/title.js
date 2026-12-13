@@ -459,8 +459,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const slice = sessions.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     return JSON.stringify([page, sessions.length, slice.map(s => [s.id, s.title, s.characterName, s.lastLine, s.updatedAt, s.background])]);
   }
-  function setPage(value) { page = Math.max(0, Math.min(value, Math.ceil(sessions.length / PAGE_SIZE) - 1)); renderGrid(); }
+  function setPage(value) { page = value; renderGrid(); }
   function renderGrid() {
+    // A refresh can drop chats deleted elsewhere; stay on a page that still exists.
+    page = Math.max(0, Math.min(page, Math.ceil(sessions.length / PAGE_SIZE) - 1));
     // A poll that changes the page rebuilds it; the focused session keeps focus.
     const focusedId = doc.activeElement?.closest('.adv-title-slot')?.getAttribute('data-session');
     grid.dataset.key = gridSignature();
