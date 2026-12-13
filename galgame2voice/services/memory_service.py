@@ -8,7 +8,7 @@ import logging
 import re
 import unicodedata
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import Any
 from pathlib import Path
 import aiosqlite
@@ -384,6 +384,27 @@ def _opposite_preference_keys(fact_key: str) -> list[str]:
     if len(stem) > 1 and stem[0] in _LOVE_TO_VERBS:
         return [prefix + stem, prefix + stem[1:]]
     return [prefix + stem, *(prefix + verb + stem for verb in _LOVE_TO_VERBS)]
+
+
+def _promise_said_label(
+    updated_at: str | None, now: datetime | None = None, tz: tzinfo | None = None
+) -> str | None:
+    """How long ago, in the player's own calendar days, a promise was last said; None for today."""
+    if not updated_at:
+        return None
+    try:
+        said = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if said.tzinfo is None:
+        # SQLite CURRENT_TIMESTAMP is UTC.
+        said = said.replace(tzinfo=timezone.utc)
+    # tz=None is the machine's own zone, the player's on a local or LAN install.
+    today = (now or datetime.now(timezone.utc)).astimezone(tz).date()
+    days = (today - said.astimezone(tz).date()).days
+    if days <= 0:
+        return None
+    return "昨天约的" if days == 1 else f"{days}天前约的"
 
 
 class MemoryService:
@@ -856,6 +877,10 @@ class MemoryService:
                 label = "玩家忌口/讨厌"
             elif m_cat == "promise":
                 label = "重要约定"
+                # "明天见" said last week is no longer tomorrow; tell the model when it was said.
+                said = _promise_said_label(getattr(m, "updated_at", None))
+                if said:
+                    val = f"{val}（{said}）"
             else:
                 label = f"记忆记录（{cat}）"
             lines.append(f"- {label}：{val}")
