@@ -141,6 +141,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     result = main()
-    if result and sys.stdin.isatty() and not any(arg in sys.argv for arg in ("--check-only", "--help")):
+    if (result and sys.stdin.isatty() and os.environ.get("GALGAME2VOICE_BATCH_PAUSES") != "1"
+            and not any(arg in sys.argv for arg in ("--check-only", "--help"))):
         input("按回车关闭窗口……")
     raise SystemExit(result)
