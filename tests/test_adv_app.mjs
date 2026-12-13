@@ -2976,3 +2976,26 @@ test('the art error notice clears once a later line paints again', async t => {
   assert.equal(h.app.sprite.getLastCommitted().state.face, 'smile', 'the next line paints');
   assert.equal(status.hidden, true, 'a painted sprite must not keep saying it cannot be shown');
 });
+
+test('switching chats lets the old character fade out where it stands before the new one takes its spot', async t => {
+  const h = setup(t, { art: true, deps: () => ({ random: () => 0.5 }) });
+  await microtasks(); h.flush();
+  const wrapper = h.app.stage.sprite.querySelector('.adv-sprite-staging');
+  h.start(); h.line(0, { act: { move: 'closeup' } });
+  h.line(1, { act: { move: 'left' } });
+  h.app.action('advance'); h.app.action('advance');
+  const staged = wrapper.style.transform;
+  assert.match(staged, /scale\(1\.24\)/, 'the chat left the character in a closeup');
+  // The sprite layer fades out over 125 ms before the next chat's art is swapped in.
+  let fadeOut;
+  h.app.stage.sprite.animate = (frames) => {
+    const animation = { cancel() {}, finished: frames[0].opacity === 1
+      ? new Promise(resolve => { fadeOut = resolve; }) : Promise.resolve() };
+    return animation;
+  };
+  h.switchSession(1);
+  assert.equal(wrapper.style.transform, staged, 'the leaving character does not snap to the new spot while still visible');
+  fadeOut(); await microtasks();
+  assert.match(wrapper.style.transform, /scale\(1\)/, 'once faded, the stage resets for the next chat');
+  assert.doesNotMatch(wrapper.style.transform, /1\.24/);
+});

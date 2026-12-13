@@ -1019,7 +1019,8 @@ export function mountAdv(dom, deps) {
     const changedLanguage = settings.advPrimaryLanguage !== nextSettings.advPrimaryLanguage || settings.advSubtitleLanguage !== nextSettings.advSubtitleLanguage;
     settings = nextSettings;
     if (switched) {
-      sprite.setStaging(staging.enter(), { instant: true });
+      // The new chat's character enters at a fresh spot; the one leaving fades out where it stands (see swap).
+      staging.enter();
       if (sessionId !== undefined) drafts.set(sessionId, textbox.draft);
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       closeBgPanel();
@@ -1058,6 +1059,8 @@ export function mountAdv(dom, deps) {
         }
       }
       const swap = () => {
+        // Moved only once the old art has faded: an instant move first would snap it across the stage.
+        sprite.setStaging(staging.current(), { instant: true });
         model = null; modelRevision = 0; resolved = null; sprite.setModel(null); refreshAttempted = false;
         return loadPortrait();
       };
