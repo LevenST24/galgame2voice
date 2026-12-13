@@ -64,6 +64,37 @@ test('live preview: opacity immediately updates message band, cancel reverts', t
   assert.equal(h.panel().isOpen, false); assert.equal(h.band(), '75');
 });
 
+test('live preview: language change re-renders the current line on stage, cancel restores it', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 } }); h.start();
+  const text = () => ['primary', 'subtitle'].map(k => h.app.stage.stage.querySelector(`.adv-${k}-text`).textContent);
+  assert.deepEqual(text(), ['「你好世界。」', '「こんにちは。」']);
+  h.app.action('settings');
+  const c = h.panel().controls;
+  c.advPrimaryLanguage.value = 'ja'; c.advPrimaryLanguage.dispatchEvent({ type: 'change' });
+  assert.deepEqual(text(), ['「こんにちは。」', '「你好世界。」']);
+  c.advSubtitleLanguage.value = 'none'; c.advSubtitleLanguage.dispatchEvent({ type: 'change' });
+  assert.deepEqual(text(), ['「こんにちは。」', '']);
+  h.cancel();
+  assert.deepEqual(text(), ['「你好世界。」', '「こんにちは。」']);
+  assert.equal(h.active.settings.advPrimaryLanguage, 'zh');
+});
+
+test('live preview survives a store update while the panel is open; cancel still reverts', t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0, advWindowOpacity: 75 } }); h.start();
+  const primary = () => h.app.stage.stage.querySelector('.adv-primary-text').textContent;
+  h.app.action('settings');
+  h.preview('advWindowOpacity', '35');
+  const c = h.panel().controls;
+  c.advPrimaryLanguage.value = 'ja'; c.advPrimaryLanguage.dispatchEvent({ type: 'change' });
+  h.app.update(); // e.g. the reply streaming on behind the panel
+  assert.equal(h.panel().controls.advWindowOpacity.value, '35');
+  assert.equal(h.band(), '35'); assert.equal(primary(), '「こんにちは。」');
+  h.cancel();
+  assert.equal(h.band(), '75'); assert.equal(primary(), '「你好世界。」');
+  h.app.update();
+  assert.equal(h.band(), '75'); assert.equal(primary(), '「你好世界。」');
+});
+
 test('live preview: text speed sample line types over time; instant when 0 or reduced-motion', t => {
   const h = setup(t, { settings: { advTextIntervalMs: 40 } }); h.app.action('settings');
   const sample = h.panel().element.querySelector('.adv-config-sample-text');
