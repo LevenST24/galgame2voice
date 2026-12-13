@@ -74,9 +74,9 @@ async def test_mixed_size_history_token_budget(temp_db_path):
     # Turn token sizes: 442, 13, 222, 24 (each Chinese char ~1.1 tokens plus 1 for "Ja").
     for role, char, count in (("user", "一", 400), ("assistant", "二", 10), ("user", "三", 200), ("assistant", "四", 20)):
         await sm.add_turn("sess-mixed-tokens", role, char * count, "Ja")
-    # Budget 300 drops turn 0; budget 50 keeps only turn 3.
+    # Budget 300 drops turn 0, and with it turn 1, the reply to it; budget 50 keeps only turn 3.
     hist_300 = await sm.get_history("sess-mixed-tokens", max_tokens=300)
-    assert [turn.content_chinese[0] for turn in hist_300] == ["二", "三", "四"]
+    assert [turn.content_chinese[0] for turn in hist_300] == ["三", "四"]
     hist_50 = await sm.get_history("sess-mixed-tokens", max_tokens=50)
     assert [turn.content_chinese[0] for turn in hist_50] == ["四"]
 

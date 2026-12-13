@@ -6,6 +6,8 @@ import socket
 # connect() on a UDP socket only chooses the outgoing interface; no packet is sent.
 _ROUTE_PROBE_TARGET = ("10.255.255.255", 1)
 _MAX_LAN_URLS = 3
+# Clash/Mihomo and sing-box put their TUN adapter in this benchmarking range; no Wi-Fi uses it.
+_PROXY_TUN_NET = ipaddress.IPv4Network("198.18.0.0/15")
 
 
 def browser_hosts(bind_host: str) -> tuple[str, str]:
@@ -19,7 +21,7 @@ def _usable_ipv4(address: str) -> bool:
         ip = ipaddress.IPv4Address(address)
     except ValueError:
         return False
-    return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast)
+    return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip in _PROXY_TUN_NET)
 
 
 def _detect_lan_ipv4() -> list[str]:
