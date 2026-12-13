@@ -30,7 +30,9 @@ def test_is_vocal_sentence(text, vocal):
     assert TtsStreamPipeline.is_vocal_sentence(text) is vocal
 
 
-async def _run_streaming_turn(tmp_path, *, db_name, session_id, prompt, token_chunks, mock_synthesize, emotion):
+async def _run_streaming_turn(
+    tmp_path, *, db_name, session_id, prompt, token_chunks, mock_synthesize, emotion, metrics_collector=None,
+):
     database = tmp_path / db_name
     await init_db(database)
     async with get_db(database) as conn:
@@ -51,7 +53,7 @@ async def _run_streaming_turn(tmp_path, *, db_name, session_id, prompt, token_ch
         user_msg=user_msg,
         tts_service=tts,
         db_path=str(database),
-        metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
+        metrics_collector=metrics_collector or SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
         affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(return_value={"emotion": emotion})),
         concat_wav_fn=lambda *args: True,
         cancel_event=None,
@@ -115,3 +117,19 @@ async def test_streaming_pipeline_mixed_vocal_and_non_vocal_lines(tmp_path: Path
     assert mock_synthesize.call_count == 1
     assert mock_synthesize.call_args[0][0] == "（微笑む）おはよう。"
     await _assert_line_statuses(database, "mixed_session", events, ["skipped", "ready"])
+
+
+@pytest.mark.asyncio
+async def test_turn_without_voice_records_no_first_audio_time(tmp_path: Path):
+    # A reply with nothing to voice has no first audio; filling the whole-turn
+    # latency in made the first-audio statistic look as slow as the reply.
+    metrics = SimpleNamespace(record_chat_turn=AsyncMock(return_value={}))
+    await _run_streaming_turn(
+        tmp_path, db_name="test_no_voice.db", session_id="no_voice_session", prompt="……",
+        token_chunks=('{"lines": [{"zh": "（叹气）……", "ja": "（ため息）……", "emotion": "sad", "act": {}}]}',),
+        mock_synthesize=AsyncMock(), emotion="sad", metrics_collector=metrics,
+    )
+    kwargs = metrics.record_chat_turn.await_args.kwargs
+    assert kwargs["total_latency_ms"] > 0
+    assert kwargs["tts_first_chunk_ms"] == 0.0
+    assert kwargs["tts_cached_chunks"] == kwargs["tts_generated_chunks"] == 0
