@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.2.17] - 2026-12-13
 ### Fixed
 - 修复还没导入角色时聊天里记下的喜好、称呼和好感度，在导入第一个角色后被这个角色继承的问题；没有角色的聊天现在有自己独立的记忆和好感度，之前已经混在一起的不会自动拆开。
 - 修复手机竖着拿时，首次使用的三个步骤被挤在屏幕中间一条很矮的画面里、字很小，「去导入」和「开始聊天」被切掉点不到的问题；现在竖屏的首次引导铺满整个屏幕、可以上下滑动，电脑和横屏的画面不变。
@@ -611,7 +613,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.16...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.2.17...HEAD
+[3.2.17]: https://github.com/LevenST24/galgame2voice/compare/v3.2.16...v3.2.17
 [3.2.16]: https://github.com/LevenST24/galgame2voice/compare/v3.2.15...v3.2.16
 [3.2.15]: https://github.com/LevenST24/galgame2voice/compare/v3.2.14...v3.2.15
 [3.2.14]: https://github.com/LevenST24/galgame2voice/compare/v3.2.13...v3.2.14
