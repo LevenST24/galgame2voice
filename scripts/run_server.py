@@ -19,6 +19,21 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+
+def _print_python_too_old() -> None:
+    print("\n" + "=" * 60)
+    print(f"[错误] 当前 Python 版本为 {sys.version.split()[0]}，低于最低要求 (3.10+)")
+    print("常见解决办法:")
+    print("1. 前往官网下载安装最新 Python: https://www.python.org/downloads/")
+    print("2. 安装时请务必勾选底部 'Add python.exe to PATH'")
+    print("=" * 60 + "\n")
+
+
+# 启动.bat runs whatever python is on PATH: say why before an import needs 3.10 syntax.
+if sys.version_info < (3, 10):
+    _print_python_too_old()
+    sys.exit(1)
+
 # Ensure repository root is importable when running scripts/run_server.py directly.
 if not getattr(sys, "frozen", False):
     _repo_root = str(Path(__file__).resolve().parent.parent)
@@ -55,12 +70,7 @@ def check_python_environment() -> bool:
     If dependencies are missing, offers automated installation or friendly guidance.
     """
     if sys.version_info < (3, 10):
-        print("\n" + "=" * 60)
-        print(f"[错误] 当前 Python 版本为 {sys.version.split()[0]}，低于最低要求 (3.10+)")
-        print("常见解决办法:")
-        print("1. 前往官网下载安装最新 Python: https://www.python.org/downloads/")
-        print("2. 安装时请务必勾选底部 'Add python.exe to PATH'")
-        print("=" * 60 + "\n")
+        _print_python_too_old()
         return False
 
     core_deps = [

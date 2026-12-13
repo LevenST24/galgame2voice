@@ -307,6 +307,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     return value or None
 
 
+# 以前我是老师 / 小时候我讨厌青椒 / 曾经我喜欢猫: a time word before 我 in the same clause makes it a
+# past statement, like 我以前是老师, so it is not remembered as how the player is now.
+_PAST_TIME_BEFORE_WO = ("以前", "小时候", "曾经", "过去", "从前", "之前", "以往")
+
+
 _PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
 _PROMISE_KEPT_TRIGGERS = "|".join(w.replace("一起", "一起(?!床)") for w in _PROMISE_KEPT_TRIGGER_WORDS)
 _PROMISE_NEGATIONS = ("不", "没", "别", "如果", "要是", "只要", "先")
@@ -352,13 +357,22 @@ def _promise_value(text: str, match: re.Match, value: str) -> str | None:
     return value
 
 
-def _opposite_preference_key(fact_key: str) -> str | None:
-    """like_猫 <-> dislike_猫: the newer statement replaces the one it contradicts."""
+def _opposite_preference_keys(fact_key: str) -> list[str]:
+    """like_猫 <-> dislike_猫: the newer statement replaces the ones it contradicts.
+
+    Keys keep a leading 吃/喝/看... verb, so 我讨厌吃草莓 (dislike_吃草莓) also replaces a
+    plain 我喜欢草莓 (like_草莓), and 我讨厌草莓 replaces like_吃草莓 / like_看草莓 too.
+    我讨厌看鱼 leaves 我喜欢吃鱼 alone: those two are about different things.
+    """
     if fact_key.startswith("dislike_"):
-        return "like_" + fact_key[len("dislike_"):]
-    if fact_key.startswith("like_"):
-        return "dislike_" + fact_key[len("like_"):]
-    return None
+        prefix, stem = "like_", fact_key[len("dislike_"):]
+    elif fact_key.startswith("like_"):
+        prefix, stem = "dislike_", fact_key[len("like_"):]
+    else:
+        return []
+    if len(stem) > 1 and stem[0] in _LOVE_TO_VERBS:
+        return [prefix + stem, prefix + stem[1:]]
+    return [prefix + stem, *(prefix + verb + stem for verb in _LOVE_TO_VERBS)]
 
 
 class MemoryService:
@@ -493,6 +507,10 @@ class MemoryService:
         raw_val = match.group(1).strip()
         if not raw_val:
             return None
+        if pat["category"] != "promise":
+            clause_before = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
+            if clause_before.endswith(_PAST_TIME_BEFORE_WO):
+                return None
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50
         sanitized_val = self.sanitize_fact_value(raw_val, max_len=max_len)
@@ -588,8 +606,7 @@ class MemoryService:
                 )
                 saved = await crud.upsert_memory(db_conn, mem_create)
                 saved_list.append(saved)
-                opposite_key = _opposite_preference_key(item["fact_key"])
-                if opposite_key:
+                for opposite_key in _opposite_preference_keys(item["fact_key"]):
                     await crud.delete_memory_by_key(db_conn, u_id, char_id, opposite_key)
 
                 # If nickname learned, update character affection custom_nickname

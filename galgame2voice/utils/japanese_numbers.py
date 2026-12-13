@@ -13,6 +13,8 @@ import re
 _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
 # 1,000 / 10,000,000: a comma before each group of exactly three digits.
 _RE_THOUSANDS_COMMA = re.compile(r"(?<=\d)[,，](?=\d{3}(?!\d))")
+# Same kana set as japanese_phonetics.has_kana, which decides that a line is voiced in Chinese.
+_RE_KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\uff66-\uff6f\uff71-\uff9d]")
 # 10:30, 9:05 -> 10時30分, 9時5分. Not 1:2:3 or a longer run of digits.
 _RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
 # 1.5倍 / １．５倍 -> 1点5倍. Not 3.2.15 or other dotted numbers.
@@ -42,6 +44,10 @@ def spell_out_japanese_numbers(text: str) -> str:
         return text
     text = text.translate(_FULLWIDTH_DIGITS)
     text = _RE_THOUSANDS_COMMA.sub("", text)
+    if not _RE_KANA.search(text):
+        # A line with no kana is voiced in Chinese, whose own text normalizer reads 90%, -3℃
+        # and 10:30; パーセント or マイナス would reach it as sounds it cannot read.
+        return text
     text = _RE_CLOCK_TIME.sub(_clock_time, text)
     text = _RE_DECIMAL.sub(r"\1点\2", text)
     text = _RE_PERCENT.sub("パーセント", text)
