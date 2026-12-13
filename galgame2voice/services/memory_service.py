@@ -136,6 +136,8 @@ _NICKNAME_NON_NAME_STARTS = (
     "有事", "有什么",
     # 叫我名字就好 / 叫我小名可以吗 / 我叫外卖去了: how to address the player, or things one calls for.
     "名字", "全名", "大名", "小名", "昵称", "外卖", "出租车", "快递", "救护车",
+    # 老板叫我加班, 老师叫我写作业, 领导叫我开会, 妈妈叫我洗碗: someone told the player to do something.
+    "加班", "开会", "上班", "上课", "写", "交", "打", "等", "洗", "搬", "陪", "送", "带", "读", "背", "练", "改",
 )
 # 我叫车了: calling a cab on its own, while 车晓 is still a surname.
 _NICKNAME_NOT_NAMES = ("车",)

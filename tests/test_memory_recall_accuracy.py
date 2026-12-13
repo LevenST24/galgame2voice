@@ -35,6 +35,8 @@ def _learned_name(service, text):
     "叫我名字就好", "叫我全名", "叫我小名就行", "叫我小名可以吗", "我叫外卖去了", "你叫我有事吗？", "叫我有什么事",
     "你喊我名字叫我干嘛", "她喊我的名字叫我过去",
     "你把我名字叫错了", "你把我的名字叫成小红了", "我的名字叫错了", "我的名字叫得很好听",
+    "老板叫我加班", "今天好累，老板叫我加班到十点", "老师叫我写作业", "领导叫我开会", "妈妈叫我洗碗",
+    "同事叫我等他", "老板叫我陪客户", "老师叫我交作业", "他叫我带伞", "老师叫我背课文",
 ])
 def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
@@ -45,6 +47,7 @@ def test_everyday_phrases_are_not_taken_as_a_name(memory_service, text):
     ("叫我翔太吧", "翔太"), ("以后叫我主人", "主人"), ("我叫做小明", "小明"),
     ("我叫早苗", "早苗"), ("我叫明日香", "明日香"), ("我叫车晓", "车晓"),
     ("别叫我笨蛋，我叫昂晴。", "昂晴"), ("我叫小明，有事你叫我就行", "小明"), ("我叫有希", "有希"),
+    ("朋友都叫我小明", "小明"), ("老板叫我小王", "小王"), ("叫我学姐", "学姐"),
 ])
 def test_names_are_still_learned(memory_service, text, name):
     assert _learned_name(memory_service, text) == name
