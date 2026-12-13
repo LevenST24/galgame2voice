@@ -271,6 +271,25 @@ def has_kana(text: str | None) -> bool:
     return bool(text and _RE_HAS_KANA.search(text))
 
 
+def is_chinese_voice_text(text: str | None) -> bool:
+    """True for spoken text with no kana and a hanzi Japanese never writes (outside JIS, like 你 or 吗).
+
+    Weaker models copy the Chinese into the Japanese slot; the Japanese front-end garbles it.
+    Silent stage cues, glosses, kaomoji, and think blocks are stripped first so a Chinese cue on
+    kanji-only Japanese (（叹气）本当？) stays Japanese and a kaomoji kana does not hide Chinese.
+    """
+    spoken = clean_japanese_parentheses(text) if text else ""
+    if not spoken or has_kana(spoken):
+        return False
+    for ch in spoken:
+        if "\u4e00" <= ch <= "\u9fff":
+            try:
+                ch.encode("cp932")
+            except UnicodeEncodeError:
+                return True
+    return False
+
+
 def _strip_japanese_laugh_w(text: str) -> str:
     """Drops net laughter (w, www) and sleeping (zzz) runs, which a voice would spell out letter by letter."""
     cleaned = text
@@ -1088,7 +1107,9 @@ __all__ = [
     "CHINESE_STAGE_MODIFIERS_PATTERN",
     "STAGE_CUE_EMOTION_MAP",
     "VOCAL_CHAR_PATTERN",
+    "has_kana",
     "has_vocal_text",
+    "is_chinese_voice_text",
     "is_spoken_dialogue_inside_brackets",
     "strip_reasoning_tags",
     "clean_japanese_parentheses",

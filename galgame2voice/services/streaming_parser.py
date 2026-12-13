@@ -21,8 +21,10 @@ from galgame2voice.services.emotion_classifier import (
 )
 from galgame2voice.utils.japanese_phonetics import (
     STAGE_CUE_EXACT_SET,
+    clean_japanese_parentheses,
     extract_stage_directions_and_emotion,
     has_kana,
+    is_chinese_voice_text,
 )
 from galgame2voice.utils.prosody import (
     clamp_dynamic_speed,
@@ -1041,7 +1043,10 @@ class StreamingBilingualParser:
 
     def voice_text_lang(self, sentence: str) -> str | None:
         """The engine language for a sentence that is not Japanese, else None for the voice's own."""
-        if self.japanese_from_chinese and not has_kana(sentence):
+        if has_kana(clean_japanese_parentheses(sentence)):
+            return None
+        # A japanese field the model filled with Chinese (你, 吗) is read as Chinese too.
+        if self.japanese_from_chinese or is_chinese_voice_text(self.japanese_extracted):
             return "zh"
         return None
 
