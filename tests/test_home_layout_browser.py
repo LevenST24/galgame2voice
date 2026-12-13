@@ -531,3 +531,114 @@ def test_home_excerpt_leaves_space_for_actions_and_recents(tmp_path, width, heig
     assert result["quoteLines"] <= 2.05 and result["jaLines"] <= 1.05, result
     assert gap >= 80, result
     assert result["actions"]["bottom"] < result["stage"]["bottom"], result
+
+
+
+# Headless Chrome will not open a window narrower than 500px, so the phone is an iframe of its exact size.
+FIRST_RUN_FRAME = """<!doctype html><body style="margin:0">
+<iframe src="/case" style="border:0;width:__W__px;height:__H__px"></iframe></body>"""
+
+FIRST_RUN_PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/frontend/src/styles.css">
+<link rel="stylesheet" href="/frontend/src/adv/adv.css">
+<body><div id="root"></div>
+<script type="module">
+import {createStage} from '/frontend/src/adv/stage.js';
+import {createTitleScreen} from '/frontend/src/adv/title.js';
+const input = __INPUT__;
+const stage = createStage(document.getElementById('root'));
+const sessions = [{id: '0', title: '新对话', settings: {voiceProfileId: null}, hasUserMessages: false, updatedAt: Date.now()}];
+const calls = [];
+const ui = createTitleScreen(stage.overlay, {actions: {
+  listSessions: () => sessions, getActiveId: () => '0', listCharacters: () => [],
+  openCharacters: () => calls.push('import'), loadSession: () => calls.push('start'), startNew: () => calls.push('start'),
+  setVoiceEnabled: () => {},
+  getStatus: async () => ({modelLoaded: true, hasModel: true, model: {state: 'ok', label: 'qwen3'}, engineLoaded: true,
+    engine: {state: 'unavailable', message: '语音引擎未连接'}}),
+}});
+ui.open();
+await new Promise(resolve => setTimeout(resolve, 100));
+if (input.textOnly) {
+  document.querySelector('.home-text-only').click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+}
+await document.fonts.ready;
+// A real tap lands on whatever is drawn at the button's centre, and only inside the viewport.
+const tap = selector => {
+  const node = document.querySelector(selector);
+  if (!node) return 'missing';
+  node.scrollIntoView({block: 'nearest'});
+  const r = node.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return `outside viewport at ${Math.round(x)},${Math.round(y)}`;
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !(hit === node || node.contains(hit))) return `covered by ${hit ? hit.className || hit.tagName : 'nothing'}`;
+  hit.click();
+  return 'ok';
+};
+const result = {importTap: tap('.home-step:nth-child(3) .home-step-button'), startTap: tap('.home-continue'), calls,
+  screenPosition: getComputedStyle(document.querySelector('.adv-title-screen')).position,
+  titleSize: parseFloat(getComputedStyle(document.querySelector('.home-first-title')).fontSize),
+  documentWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth, viewportHeight: innerHeight};
+const output = parent.document.createElement('pre');
+output.id = 'layout-result'; output.hidden = true; output.textContent = JSON.stringify(result);
+parent.document.body.append(output);
+</script></body></html>"""
+
+
+class FirstRunHandler(LayoutHandler):
+    def __init__(self, *args, case, **kwargs):
+        self.case = case
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):
+        if self.path != "/case":
+            return super().do_GET()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(self.case)
+
+
+@pytest.mark.requires_piped_subprocess
+@pytest.mark.parametrize("width,height,text_only,portrait", [
+    (390, 844, False, True),
+    (390, 844, True, True),
+    (360, 640, False, True),
+    (844, 390, False, False),
+    (1280, 720, False, False),
+])
+def test_first_run_steps_stay_tappable_on_a_phone_held_upright(tmp_path, width, height, text_only, portrait):
+    executable = browser_path()
+    if not executable:
+        pytest.skip("home layout needs an installed Chrome/Chromium/Edge browser")
+    frame = FIRST_RUN_FRAME.replace("__W__", str(width)).replace("__H__", str(height)).encode()
+    case = FIRST_RUN_PAGE.replace("__INPUT__", json.dumps({"textOnly": text_only})).encode()
+    server = make_layout_server(partial(FirstRunHandler, page=frame, case=case))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    command = [executable, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-sync", "--no-default-browser-check", "--no-proxy-server",
+               "--disable-background-networking", "--disable-extensions", "--force-device-scale-factor=1",
+               f"--user-data-dir={tmp_path / 'browser'}", "--window-size=1400,1200",
+               "--virtual-time-budget=5000", "--dump-dom", f"--screenshot={tmp_path / 'first-run.png'}",
+               f"http://127.0.0.1:{server.server_port}/"]
+    try:
+        run = run_layout_browser(command)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+    output = run.stdout.decode("utf-8", errors="replace")
+    print(f"First-run layout evidence: {tmp_path}")
+    match = re.search(r'<pre id="layout-result" hidden(?:="")?>(.*?)</pre>', output, re.S)
+    assert run.returncode == 0 and match, run.stderr.decode("utf-8", errors="replace")[-2000:]
+    result = json.loads(html.unescape(match[1]))
+    assert (result["viewportWidth"], result["viewportHeight"]) == (width, height), json.dumps(result)
+    assert (result["importTap"], result["startTap"], result["calls"]) == ("ok", "ok", ["import", "start"]), json.dumps(result)
+    assert result["documentWidth"] <= result["viewportWidth"], json.dumps(result)
+    if portrait:
+        # Its own scrollable column at phone-readable sizes, not the 16:9 strip.
+        assert result["screenPosition"] == "fixed" and result["titleSize"] >= 18, json.dumps(result)
+    else:
+        assert result["screenPosition"] == "absolute", json.dumps(result)
