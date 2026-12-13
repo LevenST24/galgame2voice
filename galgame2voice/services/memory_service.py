@@ -315,6 +315,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
 # 以前我是老师 / 小时候我讨厌青椒 / 曾经我喜欢猫: a time word before 我 in the same clause makes it a
 # past statement, like 我以前是老师, so it is not remembered as how the player is now.
 _PAST_TIME_BEFORE_WO = ("以前", "小时候", "曾经", "过去", "从前", "之前", "以往")
+# 如果我是老师，… / 假如我叫小明 / 要是我讨厌香菜呢: an "if" right before 我 imagines the fact instead
+# of stating it. 主要是我是学生 is not an "if".
+_RE_IF_BEFORE_WO = re.compile(
+    r"(?:如果|假如|假设|假使|假若|倘若|如若|若是|(?<![主只需重])要是|万一)(?:说)?(?:有一天|哪天|将来|以后)?$"
+)
 
 
 _PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
@@ -514,7 +519,7 @@ class MemoryService:
             return None
         if pat["category"] != "promise":
             clause_before = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
-            if clause_before.endswith(_PAST_TIME_BEFORE_WO):
+            if clause_before.endswith(_PAST_TIME_BEFORE_WO) or _RE_IF_BEFORE_WO.search(clause_before):
                 return None
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50

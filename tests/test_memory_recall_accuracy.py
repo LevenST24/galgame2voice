@@ -303,6 +303,23 @@ def test_asking_what_my_name_is_learns_no_name(memory_service, text):
     assert _learned_name(memory_service, text) is None
 
 
+@pytest.mark.parametrize("text", [
+    "如果我是老师，我会对你更严格", "假如我是医生", "要是我是医生，我一定治好你", "万一我是医生呢",
+    "如果说我是老师呢", "如果有一天我是老师", "如果我叫小明，你会喜欢吗", "假如我讨厌香菜呢", "如果我喜欢猫，你会怎样",
+])
+def test_a_fact_said_after_if_is_imagined_and_not_stored(memory_service, text):
+    assert memory_service.extract_facts_heuristic(text) == []
+
+
+@pytest.mark.parametrize("text,key,value", [
+    ("主要是我是学生，没时间", "occupation", "学生"), ("如果你问的话，我是学生", "occupation", "学生"),
+    ("如果可以的话叫我小明吧", "player_name", "小明"), ("如果你想知道，我喜欢猫", "like_猫", "猫"),
+])
+def test_a_fact_after_an_if_clause_has_ended_is_still_stored(memory_service, text, key, value):
+    facts = memory_service.extract_facts_heuristic(text)
+    assert [(f["fact_key"], f["fact_value"]) for f in facts] == [(key, value)]
+
+
 @pytest.mark.parametrize("text,key,value", [
     ("叫我小明～", "player_name", "小明"), ("我叫小明〜", "player_name", "小明"), ("我叫小明……", "player_name", "小明"),
     ("叫我小明♪", "player_name", "小明"),
