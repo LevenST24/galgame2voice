@@ -262,6 +262,14 @@ export function createBgPanel(container, {
     }
   }
 
+  // The tile the stage is showing: a stored key the list no longer has (its background was
+  // deleted or renamed on disk) falls back to auto on stage, so 自动 is the one marked.
+  function shownId() {
+    const { id } = selection;
+    if (id === AUTO_ID || id === SKY_ID) return id;
+    return effectiveBackgroundKey(id, { list: Array.isArray(getList()) ? getList() : [] }) === id ? id : AUTO_ID;
+  }
+
   function refresh() {
     if (isOpen && tileSignature() !== tilesKey) {
       const active = /** @type {HTMLElement | null} */ (doc.activeElement);
@@ -280,8 +288,9 @@ export function createBgPanel(container, {
       button.setAttribute('aria-pressed', String(on));
       button.classList.toggle('is-selected', on);
     }
+    const pressed = shownId();
     for (const entry of tiles) {
-      const on = entry.item.key === selection.id;
+      const on = entry.item.key === pressed;
       entry.tile.setAttribute('aria-pressed', String(on));
       entry.tile.classList.toggle('is-selected', on);
       if (entry.item.auto) {
@@ -332,7 +341,8 @@ export function createBgPanel(container, {
   });
 
   function focusFirstControl() {
-    const selected = tiles.find(entry => entry.item.key === selection.id)?.tile;
+    const pressed = shownId();
+    const selected = tiles.find(entry => entry.item.key === pressed)?.tile;
     (selected || tiles[0]?.tile || closeButton).focus?.();
   }
 
@@ -343,8 +353,9 @@ export function createBgPanel(container, {
     selection = normalizeBackgroundSelection(getSelection?.());
     // A background from another work stays visible: open with every work listed.
     const activeWork = getWork?.() || null;
-    showAllWorks = Boolean(activeWork && selection.id !== AUTO_ID && selection.id !== SKY_ID &&
-      !selection.id.startsWith(`${activeWork}/`));
+    const pressed = shownId();
+    showAllWorks = Boolean(activeWork && pressed !== AUTO_ID && pressed !== SKY_ID &&
+      !pressed.startsWith(`${activeWork}/`));
     showOthersButton.setAttribute('aria-pressed', String(showAllWorks));
     buildTiles();
     refresh();

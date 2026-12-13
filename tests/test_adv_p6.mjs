@@ -343,6 +343,19 @@ test('bg panel: a stored background of another work opens with every work shown'
   assert.equal(h.tiles().find(tile => tile.dataset.background === 'onsen/hot').getAttribute('aria-pressed'), 'true');
 });
 
+test('bg panel: a stored background the list no longer has marks 自动, as the stage shows it', async t => {
+  const h = setupPanel(t, { characterWork: 'cafe', selection: { id: 'onsen/gone', time: 'night' } }); h.panel.open();
+  assert.deepEqual(h.keys(), CAFE_KEYS, 'opens on the character work, not every work');
+  assert.deepEqual(h.tiles().map(tile => tile.getAttribute('aria-pressed')), ['true', 'false', 'false', 'false']);
+  assert.equal(h.doc.activeElement, h.tiles()[0], 'focus starts on 自动');
+  assert.equal(h.times()[3].getAttribute('aria-pressed'), 'true', 'the stored time is kept');
+  const app = setupApp(t, { characterWork: 'cafe', settings: { advBackground: 'cafe/gone', advBgTime: 'day' } });
+  await microtasks(); await flush(app.loads);
+  app.app.action('background');
+  assert.equal(app.tiles().find(tile => tile.getAttribute('aria-pressed') === 'true')?.dataset.background, '');
+  assert.equal(app.shown()[0]?.src, '/bg/cafe/day.png');
+});
+
 test('bg panel: one work in the list never shows group headings', t => {
   const h = setupPanel(t, { list: [LIST[0]], works: [{ id: 'cafe', name: '喫茶ステラ' }] }); h.panel.open();
   assert.deepEqual(h.keys(), ['', 'none', 'cafe/stella']); assert.equal(h.groups().length, 0);
