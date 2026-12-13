@@ -852,7 +852,8 @@ export function mountAdv(dom, deps) {
           voice.play(line.index, line.audio.chunks).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
-              player.resume('replay', { ended: result === 'ended' });
+              // Only an ended or interrupted line has played any of its sound.
+              player.resume('replay', { ended: result === 'ended', silent: result !== 'ended' && result !== 'interrupted' });
               syncControls();
             }
           });

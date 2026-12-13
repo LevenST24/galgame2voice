@@ -224,6 +224,29 @@ test('replaying a multi-page line starts again from its first page and turns pag
   assert.equal(h.app.player.state, 'waiting_advance');
 });
 
+test('a replay that plays no sound puts back the page the player was reading', async t => {
+  const h = setup(t);
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  h.audio.lineProgress = () => null;
+  const primary = h.app.stage.stage.querySelector('.adv-primary-text');
+  h.start(); h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' }); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.page, 1);
+  for (const outcome of ['network', 'timeout', 'blocked', 'failed']) {
+    h.app.action('replay_voice');
+    assert.equal(h.app.player.page, 0, 'the replay starts from the first page');
+    h.endVoice(outcome); await microtasks();
+    assert.equal(h.app.player.page, 1, `${outcome}: the line is back on the page shown before 重播`);
+    assert.match(primary.textContent, /散步/);
+    assert.equal(h.app.player.state, 'waiting_advance');
+  }
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'input', 'one click leaves the line instead of paging through it again');
+});
+
 test('a multi-page voiced line turns to its final page when playback ends between progress polls or during reveal', async t => {
   const h = setup(t, { settings: { advAutoMode: 'voice-priority', advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
