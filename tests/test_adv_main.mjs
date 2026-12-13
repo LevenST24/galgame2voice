@@ -135,6 +135,15 @@ for (const terminal of ['done', 'error', 'cancelled']) test(`LOG opened mid-stre
   assert.equal(log.element.ownerDocument.activeElement, log.closeButton);
 });
 
+test('only a finished reply tells the model settings that the saved model answered', async t => {
+  let replies = 0;
+  const h = setup(t, { callbacks: { noteActiveProviderReplied: () => { replies++; } } });
+  h.app.sendMessage('第一句'); await h.stream.requests[0].onEnd('回答');
+  assert.equal(replies, 1);
+  h.app.sendMessage('第二句'); await h.stream.requests[1].onEnd('', { error: '断开' });
+  assert.equal(replies, 1);
+});
+
 test('real empty done offers retry while LOG stays open and reconciles the failed user', async t => {
   const h = setup(t); h.app.sendMessage('空回复'); h.app.adv.action('log');
   await h.stream.requests[0].onEnd('');

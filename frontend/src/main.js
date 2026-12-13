@@ -62,6 +62,7 @@ import {
   getActiveProviderCheck,
   haveProvidersLoaded,
   hasProviderReadError,
+  noteActiveProviderReplied,
 } from './controllers/global_settings.js';
 import {
   initAudioPlayerUi,
@@ -88,7 +89,7 @@ const appDependencies = {
   clearMicTimers, disarmMicAutoSend, takePendingVoice, deferMicSend, renderSessionList,
   showToast, autoTitle, fetchSessionHistoryPage, earliestServerMessageId,
   getCurrentActiveProvider, getVoiceProfiles, haveProvidersLoaded, hasProviderReadError,
-  ensureProvidersLoaded,
+  ensureProvidersLoaded, noteActiveProviderReplied,
   openGlobalSettings, openSessionSettings,
   showTitle,
 };
@@ -211,7 +212,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     clearMicTimers, disarmMicAutoSend, takePendingVoice, deferMicSend, renderSessionList,
     showToast, autoTitle, fetchSessionHistoryPage, earliestServerMessageId,
     getCurrentActiveProvider, getVoiceProfiles, haveProvidersLoaded, hasProviderReadError,
-    ensureProvidersLoaded,
+    ensureProvidersLoaded, noteActiveProviderReplied,
     openGlobalSettings, openSessionSettings,
     showTitle: showTitleScreen,
   } = { ...appDependencies, ...callbacks };
@@ -559,6 +560,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   for (const kind of ['done', 'error', 'cancelled']) conversation.on(kind, event => {
     const { error, kind: code, failedInline, originId, meta = {}, withdrawnText } = event;
+    // The model answered: a failed connectivity test no longer describes it.
+    if (kind === 'done') noteActiveProviderReplied?.();
     // The chat was deleted elsewhere: give back what the player typed unless they already typed more.
     if (withdrawnText && advApp && !advApp.textbox.draft) advApp.textbox.setDraft(withdrawnText);
     if (error && !(failedInline && originId === state.activeId)) {
