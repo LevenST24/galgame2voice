@@ -57,3 +57,36 @@ def test_other_text_is_left_as_written(text):
 def test_wave_dash_after_word_is_not_read_as_kara():
     assert spell_out_japanese_numbers("待って〜！") == "待って〜！"
     assert normalize_japanese_for_tts("待って〜！") == "待ってー！"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # After a counter the wave dash was read as a drawn-out vowel: 3キロー5キロ, 1時間ー2時間.
+        ("3キロ〜5キロ走ったよ。", "3キロから5キロ走ったよ。"),
+        ("1時間〜2時間かかるよ。", "1時間から2時間かかるよ。"),
+        ("2週間～3週間だね。", "2週間から3週間だね。"),
+        ("1か月〜2か月くらいかな。", "1か月から2か月くらいかな。"),
+        ("3ヶ月〜6ヶ月だよ。", "3ヶ月から6ヶ月だよ。"),
+        ("1万〜2万円くらいだよ。", "1万から2万円くらいだよ。"),
+        ("3本〜5本ちょうだい。", "3本から5本ちょうだい。"),
+        ("3つ〜5つ選んでね。", "3つから5つ選んでね。"),
+        ("3メートル〜5メートルだよ。", "3メートルから5メートルだよ。"),
+        ("第1話〜第3話を見たよ。", "第1話から第3話を見たよ。"),
+    ],
+)
+def test_range_between_counted_numbers_is_read_as_kara(text, expected):
+    assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Not a range: the wave dash after a word is still a drawn-out vowel.
+        ("3人で〜すごいね！", "3人でーすごいね！"),
+        ("3時だよ〜5時まで待ってね。", "3時だよー5時まで待ってね。"),
+        ("3キロだよ〜！", "3キロだよー！"),
+    ],
+)
+def test_wave_dash_after_word_near_numbers_is_still_drawn_out(text, expected):
+    assert normalize_japanese_for_tts(text) == expected
