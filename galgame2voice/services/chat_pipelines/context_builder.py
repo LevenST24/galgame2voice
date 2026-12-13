@@ -21,6 +21,7 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
 )
+from galgame2voice.services.character_identity import identity_key
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.services.portrait_manifest import load_portrait_manifest
@@ -128,6 +129,31 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
     return menu
 
 
+def _alias_package_name(character_name: str) -> str | None:
+    """The package's own name when ``character_name`` reaches a package only by its alias or id."""
+    try:
+        package = get_character_manager().get_character(character_name)
+    except Exception:
+        return None
+    own_name = getattr(getattr(package, "manifest", None), "name", None)
+    if not isinstance(own_name, str) or identity_key(own_name) == identity_key(character_name):
+        return None
+    return own_name
+
+
+async def _is_lookalike_voice(conn: aiosqlite.Connection, character_name: str, active_profile: Any | None) -> bool:
+    """A voice named after a package's alias while a profile carries the package's own name is a separate
+    voice the player made: like its portrait (_resolve_character_portrait), it gets no package acting menu."""
+    profile_name = getattr(active_profile, "name", None)
+    if not isinstance(profile_name, str) or identity_key(profile_name) != identity_key(character_name):
+        return False
+    own_name = await asyncio.to_thread(_alias_package_name, character_name)
+    if own_name is None:
+        return False
+    own_key = identity_key(own_name)
+    return any(identity_key(row.name) == own_key for row in await crud.list_voice_profiles(conn))
+
+
 async def _build_memory_prompt_block(
     memory_service: Any,
     user_id: str,
@@ -203,7 +229,10 @@ async def build_chat_context(
 
     char_name = character_name or (active_profile.name if active_profile else "Character")
 
-    menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
+    if await _is_lookalike_voice(conn, char_name, active_profile):
+        menu = None
+    else:
+        menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
