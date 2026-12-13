@@ -798,15 +798,23 @@ export function createTextbox(container, opts = {}) {
 
     const sPages = purePaginate(subText, fitsSubtitle);
     const targetCount = Math.max(pPages.length, sPages.length);
+    // The language with fewer pages turns where the other one does, so a page of
+    // Chinese sits beside the Japanese that says the same thing.
+    const leading = pPages.length >= sPages.length ? pPages : sPages;
+    const leadingTotal = countGraphemes(leading.join(''));
+    let leadingSoFar = 0;
+    const shares = leadingTotal > 0
+      ? leading.slice(0, -1).map(page => (leadingSoFar += countGraphemes(page)) / leadingTotal)
+      : undefined;
 
     let finalPrimaryPages = pPages;
     if (pPages.length < targetCount) {
-      finalPrimaryPages = pairToFit(primaryText, targetCount, fitsPrimary);
+      finalPrimaryPages = pairToFit(primaryText, targetCount, fitsPrimary, shares);
     }
 
     let finalSubPages = sPages;
     if (sPages.length < targetCount) {
-      finalSubPages = pairToFit(subText, targetCount, fitsSubtitle);
+      finalSubPages = pairToFit(subText, targetCount, fitsSubtitle, shares);
     }
 
     currentSubPages = finalSubPages;
