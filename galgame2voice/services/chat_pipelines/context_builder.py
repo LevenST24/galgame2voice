@@ -21,6 +21,7 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
 )
+from galgame2voice.services.character_identity import memory_owner_id
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.services.portrait_manifest import load_portrait_manifest
@@ -218,7 +219,7 @@ async def build_chat_context(
         max_history = settings_raw.max_history_messages
 
     user_id = session.user_id if session and session.user_id else "default_user"
-    profile_id = active_profile.id if active_profile else 1
+    profile_id = memory_owner_id(active_profile.id if active_profile else None)
 
     memory_block = await _build_memory_prompt_block(
         memory_service=memory_service,
