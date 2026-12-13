@@ -836,3 +836,28 @@ def test_v2_load_portrait_manifest_resolves_root_once_outside_sprite_loop(tmp_pa
     calls = _count_resolves(monkeypatch)
     assert load_portrait_manifest(root) is not None
     assert 14 <= calls[0] <= 14 + 1
+
+
+def _case_sensitive(path: Path) -> bool:
+    (path / "case_probe").touch()
+    return not (path / "CASE_PROBE").exists()
+
+
+@pytest.mark.asyncio
+async def test_layer_files_load_when_disk_case_differs(setup_v3_character_db, v3_character_pack, monkeypatch):
+    """A pack zipped on Windows may hold Layers/A/1278.WEBP for layers/A/1278.webp."""
+    portrait = v3_character_pack.portrait_dir
+    if not _case_sensitive(portrait):
+        pytest.skip("filesystem is case-insensitive")
+    for layer_file in sorted((portrait / "layers" / "A").iterdir()):
+        layer_file.rename(layer_file.with_name(layer_file.stem + layer_file.suffix.upper()))
+    (portrait / "layers").rename(portrait / "Layers")
+    monkeypatch.setattr(characters_router, "get_media_signing_key", lambda: None)
+    profile = setup_v3_character_db
+    async with _portrait_client() as client:
+        payload = (await client.get(f"/api/characters/{profile.id}/portrait")).json()
+        assert payload["enabled"] is True
+        layer_url = payload["layers"]["A/1278"]["file"]
+        served = await client.get(layer_url)
+    assert served.status_code == 200
+    assert served.content == (portrait / "Layers" / "A" / "1278.WEBP").read_bytes()
