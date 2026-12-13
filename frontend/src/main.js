@@ -1287,9 +1287,13 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         }
       };
       // Deleted on another device or tab. A chat the server merely lacks (an older database restored) stays.
+      let openChatDeletedOnServer = false;
       if (deletedOnServer.size > 0) {
         state.sessions = state.sessions.filter((s) => !deletedOnServer.has(s.id));
-        if (!state.sessions.some((s) => s.id === state.activeId)) state.activeId = state.sessions[0]?.id || null;
+        if (!state.sessions.some((s) => s.id === state.activeId)) {
+          state.activeId = null;
+          openChatDeletedOnServer = true;
+        }
       }
       if (backendSessions.length > 0) {
         const existingMap = new Map(state.sessions.map((s) => [s.id, s]));
@@ -1371,6 +1375,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       } else {
         for (const rem of state.sessions) { markInterruptedPrompt(rem); if (rem.unconfirmedSettingsVersion) unconfirmedLocalSessions.push(rem); }
       }
+      // As deleting here does: the open chat gives way to the one used most recently, judged by the
+      // server's times now merged in, which also cover chats used or started on the other device.
+      if (openChatDeletedOnServer) state.activeId = sessionsByRecent(state.sessions)[0]?.id || null;
       const listedIds = new Set(backendSessions.map((bs) => bs.id));
       const chatsFromOtherDb = state.sessions.filter(
         (session) => !listedIds.has(session.id) && hasPersistedServerState(session),

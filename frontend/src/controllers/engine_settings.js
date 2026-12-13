@@ -232,7 +232,9 @@ class EngineSettingsController {
         ready: false,
         message: err.message,
       });
-      const needDir = /引擎目录|选择文件夹|api_v2\.py|运行环境/i.test(err.message || '');
+      // An incomplete engine folder, or one Windows will not let the engine write to, is also
+      // fixed by choosing the folder again; those messages say 引擎文件夹, not 引擎目录.
+      const needDir = /引擎目录|引擎文件夹|选择文件夹|api_v2\.py|运行环境/i.test(err.message || '');
       this.coordinator.showToast?.(err.message, refused ? 'info' : 'error', needDir ? {
         actionLabel: '选择引擎文件夹',
         onAction: () => {

@@ -164,3 +164,60 @@ def test_rejects_missing_required_portable_files(release, missing_name):
     )
     with pytest.raises(ValueError):
         verify_archive(incomplete, root, require_vite_dist=False)
+
+
+def test_verifies_bundled_demo_static_assets_and_rejects_missing_or_tampered(release):
+    root, write = release
+    demo_files = {
+        "demo/script.json": b'{"version":1}',
+        "demo/ATTRIBUTION.txt": b"HTS Voice Mei CC BY 3.0",
+        "demo/bg.webp": b"RIFFdemo-bg",
+        "demo/sprites/gentle.webp": b"RIFFdemo-sprite",
+        "demo/audio/00.mp3": b"ID3demo-audio",
+    }
+    for relative, content in demo_files.items():
+        for base in (root / "galgame2voice/static", root / "frontend/dist"):
+            target = base / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+
+    zip_demo_entries = {f"galgame2voice/static/{rel}": data for rel, data in demo_files.items()}
+    valid_archive = write(zip_demo_entries)
+    result = verify_archive(valid_archive, root)
+    assert result["frontend_matches_deployed_static"] is True
+    assert result["frontend_matches_zip_and_dist"] is True
+
+    result_skip_dist = verify_archive(valid_archive, root, require_vite_dist=False)
+    assert result_skip_dist["frontend_matches_deployed_static"] is True
+    assert result_skip_dist["frontend_matches_zip_and_dist"] is False
+
+    # Missing a bundled demo asset in the ZIP must fail verification.
+    missing_audio = {k: v for k, v in zip_demo_entries.items() if k != "galgame2voice/static/demo/audio/00.mp3"}
+    with pytest.raises(ValueError, match="assets differ"):
+        verify_archive(write(missing_audio), root)
+    with pytest.raises(ValueError, match="assets differ"):
+        verify_archive(write(missing_audio), root, require_vite_dist=False)
+
+    # Unexpected extra file under static/demo/ in the ZIP must fail verification.
+    with pytest.raises(ValueError, match="assets differ"):
+        verify_archive(write({**zip_demo_entries, "galgame2voice/static/demo/extra.mp3": b"stale"}), root)
+
+    # Tampered demo asset bytes inside the ZIP must fail even with a matching ZIP checksum.
+    tampered_sprite = {**zip_demo_entries, "galgame2voice/static/demo/sprites/gentle.webp": b"tampered"}
+    with pytest.raises(ValueError, match=r"ZIP frontend content differs: demo/sprites/gentle\.webp"):
+        verify_archive(write(tampered_sprite), root)
+    with pytest.raises(ValueError, match=r"ZIP frontend content differs: demo/sprites/gentle\.webp"):
+        verify_archive(write(tampered_sprite), root, require_vite_dist=False)
+
+    # Drift between deployed static/demo/ and Vite dist/demo/ must fail when Vite dist is required.
+    valid_archive = write(zip_demo_entries)
+    (root / "frontend/dist/demo/script.json").write_bytes(b'{"version":2}')
+    with pytest.raises(ValueError, match=r"Deployed frontend differs from Vite build: demo/script\.json"):
+        verify_archive(valid_archive, root)
+
+
+def test_rejects_unexpected_demo_files_when_static_demo_absent(release):
+    root, write = release
+    assert not (root / "galgame2voice/static/demo").exists()
+    with pytest.raises(ValueError, match="assets differ"):
+        verify_archive(write({"galgame2voice/static/demo/script.json": b"{}"}), root)
