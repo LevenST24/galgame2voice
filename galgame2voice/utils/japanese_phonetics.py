@@ -794,10 +794,12 @@ def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
 # Furigana & Proper Name Normalization
 # ============================================================================
 
+# A reading in kana. A full name may put ・ between its parts: 王小明（ワン・シャオミン）.
+_INLINE_READING = r'[ぁ-んァ-ヶー]+(?:・[ぁ-んァ-ヶー]+)*'
 # Pattern to extract explicit inline furigana: 漢字（ふりがな） or 漢字(ふりがな) -> ふりがな
 # e.g., 乃愛（のあ） -> のあ, 李空（りく） -> りく
 INLINE_FURIGANA_PATTERN = re.compile(
-    r'([一-龥々]+)[（\(]([ぁ-んァ-ヶー]+)[）\)]'
+    r'([一-龥々]+)[（\(](' + _INLINE_READING + r')[）\)]'
 )
 # Furigana over a word with okurigana: 待って（まって）, 行こう（いこう）. The reading covers the
 # kana after the kanji too, so it ends with them.
@@ -810,7 +812,9 @@ _OKURIGANA_PARTICLES = frozenset({
 })
 # Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
 # base is the kanji run before 《.
-INLINE_RUBY_PATTERN = re.compile(r'[|｜]([^|｜《》\s]{1,20})《([ぁ-んァ-ヶー]+)》|([一-龥々]+)《([ぁ-んァ-ヶー]+)》')
+INLINE_RUBY_PATTERN = re.compile(
+    r'[|｜]([^|｜《》\s]{1,20})《(' + _INLINE_READING + r')》|([一-龥々]+)《(' + _INLINE_READING + r')》'
+)
 
 # Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
 # (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)

@@ -93,8 +93,8 @@ async def list_voice_profiles() -> dict[str, Any]:
             "profiles": [
                 {
                     **p.model_dump(),
-                    "work": get_character_work(p.name),
-                    "default_tts_speed": get_character_default_tts_speed(p.name),
+                    "work": get_character_work(p.name, profiles=profiles),
+                    "default_tts_speed": get_character_default_tts_speed(p.name, profiles=profiles),
                 }
                 for p in profiles
             ],

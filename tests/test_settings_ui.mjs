@@ -90,6 +90,38 @@ test('a nested token dialog owns focus and Escape closes only that dialog', () =
   assert.equal(document.activeElement, settings.last); assert.equal(hasOpenModal(), true);
   closeModal(settings.overlay);
 });
+test('a dialog whose trigger is gone hands focus to the stage, so its keyboard shortcuts keep working', () => {
+  const stage = new Node(app);
+  stage.classList.contains = name => stage.classes.has(name);
+  const oldQuery = app.querySelector;
+  app.querySelector = selector => selector === '.adv-stage' ? stage : null;
+  try {
+    // A toast's 前往处理 button removes itself before it opens settings.
+    const toastButton = new Node(); toastButton.focus();
+    const d = dialog(); openModal(d.overlay); toastButton.isConnected = false;
+    closeModal(d.overlay);
+    assert.equal(document.activeElement, stage);
+    // A trigger still on the page keeps its focus.
+    const trigger = new Node(); trigger.focus(); openModal(d.overlay); closeModal(d.overlay);
+    assert.equal(document.activeElement, trigger);
+    // The home screen covers the stage; it is not given focus there.
+    stage.classes.add('is-home');
+    const gone = new Node(); gone.focus(); openModal(d.overlay); gone.isConnected = false; closeModal(d.overlay);
+    assert.notEqual(document.activeElement, stage);
+  } finally { app.querySelector = oldQuery; }
+});
+test('holding Escape closes only the top dialog: the key repeat does not close the one beneath', () => {
+  const settings = dialog(), token = dialog();
+  openModal(settings.overlay); openModal(token.overlay, { focus: token.last });
+  key('Escape');
+  assert.equal(token.overlay.hidden, true); assert.equal(hasOpenModal(), true);
+  const repeat = key('Escape', false, { repeat: true });
+  // Still swallowed, so the held key does not reach a field's own Escape handler either.
+  assert.equal(repeat.prevented, true); assert.equal(repeat.stopped, true);
+  assert.notEqual(settings.overlay.hidden, true); assert.equal(hasOpenModal(), true);
+  key('Escape');
+  assert.equal(hasOpenModal(), false);
+});
 test('reopening an already open dialog does not leave duplicate focus ownership', () => {
   const d = dialog(); openModal(d.overlay); openModal(d.overlay); closeModal(d.overlay);
   assert.equal(hasOpenModal(), false); assert.equal(app.inert, false);

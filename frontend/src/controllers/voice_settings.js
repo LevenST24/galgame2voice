@@ -1375,6 +1375,8 @@ export async function deleteVoiceProfile() {
       // every old chat of this voice to the top of the recents.
       for (const sess of cleared) {
         sess.settings.voiceProfileId = null;
+        // An outfit belongs to the deleted character, not to whoever the chat shows next.
+        sess.settings.advOutfit = '';
         delete sess.characterName;
       }
       _callbacks.invalidateSessionSync?.();
@@ -1383,6 +1385,9 @@ export async function deleteVoiceProfile() {
     }
     invalidateScannedModels();
     await loadSessionVoiceSelect(getActive());
+    // A package's portrait and bundled backgrounds left with its folder; the stage,
+    // the background picker and the home cards would keep offering the stale ones.
+    _callbacks.onCharactersChanged?.([id]);
     refreshActiveLoadedBadges();
     ensureSessionVoice(getActive(), { silent: true });
     // A package voice's folder went to the backup folder; say where, so it can be put back.
