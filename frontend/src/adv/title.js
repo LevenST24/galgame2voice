@@ -215,6 +215,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     if (!force && rendered === signature) return;
     rendered = signature;
     pane.classList.toggle('is-reading', mode === 'home' && !firstUse);
+    screen.classList.toggle('is-first', mode === 'home' && firstUse);
     const hadFocus = pane.contains(doc.activeElement);
     stopListen(); closeDropdown(); pane.replaceChildren(); listenButton = null;
     if (mode === 'new') renderDraft();
