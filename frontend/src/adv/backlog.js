@@ -944,7 +944,7 @@ export function createBacklog(container, deps = {}) {
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (!overlayEl.contains(doc.activeElement)) {
+      if (!overlayEl.contains(doc.activeElement) || first === last) {
         e.preventDefault();
         first.focus();
       } else if (e.shiftKey && doc.activeElement === first) {

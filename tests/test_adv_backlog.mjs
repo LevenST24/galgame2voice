@@ -2931,3 +2931,20 @@ test('LOG: arrow, page, Home and End keys scroll the list while focus is on 关�
   log.closeButton.dispatchEvent(ctrlHome);
   assert.equal(list.scrollTop, 800);
 });
+
+test('LOG: Tab stays trapped on 关闭 when the scrollable list has focus and no inner controls', t => {
+  const h = setupApp(t);
+  h.active().messages = [{ id: 'u0', role: 'user', content: '只有玩家发言' }];
+  h.app.action('log');
+  const log = h.app.backlog;
+  const list = log.listElement;
+
+  for (const shiftKey of [false, true]) {
+    list.focus();
+    assert.equal(h.doc.activeElement, list);
+    const event = { type: 'keydown', key: 'Tab', shiftKey };
+    list.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true, `shiftKey=${shiftKey}: Tab must not escape the modal`);
+    assert.equal(h.doc.activeElement, log.closeButton, `shiftKey=${shiftKey}: focus returns to 关闭`);
+  }
+});
