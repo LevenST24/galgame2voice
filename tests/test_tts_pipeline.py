@@ -32,6 +32,7 @@ def test_is_vocal_sentence(text, vocal):
 
 async def _run_streaming_turn(
     tmp_path, *, db_name, session_id, prompt, token_chunks, mock_synthesize, emotion, metrics_collector=None,
+    token_delay=0.0,
 ):
     database = tmp_path / db_name
     await init_db(database)
@@ -40,6 +41,8 @@ async def _run_streaming_turn(
 
     async def tokens(*args, **kwargs):
         for chunk in token_chunks:
+            if token_delay:
+                await asyncio.sleep(token_delay)
             yield chunk
 
     tts = SimpleNamespace(audio_dir=tmp_path, synthesize_to_file=mock_synthesize)
@@ -128,6 +131,8 @@ async def test_turn_without_voice_records_no_first_audio_time(tmp_path: Path):
         tmp_path, db_name="test_no_voice.db", session_id="no_voice_session", prompt="……",
         token_chunks=('{"lines": [{"zh": "（叹气）……", "ja": "（ため息）……", "emotion": "sad", "act": {}}]}',),
         mock_synthesize=AsyncMock(), emotion="sad", metrics_collector=metrics,
+        # Whole milliseconds: a stub turn can finish in under 1 ms, where the old fill-in was 0 too.
+        token_delay=0.01,
     )
     kwargs = metrics.record_chat_turn.await_args.kwargs
     assert kwargs["total_latency_ms"] > 0

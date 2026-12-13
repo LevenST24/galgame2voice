@@ -122,6 +122,19 @@ test('excerpt selects last textual assistant and its final sentence, earlier use
   assert.equal(h.doc.activeElement, h.q('.home-continue'));
   assert.equal(h.ui.element.getAttribute('aria-label'), '首页');
 });
+test('home left open past midnight moves 今天 to 昨天 on the next poll for the main chat and recents', async t => {
+  let now = new Date(NOW.getTime());
+  const h = await fixture(t, { now: () => now });
+  const recent = h.q('.home-recent');
+  assert.equal(h.q('.home-time').textContent, ' · 今天 22:30');
+  assert.match(textTree(recent), /昨天 22:30/);
+  now = new Date(NOW.getTime() + 3 * 3600000);
+  h.clock.tick(5000); await microtasks();
+  assert.equal(h.q('.home-time').textContent, ' · 昨天 22:30');
+  assert.equal(h.q('.home-recent'), recent, 'the recent button is updated in place');
+  assert.doesNotMatch(textTree(recent), /昨天/);
+  assert.match(textTree(recent), /周/);
+});
 test('legacy content and full portable greeting remain in the DOM; missing user/Japanese hidden', async t => {
   const greeting = '你好！我是你的 AI 助手，支持语音输入与朗读回复。\n请随时和我聊天。';
   const excerpt = homeExcerpt([{ role: 'assistant', content: greeting }]);
@@ -1483,4 +1496,19 @@ test('saving the access token just before the initial deadline gives the retried
   for (let i = 0; i < 10; i++) await tick();
   assert.equal(titles.length, 1, 'home opens once the retried request answers');
   assert.deepEqual(titles[0].listSessions().map(s => s.title), ['电脑上的对话']);
+});
+
+test('all sessions grid: when sessions shrink under a later page, the grid falls back to the last real page', async t => {
+  const h = await fixture(t);
+  h.q('.home-all').click();
+  h.q('.adv-title-page-next').click();
+  assert.match(h.q('.adv-title-page-info').textContent, /第 2 \/ 2 页/);
+  assert.equal(h.ui.element.querySelectorAll('.adv-title-slot').length, 2);
+  // Two chats were deleted on another device; the sync drops them from the list.
+  h.sessions.splice(6, 2);
+  h.clock.tick(5000); await microtasks();
+  const info = h.q('.adv-title-page-info').textContent;
+  const slots = h.ui.element.querySelectorAll('.adv-title-slot').length;
+  assert.match(info, /第 1 \/ 1 页/, `pager reads: ${info}`);
+  assert.equal(slots, 6, `the grid shows ${slots} sessions`);
 });

@@ -2823,3 +2823,105 @@ test('lines received before a max-length cut stay on stage with their voice', as
   app.action('advance');
   assert.equal(app.player.state, 'input');
 });
+
+test('lines logged while the player types away still carry their pose to the stage', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  // Reply: line 0 plain, line 1 sits down (pose b). The player starts typing while line 0 shows.
+  h.start('turn_1');
+  h.line(0, {});
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.app.action('input');
+  const input = h.app.textbox.inputElement;
+  input.value = '等等'; input.dispatchEvent({ type: 'compositionstart' }); input.dispatchEvent({ type: 'compositionend' });
+  assert.equal(h.app.player.state, 'input');
+  h.line(1, { act: { pose: 'b' } });
+  // The saved reply, as the server stores it: its last pose is b, which the next reply starts from.
+  h.sessions[0].messages.push({ id: 'turn_1', role: 'assistant', content: 'x', lines: [
+    { index: 0, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: {} },
+    { index: 1, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: { pose: 'b' } }] });
+  h.done(); await shown();
+  // Next reply: no pose (server keeps b) and a face only pose b has, which the server accepts.
+  h.start('turn_2');
+  h.line(0, { act: { face: 'wink' } });
+  const next = await shown();
+  assert.equal(next.lookKey, 'b/uniform', 'the stage should be in the pose the server carries');
+  assert.equal(next.state.face, 'wink');
+});
+
+test('lines received before the model connection drops stay on stage with their voice', async t => {
+  const stream = fakeChatStream();
+  const { app, controller, audio, endVoice } = mountConversationAdv(t, {
+    holdAudio: true, settings: { advTextIntervalMs: 0 }, fetch: stream.fetch,
+  });
+  assert.equal(controller.send('讲个长故事'), true);
+  await tick();
+  const reply = stream.requests[0];
+  const line = i => ['line', { index: i, zh: `第${i}句。`, ja: `${i}番目の台詞です。`, emotion: 'gentle', act: {} }];
+  const voiced = i => ['line_audio', { line: i, status: 'ready',
+    chunks: [{ index: i, line: i, audio_url: `/audio/chunk_${i}.wav`, sentence: `${i}番目の台詞です。` }] }];
+  await reply.packet([line(0), voiced(0)]);
+  await microtasks();
+  assert.equal(app.player.currentIndex, 0);
+  // The server holds a dropped-connection error until lines 1 and 2 are voiced, then sends
+  // it while line 0 is still being spoken.
+  await reply.packet([line(1), voiced(1), line(2), voiced(2), ['error', {
+    error: '上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。', error_code: 'stream_incomplete',
+    diagnostic_code: 'STREAM_INCOMPLETE', status_code: 200,
+  }]]);
+  for (let i = 0; i < 5; i++) await tick();
+  await microtasks();
+  assert.equal(controller.busy, false);
+  assert.deepEqual(audio.stopped, [], 'line 0 keeps speaking');
+  assert.notEqual(app.player.state, 'error');
+});
+
+const layeredPack = () => {
+  const rect = { x: 0, y: 0, width: 800, height: 1600 };
+  const calibration = { crop: { left: 0, top: 0, width: 800, height: 1600 },
+    faceRect: { x: 200, y: 0, width: 400, height: 450 }, headAnchor: { x: 400, y: 0 } };
+  return { enabled: true, version: 3, defaultCostume: 'uniform', defaultPose: 'stand',
+    costumes: [{ id: 'uniform', ...calibration }], outfits: { uniform: { name: '制服' } },
+    poses: { stand: { name: '站', canvas: 'c' } }, canvases: { c: { width: 800, height: 1600 } },
+    faces: { smile: { label: '微笑' }, cry: { label: '哭' } },
+    expressionSets: { gentle: [{ id: 'smile', strength: 3 }], sad: [{ id: 'cry', strength: 3 }] },
+    layers: {
+      body: { canvas: 'c', file: '/body.png', rect, z: 0, opacity: 1 },
+      f_smile: { canvas: 'c', file: '/smile.png', rect, z: 1, opacity: 1 },
+      f_cry: { canvas: 'c', file: '/cry.png', rect, z: 1, opacity: 1 },
+    },
+    looks: { 'stand/uniform': { pose: 'stand', outfit: 'uniform', ...calibration, body: ['body'], defaultFace: 'smile',
+      faces: { smile: { layers: ['f_smile'], eyesClosed: false }, cry: { layers: ['f_cry'], eyesClosed: false } } } },
+  };
+};
+
+test('the art error notice clears once a later line paints again', async t => {
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => layeredPack() });
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) {
+      for (const load of h.loads.splice(0)) (load.url === '/cry.png' ? load.reject(new Error('404')) : load.resolve());
+      await microtasks(); h.flush(); await microtasks();
+    }
+  };
+  await settle();
+  const status = h.app.stage.stage.querySelector('.adv-art-status');
+  assert.equal(status.hidden, true);
+  h.start(); h.line(0, { emotion: 'sad' }); await settle();
+  assert.equal(status.hidden, false, 'the missing face layer shows the notice');
+  h.line(1, { emotion: 'gentle' }); h.app.action('advance'); await settle();
+  assert.equal(h.app.player.currentIndex, 1);
+  assert.equal(h.app.sprite.getLastCommitted().state.face, 'smile', 'the next line paints');
+  assert.equal(status.hidden, true, 'a painted sprite must not keep saying it cannot be shown');
+});
