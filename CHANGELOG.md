@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 新增数据驱动的角色行为包配置（`characters/<角色>/behavior.json`），支持按角色声明专属好感正/负关键词（含冷却与每日上限）、彩蛋触发奖励与反应提示、自定义关系阶段指引及可解锁里程碑；原四季夏目硬编码规则已迁移为独立内置预设，未配置行为包的通用角色与畸形配置均安全隔离回退。
+- 新增 5 层长期记忆分类与检索结构（玩家档案、角色关系、共同经历、未完成约定、情绪记忆），支持自动提取并召回共同经历与情绪记忆，按分层小节渲染提示词并在 `/api/characters/memories` 返回兼容的 `layer` 元数据，与现有数据库 v7 结构及历史记录 100% 兼容。
 
 ## [3.3.0] - 2026-12-14
 ### Added

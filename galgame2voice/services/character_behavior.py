@@ -1,0 +1,351 @@
+"""Character Behavior Pack loader, mtime cache, and declarative builtin presets.
+
+Resolves the active character's `CharacterBehaviorConfig` in priority order:
+1. Custom `characters/<pack>/behavior.json` (strictly validated; invalid files log a warning
+   and fall back safely to `GENERIC_DEFAULT_BEHAVIOR`).
+2. Declarative builtin Shiki Natsume preset ONLY when the character matches legacy Natsume
+   and has no custom `behavior.json`.
+3. Clean generic defaults (`GENERIC_DEFAULT_BEHAVIOR`) with zero Natsume-specific strings.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from galgame2voice.schemas.character_behavior import (
+    MAX_BEHAVIOR_BYTES,
+    CharacterBehaviorConfig,
+    EasterEggSpec,
+    MilestoneSpec,
+    PositiveKeywordRule,
+)
+from galgame2voice.services.character_identity import _bilingual_parts, identity_key
+from galgame2voice.services.character_package import _match_path_ignoring_case
+from galgame2voice.text_encoding import decode_text
+
+logger = logging.getLogger("galgame2voice.services.character_behavior")
+
+BEHAVIOR_FILENAME = "behavior.json"
+_BEHAVIOR_CACHE_MAX = 256
+
+# Universal compliment keywords shared by all characters unless a pack disables them.
+DEFAULT_COMPLIMENT_KEYWORDS: tuple[str, ...] = (
+    "可爱", "辛苦了", "喜欢你", "谢谢你", "真棒", "夸你", "好看", "漂亮", "温柔", "爱你", "想你", "开心",
+    "太棒了", "真好", "努力", "赞",
+)
+
+# Legacy Shiki Natsume identity keys (喫茶ステラ). Another character whose name merely
+# contains 夏目 (夏目贵志, "Natsume Rin") does NOT match and never inherits her preset.
+_LEGACY_NATSUME_KEYS = frozenset(
+    identity_key(name)
+    for name in (
+        "四季夏目", "夏目", "四季ナツメ", "ナツメ", "四季なつめ", "なつめ",
+        "Natsume", "Shiki Natsume", "Natsume Shiki",
+    )
+)
+
+# Clean generic defaults: universal compliments only, zero character-specific lore.
+GENERIC_DEFAULT_BEHAVIOR = CharacterBehaviorConfig(
+    version="1.0",
+    inherit_default_compliments=True,
+    base_turn_points=1,
+    max_turn_points=10,
+    min_turn_points=-10,
+)
+
+# Declarative builtin preset preserving 100% behavioral parity for legacy Shiki Natsume
+# packs that do not ship their own behavior.json.
+NATSUME_BUILTIN_BEHAVIOR = CharacterBehaviorConfig(
+    version="1.0",
+    inherit_default_compliments=True,
+    base_turn_points=1,
+    max_turn_points=10,
+    min_turn_points=-10,
+    positive_keywords=[
+        PositiveKeywordRule(
+            id="natsume_compliment",
+            keywords=["喜欢夏目"],
+            delta=2,
+            reason="compliment",
+            check_teasing=True,
+        ),
+        PositiveKeywordRule(
+            id="natsume_preference",
+            keywords=[
+                "星光咖啡馆", "女仆装", "甜鸡尾酒", "咖啡加糖", "大枣", "死神", "咖啡豆",
+                "兼职", "高岭之花", "喝一杯", "死神之蝶", "喫茶", "ナツメ", "昂晴",
+            ],
+            delta=3,
+            reason="character_preference",
+            check_teasing=False,
+        ),
+    ],
+    easter_eggs=[
+        EasterEggSpec(
+            id="easter_egg_zaozi",
+            title="「枣子姐」的称呼抗议",
+            triggers=["枣子姐", "大枣"],
+            chinese="都说了不要叫那个名字啦！那是机翻的错……真是的，昂晴你又在取笑我。",
+            japanese="その名前で呼ばないでって言ってるでしょ！誤訳のせいなんだから……もう、昂晴ったら。",
+            emotion="tsundere",
+            min_level=1,
+            bonus_delta=0,
+        ),
+        EasterEggSpec(
+            id="easter_egg_faka",
+            title="「无情发卡姬」的温柔特例",
+            triggers=["发卡姬", "无情发卡姬", "被拒绝"],
+            chinese="……以前在学校确实拒绝过很多人呢。但是，现在的我，可不会随便给你发卡哦。",
+            japanese="……昔はたくさん断ってきたけど。でも、今の私は、あなたを振ったりしないわ。",
+            emotion="shy",
+            min_level=2,
+            bonus_delta=0,
+        ),
+        EasterEggSpec(
+            id="easter_egg_maid",
+            title="秘密的「女仆装」爱好",
+            triggers=["女仆装", "女仆", "穿女仆装"],
+            chinese="你怎么会知道……穿女仆装是我的个人爱好啦！不许到处乱说，知道了吗？",
+            japanese="どうしてそれを……メイド服を着るのは私の趣味よ！誰にも言っちゃダメだからね？",
+            emotion="shy",
+            min_level=1,
+            bonus_delta=0,
+        ),
+        EasterEggSpec(
+            id="easter_egg_drunk",
+            title="微醺醉酒外向模式",
+            triggers=["喝醉", "喝醉了", "微醺", "鸡尾酒", "再来一杯"],
+            chinese="呼……头稍微有点晕呢。昂晴，要不要再陪我喝一杯？今晚……不许走哦。",
+            japanese="ふぅ……ちょっとクラクラするかも。昂晴、もう一杯付き合ってくれる？今夜は……帰さないから。",
+            emotion="gentle",
+            min_level=3,
+            bonus_delta=0,
+        ),
+    ],
+    milestones=[
+        MilestoneSpec(
+            id="milestone_lv1",
+            level=1,
+            title="初识之缘",
+            chinese="（保持着礼貌而略显生硬的距离）欢迎光临星光咖啡馆。请问需要点些什么？",
+            japanese="喫茶ステラへようこそ。ご注文はお決まりですか？",
+            emotion="normal",
+        ),
+        MilestoneSpec(
+            id="milestone_lv2",
+            level=2,
+            title="同伴日常",
+            chinese="又是你啊……好吧，今天也请多关照了。别总是一副心不在焉的样子哦。",
+            japanese="またあなたね……まあいいわ、今日もよろしく。ぼーっとしてないでよね。",
+            emotion="tsundere",
+        ),
+        MilestoneSpec(
+            id="milestone_lv3",
+            level=3,
+            title="信任共鸣",
+            chinese="和你在一起聊天，感觉心情平静了许多呢。谢谢你一直陪着我。",
+            japanese="あなたと話していると、心が落ち着く気がするの。いつも付き合ってくれてありがとう。",
+            emotion="gentle",
+        ),
+        MilestoneSpec(
+            id="milestone_lv4",
+            level=4,
+            title="羞涩依恋",
+            chinese="（脸颊微微泛红）真是的……你最近对我这么温柔，我都快要不习惯了……",
+            japanese="もう……最近優しすぎて、なんだか調子が狂っちゃうわよ……",
+            emotion="shy",
+        ),
+        MilestoneSpec(
+            id="milestone_lv5",
+            level=5,
+            title="誓约永恒",
+            chinese="昂晴……能够与你相遇、共同经历那些回溯与奇迹，是我一生中最幸福的事。无论未来如何，我都想一直留在你身边。",
+            japanese="昂晴……あなたに出会えて、本当に幸せよ。どんな未来が待っていても、ずっとあなたの隣にいたいの。",
+            emotion="gentle",
+        ),
+    ],
+)
+
+# Cache entry: resolved behavior.json path -> ((mtime_ns, size), validated config or None if invalid)
+_BEHAVIOR_CACHE: dict[str, tuple[tuple[int, int], CharacterBehaviorConfig | None]] = {}
+_BEHAVIOR_CACHE_LOCK = threading.Lock()
+
+
+def clear_behavior_cache() -> None:
+    """Clears cached behavior.json configs (used by tests and rescan hooks)."""
+    with _BEHAVIOR_CACHE_LOCK:
+        _BEHAVIOR_CACHE.clear()
+
+
+def is_legacy_natsume_character(character_name: str | None) -> bool:
+    """Whether ``character_name`` matches legacy Shiki Natsume (or None for legacy unspecified callers)."""
+    if character_name is None:
+        return True
+    if not isinstance(character_name, str) or not character_name.strip():
+        return False
+    if identity_key(character_name) in _LEGACY_NATSUME_KEYS:
+        return True
+    parts = _bilingual_parts(character_name)
+    return bool(parts) and all(part in _LEGACY_NATSUME_KEYS for part in parts)
+
+
+def _find_behavior_file(pack_dir: Path) -> Path | None:
+    """Locates behavior.json inside ``pack_dir`` (with case-insensitive fallback for cross-OS packs)."""
+    direct = pack_dir / BEHAVIOR_FILENAME
+    if direct.is_file():
+        return direct
+    matched, _ambiguous = _match_path_ignoring_case(pack_dir, BEHAVIOR_FILENAME)
+    return matched if matched is not None and matched.is_file() else None
+
+
+def _load_behavior_file_with_status(pack_dir: Path) -> tuple[CharacterBehaviorConfig | None, bool]:
+    """Loads and validates `behavior.json` from ``pack_dir``.
+
+    Returns `(config, file_present)`:
+    - `(config, True)` when a valid `behavior.json` was loaded.
+    - `(None, True)` when `behavior.json` exists but is invalid/unreadable (logged warning).
+    - `(None, False)` when no `behavior.json` exists in ``pack_dir``.
+    """
+    try:
+        resolved_dir = Path(pack_dir).resolve()
+        if not resolved_dir.is_dir():
+            return None, False
+        behavior_path = _find_behavior_file(resolved_dir)
+        if behavior_path is None:
+            return None, False
+        resolved_file = behavior_path.resolve()
+        if not resolved_file.is_relative_to(resolved_dir):
+            logger.warning("Rejected out-of-package behavior.json path: %s", resolved_file)
+            return None, True
+        stat = resolved_file.stat()
+    except OSError as exc:
+        logger.warning("Could not access behavior.json in %s: %s", pack_dir, exc)
+        return None, True
+
+    cache_key = os.fspath(resolved_file)
+    sig = (stat.st_mtime_ns, stat.st_size)
+
+    with _BEHAVIOR_CACHE_LOCK:
+        cached = _BEHAVIOR_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return cached[1], True
+
+    config: CharacterBehaviorConfig | None = None
+    if stat.st_size > MAX_BEHAVIOR_BYTES:
+        logger.warning(
+            "Ignoring behavior.json at %s: file size %d exceeds limit (%d bytes); falling back to defaults.",
+            resolved_file, stat.st_size, MAX_BEHAVIOR_BYTES,
+        )
+    else:
+        try:
+            raw_text = decode_text(resolved_file.read_bytes())
+            raw_json = json.loads(raw_text)
+            if not isinstance(raw_json, dict):
+                raise ValueError("behavior.json root must be a JSON object")
+            config = CharacterBehaviorConfig.model_validate(raw_json)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Invalid behavior.json at %s (%s); falling back to generic defaults.",
+                resolved_file, exc,
+            )
+            config = None
+
+    with _BEHAVIOR_CACHE_LOCK:
+        if len(_BEHAVIOR_CACHE) >= _BEHAVIOR_CACHE_MAX and cache_key not in _BEHAVIOR_CACHE:
+            _BEHAVIOR_CACHE.pop(next(iter(_BEHAVIOR_CACHE)), None)
+        _BEHAVIOR_CACHE[cache_key] = (sig, config)
+
+    return config, True
+
+
+def load_character_behavior(pack_dir: Path) -> CharacterBehaviorConfig | None:
+    """Loads and validates `behavior.json` from a character pack directory, or returns None."""
+    config, _present = _load_behavior_file_with_status(pack_dir)
+    return config
+
+
+def _lookup_package_dir(character_name: str) -> tuple[Path | None, str | None]:
+    """Resolves a discovered character package directory and canonical manifest name, if available."""
+    try:
+        from galgame2voice.services.character_manager import get_character_manager
+
+        pkg = get_character_manager().get_character(character_name)
+    except Exception as exc:
+        logger.debug("Character package lookup skipped for %r: %s", character_name, exc)
+        return None, None
+    if pkg is None or not getattr(pkg, "is_valid", True):
+        return None, None
+    folder = getattr(pkg, "folder", None)
+    if folder is None:
+        return None, None
+    own_name = getattr(getattr(pkg, "manifest", None), "name", None)
+    return Path(folder), own_name if isinstance(own_name, str) else None
+
+
+def resolve_character_behavior(
+    character_name: str | None = None,
+    *,
+    pack_dir: Path | None = None,
+) -> CharacterBehaviorConfig:
+    """Resolves the effective `CharacterBehaviorConfig` for a character.
+
+    - When ``pack_dir`` is provided (or discovered via ``CharacterManager``):
+      - Valid ``behavior.json`` wins.
+      - Invalid ``behavior.json`` falls back safely to ``GENERIC_DEFAULT_BEHAVIOR``.
+      - Missing ``behavior.json`` uses ``NATSUME_BUILTIN_BEHAVIOR`` only if the character
+        matches legacy Shiki Natsume (never when ``pack_dir`` is passed with ``character_name=None``).
+    - When no package directory exists:
+      - Uses ``NATSUME_BUILTIN_BEHAVIOR`` for legacy Natsume (or ``character_name=None``),
+        else ``GENERIC_DEFAULT_BEHAVIOR``.
+    """
+    if pack_dir is not None:
+        config, file_present = _load_behavior_file_with_status(pack_dir)
+        if config is not None:
+            return config
+        if file_present:
+            return GENERIC_DEFAULT_BEHAVIOR
+        if character_name is not None and is_legacy_natsume_character(character_name):
+            return NATSUME_BUILTIN_BEHAVIOR
+        return GENERIC_DEFAULT_BEHAVIOR
+
+    if character_name is None:
+        return NATSUME_BUILTIN_BEHAVIOR
+
+    clean_name = character_name.strip() if isinstance(character_name, str) else ""
+    if not clean_name:
+        return GENERIC_DEFAULT_BEHAVIOR
+
+    discovered_dir, own_name = _lookup_package_dir(clean_name)
+    if discovered_dir is not None:
+        config, file_present = _load_behavior_file_with_status(discovered_dir)
+        if config is not None:
+            return config
+        if file_present:
+            return GENERIC_DEFAULT_BEHAVIOR
+        if is_legacy_natsume_character(clean_name) or (
+            own_name is not None and is_legacy_natsume_character(own_name)
+        ):
+            return NATSUME_BUILTIN_BEHAVIOR
+        return GENERIC_DEFAULT_BEHAVIOR
+
+    if is_legacy_natsume_character(clean_name):
+        return NATSUME_BUILTIN_BEHAVIOR
+    return GENERIC_DEFAULT_BEHAVIOR
+
+
+__all__ = [
+    "BEHAVIOR_FILENAME",
+    "DEFAULT_COMPLIMENT_KEYWORDS",
+    "GENERIC_DEFAULT_BEHAVIOR",
+    "NATSUME_BUILTIN_BEHAVIOR",
+    "clear_behavior_cache",
+    "is_legacy_natsume_character",
+    "load_character_behavior",
+    "resolve_character_behavior",
+]
