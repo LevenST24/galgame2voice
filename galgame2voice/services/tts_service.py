@@ -469,8 +469,16 @@ class TtsService:
         """
         Synthesizes text and saves or retrieves the resulting WAV file.
         Returns (url_path, local_file_path, byte_count).
+
+        A dict passed as ``options["_cache_outcome"]`` gets ``cached`` set to
+        whether the file came from the cache instead of a new synthesis; the
+        cache serves new syntheses under the same ``/audio/cache/`` URLs.
         """
         opts = dict(options or {})
+        outcome = opts.pop("_cache_outcome", None)
+        if not isinstance(outcome, dict):
+            outcome = {}
+        outcome["cached"] = False
         opts = await self._populate_voice_profile_opts(opts)
         opts = self._sanitize_dynamic_voice_options(opts, text=text)
 
@@ -487,6 +495,7 @@ class TtsService:
             cached = await self.cache_manager.get_file(cache_key)
             if cached is not None:
                 logger.debug("TTS Cache HIT (file) for key %s -> %s", cache_key[:12], cached[0])
+                outcome["cached"] = True
                 return cached
 
             task_id = f"{gen_id}_{cache_key[:8]}_{uuid.uuid4().hex}" if gen_id else None
@@ -496,6 +505,7 @@ class TtsService:
                 cached = await self.cache_manager.get_file(cache_key, record_miss=False)
                 if cached is not None:
                     await self._validate_queued_cache_identity(opts)
+                    outcome["cached"] = True
                     return cached
                 audio_b = await self.client.synthesize(text, options=opts)
                 if audio_b and cache_key:

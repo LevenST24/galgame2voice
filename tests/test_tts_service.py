@@ -140,6 +140,25 @@ async def test_privacy_mode_tts_stream_pipeline_chunk(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stream_chunk_counts_only_cache_reuse_as_cached(tmp_path, monkeypatch):
+    # The cache serves a fresh synthesis under /audio/cache/ too, so the URL
+    # alone counted every newly synthesized line as a cache hit.
+    monkeypatch.setattr(get_settings(), "privacy_mode", False)
+    db_p = tmp_path / "cache_hit.db"
+    await init_db(db_p)
+    mgr = TtsCacheManager(cache_dir=tmp_path / "audio" / "cache", db_path=str(db_p))
+    client = _MockGptSovitsForTest(_make_test_wav(tmp_path / "seed.wav", duration_sec=1.0).read_bytes())
+    service = TtsService(client=client, audio_dir=tmp_path / "audio", cache_manager=mgr)
+    pipeline = TtsStreamPipeline(service, "gen_cache_hit")
+    first, err = await pipeline.synthesize_chunk("はじめまして。", 0, options={"_pre_resolved": True})
+    assert err is None and first["audio_url"].startswith("/audio/cache/")
+    assert first["is_cached"] is False
+    again, err = await pipeline.synthesize_chunk("はじめまして。", 1, options={"_pre_resolved": True})
+    assert err is None and again["is_cached"] is True
+    assert client.call_count == 1
+
+
+@pytest.mark.asyncio
 async def test_tts_service_bypasses_sqlite_when_pre_resolved():
     opts = {"_pre_resolved": True, "ref_audio_path": "refs/gentle.ogg", "prompt_text": "テストです", "prompt_lang": "ja"}
     with patch("galgame2voice.database.session.get_db") as mock_get_db:

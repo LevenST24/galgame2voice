@@ -166,9 +166,10 @@ def save_sovits_directory(project_root: Path, value: str) -> dict:
             # GPT_SoVITS, pretrained_models, a model folder under it, or a file in that folder.
             # Four ancestors reach that file and stop before an unrelated api_v2.py higher up.
             engine = next((up for up in directory.parents[:4] if (up / "api_v2.py").is_file()), None)
-            if directory.is_dir() and engine is not None:
-                where = "它的上一级文件夹" if engine == directory.parent else "引擎文件夹"
-                raise ValueError(f"你选的是引擎里面的“{directory.name}”，请改选{where}“{engine}”。")
+            if engine is not None and directory.exists():
+                folder = directory if directory.is_dir() else directory.parent
+                where = "它的上一级文件夹" if engine == folder.parent else "引擎文件夹"
+                raise ValueError(f"你选的是引擎里面的“{folder.name}”，请改选{where}“{engine}”。")
             detail = "所选文件夹需包含 api_v2.py。请先完整解压 GPT-SoVITS，再选择引擎目录。"
             nested = _single_nested_engine_name(directory)
             if nested:
