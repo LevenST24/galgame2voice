@@ -68,6 +68,8 @@ export function createLinePlayer({
   const pauseReasons = new Set();
   // The stage is voicing a replay of the current line itself (see replay()).
   let replaying = false;
+  // The current line's first voice arrived while an overlay held its shown text.
+  let heldVoice = false;
 
   // Track play calls with unique token to avoid stale voice promise resolutions
   let playSequence = 0;
@@ -281,6 +283,7 @@ export function createLinePlayer({
   function activateLine(index) {
     currentIndex = index;
     page = 0;
+    heldVoice = false;
     voiceEnded = false;
     pendingAdvance = false;
     clearFollowTimer();
@@ -672,6 +675,7 @@ export function createLinePlayer({
   function replay() {
     suspend('replay');
     replaying = true;
+    heldVoice = false;
     showPage(0);
     followVoice();
   }
@@ -699,6 +703,13 @@ export function createLinePlayer({
       changeState('waiting_advance');
       render?.completeReveal?.();
       render?.glyph?.(true);
+      // Play a voice that arrived behind the overlay, as it would have played on screen.
+      const audioInfo = heldVoice ? lineAudio.get(currentIndex) : null;
+      heldVoice = false;
+      if (audioInfo && isAudioPlayable(audioInfo.status, audioInfo.chunks)
+        && !skip && settings.voiceEnabled && !voicePlaying) {
+        playVoice(currentIndex, audioInfo.chunks);
+      }
       if (auto && !hidden) {
         startAutoTimer();
       }
@@ -896,6 +907,7 @@ export function createLinePlayer({
   function setLineAudio(turnId, index, { status, chunks }) {
     if (turnId !== currentTurnId) return;
     const chunkList = chunks || [];
+    const firstArrival = !lineAudio.has(index);
     lineAudio.set(index, { status, chunks: chunkList });
 
     if (index === currentIndex) {
@@ -926,6 +938,9 @@ export function createLinePlayer({
           }
         } else if (state === 'waiting_advance' && !playable && auto) {
           startAutoTimer();
+        } else if (state === 'suspended' && firstArrival && playable
+          && (suspendedFrom === 'waiting_advance' || suspendedFrom === 'revealing')) {
+          heldVoice = true;
         }
       }
     }
