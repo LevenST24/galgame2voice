@@ -1385,6 +1385,9 @@ export async function deleteVoiceProfile() {
     }
     invalidateScannedModels();
     await loadSessionVoiceSelect(getActive());
+    // A package's portrait and bundled backgrounds left with its folder; the stage,
+    // the background picker and the home cards would keep offering the stale ones.
+    _callbacks.onCharactersChanged?.([id]);
     refreshActiveLoadedBadges();
     ensureSessionVoice(getActive(), { silent: true });
     // A package voice's folder went to the backup folder; say where, so it can be put back.
