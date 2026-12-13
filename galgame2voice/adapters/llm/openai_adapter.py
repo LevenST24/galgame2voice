@@ -18,6 +18,7 @@ from galgame2voice.adapters.base import (
     TRANSIENT_STATUS_CODES,
     assert_safe_llm_url,
     calculate_backoff_delay,
+    content_text,
     get_llm_http_client,
     is_html_response,
     iter_text_lines,
@@ -221,8 +222,8 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         if not isinstance(first, dict) or not isinstance(message, dict):
             raise RuntimeError(f"API returned status {status_code}: {body}")
         self._record_finish_reason(data)
-        content = message.get("content") or ""
-        return (str(content) if content else None), first.get("finish_reason")
+        content = content_text(message.get("content") or "")
+        return (content or None), first.get("finish_reason")
 
     async def _consume_sse_stream(self, lines_iter: AsyncIterator[str]) -> AsyncIterator[str]:
         saw_done = False

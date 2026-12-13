@@ -28,6 +28,7 @@ from galgame2voice.utils.error_diagnostics import (
     EmptyReplyError,
     chat_error_payload,
 )
+from galgame2voice.utils.japanese_phonetics import is_chinese_voice_text
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.profiler import ChatTurnProfiler
 
@@ -346,6 +347,7 @@ class StreamCoordinator:
                         line_item: dict[str, Any] | None = item
                         sentence = item["ja"]
                         item_gen = item.get("generation", 0)
+                        text_lang = item.get("text_lang")
                     else:
                         line_item = None
                         sentence, item_gen, text_lang = item
@@ -552,10 +554,11 @@ class StreamCoordinator:
         if run.lines or (not zh.strip() and not ja.strip()):
             return False
         line = make_line(0, zh, ja, emotion)
-        # The voice reads the whole reply with its declared emotion; a keyword in the text
-        # (ありがとう) must not put a different face on the portrait.
-        if run.parser.tts_emotion:
-            line["emotion"] = run.parser.tts_emotion
+        # The voice reads the whole reply with its declared emotion or stage cue (（笑）, *叹气*);
+        # a keyword in the Japanese alone (ありがとう) must not put a different face on the portrait.
+        reply_emotion = run.parser.tts_emotion or emotion
+        if reply_emotion:
+            line["emotion"] = reply_emotion
         return await self._publish_line(run, line)
 
     async def _bind_fallback_chunks(self, run: _StreamRun) -> None:
@@ -615,10 +618,16 @@ class StreamCoordinator:
             }
             await self._publish_line(run, line)
             run.profiler.record_first_sentence()
-            if not await self._put_with_cancel(run.tts_queue, {
+            item = {
                 "line": index, "ja": line["ja"], "emotion": line["emotion"],
                 "generation": run.parser.reply_generation,
-            }, run.cancel_event, run.shutdown_event):
+            }
+            if is_chinese_voice_text(line["ja"]):
+                # The model wrote Chinese into ja; read it as Chinese, as plain replies are.
+                item["text_lang"] = "zh"
+            if not await self._put_with_cancel(
+                run.tts_queue, item, run.cancel_event, run.shutdown_event,
+            ):
                 return
 
     async def _queue_sentences(

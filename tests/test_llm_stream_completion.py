@@ -425,3 +425,67 @@ async def test_sse_stream_labelled_as_json_is_still_read(coordinator_factory, mo
     assert errors == []
     assert len(dones) == 1
     assert "中转站一次性回复" in json.dumps(events, ensure_ascii=False)
+
+
+_MISTRAL_THINKING = "先在心里想一想"
+
+
+def _mistral_thinking_part(text: str) -> dict:
+    return {"type": "thinking", "thinking": [{"type": "text", "text": text}]}
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param(
+        "".join(
+            "data: " + json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": None}]}, ensure_ascii=False)
+            + "\n\n"
+            for delta in (
+                {"role": "assistant", "content": [_mistral_thinking_part(_MISTRAL_THINKING)]},
+                {"content": [_mistral_thinking_part("再确认一次")]},
+                {"content": _REPLY_TEXT[:12]},
+                {"content": [{"type": "text", "text": _REPLY_TEXT[12:]}]},
+            )
+        )
+        + 'data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        id="stream",
+    ),
+    pytest.param(
+        json.dumps({
+            "object": "chat.completion",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": [
+                _mistral_thinking_part(_MISTRAL_THINKING), {"type": "text", "text": _REPLY_TEXT},
+            ]}}],
+        }, ensure_ascii=False),
+        id="json",
+    ),
+])
+async def test_mistral_thinking_parts_stay_out_of_the_reply(coordinator_factory, monkeypatch, body):
+    """Mistral 的 Magistral 推理模型把 content 发成分段列表，思考段不能变成台词，正文段照常显示。"""
+    is_stream = body.startswith("data:")
+    content_type = "text/event-stream" if is_stream else "application/json"
+
+    def respond(request):
+        return httpx.Response(200, text=body, headers={"Content-Type": content_type}, request=request)
+
+    _, _, events, errors, dones = await _run_stream(coordinator_factory, monkeypatch, response_factory=respond)
+    dumped = json.dumps(events, ensure_ascii=False)
+    assert errors == []
+    assert len(dones) == 1
+    assert dones[0]["data"]["chinese"] == "中转站一次性回复"
+    assert _MISTRAL_THINKING not in dumped and "'type'" not in dumped
+    if is_stream:
+        assert any(
+            ev.get("event") == "progress" and ev.get("data", {}).get("stage") == "thinking"
+            for ev in events
+        )
+
+
+def test_typed_thinking_part_helpers_handle_string_and_whitespace():
+    from galgame2voice.adapters.base import _has_thinking_part, content_text
+
+    assert content_text([{"type": "thinking", "thinking": "secret"}, {"type": "text", "text": "hello"}]) == "hello"
+    assert content_text([{"type": "text", "text": None}]) == ""
+    assert content_text([]) == ""
+    assert _has_thinking_part([{"type": "thinking", "thinking": "step 1"}]) is True
+    assert _has_thinking_part([{"type": "thinking", "thinking": "   "}]) is False
+    assert _has_thinking_part([{"type": "thinking", "thinking": [{"type": "text", "text": "  "}]}]) is False
