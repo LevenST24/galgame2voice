@@ -487,9 +487,17 @@ export function createTextbox(container, opts = {}) {
     }, 0);
   });
 
-  listen(textareaEl, 'keyup', () => {
+  // Keys first pressed in this box. Space or Enter held to rush through the lines keeps
+  // repeating once the box opens and takes focus; those repeats must not type or send.
+  const keysPressedHere = new Set();
+  const keyId = e => e.code || e.key;
+
+  listen(textareaEl, 'keyup', (e) => {
+    keysPressedHere.delete(keyId(e));
     clearJustComposed();
   });
+
+  listen(textareaEl, 'blur', () => keysPressedHere.clear());
 
   listen(textareaEl, 'focus', () => {
     if (isOverlayBlocked()) textareaEl.blur?.();
@@ -519,6 +527,13 @@ export function createTextbox(container, opts = {}) {
   }
 
   listen(textareaEl, 'keydown', (e) => {
+    if (!(e.isComposing || e.keyCode === 229 || isComposing)) {
+      if (!e.repeat) keysPressedHere.add(keyId(e));
+      else if (!keysPressedHere.has(keyId(e)) && (e.key === 'Enter' || e.key?.length === 1)) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.key === 'Enter') {
       if (e.isComposing || e.keyCode === 229 || isComposing || justComposed) {
         return;

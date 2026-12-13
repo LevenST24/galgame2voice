@@ -365,3 +365,21 @@ test('textbox: pasting past the 4000-character limit tells the player the rest w
   assert.match(notices[0], /4000/);
   assert.match(notices[0], /粘贴/);
 });
+
+test('textbox: a key held since before the input box opened neither sends nor types there', () => {
+  const h = box({ onAction() {} });
+  const { textarea, sent } = h;
+  h.tb.enterInput({ canSend: true });
+  textarea.value = '还没想好要不要发';
+  // Enter held on the stage to rush through the lines keeps repeating into the box.
+  assert.equal(enterKey(textarea, { code: 'Enter', repeat: true }), true);
+  assert.deepEqual(sent, [], 'a carried-over repeat must not send the draft');
+  assert.equal(enterKey(textarea, { key: ' ', code: 'Space', repeat: true }), true, 'nor type spaces');
+  textarea.dispatchEvent({ type: 'keyup', key: ' ', code: 'Space' });
+  // A key pressed in the box behaves as usual, held or not.
+  assert.equal(enterKey(textarea, { key: 'a', code: 'KeyA' }), false);
+  assert.equal(enterKey(textarea, { key: 'a', code: 'KeyA', repeat: true }), false);
+  textarea.dispatchEvent({ type: 'keyup', key: 'Enter', code: 'Enter' });
+  assert.equal(enterKey(textarea, { code: 'Enter' }), true);
+  assert.deepEqual(sent, ['还没想好要不要发']);
+});
