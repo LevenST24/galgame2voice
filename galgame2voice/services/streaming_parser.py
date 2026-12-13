@@ -1046,7 +1046,11 @@ class StreamingBilingualParser:
         if has_kana(clean_japanese_parentheses(sentence)):
             return None
         # A japanese field the model filled with Chinese (你, 吗) is read as Chinese too.
-        if self.japanese_from_chinese or is_chinese_voice_text(self.japanese_extracted):
+        if (
+            self.japanese_from_chinese
+            or is_chinese_voice_text(sentence)
+            or is_chinese_voice_text(self.japanese_extracted)
+        ):
             return "zh"
         return None
 

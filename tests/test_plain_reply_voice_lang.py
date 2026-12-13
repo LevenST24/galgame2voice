@@ -118,6 +118,22 @@ async def test_streamed_json_kanji_only_first_sentence_shared_with_chinese_stays
     assert {p["text_lang"] for p in payloads} == {"ja"}
 
 
+async def test_json_reply_with_chinese_sentence_after_kana_greeting_voices_each_language(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    reply = '{"chinese":"早安！你今天过得怎么样？","japanese":"おはよう！你今天过得怎么样？","emotion":"happy"}'
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
+    assert [p["text_lang"] for p in payloads] == ["ja", "zh"]
+
+
+async def test_json_reply_with_kanji_and_chinese_cue_after_kana_stays_japanese(
+    isolate_test_database, configured_voice, mock_gpt_sovits
+):
+    reply = '{"chinese":"早安！（叹气）真的吗？","japanese":"おはよう！（叹气）本当？","emotion":"sad"}'
+    payloads = await _tts_payloads(isolate_test_database, configured_voice, mock_gpt_sovits, [reply])
+    assert [p["text_lang"] for p in payloads] == ["ja", "ja"]
+
+
 @pytest.mark.parametrize(("text", "expected"), [
     ("了解。", False),
     ("大丈夫", False),
