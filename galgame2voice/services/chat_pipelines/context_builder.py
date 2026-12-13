@@ -21,6 +21,11 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
 )
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
+from galgame2voice.services.character_behavior import (
+    GENERIC_DEFAULT_BEHAVIOR,
+    resolve_character_behavior,
+)
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.session_manager import render_system_template
@@ -160,8 +165,10 @@ async def _build_memory_prompt_block(
     profile_id: int,
     user_prompt: str,
     conn: aiosqlite.Connection,
+    *,
+    behavior_config: CharacterBehaviorConfig | None = None,
 ) -> str | None:
-    """Retrieves relevant memory facts and character affection to build prompt injection block."""
+    """Retrieves relevant memory facts, character affection, and behavior stage/milestones for prompt injection."""
     if memory_service is None:
         return None
     try:
@@ -173,13 +180,45 @@ async def _build_memory_prompt_block(
             conn=conn,
         )
         affection = await crud.get_or_create_character_affection(conn, user_id=user_id, character_id=profile_id)
-        aff_info = {
+        level_name = affection.level_name
+        aff_info: dict[str, Any] = {
             "score": affection.affection_score,
             "level": affection.affection_level,
-            "level_name": affection.level_name,
+            "level_name": level_name,
             "emotion": affection.current_emotion,
             "nickname": affection.custom_nickname,
         }
+        if behavior_config is not None:
+            custom_stage = behavior_config.resolve_stage(affection.affection_score)
+            if custom_stage is not None:
+                aff_info["level_name"] = custom_stage.display_name
+                aff_info["stage_guidance"] = custom_stage.prompt_guidance
+
+            milestone_hints: list[str] = []
+            for ms in behavior_config.unlocked_milestones(
+                affection.affection_level,
+                affection.affection_score,
+                affection.unlocked_dialogues,
+            ):
+                if ms.prompt_unlock:
+                    label = f"（{ms.title}）" if ms.title else ""
+                    milestone_hints.append(f"{label}{ms.prompt_unlock}")
+            if milestone_hints:
+                aff_info["unlocked_milestones"] = milestone_hints
+
+            if isinstance(user_prompt, str) and user_prompt and behavior_config.easter_eggs:
+                prompt_lower = user_prompt[:4000].lower()
+                for egg in behavior_config.easter_eggs:
+                    if (
+                        egg.is_eligible(affection.affection_level, affection.affection_score)
+                        and egg.matches_text(prompt_lower)
+                    ):
+                        hint_parts = [p for p in (egg.reaction_hint, egg.unlock_note) if p]
+                        if hint_parts:
+                            title_prefix = f"（{egg.title}）" if egg.title else ""
+                            aff_info["easter_egg_hint"] = f"{title_prefix}{'；'.join(hint_parts)}"
+                        break
+
         return memory_service.format_memory_prompt_block(recalled_memories, aff_info)
     except Exception as e:
         logger.warning("Failed to retrieve memories for prompt injection: %s", e)
@@ -229,10 +268,13 @@ async def build_chat_context(
 
     char_name = character_name or (active_profile.name if active_profile else "Character")
 
-    if await _is_lookalike_voice(conn, char_name, active_profile):
+    is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
+    if is_lookalike:
         menu = None
+        behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
         menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
+        behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
@@ -255,6 +297,7 @@ async def build_chat_context(
         profile_id=profile_id,
         user_prompt=user_prompt,
         conn=conn,
+        behavior_config=behavior_config,
     )
 
     raw_messages = await session_manager.build_chat_messages(

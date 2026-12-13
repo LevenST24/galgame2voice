@@ -23,6 +23,7 @@ from galgame2voice.security.media_urls import (
     verify_media_url_signature,
 )
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
+from galgame2voice.services.memory_layers import classify_memory_layer
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
@@ -386,7 +387,12 @@ async def list_character_memories_endpoint(
             "character_id": resolved_char_id,
             "character_name": profile.name if profile else None,
             "memories": [
-                {"id": mem.id, "category": mem.category, "fact_value": mem.fact_value}
+                {
+                    "id": mem.id,
+                    "category": mem.category,
+                    "fact_value": mem.fact_value,
+                    "layer": classify_memory_layer(mem.category, mem.fact_key),
+                }
                 for mem in memories
             ],
         }
