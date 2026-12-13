@@ -21,8 +21,10 @@ _RE_CLOCK_TIME = re.compile(r"(?<![\d:：])(\d{1,2})[:：](\d{2})(?![\d:：])")
 _RE_DECIMAL = re.compile(r"(?<![\d.．])(\d+)[.．](\d+)(?![\d.．])")
 _RE_PERCENT = re.compile(r"(?<=\d)[ \t]*[%％]")
 _DEGREE_UNIT = r"(?:℃|°[CcＣｃ](?![A-Za-z])|°)"
+# -3℃ and -3度 alike: the engine drops the hyphen and reads 3度. Not 3度目 (the third time).
+_MINUS_DEGREE_UNIT = rf"(?:{_DEGREE_UNIT}|度(?!目))"
 _RE_MINUS_DEGREES = re.compile(
-    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_DEGREE_UNIT})"
+    rf"(?<!\d)[-−－](?=\d+(?:点\d+)?(?:[ \t]*[〜～~][ \t]*[-−－]?\d+(?:点\d+)?)?[ \t]*{_MINUS_DEGREE_UNIT})"
 )
 _RE_DEGREES = re.compile(rf"(?<=\d)[ \t]*{_DEGREE_UNIT}")
 # 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 20度〜25度 -> 20度から25度; the wave dash between numbers is read as nothing.
