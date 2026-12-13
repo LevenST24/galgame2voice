@@ -552,6 +552,17 @@ test('Escape closes popover then dropdown then draft/list; composing keys ignore
   h.q('.home-new').click(); h.q('.home-pick-advBgTime').click(); h.ui.element.click(); assert.equal(h.q('.home-dropdown'), null);
 });
 
+test('holding Escape closes the dropdown only; its key repeat does not also leave the new-chat page', async t => {
+  const h = await fixture(t); h.q('.home-new').click();
+  h.q('.home-pick-advBgTime').click();
+  escape(h.q('.home-option')); assert.equal(h.q('.home-dropdown'), null);
+  escape(h.q('.home-pick-advBgTime'), { repeat: true });
+  assert.ok(h.q('.home-start'), 'a held Escape must not discard the new-chat choices');
+  h.q('.home-pill').click(); escape(h.q('.home-popover').querySelector('button'));
+  escape(h.q('.home-pill'), { repeat: true }); assert.ok(h.q('.home-start'));
+  escape(h.q('.home-start')); assert.ok(h.q('.home-continue'));
+});
+
 const titleCss = readFileSync(new URL('../frontend/src/adv/title.css', import.meta.url), 'utf8');
 test('home CSS uses transparent interactive overlay, framing-based movement, clamping and reduced motion', () => {
   assert.match(titleCss, /pointer-events:\s*auto/); assert.match(titleCss, /1380 - var\(--sprite-cx/);

@@ -73,7 +73,8 @@ export function initSettingsUi() {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      current.el.querySelector('[data-close]')?.click();
+      // One dialog per press: a held Escape's repeats must not close the one beneath as well.
+      if (!event.repeat) current.el.querySelector('[data-close]')?.click();
     } else if (event.key === 'Tab') {
       const nodes = focusable(current.el);
       const first = nodes[0], last = nodes.at(-1);

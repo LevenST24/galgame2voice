@@ -584,10 +584,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     // Keep home keystrokes away from stage shortcuts and its hidden input.
     event.stopPropagation();
     if (event.key !== 'Escape') return;
+    event.preventDefault();
+    // One layer per press: a held Escape's repeats must not close the dropdown and then the page.
+    if (event.repeat) return;
     if (popup) closePopup(true);
     else if (dropdown) closeDropdown(true);
     else if (mode !== 'home') returnHome();
-    event.preventDefault();
   }
   function outside(event) { if (!screen.contains(event.target) || !event.target.closest?.('.home-pill-wrap')) closePopup(); if (!event.target.closest?.('.home-pick-wrap')) closeDropdown(); }
   screen.addEventListener('keydown', keydown); doc.addEventListener('click', outside);
