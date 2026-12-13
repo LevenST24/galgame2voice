@@ -30,8 +30,9 @@ _RE_DEGREES = re.compile(rf"(?<=\d)[ \t]*{_DEGREE_UNIT}")
 # 3〜5人 -> 3から5人, 10時～12時 -> 10時から12時, 3キロ〜5キロ -> 3キロから5キロ, 1か月〜2か月 -> 1か月から2か月,
 # 第1話〜第3話 -> 第1話から第3話; the wave dash between numbers is read as nothing, and after a
 # counter it would otherwise be read as a drawn-out vowel (3キロー5キロ, 1時間ー2時間).
+# か counts only before a counter kanji (か月, か国, か所): in 3時か〜5時 it is a particle.
 _RE_NUMBER_RANGE = re.compile(
-    r"(?<=\d)(パーセント|[々ァ-ヺー㐀-䶿一-鿿かつ]{0,4})"
+    r"(?<=\d)(パーセント|(?:[々ァ-ヺー㐀-䶿一-鿿つ]|か(?=[々㐀-䶿一-鿿])){0,4})"
     r"[ \t]*[〜～~][ \t]*(?=(?:マイナス|第)?\d)"
 )
 

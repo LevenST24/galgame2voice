@@ -112,7 +112,22 @@ def test_range_between_counted_numbers_is_read_as_kara(text, expected):
         ("3人で〜すごいね！", "3人でーすごいね！"),
         ("3時だよ〜5時まで待ってね。", "3時だよー5時まで待ってね。"),
         ("3キロだよ〜！", "3キロだよー！"),
+        # A sentence-final か before the wave dash is not part of a counter such as か月.
+        ("3時か〜5時まで待ってね。", "3時かー5時まで待ってね。"),
+        ("100円か〜200円あれば足りるよ。", "100円かー200円あれば足りるよ。"),
     ],
 )
 def test_wave_dash_after_word_near_numbers_is_still_drawn_out(text, expected):
+    assert normalize_japanese_for_tts(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3か月〜5か月だよ。", "3か月から5か月だよ。"),
+        ("2か国〜3か国を回ったよ。", "2か国から3か国を回ったよ。"),
+        ("1か所〜2か所見てきたよ。", "1か所から2か所見てきたよ。"),
+    ],
+)
+def test_ka_before_counter_kanji_is_part_of_the_range(text, expected):
     assert normalize_japanese_for_tts(text) == expected
