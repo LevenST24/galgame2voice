@@ -724,6 +724,8 @@ export function createLinePlayer({
       const nextIndex = currentIndex === null ? 0 : currentIndex + 1;
       if (hidden) {
         changeState('waiting_line');
+        // Entering waiting_line hides the dots; put them back so unhiding shows the reply is coming.
+        render?.thinking?.(true);
       } else if (lines[nextIndex]) {
         render?.thinking?.(false);
         activateLine(nextIndex);
