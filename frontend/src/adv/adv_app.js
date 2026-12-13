@@ -71,6 +71,9 @@ export function mountAdv(dom, deps) {
   let pendingOutfit = null;
   /** @type {string | null | undefined} */
   let seededPose;
+  // The pose the stage showed when this turn began, which the server starts the reply from.
+  /** @type {string | undefined} */
+  let turnStartPose;
   let portraitRevision = 0, modelRevision = 0, portraitRequest = null, refreshTimer = null, refreshAttempted = false;
   // The shown character's affection level (1-5). Higher levels let lines blush
   // without an explicit act.blush, as the resolver's affection fallback says.
@@ -256,12 +259,7 @@ export function mountAdv(dom, deps) {
       textbox.logOnly(line);
       // A line that goes only to LOG (the player is typing) still moves the pose the server
       // carries into the next reply, so the next line painted starts from it.
-      const pose = line?.act?.pose;
-      if (!pose || !model || !resolved) return;
-      const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
-        face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
-      } }, { costume: resolved.state.outfit, affectionLevel });
-      if (next) resolved = next;
+      carryPose(line);
     },
     showError(error) {
       sprite.suspend();
@@ -525,6 +523,16 @@ export function mountAdv(dom, deps) {
       }
       return result;
     });
+  }
+  // A line that never reaches the stage still moves the pose the server carries into
+  // the next reply; the shown face stays.
+  function carryPose(line) {
+    const pose = line?.act?.pose;
+    if (!pose || !model || !resolved) return;
+    const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
+      face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
+    } }, { costume: resolved.state.outfit, affectionLevel });
+    if (next) resolved = next;
   }
   /** @param {any} [line] @param {Record<string, any>} [options] */
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
@@ -852,7 +860,8 @@ export function mountAdv(dom, deps) {
           voice.play(line.index, line.audio.chunks).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
-              player.resume('replay', { ended: result === 'ended' });
+              // Only an ended or interrupted line has played any of its sound.
+              player.resume('replay', { ended: result === 'ended', silent: result !== 'ended' && result !== 'interrupted' });
               syncControls();
             }
           });
@@ -1018,7 +1027,8 @@ export function mountAdv(dom, deps) {
     const changedLanguage = settings.advPrimaryLanguage !== nextSettings.advPrimaryLanguage || settings.advSubtitleLanguage !== nextSettings.advSubtitleLanguage;
     settings = nextSettings;
     if (switched) {
-      sprite.setStaging(staging.enter(), { instant: true });
+      // The new chat's character enters at a fresh spot; the one leaving fades out where it stands (see swap).
+      staging.enter();
       if (sessionId !== undefined) drafts.set(sessionId, textbox.draft);
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       closeBgPanel();
@@ -1057,6 +1067,8 @@ export function mountAdv(dom, deps) {
         }
       }
       const swap = () => {
+        // Moved only once the old art has faded: an instant move first would snap it across the stage.
+        sprite.setStaging(staging.current(), { instant: true });
         model = null; modelRevision = 0; resolved = null; sprite.setModel(null); refreshAttempted = false;
         return loadPortrait();
       };
@@ -1165,6 +1177,7 @@ export function mountAdv(dom, deps) {
     liveMessage = { ...event.assistantMessage, lines: [...event.assistantMessage.lines || []] };
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
+    turnStartPose = resolved?.state.pose;
     idleTurn = null; idleErrorShown = false;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
@@ -1193,6 +1206,14 @@ export function mountAdv(dom, deps) {
           liveMessage.lines.length = 0;
           currentLine = null;
           replacedDraft = true;
+          // The server drops the draft's acting with its lines and starts the reply again
+          // from the pose the turn began in; the draft's pose must not carry over either.
+          if (model && resolved && turnStartPose && resolved.state.pose !== turnStartPose) {
+            const next = resolveSpriteState(model, { ...resolved, state: { ...resolved.state, pose: turnStartPose } },
+              { emotion: 'gentle', act: { face: resolved.state.face, blush: resolved.state.blush, fx: null } },
+              { costume: resolved.state.outfit, affectionLevel });
+            if (next) resolved = next;
+          }
         }
         const index = liveMessage.lines.findIndex(l => l.index === event.line.index);
         if (index < 0) liveMessage.lines.push(event.line);
@@ -1257,6 +1278,12 @@ export function mountAdv(dom, deps) {
     // the player read them out; the page's toast carries the message instead of the stage.
     const keepsReading = kind === 'error' && KEPT_LINES_ERRORS.has(event.kind)
       && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
+    // A stopped reply is saved with every line it had, read or not; the next reply starts
+    // from the pose of its last line, so the stage does too.
+    if (kind === 'cancelled') {
+      const shownIndex = currentLine?.index ?? -1;
+      for (const line of turnLines.filter(l => l.index > shownIndex).sort((a, b) => a.index - b.index)) carryPose(line);
+    }
     player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
     if (kind !== 'done' && !keepsReading) stopStageReplay();
     syncControls();

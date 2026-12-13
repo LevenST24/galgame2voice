@@ -92,6 +92,10 @@ export function getActiveProviderCheck() {
   return providerController ? providerController.getActiveProviderCheck() : null;
 }
 
+export function noteActiveProviderReplied() {
+  providerController?.noteActiveProviderReplied();
+}
+
 export function loadProviders(options) {
   return providerController ? providerController.loadProviders(options) : Promise.resolve();
 }

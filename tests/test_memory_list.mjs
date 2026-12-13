@@ -111,3 +111,29 @@ test('leaving the tab drops a read that answers late', async t => {
   assert.equal(dom.gMemoryTitle.textContent, '夏目记住的事');
   assert.equal(dom.gMemoryList.querySelectorAll('.memory-item').length, 0);
 });
+
+test('a memory a finished reply already removed leaves the list instead of failing every delete', async t => {
+  // 「其实我喜欢香菜」: when that reply is kept, the server drops 讨厌：香菜 the open list still shows.
+  let rows = [{ id: 20, category: 'taboo', fact_value: '香菜' }, { id: 21, category: 'preference', fact_value: '红茶' }];
+  const deletes = [];
+  const { dom, ctl, toasts, rows: shown, button } = setup(t, async (url, options = {}) => {
+    if (options.method === 'DELETE') {
+      deletes.push(url);
+      return okJson({ detail: '这条记忆不存在或已被删除' }, 404);
+    }
+    return okJson(memories(...rows));
+  });
+  ctl.onTabChange('memory');
+  await settle();
+  assert.deepEqual(shown().map(r => r.dataset.id), ['20', '21']);
+
+  rows = [{ id: 22, category: 'preference', fact_value: '香菜' }, { id: 21, category: 'preference', fact_value: '红茶' }];
+  button().click();
+  button().click();
+  await settle();
+  await settle();
+  assert.deepEqual(deletes, ['/api/characters/2/memories/20?session_id=s1']);
+  assert.deepEqual(shown().map(r => r.dataset.id), ['22', '21']);
+  assert.equal(dom.gMemoryError.textContent, '');
+  assert.deepEqual(toasts, ['这条记忆已经不在了，已刷新列表']);
+});

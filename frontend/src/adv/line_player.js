@@ -68,6 +68,8 @@ export function createLinePlayer({
   const pauseReasons = new Set();
   // The stage is voicing a replay of the current line itself (see replay()).
   let replaying = false;
+  // The page on screen when the replay began, put back if the replay plays no sound.
+  let replayFromPage = 0;
   // The current line's first voice arrived while an overlay held its shown text.
   let heldVoice = false;
 
@@ -673,6 +675,7 @@ export function createLinePlayer({
   // The line starts again from its first page and its pages follow that voice like the
   // first play; resume('replay') ends it.
   function replay() {
+    if (!replaying) replayFromPage = page;
     suspend('replay');
     replaying = true;
     heldVoice = false;
@@ -686,12 +689,15 @@ export function createLinePlayer({
     render?.reveal?.(pages[page] ?? '', { durationMs: 0, pageIndex: page, pageCount: pages.length });
   }
 
-  function resume(reason = 'default', { ended = false } = {}) {
+  function resume(reason = 'default', { ended = false, silent = false } = {}) {
     if (reason === 'replay' && replaying) {
       replaying = false;
       clearFollowTimer();
       // A replay heard to its end leaves the last page on screen, as the first play does.
       if (ended) showPage(pages.length - 1);
+      // One that could not play at all (load failure, blocked audio) turned no page
+      // with its voice: go back to the page the player was reading.
+      else if (silent) showPage(Math.min(replayFromPage, pages.length - 1));
     }
     pauseReasons.delete(reason);
     if (pauseReasons.size) return;
@@ -1065,8 +1071,17 @@ export function createLinePlayer({
 
   function repaginate() {
     if (currentIndex === null || !lines[currentIndex]) return null;
-    const offset = pages.slice(0, page).join('').length;
+    const before = pages.join('');
+    let offset = pages.slice(0, page).join('').length;
+    const middle = offset + (pages[page]?.length ?? 0) / 2;
     setPages(getPagesForLine(lines[currentIndex]));
+    const after = pages.join('');
+    if (after !== before && before.length > 0) {
+      // The other language is now primary, so a text offset of the old one points
+      // elsewhere in this one. Both are paired to turn at the same points of the
+      // line: open the page holding the middle of the old page at the same share.
+      offset = middle / before.length * after.length;
+    }
     let start = 0;
     page = pages.findIndex(text => { start += text.length; return start > offset; });
     if (page < 0) page = Math.max(0, pages.length - 1);

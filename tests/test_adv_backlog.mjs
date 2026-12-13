@@ -2887,3 +2887,64 @@ test('LOG: replacing session.messages with a new array triggers one renderAll re
   h.app.update();
   assert.equal(renderAllCount, 1, 'subsequent update() with the same messages array must not rebuild again');
 });
+
+test('LOG: arrow, page, Home and End keys scroll the list while focus is on 关闭', t => {
+  const h = setupApp(t);
+  h.active().messages = Array.from({ length: 30 }, (_, i) => ({ id: `u${i}`, role: 'user', content: `第${i}句` }));
+  h.app.action('log');
+  const log = h.app.backlog;
+  const list = log.listElement;
+  assert.equal(h.doc.activeElement, log.closeButton);
+  // A click on a line's text focuses the list, not the stage behind it.
+  assert.equal(list.getAttribute('tabindex'), '-1');
+  list.scrollHeight = 1000; list.clientHeight = 200; list.scrollTop = 800;
+
+  const press = (key, target = log.closeButton) => {
+    const event = { type: 'keydown', key };
+    target.dispatchEvent(event);
+    return event;
+  };
+  assert.equal(press('ArrowUp').defaultPrevented, true);
+  assert.ok(list.scrollTop < 800, 'ArrowUp scrolls toward older lines');
+  const afterArrow = list.scrollTop;
+  press('PageUp');
+  assert.ok(list.scrollTop < afterArrow, 'PageUp scrolls a page toward older lines');
+  press('Home');
+  assert.equal(list.scrollTop, 0);
+  press('ArrowUp');
+  assert.equal(list.scrollTop, 0, 'stops at the top');
+  press('PageDown');
+  assert.ok(list.scrollTop > 0);
+  press('End');
+  assert.equal(list.scrollTop, 800);
+  press('ArrowDown');
+  assert.equal(list.scrollTop, 800, 'stops at the bottom');
+  assert.ok(h.app.backlog, 'scrolling keys leave the LOG open');
+
+  // Inside the list the browser scrolls natively; a modified key is not taken over.
+  const inside = press('PageUp', list);
+  assert.equal(inside.defaultPrevented, undefined);
+  assert.equal(list.scrollTop, 800);
+  assert.equal(press('Home', log.closeButton.parentNode).defaultPrevented, true);
+  list.scrollTop = 800;
+  const ctrlHome = { type: 'keydown', key: 'Home', ctrlKey: true };
+  log.closeButton.dispatchEvent(ctrlHome);
+  assert.equal(list.scrollTop, 800);
+});
+
+test('LOG: Tab stays trapped on 关闭 when the scrollable list has focus and no inner controls', t => {
+  const h = setupApp(t);
+  h.active().messages = [{ id: 'u0', role: 'user', content: '只有玩家发言' }];
+  h.app.action('log');
+  const log = h.app.backlog;
+  const list = log.listElement;
+
+  for (const shiftKey of [false, true]) {
+    list.focus();
+    assert.equal(h.doc.activeElement, list);
+    const event = { type: 'keydown', key: 'Tab', shiftKey };
+    list.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true, `shiftKey=${shiftKey}: Tab must not escape the modal`);
+    assert.equal(h.doc.activeElement, log.closeButton, `shiftKey=${shiftKey}: focus returns to 关闭`);
+  }
+});

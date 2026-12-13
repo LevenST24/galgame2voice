@@ -224,6 +224,29 @@ test('replaying a multi-page line starts again from its first page and turns pag
   assert.equal(h.app.player.state, 'waiting_advance');
 });
 
+test('a replay that plays no sound puts back the page the player was reading', async t => {
+  const h = setup(t);
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = h.app.stage.stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length * 100, height: 46 });
+  }
+  h.audio.lineProgress = () => null;
+  const primary = h.app.stage.stage.querySelector('.adv-primary-text');
+  h.start(); h.line(0, { zh: '今天天气很好，我们一起去散步吧。', ja: '今日はいい天気ですね。' }); h.audioEvent(); h.done();
+  h.clock.tick(1000); h.endVoice('ended'); await microtasks();
+  assert.equal(h.app.player.page, 1);
+  for (const outcome of ['network', 'timeout', 'blocked', 'failed']) {
+    h.app.action('replay_voice');
+    assert.equal(h.app.player.page, 0, 'the replay starts from the first page');
+    h.endVoice(outcome); await microtasks();
+    assert.equal(h.app.player.page, 1, `${outcome}: the line is back on the page shown before 重播`);
+    assert.match(primary.textContent, /散步/);
+    assert.equal(h.app.player.state, 'waiting_advance');
+  }
+  h.app.action('advance');
+  assert.equal(h.app.player.state, 'input', 'one click leaves the line instead of paging through it again');
+});
+
 test('a multi-page voiced line turns to its final page when playback ends between progress polls or during reveal', async t => {
   const h = setup(t, { settings: { advAutoMode: 'voice-priority', advAutoBaseMs: 0, advAutoPerCharMs: 0 } });
   for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
@@ -539,6 +562,34 @@ test('swap_languages repaginates a multi-page target language in place without r
   assert.equal(h.app.player.page, 1);
   assert.equal(primary.textContent, '「分割が必要です。」');
   assert.equal(sub.textContent, '「第二句。」');
+});
+
+test('swap_languages on the second page of a line keeps the player on that page', t => {
+  const h = setup(t, { settings: { advTextIntervalMs: 0 } });
+  const stage = h.app.stage.stage;
+  stage.querySelector('.adv-text-column').clientWidth = 17;
+  for (const name of ['.adv-text-measurer', '.adv-subtitle-measurer']) {
+    const el = stage.querySelector(name);
+    el.getBoundingClientRect = () => ({ width: el.textContent.length, height: 100 });
+  }
+  const primary = stage.querySelector('.adv-primary-text');
+  const sub = stage.querySelector('.adv-subtitle-text');
+  h.start();
+  // Both languages take two pages, but the Chinese one is shorter: its second
+  // page starts before the point where the Japanese first page ends.
+  h.line(0, { zh: '短中文的第一句话很长哦。第二句。', ja: 'とても長い日本語の文章です。分割が必要です。' });
+  h.audioEvent(0);
+  h.app.action('advance');
+  assert.equal(h.app.player.page, 1);
+  assert.equal(primary.textContent, '「第二句。」');
+  h.app.action('swap_languages');
+  assert.equal(h.app.player.page, 1, 'the Japanese line opens on its second page, not back on the first');
+  assert.equal(primary.textContent, '「分割が必要です。」');
+  assert.equal(sub.textContent, '「第二句。」');
+  h.app.action('swap_languages');
+  assert.equal(h.app.player.page, 1);
+  assert.equal(primary.textContent, '「第二句。」');
+  assert.equal(h.audio.played.length, 1);
 });
 
 function setupResize(t, options = {}) {
@@ -2861,6 +2912,70 @@ test('lines logged while the player types away still carry their pose to the sta
   assert.equal(next.state.face, 'wink');
 });
 
+test('stopping a reply carries the pose of its unread lines to the next reply', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = (pose, faces) => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: Object.fromEntries(faces.map(id => [id, { layers: [`face_${id}`] }])) });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png'), face_wink: layer('/wink.png') },
+    faces: { smile: { primary: 'gentle' }, wink: { primary: 'happy' } },
+    looks: { 'a/uniform': look('a', ['smile']), 'b/uniform': look('b', ['smile', 'wink']) },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  // Reply: line 0 plain, line 1 sits down (pose b) and arrives while line 0 is still on stage.
+  h.start('turn_1');
+  h.line(0, {});
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.line(1, { act: { pose: 'b' } });
+  // 停止 while the stream is open: the controller ends the turn as cancelled at once, and the
+  // server saves both lines, so the next reply starts from pose b.
+  h.controller.stop = () => {
+    h.sessions[0].messages.push({ id: 'turn_1_saved', role: 'assistant', content: 'x', lines: [
+      { index: 0, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: {} },
+      { index: 1, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: { pose: 'b' } }] });
+    h.done('cancelled');
+  };
+  h.app.action('stop');
+  assert.equal(h.app.player.state, 'input');
+  // Next reply: no pose (server keeps b) and a face only pose b has, which the server accepts.
+  h.start('turn_2');
+  h.line(0, { act: { face: 'wink' } });
+  const next = await shown();
+  assert.equal(next.lookKey, 'b/uniform', 'the stage should be in the pose the server carries');
+  assert.equal(next.state.face, 'wink');
+});
+
+test('a reply that replaces a draft starts from the pose the turn began in, not the draft pose', async t => {
+  const layer = file => ({ canvas: 'base', file, rect: { x: 0, y: 0, width: 800, height: 1600 }, z: 0 });
+  const look = pose => ({ pose, outfit: 'uniform', body: [`body_${pose}`], defaultFace: 'smile',
+    crop: { left: 0, top: 0, width: 800, height: 1600 }, faceRect: { x: 200, y: 100, width: 400, height: 400 },
+    headAnchor: { x: 400, y: 100 }, faces: { smile: { layers: ['face_smile'] } } });
+  const payload = { version: 3, enabled: true, defaultCostume: 'uniform', default_pose: 'a',
+    costumes: [{ id: 'uniform', name: '制服' }], poses: { a: {}, b: {} }, canvases: { base: { width: 800, height: 1600 } },
+    layers: { body_a: layer('/a.png'), body_b: layer('/b.png'), face_smile: layer('/smile.png') },
+    faces: { smile: { primary: 'gentle' } },
+    looks: { 'a/uniform': look('a'), 'b/uniform': look('b') },
+    expression_sets: { gentle: [{ id: 'smile' }] } };
+  const h = setup(t, { voice: false, settings: { advTextIntervalMs: 0 }, loadPortrait: async () => payload });
+  const shown = async () => { h.loads.splice(0).forEach(load => load.resolve()); await microtasks(); h.flush(); return h.app.sprite.getLastCommitted(); };
+  await microtasks();
+  assert.equal((await shown()).lookKey, 'a/uniform');
+  h.start('turn_1');
+  // A draft written before an unmatched </think> sits down; the stage shows it.
+  h.line(0, { act: { pose: 'b' } });
+  assert.equal((await shown()).lookKey, 'b/uniform');
+  h.line(1, {});
+  // The real reply starts again at line 0 without a pose; the server resets its pose to the
+  // one the turn began with and saves only these lines.
+  h.line(0, { zh: '正式回复。' });
+  assert.equal((await shown()).lookKey, 'a/uniform', 'the discarded draft pose must not stay on stage');
+});
+
 test('lines received before the model connection drops stay on stage with their voice', async t => {
   const stream = fakeChatStream();
   const { app, controller, audio, endVoice } = mountConversationAdv(t, {
@@ -2924,4 +3039,27 @@ test('the art error notice clears once a later line paints again', async t => {
   assert.equal(h.app.player.currentIndex, 1);
   assert.equal(h.app.sprite.getLastCommitted().state.face, 'smile', 'the next line paints');
   assert.equal(status.hidden, true, 'a painted sprite must not keep saying it cannot be shown');
+});
+
+test('switching chats lets the old character fade out where it stands before the new one takes its spot', async t => {
+  const h = setup(t, { art: true, deps: () => ({ random: () => 0.5 }) });
+  await microtasks(); h.flush();
+  const wrapper = h.app.stage.sprite.querySelector('.adv-sprite-staging');
+  h.start(); h.line(0, { act: { move: 'closeup' } });
+  h.line(1, { act: { move: 'left' } });
+  h.app.action('advance'); h.app.action('advance');
+  const staged = wrapper.style.transform;
+  assert.match(staged, /scale\(1\.24\)/, 'the chat left the character in a closeup');
+  // The sprite layer fades out over 125 ms before the next chat's art is swapped in.
+  let fadeOut;
+  h.app.stage.sprite.animate = (frames) => {
+    const animation = { cancel() {}, finished: frames[0].opacity === 1
+      ? new Promise(resolve => { fadeOut = resolve; }) : Promise.resolve() };
+    return animation;
+  };
+  h.switchSession(1);
+  assert.equal(wrapper.style.transform, staged, 'the leaving character does not snap to the new spot while still visible');
+  fadeOut(); await microtasks();
+  assert.match(wrapper.style.transform, /scale\(1\)/, 'once faded, the stage resets for the next chat');
+  assert.doesNotMatch(wrapper.style.transform, /1\.24/);
 });
