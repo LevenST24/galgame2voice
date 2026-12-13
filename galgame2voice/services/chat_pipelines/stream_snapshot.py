@@ -153,12 +153,13 @@ def build_early_done_event(
     snapshot_lines: Sequence[Mapping[str, Any]] | None,
     reply_format: str = "lines",
     message_id: int | None = None,
+    truncated: bool = True,
 ) -> dict[str, Any]:
-    """Constructs the truncated done SSE event payload for early-terminated streams."""
+    """Constructs the done SSE event payload for early-terminated streams."""
     return {
         "event": "done",
         "data": {
-            "truncated": True,
+            "truncated": bool(truncated),
             "chinese": partial_chinese or "",
             "japanese": partial_japanese or "",
             "lines": list(snapshot_lines) if snapshot_lines else None,

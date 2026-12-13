@@ -96,6 +96,18 @@ export function createConversation({
     return null;
   };
   const isBusy = () => busyReason() !== null;
+  const isVoiceTailInterruptible = () => {
+    if (!busy || !turn || turn.settled || !turn.textComplete) return false;
+    const session = getActive();
+    if (!session) return false;
+    if (session.loadingOlder || isSessionDeleting(session.id)) return false;
+    return true;
+  };
+  const canSend = () => {
+    const session = getActive();
+    if (!session || session.loadingOlder || isSessionDeleting(session.id)) return false;
+    return !busy || isVoiceTailInterruptible();
+  };
   // Warm the cache one clip at a time, in line order, so a warm-up does not take
   // bandwidth from the line on stage and its deadline starts only when it runs.
   // The stage loads its own clip directly and shares a download already running.
@@ -141,9 +153,11 @@ export function createConversation({
    */
   function send(rawText = '', voiceMeta, { retryOf = null } = {}) {
     const text = rawText.trim();
+    const interruptingTail = isVoiceTailInterruptible();
     // An empty or busy send must not drop a recording already claimed by the previous message.
-    if (!text || busy) return false;
-    if (audioPlayer.isPlaying || getCurrentVoice()) stopCurrentVoice();
+    // During active LLM generation busy ignores extra sends; once only tail voice remains,
+    // sending cleanly interrupts the tail and starts the next turn.
+    if (!text || (busy && !interruptingTail)) return false;
     const session = getActive();
     if (!session) { clearMicTimers?.(); return false; }
     if (session.loadingOlder) {
@@ -164,6 +178,15 @@ export function createConversation({
     /** @type {((meta: { url: string, dur: number, blob: Blob }) => void) | null} */
     let deliverLateVoice = null;
     if (!retryOf && voiceMeta === undefined && deferMicSend?.()) return false;
+    if (audioPlayer.isPlaying || getCurrentVoice()) {
+      stopCurrentVoice();
+      if (audioPlayer.isPlaying) audioPlayer.stopLine?.({ fadeMs: 0 });
+    }
+    let interruptVoiceTailForSession = false;
+    if (interruptingTail) {
+      interruptVoiceTailForSession = turn?.originId === session.id;
+      stop();
+    }
     if (!retryOf && voiceMeta === undefined && takePendingVoice) {
       voiceMeta = takePendingVoice((meta) => deliverLateVoice?.(meta));
     } else {
@@ -206,6 +229,7 @@ export function createConversation({
       linesByLineIndex: new Map(),
       announcedLineAudio: new Set(),
       hasReceivedLineEvents: false,
+      textComplete: false,
       settled: false,
       serverUserMessageId: null,
       turnConflict: false,
@@ -221,7 +245,8 @@ export function createConversation({
     const askedId = retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', resend: canReuseServerQuestion(session.messages, retryOf, text), fetch: fetchRequest,
+      preset: state.global.ttsPreset || '', resend: canReuseServerQuestion(session.messages, retryOf, text),
+      interruptVoiceTail: interruptVoiceTailForSession, fetch: fetchRequest,
       ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
       onChunk: (full, delta) => {
         lastFull = full;
@@ -311,6 +336,7 @@ export function createConversation({
           emit('audio_chunk', payload);
         } else if (type === 'progress' && payload?.stage === 'voice') {
           // The reply text is final; only its voice is still being made.
+          current.textComplete = true;
           emit('text_complete', { messageId: assistantMessage.id });
         } else {
           emit(type, payload);
@@ -472,6 +498,8 @@ export function createConversation({
     on, send, stop, retry, canRetry,
     get busy() { return isBusy(); },
     get busyReason() { return busyReason(); },
+    get inVoiceTail() { return isVoiceTailInterruptible(); },
+    get canSend() { return canSend(); },
     /** Session whose reply is streaming, or null. */
     get originId() { return busy && turn ? turn.originId : null; },
   };

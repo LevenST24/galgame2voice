@@ -74,7 +74,7 @@ function setupStage(t, { clockMs = 1000 } = {}) {
   };
   // One turn whose line 0 audio is ready; returns the play entry.
   const readyTurn = atMs => { startTurn(atMs); pushLine(0); pushLineAudio(0, 'ready'); return audio.played.at(-1); };
-  const startAt = (entry, ms) => { clock.setNow(ms); entry.opts.onStart(); };
+  const startAt = (entry, ms, info) => { clock.setNow(ms); entry.opts.onStart(info); };
   return { app, dom, audio, fetchCalls, startTurn, pushLine, pushLineAudio, finishTurn, readyTurn, startAt,
     summary: () => dom.gDashPerfSummary.textContent };
 }
@@ -87,11 +87,86 @@ test('onStart before done records all 4 stage milestones and formats summary', t
   h.startAt(h.audio.played[0], 1620);
   h.finishTurn({ total_ms: 850.4, marks: marks(210.2, 340.6, 580.1) });
   const timelines = h.app.getRecentTurnTimelines();
-  assert.deepEqual(timelines, [{ turn_seq: 1, request_start_ms: 0, llm_first_token_ms: 210, first_sentence_parsed_ms: 341,
-    first_tts_ready_ms: 580, first_audio_play_ms: 620, total_ms: 850 }]);
+  assert.deepEqual(timelines, [{
+    turn_seq: 1, request_start_ms: 0, llm_first_token_ms: 210, first_sentence_parsed_ms: 341,
+    first_tts_ready_ms: 580, first_tts_queue_wait_ms: null, first_tts_synth_ms: null,
+    first_tts_cached: null, first_audio_fetch_decode_ms: null, first_audio_play_ms: 620, total_ms: 850,
+  }]);
   const expectedLine = '#1 首字: 210ms | 首句切出: 341ms | 首音就绪: 580ms | 首音播放: 620ms';
   assert.equal(formatTurnTimelineEntry(timelines[0]), expectedLine);
   assert.equal(h.summary(), expectedLine);
+});
+
+test('granular T07 breakdown records queue wait, synth, cache flag, and fetch+decode duration cleanly', t => {
+  const h = setupStage(t, { clockMs: 2000 });
+  const first = h.readyTurn(2000);
+  h.startAt(first, 2510, { fetchDecodeMs: 38.4 });
+  first.resolve('ended');
+  h.finishTurn({
+    t1_ttft_ms: 145.2,
+    t2_first_sentence_ms: 230.6,
+    t5_app_ttfa_ms: 460.1,
+    first_tts_queue_wait_ms: 14.3,
+    first_tts_synth_ms: 215.7,
+    first_tts_cached: false,
+    total_ms: 810,
+  });
+
+  const second = h.readyTurn(4000);
+  h.startAt(second, 4210, { fetchDecodeMs: 11.2 });
+  second.resolve('ended');
+  h.finishTurn({
+    t1_ttft_ms: 120.0,
+    t2_first_sentence_ms: 185.0,
+    t5_app_ttfa_ms: 192.4,
+    first_tts_queue_wait_ms: 1.2,
+    first_tts_synth_ms: 5.8,
+    first_tts_cached: true,
+    total_ms: 300,
+  });
+
+  // Silent turn: all granular fields stay strictly null and no noisy granular suffix is emitted
+  h.startTurn(6000);
+  h.pushLine(0, { zh: '（沉默）', ja: '' });
+  h.pushLineAudio(0, 'skipped');
+  h.finishTurn({
+    t1_ttft_ms: 110.0,
+    t2_first_sentence_ms: 160.0,
+    t5_app_ttfa_ms: null,
+    first_tts_queue_wait_ms: null,
+    first_tts_synth_ms: null,
+    first_tts_cached: null,
+    total_ms: 210,
+  });
+
+  const timelines = h.app.getRecentTurnTimelines();
+  assert.equal(timelines.length, 3);
+  assert.equal(timelines[0].first_tts_queue_wait_ms, 14);
+  assert.equal(timelines[0].first_tts_synth_ms, 216);
+  assert.equal(timelines[0].first_tts_cached, false);
+  assert.equal(timelines[0].first_audio_fetch_decode_ms, 38);
+
+  assert.equal(timelines[1].first_tts_cached, true);
+  assert.equal(timelines[1].first_audio_fetch_decode_ms, 11);
+
+  assert.equal(timelines[2].first_tts_ready_ms, null);
+  assert.equal(timelines[2].first_tts_queue_wait_ms, null);
+  assert.equal(timelines[2].first_tts_synth_ms, null);
+  assert.equal(timelines[2].first_tts_cached, null);
+  assert.equal(timelines[2].first_audio_fetch_decode_ms, null);
+
+  const lines = h.summary().split('\n');
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0], '#3 首字: 110ms | 首句切出: 160ms | 首音就绪: -- | 首音播放: --');
+  assert.equal(
+    lines[1],
+    '#2 首字: 120ms | 首句切出: 185ms | 首音就绪: 192ms | 首音播放: 210ms | 语音排队: 1ms | 语音生成: 6ms(缓存) | 下载解码: 11ms',
+  );
+  assert.equal(
+    lines[2],
+    '#1 首字: 145ms | 首句切出: 231ms | 首音就绪: 460ms | 首音播放: 510ms | 语音排队: 14ms | 语音生成: 216ms(合成) | 下载解码: 38ms',
+  );
+  assert.equal(h.fetchCalls.length, 0);
 });
 
 test('done arriving before onStart never leaks previous turn first_audio_play_ms and updates in place when onStart fires', t => {

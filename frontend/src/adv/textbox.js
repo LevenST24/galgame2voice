@@ -208,9 +208,10 @@ export function createTextbox(container, opts = {}) {
   textareaEl.rows = 2;
   textareaEl.maxLength = 4000;
   const INPUT_PLACEHOLDER = '请输入你的回答（Enter 发送，Shift+Enter 换行）';
-  // The reply text is all in but its last voice lines are still being made: the player
-  // may write now, and sending opens once the reply settles.
-  const VOICE_PENDING_PLACEHOLDER = '语音还在准备，可以先写下一句';
+  // The reply text is all in, while its last voice lines are still being made:
+  // the player can send right away to skip the remaining tail voice, or keep writing.
+  const VOICE_INTERRUPT_PLACEHOLDER = '语音还在准备，可直接发送下一句（发送将跳过剩余语音）';
+  const VOICE_WAIT_PLACEHOLDER = '语音还在准备，可以先写下一句';
   textareaEl.placeholder = INPUT_PLACEHOLDER;
 
   function isOverlayBlocked() {
@@ -360,7 +361,8 @@ export function createTextbox(container, opts = {}) {
   let isHidden = false;
   let canSendInput = false;
   let voicePendingInput = false;
-  let showingVoiceNote = false;
+  /** @type {'none' | 'wait' | 'interrupt'} */
+  let voiceNoteMode = 'none';
   // The player opened the input box over a line still on stage. Lines go on underneath
   // until the player types, advances the stage or sends; until then the box stays open.
   let inputHeld = false;
@@ -751,9 +753,9 @@ export function createTextbox(container, opts = {}) {
 
   // Opening the editor alone does not discard unread lines. Only its first edit
   // invokes player_edit; the application can therefore preserve IME drafts.
-  function prepareInput({ canSend = false } = {}) {
+  function prepareInput({ canSend = false, voicePending = false } = {}) {
     clearError();
-    voicePendingInput = false;
+    voicePendingInput = Boolean(voicePending);
     setCanSend(canSend);
     if (!inputHeld) heldStage = { line: currentLine, page: currentPageIndex, revealed: pageRevealed };
     inputHeld = true;
@@ -962,17 +964,29 @@ export function createTextbox(container, opts = {}) {
     demoEndEl.classList.add('is-hidden');
   }
 
-  // Kept until sending opens, so a later setCanSend(false) from the app keeps the note.
-  function setCanSend(value) {
+  // Kept until voicePending clears, so a later setCanSend(...) from syncControls keeps the note.
+  /** @param {boolean} value @param {{ voicePending?: boolean }} [options] */
+  function setCanSend(value, options) {
     canSendInput = Boolean(value);
-    if (canSendInput) voicePendingInput = false;
+    if (options && 'voicePending' in options) {
+      voicePendingInput = Boolean(options.voicePending);
+    }
     sendBtn.disabled = !canSendInput;
-    const waitingForVoice = !canSendInput && voicePendingInput;
-    if (waitingForVoice === showingVoiceNote) return;
+    /** @type {'none' | 'wait' | 'interrupt'} */
+    const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
+    if (nextMode === voiceNoteMode) return;
     // Only swap our own note in and out: the mic writes its listening text here too.
-    showingVoiceNote = waitingForVoice;
-    textareaEl.placeholder = waitingForVoice ? VOICE_PENDING_PLACEHOLDER : INPUT_PLACEHOLDER;
-    sendBtn.title = waitingForVoice ? '语音准备好后可发送' : '发送 (Enter)';
+    voiceNoteMode = nextMode;
+    if (nextMode === 'interrupt') {
+      textareaEl.placeholder = VOICE_INTERRUPT_PLACEHOLDER;
+      sendBtn.title = '发送并跳过剩余语音 (Enter)';
+    } else if (nextMode === 'wait') {
+      textareaEl.placeholder = VOICE_WAIT_PLACEHOLDER;
+      sendBtn.title = '语音准备好后可发送';
+    } else {
+      textareaEl.placeholder = INPUT_PLACEHOLDER;
+      sendBtn.title = '发送 (Enter)';
+    }
   }
 
   function setHidden(bool) {

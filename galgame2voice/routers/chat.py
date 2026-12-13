@@ -89,6 +89,7 @@ class ChatRequest(BaseModel):
     outfit: str | None = Field(default=None, description="Active character outfit override")
     retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
     resend: bool = Field(default=False, description="「重新发送」 of the last question, which may answer its unanswered row")
+    interrupt_voice_tail: bool = Field(default=False, description="Interrupt a preceding turn on this session when only its tail voice remains")
 
     @field_validator("outfit", mode="before")
     @classmethod
@@ -243,6 +244,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         outfit=req.outfit,
         retry_of_message_id=req.retry_of_message_id,
         resend=req.resend,
+        interrupt_voice_tail=req.interrupt_voice_tail,
     )
 
     return ChatStreamingResponse(

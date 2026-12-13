@@ -250,6 +250,23 @@ test('textbox: the voice tail lets the player write, says why send waits, and ke
   enterKey(textarea); assert.deepEqual(sent, ['先写好的下一句']);
 });
 
+test('textbox: interruptible voice tail enables immediate send, keeps skip-voice hint across syncControls, and resets on settle', () => {
+  const h = box(), { textarea, sendBtn, sent } = h, normal = textarea.placeholder;
+  const interruptHint = '语音还在准备，可直接发送下一句（发送将跳过剩余语音）';
+  h.tb.enterInput({ canSend: true, voicePending: true });
+  assert.equal(sendBtn.disabled, false);
+  assert.equal(textarea.placeholder, interruptHint);
+  assert.equal(sendBtn.title, '发送并跳过剩余语音 (Enter)');
+  h.tb.setCanSend(true);
+  assert.equal(textarea.placeholder, interruptHint, 'plain setCanSend(true) keeps voicePending hint');
+  textarea.value = '直接跳过尾句'; enterKey(textarea);
+  assert.deepEqual(sent, ['直接跳过尾句']);
+  h.tb.enterInput({ canSend: true, voicePending: true });
+  h.tb.setCanSend(true, { voicePending: false });
+  assert.equal(textarea.placeholder, normal);
+  assert.equal(sendBtn.title, '发送 (Enter)');
+});
+
 test('textbox: re-paired subtitle pages still fit the box', () => {
   const fitsSubtitle = text => [...text].length <= 38;
   const h = box({ settings: { primary: 'zh', subtitle: 'ja' }, fits: text => [...text].length <= 30, fitsSubtitle });

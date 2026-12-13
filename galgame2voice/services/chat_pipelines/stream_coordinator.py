@@ -193,6 +193,7 @@ class StreamCoordinator:
         character_name: str | None = None,
         acting_menu: dict | None = None,
         on_turn_kept: Callable[[], None] | None = None,
+        on_voice_tail: Callable[[], None] | None = None,
     ) -> None:
         self.adapter = adapter
         self.messages = messages
@@ -229,6 +230,7 @@ class StreamCoordinator:
             on_turn_kept=on_turn_kept,
         )
         self.acting_menu = acting_menu if acting_menu is not None else getattr(messages, "menu", None)
+        self.on_voice_tail = on_voice_tail
         self.character_name = (
             character_name
             or getattr(self.active_prof, "name", None)
@@ -343,14 +345,21 @@ class StreamCoordinator:
                     if item is None:
                         break
                     text_lang = None
+                    enqueued_at: float | None = None
                     if isinstance(item, dict):
                         line_item: dict[str, Any] | None = item
                         sentence = item["ja"]
                         item_gen = item.get("generation", 0)
                         text_lang = item.get("text_lang")
+                        raw_enq = item.get("enqueued_at")
+                        enqueued_at = float(raw_enq) if isinstance(raw_enq, (int, float)) else None
                     else:
                         line_item = None
-                        sentence, item_gen, text_lang = item
+                        if len(item) >= 4:
+                            sentence, item_gen, text_lang, raw_enq = item[0], item[1], item[2], item[3]
+                            enqueued_at = float(raw_enq) if isinstance(raw_enq, (int, float)) else None
+                        else:
+                            sentence, item_gen, text_lang = item
                     if item_gen < run.obsolete_before:
                         async with run.line_audio_lock:
                             self._settle_chunk(run, chunk_index)
@@ -396,6 +405,7 @@ class StreamCoordinator:
                         chunk_index=chunk_index,
                         options=chunk_opts,
                         profiler=run.profiler,
+                        enqueued_at=enqueued_at,
                     )
                     await self._put_with_cancel(event_queue, {
                         "event": "voice_job", "data": {"index": chunk_index, "status": "finished"},
@@ -621,6 +631,7 @@ class StreamCoordinator:
             item = {
                 "line": index, "ja": line["ja"], "emotion": line["emotion"],
                 "generation": run.parser.reply_generation,
+                "enqueued_at": time.perf_counter(),
             }
             if is_chinese_voice_text(line["ja"]):
                 # The model wrote Chinese into ja; read it as Chinese, as plain replies are.
@@ -657,7 +668,7 @@ class StreamCoordinator:
             }
             if not await self._put_with_cancel(
                 run.tts_queue,
-                (chunk, run.parser.reply_generation, run.parser.voice_text_lang(chunk)),
+                (chunk, run.parser.reply_generation, run.parser.voice_text_lang(chunk), time.perf_counter()),
                 run.cancel_event,
                 run.shutdown_event,
             ):
@@ -912,6 +923,15 @@ class StreamCoordinator:
                     if history and event.get("event") == "line":
                         run.announced_lines.append(event["data"])
 
+                if (
+                    isinstance(event, dict)
+                    and event.get("event") == "progress"
+                    and isinstance(event.get("data"), dict)
+                    and event["data"].get("stage") == "voice"
+                    and self.on_voice_tail is not None
+                ):
+                    self.on_voice_tail()
+
                 yield event
                 if event.get("event") == "error":
                     run.error_seen = True
@@ -984,6 +1004,7 @@ class StreamCoordinator:
         request_pipeline_stop(run)
 
         partial_ch, partial_ja = self._effective_partial_text(run)
+        reply_complete = self._stopped_reply_complete(run)
         policy = decide_early_exit_policy(
             announced_lines=run.announced_lines,
             line_audio_states=run.line_audio_states,
@@ -993,7 +1014,7 @@ class StreamCoordinator:
             is_truncation=getattr(run, "truncation_error", None) is not None,
             persisted_assistant=self.persisted_assistant,
             has_user_message=self.user_msg is not None,
-            reply_complete=self._stopped_reply_complete(run),
+            reply_complete=reply_complete,
         )
         run.persisted_lines = policy["persisted_lines"]
 
@@ -1017,6 +1038,7 @@ class StreamCoordinator:
                 snapshot_lines=policy["persisted_lines"],
                 reply_format=reply_format,
                 message_id=self.persisted_message_id,
+                truncated=not (is_cancelled and reply_complete),
             )
 
     async def _concat_audio_chunks(self, audio_chunks: list[dict[str, Any]]) -> str:
@@ -1105,6 +1127,9 @@ class StreamCoordinator:
             total_latency_ms=float(total_latency),
             tts_cached_chunks=run.tts_cached_chunks,
             tts_generated_chunks=run.tts_generated_chunks,
+            first_tts_queue_wait_ms=run.profiler.first_tts_queue_wait_ms,
+            first_tts_synth_ms=run.profiler.first_tts_synth_ms,
+            first_tts_cached=run.profiler.first_tts_cached,
         )
 
         db_action, has_meaningful_content = decide_turn_message_action(

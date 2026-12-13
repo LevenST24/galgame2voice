@@ -47,6 +47,9 @@ class ChatTurnProfiler:
         self.cache_hits: list[int] = []
         self.cache_misses: list[int] = []
         self.chunk_count: int = 0
+        self.first_tts_queue_wait_ms: float | None = None
+        self.first_tts_synth_ms: float | None = None
+        self.first_tts_cached: bool | None = None
 
     def record_llm_first_token(self) -> None:
         if self.t_llm_first_token is None:
@@ -64,9 +67,41 @@ class ChatTurnProfiler:
         if self.t_upstream_first_byte is None:
             self.t_upstream_first_byte = time.perf_counter()
 
-    def record_tts_inference(self, chunk_index: int = 0, cached: bool = False) -> None:
-        if self.t_tts_inference_done is None:
-            self.t_tts_inference_done = time.perf_counter()
+    def record_first_tts_timings(
+        self,
+        *,
+        queue_wait_ms: float | None = None,
+        synth_ms: float | None = None,
+        cached: bool | None = None,
+    ) -> None:
+        """Records queue wait, synthesis/cache duration, and cache status for the first voiced chunk once."""
+        if self.first_tts_queue_wait_ms is None and queue_wait_ms is not None:
+            self.first_tts_queue_wait_ms = max(0.0, float(queue_wait_ms))
+        if self.first_tts_synth_ms is None and synth_ms is not None:
+            self.first_tts_synth_ms = max(0.0, float(synth_ms))
+        if self.first_tts_cached is None and cached is not None:
+            self.first_tts_cached = bool(cached)
+
+    def record_tts_inference(
+        self,
+        chunk_index: int = 0,
+        cached: bool = False,
+        *,
+        queue_wait_ms: float | None = None,
+        synth_ms: float | None = None,
+    ) -> None:
+        now = time.perf_counter()
+        is_first = self.t_tts_inference_done is None
+        if is_first:
+            self.t_tts_inference_done = now
+            resolved_synth_ms = synth_ms
+            if resolved_synth_ms is None and self.t_tts_dispatch is not None:
+                resolved_synth_ms = max(0.0, (now - self.t_tts_dispatch) * 1000.0)
+            self.record_first_tts_timings(
+                queue_wait_ms=queue_wait_ms,
+                synth_ms=resolved_synth_ms,
+                cached=bool(cached),
+            )
         if cached:
             self.cache_hits.append(chunk_index)
         else:
@@ -136,6 +171,9 @@ class ChatTurnProfiler:
             "t6_frontend_delivered_ms": self._round(delivered_ms),
             "t7_playback_ms": self._round(playback_ms),
             "tts_infer_done_ms": self._round(infer_ms),
+            "first_tts_queue_wait_ms": self._round(self.first_tts_queue_wait_ms),
+            "first_tts_synth_ms": self._round(self.first_tts_synth_ms),
+            "first_tts_cached": self.first_tts_cached,
             "cache_hits": list(self.cache_hits),
             "cache_misses": list(self.cache_misses),
             "cached_chunks": cached_count,
