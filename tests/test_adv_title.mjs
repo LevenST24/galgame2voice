@@ -5,6 +5,7 @@ import { fakeDocument, fakeClock, microtasks } from './helpers/adv_dom.mjs';
 import { createTitleScreen, formatHomeTime } from '../frontend/src/adv/title.js';
 import { homeExcerpt, createTitleActions } from '../frontend/src/adv/actions.js';
 import { showTitle } from '../frontend/src/adv/title_hook.js';
+import { createStaging, stagingTransform } from '../frontend/src/adv/staging.js';
 import { createPortraitCache } from '../frontend/src/adv/portrait_cache.js';
 import { tick } from './helpers/chat_stream.mjs';
 import { initApp } from '../frontend/src/main.js';
@@ -581,6 +582,17 @@ test('home CSS uses transparent interactive overlay, framing-based movement, cla
   assert.match(titleCss, /pointer-events:\s*auto/); assert.match(titleCss, /1380 - var\(--sprite-cx/);
   assert.match(titleCss, /-webkit-line-clamp:\s*2/); assert.match(titleCss, /prefers-reduced-motion/);
   assert.doesNotMatch(titleCss, /adv-title-menu|adv-title-cloud/);
+});
+test('home places the sprite at 1380 even after the chat moved the character left or into a closeup', () => {
+  // Two 「left」 moves and a closeup: the chat stage puts the face 460u left of its framing centre and zooms it.
+  const staging = createStaging({ random: () => 0.5 });
+  staging.next({ move: 'left' }); staging.next({ move: 'left' }); staging.next({ move: 'closeup' });
+  const moved = stagingTransform(staging.current());
+  assert.ok(moved.x !== 0 && moved.scale !== 1, 'the chat leaves an offset and a zoom on the staging wrappers');
+  // On home that inline transform would put the face at 920u, under the excerpt (150u to 1030u).
+  // Both the sprite and its head fx wrappers carry .adv-sprite-staging; home must undo their transform.
+  const rule = titleCss.match(/\.adv-stage\.is-home \.adv-sprite-staging\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(rule, /transform:\s*none\s*!important/);
 });
 test('reduced motion leaves nothing in the textbox transitioning, so entering chat can focus the input', () => {
   const reduced = titleCss.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\r?\n\}/)?.[1] || '';
