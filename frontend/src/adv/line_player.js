@@ -463,20 +463,27 @@ export function createLinePlayer({
   }
 
   // Every line is shown and no more text is coming, but the reply is not settled
-  // because its last voice lines are still being made. Let the player write the next
-  // message now; settle() opens sending, and the draft stays as typed.
+  // because its last voice lines are still being made. Let the player write and
+  // send right away (sending skips the remaining voice tail).
   function enterVoiceTail() {
     isPlayerEditing = true;
     render?.glyph?.(false);
     render?.thinking?.(false);
     changeState('input');
-    render?.enterInput?.({ canSend: false, voicePending: true });
-    emit('input', { canSend: false });
+    render?.enterInput?.({ canSend: true, voicePending: true });
+    emit('input', { canSend: true, voicePending: true });
   }
 
   function textComplete(turnId) {
     if (turnId !== currentTurnId || turnSettled || textDone) return;
     textDone = true;
+    if (isPlayerEditing) {
+      if (!pauseReasons.size) {
+        render?.enterInput?.({ canSend: true, voicePending: true });
+        emit('input', { canSend: true, voicePending: true });
+      }
+      return;
+    }
     if (state !== 'waiting_line' || hidden || currentIndex === null) return;
     if (!lines[currentIndex + 1]) enterVoiceTail();
   }
@@ -760,8 +767,10 @@ export function createLinePlayer({
     } else {
       changeState(restoreTo || 'idle');
       if (restoreTo === 'input') {
-        render?.enterInput?.({ canSend: turnSettled, voicePending: textDone && !turnSettled });
-        emit('input', { canSend: turnSettled });
+        const canSend = Boolean(turnSettled || textDone);
+        const voicePending = Boolean(textDone && !turnSettled);
+        render?.enterInput?.({ canSend, voicePending });
+        emit('input', voicePending ? { canSend, voicePending } : { canSend });
       }
     }
   }
@@ -796,9 +805,10 @@ export function createLinePlayer({
     }
 
     changeState('input');
-    const canSend = !!turnSettled;
-    render?.enterInput?.({ canSend, voicePending: textDone && !canSend });
-    emit('input', { canSend });
+    const canSend = Boolean(turnSettled || textDone);
+    const voicePending = Boolean(textDone && !turnSettled);
+    render?.enterInput?.({ canSend, voicePending });
+    emit('input', voicePending ? { canSend, voicePending } : { canSend });
   }
 
   function dismissError() {
@@ -1133,7 +1143,8 @@ export function createLinePlayer({
     get skip() { return skip; },
     get hidden() { return hidden; },
     get settings() { return { ...settings }; },
-    get canSend() { return turnSettled; },
+    get canSend() { return turnSettled || textDone; },
+    get inVoiceTail() { return textDone && !turnSettled; },
 
     // Subscription
     on,

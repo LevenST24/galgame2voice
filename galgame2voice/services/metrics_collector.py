@@ -5,9 +5,10 @@ TTFT (Time To First Token), TTS first chunk latency, and total E2E duration.
 Each record is persisted to SQLite (token_usage_metrics).
 """
 
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timezone
 import logging
+import math
 from typing import Any
 from pathlib import Path
 from itertools import repeat
@@ -108,6 +109,27 @@ def _safe_nonneg_float(val: Any) -> float:
         return 0.0
 
 
+def _safe_optional_nonneg_float(val: Any) -> float | None:
+    """Safely coerces val to a rounded non-negative float, or None when absent/invalid."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        parsed = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed):
+        return None
+    return round(max(0.0, parsed), 1)
+
+
+def _safe_optional_bool(val: Any) -> bool | None:
+    """Returns bool if val is explicitly a bool, otherwise None."""
+    return val if isinstance(val, bool) else None
+
+
+_RECENT_LATENCY_BUFFER_MAX = 50
+
+
 class MetricsCollector:
     """
     Coordinates real-time metric emission, token estimation, cost calculation,
@@ -116,6 +138,11 @@ class MetricsCollector:
 
     def __init__(self, db_path: str | Path | None = None) -> None:
         self.db_path = str(db_path) if db_path is not None else get_database_path()
+        self._recent_latency_metrics: deque[dict[str, Any]] = deque(maxlen=_RECENT_LATENCY_BUFFER_MAX)
+
+    def get_recent_latency_metrics(self) -> list[dict[str, Any]]:
+        """Returns bounded recent turn latency breakdowns (timings and cache flags only, no text or keys)."""
+        return [dict(item) for item in self._recent_latency_metrics]
 
     def calculate_cost(
         self,
@@ -189,6 +216,9 @@ class MetricsCollector:
         total_latency_ms: float = 0.0,
         tts_cached_chunks: int = 0,
         tts_generated_chunks: int = 0,
+        first_tts_queue_wait_ms: float | None = None,
+        first_tts_synth_ms: float | None = None,
+        first_tts_cached: bool | None = None,
     ) -> dict[str, Any]:
         """
         Records telemetry for an end-to-end request and persists it to SQLite.
@@ -208,6 +238,9 @@ class MetricsCollector:
         safe_ttft = _safe_nonneg_float(ttft_ms)
         safe_tts_first = _safe_nonneg_float(tts_first_chunk_ms)
         safe_total_lat = _safe_nonneg_float(total_latency_ms)
+        safe_queue_wait = _safe_optional_nonneg_float(first_tts_queue_wait_ms)
+        safe_tts_synth = _safe_optional_nonneg_float(first_tts_synth_ms)
+        safe_tts_cached = _safe_optional_bool(first_tts_cached)
 
         metric_record = {
             "timestamp": iso_timestamp,
@@ -225,7 +258,22 @@ class MetricsCollector:
             "total_latency_ms": round(safe_total_lat, 1),
             "tts_cached_chunks": _safe_nonneg_int(tts_cached_chunks),
             "tts_generated_chunks": _safe_nonneg_int(tts_generated_chunks),
+            "first_tts_queue_wait_ms": safe_queue_wait,
+            "first_tts_synth_ms": safe_tts_synth,
+            "first_tts_cached": safe_tts_cached,
         }
+        self._recent_latency_metrics.append({
+            "timestamp": iso_timestamp,
+            "channel": metric_record["channel"],
+            "provider_id": metric_record["provider_id"],
+            "model_name": metric_record["model_name"],
+            "ttft_ms": metric_record["ttft_ms"],
+            "tts_first_chunk_ms": metric_record["tts_first_chunk_ms"],
+            "total_latency_ms": metric_record["total_latency_ms"],
+            "first_tts_queue_wait_ms": safe_queue_wait,
+            "first_tts_synth_ms": safe_tts_synth,
+            "first_tts_cached": safe_tts_cached,
+        })
 
         # Asynchronously persist to SQLite
         try:
@@ -264,6 +312,9 @@ class MetricsCollector:
         tts_cached_chunks: int = 0,
         tts_generated_chunks: int = 0,
         channel: str = "web",
+        first_tts_queue_wait_ms: float | None = None,
+        first_tts_synth_ms: float | None = None,
+        first_tts_cached: bool | None = None,
     ) -> dict[str, Any]:
         """
         Calculates prompt and completion tokens from conversation messages and bilingual response,
@@ -284,6 +335,9 @@ class MetricsCollector:
             total_latency_ms=total_latency_ms,
             tts_cached_chunks=tts_cached_chunks,
             tts_generated_chunks=tts_generated_chunks,
+            first_tts_queue_wait_ms=first_tts_queue_wait_ms,
+            first_tts_synth_ms=first_tts_synth_ms,
+            first_tts_cached=first_tts_cached,
         )
 
 

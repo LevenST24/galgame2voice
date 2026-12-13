@@ -554,8 +554,8 @@ test('voice.play returning failed or throwing reveals line and lets voice-priori
   }
 });
 
-// Once the server says the text is final, the voice tail must not leave the player staring at dots.
-test('voice tail: text_complete after the last line opens the input with send disabled', () => {
+// Once the server says the text is final, the voice tail opens input ready to send right away.
+test('voice tail: text_complete after the last line opens the input with interruptible send enabled', () => {
   const { player, clock, render, events } = setup();
   play(player, 'tail', SKIPPED);
   clock.tick(500);
@@ -564,10 +564,13 @@ test('voice tail: text_complete after the last line opens the input with send di
   assert.deepEqual(render.calls.at(-1), ['thinking', true]);
   player.textComplete('tail');
   assert.equal(player.state, 'input');
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: false, voicePending: true }]);
-  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === false));
+  assert.equal(player.canSend, true);
+  assert.equal(player.inVoiceTail, true);
+  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
+  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === true && payload.voicePending === true));
   player.settle('tail', { ok: true });
   assert.equal(player.state, 'input');
+  assert.equal(player.inVoiceTail, false);
   assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true }]);
 });
 
@@ -576,12 +579,25 @@ test('voice tail: text_complete that arrives early opens the input once the last
   play(player, 'early', SKIPPED);
   player.textComplete('early');
   assert.equal(player.state, 'revealing', 'unread text is never skipped');
+  assert.equal(player.inVoiceTail, true);
   clock.tick(500);
   render.calls.length = 0;
   player.advance();
   assert.equal(player.state, 'input');
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: false, voicePending: true }]);
+  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
   assert.ok(!render.calls.some(([name, on]) => name === 'thinking' && on === true), 'no dots in the voice tail');
+});
+
+test('voice tail: text_complete unlocks send immediately when the player is already editing', () => {
+  const { player, render } = setup();
+  play(player, 'editing', SKIPPED);
+  player.beginPlayerEdit();
+  assert.equal(player.state, 'input');
+  assert.equal(player.canSend, false);
+  player.textComplete('editing');
+  assert.equal(player.canSend, true);
+  assert.equal(player.inVoiceTail, true);
+  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
 });
 
 test('voice tail: without text_complete the dots stay until the reply settles', () => {

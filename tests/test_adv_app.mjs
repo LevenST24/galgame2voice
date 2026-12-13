@@ -2463,8 +2463,8 @@ test('settings preview, cancel, and save during a reply error keep the error box
   assert.equal(q('.adv-speech-view').classList.contains('is-hidden'), true);
   assert.equal(q('.adv-error-wrap').classList.contains('is-hidden'), false);
 });
-// r67 R6: the reply text is all in but the last line's voice is still being made.
-test('voice tail: the player can write the next message while the last voice is made, and send after it settles', async t => {
+// r67 R6 / v3.4: the reply text is all in while the last line's voice is still being made.
+test('voice tail: the player can write and send right away to skip tail voice, or keep the draft if it settles', async t => {
   const stream = fakeChatStream();
   const { app, controller } = mountConversationAdv(t, { settings: { advTextIntervalMs: 0 }, fetch: stream.fetch });
   assert.equal(controller.send('说两句'), true);
@@ -2479,22 +2479,39 @@ test('voice tail: the player can write the next message while the last voice is 
   assert.equal(app.player.state, 'input');
   const input = app.textbox.inputElement;
   const sendBtn = app.stage.stage.querySelector('.adv-player-send-btn');
-  assert.equal(sendBtn.disabled, true);
-  assert.equal(input.placeholder, '语音还在准备，可以先写下一句');
+  assert.equal(sendBtn.disabled, false, 'sending is enabled in the voice tail');
+  assert.equal(input.placeholder, '语音还在准备，可直接发送下一句（发送将跳过剩余语音）');
+  assert.equal(sendBtn.title, '发送并跳过剩余语音 (Enter)');
   input.value = '下一句先写好';
-  input.dispatchEvent({ type: 'keydown', key: 'Enter' });
-  assert.equal(stream.requests.length, 1, 'sending waits for the reply to settle');
 
+  // If the player waits and the reply settles before they send, the draft survives and normal chrome returns.
   await reply.onEnd('第一句', { message_id: 11, japanese: '一つ目', lines: [
     { index: 0, zh: '第一句', ja: '一つ目', emotion: 'gentle', act: {}, audio: { status: 'failed', chunks: [] } },
   ] });
   for (let i = 0; i < 10 && controller.busy; i++) await tick();
   assert.equal(controller.busy, false);
   assert.equal(sendBtn.disabled, false);
+  assert.equal(sendBtn.title, '发送 (Enter)');
   assert.equal(input.value, '下一句先写好', 'the draft survives the reply settling');
   input.dispatchEvent({ type: 'keydown', key: 'Enter' });
   await tick();
   assert.equal(stream.requests.length, 2);
+  assert.equal(stream.requests[1].interrupt_voice_tail, undefined, 'settled turn does not flag tail interrupt');
+
+  // Sending directly while in the voice tail interrupts Turn 2's tail and starts Turn 3 immediately.
+  const second = stream.requests[1];
+  await second.event('line', { index: 0, zh: '第二轮台词', ja: '二回目', emotion: 'gentle', act: {} });
+  await second.event('line_audio', { line: 0, status: 'failed', chunks: [] });
+  app.action('advance');
+  await second.event('progress', { stage: 'voice' });
+  assert.equal(app.player.state, 'input');
+  assert.equal(sendBtn.disabled, false);
+  input.value = '直接打断尾句发送';
+  input.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  await tick();
+  assert.equal(stream.requests.length, 3);
+  assert.equal(stream.requests[2].prompt, '直接打断尾句发送');
+  assert.equal(stream.requests[2].interrupt_voice_tail, true);
 });
 
 test('a reply finishing leaves focus alone in the embedded experience settings page', t => {

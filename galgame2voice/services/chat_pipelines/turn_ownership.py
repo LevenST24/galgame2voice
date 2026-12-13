@@ -18,6 +18,34 @@ class _TurnLock(asyncio.Lock):
         super().__init__()
         # Count reservations before scheduling stream lock acquisition as a task.
         self.requests = 0
+        self.owner_token: object | None = None
+        self.active_cancel_event: asyncio.Event | None = None
+        self.voice_tail_only = False
+        self.tail_interrupt_waiters = 0
+
+    def begin_owner(self, token: object, cancel_event: asyncio.Event) -> None:
+        self.owner_token = token
+        self.active_cancel_event = cancel_event
+        self.voice_tail_only = False
+
+    def mark_voice_tail(self, token: object) -> None:
+        if self.owner_token is not token:
+            return
+        self.voice_tail_only = True
+        if self.tail_interrupt_waiters > 0 and self.active_cancel_event is not None:
+            self.active_cancel_event.set()
+
+    def interrupt_if_voice_tail(self) -> bool:
+        if self.locked() and self.voice_tail_only and self.active_cancel_event is not None:
+            self.active_cancel_event.set()
+            return True
+        return False
+
+    def end_owner(self, token: object) -> None:
+        if self.owner_token is token:
+            self.owner_token = None
+            self.active_cancel_event = None
+            self.voice_tail_only = False
 
 
 def _turn_key(db_path, session_id):
@@ -39,36 +67,60 @@ def turn_in_progress(db_path, session_id) -> bool:
     return lock is not None and (lock.locked() or lock.requests > 0)
 
 
+def request_voice_tail_interrupt(db_path, session_id) -> bool:
+    """Stops the session's active turn only if its reply text is already complete and only voice remains."""
+    lock = _locks.get(_turn_key(db_path, session_id))
+    return lock.interrupt_if_voice_tail() if lock is not None else False
+
+
 def serialize_stream_turn(func):
     call_signature = signature(func)
 
     @wraps(func)
     async def wrapped(self, prompt, session_id="default", *args, **kwargs):
         bound = call_signature.bind(self, prompt, session_id, *args, **kwargs)
-        cancel_event = bound.arguments.get("cancel_event")
-        if cancel_event is not None and cancel_event.is_set():
+        caller_cancel_event = bound.arguments.get("cancel_event")
+        if caller_cancel_event is not None and caller_cancel_event.is_set():
             return
+        interrupt_voice_tail = bool(bound.arguments.get("interrupt_voice_tail", False))
         lock = _turn_lock(self.db_path, session_id)
         queued = lock.requests > 0
         lock.requests += 1
+        waiter_registered = False
+        if interrupt_voice_tail:
+            lock.tail_interrupt_waiters += 1
+            waiter_registered = True
+            lock.interrupt_if_voice_tail()
         acquire = asyncio.create_task(lock.acquire())
-        cancelled = asyncio.create_task(cancel_event.wait()) if cancel_event is not None else None
+        cancelled = asyncio.create_task(caller_cancel_event.wait()) if caller_cancel_event is not None else None
         tasks = (acquire, cancelled) if cancelled is not None else (acquire,)
         inner = None
+        owner_token: object | None = None
         try:
             while True:
                 done, _ = await asyncio.wait(tasks, timeout=_KEEPALIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
-                if cancelled in done or (cancel_event is not None and cancel_event.is_set()):
+                if cancelled in done or (caller_cancel_event is not None and caller_cancel_event.is_set()):
                     return
                 if acquire in done:
                     await acquire
                     break
                 # Keep-alive comments do not refresh the client's reply budget.
                 yield {"event": "progress", "data": {"stage": "queued"}}
-            inner = func(self, prompt, session_id, *args, _require_existing_session=queued, **kwargs)
+            if waiter_registered:
+                lock.tail_interrupt_waiters = max(0, lock.tail_interrupt_waiters - 1)
+                waiter_registered = False
+            owner_token = object()
+            effective_cancel_event = caller_cancel_event if caller_cancel_event is not None else asyncio.Event()
+            lock.begin_owner(owner_token, effective_cancel_event)
+            bound.arguments["cancel_event"] = effective_cancel_event
+            bound.arguments["_require_existing_session"] = queued
+            bound.arguments["_on_voice_tail"] = lambda: lock.mark_voice_tail(owner_token)
+            inner = func(*bound.args, **bound.kwargs)
             async for event in inner:
                 yield event
         finally:
+            if waiter_registered:
+                lock.tail_interrupt_waiters = max(0, lock.tail_interrupt_waiters - 1)
             try:
                 if inner is not None:
                     await await_protected(inner.aclose())
@@ -76,6 +128,8 @@ def serialize_stream_turn(func):
                 try:
                     await cancel_and_drain(tasks)
                 finally:
+                    if owner_token is not None:
+                        lock.end_owner(owner_token)
                     if acquire.done() and not acquire.cancelled() and acquire.exception() is None and acquire.result():
                         lock.release()
                     lock.requests -= 1

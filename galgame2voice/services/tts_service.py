@@ -6,6 +6,7 @@ sentence streaming, and the persistent TTS cache.
 
 import asyncio
 import logging
+import time
 import uuid
 from contextlib import aclosing
 from pathlib import Path
@@ -502,6 +503,7 @@ class TtsService:
 
             # A preceding bytes/file job may populate the shared cache while queued.
             async def _do_synth_file() -> tuple[str, Path, int]:
+                outcome["synth_started_at"] = time.perf_counter()
                 cached = await self.cache_manager.get_file(cache_key, record_miss=False)
                 if cached is not None:
                     await self._validate_queued_cache_identity(opts)
@@ -534,6 +536,7 @@ class TtsService:
         abandoned = False
         async def _do_ephemeral_file() -> tuple[str, Path, int]:
             nonlocal owned_file
+            outcome["synth_started_at"] = time.perf_counter()
             audio_bytes = await self.client.synthesize(text, options=opts)
             if abandoned:
                 raise asyncio.CancelledError()

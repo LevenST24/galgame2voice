@@ -50,6 +50,9 @@ export class StreamAudioController {
   constructor(options = {}) {
     this.crossFadeMs = options.crossFadeMs || 0.012; // 12ms micro-fade 消除瞬态爆音
     this.fetchTimeoutMs = options.fetchTimeoutMs || 15000;
+    this.now = typeof options.now === 'function'
+      ? options.now
+      : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
     this.ctx = null;
     this.masterGain = null;
@@ -201,7 +204,7 @@ export class StreamAudioController {
    * @param {Array<string|Object>} chunks
    * @param {Object} [options]
    * @param {string | null} [options.msgId]
-   * @param {(() => void) | null} [options.onStart] 首个切片进入排定播放时刻时触发一次
+   * @param {((info?: { fetchDecodeMs: number | null }) => void) | null} [options.onStart] 首个切片进入排定播放时刻时触发一次
    * @param {boolean} [options.cacheResult] 是否将下载的音频写入持久化 Cache Storage
    * @returns {Promise<'ended'|'interrupted'|'failed'|'timeout'|'network'|'blocked'>}
    * `'timeout'` 与 `'network'` 表示这次没有播出声音，且还不能确定文件已损坏或丢失。
@@ -319,6 +322,7 @@ export class StreamAudioController {
         blob,
         status: 'fetching',
         audioBuffer: null,
+        fetchDecodeMs: null,
       });
     }
 
@@ -373,6 +377,8 @@ export class StreamAudioController {
 
         source.start(startTime);
         if (typeof onStart === 'function' && !lineState.started && lineState.startTimer === null) {
+          const firstFetchDecodeMs = typeof head.fetchDecodeMs === 'number' && Number.isFinite(head.fetchDecodeMs)
+            ? head.fetchDecodeMs : null;
           const notifyStart = () => {
             lineState.startTimer = null;
             if (lineState.settled || self._linePlayState !== lineState) return;
@@ -386,7 +392,7 @@ export class StreamAudioController {
               return;
             }
             lineState.started = true;
-            try { onStart(); } catch (error) { console.error('Audio start notification failed:', error); }
+            try { onStart({ fetchDecodeMs: firstFetchDecodeMs }); } catch (error) { console.error('Audio start notification failed:', error); }
           };
           lineState.startTimer = setTimeout(notifyStart, Math.max(0, (startTime - /** @type {AudioContext} */ (ctx).currentTime) * 1000));
         }
@@ -419,11 +425,14 @@ export class StreamAudioController {
       (async () => {
         try {
           if (!ctx) throw new Error('Web Audio not supported');
+          const loadStartMs = self.now();
           const audioBuffer = await loadAudioBuffer(buffer => ctx.decodeAudioData(buffer), {
             url: item.url, blob: item.blob, cacheResult, signal: abortController.signal, timeoutMs: self.fetchTimeoutMs,
           });
+          const fetchDecodeMs = Math.max(0, Math.round(self.now() - loadStartMs));
 
           if (lineState.settled) return;
+          item.fetchDecodeMs = fetchDecodeMs;
           item.audioBuffer = audioBuffer;
           item.status = 'ready';
           scheduleLineNext();

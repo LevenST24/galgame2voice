@@ -24,7 +24,20 @@ const ART_DECODE_NOTICE = '立绘暂时无法显示，点击重试';
 
 export function formatTurnTimelineEntry(entry) {
   const fmt = v => (v != null && Number.isFinite(v) ? `${Math.round(v)}ms` : '--');
-  return `#${entry.turn_seq} 首字: ${fmt(entry.llm_first_token_ms)} | 首句切出: ${fmt(entry.first_sentence_parsed_ms)} | 首音就绪: ${fmt(entry.first_tts_ready_ms)} | 首音播放: ${fmt(entry.first_audio_play_ms)}`;
+  const base = `#${entry.turn_seq} 首字: ${fmt(entry.llm_first_token_ms)} | 首句切出: ${fmt(entry.first_sentence_parsed_ms)} | 首音就绪: ${fmt(entry.first_tts_ready_ms)} | 首音播放: ${fmt(entry.first_audio_play_ms)}`;
+  const hasGranular = (
+    (entry.first_tts_queue_wait_ms != null && Number.isFinite(entry.first_tts_queue_wait_ms))
+    || (entry.first_tts_synth_ms != null && Number.isFinite(entry.first_tts_synth_ms))
+    || typeof entry.first_tts_cached === 'boolean'
+    || (entry.first_audio_fetch_decode_ms != null && Number.isFinite(entry.first_audio_fetch_decode_ms))
+  );
+  if (!hasGranular) return base;
+  const cacheTag = entry.first_tts_cached === true
+    ? '(缓存)'
+    : entry.first_tts_cached === false
+      ? '(合成)'
+      : '';
+  return `${base} | 语音排队: ${fmt(entry.first_tts_queue_wait_ms)} | 语音生成: ${fmt(entry.first_tts_synth_ms)}${cacheTag} | 下载解码: ${fmt(entry.first_audio_fetch_decode_ms)}`;
 }
 
 function validAffectionLevel(value) {
@@ -92,6 +105,10 @@ export function mountAdv(dom, deps) {
         llm_first_token_ms: null,
         first_sentence_parsed_ms: null,
         first_tts_ready_ms: null,
+        first_tts_queue_wait_ms: null,
+        first_tts_synth_ms: null,
+        first_tts_cached: null,
+        first_audio_fetch_decode_ms: null,
         first_audio_play_ms: null,
         total_ms: null,
       };
@@ -149,11 +166,17 @@ export function mountAdv(dom, deps) {
     };
   };
   settings = pickSettings(deps.getSession()?.settings, DEFAULT_SESSION_SETTINGS);
+  const isVoiceTailNow = () => (typeof controller.inVoiceTail === 'boolean'
+    ? (controller.inVoiceTail && (controller.originId == null || controller.originId === (deps.getSession?.()?.id ?? sessionId)))
+    : Boolean(player?.inVoiceTail));
+  const canSendNow = () => (typeof controller.canSend === 'boolean'
+    ? controller.canSend
+    : (!controller.busy || Boolean(player?.inVoiceTail)));
   const textbox = createTextbox(stage.textbox, {
     clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen),
     onAdvance: () => action('advance'),
-    onSend: text => !controller.busy && controller.send(text),
+    onSend: text => canSendNow() && controller.send(text),
     onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
@@ -193,12 +216,15 @@ export function mountAdv(dom, deps) {
       const key = turnId;
       const sequence = ++voiceSequence;
       const turnForLine = activeTurn;
-      const handleStart = () => {
+      const handleStart = (info) => {
         if (turnForLine && turnForLine.first_audio_play_ms === null) {
           const playMs = Math.max(0, Math.round(clock.now() - turnForLine.startedAtMs));
           turnForLine.first_audio_play_ms = playMs;
           const entry = ensureActiveTurnEntry(turnForLine);
           entry.first_audio_play_ms = playMs;
+          if (info && typeof info.fetchDecodeMs === 'number' && Number.isFinite(info.fetchDecodeMs)) {
+            entry.first_audio_fetch_decode_ms = Math.max(0, Math.round(info.fetchDecodeMs));
+          }
           syncTelemetryPerfSummary();
         }
         onStart?.();
@@ -582,7 +608,7 @@ export function mountAdv(dom, deps) {
   }
   function syncControls() {
     if (!player.skip) temporarySkip = false;
-    textbox.setCanSend(!controller.busy);
+    textbox.setCanSend(canSendNow(), { voicePending: isVoiceTailNow() });
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
     const voiceOn = Boolean(deps.voiceEnabled?.());
@@ -843,7 +869,7 @@ export function mountAdv(dom, deps) {
         temporarySkip = false;
         if (player.skip) { player.setSkip(false); restoreSprite(); }
         player.setAuto(false);
-        textbox.prepareInput({ canSend: !controller.busy });
+        textbox.prepareInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() });
         syncControls();
         break;
       case 'voice_mode': deps.toggleVoice?.(); if (!deps.voiceEnabled?.()) stopStageReplay(); backlog?.stopReplay(); update(); break;
@@ -1132,7 +1158,7 @@ export function mountAdv(dom, deps) {
     idleErrorShown = false;
     player.startTurn(idle); player.settle(idle, { ok: true });
     if (demoMode) textbox.clearDemoEnd();
-    else textbox.enterInput({ canSend: !controller.busy });
+    else textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() });
     return idle;
   }
   // A question that got no reply stays open: offer 重新发送 again whenever the
@@ -1185,7 +1211,9 @@ export function mountAdv(dom, deps) {
     if (!event.retryOf) textbox.setDraft('');
     textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
-    player.startTurn(turnId); stopStageReplay({ fadeMs: 0 }); syncControls();
+    player.startTurn(turnId); stopStageReplay({ fadeMs: 0 });
+    if (audio?.isPlaying) voice.stop({ fadeMs: 0 });
+    syncControls();
     // Sending hides the input or removes the retry button that had focus. Focus
     // then falls to the page body, where Space, Enter and Esc never reach the
     // stage's shortcuts, so hand it to the stage unless an overlay holds it.
@@ -1227,7 +1255,10 @@ export function mountAdv(dom, deps) {
     }
   }));
   disposers.push(controller.on('text_complete', event => {
-    if (event.messageId === turnId && deps.getSession()?.id === sessionId) player.textComplete(turnId);
+    if (event.messageId === turnId && deps.getSession()?.id === sessionId) {
+      player.textComplete(turnId);
+      syncControls();
+    }
   }));
   disposers.push(controller.on('line_audio', event => {
     if (event.messageId === turnId && deps.getSession()?.id === sessionId) player.setLineAudio(turnId, event.line, event);
@@ -1243,7 +1274,7 @@ export function mountAdv(dom, deps) {
         ++affectionRevision; affectionRequest?.abort(); affectionLevel = level;
       }
     }
-    if (!turnId) { if (!demoMode) textbox.enterInput({ canSend: !controller.busy }); syncControls(); return; }
+    if (!turnId) { if (!demoMode) textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() }); syncControls(); return; }
     storedTurnId = event.message?.id ?? null;
     const hasContent = msg => Boolean(msg?.content?.trim() || msg?.japanese?.trim() ||
       msg?.lines?.some(l => l.zh?.trim() || l.ja?.trim()));
@@ -1265,11 +1296,23 @@ export function mountAdv(dom, deps) {
         const ttft = marks.llm_first_token ?? telemetry.t1_ttft_ms;
         const firstSentence = marks.first_sentence_parsed ?? telemetry.t2_first_sentence_ms;
         const firstTtsReady = marks.first_tts_ready ?? telemetry.t5_app_ttfa_ms;
+        const queueWait = marks.first_tts_queue_wait_ms ?? telemetry.first_tts_queue_wait_ms;
+        const ttsSynth = marks.first_tts_synth_ms ?? telemetry.first_tts_synth_ms;
+        const ttsCached = typeof telemetry.first_tts_cached === 'boolean'
+          ? telemetry.first_tts_cached
+          : (typeof marks.first_tts_cached === 'boolean' ? marks.first_tts_cached : null);
         const total = telemetry.total_ms ?? event.meta.latencyMs;
-        if (ttft != null) entry.llm_first_token_ms = Math.round(Number(ttft));
-        if (firstSentence != null) entry.first_sentence_parsed_ms = Math.round(Number(firstSentence));
-        if (firstTtsReady != null) entry.first_tts_ready_ms = Math.round(Number(firstTtsReady));
-        if (total != null) entry.total_ms = Math.round(Number(total));
+        const roundMs = v => {
+          const n = Number(v);
+          return v != null && Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+        };
+        if (ttft != null) entry.llm_first_token_ms = roundMs(ttft);
+        if (firstSentence != null) entry.first_sentence_parsed_ms = roundMs(firstSentence);
+        if (firstTtsReady != null) entry.first_tts_ready_ms = roundMs(firstTtsReady);
+        if (queueWait != null) entry.first_tts_queue_wait_ms = roundMs(queueWait);
+        if (ttsSynth != null) entry.first_tts_synth_ms = roundMs(ttsSynth);
+        if (ttsCached !== null) entry.first_tts_cached = ttsCached;
+        if (total != null) entry.total_ms = roundMs(total);
         syncTelemetryPerfSummary();
       }
     }

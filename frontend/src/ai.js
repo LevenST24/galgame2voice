@@ -65,7 +65,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, interruptVoiceTail = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -230,6 +230,8 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
   if (preset) body.preset = preset;
   // 只有「重新发送」才让服务端回答那条没有回复的提问；同样文字的新消息是新提问。
   if (resend) body.resend = true;
+  // 上一轮正文已完整生成、仅剩尾句语音时，通知后端收束上一轮尾句合成再衔接本轮。
+  if (interruptVoiceTail) body.interrupt_voice_tail = true;
 
   (async () => {
     try {

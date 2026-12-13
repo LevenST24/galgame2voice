@@ -19,7 +19,7 @@ import asyncio
 import logging
 from pathlib import Path
 import time
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, Callable
 
 import aiosqlite
 from anyio import CancelScope
@@ -371,7 +371,9 @@ class ChatService:
         outfit: str | None = None,
         retry_of_message_id: int | None = None,
         resend: bool = False,
+        interrupt_voice_tail: bool = False,
         _require_existing_session: bool = False,
+        _on_voice_tail: Callable[[], None] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
         Asynchronously streams bilingual SSE events:
@@ -483,6 +485,7 @@ class ChatService:
                 on_turn_kept=lambda: self._spawn_background(
                     self._extract_memory_safe(user_id, profile_id, prompt, getattr(user_msg, "id", 0))
                 ),
+                on_voice_tail=_on_voice_tail,
             )
 
             stream_iter = coordinator.stream()

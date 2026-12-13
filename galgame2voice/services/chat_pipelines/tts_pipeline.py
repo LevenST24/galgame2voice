@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from galgame2voice.services.tts_options import resolve_default_text_split_method
@@ -117,6 +118,8 @@ class TtsStreamPipeline:
         chunk_index: int,
         options: dict[str, Any],
         profiler: ChatTurnProfiler | None = None,
+        *,
+        enqueued_at: float | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
         """
         Synthesizes a single vocal sentence chunk.
@@ -124,11 +127,12 @@ class TtsStreamPipeline:
             (chunk_data, None) on success
             (None, error_str) on failure
         """
+        t_dispatch = time.perf_counter()
         if profiler:
             profiler.record_tts_dispatch(chunk_index)
             options["profiler"] = profiler
 
-        cache_outcome: dict[str, bool] = {}
+        cache_outcome: dict[str, Any] = {}
         try:
             synthesis = asyncio.create_task(self.tts_service.synthesize_to_file(
                 sentence,
@@ -142,9 +146,27 @@ class TtsStreamPipeline:
                 audio_url, local_path, _ = synthesis.result()
             finally:
                 await cancel_and_drain((synthesis,))
+            t_done = time.perf_counter()
             is_cached = cache_outcome.get("cached") is True
+            raw_synth_start = cache_outcome.get("synth_started_at")
+            t_synth_start = (
+                float(raw_synth_start)
+                if isinstance(raw_synth_start, (int, float)) and raw_synth_start >= t_dispatch
+                else t_dispatch
+            )
+            queue_wait_ms = (
+                max(0.0, (t_synth_start - enqueued_at) * 1000.0)
+                if enqueued_at is not None
+                else max(0.0, (t_synth_start - t_dispatch) * 1000.0)
+            )
+            synth_ms = max(0.0, (t_done - t_synth_start) * 1000.0)
             if profiler:
-                profiler.record_tts_inference(chunk_index, cached=is_cached)
+                profiler.record_tts_inference(
+                    chunk_index,
+                    cached=is_cached,
+                    queue_wait_ms=queue_wait_ms,
+                    synth_ms=synth_ms,
+                )
                 profiler.record_first_audio()
 
             chunk_data = {
