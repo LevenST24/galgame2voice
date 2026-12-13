@@ -888,7 +888,16 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       }
     }
     const switched = id === state.activeId && state.sessions.some((item) => item.id !== id);
+    const wasLast = !state.sessions.some((item) => item.id !== id);
     deleteSession(id);
+    const starter = wasLast ? getActive() : null;
+    if (starter && sess?.settings) {
+      // The starter chat that replaces the last one keeps 聊天体验, as 新对话 does.
+      for (const field of CONFIG_PANEL_FIELDS) {
+        if (field !== 'advOutfit' && sess.settings[field] !== undefined) starter.settings[field] = sess.settings[field];
+      }
+      saveState();
+    }
     fullRender();
     const active = getActive();
     ensureSessionVoice(active);
