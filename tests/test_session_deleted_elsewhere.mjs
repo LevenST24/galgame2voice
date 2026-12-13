@@ -97,6 +97,22 @@ test('a chat deleted on another device is dropped, a chat only this browser has 
   assert.deepEqual(JSON.parse(storage.get(KEY)).sessions.map(s => s.id).sort(), ['s_kept', 's_only_here']);
 });
 
+test('when the open chat was deleted on another device, the chat used most recently opens next', async (t) => {
+  // Stored in the order of the last sync; since then the player chatted in s_recent, then in s_deleted.
+  const older = localSession('s_older', '昨天的对话', 1);
+  const deleted = localSession('s_deleted', '在手机上删掉的对话', 3);
+  const recent = { ...localSession('s_recent', '刚才聊过的对话', 5), updatedAt: T + 500_000 };
+  await boot(t, {
+    sessions: [older, deleted, recent], activeId: 's_deleted',
+    server: {
+      sessions: [{ ...serverRow(recent), updated_at: '2025-11-24 00:08:20' }, serverRow(older)],
+      deleted: ['s_deleted'],
+    },
+  });
+
+  assert.equal(state.activeId, 's_recent');
+});
+
 test('sending into a chat another tab deleted says so, leaves no unanswered question and keeps the typed text', async (t) => {
   const chat = localSession('s_x', '和芳乃的旧对话', 1);
   const other = localSession('s_y', '另一段对话', 3);
