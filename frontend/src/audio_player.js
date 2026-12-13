@@ -16,6 +16,27 @@ import { withAudioDeadline } from './audio_request.js';
 /** @param {string} [state] */
 const isContextHalted = state => state === 'suspended' || state === 'interrupted';
 
+/**
+ * 页面可见时立即返回；被隐藏时等到页面回来，或等到这句被取消。
+ * @param {AbortSignal} signal
+ * @returns {Promise<void>}
+ */
+function waitUntilVisible(signal) {
+  if (typeof document === 'undefined' || !document.hidden || signal.aborted || !document.addEventListener) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      document.removeEventListener('visibilitychange', onChange);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const onChange = () => { if (!document.hidden) done(); };
+    document.addEventListener('visibilitychange', onChange);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
 // 整句没有开声时，只有确认丢失或损坏才返回 'failed'。超时和连接问题下次还能再点。
 function loadFailureOutcome(errors) {
   const confirmed = errors.some(error =>
@@ -263,6 +284,12 @@ export class StreamAudioController {
     // Register ownership before the first await. A stop/session change must
     // cancel preparation even while the browser is waiting for an audio gesture.
     if (isContextHalted(ctx.state) && !this.isPaused) {
+      // iOS will not wake audio while the screen is off or another app is in front, which is no
+      // refusal: wait for the page to come back rather than skip the line and blame the browser.
+      if (typeof document !== 'undefined' && document.hidden) {
+        await waitUntilVisible(abortController.signal);
+        if (lineState.settled) return linePromise;
+      }
       try {
         await withAudioDeadline(() => ctx.resume(), { signal: abortController.signal, timeoutMs: 1500 });
       } catch (_) {}
