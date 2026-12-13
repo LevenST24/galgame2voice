@@ -92,6 +92,20 @@
 .adv-stage.is-home .adv-layer-overlay > :not(.adv-title-screen):not(.adv-config-overlay) { opacity: 0; visibility: hidden; pointer-events: none; }
 .adv-stage:not(.is-home) .adv-layer-quickmenu,
 .adv-stage:not(.is-home) .adv-layer-quickmenu * { visibility: visible; }
+/* A phone held upright fits the 16:9 stage into a strip about 220px tall, which cut the first-run steps off
+   below it. First run there gets its own full-screen, scrollable column; the desktop 16:9 layout is unchanged. */
+@media (orientation: portrait) {
+  .adv-title-screen.is-first {
+    --u: min(calc(100vw / 760), 1.2px);
+    position: fixed; inset: 0; display: flex; flex-direction: column; gap: calc(48 * var(--u));
+    padding: calc(34 * var(--u)) calc(40 * var(--u)) max(calc(60 * var(--u)), env(safe-area-inset-bottom));
+    overflow-y: auto; overscroll-behavior: contain; background: #0a0c14;
+  }
+  .adv-title-screen.is-first .home-topbar, .adv-title-screen.is-first .home-excerpt, .adv-title-screen.is-first .home-recents {
+    position: relative; inset: auto; width: auto; max-height: none; flex: none;
+  }
+  .adv-title-screen.is-first .home-recents { flex-wrap: wrap; }
+}
 @media (prefers-reduced-motion: reduce) {
   .adv-stage .adv-layer-sprite, .adv-stage .adv-layer-fx, .adv-stage .adv-layer-textbox, .adv-stage .adv-layer-quickmenu { transition: none !important; }
   /* styles.css gives every element a 0.01ms transition here; the input would then still inherit
