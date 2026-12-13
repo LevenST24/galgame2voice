@@ -199,7 +199,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const signature = JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
       isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone,
       canReplayLine(session?.excerpt?.line, session?.excerpt, actions.voiceEnabled?.() ?? true, now().getTime())]);
-    if (!force && rendered === signature) return;
+    if (!force && rendered === signature) {
+      // Same page: only the time label moves on (今天 becomes 昨天 after midnight).
+      const time = pane.querySelector('.home-time');
+      if (time && session) time.textContent = ` · ${formatHomeTime(session.updatedAt, now())}`;
+      return;
+    }
     rendered = signature;
     pane.classList.toggle('is-reading', mode === 'home' && !firstUse);
     const hadFocus = pane.contains(doc.activeElement);
@@ -385,7 +390,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       const text = el('span', 'home-recent-text');
       add(text, el('b', '', session.characterName || session.title));
       if (chatTitle(session)) text.appendChild(el('span', 'home-recent-title', chatTitle(session)));
-      text.appendChild(el('span', '', formatHomeTime(session.updatedAt, now())));
+      text.appendChild(el('span', 'home-recent-time', formatHomeTime(session.updatedAt, now())));
       button.replaceChildren(avatar, text); recents.appendChild(button);
       updateAvatar(avatar, session);
     }
@@ -486,7 +491,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       if (recents.dataset.key !== recentKey) { recents.dataset.key = recentKey; renderRecents(); }
       else for (const button of recents.querySelectorAll('.home-recent')) {
         const session = sessions.find(s => s.id === button.dataset.session);
-        if (session) updateAvatar(button.querySelector('.home-avatar'), session);
+        if (!session) continue;
+        updateAvatar(button.querySelector('.home-avatar'), session);
+        const time = button.querySelector('.home-recent-time');
+        if (time) time.textContent = formatHomeTime(session.updatedAt, now());
       }
     };
     const syncGrid = () => {
