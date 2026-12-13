@@ -150,7 +150,10 @@ export function isStarterGreeting(message) {
 function refreshLegacyGreeting(session) {
   if (!session || !Array.isArray(session.messages) || session.messages.length === 0) return session;
   const firstAssistant = session.messages.find((m) => m && m.role === 'assistant');
-  if (firstAssistant && LEGACY_GREETINGS.includes(firstAssistant.content)) {
+  // Only the browser's own starter line. A database row keeps its stored text, or the
+  // backup export would no longer find it on the server and copy the whole chat.
+  if (firstAssistant && LEGACY_GREETINGS.includes(firstAssistant.content)
+    && !firstAssistant.serverMessageId && !/^m_\d+$/.test(firstAssistant.id || '')) {
     firstAssistant.content = GREETING;
   }
   return session;
