@@ -203,8 +203,23 @@ async def _purge_unlinked_cache_entries(conn: aiosqlite.Connection, unlinked_key
             )
 
 
+async def _flush_pending_cache_touches() -> None:
+    """Write buffered cache hits to SQLite so LRU eviction sees clips played seconds ago."""
+    from galgame2voice.services import tts_cache_manager as cache_mod
+
+    managers = set(cache_mod._tts_cache_managers.values())
+    if cache_mod._tts_cache_manager_instance is not None:
+        managers.add(cache_mod._tts_cache_manager_instance)
+    for manager in managers:
+        try:
+            await manager._flush_dirty_touches()
+        except Exception as exc:
+            logger.debug("Failed flushing cache access times before cleanup: %s", exc)
+
+
 async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
     """Executes a single cycle of audio retention and LRU cache eviction."""
+    await _flush_pending_cache_touches()
     db_getter = _resolve_get_db()
     protected_audio_names: set[str] = set()
     active_cache_keys: set[str] | None = None
