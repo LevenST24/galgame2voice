@@ -125,6 +125,22 @@ export function initSessionBackup({
       const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload) }, { timeoutMs: 60000 });
       forgetDeletedSessions(incoming.sessions.map(session => session.id));
+      // The file names messages by the other database's row ids: swap in the rows this one saved,
+      // as a chat put back from another install does, so regenerated voice lines are saved here.
+      for (const session of incoming.sessions) {
+        const sent = session.messages.filter(message => !isStarterGreeting(message));
+        const ids = response?.message_ids?.[session.id];
+        if (!Array.isArray(ids) || ids.length !== sent.length) continue;
+        sent.forEach((message, i) => {
+          if (/^m_\d+$/.test(message.id)) message.id = `m_${ids[i]}`;
+          message.serverMessageId = ids[i];
+          delete message.serverUserMessageId;
+          delete message.turnConflict;
+        });
+        session.hasServerMessages = sent.some(message => message.role === 'user');
+        session.hasMoreHistory = false;
+        session.oldestMessageId = ids[0] ?? null;
+      }
       const result = applySessionImport(incoming, response?.restored_sessions);
       onImport?.();
       const toastMessage = result.restoredCount === result.count
