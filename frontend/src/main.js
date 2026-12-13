@@ -358,6 +358,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // Set while the page re-reads the server after the player comes back to it.
   /** @type {Promise<unknown> | null} */
   let returnRefresh = null;
+  // Set when the player came back while a reply or an editor was open, so the re-read was put off.
+  let missedReturnRefresh = false;
+  /** @type {() => Promise<unknown> | null} */
+  let refreshBeforeSessionSave = () => returnRefresh;
   const sessionsBehindServer = new Set();
   /** @type {ReturnType<typeof mountAdv> | null} */
   let advApp = null;
@@ -464,8 +468,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             confirmation.catch(error => showToast(`当前页面已应用显示设置，但本机服务尚未确认保存：${error.message}`, 'error'));
           };
           // A save now would cancel the return refresh and post this page's old copy of the session.
-          if (returnRefresh) {
-            const later = returnRefresh.then(() => {
+          const pendingRefresh = refreshBeforeSessionSave();
+          if (pendingRefresh) {
+            const later = pendingRefresh.then(() => {
               const result = apply();
               updateControls();
               return result;
@@ -1057,7 +1062,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
-    waitForSessionRefresh: () => returnRefresh,
+    waitForSessionRefresh: () => refreshBeforeSessionSave(),
   });
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
@@ -1387,15 +1392,26 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const RETURN_REFRESH_AFTER_MS = 5000;
   let awaySince = document.visibilityState === 'hidden' ? Date.now() : 0;
   const leavePage = () => { if (!awaySince) awaySince = Date.now(); };
+  const startReturnRefresh = () => {
+    missedReturnRefresh = false;
+    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
+      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
+    returnRefresh = refresh;
+  };
   const returnToPage = () => {
     const away = awaySince ? Date.now() - awaySince : 0;
     awaySince = 0;
     if (away < RETURN_REFRESH_AFTER_MS || returnRefresh || homeStarting || sessionSyncInFlight) return;
-    // A reply in progress, an open editor or another tab of this browser keeps its own handling.
-    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen || storageChangedByAnotherPage()) return;
-    const refresh = syncSessionsFromBackend({ fromReturn: true }).catch(() => false)
-      .finally(() => { if (returnRefresh === refresh) returnRefresh = null; });
-    returnRefresh = refresh;
+    if (storageChangedByAnotherPage()) return;
+    // A reply in progress or an open editor keeps its own handling; the re-read still has to run
+    // before the next save, or that save posts this page's old copy of every setting.
+    if (conversation.busy || hasOpenModal() || advApp?.configPanel.isOpen) { missedReturnRefresh = true; return; }
+    startReturnRefresh();
+  };
+  refreshBeforeSessionSave = () => {
+    if (missedReturnRefresh && !returnRefresh && !homeStarting && !sessionSyncInFlight
+        && !conversation.busy && !storageChangedByAnotherPage()) startReturnRefresh();
+    return returnRefresh;
   };
   document.addEventListener?.('visibilitychange', () => {
     if (document.visibilityState === 'hidden') leavePage();
