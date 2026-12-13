@@ -48,10 +48,12 @@ export const BG_NONE = 'none';
  */
 export function effectiveBackgroundKey(stored, { list, works, work } = {}) {
   if (stored === BG_NONE) return '';
-  // Bare ids saved before per-work packs fall back to auto, like an empty value.
-  if (typeof stored === 'string' && stored.includes('/')) return stored;
-  if (!work) return '';
   const items = Array.isArray(list) ? list : [];
+  // Bare ids saved before per-work packs fall back to auto, like an empty value. So does a key
+  // the loaded list no longer has (its background was deleted or renamed on disk).
+  if (typeof stored === 'string' && stored.includes('/') &&
+    (!items.length || items.some(item => item?.key === stored))) return stored;
+  if (!work) return '';
   const declared = (Array.isArray(works) ? works : []).find(entry => entry?.id === work)?.default;
   if (typeof declared === 'string' && items.some(item => item?.key === declared)) return declared;
   return items.find(item => item?.work === work && typeof item.key === 'string')?.key || '';
