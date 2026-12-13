@@ -29,8 +29,8 @@ try {
   for(let i=0;i<20&&settings.hasProviderReadError();i++)await wait();
   if(settings.hasProviderReadError())throw new Error('Provider retry did not recover');
   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait();
-  for(let i=0;i<20&&!pill()?.textContent.includes('对话 可用');i++)await wait();
-  if(!pill()?.textContent.includes('对话 可用'))throw new Error('Home status did not recover');
+  for(let i=0;i<20&&!pill()?.textContent.includes('对话 已配置');i++)await wait();
+  if(!pill()?.textContent.includes('对话 已配置'))throw new Error('Home status did not recover');
   if(!document.querySelector('.home-quote')?.textContent.includes('这段记录会保留'))throw new Error('History changed during retry');
   state.ok=true;
 }catch(error){state.error=String(error.stack||error);}

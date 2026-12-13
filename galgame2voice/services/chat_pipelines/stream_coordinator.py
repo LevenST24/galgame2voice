@@ -551,7 +551,12 @@ class StreamCoordinator:
         """Publish one whole-reply line once its text is final, before TTS returns."""
         if run.lines or (not zh.strip() and not ja.strip()):
             return False
-        return await self._publish_line(run, make_line(0, zh, ja, emotion))
+        line = make_line(0, zh, ja, emotion)
+        # The voice reads the whole reply with its declared emotion; a keyword in the text
+        # (ありがとう) must not put a different face on the portrait.
+        if run.parser.tts_emotion:
+            line["emotion"] = run.parser.tts_emotion
+        return await self._publish_line(run, line)
 
     async def _bind_fallback_chunks(self, run: _StreamRun) -> None:
         """Attach every whole-reply TTS chunk to presentation line 0."""
