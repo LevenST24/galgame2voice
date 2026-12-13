@@ -214,9 +214,9 @@ _PREFERENCE_ABOUT_THE_CHARACTER = frozenset({"你", "您"})
 _BA_DRINK_BEFORE_JIU = "红啤白米清洋黄果喝美烈烧药料"
 _BA_PLACE = ("咖啡吧", "茶吧", "书吧", "水吧", "氧吧", "清吧", "迪吧", "冰吧")
 _BA_PLACE_BOUNDARY = "去到来在进的家个"
-# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫. Only these adverbs, at
-# most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
-_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|也|还){1,2})"
+# 我现在最喜欢绿茶 / 我还是不喜欢猫 / 我也讨厌香菜 / 我其实一直喜欢猫 / 我已经不喜欢猫了. Only these
+# adverbs, at most two: a wider gap (我可能喜欢, 我才不喜欢) would store a like the player did not state.
+_PREFERENCE_ADVERB = r"(?:(?:现在|还是|其实|一直|已经|也|还){1,2})"
 # 我好喜欢你 / 我非常喜欢猫 / 我真的很讨厌香菜 / 我有点喜欢猫: how much, not whether.
 _PREFERENCE_DEGREE = r"(?:最|真的很|真的|好|很|非常|特别|超级|超|挺|蛮|真|有点|有一点|有些)"
 # 我爱吃草莓 / 我不爱喝咖啡: 爱 before what one does with the thing. 爱 alone stays out,
@@ -236,8 +236,9 @@ _LIKE_TRIGGER = (
     + r"|我超爱|我的爱好是|我平时喜欢" + _LIKE_COMPLEMENT + r")"
 )
 # 我不太喜欢猫 / 我不是很喜欢香菜 / 我一点也不喜欢: a softer or stronger 不, still a dislike.
+# 我不再喜欢猫了 / 我再也不喜欢猫了: no longer, the usual way to take back a like.
 # 我不是不喜欢 says the opposite and matches none of these.
-_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不)"
+_NOT_MUCH = r"(?:不太|不怎么|不是很|不是太|不大|一点也不|一点都不|并不|不再|再也不|不)"
 _DISLIKE_TRIGGER = (
     r"(?:我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"喜欢"
     + r"|我" + _PREFERENCE_ADVERB + r"?" + _PREFERENCE_DEGREE + r"?" + _NOT_MUCH + r"爱" + _LOVE_TO
