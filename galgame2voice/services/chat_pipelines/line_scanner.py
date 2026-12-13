@@ -542,11 +542,11 @@ class LineScanner:
         if self._feed_think_tag_outside_string(c):
             self._reset_on_orphan_close(emitted_lines)
             return
-        if c == "{" and self._after_flat_line_root and not self.trailing_text.strip(" \t\r\n,"):
+        if c == "{" and self._after_flat_line_root and not self.trailing_text.strip(" \t\r\n,，"):
             self.trailing_text = ""
             self._enter_root_object()
             return
-        if c == "[" and self._after_tts_root and not self.trailing_text.strip(" \t\r\n,"):
+        if c == "[" and self._after_tts_root and not self.trailing_text.strip(" \t\r\n,，"):
             self.trailing_text = ""
             self._after_flat_line_root = False
             self._after_tts_root = False
@@ -810,7 +810,7 @@ class LineScanner:
         if self._in_gap_comment:
             self._in_gap_comment = c not in "\r\n"
             return
-        if c.isspace() or c == ",":
+        if c.isspace() or c in ",，":
             return
         if c == "/":
             # {...}, // 打招呼 — a note after a line, not a line of its own.
