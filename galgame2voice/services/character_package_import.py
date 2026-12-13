@@ -297,7 +297,30 @@ def _choose_zip_name_encoding(zf: zipfile.ZipFile) -> str:
     for enc in ("cp932", "cp950"):
         if enc in decoded and (enc_score := matches(decoded[enc])) > score:
             best, score = enc, enc_score
+    # A tie (say ASCII clip names under a Japanese folder name): Japanese bytes read as GBK land outside
+    # GB2312's common characters, and GBK hanzi read as cp932 turn into half-width katakana.
+    if (
+        best == "gb18030"
+        and "cp932" in decoded
+        and matches(decoded["cp932"]) == score
+        and not _plausible_gbk(decoded.get("gb18030"))
+        and not any("\uff61" <= ch <= "\uff9f" for name in decoded["cp932"] for ch in name)
+    ):
+        return "cp932"
     return best
+
+
+def _plausible_gbk(names: list[str] | None) -> bool:
+    if names is None:
+        return False
+    for name in names:
+        for ch in name:
+            if ord(ch) >= 0x80:
+                try:
+                    ch.encode("gb2312")
+                except UnicodeEncodeError:
+                    return False
+    return True
 
 
 def _decode_zip_member_name(info: zipfile.ZipInfo, encoding: str = "gb18030") -> str:
