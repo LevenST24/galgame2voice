@@ -133,6 +133,36 @@ def retry_wait_outlasts_page(retry_after: float | None, total_wait_s: float) -> 
     return (retry_after is not None and retry_after > MAX_RETRY_AFTER_WAIT_S) or total_wait_s > MAX_TOTAL_RETRY_WAIT_S
 
 
+def _is_typed_part(part: Any, part_type: str) -> bool:
+    return isinstance(part, dict) and part.get("type") == part_type
+
+
+def content_text(content: Any) -> str:
+    """Reply text of an OpenAI-compatible message or delta ``content``.
+
+    Mistral's reasoning models (Magistral) send ``content`` as a list of typed parts and put
+    their thinking in ``{"type": "thinking"}`` parts; only the ``{"type": "text"}`` parts are
+    the reply.
+    """
+    if isinstance(content, list):
+        return "".join(
+            part["text"] for part in content if _is_typed_part(part, "text") and isinstance(part.get("text"), str)
+        )
+    return str(content)
+
+
+def _has_thinking_part(content: Any) -> bool:
+    if not isinstance(content, list):
+        return False
+    for part in content:
+        if not _is_typed_part(part, "thinking"):
+            continue
+        thinking = part.get("thinking")
+        if _has_reasoning_text(thinking) or (isinstance(thinking, list) and _has_reasoning_text(content_text(thinking))):
+            return True
+    return False
+
+
 def extract_stream_token(chunk: dict[str, Any]) -> str | None:
     """
     Extracts delta text token from raw OpenAI or Anthropic streaming SSE JSON chunks.
@@ -167,7 +197,7 @@ def extract_stream_token(chunk: dict[str, Any]) -> str | None:
             if isinstance(delta, dict):
                 content = delta.get("content")
                 if content is not None:
-                    return str(content)
+                    return content_text(content)
             if "text" in first and isinstance(first["text"], str):
                 return first["text"]
 
@@ -202,7 +232,9 @@ def _progress_stage(chunk: dict[str, Any]) -> str | None:
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         delta = choices[0].get("delta")
         if isinstance(delta, dict) and (
-            _has_reasoning_text(delta.get("reasoning_content")) or _has_reasoning_text(delta.get("reasoning"))
+            _has_reasoning_text(delta.get("reasoning_content"))
+            or _has_reasoning_text(delta.get("reasoning"))
+            or _has_thinking_part(delta.get("content"))
         ):
             return "thinking"
     if chunk.get("type") == "content_block_delta":
