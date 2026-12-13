@@ -306,6 +306,11 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     return value or None
 
 
+# 以前我是老师 / 小时候我讨厌青椒 / 曾经我喜欢猫: a time word before 我 in the same clause makes it a
+# past statement, like 我以前是老师, so it is not remembered as how the player is now.
+_PAST_TIME_BEFORE_WO = ("以前", "小时候", "曾经", "过去", "从前", "之前", "以往")
+
+
 _PROMISE_KEPT_TRIGGER_WORDS = ("这周末一起", "下周末一起", "周末一起", "下次一定要", "下次一起", "改天一起", "以后一起")
 _PROMISE_KEPT_TRIGGERS = "|".join(w.replace("一起", "一起(?!床)") for w in _PROMISE_KEPT_TRIGGER_WORDS)
 _PROMISE_NEGATIONS = ("不", "没", "别", "如果", "要是", "只要", "先")
@@ -492,6 +497,10 @@ class MemoryService:
         raw_val = match.group(1).strip()
         if not raw_val:
             return None
+        if pat["category"] != "promise":
+            clause_before = _RE_CLAUSE_BREAK.split(text[:match.start()])[-1]
+            if clause_before.endswith(_PAST_TIME_BEFORE_WO):
+                return None
 
         max_len = 20 if pat["category"] in ("nickname", "identity") else 50
         sanitized_val = self.sanitize_fact_value(raw_val, max_len=max_len)
