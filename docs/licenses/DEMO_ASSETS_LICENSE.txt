@@ -1,0 +1,57 @@
+===============================================================================
+Galgame2Voice Built-in Offline Demo Assets — License & Attribution Notice
+===============================================================================
+
+The files under `frontend/public/demo/` (and their deployed copies under
+`galgame2voice/static/demo/`) are built-in placeholder assets created for
+Galgame2Voice's offline demo mode. They contain NO third-party game, anime,
+or commercial character assets.
+
+-------------------------------------------------------------------------------
+1. Original Placeholder Images (sprites/*.webp, bg.webp)
+-------------------------------------------------------------------------------
+- Character sprites (`sprites/gentle.webp`, `sprites/happy.webp`,
+  `sprites/shy.webp`, `sprites/tsundere.webp`, `sprites/cool.webp`) depicting
+  the original demo character "Sumikawa Shiori" (澄川 栞), and the seaside
+  sunset background (`bg.webp`), were generated using an AI image generation
+  tool specifically for this project and post-processed with Python
+  (`scripts/tools/build_demo_assets.py`).
+- They do not depict, imitate, or derive from any existing commercial game,
+  anime, or third-party character.
+- Provided with Galgame2Voice under the MIT License (see `LICENSE`).
+
+-------------------------------------------------------------------------------
+2. Synthesized Japanese Demo Audio (audio/00.mp3 - audio/07.mp3)
+-------------------------------------------------------------------------------
+- These 8 mono MP3 voice clips were synthesized using the HTS Voice "Mei"
+  (`mei_normal.htsvoice`) distributed with `pyopenjtalk-plus`:
+
+    HTS Voice "Mei"
+    released by MMDAgent Project Team
+    http://www.mmdagent.jp/
+    Copyright (c) 2009-2013  Nagoya Institute of Technology
+                             Department of Computer Science
+
+- License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+  https://creativecommons.org/licenses/by/3.0/
+  Full summary from the upstream `LICENSE_mei_normal.htsvoice`:
+    * You are free to Share (copy, distribute and transmit the work) and
+      Remix (adapt the work) under the condition of Attribution.
+    * Attribution must not suggest that the MMDAgent Project Team or
+      Nagoya Institute of Technology endorses Galgame2Voice or your use
+      of these files.
+
+- Build-time synthesis tooling and dictionaries (not bundled in the app;
+  listed here for provenance):
+    * pyopenjtalk / pyopenjtalk-plus:
+      MIT License — Copyright (c) 2018 Ryuichi Yamamoto
+    * The Japanese TTS System "Open JTalk" (HTS Working Group,
+      http://open-jtalk.sourceforge.net/):
+      BSD-3-Clause — Copyright (c) 2008-2016 Nagoya Institute of Technology,
+      Department of Computer Science
+    * NAIST Japanese Dictionary:
+      BSD-3-Clause — Copyright (c) 2009 Nara Institute of Science and
+      Technology, Japan
+    * UniDic:
+      BSD-3-Clause — Copyright (c) 2011-2017 The UniDic Consortium
+    * MP3 encoding performed at build time via FFmpeg (`imageio-ffmpeg`).

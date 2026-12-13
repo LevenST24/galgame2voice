@@ -72,6 +72,8 @@ tmp_check/
 *.wav
 *.mp3
 *.ogg
+!frontend/public/demo/audio/*.mp3
+!galgame2voice/static/demo/audio/*.mp3
 
 # Testing, Coverage & Build/Test Outputs
 .local/

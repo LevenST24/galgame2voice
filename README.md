@@ -350,6 +350,6 @@ uv run --frozen --extra desktop python scripts/build_windows_portable.py
 
 ## 许可证
 
-本项目以 [MIT License](LICENSE) 发布。Windows 便携包附带的 FFmpeg 按其自身许可证分发，见 [docs/licenses](docs/licenses/)。
+本项目以 [MIT License](LICENSE) 发布。Windows 便携包附带的 FFmpeg 以及内置离线体验演示素材的来源与许可证见 [docs/licenses](docs/licenses/)（其中离线体验语音基于 CC BY 3.0 的 HTS Voice "Mei" 合成，详见 [DEMO_ASSETS_LICENSE.txt](docs/licenses/DEMO_ASSETS_LICENSE.txt)）。
 
 角色模型、参考音频和立绘属于各自的权利人，本项目不提供这些素材。请只使用你有权使用的内容。
