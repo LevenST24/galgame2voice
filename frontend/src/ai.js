@@ -1,7 +1,7 @@
 // @ts-check
 // 对接 Galgame2Voice 本地后端的流式聊天客户端
 // SSE 事件：text（增量中文）→ audio_chunk（逐句 GPT-SoVITS 音频 URL）→ done / error
-import { getErrorMessage, connectionMessage } from './request.js';
+import { getErrorMessage, connectionMessage, openedFromAnotherDevice } from './request.js';
 
 const MAX_VOICE_WAIT_MS = 600000;
 // Chrome/Edge on Windows keep timers counting while the PC sleeps, so on wake a
@@ -44,7 +44,9 @@ const streamClosedMessage = receivedReply => (receivedReply
   : '回复连接提前结束，没有收到回复。请检查服务与网络，稍后重新发送上一条消息。');
 // The launcher closed or the network dropped mid-reply. Without received lines,
 // connectionMessage keeps its reconnect-and-retry guidance.
-const droppedConnectionMessage = `连接中断，${KEPT_LINES}请检查网络并保留启动窗口；若已关闭，请双击「启动.bat」重新打开后继续对话。`;
+const droppedConnectionMessage = () => (openedFromAnotherDevice()
+  ? `连接中断，${KEPT_LINES}请确认这台设备和电脑连着同一个 Wi-Fi，电脑上的启动窗口没有关、电脑没有睡眠，然后继续对话。`
+  : `连接中断，${KEPT_LINES}请检查网络并保留启动窗口；若已关闭，请双击「启动.bat」重新打开后继续对话。`);
 
 function isReplyProgress(event, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -421,7 +423,7 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
         finish(true, null);
         return;
       }
-      finish(false, receivedReply ? droppedConnectionMessage : connectionMessage(err));
+      finish(false, receivedReply ? droppedConnectionMessage() : connectionMessage(err));
     } finally {
       if (reader) {
         try { await reader.cancel(); } catch { /* Already closed by abort. */ }
