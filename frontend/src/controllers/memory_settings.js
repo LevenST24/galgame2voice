@@ -139,6 +139,13 @@ class MemorySettingsController {
       this.coordinator.showToast('已删除这条记忆', 'success');
     } catch (err) {
       if (revision !== this.loadRevision) return;
+      if (err.status === 404) {
+        // A reply that just ended can drop the row ("I like it now" removes "I hate it"), or another
+        // window deleted it. Keeping the stale row left a delete that failed on every click.
+        this.coordinator.showToast('这条记忆已经不在了，已刷新列表', 'info');
+        this.load();
+        return;
+      }
       resetDeleteButton(del);
       this._setError(err.message);
     }
