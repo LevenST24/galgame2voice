@@ -41,6 +41,9 @@ class TtsStreamPipeline:
     def __init__(self, tts_service: TtsService, generation_id: str) -> None:
         self.tts_service = tts_service
         self.generation_id = generation_id
+        # Silent lines (“……”, stage cues) never reach the engine, so the
+        # reply's first voiced line may not be chunk 0; it is still on stage.
+        self._lead_line_prepared = False
 
     @staticmethod
     def normalize_vocal_sentence(sentence: str | None) -> str | None:
@@ -103,7 +106,9 @@ class TtsStreamPipeline:
             opts["text_split_method"] = "cut0" if len(clean) <= 80 else "cut2"
 
         opts["_generation_id"] = self.generation_id
-        opts["_priority"] = 0 if chunk_index == 0 else 1
+        is_lead_line = chunk_index == 0 or not self._lead_line_prepared
+        self._lead_line_prepared = True
+        opts["_priority"] = 0 if is_lead_line else 1
         return opts
 
     async def synthesize_chunk(
