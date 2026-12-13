@@ -22,6 +22,7 @@ from galgame2voice.security.media_urls import (
     sign_media_url,
     verify_media_url_signature,
 )
+from galgame2voice.services.character_identity import identity_key
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
@@ -31,6 +32,7 @@ from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
     LAYER_FILE_NAME_RE,
+    find_portrait_file,
     load_portrait_manifest,
 )
 from galgame2voice.services.voice_manager import get_voice_manager
@@ -101,7 +103,7 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
                     file_name = str(sprite_copy["file"]).rsplit("/", 1)[-1]
                     v = None
                     try:
-                        info = (root / costume_id / file_name).stat()
+                        info = (find_portrait_file(root, f"{costume_id}/{file_name}") or root / costume_id / file_name).stat()
                         v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
                     except OSError:
                         pass
@@ -145,7 +147,7 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
             file_name = raw_file.rsplit("/", 1)[-1]
             v = None
             try:
-                info = (root / raw_file).stat()
+                info = (find_portrait_file(root, raw_file) or root / raw_file).stat()
                 v = f"{info.st_mtime_ns:x}-{info.st_size:x}"
             except OSError:
                 pass
@@ -167,13 +169,27 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
         data["layers"] = rewritten_layers
 
 
-def _resolve_character_portrait(char_name: str, character_id: int | None = None) -> dict[str, Any] | None:
-    """Read numbered differentials and compatible legacy emotion portraits."""
+def _resolve_character_portrait(
+    char_name: str, character_id: int | None = None, *, profiles: list[Any] | None = None
+) -> dict[str, Any] | None:
+    """Read numbered differentials and compatible legacy emotion portraits.
+
+    With ``profiles``, a voice that only shares the package's alias or id while a profile carries the
+    package's own name is a separate voice the player made, so it gets no art, as its persona and
+    reference audio already stay its own.
+    """
     if not char_name:
         return None
     mgr = get_character_manager()
     pkg = mgr.get_character(char_name)
     if pkg is None:
+        return None
+    own_key = identity_key(pkg.manifest.name)
+    if (
+        profiles is not None
+        and identity_key(char_name) != own_key
+        and any(identity_key(row.name) == own_key for row in profiles)
+    ):
         return None
 
     portrait = load_portrait_manifest(pkg.folder / "portrait")
@@ -202,7 +218,7 @@ def _resolve_character_list_metadata(
 ) -> tuple[list[tuple[str | None, dict[str, Any] | None]], str | None]:
     """Resolves character works and portraits off the event loop in a single worker call."""
     resolved = [
-        (get_character_work(prof.name), _resolve_character_portrait(prof.name, prof.id))
+        (get_character_work(prof.name), _resolve_character_portrait(prof.name, prof.id, profiles=profiles))
         for prof in profiles
     ]
     return resolved, get_character_manager().catalog_warning
@@ -403,7 +419,9 @@ async def delete_character_memory_endpoint(
 )
 async def get_character_portrait(character_id: int) -> dict[str, Any]:
     prof_name = await _get_character_name_or_404(character_id)
-    portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id)
+    async with get_db() as conn:
+        profiles = await crud.list_voice_profiles(conn)
+    portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id, profiles=profiles)
     if not portrait:
         return {"enabled": False, "message": "No standing CG portrait available for this character"}
     return {"enabled": True, **portrait}
@@ -445,7 +463,8 @@ async def get_character_portrait_file(character_id: int, costume: str, file_name
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     portraits_root = (pkg.folder / "portrait").resolve()
-    file_path = (portraits_root / costume / file_name).resolve()
+    found = find_portrait_file(portraits_root, f"{costume}/{file_name}")
+    file_path = (found or portraits_root / costume / file_name).resolve()
     if not file_path.is_relative_to(portraits_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
 
@@ -538,7 +557,8 @@ async def get_media_portrait(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     portraits_root = (pkg.folder / "portrait").resolve()
-    file_path = (portraits_root / costume / file_name).resolve()
+    found = find_portrait_file(portraits_root, f"{costume}/{file_name}")
+    file_path = (found or portraits_root / costume / file_name).resolve()
     if not file_path.is_relative_to(portraits_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
 
@@ -578,8 +598,10 @@ async def _resolve_layer_file(character_id: int, canvas: str, file_name: str) ->
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Character package not found")
 
     # Keep the expected canvas directory literal so symlinks cannot switch canvases.
-    canvas_root = (pkg.folder / "portrait").resolve() / "layers" / canvas
-    file_path = (canvas_root / file_name).resolve()
+    portraits_root = (pkg.folder / "portrait").resolve()
+    found = find_portrait_file(portraits_root, f"layers/{canvas}/{file_name}")
+    canvas_root = found.parent if found is not None else portraits_root / "layers" / canvas
+    file_path = (canvas_root / (found.name if found is not None else file_name)).resolve()
     if not file_path.is_relative_to(canvas_root) or not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
     return file_path
