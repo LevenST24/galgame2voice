@@ -193,9 +193,9 @@ def _is_plausible_nickname(text: str, match: re.Match, value: str) -> bool:
 
 
 # "你还记得我喜欢什么吗？" asks about a preference instead of stating one, and a sentence-final
-# particle (我最喜欢狗了, 我喜欢猫吧) is not part of the thing liked.
+# particle (我最喜欢狗了, 我喜欢猫吧, 我也喜欢你哟) is not part of the thing liked.
 _PREFERENCE_QUESTION_WORDS = ("什么", "啥", "哪个", "哪些", "哪里", "哪儿", "谁", "怎么")
-_PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦"
+_PREFERENCE_TRAILING_PARTICLES = "了啊呀哦呢嘛啦喔噢哈哟呗"
 # 我喜欢这样 / 我讨厌那个 / 我喜欢他 / 我吃不了这么多: the thing is only pointed at, and
 # means nothing in a later chat. 我喜欢这个游戏 names it and is kept.
 _PREFERENCE_POINTING_WORDS = (
@@ -276,7 +276,8 @@ def _preference_value(value: str, closes_with_de: bool = False) -> str | None:
     value = _strip_fact_decoration(value, strip_leading=False, keep_emoji_only=True)
     if not value:
         return None
-    if value.endswith("吗") or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
+    # 我喜欢你么 asks like 我喜欢你吗.
+    if value.endswith(("吗", "么")) or any(word in value for word in _PREFERENCE_QUESTION_WORDS):
         return None
     value = _RE_PREFERENCE_DURATION_TAIL.sub("", value)
     value = value.rstrip(_PREFERENCE_TRAILING_PARTICLES)
@@ -319,7 +320,7 @@ _PROMISE_PAST_PREFIXES = ("上", "上个", "每")
 _PROMISE_PAST_WORDS = ("以前", "之前", "去年", "上次", "前天")
 # 答应我好不好 / 以后一起吗 / 以后一起做什么呢 / 下次一起去哪呢 ask instead of promising.
 _PROMISE_QUESTION_WORDS = ("好不好", "行不行", "可不可以", "要不要", "什么", "啥", "干嘛", "去哪", "哪里", "哪儿", "哪个", "哪些")
-_PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES + "喔噢哈哟呗"
+_PROMISE_TRAILING_PARTICLES = _PREFERENCE_TRAILING_PARTICLES
 _PROMISE_TRAILING_PUNCT = "～…."
 _PROMISE_EMPTY_LEFTOVERS = ("一件事", "件事", "一个要求", "一个请求", "没", "没有", "就好", "就行", "了就好", "了就行")
 
