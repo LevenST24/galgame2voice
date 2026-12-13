@@ -552,10 +552,11 @@ class StreamCoordinator:
         if run.lines or (not zh.strip() and not ja.strip()):
             return False
         line = make_line(0, zh, ja, emotion)
-        # The voice reads the whole reply with its declared emotion; a keyword in the text
-        # (ありがとう) must not put a different face on the portrait.
-        if run.parser.tts_emotion:
-            line["emotion"] = run.parser.tts_emotion
+        # The voice reads the whole reply with its declared emotion or stage cue (（笑）, *叹气*);
+        # a keyword in the Japanese alone (ありがとう) must not put a different face on the portrait.
+        reply_emotion = run.parser.tts_emotion or emotion
+        if reply_emotion:
+            line["emotion"] = reply_emotion
         return await self._publish_line(run, line)
 
     async def _bind_fallback_chunks(self, run: _StreamRun) -> None:
