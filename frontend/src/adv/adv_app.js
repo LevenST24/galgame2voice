@@ -235,12 +235,7 @@ export function mountAdv(dom, deps) {
       textbox.logOnly(line);
       // A line that goes only to LOG (the player is typing) still moves the pose the server
       // carries into the next reply, so the next line painted starts from it.
-      const pose = line?.act?.pose;
-      if (!pose || !model || !resolved) return;
-      const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
-        face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
-      } }, { costume: resolved.state.outfit, affectionLevel });
-      if (next) resolved = next;
+      carryPose(line);
     },
     showError(error) {
       sprite.suspend();
@@ -491,6 +486,16 @@ export function mountAdv(dom, deps) {
       }
       return result;
     });
+  }
+  // A line that never reaches the stage still moves the pose the server carries into
+  // the next reply; the shown face stays.
+  function carryPose(line) {
+    const pose = line?.act?.pose;
+    if (!pose || !model || !resolved) return;
+    const next = resolveSpriteState(model, resolved, { emotion: line.emotion, act: {
+      face: resolved.state.face, pose, blush: resolved.state.blush, fx: null,
+    } }, { costume: resolved.state.outfit, affectionLevel });
+    if (next) resolved = next;
   }
   /** @param {any} [line] @param {Record<string, any>} [options] */
   function paint(line = currentLine || { emotion: 'gentle', act: {} }, options = {}) {
@@ -1209,6 +1214,12 @@ export function mountAdv(dom, deps) {
     // the player read them out; the page's toast carries the message instead of the stage.
     const keepsReading = kind === 'error' && KEPT_LINES_ERRORS.has(event.kind)
       && event.message?.lines?.some(l => l.zh?.trim() || l.ja?.trim());
+    // A stopped reply is saved with every line it had, read or not; the next reply starts
+    // from the pose of its last line, so the stage does too.
+    if (kind === 'cancelled') {
+      const shownIndex = currentLine?.index ?? -1;
+      for (const line of turnLines.filter(l => l.index > shownIndex).sort((a, b) => a.index - b.index)) carryPose(line);
+    }
     player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
     if (kind !== 'done' && !keepsReading) stopStageReplay();
     syncControls();
