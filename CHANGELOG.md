@@ -6,6 +6,17 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-15
+### Added
+- 新增可移植角色包 `.zip` 导出接口 `GET /api/characters/{character_id}/export`：严格拦截软链接与路径越界，限制单包最多 500 个文件 / 256 MiB 总大小，自动排除凭据与敏感文件，并完整验证导出→重新导入往返一致性（`#1421`）。
+- 新增跨会话全局对话检索接口 `GET /api/chat/search`：同时检索中/日双语台词（`zh`/`ja`），支持 SQL `LIKE` 通配符安全转义并生成干净高亮摘要片段（`#1422`）。
+- 对话记录（LOG）新增「跨会话」全局搜索能力：支持 250ms 防抖、`AbortController` 取消过期请求、安全 `<mark>` DOM 高亮及点击命中条目直接跳转并切换至对应会话（`#1420`）。
+- 角色设置新增一键「导出角色包」按钮，可直接下载当前角色的可移植 `.zip` 角色包（`#1420`）。
+
+### Changed
+- 模块化拆分 `galgame2voice/services/streaming_parser.py`（1,152 行精简至 541 行），抽出独立文本解析模块 `streaming_parser_text.py`（`#1422`）。
+- 模块化拆分 `frontend/src/adv/backlog.js`（1,251 行精简至 634 行），抽出 `backlog_render.js` 与 `backlog_global_search.js` 独立子模块，构建后 CSS 体积控制在 84,718 B（`#1420`）。
+
 ## [3.8.0] - 2026-12-15
 ### Added
 - 新增 Galgame 互动剧情分支选项后端契约：角色行为包 `StoryEventRule.choices` 支持声明 0–4 条选项（单条最长 80 字，自动去空白与去重），经 `context_builder` 传递至对话上下文；回复解析器支持提取模型顶层可选 `choices` 而不干扰正文分句解析；正常完成轮次的 SSE `done` 事件输出解析后的 `done.choices`（行为包预设选项优先于模型选项，不足 2 条时省略）并保持 `done.story_event` 精简（`#1416`）。
@@ -698,7 +709,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.9.0...HEAD
+[3.9.0]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...v3.6.0
