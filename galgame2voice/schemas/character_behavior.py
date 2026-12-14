@@ -16,6 +16,8 @@ from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP, VALID_EM
 from galgame2voice.services.emotion_references import EMOTION_SYNONYMS
 
 MAX_BEHAVIOR_BYTES = 512 * 1024  # 512 KiB safety bound
+MAX_STORY_EVENT_CHOICES = 4
+MAX_STORY_EVENT_CHOICE_CHARS = 80
 
 
 def _reject_bool_int(value: Any) -> Any:
@@ -75,6 +77,32 @@ def _clean_optional_keywords(values: Any) -> list[str]:
     if not values:
         return []
     return _clean_keywords(values)
+
+
+def _clean_optional_choices(values: Any) -> list[str]:
+    """Validates an optional list of story branch choices.
+
+    Strips whitespace, drops blank strings, enforces the 80-character limit per entry,
+    deduplicates preserving order, and caps at 4 items.
+    """
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise ValueError("choices must be a list of strings")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in values:
+        if not isinstance(item, str):
+            raise ValueError("every choice must be a string")
+        text = item.strip()
+        if not text:
+            continue
+        if len(text) > MAX_STORY_EVENT_CHOICE_CHARS:
+            raise ValueError(f"choice '{text[:16]}...' exceeds {MAX_STORY_EVENT_CHOICE_CHARS} characters")
+        if text not in seen:
+            seen.add(text)
+            cleaned.append(text)
+    return cleaned[:MAX_STORY_EVENT_CHOICES]
 
 
 def _normalize_optional_emotion(value: Any) -> str | None:
@@ -331,6 +359,7 @@ class StoryEventRule(_BehaviorModel):
     scene: str | None = Field(default=None, max_length=128)
     prompt_hint: str = Field(..., min_length=1, max_length=300)
     once: bool = Field(default=True)
+    choices: list[str] = Field(default_factory=list, max_length=MAX_STORY_EVENT_CHOICES)
 
     @model_validator(mode="before")
     @classmethod
@@ -341,6 +370,11 @@ class StoryEventRule(_BehaviorModel):
     @classmethod
     def _validate_keywords(cls, value: Any) -> list[str]:
         return _clean_optional_keywords(value)
+
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _validate_choices(cls, value: Any) -> list[str]:
+        return _clean_optional_choices(value)
 
     @field_validator("min_level", "max_level", mode="before")
     @classmethod
@@ -464,6 +498,8 @@ class CharacterBehaviorConfig(_BehaviorModel):
 
 __all__ = [
     "MAX_BEHAVIOR_BYTES",
+    "MAX_STORY_EVENT_CHOICES",
+    "MAX_STORY_EVENT_CHOICE_CHARS",
     "CharacterBehaviorConfig",
     "EasterEggSpec",
     "MilestoneSpec",

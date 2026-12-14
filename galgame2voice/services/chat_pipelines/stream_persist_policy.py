@@ -181,12 +181,24 @@ def build_completion_done_event(
     has_meaningful_content: bool,
     lines_truncated: bool,
     story_event: Mapping[str, Any] | None = None,
+    choices: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Constructs the final normal-completion done SSE event payload.
 
-    ``story_event`` (``{"id", "title"}`` of the declarative story event injected into this turn's prompt)
-    is added only when given, so a turn without one keeps the exact same payload.
+    ``story_event`` (compact ``{"id", "title"}`` of the declarative story event injected into this
+    turn's prompt) and ``choices`` (at least 2 interactive branch options) are added only when
+    present, so ordinary turns keep the exact same payload shape.
     """
+    compact_story_event = (
+        {k: v for k, v in story_event.items() if k != "choices"}
+        if story_event
+        else None
+    )
+    valid_choices = (
+        [item.strip() for item in choices if isinstance(item, str) and item.strip()]
+        if choices
+        else []
+    )
     return {
         "event": "done",
         "data": {
@@ -205,7 +217,8 @@ def build_completion_done_event(
             "tts_params": tts_params,
             **({"message_id": persisted_message_id} if persisted_message_id is not None else {}),
             "telemetry": telemetry,
-            **({"story_event": dict(story_event)} if story_event else {}),
+            **({"story_event": compact_story_event} if compact_story_event else {}),
+            **({"choices": valid_choices} if len(valid_choices) >= 2 else {}),
         },
     }
 

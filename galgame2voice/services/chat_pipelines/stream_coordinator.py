@@ -37,6 +37,7 @@ from .audio_concat import concat_audio_chunks, concat_wav_files
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
+from .reply_contract import extract_reply_choices, normalize_reply_choices
 from .stream_affection import TurnAffectionSettler
 from .stream_lifecycle import (
     _CANCEL_SENTINEL,
@@ -1131,6 +1132,29 @@ class StreamCoordinator:
         """Constructs final TTS parameter payload from parser attributes if available."""
         return build_final_tts_params(parser, bool(ai_adaptive_voice))
 
+    def _resolve_turn_choices(
+        self,
+        parser: Any,
+        *,
+        has_meaningful_content: bool,
+        truncated: bool,
+    ) -> list[str]:
+        """Resolves optional player branch choices for a completed turn.
+
+        Creator-authored story-event choices (>= 2 items) take precedence over optional
+        LLM-emitted top-level ``choices`` extracted from the raw reply buffer.
+        """
+        if not has_meaningful_content or truncated:
+            return []
+        if isinstance(self.story_event, Mapping):
+            story_choices = normalize_reply_choices(self.story_event.get("choices"))
+            if len(story_choices) >= 2:
+                return story_choices
+        raw_buffer = getattr(parser, "buffer", "")
+        if isinstance(raw_buffer, str) and raw_buffer:
+            return extract_reply_choices(raw_buffer)
+        return []
+
     async def _finalize_success(
         self,
         run: _StreamRun,
@@ -1219,6 +1243,19 @@ class StreamCoordinator:
             affection_res = self.affection.fallback(final_emotion)
         final_tts_params = self._build_final_tts_params(parser, self.ai_adaptive_voice)
 
+        cancel_flagged = bool(cancel_event and cancel_event.is_set())
+        is_truncated = bool(cancel_flagged or not has_meaningful_content or lines_truncated)
+        done_story_event = (
+            {k: v for k, v in self.story_event.items() if k != "choices"}
+            if has_meaningful_content and isinstance(self.story_event, Mapping)
+            else None
+        )
+        resolved_choices = self._resolve_turn_choices(
+            parser,
+            has_meaningful_content=has_meaningful_content,
+            truncated=is_truncated,
+        )
+
         # Emit final done event
         yield build_completion_done_event(
             full_chinese=full_chinese,
@@ -1234,11 +1271,12 @@ class StreamCoordinator:
             tts_params=final_tts_params,
             persisted_message_id=self.persisted_message_id,
             telemetry=run.profiler.to_dict(),
-            cancel_flagged=bool(cancel_event and cancel_event.is_set()),
+            cancel_flagged=cancel_flagged,
             has_meaningful_content=has_meaningful_content,
             lines_truncated=lines_truncated,
             # A withdrawn (empty) reply did not play the story beat.
-            story_event=self.story_event if has_meaningful_content else None,
+            story_event=done_story_event,
+            choices=resolved_choices,
         )
 
     async def _teardown(self, run: _StreamRun) -> None:

@@ -132,6 +132,7 @@ characters/
 | `scene` | `string \| null` | `null` | ≤ 128 字符 | 可选场景匹配（支持完整 `<作品>/<场景>` 或短场景 ID） |
 | `prompt_hint` | `string` | **必填** | 1~300 字符 | 触发时注入给 LLM 的单行剧情演进提示 |
 | `once` | `bool` | `true` | — | 为 `true` 时同一用户与角色在当前会话生命周期内仅触发一次 |
+| `choices` | `list[str]` | `[]` | 0~4 项，每项 ≤ 80 字符 | 可选交互式分支选项（自动去空白、去重、最多保留 4 项；填写 ≥ 2 项时会在该回合 SSE `done.choices` 中展示给玩家，优先于模型临时生成的选项） |
 
 ---
 
@@ -242,7 +243,8 @@ python scripts/tools/character_packager.py install dist/sumikawa_shiori.zip --ta
       "keywords": ["晚霞", "防波堤"],
       "scene": "seaside_sunset",
       "prompt_hint": "海风吹起书页，自然地拿出夹在诗集里的押花书签，轻声提起第一次在海边相遇时的心情。",
-      "once": true
+      "once": true,
+      "choices": ["接过书签细看", "顺势聊起初次相遇"]
     }
   ]
 }
