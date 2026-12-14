@@ -16,6 +16,7 @@ import {
   renderAssistantLineEntry,
 } from './backlog_render.js';
 import { createGlobalSearchController } from './backlog_global_search.js';
+import { exportDialogueScript } from './script_export.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
@@ -79,6 +80,12 @@ export function createBacklog(container, deps = {}) {
   globalBtn.textContent = '跨会话';
   globalBtn.setAttribute('aria-pressed', 'false');
   toolsEl.appendChild(globalBtn);
+
+  const exportScriptBtn = Object.assign(doc.createElement('button'), { type: 'button', className: 'log-chip', textContent: '导出剧本' });
+  exportScriptBtn.dataset.logAction = 'export-script';
+  exportScriptBtn.setAttribute('data-log-action', 'export-script');
+  exportScriptBtn.setAttribute('aria-label', '导出对话剧本为 Markdown');
+  toolsEl.appendChild(exportScriptBtn);
 
   const countEl = doc.createElement('span');
   countEl.id = 'advLogFilterCount';
@@ -382,6 +389,11 @@ export function createBacklog(container, deps = {}) {
   globalBtn.onclick = event => {
     event.stopPropagation();
     setGlobalMode(!globalMode);
+  };
+
+  exportScriptBtn.onclick = event => {
+    event.stopPropagation();
+    if (!state.destroyed) exportDialogueScript({ doc, session: deps.getSession?.(), liveMessage: deps.getLiveMessage?.(), settings: deps.getSettings?.() || {}, character: deps.getCharacter?.(), favorites, exportedAt: getNow(), onToast: deps.onToast });
   };
 
   // Paging action
