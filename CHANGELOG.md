@@ -6,6 +6,17 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-15
+### Added
+- 新增 Galgame 互动剧情分支选项后端契约：角色行为包 `StoryEventRule.choices` 支持声明 0–4 条选项（单条最长 80 字，自动去空白与去重），经 `context_builder` 传递至对话上下文；回复解析器支持提取模型顶层可选 `choices` 而不干扰正文分句解析；正常完成轮次的 SSE `done` 事件输出解析后的 `done.choices`（行为包预设选项优先于模型选项，不足 2 条时省略）并保持 `done.story_event` 精简（`#1416`）。
+- ADV 舞台新增视觉小说风格剧情分支选项浮层：接收 SSE `done.choices` 后在回复可读完毕时呈现可点击分支选项，支持未聚焦输入框时按 `1`–`4` 快捷键快速选择（`#1418`）。
+- 对话记录（LOG）新增持久化有声台词收藏功能与「已收藏」筛选胶囊，支持单条收藏切换并在刷新后保留收藏状态（`#1418`）。
+- 「设置中心 → 长期记忆」角色行为包编辑器新增 `story_events[].choices` 可视化编辑支持（`#1418`）。
+
+### Changed
+- 模块化拆分 `galgame2voice/services/character_package_import.py`（1,275 行精简至 585 行），抽出零循环依赖的 `character_archive_extract.py`（归档格式识别、ZIP 编码推断、安全解压与临时目录清理）与 `character_package_staging.py`（角色包落盘、备份恢复、回滚与同名音色冲突协调），保持 100% 向后兼容的重导出与测试 monkeypatch 同步，并补充完整单元测试覆盖（`#1417`）。
+- 模块化拆分 `frontend/src/controllers/behavior_settings.js`（1,346 行精简至 600 行），抽出 `behavior_schema.js` 与 `behavior_sections.js` 独立子模块，构建后 CSS 体积控制在 84,287 B（`#1418`）。
+
 ## [3.7.0] - 2026-12-14
 ### Added
 - 对话 SSE `done` 事件新增本轮实时陪伴里程碑与剧情事件推送：在同一好感事务内（零额外数据库查询）填充 `done.affection.new_milestones`（`[{id, title, level}]`），并在正常完成轮次推送命中的声明式剧情事件 `story_event`（`{id, title}`，未触发或回复撤回时省略，完整保留 `once=True` 去重语义）。
@@ -687,7 +698,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...HEAD
+[3.8.0]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...v3.5.0
