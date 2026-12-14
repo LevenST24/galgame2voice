@@ -16,13 +16,15 @@
  * - Text rendered strictly with textContent
  */
 
+import { createLineFavoritesStore, makeLineFavoriteKey } from './line_favorites.js';
+
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // A double-click's second hit lands on the button that just became「取消生成」.
 const REGENERATE_CANCEL_GRACE_MS = 500;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
-/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced', string]>} */
-const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音']];
+/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites', string]>} */
+const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏']];
 
 /** @param {Array<unknown>} parts */
 const searchText = (...parts) => parts.map(part => String(part ?? '')).join('\n').toLocaleLowerCase();
@@ -127,8 +129,9 @@ export function createBacklog(container, deps = {}) {
   overlayEl.appendChild(listEl);
 
   let searchQuery = '';
-  /** @type {'all' | 'assistant' | 'voiced'} */
+  /** @type {'all' | 'assistant' | 'voiced' | 'favorites'} */
   let logFilter = 'all';
+  const favorites = deps.favoritesStore || createLineFavoritesStore();
 
   let loadingOlder = false;
   let destroyed = false;
@@ -377,6 +380,29 @@ export function createBacklog(container, deps = {}) {
     return { lineKey, refreshRepairButton };
   }
 
+  /** @param {string} favKey */
+  function createFavoriteButton(favKey) {
+    const favBtn = doc.createElement('button');
+    favBtn.type = 'button';
+    favBtn.className = 'adv-log-fav';
+    const syncFav = () => {
+      const saved = favorites.has(favKey);
+      favBtn.textContent = saved ? '★' : '☆';
+      favBtn.setAttribute('aria-pressed', String(saved));
+      favBtn.title = saved ? '取消收藏' : '收藏台词';
+      favBtn.setAttribute('aria-label', favBtn.title);
+    };
+    syncFav();
+    favBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (destroyed) return;
+      favorites.toggle(favKey);
+      syncFav();
+      if (logFilter === 'favorites') applyFilter();
+    };
+    return favBtn;
+  }
+
   function renderAssistantLineEntry(line, msg, settings, storedMessages) {
     const entryEl = doc.createElement('div');
     entryEl.className = 'adv-log-entry is-assistant';
@@ -496,12 +522,23 @@ export function createBacklog(container, deps = {}) {
       }
     };
 
+    const favKey = makeLineFavoriteKey({
+      sessionId: deps.getSession?.()?.id,
+      serverId: msg.serverMessageId,
+      messageId: msg.id,
+      lineIndex: line.index,
+      zh: line.zh,
+      ja: line.ja,
+    });
+    const favBtn = createFavoriteButton(favKey);
+
     header.appendChild(speakerEl);
+    rightControls.appendChild(favBtn);
     if (hasVoice) {
       rightControls.appendChild(replayBtn);
       rightControls.appendChild(regenerateBtn);
-      header.appendChild(rightControls);
     }
+    header.appendChild(rightControls);
 
     const textWrap = doc.createElement('div');
     textWrap.className = 'adv-log-text-wrap';
@@ -532,7 +569,7 @@ export function createBacklog(container, deps = {}) {
     };
     entryEl._refreshAudioState = refreshAudioState;
     entryEl._search = () => ({ role: 'assistant', text: searchText(line.zh, line.ja, speakerEl.textContent),
-      voiced: hasVoice && hasPlayableAudio(line.audio) });
+      voiced: hasVoice && hasPlayableAudio(line.audio), favorite: favorites.has(favKey) });
 
     return entryEl;
   }
@@ -692,12 +729,23 @@ export function createBacklog(container, deps = {}) {
       }
     };
 
+    const favKey = makeLineFavoriteKey({
+      sessionId: deps.getSession?.()?.id,
+      serverId: msg.serverMessageId,
+      messageId: msg.id,
+      lineIndex: null,
+      zh: msg.content,
+      ja: msg.japanese,
+    });
+    const favBtn = createFavoriteButton(favKey);
+
     header.appendChild(speakerEl);
+    rightControls.appendChild(favBtn);
     if (hasVoice) {
       rightControls.appendChild(replayBtn);
       rightControls.appendChild(regenerateBtn);
-      header.appendChild(rightControls);
     }
+    header.appendChild(rightControls);
 
     const textWrap = doc.createElement('div');
     textWrap.className = 'adv-log-text-wrap';
@@ -730,7 +778,7 @@ export function createBacklog(container, deps = {}) {
     };
     entryEl._refreshAudioState = refreshAudioState;
     entryEl._search = () => ({ role: 'assistant', text: searchText(msg.content, msg.japanese, speakerEl.textContent),
-      voiced: hasVoice && hasPlayableAudio(getTargetLine()?.audio) });
+      voiced: hasVoice && hasPlayableAudio(getTargetLine()?.audio), favorite: favorites.has(favKey) });
 
     return entryEl;
   }
@@ -820,7 +868,7 @@ export function createBacklog(container, deps = {}) {
 
     entryEl.appendChild(header);
     entryEl.appendChild(textWrap);
-    entryEl._search = () => ({ role: 'user', text: searchText(msg.content, speakerEl.textContent), voiced: false });
+    entryEl._search = () => ({ role: 'user', text: searchText(msg.content, speakerEl.textContent), voiced: false, favorite: false });
     return entryEl;
   }
 
@@ -916,6 +964,7 @@ export function createBacklog(container, deps = {}) {
     if (!info) return true;
     if (logFilter !== 'all' && info.role !== 'assistant') return false;
     if (logFilter === 'voiced' && !info.voiced) return false;
+    if (logFilter === 'favorites' && !info.favorite) return false;
     return !searchQuery || info.text.includes(searchQuery);
   }
 
@@ -1183,6 +1232,7 @@ export function createBacklog(container, deps = {}) {
     closeButton: closeBtn,
     moreButton: moreBtn,
     searchInput,
+    favoritesStore: favorites,
     renderAll,
     rendersMessages,
     resetFilter,
