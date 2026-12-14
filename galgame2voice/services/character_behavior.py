@@ -10,6 +10,7 @@ Resolves the active character's `CharacterBehaviorConfig` in priority order:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from galgame2voice.schemas.character_behavior import (
     EasterEggSpec,
     MilestoneSpec,
     PositiveKeywordRule,
+    StoryEventRule,
 )
 from galgame2voice.services.character_identity import _bilingual_parts, identity_key
 from galgame2voice.services.character_package import _match_path_ignoring_case
@@ -386,6 +388,51 @@ def _lookup_package_dir(character_name: str) -> tuple[Path | None, str | None]:
     return Path(folder), own_name if isinstance(own_name, str) else None
 
 
+def resolve_character_behavior_with_source(
+    character_name: str | None = None,
+    *,
+    pack_dir: Path | None = None,
+) -> tuple[CharacterBehaviorConfig, bool]:
+    """Resolves ``(behavior_config, has_behavior_pack)`` for a character.
+
+    ``has_behavior_pack`` is True only when a valid custom ``behavior.json`` was loaded
+    from the character's package directory.
+    """
+    if pack_dir is not None:
+        config, file_present = _load_behavior_file_with_status(pack_dir)
+        if config is not None:
+            return config, True
+        if file_present:
+            return GENERIC_DEFAULT_BEHAVIOR, False
+        if character_name is not None and is_legacy_natsume_character(character_name):
+            return NATSUME_BUILTIN_BEHAVIOR, False
+        return GENERIC_DEFAULT_BEHAVIOR, False
+
+    if character_name is None:
+        return NATSUME_BUILTIN_BEHAVIOR, False
+
+    clean_name = character_name.strip() if isinstance(character_name, str) else ""
+    if not clean_name:
+        return GENERIC_DEFAULT_BEHAVIOR, False
+
+    discovered_dir, own_name = _lookup_package_dir(clean_name)
+    if discovered_dir is not None:
+        config, file_present = _load_behavior_file_with_status(discovered_dir)
+        if config is not None:
+            return config, True
+        if file_present:
+            return GENERIC_DEFAULT_BEHAVIOR, False
+        if is_legacy_natsume_character(clean_name) or (
+            own_name is not None and is_legacy_natsume_character(own_name)
+        ):
+            return NATSUME_BUILTIN_BEHAVIOR, False
+        return GENERIC_DEFAULT_BEHAVIOR, False
+
+    if is_legacy_natsume_character(clean_name):
+        return NATSUME_BUILTIN_BEHAVIOR, False
+    return GENERIC_DEFAULT_BEHAVIOR, False
+
+
 def resolve_character_behavior(
     character_name: str | None = None,
     *,
@@ -402,39 +449,67 @@ def resolve_character_behavior(
       - Uses ``NATSUME_BUILTIN_BEHAVIOR`` for legacy Natsume (or ``character_name=None``),
         else ``GENERIC_DEFAULT_BEHAVIOR``.
     """
-    if pack_dir is not None:
-        config, file_present = _load_behavior_file_with_status(pack_dir)
-        if config is not None:
-            return config
-        if file_present:
-            return GENERIC_DEFAULT_BEHAVIOR
-        if character_name is not None and is_legacy_natsume_character(character_name):
-            return NATSUME_BUILTIN_BEHAVIOR
-        return GENERIC_DEFAULT_BEHAVIOR
+    config, _has_pack = resolve_character_behavior_with_source(character_name, pack_dir=pack_dir)
+    return config
 
-    if character_name is None:
-        return NATSUME_BUILTIN_BEHAVIOR
 
-    clean_name = character_name.strip() if isinstance(character_name, str) else ""
-    if not clean_name:
-        return GENERIC_DEFAULT_BEHAVIOR
+def _scene_matches(rule_scene: str, active_scene_lower: str | None) -> bool:
+    """Matches an event rule's required scene against the current scene key (exact or `<work>/<scene>` suffix)."""
+    if not active_scene_lower:
+        return False
+    target = rule_scene.strip().lower()
+    if not target:
+        return True
+    if active_scene_lower == target:
+        return True
+    if "/" not in target and active_scene_lower.endswith(f"/{target}"):
+        return True
+    return False
 
-    discovered_dir, own_name = _lookup_package_dir(clean_name)
-    if discovered_dir is not None:
-        config, file_present = _load_behavior_file_with_status(discovered_dir)
-        if config is not None:
-            return config
-        if file_present:
-            return GENERIC_DEFAULT_BEHAVIOR
-        if is_legacy_natsume_character(clean_name) or (
-            own_name is not None and is_legacy_natsume_character(own_name)
-        ):
-            return NATSUME_BUILTIN_BEHAVIOR
-        return GENERIC_DEFAULT_BEHAVIOR
 
-    if is_legacy_natsume_character(clean_name):
-        return NATSUME_BUILTIN_BEHAVIOR
-    return GENERIC_DEFAULT_BEHAVIOR
+def select_triggered_story_event(
+    config: CharacterBehaviorConfig | None,
+    *,
+    level: int,
+    user_message: str,
+    scene_id: str | None = None,
+    seen_event_ids: Iterable[str] = (),
+) -> StoryEventRule | None:
+    """Selects at most one triggered declarative story event for the current turn.
+
+    Rules are evaluated in declaration order:
+    - ``once=True`` rules whose ID is already in ``seen_event_ids`` are skipped.
+    - Affection ``level`` must lie within ``[min_level, max_level]``.
+    - If ``scene`` is declared, ``scene_id`` must match (exact or short suffix of ``<work>/<scene>``).
+    - If ``keywords`` is non-empty, at least one keyword must appear case-insensitively in ``user_message``.
+    """
+    if config is None or not config.story_events:
+        return None
+    try:
+        curr_level = int(level)
+    except (TypeError, ValueError):
+        curr_level = 1
+
+    seen = set(seen_event_ids or ())
+    msg_lower = user_message[:4000].lower() if isinstance(user_message, str) else ""
+    active_scene_lower = (
+        scene_id.strip().lower() if isinstance(scene_id, str) and scene_id.strip() else None
+    )
+
+    for rule in config.story_events:
+        if rule.once and rule.id in seen:
+            continue
+        if curr_level < rule.min_level:
+            continue
+        if rule.max_level is not None and curr_level > rule.max_level:
+            continue
+        if rule.scene is not None and not _scene_matches(rule.scene, active_scene_lower):
+            continue
+        if rule.keywords:
+            if not msg_lower or not any(kw.lower() in msg_lower for kw in rule.keywords):
+                continue
+        return rule
+    return None
 
 
 __all__ = [
@@ -448,5 +523,7 @@ __all__ = [
     "is_legacy_natsume_character",
     "load_character_behavior",
     "resolve_character_behavior",
+    "resolve_character_behavior_with_source",
+    "select_triggered_story_event",
     "validate_behavior_file",
 ]

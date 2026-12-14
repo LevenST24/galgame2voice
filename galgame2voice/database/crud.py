@@ -11,6 +11,7 @@ All historical signatures and module attributes remain 100% backward-compatible.
 import logging
 
 from galgame2voice.database.crud_modules.memory_affection import (
+    _build_default_affection_response,
     _format_affection_response,
     calculate_affection_level,
     create_memory,
@@ -26,6 +27,7 @@ from galgame2voice.database.crud_modules.memory_affection import (
     record_memory_recall_batch,
     unlock_character_dialogues,
     update_character_affection,
+    update_character_memory,
     upsert_memory,
 )
 from galgame2voice.database.crud_modules.providers import (
@@ -163,10 +165,12 @@ __all__ = [
     "list_character_memories",
     "delete_memory_by_key",
     "delete_character_memory",
+    "update_character_memory",
     "upsert_memory",
     "record_memory_recall_batch",
     "calculate_affection_level",
     "_format_affection_response",
+    "_build_default_affection_response",
     "get_or_create_character_affection",
     "get_user_affections_for_profiles",
     "get_character_affection",

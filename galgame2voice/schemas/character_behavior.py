@@ -66,6 +66,17 @@ def _clean_keywords(values: Any) -> list[str]:
     return cleaned
 
 
+def _clean_optional_keywords(values: Any) -> list[str]:
+    """Validates an optional list of non-empty keyword strings (empty list allowed)."""
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise ValueError("must be a list of non-empty strings")
+    if not values:
+        return []
+    return _clean_keywords(values)
+
+
 def _normalize_optional_emotion(value: Any) -> str | None:
     """Normalizes and validates an optional emotion identifier against supported emotions."""
     if value is None:
@@ -309,6 +320,56 @@ class MilestoneSpec(_BehaviorModel):
         return True
 
 
+class StoryEventRule(_BehaviorModel):
+    """Declarative story beat triggered by affection level, optional keywords, and optional scene."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(..., min_length=1, max_length=100)
+    min_level: int = Field(default=1, ge=1, le=5)
+    max_level: int | None = Field(default=None, ge=1, le=5)
+    keywords: list[str] = Field(default_factory=list, max_length=32)
+    scene: str | None = Field(default=None, max_length=128)
+    prompt_hint: str = Field(..., min_length=1, max_length=300)
+    once: bool = Field(default=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_singular_keyword(cls, data: Any) -> Any:
+        return _normalize_keyword_list(data, field_name="keywords", alias_fields=("keyword",))
+
+    @field_validator("keywords", mode="before")
+    @classmethod
+    def _validate_keywords(cls, value: Any) -> list[str]:
+        return _clean_optional_keywords(value)
+
+    @field_validator("min_level", "max_level", mode="before")
+    @classmethod
+    def _no_bool_ints(cls, value: Any) -> Any:
+        return _reject_bool_int(value)
+
+    @field_validator("id", "title", "prompt_hint")
+    @classmethod
+    def _strip_required_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("must not be blank")
+        return cleaned
+
+    @field_validator("scene")
+    @classmethod
+    def _strip_optional_scene(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_level_bounds(self) -> StoryEventRule:
+        if self.max_level is not None and self.min_level > self.max_level:
+            raise ValueError("min_level must not exceed max_level")
+        return self
+
+
 class CharacterBehaviorConfig(_BehaviorModel):
     """Validated root schema for `characters/<name>/behavior.json`."""
 
@@ -322,6 +383,7 @@ class CharacterBehaviorConfig(_BehaviorModel):
     easter_eggs: list[EasterEggSpec] = Field(default_factory=list, max_length=64)
     relationship_stages: list[RelationshipStageSpec] = Field(default_factory=list, max_length=10)
     milestones: list[MilestoneSpec] = Field(default_factory=list, max_length=32)
+    story_events: list[StoryEventRule] = Field(default_factory=list, max_length=32)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -353,6 +415,12 @@ class CharacterBehaviorConfig(_BehaviorModel):
             if ms.id in milestone_ids:
                 raise ValueError(f"duplicate milestone id '{ms.id}'")
             milestone_ids.add(ms.id)
+
+        story_event_ids: set[str] = set()
+        for event in self.story_events:
+            if event.id in story_event_ids:
+                raise ValueError(f"duplicate story event id '{event.id}'")
+            story_event_ids.add(event.id)
 
         if self.relationship_stages:
             seen_scores: set[int] = set()
@@ -402,4 +470,5 @@ __all__ = [
     "NegativeKeywordRule",
     "PositiveKeywordRule",
     "RelationshipStageSpec",
+    "StoryEventRule",
 ]

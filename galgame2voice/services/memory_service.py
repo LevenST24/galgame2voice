@@ -823,6 +823,8 @@ class MemoryService:
             candidate_memories: list[UserMemoryResponse] = []
 
             for m in all_memories:
+                if classify_memory_layer(m.category, m.fact_key) == "promise" and m.fulfilled_at:
+                    continue
                 if m.category in ("nickname", "identity") or m.fact_key in ("player_name", "occupation"):
                     anchor_memories.append(m)
                 else:
@@ -951,6 +953,10 @@ class MemoryService:
             m_cat = getattr(m, "category", None)
             m_key = getattr(m, "fact_key", None)
             layer = classify_memory_layer(m_cat, m_key)
+
+            # Fulfilled promises no longer appear under the active "未完成约定" reminder section.
+            if layer == "promise" and getattr(m, "fulfilled_at", None):
+                continue
 
             if m_cat == "nickname" or m_key == "player_name":
                 label = "玩家称呼"

@@ -46,7 +46,8 @@ _USER_MEMORIES_TABLE_BODY = """(
     recall_count INTEGER NOT NULL DEFAULT 0,
     last_recalled_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    fulfilled_at TEXT DEFAULT NULL
 )"""
 
 _CHARACTER_AFFECTION_TABLE_BODY = """(
@@ -71,6 +72,7 @@ class _LegacyCascadeRebuild(NamedTuple):
     table: str
     columns: tuple[str, ...]
     table_body: str
+    optional_columns: tuple[str, ...] = ()
 
 
 _LEGACY_CASCADE_REBUILDS = (
@@ -78,7 +80,7 @@ _LEGACY_CASCADE_REBUILDS = (
         "id", "user_id", "character_id", "category", "fact_key", "fact_value",
         "confidence", "source_message_id", "recall_count", "last_recalled_at",
         "created_at", "updated_at",
-    ), _USER_MEMORIES_TABLE_BODY),
+    ), _USER_MEMORIES_TABLE_BODY, optional_columns=("fulfilled_at",)),
     _LegacyCascadeRebuild("character_affection", (
         "id", "user_id", "character_id", "affection_score", "affection_level",
         "current_emotion", "interaction_count", "daily_points_earned",
@@ -557,28 +559,32 @@ async def _migration_v7_legacy_character_fk_rebuild(conn: aiosqlite.Connection) 
                    and str(row[6]).upper() == "CASCADE" for row in fks):
             continue
         columns = {row[1] for row in await (await conn.execute(f"PRAGMA table_info({spec.table})")).fetchall()}
-        if columns != set(spec.columns):
+        required_columns = set(spec.columns)
+        allowed_columns = required_columns | set(spec.optional_columns)
+        if not required_columns.issubset(columns) or not columns.issubset(allowed_columns):
             raise RuntimeError(f"数据库表 {spec.table} 的结构无法安全迁移，原数据已保留，请使用匹配的程序版本。")
+        copy_columns = tuple(c for c in (*spec.columns, *spec.optional_columns) if c in columns)
         definitions = await (await conn.execute(
             "SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') "
             "AND sql IS NOT NULL ORDER BY type,name", (spec.table,),
         )).fetchall()
-        counter = await (await conn.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (spec.table,))).fetchone()
-        pending.append((spec, [row[0] for row in definitions], int(counter[0]) if counter else 0))
+        counter_row = await (await conn.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (spec.table,))).fetchone()
+        pending.append((spec, copy_columns, [row[0] for row in definitions], int(counter_row[0]) if counter_row else 0))
     if not pending:
         return
 
     # SQLite ignores foreign_keys changes inside an open transaction.
     await conn.commit()
-    foreign_keys = (await (await conn.execute("PRAGMA foreign_keys")).fetchone())[0]
+    fk_row = await (await conn.execute("PRAGMA foreign_keys")).fetchone()
+    foreign_keys = int(fk_row[0]) if fk_row is not None else 0
     await conn.execute("PRAGMA foreign_keys=OFF")
     try:
         await conn.execute("BEGIN IMMEDIATE")
-        for spec, definitions, counter in pending:
+        for spec, copy_columns, definitions, counter in pending:
             temporary = f"{spec.table}__fk_rebuild"
-            columns = ", ".join(spec.columns)
+            columns_sql = ", ".join(copy_columns)
             await conn.execute(f"CREATE TABLE {temporary} {spec.table_body}")
-            await conn.execute(f"INSERT INTO {temporary} ({columns}) SELECT {columns} FROM {spec.table}")
+            await conn.execute(f"INSERT INTO {temporary} ({columns_sql}) SELECT {columns_sql} FROM {spec.table}")
             await conn.execute(f"DROP TABLE {spec.table}")
             await conn.execute(f"ALTER TABLE {temporary} RENAME TO {spec.table}")
             for definition in definitions:
@@ -593,7 +599,7 @@ async def _migration_v7_legacy_character_fk_rebuild(conn: aiosqlite.Connection) 
     finally:
         await conn.execute(f"PRAGMA foreign_keys={int(foreign_keys)}")
     logger.info("Rebuilt legacy character foreign keys in %s; existing records retained",
-                ", ".join(spec.table for spec, _, _ in pending))
+                ", ".join(spec.table for spec, _, _, _ in pending))
 
 
 async def run_schema_migrations(
@@ -669,6 +675,12 @@ async def run_schema_migrations(
         conn,
         "voice_profiles",
         [("package_id", "TEXT DEFAULT NULL")],
+        column_cache=column_cache,
+    )
+    await _ensure_table_columns(
+        conn,
+        "user_memories",
+        [("fulfilled_at", "TEXT DEFAULT NULL")],
         column_cache=column_cache,
     )
     # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;
