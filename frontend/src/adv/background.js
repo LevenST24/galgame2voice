@@ -41,6 +41,43 @@ export function resolveVariant(background, time) {
 export const BG_AUTO = '';
 export const BG_NONE = 'none';
 
+/**
+ * True when the session's background setting is in auto mode (not manually pinned
+ * to a specific background key or disabled with 'none').
+ * @param {string | null | undefined} stored
+ * @returns {boolean}
+ */
+export function isAutoBackgroundSelection(stored) {
+  return stored == null || stored === BG_AUTO || stored === 'auto';
+}
+
+/**
+ * Resolves a line's `act.scene` token against the loaded background list.
+ * Accepts an exact "<work>/<id>" key or an unambiguous bare "<id>" (preferring
+ * the active character's work). Returns '' when unknown or ambiguous.
+ * @param {unknown} scene
+ * @param {{ list?: any[], work?: string | null }} [options]
+ * @returns {string}
+ */
+export function resolveSceneBackgroundKey(scene, { list, work } = {}) {
+  if (typeof scene !== 'string') return '';
+  const trimmed = scene.trim();
+  if (!trimmed || trimmed === BG_NONE || trimmed === 'auto') return '';
+  const items = Array.isArray(list) ? list : [];
+  if (!items.length) return '';
+  const byKey = items.find(item => item?.key === trimmed);
+  if (byKey && typeof byKey.key === 'string') return byKey.key;
+  if (!trimmed.includes('/')) {
+    if (work) {
+      const own = items.find(item => item?.work === work && item?.id === trimmed && typeof item.key === 'string');
+      if (own) return own.key;
+    }
+    const matches = items.filter(item => item?.id === trimmed && typeof item.key === 'string');
+    if (matches.length === 1) return matches[0].key;
+  }
+  return '';
+}
+
 // The key the stage shows for a stored value; '' (the sky) when nothing fits.
 /**
  * @param {string} stored

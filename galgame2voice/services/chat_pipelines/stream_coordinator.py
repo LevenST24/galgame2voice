@@ -124,6 +124,7 @@ class _StreamRun:
         self.lines: list[dict[str, Any]] = []
         self.initial_pose: str | None = None
         self.current_pose: str | None = None
+        self.current_scene: str | None = None
         self.announced_lines: list[dict[str, Any]] = []
         # reply_generation of the lines in self.lines. An unmatched </think> bumps the parser
         # ahead of this; a later real reply then replaces these lines.
@@ -543,6 +544,12 @@ class StreamCoordinator:
             )
             if "pose" in line["act"]:
                 run.current_pose = line["act"]["pose"]
+            scene = line["act"].get("scene")
+            if isinstance(scene, str) and scene:
+                if scene == run.current_scene:
+                    line["act"].pop("scene", None)
+                else:
+                    run.current_scene = scene
         run.lines.append(line)
         event: dict[str, Any] = {
             "event": "line",
@@ -606,6 +613,7 @@ class StreamCoordinator:
             run.line_audio_states.clear()
             run.next_line_audio_index = 0
             run.current_pose = run.initial_pose
+            run.current_scene = None
             run.line_generation = generation
 
     async def _queue_lines(self, run: _StreamRun) -> None:

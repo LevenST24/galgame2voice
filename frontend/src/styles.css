@@ -580,16 +580,23 @@ a.btn { text-decoration: none; }
 .memory-panel { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; background: var(--panel-soft); border: 1px solid var(--line); border-radius: 12px; }
 .memory-panel-head h4 { font-size: 14px; font-weight: 700; color: var(--text); }
 .memory-panel-note { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--text-2); }
-.memory-list { display: flex; flex-direction: column; gap: 8px; }
+.memory-list, .memory-layer-group, .memory-layer-items { display: flex; flex-direction: column; gap: 8px; }
+.memory-layer-group { gap: 6px; }
+.memory-layer-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.memory-layer-pill, .memory-del {
+  min-height: 28px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text-2);
+  font-size: 12px; font-weight: 600; white-space: nowrap; transition: color .15s, background .15s, border-color .15s;
+}
+.memory-layer-pill { padding: 0 11px; border-radius: 999px; border-color: var(--line); }
+.memory-layer-pill:hover { color: var(--text); border-color: var(--line-2); }
+.memory-layer-pill.is-active { color: var(--brand-ink); background: var(--brand-soft); border-color: var(--brand-line); }
+.memory-layer-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 0; }
+.memory-layer-title { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.memory-layer-count { font-size: 11px; color: var(--text-3); }
 .memory-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .memory-item-main { min-width: 0; font-size: 13px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
 .memory-item-cat { font-weight: 600; color: var(--brand-ink); }
-.memory-del {
-  flex: none; min-height: 28px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid var(--line-2); background: var(--panel); color: var(--text-2);
-  font-size: 12px; font-weight: 600; white-space: nowrap;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
-}
+.memory-del { flex: none; padding: 0 10px; border-radius: 8px; }
 .memory-del:hover { color: var(--danger); background: var(--danger-soft); border-color: #f3c1c1; }
 .memory-del.si-del-confirm,
 .memory-del.si-del-confirm:hover { color: #fff; background: var(--danger); border-color: var(--danger); }

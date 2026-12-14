@@ -3080,3 +3080,189 @@ test('switching chats lets the old character fade out where it stands before the
   assert.match(wrapper.style.transform, /scale\(1\)/, 'once faded, the stage resets for the next chat');
   assert.doesNotMatch(wrapper.style.transform, /1\.24/);
 });
+
+const sceneLibrary = () => ({
+  works: [{ id: 'cafe', name: '星光咖啡馆', default: 'cafe/stella' }],
+  backgrounds: [
+    {
+      key: 'cafe/stella', work: 'cafe', id: 'stella', name: '咖啡店',
+      variants: { day: '/bg/stella_day.webp', evening: '/bg/stella_eve.webp', night: '/bg/stella_night.webp' },
+    },
+    {
+      key: 'cafe/park', work: 'cafe', id: 'park', name: '公园',
+      variants: { day: '/bg/park_day.webp', evening: '/bg/park_eve.webp', night: '/bg/park_night.webp' },
+    },
+    {
+      key: 'cafe/beach', work: 'cafe', id: 'beach', name: '海边',
+      variants: { day: '/bg/beach_day.webp', evening: '/bg/beach_eve.webp', night: '/bg/beach_night.webp' },
+    },
+  ],
+});
+
+function visibleBgUrl(app) {
+  const imgs = app.stage.background.querySelectorAll('.adv-bg-image');
+  return imgs.find(img => img.classList.contains('is-visible'))?.src || '';
+}
+
+test('auto background mode crossfades to valid act.scene respecting time-of-day and ignores unknown scenes', async t => {
+  const h = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: '', advBgTime: 'evening' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  const resolveAll = async () => {
+    await microtasks();
+    for (const load of h.loads.splice(0)) load.resolve();
+    await microtasks();
+  };
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_eve.webp', 'auto starts on the work default at evening');
+
+  h.start('turn_scene_1');
+  h.line(0, { zh: '我们去公园散步吧。', act: { scene: 'cafe/park' } });
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/park_eve.webp', 'valid act.scene smoothly switches to park evening variant');
+
+  // Unknown/hallucinated scene is silently ignored and preserves the active scene.
+  h.line(1, { zh: '去火星看看。', act: { scene: 'cafe/mars' } });
+  h.app.action('advance');
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/park_eve.webp', 'unknown act.scene must not clear or break current background');
+
+  // Bare scene id resolves cleanly against the character work.
+  h.line(2, { zh: '再去海边吹吹风。', act: { scene: 'beach' } });
+  h.app.action('advance');
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/beach_eve.webp', 'bare scene id resolves within character work');
+
+  // Switching time-of-day in bgPanel updates the active scene variant rather than resetting it.
+  h.app.action('background');
+  const nightBtn = h.app.stage.stage.querySelectorAll('.adv-bg-time').find(btn => btn.dataset.time === 'night');
+  assert.ok(nightBtn, 'night time button must exist in bgPanel');
+  nightBtn.click();
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/beach_night.webp', 'time-of-day switch applies to current scene');
+
+  // Switching sessions resets the dynamic scene so Session A never leaks into Session B.
+  h.switchSession(1);
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_eve.webp', 'switching sessions returns to default background');
+});
+
+test('manually pinned background and none mode always ignore act.scene', async t => {
+  // 1. Manually pinned background
+  const pinned = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: 'cafe/stella', advBgTime: 'day' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  const resolveLoads = async h => {
+    await microtasks();
+    for (const load of h.loads.splice(0)) load.resolve();
+    await microtasks();
+  };
+  await resolveLoads(pinned);
+  assert.equal(visibleBgUrl(pinned.app), '/bg/stella_day.webp');
+
+  pinned.start('turn_pinned');
+  pinned.line(0, { zh: '去公园吧。', act: { scene: 'cafe/park' } });
+  await resolveLoads(pinned);
+  assert.equal(visibleBgUrl(pinned.app), '/bg/stella_day.webp', 'pinned background must never be overridden by act.scene');
+
+  // 2. Background set to "none" (plain sky)
+  const none = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: 'none', advBgTime: 'day' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  await resolveLoads(none);
+  assert.equal(visibleBgUrl(none.app), '');
+
+  none.start('turn_none');
+  none.line(0, { zh: '去公园吧。', act: { scene: 'cafe/park' } });
+  await resolveLoads(none);
+  assert.equal(visibleBgUrl(none.app), '', 'none mode must keep plain sky and ignore act.scene');
+});
+
+test('offline demo mode ignores act.scene and keeps its fixed demo background untouched', async t => {
+  const demo = setup(t, {
+    voice: false,
+    character: { id: 'demo_shiori', name: '澄川 栞', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: '', advBgTime: 'evening' },
+    deps: () => ({
+      fetchBackgrounds: async () => sceneLibrary(),
+      demoMode: { endMessage: '演示结束', onReplay: () => {}, onImportCharacter: () => {}, onExit: () => {} },
+    }),
+  });
+  await microtasks();
+  for (const load of demo.loads.splice(0)) load.resolve();
+  await microtasks();
+  assert.equal(visibleBgUrl(demo.app), '/bg/stella_eve.webp');
+
+  demo.start('turn_demo');
+  demo.line(0, { zh: '演示台词。', act: { scene: 'cafe/park' } });
+  await microtasks();
+  for (const load of demo.loads.splice(0)) load.resolve();
+  await microtasks();
+  assert.equal(visibleBgUrl(demo.app), '/bg/stella_eve.webp', 'offline demo mode must never switch background via act.scene');
+});
+
+test('mid-turn user reset or pin via bgPanel is never undone by draft replacement', async t => {
+  const h = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: '', advBgTime: 'day' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  const resolveAll = async () => {
+    await microtasks();
+    for (const load of h.loads.splice(0)) load.resolve();
+    await microtasks();
+  };
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp');
+
+  // Turn 1 switches auto scene to park.
+  h.start('turn_scene_before_draft');
+  h.line(0, { zh: '到公园了。', act: { scene: 'cafe/park' } });
+  h.done();
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/park_day.webp');
+
+  // Turn 2 starts while park is active, emits a draft line, then user clicks 自动 in bgPanel
+  // to reset back to the default background mid-turn.
+  h.start('turn_draft_reset');
+  h.line(0, { zh: '草稿台词。', act: { scene: 'cafe/beach' } });
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/beach_day.webp');
+
+  h.app.action('background');
+  const autoTile = h.app.stage.stage.querySelectorAll('.adv-bg-tile').find(btn => btn.dataset.background === '');
+  assert.ok(autoTile, 'auto tile must exist in bgPanel');
+  autoTile.click();
+  h.app.action('close_overlay');
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp', 'clicking 自动 resets to character default');
+
+  // Draft replacement arrives (new line 0 without scene): must NOT restore stale park scene!
+  h.line(0, { zh: '正式回复。' });
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp', 'draft replacement must keep user mid-turn reset');
+
+  // Now pin a manual background mid-turn before another draft replacement.
+  h.line(1, { zh: '下一句。' });
+  h.app.action('background');
+  const beachTile = h.app.stage.stage.querySelectorAll('.adv-bg-tile').find(btn => btn.dataset.background === 'cafe/beach');
+  assert.ok(beachTile, 'beach tile must exist in bgPanel');
+  beachTile.click();
+  h.app.action('close_overlay');
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/beach_day.webp');
+
+  h.line(0, { zh: '再次替换草稿。', act: { scene: 'cafe/park' } });
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/beach_day.webp', 'manual pin mid-turn must survive draft replacement');
+});
