@@ -46,6 +46,7 @@ router = APIRouter(tags=["chat"])
 
 PROMPT_MAX_LENGTH = 4000
 SESSION_ID_MAX_LENGTH = 128
+SESSION_TITLE_MAX_LENGTH = 120
 
 # Module-level ChatService instance
 _chat_service: ChatService | None = None
@@ -280,6 +281,22 @@ class SessionUpsertRequest(BaseModel):
     voice_profile_id: int | None = Field(default=None, description="Bound voice profile ID")
     custom_system_prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH, description="Custom persona system prompt")
     settings: dict[str, Any] | None = Field(default=None, description="Session-specific generation & voice parameters")
+
+
+class SessionRenameRequest(BaseModel):
+    """Request payload for renaming a chat session."""
+
+    title: str = Field(..., description="New display title for the session (1-120 trimmed characters)")
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Session title cannot be empty or whitespace")
+        if len(trimmed) > SESSION_TITLE_MAX_LENGTH:
+            raise ValueError(f"Session title cannot exceed {SESSION_TITLE_MAX_LENGTH} characters")
+        return trimmed
 
 
 ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx"})
@@ -576,6 +593,20 @@ async def upsert_chat_session(req: SessionUpsertRequest) -> dict[str, Any]:
         "status": "ok",
         "session": session_obj.model_dump(),
     }
+
+
+@router.patch("/api/chat/sessions/{session_id}", summary="Rename conversation session")
+async def rename_chat_session(session_id: str, req: SessionRenameRequest) -> dict[str, Any]:
+    """Renames an existing conversation session title without modifying other session fields."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    async with get_db() as conn:
+        updated = await crud.rename_session(conn, clean_id, req.title)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{clean_id}' not found",
+        )
+    return updated
 
 
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")

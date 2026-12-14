@@ -60,6 +60,7 @@ from galgame2voice.database.crud_modules.sessions import (
     get_session,
     list_sessions,
     list_sessions_overview,
+    rename_session,
     search_messages,
     upsert_session,
 )
@@ -149,6 +150,7 @@ __all__ = [
     "list_sessions",
     "list_sessions_overview",
     "upsert_session",
+    "rename_session",
     "delete_session",
     "deleted_session_ids",
     "SessionDeletedError",

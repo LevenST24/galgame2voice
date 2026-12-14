@@ -31,6 +31,7 @@ __all__ = [
     "get_or_create_session",
     "get_session",
     "upsert_session",
+    "rename_session",
     "list_sessions",
     "list_sessions_overview",
     "delete_session",
@@ -214,6 +215,28 @@ async def upsert_session(
         cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
         new_row = await cursor.fetchone()
     return SessionResponse(**dict(new_row))
+
+
+async def rename_session(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    title: str,
+) -> dict[str, Any] | None:
+    """Renames an existing session's title and bumps updated_at; returns None if missing."""
+    conn.row_factory = aiosqlite.Row
+    clean_title = (title or "").strip()
+    async with immediate_transaction(conn):
+        cursor = await conn.execute(
+            "UPDATE sessions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;",
+            (clean_title, session_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row_cursor = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
+        row = await row_cursor.fetchone()
+    if not row:
+        return None
+    return SessionResponse(**dict(row)).model_dump()
 
 
 async def list_sessions(conn: aiosqlite.Connection, limit: int = 50) -> list[SessionResponse]:
