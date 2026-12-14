@@ -619,6 +619,7 @@ export function mountAdv(dom, deps) {
       onSettings: openErrorSettings,
       onClose: closeLog,
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
+      onToast: (message, type) => showToast(message, type || 'info'),
     });
     backlogRenderKey = computeBacklogRenderKey();
     stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;
