@@ -81,6 +81,13 @@ class VoiceManager:
         self._switching_profile_id: int | None = None
         self._bg_tasks: set[asyncio.Task] = set()
         self._warmup_tasks: dict[int, set[asyncio.Task[Any]]] = {}
+        self._warmup_generation: int = 0
+        self._active_warmup_task: asyncio.Task[Any] | None = None
+        self._active_warmup_key: str | None = None
+        self._active_warmup_generation: int = 0
+        self._last_warmed_identity: tuple[Any, ...] | None = None
+        self._last_warmed_revision: tuple[Any, Any] | None = None
+        self._closing: bool = False
 
     def _register_warmup_task(self, profile_id: int | None, task: Any) -> None:
         """Associates an in-flight warm-up Task with profile_id for targeted cancellation."""
@@ -106,12 +113,214 @@ class VoiceManager:
 
         task.add_done_callback(_cleanup)
 
+    @property
+    def warmup_generation(self) -> int:
+        """Monotonic generation counter incremented whenever a warmup/switch supersedes prior ones."""
+        return getattr(self, "_warmup_generation", 0)
+
+    def _client_state_revision(self) -> tuple[Any, Any]:
+        client = getattr(self, "client", None)
+        return (
+            getattr(client, "_endpoint_generation", None),
+            getattr(client, "_model_state_revision", None),
+        )
+
+    def _clear_warmed_state(self) -> None:
+        self._last_warmed_identity = None
+        self._last_warmed_revision = None
+
+    def _mark_profile_warmed(self, profile: Any) -> None:
+        self._last_warmed_identity = self._extract_profile_identity(profile)
+        self._last_warmed_revision = self._client_state_revision()
+
+    def _is_stale_warmup(self, generation: int | None) -> bool:
+        return generation is not None and generation != getattr(self, "_warmup_generation", 0)
+
+    def _normalize_warmup_target(
+        self,
+        profile_or_id: int | str | VoiceProfileResponse | VoiceProfileInDB | dict[str, Any] | Any | None,
+    ) -> tuple[int | None, str, Any | None] | None:
+        """Normalizes warmup target into (profile_id, dedup_key, explicit_target), or None if invalid."""
+        if profile_or_id is None:
+            return None, "__active__", None
+        if isinstance(profile_or_id, bool):
+            return None
+        if isinstance(profile_or_id, int):
+            if profile_or_id < 1:
+                return None
+            return profile_or_id, f"id:{profile_or_id}", profile_or_id
+        if isinstance(profile_or_id, str):
+            cleaned = profile_or_id.strip()
+            if not cleaned:
+                return None
+            if cleaned.isdigit():
+                pid = int(cleaned)
+                if pid < 1:
+                    return None
+                return pid, f"id:{pid}", pid
+            return None, f"name:{cleaned.casefold()}", cleaned
+        pid = self._resolve_profile_field(profile_or_id, "id")
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid >= 1:
+            return pid, f"id:{pid}", profile_or_id
+        name = self._resolve_profile_field(profile_or_id, "name")
+        if isinstance(name, str) and name.strip():
+            return None, f"name:{name.strip().casefold()}", profile_or_id
+        return None, f"obj:{id(profile_or_id)}", profile_or_id
+
+    def _is_profile_already_warmed(self, target_pid: int | None, explicit_target: Any) -> bool:
+        """Non-blocking in-memory check whether the requested profile is already loaded and warmed."""
+        last_identity = getattr(self, "_last_warmed_identity", None)
+        last_revision = getattr(self, "_last_warmed_revision", None)
+        if last_identity is None or last_revision is None:
+            return False
+        client = getattr(self, "client", None)
+        if client is None or getattr(client, "_model_state_uncertain", False):
+            return False
+        if self._client_state_revision() != last_revision:
+            return False
+        active = self.active_profile
+        if active is None or self._extract_profile_identity(active) != last_identity:
+            return False
+        if explicit_target is None:
+            return True
+        if isinstance(explicit_target, int):
+            return self._resolve_profile_field(active, "id") == target_pid
+        if isinstance(explicit_target, str):
+            active_name = str(self._resolve_profile_field(active, "name") or "").strip().casefold()
+            return bool(active_name) and active_name == explicit_target.strip().casefold()
+        return self._extract_profile_identity(explicit_target) == last_identity
+
+    def cancel_scheduled_warmup(self, *, keep_if_key: str | None = None) -> None:
+        """Advances warmup generation and cancels the active scheduled warm-up task.
+
+        When ``keep_if_key`` matches the active warmup and ``switch_lock`` is not held,
+        preserves the in-flight warmup so redundant requests for the same profile coalesce.
+        """
+        active = getattr(self, "_active_warmup_task", None)
+        active_key = getattr(self, "_active_warmup_key", None)
+        if (
+            keep_if_key is not None
+            and active_key == keep_if_key
+            and isinstance(active, asyncio.Task)
+            and not active.done()
+            and not self._switch_lock.locked()
+        ):
+            return
+        self._warmup_generation = getattr(self, "_warmup_generation", 0) + 1
+        self._active_warmup_task = None
+        self._active_warmup_key = None
+        if isinstance(active, asyncio.Task) and not active.done():
+            active.cancel()
+
+    def cancel_all_warmups(self) -> None:
+        """Cancels all queued or in-flight background warm-up tasks."""
+        active = getattr(self, "_active_warmup_task", None)
+        self._active_warmup_task = None
+        self._active_warmup_key = None
+        if isinstance(active, asyncio.Task) and not active.done():
+            active.cancel()
+        warmup_tasks = getattr(self, "_warmup_tasks", None)
+        if warmup_tasks:
+            for pid in list(warmup_tasks):
+                for task in list(warmup_tasks.pop(pid, ())):
+                    if isinstance(task, asyncio.Task) and not task.done():
+                        task.cancel()
+
     def cancel_warmup(self, profile_id: int) -> None:
         """Cancels all queued or in-flight warm-up tasks targeting profile_id."""
+        last_identity = getattr(self, "_last_warmed_identity", None)
+        if last_identity is not None and last_identity[0] == profile_id:
+            self._clear_warmed_state()
+        active = getattr(self, "_active_warmup_task", None)
         tasks = list(self._warmup_tasks.pop(profile_id, ()))
+        matched_active = (
+            getattr(self, "_active_warmup_key", None) == f"id:{profile_id}"
+            or (active is not None and active in tasks)
+        )
+        if matched_active:
+            self._warmup_generation = getattr(self, "_warmup_generation", 0) + 1
+            self._active_warmup_task = None
+            self._active_warmup_key = None
+            if isinstance(active, asyncio.Task) and not active.done():
+                active.cancel()
         for task in tasks:
             if not task.done():
                 task.cancel()
+
+    def schedule_profile_warmup(
+        self,
+        profile_or_id: int | str | VoiceProfileResponse | VoiceProfileInDB | dict[str, Any] | Any | None = None,
+        *,
+        force: bool = False,
+    ) -> asyncio.Task[Any] | None:
+        """Schedules a non-blocking, deduplicated, single-flight profile warm-up.
+
+        - If an identical target warm-up is already in flight (and ``force=False``),
+          returns that existing Task without spawning duplicate work.
+        - If the target is already active and warmed (and ``force=False``), skips cleanly.
+        - When switching rapidly (A -> B -> C), increments the monotonic generation and
+          cancels superseded warm-up tasks so stale weight loads never queue up.
+        - Never blocks callers and never raises when no event loop is running or closing.
+        """
+        if getattr(self, "_closing", False):
+            return None
+        normalized = self._normalize_warmup_target(profile_or_id)
+        if normalized is None:
+            return None
+        target_pid, dedup_key, explicit_target = normalized
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            logger.debug("Warm-up skipped: no running event loop.")
+            return None
+
+        active_task = getattr(self, "_active_warmup_task", None)
+        if (
+            not force
+            and isinstance(active_task, asyncio.Task)
+            and not active_task.done()
+            and getattr(self, "_active_warmup_key", None) == dedup_key
+        ):
+            return active_task
+
+        if not force and self._is_profile_already_warmed(target_pid, explicit_target):
+            return None
+
+        self.cancel_scheduled_warmup()
+        generation = self._warmup_generation
+
+        coro = (
+            self.warmup_current_profile(_generation=generation)
+            if explicit_target is None
+            else self.warmup_current_profile(
+                profile_id=target_pid,
+                _target=explicit_target,
+                _generation=generation,
+            )
+        )
+        try:
+            task = self._spawn_background(coro)
+        except Exception as exc:
+            coro.close()
+            logger.debug("Could not schedule warm-up task: %s", exc)
+            return None
+
+        if isinstance(task, asyncio.Task):
+            self._active_warmup_task = task
+            self._active_warmup_key = dedup_key
+            self._active_warmup_generation = generation
+            if target_pid is not None:
+                self._register_warmup_task(target_pid, task)
+
+            def _clear_active_slot(done_task: asyncio.Task[Any]) -> None:
+                if getattr(self, "_active_warmup_task", None) is done_task:
+                    self._active_warmup_task = None
+                    self._active_warmup_key = None
+
+            task.add_done_callback(_clear_active_slot)
+            return task
+        return None
 
     def _spawn_background(self, coro: Any) -> asyncio.Task:
         """Spawns and retains a strong reference to a background task, preventing GC mid-execution.
@@ -141,8 +350,14 @@ class VoiceManager:
 
     async def aclose(self) -> None:
         """Gracefully drains and cancels pending background warmup tasks upon service shutdown."""
+        self._closing = True
+        self._warmup_generation = getattr(self, "_warmup_generation", 0) + 1
+        self.cancel_all_warmups()
         await drain_background_tasks(self._bg_tasks, timeout=3.0)
         self._warmup_tasks.clear()
+        self._active_warmup_task = None
+        self._active_warmup_key = None
+        self._clear_warmed_state()
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -176,6 +391,9 @@ class VoiceManager:
     @active_profile.setter
     def active_profile(self, val: Any) -> None:
         self.client.active_profile = val
+        last_warmed = getattr(self, "_last_warmed_identity", None)
+        if last_warmed is not None and (val is None or self._extract_profile_identity(val) != last_warmed):
+            self._clear_warmed_state()
 
     @property
     def is_switching(self) -> bool:
@@ -253,6 +471,11 @@ class VoiceManager:
         """
         if _already_locked:
             return await self._execute_switch(target, persist=persist, force=force)
+        keep_key = None
+        if not force:
+            norm = self._normalize_warmup_target(target)
+            keep_key = norm[1] if norm is not None else None
+        self.cancel_scheduled_warmup(keep_if_key=keep_key)
         async with self._switch_lock:
             return await self._execute_switch(target, persist=persist, force=force)
 
@@ -265,24 +488,82 @@ class VoiceManager:
         """Alias for switch_profile to preserve backwards compatibility."""
         return await self.switch_profile(target, persist=persist, force=force)
 
-    async def warmup_current_profile(self, profile_id: int | None = None) -> bool:
-        """Warm the current selection in the low-priority worker, after engine ACK."""
+    async def _resolve_warmup_target(
+        self,
+        profile_id: int | None,
+        explicit_target: Any,
+    ) -> Any | None:
+        """Resolves and verifies the profile targeted by warm-up without resurrecting deleted rows."""
+        if explicit_target is not None:
+            if isinstance(explicit_target, int):
+                return await self._catalog_get_profile(explicit_target)
+            if isinstance(explicit_target, str):
+                async with get_db(self.db_path) as conn:
+                    return await crud.get_voice_profile_by_name(conn, explicit_target)
+            stored_id = _stored_profile_id(explicit_target)
+            if stored_id is not None:
+                verified = await self._catalog_get_profile(stored_id)
+                if verified is None:
+                    if self._resolve_profile_field(self.active_profile, "id") == stored_id:
+                        self.active_profile = None
+                    return None
+                return verified
+            return explicit_target
+
+        if profile_id is not None:
+            verified = await self._catalog_get_profile(profile_id)
+            if verified is None:
+                if self._resolve_profile_field(self.active_profile, "id") == profile_id:
+                    self.active_profile = None
+                return None
+            return verified
+
+        profile = self.active_profile or await self._catalog_get_active_profile()
+        if not profile:
+            return None
+        pid = _stored_profile_id(profile)
+        if pid is not None:
+            verified = await self._catalog_get_profile(pid)
+            if verified is None:
+                if self._resolve_profile_field(self.active_profile, "id") == pid:
+                    self.active_profile = None
+                return None
+            return verified
+        return profile
+
+    async def warmup_current_profile(
+        self,
+        profile_id: int | None = None,
+        *,
+        _target: Any = None,
+        _generation: int | None = None,
+    ) -> bool:
+        """Warm the target (or current active) profile in the low-priority worker, after engine ACK."""
         profile = None
         current_task = asyncio.current_task()
         self._register_warmup_task(profile_id, current_task)
         try:
-            if profile_id is not None and self.active_profile is None:
-                if await self._catalog_get_profile(profile_id) is None:
-                    logger.debug("Warm-up skipped: target profile %d was deleted.", profile_id)
-                    return False
+            if self._is_stale_warmup(_generation):
+                return False
 
-            profile = self.active_profile or await self._catalog_get_active_profile()
+            profile = await self._resolve_warmup_target(profile_id, _target)
             if not profile:
-                logger.debug("Warm-up skipped: no active voice profile found.")
+                logger.debug("Warm-up skipped: target voice profile unavailable.")
                 return False
 
             initial_target_id = profile_id if profile_id is not None else _stored_profile_id(profile)
             self._register_warmup_task(initial_target_id, current_task)
+
+            if self._is_stale_warmup(_generation):
+                return False
+
+            if (
+                getattr(self.client, "server", None) is None
+                and hasattr(self.client, "base_url")
+                and not str(getattr(self.client, "base_url", "") or "").strip()
+            ):
+                logger.debug("Warm-up skipped: GPT-SoVITS endpoint is unconfigured.")
+                return False
 
             # Check engine reachability before attempting switch to avoid connection error tracebacks
             try:
@@ -294,38 +575,32 @@ class VoiceManager:
                 logger.debug("Warm-up skipped: GPT-SoVITS engine unreachable.")
                 return False
 
+            if self._is_stale_warmup(_generation):
+                return False
+
             async def prepare_and_probe():
                 nonlocal profile
+                if self._is_stale_warmup(_generation):
+                    return False
                 # Queueing and the health check may outlive a manual switch or profile deletion.
                 # Select only after taking switch_lock; never resurrect a deleted profile.
                 async with self.switch_lock:
-                    if (
-                        initial_target_id is not None
-                        and self.active_profile is None
-                        and await self._catalog_get_profile(initial_target_id) is None
-                    ):
-                        logger.debug(
-                            "Warm-up skipped under lock: target profile %d was deleted.",
-                            initial_target_id,
-                        )
+                    if self._is_stale_warmup(_generation):
                         return False
 
-                    profile = self.active_profile or await self._catalog_get_active_profile()
+                    profile = await self._resolve_warmup_target(profile_id, _target)
                     if not profile:
                         return False
 
                     pid = _stored_profile_id(profile)
                     if pid is not None:
                         self._register_warmup_task(pid, current_task)
-                        verified = await self._catalog_get_profile(pid)
-                        if verified is None:
-                            if self._resolve_profile_field(self.active_profile, "id") == pid:
-                                self.active_profile = None
-                            return False
-                        profile = verified
 
                     if not await asyncio.to_thread(self.is_active_profile, profile):
                         await asyncio.to_thread(self._check_switch_memory_guard, False)
+
+                    if self._is_stale_warmup(_generation):
+                        return False
 
                     previous = self.client.active_profile
                     try:
@@ -355,6 +630,9 @@ class VoiceManager:
                         )
                         return False
 
+                    if self._is_stale_warmup(_generation):
+                        return False
+
                     opts = await self._resolve_active_options({
                         "voice_profile_id": getattr(profile, "id", None),
                         "ref_audio_path": getattr(profile, "ref_audio_path", ""),
@@ -368,6 +646,8 @@ class VoiceManager:
                     if pid is not None and await self._catalog_get_profile(pid) is None:
                         await await_protected(self._restore_loaded_profile(previous, pid))
                         return False
+                    if not self._is_stale_warmup(_generation):
+                        self._mark_profile_warmed(profile)
                 logger.info(
                     "GPT-SoVITS prompt audio cache warm-up succeeded for profile '%s'.",
                     getattr(profile, "name", "unknown"),
@@ -449,6 +729,10 @@ class VoiceManager:
         if await asyncio.to_thread(self.client.loads_new_weights, profile_obj, force):
             await asyncio.to_thread(self._check_switch_memory_guard, force)
 
+        # Supersede any scheduled warmup and clear warmed cache state before loading new weights.
+        self.cancel_scheduled_warmup()
+        self._clear_warmed_state()
+
         # 2. Execute 3-step atomic model switch with auto-rollback.
         # The id is published before the slow load and cleared only after commit or
         # rollback, so a delete can refuse this voice without waiting on the lock.
@@ -478,12 +762,9 @@ class VoiceManager:
             logger.error("Failed to switch GPT-SoVITS model weights for target: %s", target)
             return False
 
-        # Trigger non-blocking background warm-up of newly activated voice profile
+        # Trigger non-blocking, deduplicated background warm-up of newly activated voice profile
         try:
-            warmup_task = self._spawn_background(
-                self.warmup_current_profile(profile_id=tracked_id)
-            )
-            self._register_warmup_task(tracked_id, warmup_task)
+            self.schedule_profile_warmup(profile_obj, force=force)
         except Exception as warmup_err:
             logger.debug("Could not schedule warm-up task on profile switch: %s", warmup_err)
 
@@ -570,6 +851,11 @@ def get_voice_manager() -> VoiceManager:
     return _global_voice_manager
 
 
+def get_initialized_voice_manager() -> VoiceManager | None:
+    """Returns the global VoiceManager only if it has already been initialized."""
+    return _global_voice_manager
+
+
 def set_voice_manager(manager: VoiceManager | None) -> None:
     """Sets or resets application singleton VoiceManager instance (useful for tests)."""
     global _global_voice_manager
@@ -578,6 +864,7 @@ def set_voice_manager(manager: VoiceManager | None) -> None:
 
 __all__ = [
     "VoiceManager",
+    "get_initialized_voice_manager",
     "get_voice_manager",
     "set_voice_manager",
 ]

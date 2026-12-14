@@ -183,6 +183,11 @@ def clear_behavior_cache() -> None:
         _BEHAVIOR_CACHE.clear()
 
 
+def clear_behavior_config_cache() -> None:
+    """Alias for ``clear_behavior_cache`` used by rescan and import hooks."""
+    clear_behavior_cache()
+
+
 def is_legacy_natsume_character(character_name: str | None) -> bool:
     """Whether ``character_name`` matches legacy Shiki Natsume (or None for legacy unspecified callers)."""
     if character_name is None:
@@ -195,6 +200,20 @@ def is_legacy_natsume_character(character_name: str | None) -> bool:
     return bool(parts) and all(part in _LEGACY_NATSUME_KEYS for part in parts)
 
 
+def _find_behavior_entry(pack_dir: Path) -> tuple[Path | None, bool]:
+    """Locates a root behavior.json entry (regular file or symlink, case-insensitive).
+
+    Returns ``(entry_path, ambiguous)`` where ``ambiguous`` is True when multiple
+    case-variant entries match ``behavior.json`` (e.g. on case-sensitive filesystems).
+    """
+    matched, ambiguous = _match_path_ignoring_case(pack_dir, BEHAVIOR_FILENAME)
+    if ambiguous:
+        return None, True
+    if matched is not None and (matched.is_file() or matched.is_symlink()):
+        return matched, False
+    return None, False
+
+
 def _find_behavior_file(pack_dir: Path) -> Path | None:
     """Locates behavior.json inside ``pack_dir`` (with case-insensitive fallback for cross-OS packs)."""
     direct = pack_dir / BEHAVIOR_FILENAME
@@ -202,6 +221,85 @@ def _find_behavior_file(pack_dir: Path) -> Path | None:
         return direct
     matched, _ambiguous = _match_path_ignoring_case(pack_dir, BEHAVIOR_FILENAME)
     return matched if matched is not None and matched.is_file() else None
+
+
+def format_behavior_validation_error(exc: ValidationError) -> str:
+    """Formats Pydantic ValidationError into a concise, creator-friendly summary."""
+    parts: list[str] = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err.get("loc", ()))
+        msg = str(err.get("msg") or "invalid value")
+        entry = f"{loc}: {msg}" if loc else msg
+        if entry not in parts:
+            parts.append(entry)
+        if len(parts) >= 5:
+            break
+    return "；".join(parts) or str(exc)
+
+
+def validate_behavior_file(
+    pack_dir: Path,
+) -> tuple[CharacterBehaviorConfig | None, Path | None, str | None]:
+    """Validates optional root ``behavior.json`` inside ``pack_dir``.
+
+    Returns ``(config, behavior_path, error_message)``:
+    - ``(None, None, None)`` when no ``behavior.json`` exists.
+    - ``(config, path, None)`` when present and valid.
+    - ``(None, path_or_none, error_message)`` when present but unsafe, oversized, or invalid.
+    """
+    try:
+        resolved_dir = Path(pack_dir).resolve()
+    except OSError as exc:
+        return None, None, f"无法访问角色包目录：{exc}"
+    if not resolved_dir.is_dir():
+        return None, None, None
+
+    behavior_entry, ambiguous = _find_behavior_entry(resolved_dir)
+    if ambiguous:
+        return None, None, "目录中存在多个仅大小写不同的 behavior.json 文件，请只保留一个"
+    if behavior_entry is None:
+        return None, None, None
+
+    if behavior_entry.is_symlink():
+        return None, behavior_entry, "behavior.json 不能是符号链接"
+
+    try:
+        resolved_file = behavior_entry.resolve()
+    except OSError as exc:
+        return None, behavior_entry, f"无法解析 behavior.json 路径：{exc}"
+    if not resolved_file.is_relative_to(resolved_dir):
+        return None, behavior_entry, "behavior.json 路径超出角色包目录边界"
+    if not resolved_file.is_file():
+        return None, behavior_entry, "behavior.json 不是有效的普通文件"
+
+    try:
+        stat = resolved_file.stat()
+    except OSError as exc:
+        return None, resolved_file, f"无法读取 behavior.json 文件信息：{exc}"
+
+    if stat.st_size > MAX_BEHAVIOR_BYTES:
+        return (
+            None,
+            resolved_file,
+            f"behavior.json 超过大小上限（{stat.st_size} 字节 > {MAX_BEHAVIOR_BYTES} 字节 / 512 KiB）",
+        )
+
+    try:
+        raw_text = decode_text(resolved_file.read_bytes())
+        raw_json = json.loads(raw_text)
+        if not isinstance(raw_json, dict):
+            return None, resolved_file, "behavior.json 根节点必须是 JSON 对象"
+        config = CharacterBehaviorConfig.model_validate(raw_json)
+    except UnicodeDecodeError:
+        return None, resolved_file, "behavior.json 的文字编码无法识别，请使用 UTF-8 编码保存"
+    except json.JSONDecodeError as exc:
+        return None, resolved_file, f"behavior.json 不是有效的 JSON（第 {exc.lineno} 行附近）"
+    except ValidationError as exc:
+        return None, resolved_file, f"behavior.json 字段校验失败：{format_behavior_validation_error(exc)}"
+    except (OSError, ValueError, TypeError) as exc:
+        return None, resolved_file, f"behavior.json 校验失败：{exc}"
+
+    return config, resolved_file, None
 
 
 def _load_behavior_file_with_status(pack_dir: Path) -> tuple[CharacterBehaviorConfig | None, bool]:
@@ -345,7 +443,10 @@ __all__ = [
     "GENERIC_DEFAULT_BEHAVIOR",
     "NATSUME_BUILTIN_BEHAVIOR",
     "clear_behavior_cache",
+    "clear_behavior_config_cache",
+    "format_behavior_validation_error",
     "is_legacy_natsume_character",
     "load_character_behavior",
     "resolve_character_behavior",
+    "validate_behavior_file",
 ]

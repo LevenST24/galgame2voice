@@ -502,6 +502,20 @@ def _validate_non_empty_session_id(session_id: str) -> str:
     return clean_id
 
 
+def _schedule_session_voice_warmup(voice_profile_id: int | None) -> None:
+    """Triggers non-blocking voice pre-warmup when the runtime VoiceManager is initialized."""
+    if not isinstance(voice_profile_id, int) or isinstance(voice_profile_id, bool) or voice_profile_id < 1:
+        return
+    try:
+        from galgame2voice.services.voice_manager import get_initialized_voice_manager
+
+        manager = get_initialized_voice_manager()
+        if manager is not None:
+            manager.schedule_profile_warmup(voice_profile_id)
+    except Exception as exc:
+        logger.debug("Skipped session voice pre-warmup for profile %s: %s", voice_profile_id, exc)
+
+
 @router.post("/api/chat/sessions", summary="Create or update conversation session")
 async def upsert_chat_session(req: SessionUpsertRequest) -> dict[str, Any]:
     """
@@ -529,10 +543,12 @@ async def upsert_chat_session(req: SessionUpsertRequest) -> dict[str, Any]:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=str(exc),
             ) from None
-        return {
-            "status": "ok",
-            "session": session_obj.model_dump(),
-        }
+    if "voice_profile_id" in req.model_fields_set and session_obj.voice_profile_id is not None:
+        _schedule_session_voice_warmup(session_obj.voice_profile_id)
+    return {
+        "status": "ok",
+        "session": session_obj.model_dump(),
+    }
 
 
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")
@@ -613,20 +629,33 @@ async def get_chat_history(
     Supports cursor pagination via before_id to browse arbitrarily long conversation history.
     """
     clean_session_id = (session_id or "").strip() or "default"
+    warmup_profile_id: int | None = None
     async with get_db() as conn:
         fetched = await crud.get_recent_messages(
             conn, session_id=clean_session_id, limit=limit + 1, before_id=before_id
         )
-        has_more = len(fetched) > limit
-        messages = fetched[-limit:] if has_more else fetched
-        oldest_id = messages[0].id if messages else None
-        return {
-            "session_id": clean_session_id,
-            "count": len(messages),
-            "has_more": has_more,
-            "oldest_id": oldest_id,
-            "messages": [m.model_dump() for m in messages],
-        }
+        if before_id is None:
+            try:
+                from galgame2voice.services.voice_manager import get_initialized_voice_manager
+
+                if get_initialized_voice_manager() is not None:
+                    session_row = await crud.get_session(conn, clean_session_id)
+                    if session_row is not None and session_row.voice_profile_id is not None:
+                        warmup_profile_id = session_row.voice_profile_id
+            except Exception as exc:
+                logger.debug("Session voice warmup lookup skipped for %s: %s", clean_session_id, exc)
+    if warmup_profile_id is not None:
+        _schedule_session_voice_warmup(warmup_profile_id)
+    has_more = len(fetched) > limit
+    messages = fetched[-limit:] if has_more else fetched
+    oldest_id = messages[0].id if messages else None
+    return {
+        "session_id": clean_session_id,
+        "count": len(messages),
+        "has_more": has_more,
+        "oldest_id": oldest_id,
+        "messages": [m.model_dump() for m in messages],
+    }
 
 
 @router.delete("/api/chat/history", summary="Clear session message history")

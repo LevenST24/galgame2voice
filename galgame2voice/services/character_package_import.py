@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import errno
+from functools import partial
 import json
 import logging
 import os
@@ -30,6 +31,11 @@ from galgame2voice.database.crud_modules.voice_profiles import update_voice_prof
 from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.schemas.character_manifest import read_manifest_text
+from galgame2voice.services.character_behavior import (
+    BEHAVIOR_FILENAME,
+    clear_behavior_config_cache,
+    validate_behavior_file,
+)
 from galgame2voice.services.character_identity import (
     AmbiguousProfileName,
     DuplicateCharacterId,
@@ -74,6 +80,74 @@ def _package_missing_voice_weights(pkg: CharacterPackage) -> bool:
     return missing(pkg.resolve_weight_path("gpt_weights")) or missing(pkg.resolve_weight_path("sovits_weights"))
 
 
+def _package_import_meta(pkg: CharacterPackage) -> tuple[bool, bool]:
+    """Returns (missing_voice_weights, has_behavior) for an imported character package."""
+    return (
+        _package_missing_voice_weights(pkg),
+        (pkg.folder / BEHAVIOR_FILENAME).is_file(),
+    )
+
+
+def _sanitize_staged_behavior_files(staged: list[tuple[str, Path]]) -> list[str]:
+    """Validates and normalizes optional root ``behavior.json`` in each staged package.
+
+    Matching runtime semantics, an invalid or oversized ``behavior.json`` does not block
+    importing the character package: it is removed from staging with a non-fatal warning.
+    Valid files are canonicalized to lowercase ``behavior.json``.
+    """
+    warnings: list[str] = []
+    for folder_name, src_dir in staged:
+        resolved_dir = src_dir.resolve()
+        try:
+            matching_entries = [
+                entry
+                for entry in resolved_dir.iterdir()
+                if entry.name.lower() == BEHAVIOR_FILENAME and (entry.is_file() or entry.is_symlink())
+            ]
+        except OSError:
+            continue
+        if not matching_entries:
+            continue
+
+        cfg, behavior_path, behavior_err = validate_behavior_file(resolved_dir)
+        display_label = _manifest_display_name(resolved_dir) or folder_name
+
+        if behavior_err is not None or cfg is None or behavior_path is None:
+            for entry in matching_entries:
+                try:
+                    if entry.parent.resolve() == resolved_dir:
+                        entry.unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning("移除无效 behavior.json 失败 (%s): %s", entry, exc)
+            reason = behavior_err or "格式无效"
+            logger.warning("导入角色包「%s」时跳过无效的 behavior.json：%s", display_label, reason)
+            warnings.append(f"角色包「{display_label}」的 behavior.json 无效，已跳过（{reason}）。")
+            continue
+
+        canonical = resolved_dir / BEHAVIOR_FILENAME
+        # Remove secondary case-variant duplicates on case-sensitive filesystems.
+        for entry in matching_entries:
+            if entry.name != behavior_path.name and entry.parent.resolve() == resolved_dir:
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        if behavior_path.name != BEHAVIOR_FILENAME:
+            # Two-step rename works cleanly on both case-insensitive (Windows/macOS) and case-sensitive OSes.
+            tmp_rename = resolved_dir / f".{BEHAVIOR_FILENAME}.{os.getpid()}.tmp"
+            try:
+                os.replace(behavior_path, tmp_rename)
+                os.replace(tmp_rename, canonical)
+            except OSError as exc:
+                logger.warning("规范化 behavior.json 文件名失败 (%s): %s", behavior_path, exc)
+                if tmp_rename.exists() and not canonical.exists():
+                    try:
+                        os.replace(tmp_rename, behavior_path)
+                    except OSError:
+                        pass
+    return warnings
+
+
 def _missing_package_detail(filename: str) -> str:
     name = filename.strip().lower()
     if name.endswith((".zip", ".tar", ".tgz", ".tar.gz")):
@@ -105,8 +179,10 @@ def _rmtree_force(path: Path) -> None:
         except OSError:
             pass
 
-    kw = {"onexc": _clear_ro} if sys.version_info >= (3, 12) else {"onerror": _clear_ro}
-    shutil.rmtree(path, **kw)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_ro)
+    else:
+        shutil.rmtree(path, onerror=_clear_ro)
 
 
 # Antivirus or OneDrive may hold a just-written file for a moment (WinError 32).
@@ -465,7 +541,7 @@ def extract_archive_safely(
                             raise HTTPException(400, "压缩包内包含符号链接或特殊文件，已拒绝导入。")
                         name = _decode_zip_member_name(info, name_encoding, name_references)
                         is_dir = info.is_dir() or name.endswith(("/", "\\"))
-                        yield name, is_dir, None if is_dir else (lambda i=info: zf.open(i, "r"))
+                        yield name, is_dir, None if is_dir else partial(zf.open, info, "r")
 
                 _extract_members(_zip_members(), extract_dir, max_bytes)
             return
@@ -476,7 +552,7 @@ def extract_archive_safely(
                 for m in tf:
                     if not (m.isfile() or m.isdir()):
                         raise HTTPException(400, "归档内包含符号链接或特殊文件，已拒绝导入。")
-                    yield m.name, m.isdir(), None if m.isdir() else (lambda member=m: tf.extractfile(member))
+                    yield m.name, m.isdir(), None if m.isdir() else partial(tf.extractfile, m)
 
             _extract_members(_tar_members(), extract_dir, max_bytes)
     except HTTPException:
@@ -861,6 +937,8 @@ async def _rollback_and_rescan(
         await catalog.rescan_packages_unlocked(character_manager=char_mgr, db_factory=get_db)
     except DuplicateCharacterId:
         pass
+    finally:
+        clear_behavior_config_cache()
 
 
 def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, str, list[str]]]:
@@ -871,12 +949,14 @@ def _staged_identities(staged: list[tuple[str, Path]]) -> list[tuple[str, str, l
             data = json.loads(read_manifest_text(src_dir / "manifest.json"))
         except (OSError, ValueError):
             continue
-        if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"].strip():
+        raw_name = data.get("name") if isinstance(data, dict) else None
+        if not isinstance(raw_name, str) or not raw_name.strip():
             continue
         raw_aliases = data.get("aliases")
         aliases = [a for a in raw_aliases if isinstance(a, str) and a.strip()] if isinstance(raw_aliases, list) else []
-        package_id = data.get("id") if isinstance(data.get("id"), str) else ""
-        found.append((data["name"].strip(), package_id, [x for x in (package_id, *aliases) if x]))
+        raw_id = data.get("id")
+        package_id = raw_id if isinstance(raw_id, str) else ""
+        found.append((raw_name.strip(), package_id, [x for x in (package_id, *aliases) if x]))
     return found
 
 
@@ -994,13 +1074,15 @@ async def import_character_archive_file(
     staging_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="imp-", dir=str(temp_root)))
 
     try:
-        def _prepare() -> list[tuple[str, Path]]:
+        def _prepare() -> tuple[list[tuple[str, Path]], list[str]]:
             fmt = detect_archive_format(archive_path)
             extract_archive_safely(archive_path, fmt, staging_dir / "extracted", max_bytes=MAX_IMPORT_BYTES)
             discard_temp_file(archive_path)
-            return discover_extracted_packages(staging_dir / "extracted", filename=filename)
+            discovered_pkgs = discover_extracted_packages(staging_dir / "extracted", filename=filename)
+            behavior_warns = _sanitize_staged_behavior_files(discovered_pkgs)
+            return discovered_pkgs, behavior_warns
 
-        staged = await asyncio.to_thread(_prepare)
+        staged, behavior_warnings = await asyncio.to_thread(_prepare)
         lock = getattr(request.app.state, "character_rescan_lock", None)
         if lock is None:
             lock = request.app.state.character_rescan_lock = asyncio.Lock()
@@ -1128,13 +1210,15 @@ async def import_character_archive_file(
                             if "ref_audio_path" in stale:
                                 stale += ["prompt_text", "prompt_lang"]
                             await update_voice_profile(conn, prof.id, VoiceProfileUpdate(**{k: fresh[k] for k in stale}))
+                        missing_weights, has_behavior = await asyncio.to_thread(_package_import_meta, pkg)
                         imported_items.append(
                             {
                                 "name": pkg.name,
                                 "folder": pkg.folder.name,
                                 "character_id": pkg.id,
                                 "profile_id": prof.id,
-                                "missing_voice_weights": await asyncio.to_thread(_package_missing_voice_weights, pkg),
+                                "missing_voice_weights": missing_weights,
+                                "has_behavior": has_behavior,
                             }
                         )
                     if same_name == "replace" and clashes:
@@ -1154,12 +1238,16 @@ async def import_character_archive_file(
                 await await_protected(_undo())
                 raise
 
+            clear_behavior_config_cache()
+
+            combined_warnings = [w for w in (rescan_res["catalog_warning"], *behavior_warnings) if w]
             return {
                 "status": "ok",
                 "imported": imported_items,
                 "active_profile_id": rescan_res["active_profile_id"],
                 "total_profiles": rescan_res["total_profiles"],
-                "catalog_warning": rescan_res["catalog_warning"],
+                "catalog_warning": "".join(combined_warnings) or None,
+                "behavior_warnings": behavior_warnings,
                 "kept_own_voices": [
                     {"name": c["profile_name"], "renamed_to": c["renamed_to"]} for c in clashes if "renamed_to" in c
                 ],

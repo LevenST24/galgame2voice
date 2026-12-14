@@ -304,7 +304,7 @@ async def _init_gpt_sovits_client(settings) -> None:
         # Trigger non-blocking background warm-up of default voice profile
         try:
             vm = get_voice_manager()
-            vm._spawn_background(vm.warmup_current_profile())
+            vm.schedule_profile_warmup()
         except Exception as warmup_err:
             logger.debug("Could not trigger startup voice profile warm-up: %s", warmup_err)
 

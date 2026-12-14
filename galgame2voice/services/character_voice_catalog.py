@@ -38,7 +38,11 @@ from galgame2voice.services.character_identity import (
     resolve_profile_for_query,
 )
 from galgame2voice.services.character_manager import DELETED_PROFILE_ID_FILE, get_character_manager
-from galgame2voice.services.voice_manager import VoiceManager, get_voice_manager
+from galgame2voice.services.voice_manager import (
+    VoiceManager,
+    get_initialized_voice_manager,
+    get_voice_manager,
+)
 from galgame2voice.text_encoding import decode_text
 from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.audio_spec import (
@@ -491,10 +495,11 @@ class CharacterVoiceCatalog:
             async with immediate_transaction(conn):
                 await _raise_if_name_identity_taken(conn, profile.name)
                 try:
-                    return await crud.create_voice_profile(conn, profile)
+                    created = await crud.create_voice_profile(conn, profile)
                 except sqlite3.IntegrityError as exc:
                     _raise_if_duplicate_name(exc, profile.name)
                     raise
+        return created
 
     async def update_profile(
         self,
@@ -547,10 +552,15 @@ class CharacterVoiceCatalog:
                         return None
                     await _raise_if_name_identity_taken(conn, updates.name, exclude_id=profile_id)
                 try:
-                    return await crud.update_voice_profile(conn, profile_id, updates)
+                    updated = await crud.update_voice_profile(conn, profile_id, updates)
                 except sqlite3.IntegrityError as exc:
                     _raise_if_duplicate_name(exc, updates.name)
                     raise
+        if updated is not None:
+            vm = self._voice_manager if self._voice_manager is not None else get_initialized_voice_manager()
+            if vm is not None and hasattr(vm, "cancel_warmup"):
+                vm.cancel_warmup(profile_id)
+        return updated
 
     async def delete_profile(
         self,
@@ -612,10 +622,10 @@ class CharacterVoiceCatalog:
                 async with open_db() as conn:
                     deleted = await crud.delete_voice_profile(conn, profile_id)
             except BaseException:
-                if moved is not None:
+                if moved is not None and folder is not None:
                     await asyncio.to_thread(_move_folder, moved, folder)
                 raise
-            if moved is not None and not deleted:
+            if moved is not None and folder is not None and not deleted:
                 await asyncio.to_thread(_move_folder, moved, folder)
                 moved = None
             if moved is not None:
@@ -792,6 +802,9 @@ class CharacterVoiceCatalog:
                 )
 
         manager = self._resolve_voice_manager(voice_manager)
+        if hasattr(manager, "cancel_scheduled_warmup"):
+            keep_key = None if force else f"id:{profile.id}"
+            manager.cancel_scheduled_warmup(keep_if_key=keep_key)
 
         # 2. Concurrency & TOCTOU Guard under manager.switch_lock
         async with manager.switch_lock:
@@ -810,6 +823,8 @@ class CharacterVoiceCatalog:
 
             if is_already_active:
                 await persist_active_voice_profile_or_raise(profile.id)
+                if hasattr(manager, "schedule_profile_warmup"):
+                    manager.schedule_profile_warmup(profile)
             else:
                 await switch_voice_profile_or_raise(manager, profile, force=force)
 
