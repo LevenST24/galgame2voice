@@ -39,6 +39,7 @@ from galgame2voice.utils.audio_spec import (
 )
 from galgame2voice.utils.path_guard import to_project_relative_path
 from galgame2voice.text_encoding import decode_text
+from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_package import (
     CharacterPackage,
     _AUDIO_PROBE_CACHE,
@@ -140,6 +141,7 @@ class CharacterManager:
     @classmethod
     def reset_instance(cls) -> None:
         cls._instance = None
+        clear_behavior_config_cache()
 
     def discover_characters(self, characters_dir: Path | None = None) -> list[CharacterPackage]:
         """
@@ -244,6 +246,7 @@ class CharacterManager:
             self._default_id = default_id
             self._discovered = True
             self._catalog_warning = catalog_warning
+        clear_behavior_config_cache()
 
     @staticmethod
     def _rejected_manifest(folder: Path, reason: str) -> CharacterPackage:
@@ -409,12 +412,13 @@ class CharacterManager:
                 errors.append(f"无法读取音频文件 '{audio_rel}'：{read_err}")
                 continue
 
-            if file_hash in seen_audio_hashes:
-                errors.append(
-                    f"情感 '{emo_name}' 的音频 '{audio_rel}' 与情感 '{seen_audio_hashes[file_hash]}' 内容重复"
-                )
-            else:
-                seen_audio_hashes[file_hash] = emo_name
+            if file_hash is not None:
+                if file_hash in seen_audio_hashes:
+                    errors.append(
+                        f"情感 '{emo_name}' 的音频 '{audio_rel}' 与情感 '{seen_audio_hashes[file_hash]}' 内容重复"
+                    )
+                else:
+                    seen_audio_hashes[file_hash] = emo_name
 
             # Validate duration: must be in [3.0s, 10.0s]
             if duration is None:
