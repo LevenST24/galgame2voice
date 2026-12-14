@@ -291,3 +291,8 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-log-audio-status { color: #ffb3b3; font-size: max(12px, calc(19 * var(--u))); line-height: 1.5; }
 .adv-log-failure { margin-top: calc(4 * var(--u)); }
 .adv-log-audio-status:not([hidden]) { display: block; margin-top: calc(8 * var(--u)); }
+.adv-log-hit { width: 100%; text-align: left; cursor: pointer; background: none; border: 0; font: inherit; color: inherit; }
+.adv-log-hit:hover { background: rgba(255, 255, 255, .05); }
+.adv-log-hit-meta { color: var(--night-text-3); font-size: max(12px, calc(18 * var(--u))); }
+.adv-log-hit-title { color: var(--night-accent); font-size: max(12px, calc(19 * var(--u))); margin-bottom: calc(4 * var(--u)); }
+.adv-log-hit mark { background: rgba(255, 157, 135, .28); color: #fff; border-radius: 3px; padding: 0 2px; }

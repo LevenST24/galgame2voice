@@ -2,7 +2,8 @@
 // Visual Character Behavior Pack Editor controller (lazy-loaded inside #gp-memory).
 // Edits basic affection bounds, positive_keywords, easter_eggs, story_events, and raw JSON
 // while preserving untouched config fields (negative_keywords, relationship_stages, custom_stages, milestones).
-import { requestJson as defaultRequestJson } from '../request.js';
+import { getConsoleToken, isUsableConsoleToken } from '../auth.js';
+import { connectionMessage, getErrorMessage, requestJson as defaultRequestJson } from '../request.js';
 import {
   BEHAVIOR_EMOTION_OPTIONS,
   BEHAVIOR_SOURCE_META,
@@ -46,12 +47,54 @@ export {
 };
 
 /**
+ * Builds a filesystem-safe `<name>.zip` fallback filename for character pack exports.
+ * @param {unknown} rawName
+ * @returns {string}
+ */
+export function safePackFilename(rawName) {
+  const cleaned = String(rawName ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f\s]+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '');
+  return `${cleaned || 'character'}.zip`;
+}
+
+/**
+ * Extracts a safe download filename from a Content-Disposition header (RFC 5987 `filename*` or `filename`).
+ * @param {string | null | undefined} headerValue
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+export function parseContentDispositionFilename(headerValue, fallback = 'character.zip') {
+  const raw = String(headerValue || '');
+  let candidate = '';
+  const extMatch = /filename\*\s*=\s*(?:UTF-8|utf-8)?'[^']*'([^;\r\n]+)/i.exec(raw);
+  if (extMatch && extMatch[1]) {
+    const encoded = extMatch[1].trim().replace(/^"(.*)"$/, '$1');
+    try {
+      candidate = decodeURIComponent(encoded);
+    } catch {
+      candidate = encoded;
+    }
+  } else {
+    const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(raw);
+    const bareMatch = quotedMatch || /filename\s*=\s*([^;\r\n]+)/i.exec(raw);
+    if (bareMatch && bareMatch[1]) {
+      candidate = bareMatch[1].trim();
+    }
+  }
+  const base = candidate.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f<>:"|?*]+/g, '_').trim();
+  return base || fallback;
+}
+
+/**
  * @param {{
  *   detailsEl: HTMLDetailsElement | any,
  *   bodyEl: HTMLElement | any,
  *   getCharacterId: () => number | string | null | undefined,
  *   getCharacterName?: () => string | null | undefined,
  *   requestJson?: typeof defaultRequestJson,
+ *   fetchImpl?: typeof fetch,
  *   showToast?: (message: string, kind?: string) => void,
  * }} options
  */
@@ -61,6 +104,7 @@ export function createBehaviorSettings({
   getCharacterId,
   getCharacterName = () => '',
   requestJson = defaultRequestJson,
+  fetchImpl = (...args) => globalThis.fetch(...args),
   showToast = () => {},
 }) {
   const doc = bodyEl?.ownerDocument || detailsEl?.ownerDocument || globalThis.document;
@@ -81,6 +125,7 @@ export function createBehaviorSettings({
   let jsonDraftText = '';
   let dirty = false;
   let busy = false;
+  let exportingPack = false;
   let errorText = '';
   let resetConfirmArmed = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -99,8 +144,9 @@ export function createBehaviorSettings({
   }
 
   function resetInFlight({ rerender = true } = {}) {
-    const wasBusy = busy;
+    const wasBusy = busy || exportingPack;
     busy = false;
+    exportingPack = false;
     disarmResetConfirm();
     loadGeneration += 1;
     loadController?.abort();
@@ -200,6 +246,64 @@ export function createBehaviorSettings({
       const msg = `导出失败：${err?.message || '请稍后重试'}`;
       setError(msg);
       showToast(msg, 'error');
+    }
+  }
+
+  async function handleExportPack() {
+    if (busy || exportingPack || loadedCharacterId === null || disposed) return;
+    const gen = loadGeneration;
+    const targetId = loadedCharacterId;
+    const fallbackName = safePackFilename(characterName || getCharacterName?.());
+    busy = true;
+    exportingPack = true;
+    errorText = '';
+    render();
+
+    const controller = new AbortController();
+    loadController = controller;
+    try {
+      const headers = new Headers();
+      const token = getConsoleToken();
+      if (token && isUsableConsoleToken(token)) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      const response = await fetchImpl(
+        `/api/characters/${encodeURIComponent(String(targetId))}/export`,
+        { method: 'GET', headers, signal: controller.signal },
+      );
+      if (disposed || gen !== loadGeneration || controller.signal.aborted) return;
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        const msg = getErrorMessage(data, `HTTP ${response.status}`);
+        setError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      const blob = await response.blob();
+      if (disposed || gen !== loadGeneration || controller.signal.aborted) return;
+      const disposition = response.headers?.get?.('Content-Disposition');
+      const filename = parseContentDispositionFilename(disposition, fallbackName);
+      const url = URL.createObjectURL(blob);
+      const link = doc.createElement('a');
+      link.href = url;
+      link.download = filename;
+      doc.body?.appendChild?.(link);
+      link.click();
+      link.remove?.();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`已导出角色包：${filename}`, 'success');
+    } catch (err) {
+      if (disposed || gen !== loadGeneration || controller.signal.aborted || err?.name === 'AbortError') return;
+      const msg = connectionMessage(err);
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      if (loadController === controller) loadController = null;
+      if (!disposed && gen === loadGeneration) {
+        exportingPack = false;
+        busy = false;
+        render();
+      }
     }
   }
 
@@ -458,6 +562,14 @@ export function createBehaviorSettings({
     exportBtn.disabled = busy;
     exportBtn.addEventListener('click', handleExport);
 
+    const exportPackBtn = doc.createElement('button');
+    exportPackBtn.type = 'button';
+    exportPackBtn.className = 'btn ghost';
+    exportPackBtn.setAttribute('data-behavior-action', 'export-pack');
+    exportPackBtn.textContent = exportingPack ? '导出中…' : '导出角色包';
+    exportPackBtn.disabled = busy || loadedCharacterId === null;
+    exportPackBtn.addEventListener('click', () => { void handleExportPack(); });
+
     const importInput = doc.createElement('input');
     importInput.type = 'file';
     importInput.accept = '.json,application/json';
@@ -481,7 +593,7 @@ export function createBehaviorSettings({
       importInput.click();
     });
 
-    actions.append(saveBtn, resetBtn, exportBtn, importBtn, importInput);
+    actions.append(saveBtn, resetBtn, exportBtn, exportPackBtn, importBtn, importInput);
     container.appendChild(actions);
     bodyEl.appendChild(container);
   }
