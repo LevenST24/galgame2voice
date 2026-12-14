@@ -280,6 +280,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
     memoryController.onTabChange(name);
     telemetryController.onTabChange(name);
     _callbacks.onSettingsTabChange?.(name);
+    _callbacks.onBehaviorTabChange?.(name);
   });
 
   // Settings cross-navigation
@@ -361,6 +362,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
       return;
     }
     providerController?.discardDraft();
+    _callbacks.onSettingsClosed?.();
     // Autosave stores every finished edit, so a field still dirty here was refused (e.g. an
     // address typed with a full-width colon). Drop it like an unsaved model edit, so the next
     // visit shows the value in use and a later autosave does not resend the refused one.
@@ -386,6 +388,7 @@ export function openGlobalSettings(tabName = null) {
     memoryController?.onTabChange(activeTab);
     telemetryController?.onTabChange(activeTab);
     _callbacks.onSettingsTabChange?.(activeTab);
+    _callbacks.onBehaviorTabChange?.(activeTab);
   }
   loadProviders();
   loadGlobalConfig();

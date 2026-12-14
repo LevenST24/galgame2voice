@@ -1,0 +1,314 @@
+// @ts-check
+// ADV Background Controller: owns background library loading, signed URL expiry renewal,
+// dynamic act.scene resolution, and the background picker panel lifecycle.
+import {
+  createBackgroundView,
+  effectiveBackgroundKey,
+  isAutoBackgroundSelection,
+  normalizeBackgroundSelection,
+  resolveSceneBackgroundKey,
+  selectionUrl,
+} from './background.js';
+import { createBgPanel } from './bg_panel.js';
+import { requestJson } from '../request.js';
+
+/**
+ * Returns the earliest `exp` (Unix seconds) among signed media URLs, or 0 when none is signed.
+ * @param {Array<string | null | undefined>} urls
+ * @returns {number}
+ */
+export function earliestExpiry(urls) {
+  return urls.reduce((min, url) => {
+    try {
+      const exp = Number(new URL(String(url || ''), 'http://local').searchParams.get('exp'));
+      return exp > 0 ? (min ? Math.min(min, exp) : exp) : min;
+    } catch {
+      return min;
+    }
+  }, 0);
+}
+
+/**
+ * @param {{
+ *   layer: HTMLElement | any,
+ *   overlay: HTMLElement | any,
+ *   doc: Document | any,
+ *   matchMedia?: (query: string) => any,
+ *   ImageClass?: any,
+ *   demoMode?: any,
+ *   getSettings: () => Record<string, any>,
+ *   getCharacter?: () => { id?: any, name?: string, work?: string | null } | null | undefined,
+ *   fetchBackgrounds?: () => Promise<any>,
+ *   saveSettings?: (patch: Record<string, any>) => any,
+ *   onSettingsSaved?: () => void,
+ *   onBeforeOpenPanel?: () => void,
+ *   canOpenPanel?: () => boolean,
+ *   onPanelOpen?: () => void,
+ *   onPanelClose?: () => void,
+ *   wallNow?: () => number,
+ * }} options
+ */
+export function createBackgroundController({
+  layer,
+  overlay,
+  doc,
+  matchMedia,
+  ImageClass = globalThis.Image,
+  demoMode = null,
+  getSettings,
+  getCharacter = () => null,
+  fetchBackgrounds = () => requestJson('/api/backgrounds'),
+  saveSettings,
+  onSettingsSaved,
+  onBeforeOpenPanel,
+  canOpenPanel,
+  onPanelOpen,
+  onPanelClose,
+  wallNow = () => Date.now(),
+}) {
+  let destroyed = false;
+  /** @type {any[]} */
+  let backgrounds = [];
+  let backgroundsLoaded = false;
+  /** @type {any[]} */
+  let works = [];
+  /** @type {{ id: string, time: string } | null} */
+  let appliedBackground = null;
+  /** @type {string | null} */
+  let activeSceneBackground = null;
+  /** @type {string | null} */
+  let pendingSceneBackground = null;
+  /** @type {string | null} */
+  let turnStartSceneBackground = null;
+  let bgPanelOpenToken = 0;
+  let backgroundsExpireAt = 0;
+  /** @type {Promise<void> | null} */
+  let backgroundRenewal = null;
+
+  // The day part is wall-clock time, so the view keeps its own 60 s re-check
+  // outside the player's timer set instead of the injected clock.
+  const view = createBackgroundView({
+    layer,
+    matchMedia,
+    ImageClass,
+    // An image that will not load may only have an expired signed URL.
+    onLoadFailed: () => { renewBackgroundsIfExpiring(); },
+  });
+
+  const storedBackground = () => {
+    const s = getSettings() || {};
+    return normalizeBackgroundSelection({
+      id: s.advBackground,
+      time: s.advBgTime,
+    });
+  };
+
+  // What the stage shows for a stored choice: auto follows the current character's work,
+  // or a valid act.scene emitted during dialogue when in auto mode.
+  const backgroundKey = (stored, work = getCharacter?.()?.work || null) =>
+    effectiveBackgroundKey(stored, { list: backgrounds, works, work });
+
+  const shownBackground = (selection) => {
+    if (!demoMode && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
+      const sceneKey = resolveSceneBackgroundKey(activeSceneBackground, {
+        list: backgrounds,
+        work: getCharacter?.()?.work || null,
+      });
+      if (sceneKey) return { ...selection, id: sceneKey };
+    }
+    return { ...selection, id: backgroundKey(selection.id) };
+  };
+
+  function resetSceneState() {
+    activeSceneBackground = null;
+    pendingSceneBackground = null;
+    turnStartSceneBackground = null;
+  }
+
+  function syncBackground(options) {
+    const next = shownBackground(storedBackground());
+    if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
+    appliedBackground = next;
+    view.setSelection(next, options);
+  }
+
+  function applyLineScene(line) {
+    if (demoMode) return;
+    const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
+    if (!scene) return;
+    const stored = storedBackground();
+    if (!isAutoBackgroundSelection(stored.id)) return;
+    if (!backgroundsLoaded) {
+      pendingSceneBackground = scene;
+      return;
+    }
+    const sceneKey = resolveSceneBackgroundKey(scene, {
+      list: backgrounds,
+      work: getCharacter?.()?.work || null,
+    });
+    if (!sceneKey) return;
+    pendingSceneBackground = null;
+    activeSceneBackground = sceneKey;
+    syncBackground();
+  }
+
+  const panel = createBgPanel(overlay, {
+    getList: () => backgrounds,
+    getWorks: () => works,
+    getWork: () => getCharacter?.()?.work || null,
+    getSelection: storedBackground,
+    saveSettings: (patch) => {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, 'advBackground')) {
+        const prev = storedBackground();
+        const sameId = patch.advBackground === prev.id;
+        const sameTime = patch.advBgTime === undefined || patch.advBgTime === prev.time;
+        if (!sameId || sameTime) {
+          resetSceneState();
+        }
+      }
+      saveSettings?.(patch);
+      // main.js sends no session update for its own save, so reread it: reopening the panel
+      // or picking a time must start from this choice, not the one loaded at mount.
+      onSettingsSaved?.();
+    },
+    onPreview: (selection) => {
+      const next = shownBackground(selection);
+      appliedBackground = next;
+      view.setSelection(next);
+    },
+    onOpen: () => { onPanelOpen?.(); },
+    onClose: () => { onPanelClose?.(); },
+    documentObj: doc,
+  });
+
+  function cancelPendingOpen() {
+    ++bgPanelOpenToken;
+  }
+
+  function openBgPanel() {
+    onBeforeOpenPanel?.();
+    const token = ++bgPanelOpenToken;
+    // The panel's thumbnails are built from the list, so renew expiring URLs first.
+    const renewal = renewBackgroundsIfExpiring();
+    if (renewal) {
+      renewal.then(() => {
+        if (destroyed || token !== bgPanelOpenToken) return;
+        if (canOpenPanel && !canOpenPanel()) return;
+        panel.open();
+      });
+    } else {
+      panel.open();
+    }
+  }
+
+  function closeBgPanel() {
+    ++bgPanelOpenToken;
+    if (panel?.isOpen) panel.close();
+  }
+
+  async function loadBackgrounds({ keepOnError = false } = {}) {
+    let list = [];
+    let workList = [];
+    try {
+      const data = await fetchBackgrounds();
+      list = Array.isArray(data?.backgrounds) ? data.backgrounds : [];
+      workList = Array.isArray(data?.works) ? data.works : [];
+    } catch {
+      if (keepOnError) return;
+      list = [];
+      workList = [];
+    }
+    if (destroyed) return;
+    backgrounds = list;
+    backgroundsLoaded = true;
+    works = workList;
+    const settings = getSettings();
+    if (!demoMode && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
+      const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, {
+        list: backgrounds,
+        work: getCharacter?.()?.work || null,
+      });
+      if (pendingKey) activeSceneBackground = pendingKey;
+      pendingSceneBackground = null;
+    }
+    backgroundsExpireAt = earliestExpiry(list.flatMap((item) =>
+      item?.variants && typeof item.variants === 'object' ? Object.values(item.variants) : []));
+    view.setList(list);
+    // Auto resolves against the list, so re-check once it arrives.
+    if (settings) syncBackground();
+    if (panel?.isOpen) panel.refresh();
+  }
+
+  // Background image URLs are signed for about 12 hours. Check the wall clock when
+  // they are about to be used (a timer would not run while the computer sleeps),
+  // and read the list again if they expire within a minute.
+  function renewBackgroundsIfExpiring() {
+    if (backgroundRenewal) return backgroundRenewal;
+    if (destroyed || !backgroundsExpireAt) return null;
+    if (wallNow() < backgroundsExpireAt * 1000 - 60000) return null;
+    backgroundRenewal = loadBackgrounds({ keepOnError: true }).finally(() => { backgroundRenewal = null; });
+    return backgroundRenewal;
+  }
+
+  const onVisibilityChange = () => {
+    if (doc?.visibilityState === 'visible') renewBackgroundsIfExpiring();
+  };
+  doc?.addEventListener?.('visibilitychange', onVisibilityChange);
+
+  function captureTurnStartScene() {
+    turnStartSceneBackground = activeSceneBackground;
+  }
+
+  function restoreTurnStartSceneIfDraftReplaced() {
+    if (!demoMode && isAutoBackgroundSelection(storedBackground().id) && activeSceneBackground !== turnStartSceneBackground) {
+      activeSceneBackground = turnStartSceneBackground;
+      pendingSceneBackground = null;
+      syncBackground();
+    }
+  }
+
+  function ensureWorkLoaded(work) {
+    if (work && !works.some((entry) => entry?.id === work)) {
+      void loadBackgrounds();
+    }
+  }
+
+  function backgroundUrl(id, time, work) {
+    renewBackgroundsIfExpiring();
+    return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
+  }
+
+  function listBackgrounds() {
+    return backgrounds.map(({ key, name, work }) => ({ key, name, work }));
+  }
+
+  function dispose() {
+    if (destroyed) return;
+    destroyed = true;
+    ++bgPanelOpenToken;
+    doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
+    panel.destroy();
+    view.destroy();
+  }
+
+  return {
+    view,
+    panel,
+    get isOpen() { return Boolean(panel?.isOpen); },
+    earliestExpiry,
+    syncBackground,
+    applyLineScene,
+    openBgPanel,
+    closeBgPanel,
+    cancelPendingOpen,
+    loadBackgrounds,
+    renewBackgroundsIfExpiring,
+    resetSceneState,
+    captureTurnStartScene,
+    restoreTurnStartSceneIfDraftReplaced,
+    ensureWorkLoaded,
+    backgroundUrl,
+    listBackgrounds,
+    dispose,
+  };
+}

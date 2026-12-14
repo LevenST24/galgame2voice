@@ -9,43 +9,20 @@ import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
 import { createConfigPanel } from './config_panel.js';
-import {
-  createBackgroundView,
-  effectiveBackgroundKey,
-  isAutoBackgroundSelection,
-  normalizeBackgroundSelection,
-  resolveSceneBackgroundKey,
-  selectionUrl,
-} from './background.js';
-import { createBgPanel } from './bg_panel.js';
+import { isAutoBackgroundSelection } from './background.js';
+import { createBackgroundController, earliestExpiry } from './bg_controller.js';
+import { createTurnTelemetryTracker, formatTurnTimelineEntry } from './turn_telemetry.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
 import { requestJson } from '../request.js';
 import { needsModelSettings, showToast } from '../ui.js';
 
-const MAX_TIMELINE_TURNS = 5;
 // Errors the server sends only after the lines it kept are voiced (its truncation errors).
 const KEPT_LINES_ERRORS = new Set(['stream_truncated_on_length', 'stream_incomplete', 'stream_truncated_content_filtered']);
 const ART_DECODE_NOTICE = '立绘暂时无法显示，点击重试';
 
-export function formatTurnTimelineEntry(entry) {
-  const fmt = v => (v != null && Number.isFinite(v) ? `${Math.round(v)}ms` : '--');
-  const base = `#${entry.turn_seq} 首字: ${fmt(entry.llm_first_token_ms)} | 首句切出: ${fmt(entry.first_sentence_parsed_ms)} | 首音就绪: ${fmt(entry.first_tts_ready_ms)} | 首音播放: ${fmt(entry.first_audio_play_ms)}`;
-  const hasGranular = (
-    (entry.first_tts_queue_wait_ms != null && Number.isFinite(entry.first_tts_queue_wait_ms))
-    || (entry.first_tts_synth_ms != null && Number.isFinite(entry.first_tts_synth_ms))
-    || typeof entry.first_tts_cached === 'boolean'
-    || (entry.first_audio_fetch_decode_ms != null && Number.isFinite(entry.first_audio_fetch_decode_ms))
-  );
-  if (!hasGranular) return base;
-  const cacheTag = entry.first_tts_cached === true
-    ? '(缓存)'
-    : entry.first_tts_cached === false
-      ? '(合成)'
-      : '';
-  return `${base} | 语音排队: ${fmt(entry.first_tts_queue_wait_ms)} | 语音生成: ${fmt(entry.first_tts_synth_ms)}${cacheTag} | 下载解码: ${fmt(entry.first_audio_fetch_decode_ms)}`;
-}
+export { formatTurnTimelineEntry };
 
 function validAffectionLevel(value) {
   return Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
@@ -56,18 +33,6 @@ function validAffectionLevel(value) {
  * deps: { controller, audio, getSession, voiceEnabled, loadPortrait, loadAffection?, getCharacter,
  *   clock?, raf?, cancelRaf?, matchMedia?, subscribe?, subscribeOverlay?, ...actions }
  */
-// The earliest `exp` (seconds) among signed media URLs, or 0 when none is signed.
-function earliestExpiry(urls) {
-  return urls.reduce((min, url) => {
-    try {
-      const exp = Number(new URL(url, 'http://local').searchParams.get('exp'));
-      return exp > 0 ? (min ? Math.min(min, exp) : exp) : min;
-    } catch {
-      return min;
-    }
-  }, 0);
-}
-
 export function mountAdv(dom, deps) {
   const { controller, audio } = deps;
   const demoMode = deps.demoMode || null;
@@ -102,41 +67,7 @@ export function mountAdv(dom, deps) {
   /** @type {string | null} */
   let backlogRenderKey = null;
   let voiceSequence = 0;
-  let turnSeq = 0, activeTurn = null;
-  const recentTurnTimelines = [];
-  function ensureActiveTurnEntry(turn) {
-    if (!turn.entry) {
-      turn.entry = {
-        turn_seq: turn.turn_seq,
-        request_start_ms: 0,
-        llm_first_token_ms: null,
-        first_sentence_parsed_ms: null,
-        first_tts_ready_ms: null,
-        first_tts_queue_wait_ms: null,
-        first_tts_synth_ms: null,
-        first_tts_cached: null,
-        first_audio_fetch_decode_ms: null,
-        first_audio_play_ms: null,
-        total_ms: null,
-      };
-      recentTurnTimelines.push(turn.entry);
-      if (recentTurnTimelines.length > MAX_TIMELINE_TURNS) {
-        recentTurnTimelines.shift();
-      }
-    }
-    return turn.entry;
-  }
-  function syncTelemetryPerfSummary() {
-    if (!dom.gDashPerfSummary) return;
-    if (recentTurnTimelines.length === 0) {
-      dom.gDashPerfSummary.textContent = '等待对话数据...';
-      return;
-    }
-    dom.gDashPerfSummary.textContent = [...recentTurnTimelines]
-      .reverse()
-      .map(formatTurnTimelineEntry)
-      .join('\n');
-  }
+  const turnTelemetry = createTurnTelemetryTracker({ summaryEl: dom.gDashPerfSummary });
   const moved = new Map();
   const drafts = new Map();
   let replayToken = 0, stageReplaying = false;
@@ -150,13 +81,8 @@ export function mountAdv(dom, deps) {
   const mql = matchMedia('(prefers-reduced-motion: reduce)');
   let reducedMotion = Boolean(mql?.matches);
   const spriteTransition = createSpriteTransition(stage.sprite, { reducedMotion: () => reducedMotion });
-  // The day part is wall-clock time, so the view keeps its own 60 s re-check
-  // outside the player's timer set instead of the injected clock.
-  const background = createBackgroundView({
-    layer: stage.background, matchMedia, ImageClass: deps.ImageClass || globalThis.Image,
-    // An image that will not load may only have an expired signed URL.
-    onLoadFailed: () => { renewBackgroundsIfExpiring(); },
-  });
+  /** @type {ReturnType<typeof createBackgroundController> | null} */
+  let bgController = null;
   // Unsaved reading-settings previews shown on the stage while the panel is open. They sit
   // over the saved settings, so the stage reads them and an update() does not undo them.
   const PREVIEW_KEYS = ['advWindowOpacity', 'advPrimaryLanguage', 'advSubtitleLanguage', 'advBlink', 'advLipSync'];
@@ -181,7 +107,7 @@ export function mountAdv(dom, deps) {
     : (!controller.busy || Boolean(player?.inVoiceTail)));
   const textbox = createTextbox(stage.textbox, {
     clock, matchMedia, getSettings: playerSettings,
-    isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen),
+    isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
     onAdvance: () => action('advance'),
     onSend: text => canSendNow() && controller.send(text),
     onNotice: message => showToast(message, 'info'),
@@ -222,18 +148,9 @@ export function mountAdv(dom, deps) {
       deps.stopOtherVoice?.();
       const key = turnId;
       const sequence = ++voiceSequence;
-      const turnForLine = activeTurn;
+      const turnForLine = turnTelemetry.activeTurnTimeline;
       const handleStart = (info) => {
-        if (turnForLine && turnForLine.first_audio_play_ms === null) {
-          const playMs = Math.max(0, Math.round(clock.now() - turnForLine.startedAtMs));
-          turnForLine.first_audio_play_ms = playMs;
-          const entry = ensureActiveTurnEntry(turnForLine);
-          entry.first_audio_play_ms = playMs;
-          if (info && typeof info.fetchDecodeMs === 'number' && Number.isFinite(info.fetchDecodeMs)) {
-            entry.first_audio_fetch_decode_ms = Math.max(0, Math.round(info.fetchDecodeMs));
-          }
-          syncTelemetryPerfSummary();
-        }
+        turnTelemetry.recordAudioStart(turnForLine, clock.now(), info);
         onStart?.();
       };
       textbox.setVoice({ active: true });
@@ -264,7 +181,7 @@ export function mountAdv(dom, deps) {
     ...textbox,
     activate(line, options) {
       currentLine = line;
-      applyLineScene(line);
+      bgController?.applyLineScene(line);
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);
@@ -425,7 +342,7 @@ export function mountAdv(dom, deps) {
     onClose: () => {
       preview = {};
       player.setSettings(playerSettings());
-      const panelOpen = Boolean(drawer || backlog || bgPanel?.isOpen);
+      const panelOpen = Boolean(drawer || backlog || bgController?.isOpen);
       stage.textbox.inert = panelOpen;
       stage.quickmenu.inert = panelOpen;
       tools.inert = panelOpen;
@@ -439,84 +356,27 @@ export function mountAdv(dom, deps) {
     documentObj: doc,
   });
 
-  let backgrounds = [];
-  let backgroundsLoaded = false;
-  let works = [];
-  let appliedBackground = null;
-  /** @type {string | null} */
-  let activeSceneBackground = null;
-  /** @type {string | null} */
-  let pendingSceneBackground = null;
-  /** @type {string | null} */
-  let turnStartSceneBackground = null;
-  const storedBackground = () => normalizeBackgroundSelection({
-    id: settings.advBackground, time: settings.advBgTime,
-  });
-  // What the stage shows for a stored choice: auto follows the current character's work,
-  // or a valid act.scene emitted during dialogue when in auto mode.
-  const backgroundKey = (stored, work = deps.getCharacter?.()?.work || null) =>
-    effectiveBackgroundKey(stored, { list: backgrounds, works, work });
-  const shownBackground = selection => {
-    if (!demoMode && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
-      const sceneKey = resolveSceneBackgroundKey(activeSceneBackground, {
-        list: backgrounds,
-        work: deps.getCharacter?.()?.work || null,
-      });
-      if (sceneKey) return { ...selection, id: sceneKey };
-    }
-    return { ...selection, id: backgroundKey(selection.id) };
-  };
-  function syncBackground(options) {
-    const next = shownBackground(storedBackground());
-    if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
-    appliedBackground = next;
-    background.setSelection(next, options);
-  }
-  function applyLineScene(line) {
-    if (demoMode) return;
-    const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
-    if (!scene) return;
-    const stored = storedBackground();
-    if (!isAutoBackgroundSelection(stored.id)) return;
-    if (!backgroundsLoaded) {
-      pendingSceneBackground = scene;
-      return;
-    }
-    const sceneKey = resolveSceneBackgroundKey(scene, {
-      list: backgrounds,
-      work: deps.getCharacter?.()?.work || null,
-    });
-    if (!sceneKey) return;
-    pendingSceneBackground = null;
-    activeSceneBackground = sceneKey;
-    syncBackground();
-  }
-  const bgPanel = createBgPanel(stage.overlay, {
-    getList: () => backgrounds,
-    getWorks: () => works,
-    getWork: () => deps.getCharacter?.()?.work || null,
-    getSelection: storedBackground,
-    saveSettings: patch => {
-      if (patch && Object.prototype.hasOwnProperty.call(patch, 'advBackground')) {
-        const prev = storedBackground();
-        const sameId = patch.advBackground === prev.id;
-        const sameTime = patch.advBgTime === undefined || patch.advBgTime === prev.time;
-        if (!sameId || sameTime) {
-          activeSceneBackground = null;
-          pendingSceneBackground = null;
-          turnStartSceneBackground = null;
-        }
-      }
-      deps.saveSettings?.(patch);
-      // main.js sends no session update for its own save, so reread it: reopening the panel
-      // or picking a time must start from this choice, not the one loaded at mount.
-      update();
+  bgController = createBackgroundController({
+    layer: stage.background,
+    overlay: stage.overlay,
+    doc,
+    matchMedia,
+    ImageClass: deps.ImageClass || globalThis.Image,
+    demoMode,
+    getSettings: () => settings,
+    getCharacter: () => deps.getCharacter?.(),
+    fetchBackgrounds: deps.fetchBackgrounds || (() => requestJson('/api/backgrounds')),
+    saveSettings: (patch) => deps.saveSettings?.(patch),
+    onSettingsSaved: () => update(),
+    onBeforeOpenPanel: () => {
+      closeDrawer();
+      closeLog();
+      if (configPanel?.isOpen) configPanel.close({ revert: true });
     },
-    onPreview: selection => {
-      appliedBackground = shownBackground(selection);
-      background.setSelection(appliedBackground);
-    },
-    onOpen: () => {
+    canOpenPanel: () => !destroyed
+      && !stage.stage.classList.contains('is-home')
+      && !drawer && !backlog && !externalOverlay && !configPanel?.isOpen,
+    onPanelOpen: () => {
       deps.cancelMic?.();
       player.suspend('background');
       stopStageReplay();
@@ -528,7 +388,7 @@ export function mountAdv(dom, deps) {
       tools.inert = true;
       syncControls();
     },
-    onClose: () => {
+    onPanelClose: () => {
       const panelOpen = Boolean(drawer || backlog || configPanel?.isOpen);
       stage.textbox.inert = panelOpen;
       stage.quickmenu.inert = panelOpen;
@@ -537,72 +397,8 @@ export function mountAdv(dom, deps) {
       if (!panelOpen && !externalOverlay) restoreSprite();
       syncControls();
     },
-    documentObj: doc,
+    wallNow: () => deps.wallNow?.() ?? Date.now(),
   });
-  let bgPanelOpenToken = 0;
-  function openBgPanel() {
-    closeDrawer();
-    closeLog();
-    if (configPanel?.isOpen) configPanel.close({ revert: true });
-    const token = ++bgPanelOpenToken;
-    // The panel's thumbnails are built from the list, so renew expiring URLs first.
-    const renewal = renewBackgroundsIfExpiring();
-    if (renewal) renewal.then(() => {
-      if (destroyed || token !== bgPanelOpenToken) return;
-      if (stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen) return;
-      bgPanel.open();
-    });
-    else bgPanel.open();
-  }
-  function closeBgPanel() {
-    ++bgPanelOpenToken;
-    if (bgPanel?.isOpen) bgPanel.close();
-  }
-  async function loadBackgrounds({ keepOnError = false } = {}) {
-    let list = [];
-    let workList = [];
-    try {
-      const data = await (deps.fetchBackgrounds || (() => requestJson('/api/backgrounds')))();
-      list = Array.isArray(data?.backgrounds) ? data.backgrounds : [];
-      workList = Array.isArray(data?.works) ? data.works : [];
-    } catch {
-      if (keepOnError) return;
-      list = [];
-      workList = [];
-    }
-    if (destroyed) return;
-    backgrounds = list;
-    backgroundsLoaded = true;
-    works = workList;
-    if (!demoMode && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
-      const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, {
-        list: backgrounds,
-        work: deps.getCharacter?.()?.work || null,
-      });
-      if (pendingKey) activeSceneBackground = pendingKey;
-      pendingSceneBackground = null;
-    }
-    backgroundsExpireAt = earliestExpiry(list.flatMap(item =>
-      item?.variants && typeof item.variants === 'object' ? Object.values(item.variants) : []));
-    background.setList(list);
-    // Auto resolves against the list, so re-check once it arrives.
-    if (settings) syncBackground();
-    if (bgPanel?.isOpen) bgPanel.refresh();
-  }
-  // Background image URLs are signed for about 12 hours. Check the wall clock when
-  // they are about to be used (a timer would not run while the computer sleeps),
-  // and read the list again if they expire within a minute.
-  let backgroundsExpireAt = 0;
-  /** @type {Promise<void> | null} */
-  let backgroundRenewal = null;
-  function renewBackgroundsIfExpiring() {
-    if (backgroundRenewal) return backgroundRenewal;
-    if (destroyed || !backgroundsExpireAt) return null;
-    if ((deps.wallNow?.() ?? Date.now()) < backgroundsExpireAt * 1000 - 60000) return null;
-    backgroundRenewal = loadBackgrounds({ keepOnError: true }).finally(() => { backgroundRenewal = null; });
-    return backgroundRenewal;
-  }
-  listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'visible') renewBackgroundsIfExpiring(); });
 
   // Once art from the current portrait manifest shows, a later expiry may renew it again.
   function applySprite(state, options, revision = modelRevision) {
@@ -675,7 +471,7 @@ export function mountAdv(dom, deps) {
     if (!player.skip) temporarySkip = false;
     textbox.setCanSend(canSendNow(), { voicePending: isVoiceTailNow() });
     const input = player.state === 'input' || player.state === 'error';
-    const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
+    const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
     const voiceOn = Boolean(deps.voiceEnabled?.());
     for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || voiceOn));
     quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
@@ -711,7 +507,7 @@ export function mountAdv(dom, deps) {
     syncControls();
   }
   function openDrawer(kind) {
-    closeBgPanel();
+    bgController?.closeBgPanel();
     closeDrawer();
     closeLog();
     if (configPanel?.isOpen) configPanel.close({ revert: true });
@@ -779,7 +575,7 @@ export function mountAdv(dom, deps) {
     return result;
   });
   function openLog() {
-    closeBgPanel();
+    bgController?.closeBgPanel();
     closeDrawer();
     closeLog();
     if (configPanel?.isOpen) configPanel.close({ revert: true });
@@ -881,13 +677,13 @@ export function mountAdv(dom, deps) {
         break;
       case 'unhide': unhide(); break;
       case 'log': openLog(); break;
-      case 'background': if (!demoMode) openBgPanel(); break;
+      case 'background': if (!demoMode) bgController?.openBgPanel(); break;
       case 'sessions': if (!demoMode) openDrawer('sessions'); break;
       case 'close_overlay':
-        ++bgPanelOpenToken;
+        bgController?.cancelPendingOpen();
         if (backlog) closeLog();
         else if (configPanel?.isOpen) configPanel.close({ revert: true });
-        else if (bgPanel?.isOpen) bgPanel.close();
+        else if (bgController?.isOpen) bgController.closeBgPanel();
         else if (drawer) closeDrawer();
         else deps.closeOverlay?.();
         break;
@@ -895,7 +691,7 @@ export function mountAdv(dom, deps) {
       case 'config':
         if (demoMode) break;
         if (deps.onOpenSettings) {
-          closeBgPanel(); closeLog(); closeDrawer();
+          bgController?.closeBgPanel(); closeLog(); closeDrawer();
           configPanel.close({ revert: true });
           deps.onOpenSettings();
           break;
@@ -903,7 +699,7 @@ export function mountAdv(dom, deps) {
         // A standalone stage can still host its local experience editor.
       case 'reading_settings':
         if (demoMode) break;
-        closeBgPanel();
+        bgController?.closeBgPanel();
         closeLog();
         if (deps.onOpenReadingSettings) deps.onOpenReadingSettings();
         else configPanel.open();
@@ -922,7 +718,7 @@ export function mountAdv(dom, deps) {
           demoMode.onExit?.();
           break;
         }
-        ++bgPanelOpenToken;
+        bgController?.cancelPendingOpen();
         stopStageReplay();
         controller.stop();
         if (player.isPresenting()) player.beginPlayerEdit();
@@ -940,7 +736,7 @@ export function mountAdv(dom, deps) {
       case 'voice_mode': deps.toggleVoice?.(); if (!deps.voiceEnabled?.()) stopStageReplay(); backlog?.stopReplay(); update(); break;
       case 'replay_voice': {
         const line = currentLine;
-        const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen);
+        const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
         // Later lines may still be streaming: replay only a voice that has fully arrived, on a line still on screen.
         if (line?.audio?.chunks?.length && line.audio.status !== 'pending' && deps.voiceEnabled?.() && !player.hidden && !overlayActive
           && !['input', 'error', 'waiting_line', 'waiting_audio'].includes(player.state)) {
@@ -972,7 +768,7 @@ export function mountAdv(dom, deps) {
   const shortcuts = createShortcuts(stage.stage, {
     clock,
     getContext: () => ({ stage: stage.stage, hidden: player.hidden,
-      overlayOpen: Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgPanel?.isOpen),
+      overlayOpen: Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
       subtitleNone: settings.advSubtitleLanguage === 'none',
       playerInput: player.state === 'input',
       composing: textbox.composing }),
@@ -1025,8 +821,8 @@ export function mountAdv(dom, deps) {
   else if (mql?.addListener) { mql.addListener(motionChange); disposers.push(() => mql.removeListener(motionChange)); }
   function setOverlay(open) {
     externalOverlay = open;
-    if (open) { ++bgPanelOpenToken; deps.cancelMic?.(); player.suspend('dialog'); stopStageReplay(); sprite.suspend(); textbox.completeReveal(); textbox.glyph(false); }
-    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen && !bgPanel?.isOpen) restoreSprite(); }
+    if (open) { bgController?.cancelPendingOpen(); deps.cancelMic?.(); player.suspend('dialog'); stopStageReplay(); sprite.suspend(); textbox.completeReveal(); textbox.glyph(false); }
+    else { player.resume('dialog'); if (!drawer && !backlog && !configPanel?.isOpen && !bgController?.isOpen) restoreSprite(); }
     syncControls();
   }
   if (deps.subscribeOverlay) disposers.push(deps.subscribeOverlay(setOverlay));
@@ -1118,16 +914,14 @@ export function mountAdv(dom, deps) {
     const changedLanguage = settings.advPrimaryLanguage !== nextSettings.advPrimaryLanguage || settings.advSubtitleLanguage !== nextSettings.advSubtitleLanguage;
     settings = nextSettings;
     if (switched || changedCharacter || !isAutoBackgroundSelection(nextSettings.advBackground)) {
-      activeSceneBackground = null;
-      pendingSceneBackground = null;
-      turnStartSceneBackground = null;
+      bgController?.resetSceneState();
     }
     if (switched) {
       // The new chat's character enters at a fresh spot; the one leaving fades out where it stands (see swap).
       staging.enter();
       if (sessionId !== undefined) drafts.set(sessionId, textbox.draft);
       if (configPanel?.isOpen) configPanel.close({ revert: true });
-      closeBgPanel();
+      bgController?.closeBgPanel();
       closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
       textbox.clearAnnouncement();
       textbox.setDraft(drafts.get(session?.id) || '');
@@ -1136,12 +930,12 @@ export function mountAdv(dom, deps) {
     player.setSettings(playerSettings());
     sprite.setAnimationOptions(animationOptions(shown()));
     // Another session's artwork must not outlive a failed load of this session's.
-    syncBackground({ keepOnError: !switched });
+    bgController?.syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
       seededPose = undefined;
       pendingOutfit = null;
       // A character imported after the list loaded can bring its own work's backgrounds.
-      if (mounted && character?.work && !works.some(entry => entry?.id === character.work)) loadBackgrounds();
+      if (mounted && character?.work) bgController?.ensureWorkLoaded(character.work);
       if (!switched) {
         const presentingTurn = turnId !== null && player.state !== 'input' && player.state !== 'error';
         if (!changedBinding && (controller.busy || presentingTurn)) {
@@ -1214,7 +1008,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
-    if (bgPanel?.isOpen) player.suspend('background');
+    if (bgController?.isOpen) player.suspend('background');
     syncControls();
   }
   function resetInput() {
@@ -1274,10 +1068,9 @@ export function mountAdv(dom, deps) {
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnStartPose = resolved?.state.pose;
-    turnStartSceneBackground = activeSceneBackground;
+    bgController?.captureTurnStartScene();
     idleTurn = null; idleErrorShown = false;
-    turnSeq += 1;
-    activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
+    turnTelemetry.startTurn(clock.now());
     textbox.releaseInput();
     if (!event.retryOf) textbox.setDraft('');
     textbox.clearError();
@@ -1294,7 +1087,7 @@ export function mountAdv(dom, deps) {
     }
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
-    if (bgPanel?.isOpen) player.suspend('background');
+    if (bgController?.isOpen) player.suspend('background');
   }));
   disposers.push(controller.on('text', () => { /* Legacy streaming text remains in controller/history. */ }));
   disposers.push(controller.on('line', event => {
@@ -1313,11 +1106,7 @@ export function mountAdv(dom, deps) {
               { costume: resolved.state.outfit, affectionLevel });
             if (next) resolved = next;
           }
-          if (!demoMode && isAutoBackgroundSelection(storedBackground().id) && activeSceneBackground !== turnStartSceneBackground) {
-            activeSceneBackground = turnStartSceneBackground;
-            pendingSceneBackground = null;
-            syncBackground();
-          }
+          bgController?.restoreTurnStartSceneIfDraftReplaced();
         }
         const index = liveMessage.lines.findIndex(l => l.index === event.line.index);
         if (index < 0) liveMessage.lines.push(event.line);
@@ -1364,33 +1153,8 @@ export function mountAdv(dom, deps) {
       syncControls();
       return;
     }
-    if (kind === 'done' && activeTurn) {
-      const telemetry = event.meta?.telemetry;
-      if (telemetry) {
-        const marks = telemetry.marks || telemetry;
-        const entry = ensureActiveTurnEntry(activeTurn);
-        const ttft = marks.llm_first_token ?? telemetry.t1_ttft_ms;
-        const firstSentence = marks.first_sentence_parsed ?? telemetry.t2_first_sentence_ms;
-        const firstTtsReady = marks.first_tts_ready ?? telemetry.t5_app_ttfa_ms;
-        const queueWait = marks.first_tts_queue_wait_ms ?? telemetry.first_tts_queue_wait_ms;
-        const ttsSynth = marks.first_tts_synth_ms ?? telemetry.first_tts_synth_ms;
-        const ttsCached = typeof telemetry.first_tts_cached === 'boolean'
-          ? telemetry.first_tts_cached
-          : (typeof marks.first_tts_cached === 'boolean' ? marks.first_tts_cached : null);
-        const total = telemetry.total_ms ?? event.meta.latencyMs;
-        const roundMs = v => {
-          const n = Number(v);
-          return v != null && Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
-        };
-        if (ttft != null) entry.llm_first_token_ms = roundMs(ttft);
-        if (firstSentence != null) entry.first_sentence_parsed_ms = roundMs(firstSentence);
-        if (firstTtsReady != null) entry.first_tts_ready_ms = roundMs(firstTtsReady);
-        if (queueWait != null) entry.first_tts_queue_wait_ms = roundMs(queueWait);
-        if (ttsSynth != null) entry.first_tts_synth_ms = roundMs(ttsSynth);
-        if (ttsCached !== null) entry.first_tts_cached = ttsCached;
-        if (total != null) entry.total_ms = roundMs(total);
-        syncTelemetryPerfSummary();
-      }
+    if (kind === 'done') {
+      turnTelemetry.recordTurnDone(event.meta?.telemetry, event.meta?.latencyMs);
     }
     // A reply cut short (最大生成长度, a dropped model connection, a content filter) keeps its
     // complete lines and their voice; the server holds the error until they are voiced. Let
@@ -1472,33 +1236,33 @@ export function mountAdv(dom, deps) {
   }));
   if (deps.subscribe) disposers.push(deps.subscribe(update));
   listen(deps.viewport || globalThis.window, 'resize', handleViewportResize);
-  loadBackgrounds();
+  bgController.loadBackgrounds();
   update();
-  syncTelemetryPerfSummary();
+  turnTelemetry.syncTelemetryPerfSummary();
   return {
-    update, player, textbox, sprite, stage, action, configPanel, background, bgPanel, closeDrawer,
-    getRecentTurnTimelines: () => recentTurnTimelines.map(item => ({ ...item })),
+    update, player, textbox, sprite, stage, action, configPanel,
+    background: bgController.view,
+    bgPanel: bgController.panel,
+    closeDrawer,
+    getRecentTurnTimelines: () => turnTelemetry.getEntries(),
     prepareHome() {
-      configPanel.close({ revert: true }); closeBgPanel(); closeLog(); closeDrawer();
-      renewBackgroundsIfExpiring();
-      activeSceneBackground = null; pendingSceneBackground = null; turnStartSceneBackground = null;
+      configPanel.close({ revert: true }); bgController?.closeBgPanel(); closeLog(); closeDrawer();
+      bgController?.renewBackgroundsIfExpiring();
+      bgController?.resetSceneState();
       temporarySkip = false;
       resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
       syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },
-    backgroundUrl: (id, time, work) => {
-      renewBackgroundsIfExpiring();
-      return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
-    },
-    listBackgrounds: () => backgrounds.map(({ key, name, work }) => ({ key, name, work })),
+    backgroundUrl: (id, time, work) => bgController?.backgroundUrl(id, time, work) || '',
+    listBackgrounds: () => bgController?.listBackgrounds() || [],
     /**
      * A pack changed on disk (ids, or null when unknown): show its new art, outfits and backgrounds.
      * @param {Array<number|string> | null} [ids]
      */
     reloadCharacters(ids = null) {
       if (destroyed) return;
-      loadBackgrounds({ keepOnError: true });
+      bgController?.loadBackgrounds({ keepOnError: true });
       if (characterKey && (!ids || ids.some(id => Number(id) === Number(characterKey)))) {
         refreshAttempted = false;
         loadPortrait();
@@ -1512,8 +1276,7 @@ export function mountAdv(dom, deps) {
       closeLog();
       closeDrawer();
       configPanel.destroy();
-      bgPanel.destroy();
-      background.destroy();
+      bgController?.dispose();
       spriteTransition.destroy();
       destroyed = true; ++portraitRevision; ++affectionRevision;
       portraitRequest?.abort(); affectionRequest?.abort();

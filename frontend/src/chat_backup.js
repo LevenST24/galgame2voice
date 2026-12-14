@@ -6,6 +6,23 @@ import { buildLocalBackupSnapshot, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL, GRE
 
 const normalize = data => portableSnapshot(normalizeSnapshot(data, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL));
 
+/**
+ * Extracts a valid optional top-level `companion` backup payload (`memories` / `affection`).
+ * Returns `null` when absent or malformed so legacy backups continue importing cleanly.
+ * @param {unknown} source
+ * @returns {Record<string, any> | null}
+ */
+export function extractCompanionBackup(source) {
+  let parsed = source;
+  if (typeof source === 'string') {
+    try { parsed = JSON.parse(source); } catch { return null; }
+  }
+  const companion = /** @type {any} */ (parsed)?.companion;
+  if (!companion || typeof companion !== 'object' || Array.isArray(companion)) return null;
+  if (!Array.isArray(companion.memories) && !Array.isArray(companion.affection)) return null;
+  return companion;
+}
+
 // A question that failed or was stopped before any reply stays in the browser, also after the chat goes on,
 // but the server drops that user row. Compare the rest, so the session is not copied whole.
 function failedQuestionIds(session) {
@@ -84,8 +101,10 @@ export function mergeChatBackup(serverData, localData) {
       server.sessions.some(session => session.messages.length > 10000)) {
     throw new Error('记录超过单份聊天备份的导入上限，请关闭程序后备份整个数据目录（data 文件夹），并单独导出浏览器记录。');
   }
+  const companion = extractCompanionBackup(serverData);
   const data = { format: 'galgame2voice.chat', version: 1, exportedAt: new Date().toISOString(),
-    ...server, activeId: local.activeId || server.activeId, global: local.global };
+    ...server, activeId: local.activeId || server.activeId, global: local.global,
+    ...(companion ? { companion } : {}) };
   const content = JSON.stringify(data);
   if (new Blob([content]).size > 20 * 1024 * 1024) {
     throw new Error('完整备份超过 20 MB 的导入上限，请关闭程序后备份整个数据目录（data 文件夹），并单独导出浏览器记录。');

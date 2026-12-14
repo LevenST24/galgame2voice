@@ -1,7 +1,7 @@
 // @ts-check
 import { requestJson } from '../api.js';
 import { showToast } from '../ui.js';
-import { exportCompleteChatBackup } from '../chat_backup.js';
+import { exportCompleteChatBackup, extractCompanionBackup } from '../chat_backup.js';
 import { forgetDeletedSessions, reserveSessionImport } from '../session_api.js';
 import { exportSessionData, prepareSessionImport, applySessionImport, getStorageStatus,
   onStorageStatus, getDamagedSessionData, resumeLocalSaving, storageChangedByAnotherPage, isStarterGreeting } from '../store.js';
@@ -16,6 +16,30 @@ export function backupFileStamp(now = new Date()) {
   const pad = (/** @type {number} */ value) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
     + `T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+}
+
+/**
+ * Formats an optional Chinese summary suffix when backend import restored companion data.
+ * @param {{ restored_memories?: unknown, restored_affection?: unknown } | null | undefined} response
+ * @returns {string}
+ */
+export function formatCompanionRestoreSuffix(response) {
+  const memories = Number.isInteger(response?.restored_memories) && Number(response?.restored_memories) > 0
+    ? Number(response?.restored_memories)
+    : 0;
+  const affection = Number.isInteger(response?.restored_affection) && Number(response?.restored_affection) > 0
+    ? Number(response?.restored_affection)
+    : 0;
+  if (memories > 0 && affection > 0) {
+    return `，并恢复了 ${memories} 条长期记忆与 ${affection} 项好感进度`;
+  }
+  if (memories > 0) {
+    return `，并恢复了 ${memories} 条长期记忆`;
+  }
+  if (affection > 0) {
+    return `，并恢复了 ${affection} 项好感进度`;
+  }
+  return '';
 }
 
 function download(content, name) {
@@ -113,7 +137,9 @@ export function initSessionBackup({
         throw new Error('这是压缩包（例如角色包），不能当作聊天备份导入；导入角色请到「角色与会话」点「导入角色包」。');
       }
       if (file.size > 20 * 1024 * 1024) throw new Error('备份超过 20 MB，请拆分后再导入。');
-      const incoming = prepareSessionImport(await file.text());
+      const rawText = await file.text();
+      const incoming = prepareSessionImport(rawText);
+      const companion = extractCompanionBackup(rawText);
       if (isBusy()) throw new Error('当前回复正在生成，请停止或等待完成后再导入。');
       releaseImport = reserveSessionImport(incoming.sessions.map(session => session.id));
       const payload = { sessions: incoming.sessions.map(session => ({ id: session.id, title: session.title,
@@ -121,7 +147,8 @@ export function initSessionBackup({
         settings: session.settings, created_at: session.createdAt, updated_at: session.updatedAt,
         // The starter how-to line is not something the character said; the model would read it as history.
         messages: session.messages.filter(message => !isStarterGreeting(message)).map(message => ({ role: message.role,
-          content: message.content, japanese: message.japanese || '', ts: message.ts, lines: message.lines })) })) };
+          content: message.content, japanese: message.japanese || '', ts: message.ts, lines: message.lines })) })),
+      ...(companion ? { companion } : {}) };
       const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload) }, { timeoutMs: 60000 });
       forgetDeletedSessions(incoming.sessions.map(session => session.id));
@@ -143,11 +170,15 @@ export function initSessionBackup({
       }
       const result = applySessionImport(incoming, response?.restored_sessions);
       onImport?.();
-      const toastMessage = result.restoredCount === result.count
+      const baseToastMessage = result.restoredCount === result.count
         ? `已导入 ${result.count} 个会话，原有会话保留。角色已按名字自动选好。`
         : result.restoredCount > 0
           ? `已导入 ${result.count} 个会话，原有会话保留。其中 ${result.restoredCount} 个会话已按名字找回角色，其余请在「角色与会话」中重新选择。`
           : `已导入 ${result.count} 个会话，原有会话保留。请在「角色与会话」中重新选择音色。`;
+      const companionSuffix = formatCompanionRestoreSuffix(response);
+      const toastMessage = companionSuffix
+        ? baseToastMessage.replace(/。$/, `${companionSuffix}。`)
+        : baseToastMessage;
       showToast(toastMessage, 'success');
       if (!result.saved) showToast('记录已存入本机数据库；浏览器保存失败，请保留备份并检查存储权限。', 'info', onOpenBackupTab ? {
         actionLabel: '打开备份设置',
