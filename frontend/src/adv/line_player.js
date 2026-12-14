@@ -76,6 +76,10 @@ export function createLinePlayer({
   // Track play calls with unique token to avoid stale voice promise resolutions
   let playSequence = 0;
   let currentVoiceToken = null;
+  /** @type {AbortController | null} */
+  let prefetchController = null;
+  /** @type {Set<string>} */
+  const prefetchedUrls = new Set();
 
   let auto = false;
   let skip = false;
@@ -176,6 +180,50 @@ export function createLinePlayer({
     return (status === 'ready' || status === 'failed') && Array.isArray(chunks) && chunks.length > 0;
   }
 
+  function extractChunkUrls(chunks) {
+    if (!Array.isArray(chunks)) return [];
+    /** @type {string[]} */
+    const urls = [];
+    for (const c of chunks) {
+      const u = typeof c === 'string' ? c : (c?.audio_url || c?.url || '');
+      if (u) urls.push(u);
+    }
+    return urls;
+  }
+
+  function clearPrefetch() {
+    if (prefetchController) {
+      prefetchController.abort();
+      prefetchController = null;
+    }
+    prefetchedUrls.clear();
+    voice?.cancelPrefetch?.();
+  }
+
+  function maybePrefetchNextAudio() {
+    const prefetchFn = typeof voice?.prefetchAudio === 'function'
+      ? voice.prefetchAudio.bind(voice)
+      : (typeof voice?.prefetch === 'function' ? voice.prefetch.bind(voice) : null);
+    if (!prefetchFn || !settings.voiceEnabled || skip || hidden || isPlayerEditing) return;
+    if (currentIndex === null) return;
+    if (!voicePlaying && state !== 'revealing' && state !== 'waiting_advance') return;
+    const nextAudio = lineAudio.get(currentIndex + 1);
+    if (!nextAudio || nextAudio.status !== 'ready') return;
+    const urls = extractChunkUrls(nextAudio.chunks);
+    if (!urls.length) return;
+    if (!prefetchController || prefetchController.signal.aborted) {
+      prefetchController = new AbortController();
+    }
+    const { signal } = prefetchController;
+    for (const url of urls) {
+      if (prefetchedUrls.has(url)) continue;
+      prefetchedUrls.add(url);
+      try {
+        Promise.resolve(prefetchFn(url, { signal })).catch(() => {});
+      } catch (_) {}
+    }
+  }
+
   function playVoice(lineIndex, chunks, onStart) {
     playSequence++;
     const token = {
@@ -187,6 +235,7 @@ export function createLinePlayer({
     voicePlaying = true;
     voiceEnded = false;
     followVoice();
+    maybePrefetchNextAudio();
 
     let playPromise;
     try {
@@ -310,6 +359,7 @@ export function createLinePlayer({
       } else {
         // skipped, or failed without playable chunks: reveal immediately
         revealPage(0);
+        maybePrefetchNextAudio();
       }
     } else {
       waitForAudio();
@@ -533,7 +583,8 @@ export function createLinePlayer({
         if (settings.interruptVoice) {
           currentVoiceToken = null;
           voicePlaying = false;
-          voice?.stop?.({ fadeMs: 40 });
+          const hasNextLine = Boolean(lines[currentIndex + 1]);
+          voice?.stop?.(hasNextLine ? { fadeMs: 40, keepPrefetch: true } : { fadeMs: 40 });
         } else {
           pendingAdvance = pendingAdvance === 'manual' || !fromAuto ? 'manual' : 'auto';
           return;
@@ -574,6 +625,7 @@ export function createLinePlayer({
       }
       voiceEnded = false;
       clearFollowTimer();
+      clearPrefetch();
       if (voicePlaying) {
         currentVoiceToken = null;
         voicePlaying = false;
@@ -645,6 +697,7 @@ export function createLinePlayer({
     } else if (auto && state === 'waiting_advance') {
       startAutoTimer();
     }
+    maybePrefetchNextAudio();
   }
 
   function suspend(reason = 'default') {
@@ -726,6 +779,7 @@ export function createLinePlayer({
       if (auto && !hidden) {
         startAutoTimer();
       }
+      maybePrefetchNextAudio();
     } else if (restoreTo === 'waiting_audio') {
       const audioInfo = lineAudio.get(currentIndex);
       if (!settings.voiceEnabled) {
@@ -784,6 +838,7 @@ export function createLinePlayer({
     voiceEnded = false;
     pendingAdvance = false;
     clearAllTimers();
+    clearPrefetch();
 
     if (voicePlaying) {
       currentVoiceToken = null;
@@ -824,6 +879,7 @@ export function createLinePlayer({
     currentTurnId = null;
     currentVoiceToken = null;
     clearAllTimers();
+    clearPrefetch();
     if (voicePlaying) {
       voicePlaying = false;
       voice?.stop?.({ fadeMs: 40 });
@@ -852,6 +908,7 @@ export function createLinePlayer({
     pauseReasons.clear();
     replaying = false;
     clearAllTimers();
+    clearPrefetch();
     currentVoiceToken = null;
     if (voicePlaying) {
       voicePlaying = false;
@@ -879,6 +936,7 @@ export function createLinePlayer({
     if (turnId !== currentTurnId) return;
     if (line.index === 0 && lines.length > 0) {
       clearAllTimers();
+      clearPrefetch();
       currentVoiceToken = null;
       if (voicePlaying) {
         voicePlaying = false;
@@ -959,6 +1017,8 @@ export function createLinePlayer({
           heldVoice = true;
         }
       }
+    } else if (currentIndex !== null && index === currentIndex + 1) {
+      maybePrefetchNextAudio();
     }
   }
 
@@ -1009,6 +1069,7 @@ export function createLinePlayer({
       voiceEnded = false;
       pendingAdvance = false;
       clearAllTimers();
+      clearPrefetch();
       if (voicePlaying) {
         currentVoiceToken = null;
         voicePlaying = false;
@@ -1051,6 +1112,7 @@ export function createLinePlayer({
     if (!settings.voiceEnabled) {
       voiceEnded = false;
       clearFollowTimer();
+      clearPrefetch();
     }
     if (!settings.voiceEnabled && voicePlaying) {
       currentVoiceToken = null;

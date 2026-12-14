@@ -12,6 +12,26 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const okJson = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
 const memories = (...rows) => ({ character_id: 2, character_name: '芳乃', memories: rows });
+const sampleRelationship = (overrides = {}) => ({
+  character_id: 2,
+  character_name: '芳乃',
+  has_behavior_pack: false,
+  affection: {
+    score: 45,
+    level: 3,
+    stage_name: '亲近',
+    next_level_score: 60,
+    progress_percent: 50,
+    interaction_count: 12,
+  },
+  milestones: [
+    { level: 1, title: '初识', unlocked: true, description: '初次相遇' },
+    { level: 2, title: '熟络', unlocked: true, description: '开始敞开心扉' },
+    { level: 4, title: '信赖', unlocked: false, description: '互诉心事' },
+  ],
+  promises: { active: 2, fulfilled: 1 },
+  ...overrides,
+});
 
 function setup(t, fetchImpl) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -33,7 +53,8 @@ function setup(t, fetchImpl) {
   const pills = () => dom.gMemoryList.querySelectorAll('.memory-layer-pill');
   const groups = () => dom.gMemoryList.querySelectorAll('.memory-layer-group');
   const button = () => dom.gMemoryList.querySelector('.memory-del');
-  return { dom, ctl, toasts, rows, pills, groups, button };
+  const relCard = () => dom.gMemoryList.querySelector('.rel-card');
+  return { dom, ctl, toasts, rows, pills, groups, button, relCard };
 }
 
 test('the memory tab lists what the chat character remembers, or how memories are made', async t => {
@@ -43,10 +64,19 @@ test('the memory tab lists what the chat character remembers, or how memories ar
     { id: 2, category: 'preference', fact_value: '红茶' },
     { id: 3, category: 'taboo', fact_value: '香菜' },
   );
-  const { dom, ctl, rows, pills, groups } = setup(t, async url => { urls.push(url); return okJson(data); });
+  const { dom, ctl, rows, pills, groups, relCard } = setup(t, async url => {
+    urls.push(url);
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
+    return okJson(data);
+  });
   ctl.onTabChange('memory');
   await settle();
-  assert.deepEqual(urls, ['/api/characters/memories?session_id=s1&character_id=2']);
+  assert.deepEqual(urls, [
+    '/api/characters/memories?session_id=s1&character_id=2',
+    '/api/characters/relationship?session_id=s1&character_id=2',
+  ]);
+  assert.equal(relCard(), null, '404 on /relationship degrades silently without a card');
+  assert.equal(dom.gMemoryError.textContent, '');
   assert.equal(dom.gMemoryTitle.textContent, '芳乃记住的事');
   assert.match(dom.gMemoryNote.textContent, /芳乃在所有对话里记住的关于你的事。删掉一条后，之后的回复不会再用到它。/);
   assert.deepEqual(rows().map(r => r.children[0].children.map(c => c.textContent).join('')),
@@ -75,7 +105,9 @@ test('5-layer memories render grouped with Chinese labels, legacy fallback, and 
     { id: 7, category: 'promise', fact_value: '周末一起吃甜品', layer: 'promise' },
     { id: 8, category: 'emotional', fact_value: '提到离别会让你难过', layer: 'emotional' },
   );
-  const { dom, ctl, rows, pills, groups } = setup(t, async () => okJson(data));
+  const { dom, ctl, rows, pills, groups } = setup(t, async url => (
+    url.startsWith('/api/characters/relationship') ? okJson({ detail: 'Not Found' }, 404) : okJson(data)
+  ));
   ctl.onTabChange('memory');
   await settle();
 
@@ -143,6 +175,7 @@ test('resolveMemoryLayer falls back cleanly for legacy records and fact_key pref
 test('deleting the last item in a filtered layer updates counts and returns cleanly to 全部', async t => {
   const deletes = [];
   const { ctl, toasts, rows, pills, button } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
     if (options.method !== 'DELETE') {
       return okJson(memories(
         { id: 10, category: 'nickname', fact_value: '小路', layer: 'profile' },
@@ -188,6 +221,7 @@ test('deleting a memory takes a second click within 5 s; a failed delete keeps t
   const deletes = [];
   let deleteStatus = 200;
   const { dom, ctl, toasts, rows, button } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
     if (options.method !== 'DELETE') {
       return okJson(memories({ id: 10, category: 'nickname', fact_value: '小路' }, { id: 11, category: 'preference', fact_value: '红茶' }));
     }
@@ -222,10 +256,11 @@ test('deleting a memory takes a second click within 5 s; a failed delete keeps t
 test('leaving the tab drops a read that answers late', async t => {
   let answerLate;
   let aborted = false;
-  let reads = 0;
+  let memoryReads = 0;
   const { dom, ctl } = setup(t, async (url, options = {}) => {
-    reads += 1;
-    if (reads > 1) return okJson({ character_id: 3, character_name: '夏目', memories: [] });
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
+    memoryReads += 1;
+    if (memoryReads > 1) return okJson({ character_id: 3, character_name: '夏目', memories: [] });
     options.signal?.addEventListener('abort', () => { aborted = true; });
     return new Promise(resolve => { answerLate = resolve; });
   });
@@ -247,6 +282,7 @@ test('a memory a finished reply already removed leaves the list instead of faili
   let rows = [{ id: 20, category: 'taboo', fact_value: '香菜' }, { id: 21, category: 'preference', fact_value: '红茶' }];
   const deletes = [];
   const { dom, ctl, toasts, rows: shown, button } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
     if (options.method === 'DELETE') {
       deletes.push(url);
       return okJson({ detail: '这条记忆不存在或已被删除' }, 404);
@@ -266,4 +302,233 @@ test('a memory a finished reply already removed leaves the list instead of faili
   assert.deepEqual(shown().map(r => r.dataset.id), ['22', '21']);
   assert.equal(dom.gMemoryError.textContent, '');
   assert.deepEqual(toasts, ['这条记忆已经不在了，已刷新列表']);
+});
+
+test('relationship card renders affection, progress bar, milestones, and promise counts, and degrades cleanly on null or network error', async t => {
+  let relResponder = async () => okJson(sampleRelationship());
+  const { dom, ctl, relCard, rows } = setup(t, async url => {
+    if (url.startsWith('/api/characters/relationship')) return relResponder();
+    return okJson(memories({ id: 1, category: 'nickname', fact_value: '小路', layer: 'profile' }));
+  });
+
+  ctl.onTabChange('memory');
+  await settle();
+  const card = relCard();
+  assert.ok(card, 'relationship card rendered');
+  assert.equal(card.querySelector('.rel-lv').textContent, 'Lv.3');
+  assert.equal(card.querySelector('.rel-name').textContent, '亲近');
+  assert.equal(card.querySelector('.rel-pct').textContent, '50%');
+  assert.equal(card.querySelector('.rel-bar').getAttribute('aria-valuenow'), '50');
+  assert.equal(card.querySelector('.rel-fill').style.width, '50%');
+  const stats = card.querySelectorAll('.rel-stat').map(s => s.textContent);
+  assert.deepEqual(stats, ['里程碑 2/3', '约定 2 待完成 / 1 已完成']);
+  const miles = card.querySelectorAll('.rel-mile');
+  assert.deepEqual(miles.map(m => [m.textContent, m.classList.contains('is-on')]), [
+    ['Lv.1 初识', true],
+    ['Lv.2 熟络', true],
+    ['Lv.4 信赖', false],
+  ]);
+  assert.equal(rows().length, 1);
+
+  // Max-level affection shows 已满级 and 100%
+  relResponder = async () => okJson(sampleRelationship({
+    affection: { score: 100, level: 5, stage_name: '挚爱', next_level_score: null, progress_percent: 100, interaction_count: 50 },
+  }));
+  ctl.onTabChange('memory');
+  await settle();
+  assert.equal(relCard().querySelector('.rel-pct').textContent, '100% · 已满级');
+
+  // Unbound chat (affection: null) omits the card cleanly
+  relResponder = async () => okJson({ character_id: null, character_name: null, has_behavior_pack: false, affection: null, milestones: [], promises: { active: 0, fulfilled: 0 } });
+  ctl.onTabChange('memory');
+  await settle();
+  assert.equal(relCard(), null);
+  assert.equal(rows().length, 1);
+
+  // Network error on /relationship degrades silently without blocking memories
+  relResponder = async () => { throw new Error('network failed'); };
+  ctl.onTabChange('memory');
+  await settle();
+  assert.equal(relCard(), null);
+  assert.equal(dom.gMemoryError.textContent, '');
+  assert.equal(rows().length, 1);
+});
+
+test('relationship card still renders above empty-state message when character has no memories yet', async t => {
+  const { dom, ctl, relCard, rows } = setup(t, async url => {
+    if (url.startsWith('/api/characters/relationship')) return okJson(sampleRelationship());
+    return okJson(memories());
+  });
+  ctl.onTabChange('memory');
+  await settle();
+  assert.ok(relCard(), 'relationship card renders even with 0 memories');
+  assert.equal(rows().length, 0);
+  assert.equal(dom.gMemoryList.querySelector('.memory-empty').textContent, EMPTY_MEMORY_MESSAGE);
+});
+
+test('inline memory edit saves via PATCH, supports cancel and validation, and refreshes cleanly on 404', async t => {
+  const patches = [];
+  let patchMode = 'ok';
+  let serverRows = [
+    { id: 30, category: 'nickname', fact_value: '小路', layer: 'profile', fulfilled: false },
+    { id: 31, category: 'preference', fact_value: '红茶', layer: 'profile', fulfilled: false },
+  ];
+  const { dom, ctl, toasts, rows } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
+    if (options.method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      patches.push({ url, body });
+      if (patchMode === '404') return okJson({ detail: '这条记忆不存在或已被删除' }, 404);
+      if (patchMode === '422') return okJson({ detail: '记忆内容无效' }, 422);
+      const target = serverRows.find(r => url.includes(`/memories/${r.id}`));
+      target.fact_value = body.fact_value;
+      return okJson({ ...target });
+    }
+    return okJson(memories(...serverRows));
+  });
+
+  ctl.onTabChange('memory');
+  await settle();
+
+  // Open edit then cancel -> no PATCH
+  rows()[0].querySelector('.memory-edit').click();
+  const cancelInput = dom.gMemoryList.querySelector('.memory-edit-input');
+  assert.equal(cancelInput.value, '小路');
+  cancelInput.value = '临时修改';
+  dom.gMemoryList.querySelector('.memory-edit-cancel').click();
+  assert.equal(patches.length, 0);
+  assert.equal(rows()[0].querySelector('.memory-item-val').textContent, '小路');
+
+  // Escape cancels edit and Enter submits edit
+  rows()[0].querySelector('.memory-edit').click();
+  const escInput = dom.gMemoryList.querySelector('.memory-edit-input');
+  escInput.value = '不应保存';
+  escInput.dispatchEvent({ type: 'keydown', key: 'Escape' });
+  assert.equal(dom.gMemoryList.querySelector('.memory-edit-input'), null);
+  assert.equal(patches.length, 0);
+
+  // Validation: empty value rejected locally without PATCH
+  rows()[0].querySelector('.memory-edit').click();
+  dom.gMemoryList.querySelector('.memory-edit-input').value = '   ';
+  dom.gMemoryList.querySelector('.memory-edit-save').click();
+  assert.equal(patches.length, 0);
+  assert.match(dom.gMemoryError.textContent, /不能为空/);
+
+  // Save valid update -> PATCH sent and list updated
+  dom.gMemoryList.querySelector('.memory-edit-input').value = '  阿路  ';
+  dom.gMemoryList.querySelector('.memory-edit-save').click();
+  await settle();
+  assert.deepEqual(patches, [{
+    url: '/api/characters/2/memories/30?session_id=s1',
+    body: { fact_value: '阿路' },
+  }]);
+  assert.equal(rows()[0].querySelector('.memory-item-val').textContent, '阿路');
+  assert.equal(toasts.at(-1), '已更新这条记忆');
+  assert.equal(dom.gMemoryError.textContent, '');
+
+  // 422 error keeps edit mode open and displays server error
+  patchMode = '422';
+  rows()[1].querySelector('.memory-edit').click();
+  dom.gMemoryList.querySelector('.memory-edit-input').value = '乌龙茶';
+  dom.gMemoryList.querySelector('.memory-edit-save').click();
+  await settle();
+  assert.ok(dom.gMemoryList.querySelector('.memory-edit-input'), 'edit input remains open on error');
+  assert.equal(dom.gMemoryError.textContent, '记忆内容无效');
+
+  // 404 on PATCH refreshes the list cleanly
+  patchMode = '404';
+  serverRows = [{ id: 30, category: 'nickname', fact_value: '阿路', layer: 'profile', fulfilled: false }];
+  dom.gMemoryList.querySelector('.memory-edit-input').value = '绿茶';
+  dom.gMemoryList.querySelector('.memory-edit-save').click();
+  await settle();
+  await settle();
+  assert.equal(toasts.at(-1), '这条记忆已经不在了，已刷新列表');
+  assert.deepEqual(rows().map(r => r.dataset.id), ['30']);
+});
+
+test('promise rows offer fulfilled toggle via PATCH and keep relationship promise counts in sync', async t => {
+  const patches = [];
+  const serverRows = [
+    { id: 40, category: 'nickname', fact_value: '小路', layer: 'profile', fulfilled: false },
+    { id: 41, category: 'promise', fact_value: '周末一起吃甜品', layer: 'promise', fulfilled: false },
+  ];
+  const { ctl, toasts, rows, relCard } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) {
+      return okJson(sampleRelationship({ promises: { active: 1, fulfilled: 0 } }));
+    }
+    if (options.method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      patches.push({ url, body });
+      serverRows[1].fulfilled = body.fulfilled;
+      return okJson({ ...serverRows[1] });
+    }
+    return okJson(memories(...serverRows));
+  });
+
+  ctl.onTabChange('memory');
+  await settle();
+
+  // Non-promise row has NO promise toggle; promise row DOES
+  assert.equal(rows()[0].querySelector('.memory-promise-toggle'), null);
+  const toggleBtn = rows()[1].querySelector('.memory-promise-toggle');
+  assert.ok(toggleBtn);
+  assert.equal(toggleBtn.textContent, '标记完成');
+  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(rows()[1].classList.contains('is-fulfilled'), false);
+
+  // Mark fulfilled
+  toggleBtn.click();
+  await settle();
+  assert.deepEqual(patches, [{
+    url: '/api/characters/2/memories/41?session_id=s1',
+    body: { fulfilled: true },
+  }]);
+  assert.equal(rows()[1].classList.contains('is-fulfilled'), true);
+  assert.equal(rows()[1].querySelector('.memory-done-tag').textContent, '已完成');
+  assert.equal(rows()[1].querySelector('.memory-promise-toggle').textContent, '已完成');
+  assert.equal(rows()[1].querySelector('.memory-promise-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(relCard().querySelectorAll('.rel-stat')[1].textContent, '约定 0 待完成 / 1 已完成');
+  assert.equal(toasts.at(-1), '已标记约定完成');
+
+  // Toggle back to unfulfilled
+  rows()[1].querySelector('.memory-promise-toggle').click();
+  await settle();
+  assert.deepEqual(patches[1], {
+    url: '/api/characters/2/memories/41?session_id=s1',
+    body: { fulfilled: false },
+  });
+  assert.equal(rows()[1].classList.contains('is-fulfilled'), false);
+  assert.equal(rows()[1].querySelector('.memory-done-tag'), null);
+  assert.equal(rows()[1].querySelector('.memory-promise-toggle').textContent, '标记完成');
+  assert.equal(relCard().querySelectorAll('.rel-stat')[1].textContent, '约定 1 待完成 / 0 已完成');
+  assert.equal(toasts.at(-1), '已恢复为未完成约定');
+});
+
+test('promise toggle refreshes cleanly on 404 and restores button on server error', async t => {
+  let mode = '500';
+  let serverRows = [{ id: 50, category: 'promise', fact_value: '周末看电影', layer: 'promise', fulfilled: false }];
+  const { dom, ctl, toasts, rows } = setup(t, async (url, options = {}) => {
+    if (url.startsWith('/api/characters/relationship')) return okJson({ detail: 'Not Found' }, 404);
+    if (options.method === 'PATCH') {
+      if (mode === '500') return okJson({ detail: '更新失败' }, 500);
+      return okJson({ detail: '这条记忆不存在或已被删除' }, 404);
+    }
+    return okJson(memories(...serverRows));
+  });
+  ctl.onTabChange('memory');
+  await settle();
+
+  rows()[0].querySelector('.memory-promise-toggle').click();
+  await settle();
+  assert.equal(dom.gMemoryError.textContent, '更新失败');
+  assert.equal(rows()[0].querySelector('.memory-promise-toggle').disabled, false);
+  assert.equal(rows()[0].querySelector('.memory-promise-toggle').textContent, '标记完成');
+
+  mode = '404';
+  serverRows = [];
+  rows()[0].querySelector('.memory-promise-toggle').click();
+  await settle();
+  await settle();
+  assert.equal(rows().length, 0);
+  assert.equal(toasts.at(-1), '这条记忆已经不在了，已刷新列表');
 });

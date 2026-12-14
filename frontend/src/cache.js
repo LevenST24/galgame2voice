@@ -84,6 +84,18 @@ let pruneAgain = false;
 let writesSincePrune = 0;
 // Server privacy mode: generated voice stays in memory for this page only.
 let privacyMode = false;
+let clearEpoch = 0;
+
+/**
+ * Returns an opaque freshness token for a URL's cached blob entry.
+ * Changes when the entry is overwritten, discarded, or the memory cache is cleared.
+ * @param {string} key
+ * @returns {string}
+ */
+export function getAudioCacheToken(key) {
+  const st = keyStates.get(key);
+  return st && st.active ? `${clearEpoch}:${st.revision}` : `${clearEpoch}:none`;
+}
 
 /**
  * @param {boolean} enabled
@@ -98,7 +110,7 @@ function isGeneratedAudioKey(key) {
 }
 
 /** Static offline-demo audio clips stay out of persistent Cache Storage. @param {string} key @returns {boolean} */
-function isDemoAudioKey(key) {
+export function isDemoAudioKey(key) {
   const normalized = String(key || '').replace(/^https?:\/\/[^/]+/i, '').replace(/^[/\\]+/, '');
   return normalized.startsWith('static/demo/');
 }
@@ -270,6 +282,7 @@ function storeInMemAudioMap(key, blob) {
  * @returns {void}
  */
 export function clearMemAudioCache() {
+  clearEpoch += 1;
   memAudioMap.clear();
   for (const state of keyStates.values()) state.active = false;
   keyStates.clear();

@@ -10,7 +10,7 @@
  * 5. 一句里坏掉的切片会被跳过，后面的切片继续排期。
  */
 
-import { loadAudioBuffer } from './cache.js';
+import { loadAudioBuffer, isDemoAudioKey, getAudioCacheToken } from './cache.js';
 import { withAudioDeadline } from './audio_request.js';
 
 /** @param {string} [state] */
@@ -67,6 +67,11 @@ export class StreamAudioController {
     this.currentBufferLeadSec = 0.02;
 
     this.onError = options.onError || null;
+    /** @type {Map<string, { controller: AbortController, promise: Promise<AudioBuffer | null> }>} */
+    this._prefetches = new Map();
+    /** @type {Map<string, { ctx: AudioContext, buffer: AudioBuffer, token: string }>} */
+    this._prefetchedBuffers = new Map();
+    this._maxPrefetchedBuffers = 8;
 
     /** @type {(() => void) | null} */
     this._onVisibilityChange = () => {
@@ -199,6 +204,101 @@ export class StreamAudioController {
   }
 
   /**
+   * @param {string} url
+   * @param {AudioContext} ctx
+   * @param {AudioBuffer} buffer
+   * @param {string} token
+   */
+  _rememberPrefetchedBuffer(url, ctx, buffer, token) {
+    if (!url || !buffer) return;
+    if (this._prefetchedBuffers.has(url)) this._prefetchedBuffers.delete(url);
+    this._prefetchedBuffers.set(url, { ctx, buffer, token });
+    if (this._prefetchedBuffers.size > this._maxPrefetchedBuffers) {
+      const oldest = this._prefetchedBuffers.keys().next().value;
+      if (oldest !== undefined) this._prefetchedBuffers.delete(oldest);
+    }
+  }
+
+  /**
+   * @param {string} url
+   * @param {AudioContext} ctx
+   * @returns {AudioBuffer | null}
+   */
+  _takePrefetchedBuffer(url, ctx) {
+    const entry = this._prefetchedBuffers.get(url);
+    if (!entry) return null;
+    this._prefetchedBuffers.delete(url);
+    if (entry.ctx !== ctx || entry.token !== getAudioCacheToken(url)) return null;
+    return entry.buffer;
+  }
+
+  /**
+   * 后台预取并预解码音频，填充 cache.js 的 LRU 缓存与预解码缓冲。
+   * 跳过离线演示音频、按 URL 去重、静默吞掉所有预取错误，且仅在 AudioContext 已可用时执行。
+   * @param {string} url
+   * @param {{ signal?: AbortSignal | null }} [options]
+   * @returns {Promise<AudioBuffer | null>}
+   */
+  prefetchAudio(url, { signal = null } = {}) {
+    if (!url || typeof url !== 'string' || isDemoAudioKey(url) || signal?.aborted) {
+      return Promise.resolve(null);
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') {
+      return Promise.resolve(null);
+    }
+    const cached = this._prefetchedBuffers.get(url);
+    if (cached) {
+      if (cached.ctx === ctx && cached.token === getAudioCacheToken(url)) {
+        this._prefetchedBuffers.delete(url);
+        this._prefetchedBuffers.set(url, cached);
+        return Promise.resolve(cached.buffer);
+      }
+      this._prefetchedBuffers.delete(url);
+    }
+    const existing = this._prefetches.get(url);
+    if (existing) {
+      return existing.promise;
+    }
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+    const promise = (async () => {
+      try {
+        if (controller.signal.aborted || this.ctx !== ctx || /** @type {string} */ (ctx.state) === 'closed') return null;
+        const audioBuffer = await loadAudioBuffer(
+          (buffer) => ctx.decodeAudioData(buffer),
+          { url, cacheResult: true, signal: controller.signal, timeoutMs: this.fetchTimeoutMs },
+        );
+        if (controller.signal.aborted || this.ctx !== ctx || /** @type {string} */ (ctx.state) === 'closed') return null;
+        this._rememberPrefetchedBuffer(url, ctx, audioBuffer, getAudioCacheToken(url));
+        return audioBuffer;
+      } catch (_) {
+        return null;
+      } finally {
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+        if (this._prefetches.get(url)?.controller === controller) {
+          this._prefetches.delete(url);
+        }
+      }
+    })();
+    this._prefetches.set(url, { controller, promise });
+    return promise;
+  }
+
+  /**
+   * 取消进行中的音频预取。传入 keepUrls 时仅保留该集合内的 URL。
+   * @param {Set<string> | null} [keepUrls]
+   */
+  cancelPrefetch(keepUrls = null) {
+    for (const [url, entry] of [...this._prefetches.entries()]) {
+      if (keepUrls && keepUrls.has(url)) continue;
+      this._prefetches.delete(url);
+      entry.controller.abort();
+    }
+  }
+
+  /**
    * 按单句台词播放切片列表
    * @param {number} lineIndex
    * @param {Array<string|Object>} chunks
@@ -212,8 +312,13 @@ export class StreamAudioController {
   async playLine(lineIndex, chunks, { msgId = null, onStart = null, cacheResult = true } = {}) {
     // 上一句的解码错误不能把后面单句的提示一起吞掉。
     this._reportedError = false;
+    const chunkUrls = Array.isArray(chunks)
+      ? new Set(chunks.map((c) => (typeof c === 'string' ? c : (c?.audio_url || c?.url || ''))).filter(Boolean))
+      : new Set();
     if (this._linePlayState) {
-      this.stopLine({ fadeMs: 0 });
+      this.stopLine({ fadeMs: 0, keepPrefetch: chunkUrls });
+    } else {
+      this.cancelPrefetch(chunkUrls);
     }
 
     if (!Array.isArray(chunks) || chunks.length === 0) {
@@ -425,11 +530,21 @@ export class StreamAudioController {
       (async () => {
         try {
           if (!ctx) throw new Error('Web Audio not supported');
-          const loadStartMs = self.now();
-          const audioBuffer = await loadAudioBuffer(buffer => ctx.decodeAudioData(buffer), {
-            url: item.url, blob: item.blob, cacheResult, signal: abortController.signal, timeoutMs: self.fetchTimeoutMs,
-          });
-          const fetchDecodeMs = Math.max(0, Math.round(self.now() - loadStartMs));
+          const prefetched = (!item.blob && cacheResult && item.url)
+            ? self._takePrefetchedBuffer(item.url, ctx)
+            : null;
+          let audioBuffer;
+          let fetchDecodeMs;
+          if (prefetched) {
+            audioBuffer = prefetched;
+            fetchDecodeMs = 0;
+          } else {
+            const loadStartMs = self.now();
+            audioBuffer = await loadAudioBuffer(buffer => ctx.decodeAudioData(buffer), {
+              url: item.url, blob: item.blob, cacheResult, signal: abortController.signal, timeoutMs: self.fetchTimeoutMs,
+            });
+            fetchDecodeMs = Math.max(0, Math.round(self.now() - loadStartMs));
+          }
 
           if (lineState.settled) return;
           item.fetchDecodeMs = fetchDecodeMs;
@@ -453,8 +568,14 @@ export class StreamAudioController {
    * 停止当前句的播放
    * @param {Object} [options]
    * @param {number} [options.fadeMs=40]
+   * @param {boolean | Set<string>} [options.keepPrefetch=false]
    */
-  stopLine({ fadeMs = 40 } = {}) {
+  stopLine({ fadeMs = 40, keepPrefetch = false } = {}) {
+    if (keepPrefetch instanceof Set) {
+      this.cancelPrefetch(keepPrefetch);
+    } else if (!keepPrefetch) {
+      this.cancelPrefetch();
+    }
     const state = this._linePlayState;
     if (!state || state.settled) return;
 
@@ -470,6 +591,7 @@ export class StreamAudioController {
    */
   interrupt(fadeMs = 40) {
     this.stopLine({ fadeMs });
+    this._prefetchedBuffers.clear();
     this.isPaused = false;
     this._reportedError = false;
     this.nextStartTime = 0;
