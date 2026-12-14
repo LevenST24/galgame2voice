@@ -22,9 +22,14 @@ from galgame2voice.security.media_urls import (
     sign_media_url,
     verify_media_url_signature,
 )
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
 from galgame2voice.services.character_behavior import (
+    BEHAVIOR_FILENAME,
     GENERIC_DEFAULT_BEHAVIOR,
+    inspect_character_behavior,
+    reset_character_behavior,
     resolve_character_behavior_with_source,
+    save_character_behavior,
 )
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.memory_layers import classify_memory_layer
@@ -862,6 +867,150 @@ async def update_character_system_prompt(character_id: int, req: SystemPromptUpd
         character_manager=get_character_manager(),
         db_factory=get_db,
     )
+
+
+def _resolve_behavior_pack_folder(character_name: str) -> Path | None:
+    """Returns the valid local character package folder for ``character_name``, or None."""
+    pkg = get_character_manager().get_character(character_name)
+    if pkg is None or not getattr(pkg, "is_valid", True):
+        return None
+    folder = getattr(pkg, "folder", None)
+    if folder is None:
+        return None
+    pack_folder = Path(folder)
+    return pack_folder if pack_folder.is_dir() else None
+
+
+async def _resolve_behavior_profile_and_folder(character_id: int) -> tuple[Any, bool, Path | None]:
+    """Resolves ``(voice_profile, is_lookalike, pack_folder_or_None)`` for behavior endpoints."""
+    if character_id < 1:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Character with ID {character_id} not found",
+        )
+    async with get_db() as conn:
+        prof = await _get_voice_profile_or_404(conn, character_id)
+        is_lookalike = await _is_lookalike_voice(conn, prof.name, prof)
+    if is_lookalike:
+        return prof, True, None
+    pack_folder = await asyncio.to_thread(_resolve_behavior_pack_folder, prof.name)
+    return prof, False, pack_folder
+
+
+@router.get(
+    "/{character_id}/behavior",
+    summary="Get Character Behavior Configuration",
+    description="Returns the effective CharacterBehaviorConfig, its source, writability, and any on-disk validation warning.",
+)
+async def get_character_behavior(character_id: int) -> dict[str, Any]:
+    prof, is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+    has_pack_folder = pack_folder is not None
+    if is_lookalike:
+        config, source, validation_warning = GENERIC_DEFAULT_BEHAVIOR, "default", None
+    else:
+        config, source, validation_warning = await asyncio.to_thread(
+            inspect_character_behavior,
+            prof.name,
+            pack_dir=pack_folder,
+        )
+    return {
+        "character_id": prof.id,
+        "character_name": prof.name,
+        "source": source,
+        "has_pack_folder": has_pack_folder,
+        "writable": has_pack_folder,
+        "validation_warning": validation_warning,
+        "config": config.model_dump(mode="json"),
+    }
+
+
+@router.put(
+    "/{character_id}/behavior",
+    summary="Save Character Behavior Configuration",
+    description="Atomically writes a validated behavior.json to the character's local package folder and invalidates cache.",
+)
+async def put_character_behavior(character_id: int, req: CharacterBehaviorConfig) -> dict[str, Any]:
+    prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+    if pack_folder is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该音色未关联本地角色包，无法保存行为配置",
+        )
+    try:
+        await asyncio.to_thread(save_character_behavior, pack_folder, req)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        logger.warning(
+            "Failed to save behavior.json for character %s (%s): %s",
+            prof.id,
+            prof.name,
+            sanitize_error_detail(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="保存行为配置失败，请检查角色包目录写入权限",
+        ) from exc
+    return {
+        "character_id": prof.id,
+        "character_name": prof.name,
+        "source": "pack",
+        "has_pack_folder": True,
+        "writable": True,
+        "validation_warning": None,
+        "path": BEHAVIOR_FILENAME,
+        "config": req.model_dump(mode="json"),
+    }
+
+
+@router.delete(
+    "/{character_id}/behavior",
+    summary="Reset Character Behavior Configuration",
+    description="Removes behavior.json from the character's local package folder, clears cache, and returns the fallback config.",
+)
+async def delete_character_behavior(character_id: int) -> dict[str, Any]:
+    prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+    if pack_folder is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该音色未关联本地角色包，无法重置行为配置",
+        )
+    try:
+        removed = await asyncio.to_thread(reset_character_behavior, pack_folder)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        logger.warning(
+            "Failed to reset behavior.json for character %s (%s): %s",
+            prof.id,
+            prof.name,
+            sanitize_error_detail(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="重置行为配置失败，请检查角色包目录写入权限",
+        ) from exc
+    config, source, validation_warning = await asyncio.to_thread(
+        inspect_character_behavior,
+        prof.name,
+        pack_dir=pack_folder,
+    )
+    return {
+        "character_id": prof.id,
+        "character_name": prof.name,
+        "removed": removed,
+        "source": source,
+        "has_pack_folder": True,
+        "writable": True,
+        "validation_warning": validation_warning,
+        "config": config.model_dump(mode="json"),
+    }
 
 
 @router.post(

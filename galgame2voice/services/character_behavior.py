@@ -14,6 +14,7 @@ from collections.abc import Iterable
 import json
 import logging
 import os
+import tempfile
 import threading
 from pathlib import Path
 
@@ -177,6 +178,7 @@ NATSUME_BUILTIN_BEHAVIOR = CharacterBehaviorConfig(
 # Cache entry: resolved behavior.json path -> ((mtime_ns, size), validated config or None if invalid)
 _BEHAVIOR_CACHE: dict[str, tuple[tuple[int, int], CharacterBehaviorConfig | None]] = {}
 _BEHAVIOR_CACHE_LOCK = threading.Lock()
+_BEHAVIOR_IO_LOCK = threading.Lock()
 
 
 def clear_behavior_cache() -> None:
@@ -453,6 +455,172 @@ def resolve_character_behavior(
     return config
 
 
+def inspect_character_behavior(
+    character_name: str | None = None,
+    *,
+    pack_dir: Path | None = None,
+) -> tuple[CharacterBehaviorConfig, str, str | None]:
+    """Inspects the effective behavior configuration, its source, and any on-disk validation warning.
+
+    Returns ``(config, source, validation_warning)`` where ``source`` is:
+    - ``"pack"`` when a valid ``behavior.json`` exists in ``pack_dir`` (or discovered via ``CharacterManager``).
+    - ``"builtin_natsume"`` when no valid ``behavior.json`` exists and the character matches
+      legacy Shiki Natsume (same rules as ``resolve_character_behavior_with_source``).
+    - ``"default"`` otherwise (including safe fallback when an invalid ``behavior.json`` exists on disk).
+    """
+    if pack_dir is not None:
+        config, _behavior_path, warning = validate_behavior_file(pack_dir)
+        if config is not None:
+            return config, "pack", None
+        if warning is not None:
+            return GENERIC_DEFAULT_BEHAVIOR, "default", warning
+        if character_name is not None and is_legacy_natsume_character(character_name):
+            return NATSUME_BUILTIN_BEHAVIOR, "builtin_natsume", None
+        return GENERIC_DEFAULT_BEHAVIOR, "default", None
+
+    if character_name is None:
+        return NATSUME_BUILTIN_BEHAVIOR, "builtin_natsume", None
+
+    clean_name = character_name.strip() if isinstance(character_name, str) else ""
+    if not clean_name:
+        return GENERIC_DEFAULT_BEHAVIOR, "default", None
+
+    discovered_dir, own_name = _lookup_package_dir(clean_name)
+    if discovered_dir is not None:
+        config, _behavior_path, warning = validate_behavior_file(discovered_dir)
+        if config is not None:
+            return config, "pack", None
+        if warning is not None:
+            return GENERIC_DEFAULT_BEHAVIOR, "default", warning
+        if is_legacy_natsume_character(clean_name) or (
+            own_name is not None and is_legacy_natsume_character(own_name)
+        ):
+            return NATSUME_BUILTIN_BEHAVIOR, "builtin_natsume", None
+        return GENERIC_DEFAULT_BEHAVIOR, "default", None
+
+    if is_legacy_natsume_character(clean_name):
+        return NATSUME_BUILTIN_BEHAVIOR, "builtin_natsume", None
+    return GENERIC_DEFAULT_BEHAVIOR, "default", None
+
+
+def _validate_behavior_pack_dir(pack_dir: Path) -> Path:
+    """Verifies ``pack_dir`` exists and is a directory, returning its resolved root path."""
+    pack_path = Path(pack_dir)
+    if not pack_path.exists() or not pack_path.is_dir():
+        raise ValueError("角色包目录不存在或无效")
+    try:
+        pack_root = pack_path.resolve()
+    except OSError as exc:
+        raise ValueError(f"无法访问角色包目录：{exc}") from exc
+    if not pack_root.is_dir():
+        raise ValueError("角色包目录不存在或无效")
+    return pack_root
+
+
+def _validate_behavior_target(pack_root: Path, entry: Path) -> None:
+    """Rejects symlinks, non-regular entries, or paths escaping ``pack_root``."""
+    if entry.is_symlink():
+        raise ValueError("behavior.json 不能是符号链接")
+    if entry.exists() and not entry.is_file():
+        raise ValueError("behavior.json 不是有效的普通文件")
+    try:
+        resolved = entry.resolve()
+    except OSError as exc:
+        raise ValueError(f"无法解析 behavior.json 路径：{exc}") from exc
+    if not resolved.is_relative_to(pack_root):
+        raise ValueError("behavior.json 路径超出角色包目录边界")
+
+
+def save_character_behavior(pack_dir: Path, config: CharacterBehaviorConfig) -> Path:
+    """Atomically writes ``config`` to canonical ``behavior.json`` inside ``pack_dir`` and clears cache."""
+    if not isinstance(config, CharacterBehaviorConfig):
+        raise ValueError("无效的行为配置对象")
+    pack_root = _validate_behavior_pack_dir(pack_dir)
+
+    serialized = json.dumps(config.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+    raw_bytes = serialized.encode("utf-8")
+    if len(raw_bytes) > MAX_BEHAVIOR_BYTES:
+        raise ValueError("行为配置文件超过 512 KiB 上限")
+
+    with _BEHAVIOR_IO_LOCK:
+        existing, ambiguous = _match_path_ignoring_case(pack_root, BEHAVIOR_FILENAME)
+        if ambiguous:
+            raise ValueError("目录中存在多个仅大小写不同的 behavior.json 文件，请只保留一个")
+        if existing is not None:
+            _validate_behavior_target(pack_root, existing)
+
+        target = pack_root / BEHAVIOR_FILENAME
+        _validate_behavior_target(pack_root, target)
+
+        tmp_path: Path | None = None
+        replaced = False
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=pack_root,
+                prefix=".behavior.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = Path(tmp_file.name)
+                tmp_file.write(raw_bytes)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+
+            os.replace(tmp_path, target)
+            tmp_path = None
+            replaced = True
+
+            if existing is not None and existing.name != BEHAVIOR_FILENAME:
+                if existing.exists() and not existing.is_symlink():
+                    try:
+                        same = os.path.samefile(existing, target)
+                    except OSError:
+                        same = False
+                    if same:
+                        matched_after, _ = _match_path_ignoring_case(pack_root, BEHAVIOR_FILENAME)
+                        if matched_after is not None and matched_after.name != BEHAVIOR_FILENAME:
+                            os.replace(matched_after, target)
+                    else:
+                        existing.unlink(missing_ok=True)
+        except BaseException:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            raise
+        finally:
+            if replaced:
+                clear_behavior_cache()
+
+    return target
+
+
+def reset_character_behavior(pack_dir: Path) -> bool:
+    """Removes ``behavior.json`` (case-insensitive) from ``pack_dir`` and clears cache.
+
+    Returns ``True`` when an existing file was removed, or ``False`` when absent.
+    """
+    pack_root = _validate_behavior_pack_dir(pack_dir)
+    with _BEHAVIOR_IO_LOCK:
+        existing, ambiguous = _match_path_ignoring_case(pack_root, BEHAVIOR_FILENAME)
+        if ambiguous:
+            raise ValueError("目录中存在多个仅大小写不同的 behavior.json 文件，请只保留一个")
+        if existing is None:
+            direct = pack_root / BEHAVIOR_FILENAME
+            if direct.is_symlink():
+                raise ValueError("behavior.json 不能是符号链接")
+            clear_behavior_cache()
+            return False
+
+        _validate_behavior_target(pack_root, existing)
+        try:
+            existing.unlink()
+        except FileNotFoundError:
+            clear_behavior_cache()
+            return False
+        clear_behavior_cache()
+        return True
+
+
 def _scene_matches(rule_scene: str, active_scene_lower: str | None) -> bool:
     """Matches an event rule's required scene against the current scene key (exact or `<work>/<scene>` suffix)."""
     if not active_scene_lower:
@@ -520,10 +688,13 @@ __all__ = [
     "clear_behavior_cache",
     "clear_behavior_config_cache",
     "format_behavior_validation_error",
+    "inspect_character_behavior",
     "is_legacy_natsume_character",
     "load_character_behavior",
+    "reset_character_behavior",
     "resolve_character_behavior",
     "resolve_character_behavior_with_source",
+    "save_character_behavior",
     "select_triggered_story_event",
     "validate_behavior_file",
 ]
