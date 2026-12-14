@@ -2948,3 +2948,160 @@ test('LOG: Tab stays trapped on 关闭 when the scrollable list has focus and no
     assert.equal(h.doc.activeElement, log.closeButton, `shiftKey=${shiftKey}: focus returns to 关闭`);
   }
 });
+
+test('LOG search and filter bar filters zh/ja/speaker across modern and legacy entries, handles Escape and preserves replay/repair', async (t) => {
+  const now = Date.now();
+  const played = [];
+  const repaired = [];
+  const session = {
+    id: 's_filter',
+    messages: [
+      { id: 'u1', role: 'user', content: '今天的红茶很好喝', ts: now, voiceKey: 'rec_1', dur: 2 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        ts: now,
+        lines: [
+          makeLine(0, '欢迎来到海边咖啡馆', '海辺のカフェへようこそ', { url: '/audio/cafe.wav' }),
+          makeLine(1, '这杯抹茶没有配音', 'この抹茶は音声なし', { status: 'failed', chunks: [] }),
+        ],
+      },
+      {
+        id: 'a_legacy_voiced',
+        role: 'assistant',
+        content: '旧版有语音台词',
+        japanese: 'Legacy Voice Line',
+        ts: now,
+        audioUrls: ['/audio/legacy.wav'],
+      },
+      {
+        id: 'a_legacy_silent',
+        role: 'assistant',
+        content: '旧版无语音问候',
+        japanese: '',
+        noVoice: true,
+        ts: now,
+      },
+    ],
+  };
+
+  let closed = 0;
+  const { doc, log } = setupBacklog(t, session, {
+    getSettings: () => ({ ...DEFAULT_SESSION_SETTINGS, advPlayerName: '旅人' }),
+    getCharacter: () => ({ name: '澄川 栞' }),
+    wallNow: () => now,
+    onClose: () => { closed += 1; },
+    audio: {
+      stopLine() {},
+      playLine: async (idx, _chunks, opts) => { played.push(`${opts.msgId}:${idx}`); return 'ended'; },
+    },
+    getRecoveryVoice: () => ({ id: 1, name: '栞音色' }),
+    regenerateLineAudio: async ({ messageId, lineIndex }) => {
+      repaired.push(`${messageId}:${lineIndex}`);
+      return {
+        persisted: true,
+        saved: true,
+        audio: { status: 'ready', chunks: [{ index: 0, line: lineIndex, audio_url: '/audio/repaired.wav' }] },
+      };
+    },
+  });
+
+  const search = log.element.querySelector('#advLogSearch');
+  const count = log.element.querySelector('#advLogFilterCount');
+  const allBtn = log.element.querySelector('[data-log-filter="all"]');
+  const assistantBtn = log.element.querySelector('[data-log-filter="assistant"]');
+  const voicedBtn = log.element.querySelector('[data-log-filter="voiced"]');
+  const visibleEntries = () => log.listElement.querySelectorAll('.adv-log-entry').filter((e) => !e.hidden);
+
+  assert.ok(search && count && allBtn && assistantBtn && voicedBtn);
+  assert.equal(search.type, 'search');
+  assert.equal(search.placeholder, '搜索对话记录…');
+  assert.equal(count.hidden, true, 'count span stays hidden when unfiltered');
+  assert.equal(visibleEntries().length, 5);
+
+  // Case-insensitive search matches Chinese, Japanese (both modern & legacy), and speaker name
+  const setQuery = (val) => {
+    search.value = val;
+    search.dispatchEvent({ type: 'input' });
+  };
+  setQuery('红茶');
+  assert.equal(visibleEntries().length, 1);
+  assert.equal(visibleEntries()[0].dataset.msgId, 'u1');
+  assert.equal(count.hidden, false);
+  assert.equal(count.textContent, '匹配 1 / 5');
+
+  setQuery('legacy voice');
+  assert.equal(visibleEntries().length, 1);
+  assert.equal(visibleEntries()[0].dataset.msgId, 'a_legacy_voiced');
+  assert.equal(count.textContent, '匹配 1 / 5');
+
+  setQuery('カフェ');
+  assert.equal(visibleEntries().length, 1);
+  assert.equal(visibleEntries()[0].dataset.msgId, 'a1');
+  assert.equal(visibleEntries()[0].dataset.lineIndex, '0');
+
+  setQuery('旅人');
+  assert.equal(visibleEntries().length, 1);
+  assert.equal(visibleEntries()[0].dataset.msgId, 'u1');
+
+  // Empty search state when nothing matches
+  setQuery('完全不存在的关键词');
+  assert.equal(visibleEntries().length, 0);
+  assert.equal(count.textContent, '匹配 0 / 5');
+  assert.equal(log.listElement.querySelector('.adv-log-empty')?.textContent, '没有找到匹配的对话记录');
+
+  // Escape while search has text clears query FIRST without closing LOG
+  const esc1 = { type: 'keydown', key: 'Escape' };
+  search.dispatchEvent(esc1);
+  assert.equal(esc1.stopped, true);
+  assert.equal(closed, 0, 'first Escape must keep LOG open while clearing search');
+  assert.equal(search.value, '');
+  assert.equal(visibleEntries().length, 5);
+  assert.equal(count.hidden, true);
+  assert.equal(log.listElement.querySelector('.adv-log-empty'), null);
+
+  // Assistant-only filter hides user entries
+  assistantBtn.click();
+  assert.equal(assistantBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(allBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(visibleEntries().length, 4);
+  assert.equal(count.textContent, '匹配 4 / 5');
+
+  // Voiced filter keeps only modern/legacy assistant entries with playable audio
+  voicedBtn.click();
+  assert.deepEqual(
+    visibleEntries().map((e) => `${e.dataset.msgId}:${e.dataset.lineIndex ?? 'legacy'}`),
+    ['a1:0', 'a_legacy_voiced:legacy'],
+  );
+  assert.equal(count.textContent, '匹配 2 / 5');
+
+  // Replay works while filtered
+  visibleEntries()[0].querySelector('.adv-log-replay-btn').click();
+  await microtasks();
+  assert.deepEqual(played, ['a1:0']);
+
+  // Tab skips buttons inside hidden entries
+  allBtn.click();
+  setQuery('红茶');
+  const userRecBtn = visibleEntries()[0].querySelector('.adv-log-user-recording-btn');
+  log.closeButton.focus();
+  log.closeButton.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey: true });
+  assert.equal(doc.activeElement, userRecBtn);
+
+  // Repairing a line's audio makes it appear under 有语音
+  log.resetFilter();
+  assert.equal(search.value, '');
+  assert.equal(allBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(count.hidden, true);
+  const silentLineEntry = log.listElement.querySelectorAll('.adv-log-entry').find((e) => e.dataset.msgId === 'a1' && e.dataset.lineIndex === '1');
+  silentLineEntry.querySelector('.adv-log-regenerate-btn').click();
+  await microtasks();
+  assert.deepEqual(repaired, ['a1:1']);
+  voicedBtn.click();
+  assert.equal(visibleEntries().length, 3);
+
+  // Second Escape with empty search closes LOG as before
+  const esc2 = { type: 'keydown', key: 'Escape' };
+  search.dispatchEvent(esc2);
+  assert.equal(closed, 1);
+});

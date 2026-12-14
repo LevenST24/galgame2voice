@@ -21,6 +21,14 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const REGENERATE_CANCEL_GRACE_MS = 500;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
+/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced', string]>} */
+const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音']];
+
+/** @param {Array<unknown>} parts */
+const searchText = (...parts) => parts.map(part => String(part ?? '')).join('\n').toLocaleLowerCase();
+/** @param {any} audio */
+const hasPlayableAudio = audio => Array.isArray(audio?.chunks) && audio.chunks.length > 0
+  && (audio.status === 'ready' || audio.status === 'failed');
 
 function resolveLogTexts(lineOrMsg, settings = {}) {
   const primaryLang = settings.advPrimaryLanguage || 'zh';
@@ -70,6 +78,36 @@ export function createBacklog(container, deps = {}) {
   headerEl.appendChild(titleEl);
   headerEl.appendChild(closeBtn);
 
+  // Search & filter bar: narrows the loaded entries without touching history.
+  const toolsEl = doc.createElement('div');
+  toolsEl.className = 'adv-log-tools';
+  const searchInput = doc.createElement('input');
+  searchInput.type = 'search';
+  searchInput.id = 'advLogSearch';
+  searchInput.placeholder = '搜索对话记录…';
+  searchInput.setAttribute('aria-label', '搜索对话记录');
+  searchInput.autocomplete = 'off';
+  toolsEl.appendChild(searchInput);
+  /** @type {Array<any>} */
+  const filterButtons = LOG_FILTERS.map(([value, label]) => {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.dataset.logFilter = value;
+    button.setAttribute('data-log-filter', value);
+    button.textContent = label;
+    button.setAttribute('aria-pressed', String(value === 'all'));
+    toolsEl.appendChild(button);
+    return button;
+  });
+  const countEl = doc.createElement('span');
+  countEl.id = 'advLogFilterCount';
+  countEl.setAttribute('aria-live', 'polite');
+  countEl.hidden = true;
+  toolsEl.appendChild(countEl);
+  const emptyEl = doc.createElement('div');
+  emptyEl.className = 'adv-log-empty';
+  emptyEl.textContent = '没有找到匹配的对话记录';
+
   // List
   const listEl = doc.createElement('div');
   listEl.className = 'adv-log-list';
@@ -85,7 +123,12 @@ export function createBacklog(container, deps = {}) {
   moreBtn.setAttribute('aria-label', '加载更早的记录');
 
   overlayEl.appendChild(headerEl);
+  overlayEl.appendChild(toolsEl);
   overlayEl.appendChild(listEl);
+
+  let searchQuery = '';
+  /** @type {'all' | 'assistant' | 'voiced'} */
+  let logFilter = 'all';
 
   let loadingOlder = false;
   let destroyed = false;
@@ -152,6 +195,7 @@ export function createBacklog(container, deps = {}) {
     for (const entry of listEl.querySelectorAll('.adv-log-entry')) {
       entry._refreshAudioState?.(storedMessages);
     }
+    if (logFilter === 'voiced') applyFilter();
   }
 
   /** @param {{ feedback?: any }} [opts] */
@@ -487,6 +531,8 @@ export function createBacklog(container, deps = {}) {
       refreshAudioState();
     };
     entryEl._refreshAudioState = refreshAudioState;
+    entryEl._search = () => ({ role: 'assistant', text: searchText(line.zh, line.ja, speakerEl.textContent),
+      voiced: hasVoice && hasPlayableAudio(line.audio) });
 
     return entryEl;
   }
@@ -683,6 +729,8 @@ export function createBacklog(container, deps = {}) {
       refreshAudioState();
     };
     entryEl._refreshAudioState = refreshAudioState;
+    entryEl._search = () => ({ role: 'assistant', text: searchText(msg.content, msg.japanese, speakerEl.textContent),
+      voiced: hasVoice && hasPlayableAudio(getTargetLine()?.audio) });
 
     return entryEl;
   }
@@ -772,6 +820,7 @@ export function createBacklog(container, deps = {}) {
 
     entryEl.appendChild(header);
     entryEl.appendChild(textWrap);
+    entryEl._search = () => ({ role: 'user', text: searchText(msg.content, speakerEl.textContent), voiced: false });
     return entryEl;
   }
 
@@ -850,12 +899,63 @@ export function createBacklog(container, deps = {}) {
     } else {
       listEl.replaceChildren(.../** @type {any[]} */ (nodes));
     }
+    applyFilter();
     // The list itself stays in place; only a focused entry inside it is gone.
     if (hadFocus && doc.activeElement !== listEl) closeBtn.focus();
   }
 
   function rendersMessages(messages) {
     return messages === renderedMessages;
+  }
+
+  const filtering = () => Boolean(searchQuery) || logFilter !== 'all';
+  let filterApplied = false;
+
+  function entryMatches(entry) {
+    const info = entry._search?.();
+    if (!info) return true;
+    if (logFilter !== 'all' && info.role !== 'assistant') return false;
+    if (logFilter === 'voiced' && !info.voiced) return false;
+    return !searchQuery || info.text.includes(searchQuery);
+  }
+
+  // Hides the entries the search or filter leaves out and reports how many are left.
+  function applyFilter() {
+    if (destroyed) return;
+    const active = filtering();
+    for (const button of filterButtons) button.setAttribute('aria-pressed', String(button.dataset.logFilter === logFilter));
+    countEl.hidden = !active;
+    if (!active && !filterApplied) return;
+    filterApplied = active;
+    let total = 0, shown = 0;
+    for (const entry of listEl.querySelectorAll('.adv-log-entry')) {
+      const visible = !active || entryMatches(entry);
+      entry.hidden = !visible;
+      total += 1;
+      if (visible) shown += 1;
+    }
+    countEl.textContent = active ? `匹配 ${shown} / ${total}` : '';
+    if (active && shown === 0) listEl.appendChild(emptyEl);
+    else emptyEl.remove?.();
+  }
+
+  function resetFilter() {
+    searchQuery = '';
+    searchInput.value = '';
+    logFilter = 'all';
+    applyFilter();
+  }
+
+  searchInput.addEventListener?.('input', () => {
+    searchQuery = String(searchInput.value || '').trim().toLocaleLowerCase();
+    applyFilter();
+  });
+  for (const button of filterButtons) {
+    button.onclick = event => {
+      event.stopPropagation();
+      logFilter = button.dataset.logFilter;
+      applyFilter();
+    };
   }
 
   // Paging action
@@ -917,12 +1017,19 @@ export function createBacklog(container, deps = {}) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      // A typed search is cleared first; the next Esc closes the LOG.
+      if (searchInput.value) {
+        searchQuery = '';
+        searchInput.value = '';
+        applyFilter();
+        return;
+      }
       handleClose();
       return;
     }
     // The LOG opens with focus on 关闭, which sits outside the scrolling list, so the
     // browser has nothing to scroll for these keys. Inside the list it scrolls natively.
-    if (SCROLL_KEYS.has(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !listEl.contains(e.target)) {
+    if (SCROLL_KEYS.has(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !listEl.contains(e.target) && e.target !== searchInput) {
       e.preventDefault();
       const max = Math.max(0, listEl.scrollHeight - listEl.clientHeight);
       const page = Math.max(LINE_SCROLL_PX, listEl.clientHeight - LINE_SCROLL_PX);
@@ -940,11 +1047,13 @@ export function createBacklog(container, deps = {}) {
     if (e.key === 'Tab') {
       const focusable = [
         ...overlayEl.querySelectorAll('button, input, select, textarea, [tabindex]'),
-      ].filter((node) => !node.disabled && !node.hidden && node.isConnected && node.tabIndex >= 0);
+      ].filter((node) => !node.disabled && !node.hidden && node.isConnected && node.tabIndex >= 0
+        && !node.closest?.('.adv-log-entry')?.hidden);
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (!overlayEl.contains(doc.activeElement) || first === last) {
+      // Focus on the list itself (after clicking a line) has no Tab neighbour inside the dialog.
+      if (!focusable.includes(doc.activeElement) || first === last) {
         e.preventDefault();
         first.focus();
       } else if (e.shiftKey && doc.activeElement === first) {
@@ -1012,6 +1121,7 @@ export function createBacklog(container, deps = {}) {
           listEl.appendChild(entryEl);
         }
         assistantLineEntries.set(key, entryEl);
+        if (filterApplied) applyFilter();
         if (atBottom) listEl.scrollTop = listEl.scrollHeight;
       })
     );
@@ -1021,6 +1131,7 @@ export function createBacklog(container, deps = {}) {
         const match = assistantLineEntries.get(entryKey(event.messageId, event.line));
         if (match?.parentNode === listEl && match._updateLineAudio) {
           match._updateLineAudio(event.status, event.chunks);
+          if (logFilter === 'voiced') applyFilter();
         }
       })
     );
@@ -1071,8 +1182,10 @@ export function createBacklog(container, deps = {}) {
     listElement: listEl,
     closeButton: closeBtn,
     moreButton: moreBtn,
+    searchInput,
     renderAll,
     rendersMessages,
+    resetFilter,
     stopReplay,
     destroy() {
       if (destroyed) return;

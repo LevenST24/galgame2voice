@@ -1,7 +1,5 @@
 #advRoot { position: fixed; inset: 0; z-index: 45; }
-#advRoot[hidden] { display: none; }
 #demoRoot { position: fixed; inset: 0; z-index: 55; }
-#demoRoot[hidden] { display: none; }
 .toast-root { bottom: calc((100vh - 1080 * var(--u)) / 2 + 300 * var(--u)); }
 /* A declaration containing var() is accepted at parse time, so a dvh value would overwrite the vh
    fallback and become invalid at computed-value time on browsers without dvh. */
@@ -22,16 +20,12 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   gap: calc(4 * var(--u));
 }
 .adv-stage:not(.is-home) .adv-app-tools { visibility: visible; }
-.adv-app-tools[hidden],
-.adv-art-status[hidden] { display: none; }
 .adv-app-tools button {
   padding: calc(8 * var(--u)) calc(18 * var(--u));
   border-radius: 999px;
   color: rgba(255, 255, 255, .8);
-  font: inherit;
   font-size: max(13px, calc(23 * var(--u)));
   text-shadow: 0 1px calc(8 * var(--u)) rgba(0, 0, 0, .75);
-  cursor: pointer;
 }
 .adv-app-tools button:hover { color: #fff; background: rgba(12, 14, 24, .5); }
 
@@ -45,9 +39,34 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   border-radius: 999px;
   background: rgba(12, 14, 24, .6);
   color: var(--night-text-2);
-  font: inherit;
-  cursor: pointer;
 }
+.adv-stage-notice {
+  position: absolute;
+  top: calc(34 * var(--u));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  max-width: calc(920 * var(--u));
+  padding: calc(10 * var(--u)) calc(22 * var(--u));
+  border: 1px solid #ff9d876b;
+  border-radius: 999px;
+  background: #0c0e18d1;
+  color: #fff;
+  font-size: max(13px, calc(22 * var(--u)));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 8px 28px #00000073;
+}
+.adv-stage-notice b { color: var(--night-accent); font-weight: 700; flex: none; }
+.adv-stage-notice[data-kind="story_event"] { border-color: #93c5fd80; }
+.adv-stage-notice[data-kind="story_event"] b { color: #93c5fd; }
+.adv-stage-notice[data-kind="easter_egg"] { border-color: #ffc85780; }
+.adv-stage-notice[data-kind="easter_egg"] b { color: var(--warn); }
 
 /* Session drawer (inner sidebar styling lives canonically in styles.css) */
 .adv-drawer {
@@ -75,8 +94,6 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
   color: var(--night-text-2);
-  font: inherit;
-  cursor: pointer;
 }
 .adv-drawer .sidebar {
   visibility: visible;
@@ -98,14 +115,12 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   z-index: 60;
   background: linear-gradient(90deg, rgba(6, 8, 14, .94), rgba(6, 8, 14, .86));
   color: #fff;
-  font-family: inherit;
   pointer-events: auto;
   user-select: text;
 }
-.adv-log-overlay button:focus-visible { outline: 2px solid var(--night-accent); outline-offset: 2px; }
-
+.adv-log-overlay :is(button, input):focus-visible { outline: 2px solid var(--night-accent); outline-offset: 2px; }
+.adv-log-header, .adv-log-tools, .adv-log-list { width: min(calc(1280 * var(--u)), calc(100% - 48px)); }
 .adv-log-header {
-  width: min(calc(1280 * var(--u)), calc(100% - 48px));
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -113,6 +128,28 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   border-bottom: 1px solid rgba(255, 255, 255, .12);
   flex-shrink: 0;
 }
+.adv-log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  padding: calc(14 * var(--u)) 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  flex-shrink: 0;
+}
+#advLogSearch {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: calc(8 * var(--u)) calc(16 * var(--u));
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .06);
+  color: #fff;
+  font: inherit;
+  font-size: max(13px, calc(20 * var(--u)));
+}
+#advLogFilterCount { margin-left: auto; color: var(--night-text-3); font-size: max(12px, calc(18 * var(--u))); }
+.adv-log-empty { padding: calc(48 * var(--u)) 0; text-align: center; color: var(--night-text-3); font-size: max(14px, calc(22 * var(--u))); }
 .adv-log-title {
   color: var(--night-accent);
   font-size: max(13px, calc(22 * var(--u)));
@@ -125,15 +162,13 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   border-radius: 999px;
   color: #fff;
   font-size: max(13px, calc(20 * var(--u)));
-  cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s;
 }
 .adv-log-close-btn:hover { background: rgba(255, 255, 255, .1); }
 
 .adv-log-list {
   flex: 1;
   min-height: 0;
-  width: min(calc(1280 * var(--u)), calc(100% - 48px));
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
@@ -196,27 +231,26 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   white-space: pre-wrap;
   word-break: break-word;
 }
-:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn) {
+:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button) {
   padding: calc(5 * var(--u)) calc(16 * var(--u));
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
   color: rgba(255, 255, 255, .85);
   font-size: max(12px, calc(18 * var(--u)));
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: calc(4 * var(--u));
-  transition: all 0.15s ease;
+  transition: all 0.15s;
 }
 .adv-log-more-btn { align-self: center; margin-bottom: calc(8 * var(--u)); }
-:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn):hover:not(:disabled) {
+:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button):hover:not(:disabled) {
   border-color: rgba(255, 255, 255, .45);
   background: rgba(255, 255, 255, .08);
   color: #fff;
 }
 .adv-log-regenerate-btn { border-color: transparent; color: var(--night-text-3); }
-.adv-log-regenerate-btn[hidden] { display: none; }
-:is(.adv-log-replay-btn, .adv-log-user-recording-btn).is-playing {
+:is(.adv-log-replay-btn, .adv-log-user-recording-btn).is-playing,
+.adv-log-tools button[aria-pressed="true"] {
   border-color: var(--night-accent);
   color: var(--night-accent);
   background: rgba(255, 157, 135, .1);

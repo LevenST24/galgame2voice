@@ -183,6 +183,7 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
       chunks: audioChunks.map((c) => ({ ...c })),
       emotion: (doneMeta && doneMeta.emotion) || null,
       affection: (doneMeta && doneMeta.affection) || null,
+      storyEvent: (doneMeta && doneMeta.story_event) || null,
       ttsParams: (doneMeta && doneMeta.tts_params) || null,
       ...(Number.isSafeInteger(doneMeta?.message_id) && /** @type {Record<string, any>} */ (doneMeta).message_id > 0 ? { messageId: /** @type {Record<string, any>} */ (doneMeta).message_id } : {}),
       ...(doneMeta?.telemetry ? { telemetry: doneMeta.telemetry } : {}),

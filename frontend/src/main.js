@@ -15,8 +15,6 @@ import {
   autoTitle,
   uid,
   DEFAULT_SESSION_SETTINGS,
-  GREETING,
-  LEGACY_GREETINGS,
 } from './store.js';
 import { createConversation } from './conversation.js';
 import { createLineAudioRecovery } from './controllers/line_audio_recovery.js';
@@ -39,7 +37,10 @@ import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
 import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
   reserveSessionImport, forgetDeletedSessions } from './session_api.js';
-import { serverTimestamp, normalizeLines, pickSettings } from './session_data.js';
+import { serverTimestamp, pickSettings } from './session_data.js';
+import { mapBackendMessage, hasServerChatMessages, isManagedEngineUrl, retainLocalOnlyMessages, sessionFromBackend,
+  hasPersistedServerState, isImportableHistoryMessage, markInterruptedPrompt, countPersistedLocalMessages,
+  mergeServerHistory, olderMessagesToKeep, adoptImportedIds } from './session_sync.js';
 import { openModal, closeModal, closeAllModals, hasOpenModal, initSettingsUi, onModalChange } from './settings_ui.js';
 
 // Modular controllers
@@ -96,113 +97,7 @@ const appDependencies = {
   showTitle,
 };
 
-/** @param {Record<string, any>} bm */
-export function mapBackendMessage(bm) {
-  /** @type {Record<string, any>} */
-  const msg = {
-    id: `m_${bm.id}`,
-    ...(Number.isSafeInteger(bm.id) && bm.id > 0 ? { serverMessageId: bm.id } : {}),
-    role: bm.role,
-    content: bm.content_chinese,
-    japanese: bm.content_japanese || '',
-    audioUrls: bm.audio_url ? [bm.audio_url] : [],
-    ts: serverTimestamp(bm.created_at),
-  };
-  if (Array.isArray(bm.lines)) {
-    msg.lines = normalizeLines(bm.lines);
-  }
-  return msg;
-}
-
-/** @param {Record<string, any> | null | undefined} msg @returns {number | null} */
-function extractServerId(msg) {
-  if (!msg) return null;
-  if (Number.isSafeInteger(msg.serverMessageId) && msg.serverMessageId > 0) {
-    return msg.serverMessageId;
-  }
-  if (typeof msg.id === 'string') {
-    const match = /^m_(\d+)$/.exec(msg.id);
-    if (match) {
-      const parsed = Number(match[1]);
-      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-    }
-  }
-  return null;
-}
-
-function isLocalStarterGreeting(msg) {
-  return (
-    msg.noVoice &&
-    msg.role === 'assistant' &&
-    (msg.content === GREETING || LEGACY_GREETINGS.includes(msg.content)) &&
-    extractServerId(msg) === null
-  );
-}
-
-/** @param {Record<string, any> | null | undefined} bs */
-function hasServerChatMessages(bs) {
-  const count = Number(bs?.message_count) || 0;
-  if (count <= 0) return false;
-  if (count === 1 && (bs?.last_message === GREETING || LEGACY_GREETINGS.includes(bs?.last_message))) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Mirrors SovitsEndpoint.is_local: plain http on a loopback host without a subpath,
- * the only kind of engine this app starts itself from a local folder.
- * @param {unknown} url
- */
-function isManagedEngineUrl(url) {
-  try {
-    const u = new URL(String(url || ''));
-    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    return u.protocol === 'http:' && (u.pathname === '/' || u.pathname === '')
-      && (host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host));
-  } catch {
-    return false;
-  }
-}
-
-// 服务端会删掉没得到回复的提问，所以每条失败提问都只在本地；只有末尾那条提供「重新发送」。
-function retainLocalOnlyMessages(messages = []) {
-  return messages.filter((m) =>
-    isLocalStarterGreeting(m) ||
-    (m.role === 'user' && m.failed && extractServerId(m) === null)
-  );
-}
-
-/** @param {Record<string, any> | null | undefined} msg */
-function isUnpersistedLocalReply(msg) {
-  return Boolean(
-    msg &&
-    msg.role === 'assistant' &&
-    extractServerId(msg) === null &&
-    Number.isSafeInteger(msg.serverUserMessageId) &&
-    !msg.turnConflict
-  );
-}
-
-/** @param {import('./session_data.js').ChatSession | null | undefined} session */
-function hasPersistedServerState(session) {
-  return Boolean(
-    session?.hasServerMessages ||
-    session?.messages?.some((m) =>
-      extractServerId(m) !== null ||
-      (Number.isSafeInteger(m?.serverUserMessageId) && /** @type {number} */ (m.serverUserMessageId) > 0)
-    )
-  );
-}
-
-/** @param {Record<string, any> | null | undefined} msg */
-function isImportableHistoryMessage(msg) {
-  return Boolean(
-    msg &&
-    !isLocalStarterGreeting(msg) &&
-    !(msg.role === 'user' && msg.failed && extractServerId(msg) === null)
-  );
-}
+export { mapBackendMessage };
 
 // 可注入存储、流和渲染器，测试无需启动鉴权或麦克风。
 /** @param {Record<string, any>} [options] */
@@ -615,165 +510,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         return;
       }
       if (Array.isArray(data.messages) && data.messages.length > 0) {
-        const incoming = data.messages.map(mapBackendMessage);
-        const serverTail = incoming[incoming.length - 1];
-        /** @type {Map<any, any>} server message -> the local message it matched */
-        const pairedServer = new Map();
-        if (session.messages && session.messages.length > 0) {
-          const usedIndices = new Set();
-          const pairedLocal = new Set();
-          /** @type {Map<any, number>} local message -> matched server message id */
-          const pairedLocalId = new Map();
-
-          // 1. 本地消息有已知服务端 ID（serverMessageId 或 m_<数字> 形式的 id）时，只和同 ID 的服务端消息配对。
-          const incomingById = new Map();
-          for (let j = 0; j < incoming.length; j++) {
-            const sid = extractServerId(incoming[j]);
-            if (sid !== null) {
-              incomingById.set(sid, j);
-            }
-          }
-
-          for (let i = 0; i < session.messages.length; i++) {
-            const localMsg = session.messages[i];
-            const sid = extractServerId(localMsg);
-            if (sid !== null && incomingById.has(sid)) {
-              const j = incomingById.get(sid);
-              if (!usedIndices.has(j)) {
-                const serverMsg = incoming[j];
-                if (serverMsg.role === localMsg.role) {
-                  usedIndices.add(j);
-                  pairedLocal.add(localMsg);
-                  pairedLocalId.set(localMsg, sid);
-                  pairedServer.set(serverMsg, localMsg);
-                  if (localMsg.voiceKey) {
-                    serverMsg.voiceKey = localMsg.voiceKey;
-                    if (localMsg.dur !== undefined) {
-                      serverMsg.dur = localMsg.dur;
-                    }
-                    if (audioStore && audioStore.has(localMsg.id)) {
-                      audioStore.set(serverMsg.id, audioStore.get(localMsg.id));
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          // 2. 没有已知 ID 的本地用户消息才按正文配对，而且只配给没被 ID 占用的服务端用户消息，保持从后往前的顺序。
-          /** @param {number} fromIndex */
-          const minLaterServerId = (fromIndex) => {
-            let ceiling = Infinity;
-            for (let k = fromIndex + 1; k < session.messages.length; k++) {
-              const sid = extractServerId(session.messages[k]) ?? pairedLocalId.get(session.messages[k]) ?? null;
-              if (sid !== null && sid < ceiling) ceiling = sid;
-            }
-            return ceiling;
-          };
-
-          for (let i = session.messages.length - 1; i >= 0; i--) {
-            const localMsg = session.messages[i];
-            if (localMsg && localMsg.role === 'user' && extractServerId(localMsg) === null) {
-              // 本地提问只能配给它前面已知消息之后、后面已知/已配对消息之前的服务端提问。
-              const floorId = Math.max(
-                0,
-                ...session.messages
-                  .slice(0, i)
-                  .flatMap((m) => [extractServerId(m), m.serverUserMessageId])
-                  .filter(Number.isSafeInteger)
-              );
-              const ceilingId = minLaterServerId(i);
-              for (let j = incoming.length - 1; j >= 0; j--) {
-                if (usedIndices.has(j)) continue;
-                const serverMsg = incoming[j];
-                const serverSid = extractServerId(serverMsg);
-                if (localMsg.failed && !(serverSid !== null && serverSid > floorId)) continue;
-                if (serverSid !== null && (serverSid <= floorId || serverSid >= ceilingId)) continue;
-                if (serverMsg.role === 'user' && serverMsg.content === localMsg.content) {
-                  usedIndices.add(j);
-                  pairedLocal.add(localMsg);
-                  if (serverSid !== null) pairedLocalId.set(localMsg, serverSid);
-                  pairedServer.set(serverMsg, localMsg);
-                  if (localMsg.voiceKey) {
-                    serverMsg.voiceKey = localMsg.voiceKey;
-                    if (localMsg.dur !== undefined) {
-                      serverMsg.dur = localMsg.dur;
-                    }
-                    if (audioStore && audioStore.has(localMsg.id)) {
-                      audioStore.set(serverMsg.id, audioStore.get(localMsg.id));
-                    }
-                  }
-                  break;
-                }
-              }
-            }
-          }
-
-          // 服务端已删掉的较早失败提问按原顺序留下，插在本地下一条已配对消息（或更晚窗口）之前；末尾那条由下一步处理。
-          for (let i = 0; i < session.messages.length - 1; i++) {
-            const localMsg = session.messages[i];
-            if (localMsg.role !== 'user' || !localMsg.failed || extractServerId(localMsg) !== null || pairedLocal.has(localMsg)) continue;
-            const nextPaired = session.messages.slice(i + 1).find((m) => pairedLocal.has(m));
-            let at = nextPaired ? incoming.findIndex((m) => pairedServer.get(m) === nextPaired) : -1;
-            if (at === -1) {
-              const ceilingId = minLaterServerId(i);
-              if (ceilingId < Infinity) {
-                at = incoming.findIndex((m) => {
-                  const sid = extractServerId(m);
-                  return sid !== null && sid >= ceilingId;
-                });
-              }
-            }
-            incoming.splice(at === -1 ? incoming.length : at, 0, localMsg);
-          }
-
-          // 3. 本地最后一条是带 failed 或尚无服务端 ID 的用户消息，且没有配上任何服务端消息时，补标 failed 并接到新列表末尾。
-          const lastLocalMsg = session.messages[session.messages.length - 1];
-          if (
-            lastLocalMsg &&
-            lastLocalMsg.role === 'user' &&
-            !pairedLocal.has(lastLocalMsg) &&
-            (lastLocalMsg.failed || extractServerId(lastLocalMsg) === null)
-          ) {
-            if (!lastLocalMsg.failed) {
-              lastLocalMsg.failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
-            }
-            incoming.push(lastLocalMsg);
-          }
-          for (const localMsg of session.messages) {
-            if (!isUnpersistedLocalReply(localMsg)) continue;
-            const userIdx = incoming.findIndex(
-              (m) => m.role === 'user' && extractServerId(m) === localMsg.serverUserMessageId
-            );
-            if (userIdx !== -1 && incoming[userIdx + 1]?.role !== 'assistant') {
-              incoming.splice(userIdx + 1, 0, localMsg);
-            }
-          }
-        }
-        // 服务端历史停在无回复提问且后面没有更新的本地提问时，去掉服务端身份并保留「重新发送」。
-        if (incoming[incoming.length - 1] === serverTail && serverTail.role === 'user') {
-          const matchedLocal = pairedServer.get(serverTail);
-          const oldId = serverTail.id;
-          const serverQuestionId = extractServerId(serverTail);
-          delete serverTail.serverMessageId;
-          if (serverQuestionId) serverTail.serverQuestionId = serverQuestionId;
-          serverTail.id = matchedLocal && extractServerId(matchedLocal) === null ? matchedLocal.id : uid('m');
-          if (audioStore && serverTail.id !== oldId && audioStore.has(oldId) && !audioStore.has(serverTail.id)) {
-            audioStore.set(serverTail.id, audioStore.get(oldId));
-          }
-          serverTail.failed = matchedLocal?.failed || { error: '对话已中断，未收到回复', code: 'cancelled' };
-        }
-        // A long chat is held only as a window, so every refresh re-reads its newest page. When that
-        // page still overlaps what is here, keep the older pages the player already scrolled back to.
+        const incoming = mergeServerHistory(session.messages, data.messages.map(mapBackendMessage), { audioStore, uid });
         const freshOldestId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(incoming);
-        const keptOlder = data.has_more && freshOldestId !== null
-          && Number.isInteger(session.oldestMessageId) && session.oldestMessageId < freshOldestId
-          && session.messages.some((m) => extractServerId(m) === freshOldestId)
-          ? session.messages.filter((m) => {
-            const sid = extractServerId(m);
-            return sid !== null && sid < freshOldestId;
-          })
-          : [];
+        const keptOlder = olderMessagesToKeep(session, freshOldestId, data.has_more);
         session.messages = keptOlder.length ? [...keptOlder, ...incoming] : incoming;
         session.hasServerMessages = Boolean(data.has_more) || incoming.some((m) => m.role === 'user');
         session.hasMoreHistory = keptOlder.length ? session.hasMoreHistory : Boolean(data.has_more);
@@ -1038,6 +777,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         statusProbeAbort?.abort();
         statusProbeAbort = null;
         stopCurrentVoice();
+        advApp?.stageNotice?.clear();
         if (advRoot) advRoot.inert = true;
       },
       onImportCharacter: () => finishDemo({ importCharacter: true }),
@@ -1259,14 +999,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       const ids = response?.message_ids?.[session.id];
       if (!Array.isArray(ids) || ids.length !== saved.length) return false;
       forgetDeletedSessions([session.id]);
-      // Swap the other database's ids for this one's, so paging, retries and the next history
-      // read pair each message (and its recording) with its own row.
-      saved.forEach((m, i) => {
-        if (/^m_\d+$/.test(m.id)) m.id = `m_${ids[i]}`;
-        m.serverMessageId = ids[i];
-        delete m.serverUserMessageId;
-        delete m.turnConflict;
-      });
+      adoptImportedIds(saved, ids);
       session.hasServerMessages = saved.some((m) => m.role === 'user');
       session.hasMoreHistory = false;
       session.oldestMessageId = ids[0] ?? null;
@@ -1297,19 +1030,6 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       const prevVoiceId = state.sessions.find((s) => s.id === prevActiveId)?.settings?.voiceProfileId ?? null;
       // 保存设置尚未确认时本机已记录标记。刷新后保留本机设置并补发，不要用服务端旧设置盖掉它。
       const unconfirmedLocalSessions = [];
-      const markInterruptedPrompt = (session, serverCount = 0) => {
-        const lastMsg = session.messages ? session.messages[session.messages.length - 1] : null;
-        if (
-          lastMsg &&
-          lastMsg.role === 'user' &&
-          !lastMsg.failed &&
-          extractServerId(lastMsg) === null &&
-          typeof serverCount === 'number' &&
-          serverCount < session.messages.length
-        ) {
-          lastMsg.failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
-        }
-      };
       // Deleted on another device or tab. A chat the server merely lacks (an older database restored) stays.
       let openChatDeletedOnServer = false;
       if (deletedOnServer.size > 0) {
@@ -1339,18 +1059,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
               if (local.settings.voiceProfileId !== null) delete local.characterName;
             }
             markInterruptedPrompt(local, bs.message_count);
-            const localOnlyMessages = retainLocalOnlyMessages(local.messages);
-            const unpersistedReplies = local.messages.filter(isUnpersistedLocalReply).length;
-            const lastMsg = local.messages ? local.messages[local.messages.length - 1] : null;
-            const hasUnpersistedTailPrompt = Boolean(
-              lastMsg &&
-              lastMsg.role === 'user' &&
-              !lastMsg.failed &&
-              extractServerId(lastMsg) === null
-            );
-            const persistedLocalCount = local.messages.length - localOnlyMessages.length - unpersistedReplies - (hasUnpersistedTailPrompt ? 1 : 0);
+            const persistedLocalCount = countPersistedLocalMessages(local.messages);
             if (bs.message_count === 0 && persistedLocalCount > 0) {
-              local.messages = localOnlyMessages;
+              local.messages = retainLocalOnlyMessages(local.messages);
               local.hasMoreHistory = false;
               local.oldestMessageId = null;
               sessionsBehindServer.delete(local.id);
@@ -1365,21 +1076,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
             merged.push(local);
             existingMap.delete(bs.id);
           } else {
-            merged.push({
-              id: bs.id,
-              title: bs.title || '新对话',
-              createdAt: serverTimestamp(bs.created_at),
-              updatedAt: serverTimestamp(bs.updated_at),
-              messages: [],
-              lastLine: bs.last_message || '',
-              hasServerMessages: hasServerChatMessages(bs),
-              settings: pickSettings({
-                ...DEFAULT_SESSION_SETTINGS,
-                ...(bs.settings || {}),
-                voiceProfileId: bs.voice_profile_id || null,
-                systemPrompt: '',
-              }, DEFAULT_SESSION_SETTINGS),
-            });
+            merged.push(sessionFromBackend(bs));
           }
         }
         for (const [_, rem] of existingMap) {
