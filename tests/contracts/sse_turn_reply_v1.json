@@ -1,11 +1,47 @@
 {
   "schema_version": "sse_turn_reply_v1",
+  "stream_headers": {
+    "X-G2V-Progress-Policy": "1",
+    "X-G2V-Voice-Job-Timeout-Ms": "600000"
+  },
   "sse_events": {
     "turn_started": {
       "event": "turn_started",
       "data": {
         "session_id": "sess_contract_1",
         "user_message_id": 101
+      }
+    },
+    "progress_queued": {
+      "event": "progress",
+      "data": {
+        "stage": "queued"
+      }
+    },
+    "progress_thinking": {
+      "event": "progress",
+      "data": {
+        "stage": "thinking"
+      }
+    },
+    "progress_voice": {
+      "event": "progress",
+      "data": {
+        "stage": "voice"
+      }
+    },
+    "text_delta_0": {
+      "event": "text",
+      "data": {
+        "delta_chinese": "早安。",
+        "emotion": "happy"
+      }
+    },
+    "text_delta_1": {
+      "event": "text",
+      "data": {
+        "delta_chinese": "（轻轻挥手）听得到吗？",
+        "emotion": "happy"
       }
     },
     "line_0": {
@@ -56,6 +92,20 @@
         }
       }
     },
+    "voice_job_0_started": {
+      "event": "voice_job",
+      "data": {
+        "index": 0,
+        "status": "started"
+      }
+    },
+    "voice_job_0_finished": {
+      "event": "voice_job",
+      "data": {
+        "index": 0,
+        "status": "finished"
+      }
+    },
     "audio_chunk_0": {
       "event": "audio_chunk",
       "data": {
@@ -88,6 +138,29 @@
         "line": 1,
         "status": "skipped",
         "chunks": []
+      }
+    },
+    "voice_job_2_started": {
+      "event": "voice_job",
+      "data": {
+        "index": 2,
+        "status": "started"
+      }
+    },
+    "voice_job_2_finished": {
+      "event": "voice_job",
+      "data": {
+        "index": 2,
+        "status": "finished"
+      }
+    },
+    "audio_chunk_error_2": {
+      "event": "audio_chunk_error",
+      "data": {
+        "index": 2,
+        "line": 2,
+        "sentence": "聞こえる？",
+        "error": "GPT-SoVITS timeout"
       }
     },
     "line_audio_failed": {
@@ -189,7 +262,163 @@
         ],
         "session_id": "sess_contract_1",
         "message_id": 102,
-        "user_message_id": 101
+        "user_message_id": 101,
+        "latency_ms": 420,
+        "telemetry": {
+          "turn_id": "sess_contract_1",
+          "t0_start_s": 1000.0,
+          "t1_ttft_ms": 145.2,
+          "t2_first_sentence_ms": 210.5,
+          "t3_tts_dispatch_ms": 225.0,
+          "t4_upstream_first_byte_ms": null,
+          "t5_app_ttfa_ms": 385.4,
+          "t6_frontend_delivered_ms": null,
+          "t7_playback_ms": null,
+          "tts_infer_done_ms": 385.0,
+          "first_tts_queue_wait_ms": 14.5,
+          "first_tts_synth_ms": 160.0,
+          "first_tts_cached": false,
+          "cache_hits": [],
+          "cache_misses": [
+            0
+          ],
+          "cached_chunks": 0,
+          "generated_chunks": 1,
+          "cache_hit_rate": 0.0,
+          "chunk_count": 1,
+          "passed_target": true
+        }
+      }
+    },
+    "done_voiced_cached": {
+      "event": "done",
+      "data": {
+        "chinese": "早安。",
+        "japanese": "おはよう。",
+        "emotion": "happy",
+        "reply_format": "lines",
+        "truncated": false,
+        "tts_params": null,
+        "audio_url": "/audio/cache/contract_0.wav",
+        "total_audio_url": "/audio/cache/contract_0.wav",
+        "chunks": [
+          {
+            "index": 0,
+            "line": 0,
+            "sentence": "おはよう。",
+            "audio_url": "/audio/cache/contract_0.wav"
+          }
+        ],
+        "lines": [
+          {
+            "index": 0,
+            "zh": "早安。",
+            "ja": "おはよう。",
+            "emotion": "happy",
+            "act": {
+              "face": "smile",
+              "motion": "nod",
+              "blush": false,
+              "fx": null
+            },
+            "audio": {
+              "status": "ready",
+              "chunks": [
+                {
+                  "index": 0,
+                  "line": 0,
+                  "sentence": "おはよう。",
+                  "audio_url": "/audio/cache/contract_0.wav"
+                }
+              ]
+            }
+          }
+        ],
+        "session_id": "sess_contract_1",
+        "message_id": 104,
+        "user_message_id": 101,
+        "latency_ms": 210,
+        "telemetry": {
+          "turn_id": "sess_contract_1",
+          "t0_start_s": 1500.0,
+          "t1_ttft_ms": 110.0,
+          "t2_first_sentence_ms": 165.0,
+          "t3_tts_dispatch_ms": 170.0,
+          "t4_upstream_first_byte_ms": null,
+          "t5_app_ttfa_ms": 178.5,
+          "t6_frontend_delivered_ms": null,
+          "t7_playback_ms": null,
+          "tts_infer_done_ms": 178.0,
+          "first_tts_queue_wait_ms": 1.2,
+          "first_tts_synth_ms": 6.4,
+          "first_tts_cached": true,
+          "cache_hits": [
+            0
+          ],
+          "cache_misses": [],
+          "cached_chunks": 1,
+          "generated_chunks": 0,
+          "cache_hit_rate": 1.0,
+          "chunk_count": 1,
+          "passed_target": true
+        }
+      }
+    },
+    "done_no_voice": {
+      "event": "done",
+      "data": {
+        "chinese": "（轻轻挥手）",
+        "japanese": "",
+        "emotion": "gentle",
+        "reply_format": "lines",
+        "truncated": false,
+        "tts_params": null,
+        "audio_url": "",
+        "total_audio_url": "",
+        "chunks": [],
+        "lines": [
+          {
+            "index": 0,
+            "zh": "（轻轻挥手）",
+            "ja": "",
+            "emotion": "gentle",
+            "act": {
+              "motion": null,
+              "blush": false,
+              "fx": null
+            },
+            "audio": {
+              "status": "skipped",
+              "chunks": []
+            }
+          }
+        ],
+        "session_id": "sess_contract_1",
+        "message_id": 105,
+        "user_message_id": 101,
+        "latency_ms": 180,
+        "telemetry": {
+          "turn_id": "sess_contract_1",
+          "t0_start_s": 2000.0,
+          "t1_ttft_ms": 95.0,
+          "t2_first_sentence_ms": 140.0,
+          "t3_tts_dispatch_ms": null,
+          "t4_upstream_first_byte_ms": null,
+          "t5_app_ttfa_ms": null,
+          "t6_frontend_delivered_ms": null,
+          "t7_playback_ms": null,
+          "tts_infer_done_ms": null,
+          "first_tts_queue_wait_ms": null,
+          "first_tts_synth_ms": null,
+          "first_tts_cached": null,
+          "cache_hits": [],
+          "cache_misses": [],
+          "cached_chunks": 0,
+          "generated_chunks": 0,
+          "cache_hit_rate": 0.0,
+          "chunk_count": 0,
+          "passed_target": null
+        }
       }
     },
     "done_truncated": {
@@ -252,6 +481,39 @@
         "truncated": true,
         "message_id": 103,
         "user_message_id": 101
+      }
+    },
+    "error_empty_reply": {
+      "event": "error",
+      "data": {
+        "error": "模型这次没有返回任何内容，可以重新发送或换个模型试试。",
+        "error_code": "empty_reply",
+        "status_code": 200,
+        "diagnostic_code": "EMPTY_REPLY",
+        "summary_zh": "模型本次未返回任何可见回复",
+        "action_zh": "可以直接重新发送重试，或切换其他模型试试。",
+        "retryable": true,
+        "kind": "empty_reply"
+      }
+    },
+    "error_stream_truncated": {
+      "event": "error",
+      "data": {
+        "error": "模型输出达到最大长度限制，回复未能完整生成。建议调大「最大生成长度」或降低「思考强度」。",
+        "error_code": "stream_truncated_on_length",
+        "status_code": 200,
+        "diagnostic_code": "STREAM_TRUNCATED_ON_LENGTH",
+        "summary_zh": "模型输出达到最大长度限制，回复未完整生成",
+        "action_zh": "建议在「角色与会话 → 对话高级参数」中调大「最大生成长度」，或在「设置中心 → 对话模型」中调低「思考强度」。",
+        "retryable": false,
+        "diagnostic": "模型输出达到最大长度限制，回复未能完整生成。建议调大「最大生成长度」或降低「思考强度」。"
+      }
+    },
+    "error_turn_unavailable": {
+      "event": "error",
+      "data": {
+        "error": "对话已被删除或清空，本次回复未保存。",
+        "error_code": "turn_unavailable"
       }
     }
   },
@@ -396,6 +658,47 @@
           "error_code": "empty_reply",
           "stored_assistant_message": false,
           "failed_inline": true
+        }
+      },
+      "text_empty_delta": {
+        "event": "text",
+        "data": {
+          "delta_chinese": "",
+          "emotion": "happy"
+        },
+        "expected": {
+          "counts_as_progress": false,
+          "emits_chunk": false
+        }
+      },
+      "progress_missing_stage": {
+        "event": "progress",
+        "data": {},
+        "expected": {
+          "counts_as_progress": false,
+          "enters_voice_tail": false
+        }
+      },
+      "voice_job_invalid_index": {
+        "event": "voice_job",
+        "data": {
+          "status": "started"
+        },
+        "expected": {
+          "extends_voice_budget": false
+        }
+      },
+      "audio_chunk_error_empty_error": {
+        "event": "audio_chunk_error",
+        "data": {
+          "index": 0,
+          "line": 0,
+          "sentence": "おはよう。",
+          "error": ""
+        },
+        "expected": {
+          "counts_as_progress": false,
+          "uses_fallback_audio_error": true
         }
       }
     },
@@ -617,6 +920,48 @@
         "expected": {
           "emitted_line_audio_count": 1
         }
+      },
+      "duplicate_voice_job_started": {
+        "first": {
+          "event": "voice_job",
+          "data": {
+            "index": 0,
+            "status": "started"
+          }
+        },
+        "second": {
+          "event": "voice_job",
+          "data": {
+            "index": 0,
+            "status": "started"
+          }
+        },
+        "expected": {
+          "re_extends_budget": false
+        }
+      },
+      "duplicate_audio_chunk_error": {
+        "first": {
+          "event": "audio_chunk_error",
+          "data": {
+            "index": 0,
+            "line": 0,
+            "sentence": "おはよう。",
+            "error": "本句等待语音超时，文字已保留；请检查语音引擎，稍后可在「对话记录」里重新生成。"
+          }
+        },
+        "second": {
+          "event": "audio_chunk_error",
+          "data": {
+            "index": 2,
+            "line": 2,
+            "sentence": "聞こえる？",
+            "error": "GPT-SoVITS timeout"
+          }
+        },
+        "expected": {
+          "preserved_audio_error": "本句等待语音超时，文字已保留；请检查语音引擎，稍后可在「对话记录」里重新生成。"
+        }
       }
     },
     "unknown_events": {
@@ -627,6 +972,18 @@
         },
         "expected": {
           "forwarded_to_on_event": true,
+          "pollutes_message_content": false
+        }
+      },
+      "unknown_progress_stage": {
+        "event": "progress",
+        "data": {
+          "stage": "future_stage"
+        },
+        "expected": {
+          "counts_as_progress": true,
+          "enters_voice_tail": false,
+          "forwarded_as_progress": true,
           "pollutes_message_content": false
         }
       },
