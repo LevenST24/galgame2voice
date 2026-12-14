@@ -60,6 +60,7 @@ from galgame2voice.database.crud_modules.sessions import (
     get_session,
     list_sessions,
     list_sessions_overview,
+    search_messages,
     upsert_session,
 )
 from galgame2voice.database.crud_modules.settings_cache import (
@@ -158,6 +159,7 @@ __all__ = [
     "get_recent_messages",
     "get_reply_for_user_message",
     "count_session_messages",
+    "search_messages",
     # Memory & Affection
     "create_memory",
     "get_memory",
