@@ -570,7 +570,8 @@ a.btn { text-decoration: none; }
 .settings-note p { color: var(--text-3); font-size: 12px; line-height: 1.75; }
 
 .memory-panel { gap: 12px; padding: 14px 16px; background: var(--panel-soft); border-radius: 12px; }
-.memory-panel-head h4 { font-size: 14px; font-weight: 700; color: var(--text); }
+.memory-panel > summary, .memory-panel-head h4 { font-size: 14px; font-weight: 700; color: var(--text); }
+.memory-panel > summary { cursor: pointer; }
 .memory-panel-note { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--text-2); }
 .memory-list, .memory-layer-items { gap: 8px; }
 .memory-layer-group { gap: 6px; }

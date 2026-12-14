@@ -34,6 +34,7 @@ import { createPortraitCache } from './adv/portrait_cache.js';
 
 import { initAuthInterceptor, promptConsoleToken } from './auth.js';
 import { createSettingsCenter } from './controllers/settings_center.js';
+import { createBehaviorSettings } from './controllers/behavior_settings.js';
 import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
 import { persistSession, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
@@ -336,6 +337,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gMemoryNote: $('gMemoryNote'),
     gMemoryError: $('gMemoryError'),
     gMemoryList: $('gMemoryList'),
+    gBehaviorDetails: $('gBehaviorDetails'),
+    gBehaviorBody: $('gBehaviorBody'),
     // 系统版本与更新
     gDashVersionBadge: $('gDashVersionBadge'),
     gDashVersionCommit: $('gDashVersionCommit'),
@@ -404,9 +407,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     fetchHistory: (sessionId, opts) => fetchSessionHistoryPage(sessionId, opts),
     fetch: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
   });
+  /** @type {ReturnType<typeof createBehaviorSettings> | null} */
+  let behaviorSettings = null;
   // Leaving or reloading the page cuts the reply's connection. Stop the turn first, so the
   // question is kept as stopped instead of blaming a lost connection to the local service.
-  window.addEventListener?.('pagehide', () => { activeDemo?.stop?.(); conversation.stop(); });
+  window.addEventListener?.('pagehide', () => { activeDemo?.stop?.(); conversation.stop(); behaviorSettings?.dispose(); });
 
   const closeDrawer = () => advApp?.closeDrawer();
   const regenerateLineAudio = createLineAudioRecovery({
@@ -533,6 +538,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   function renderHeader() {
     updateBadge();
     onModelStatus?.({});
+    behaviorSettings?.refreshIfOpen();
   }
 
   function fullRender() {
@@ -1129,6 +1135,19 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
 
   /* ---------- 初始化控制器 ---------- */
   initUpdateManager(dom);
+  behaviorSettings = dom.gBehaviorDetails && dom.gBehaviorBody
+    ? createBehaviorSettings({
+      detailsEl: dom.gBehaviorDetails,
+      bodyEl: dom.gBehaviorBody,
+      getCharacterId: () => getActive()?.settings?.voiceProfileId ?? null,
+      getCharacterName: () => {
+        const id = getActive()?.settings?.voiceProfileId ?? null;
+        return getVoiceProfiles().find((p) => Number(p.id) === Number(id))?.name || '';
+      },
+      requestJson,
+      showToast,
+    })
+    : null;
   settingsCenter = createSettingsCenter({ dom, openCenter: openGlobalSettings,
     getExperience: () => advApp?.configPanel, getSession: getActive, loadSession: openSessionSettings,
     ensureSessionVoiceSelect, cancelSession: cancelSessionSettingsLoad });
@@ -1142,7 +1161,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     onOpenSessionSettings: openSessionSettings,
     onOpenVoiceSettings: () => openGlobalSettings('inference'),
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
-    onCharactersChanged: ids => { portraits.forget(ids); advApp?.reloadCharacters(ids); },
+    onCharactersChanged: ids => { portraits.forget(ids); advApp?.reloadCharacters(ids); behaviorSettings?.refresh(); },
     isHomeOpen: () => homeStarting || Boolean(advApp?.stage.stage.classList.contains('is-home')),
     isVoiceEnabled: () => state.global.voiceMode,
     invalidateSessionSync: () => { ++_syncSessionsGen; },
@@ -1150,6 +1169,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
+    onBehaviorTabChange: name => behaviorSettings?.onTabChange(name),
+    onSettingsClosed: () => behaviorSettings?.cancelLoad(),
     onOpenSessionSettings: openSessionSettings,
     onOpenReadingSettings: () => advApp?.action('reading_settings'),
     onSovitsDirectorySaved: invalidateEngineDirectoryScan,
