@@ -180,8 +180,13 @@ def build_completion_done_event(
     cancel_flagged: bool,
     has_meaningful_content: bool,
     lines_truncated: bool,
+    story_event: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Constructs the final normal-completion done SSE event payload."""
+    """Constructs the final normal-completion done SSE event payload.
+
+    ``story_event`` (``{"id", "title"}`` of the declarative story event injected into this turn's prompt)
+    is added only when given, so a turn without one keeps the exact same payload.
+    """
     return {
         "event": "done",
         "data": {
@@ -200,6 +205,7 @@ def build_completion_done_event(
             "tts_params": tts_params,
             **({"message_id": persisted_message_id} if persisted_message_id is not None else {}),
             "telemetry": telemetry,
+            **({"story_event": dict(story_event)} if story_event else {}),
         },
     }
 

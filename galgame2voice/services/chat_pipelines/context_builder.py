@@ -45,11 +45,17 @@ PERSONA_FORMAT_OVERRIDE = "以下回复格式取代上文人设中任何输出�
 
 
 class BuiltContext(list):
-    """Message history list carrying the resolved turn acting menu."""
+    """Message history list carrying the resolved turn acting menu and the story event injected this turn."""
 
-    def __init__(self, messages: list[ChatMessage] | None = None, menu: dict | None = None):
+    def __init__(
+        self,
+        messages: list[ChatMessage] | None = None,
+        menu: dict | None = None,
+        story_event: dict[str, Any] | None = None,
+    ):
         super().__init__(messages or [])
         self.menu: dict | None = menu
+        self.story_event: dict[str, Any] | None = story_event
 
 
 async def _resolve_context_voice_profile(
@@ -114,6 +120,11 @@ def _format_story_event_instruction(event: StoryEventRule) -> str:
     clean_title = _sanitize_story_text(event.title, max_len=100)
     title_prefix = f"（{clean_title}）" if clean_title else ""
     return f"【触发剧情事件】{title_prefix}{clean_hint}"
+
+
+def _story_event_meta(event: StoryEventRule) -> dict[str, Any]:
+    """Lightweight public metadata of a story event injected into this turn's prompt."""
+    return {"id": event.id, "title": event.title}
 
 
 def _select_and_record_story_event(
@@ -298,8 +309,12 @@ async def _build_memory_prompt_block(
     *,
     behavior_config: CharacterBehaviorConfig | None = None,
     scene_id: str | None = None,
+    turn_meta: dict[str, Any] | None = None,
 ) -> str | None:
-    """Retrieves relevant memory facts, character affection, behavior stage/milestones, and story events."""
+    """Retrieves relevant memory facts, character affection, behavior stage/milestones, and story events.
+
+    When ``turn_meta`` is given, an injected story event's metadata is stored under ``"story_event"``.
+    """
     if memory_service is None:
         return None
     try:
@@ -363,6 +378,8 @@ async def _build_memory_prompt_block(
             )
             if triggered_story is not None:
                 story_event_line = _format_story_event_instruction(triggered_story)
+                if story_event_line and turn_meta is not None:
+                    turn_meta["story_event"] = _story_event_meta(triggered_story)
         if story_event_line:
             return f"{block}\n\n{story_event_line}" if block else story_event_line
         return block
@@ -442,6 +459,7 @@ async def build_chat_context(
     profile_id = memory_owner_id(active_profile.id if active_profile else None)
     active_scene_id = _resolve_session_scene_id(session, menu, explicit_scene_id=scene_id)
 
+    turn_meta: dict[str, Any] = {}
     memory_block = await _build_memory_prompt_block(
         memory_service=memory_service,
         user_id=user_id,
@@ -450,6 +468,7 @@ async def build_chat_context(
         conn=conn,
         behavior_config=behavior_config,
         scene_id=active_scene_id,
+        turn_meta=turn_meta,
     )
     if memory_service is None and behavior_config.story_events:
         try:
@@ -467,6 +486,7 @@ async def build_chat_context(
                 story_line = _format_story_event_instruction(triggered_story)
                 if story_line:
                     memory_block = story_line
+                    turn_meta["story_event"] = _story_event_meta(triggered_story)
         except Exception as exc:
             logger.warning("Failed to evaluate story events without memory service: %s", exc)
 
@@ -485,4 +505,4 @@ async def build_chat_context(
             role=raw_messages[0].role,
             content=f"{raw_messages[0].content.rstrip()}\n\n{continuity_hint}",
         )
-    return BuiltContext(raw_messages, menu=menu)
+    return BuiltContext(raw_messages, menu=menu, story_event=turn_meta.get("story_event"))

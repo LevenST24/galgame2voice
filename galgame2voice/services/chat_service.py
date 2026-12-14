@@ -480,6 +480,7 @@ class ChatService:
                 reasoning_effort=reasoning_effort if reasoning_effort is not None else configured_reasoning_effort(adapter),
                 character_name=character_name or (active_prof.name if active_prof else None),
                 acting_menu=getattr(messages, "menu", None),
+                story_event=getattr(messages, "story_event", None),
                 # Learn from the prompt only once its reply is kept; a withdrawn
                 # prompt (empty reply, error, stop before any line) teaches nothing.
                 on_turn_kept=lambda: self._spawn_background(

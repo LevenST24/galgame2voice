@@ -196,6 +196,7 @@ class StreamCoordinator:
         acting_menu: dict | None = None,
         on_turn_kept: Callable[[], None] | None = None,
         on_voice_tail: Callable[[], None] | None = None,
+        story_event: dict[str, Any] | None = None,
     ) -> None:
         self.adapter = adapter
         self.messages = messages
@@ -232,6 +233,8 @@ class StreamCoordinator:
             on_turn_kept=on_turn_kept,
         )
         self.acting_menu = acting_menu if acting_menu is not None else getattr(messages, "menu", None)
+        # The declarative story event injected into this turn's prompt, reported on the completion done event.
+        self.story_event = story_event if story_event is not None else getattr(messages, "story_event", None)
         self.on_voice_tail = on_voice_tail
         self.character_name = (
             character_name
@@ -1234,6 +1237,8 @@ class StreamCoordinator:
             cancel_flagged=bool(cancel_event and cancel_event.is_set()),
             has_meaningful_content=has_meaningful_content,
             lines_truncated=lines_truncated,
+            # A withdrawn (empty) reply did not play the story beat.
+            story_event=self.story_event if has_meaningful_content else None,
         )
 
     async def _teardown(self, run: _StreamRun) -> None:
