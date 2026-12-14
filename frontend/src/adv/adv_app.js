@@ -9,7 +9,14 @@ import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
 import { createConfigPanel } from './config_panel.js';
-import { createBackgroundView, effectiveBackgroundKey, normalizeBackgroundSelection, selectionUrl } from './background.js';
+import {
+  createBackgroundView,
+  effectiveBackgroundKey,
+  isAutoBackgroundSelection,
+  normalizeBackgroundSelection,
+  resolveSceneBackgroundKey,
+  selectionUrl,
+} from './background.js';
 import { createBgPanel } from './bg_panel.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
@@ -255,6 +262,7 @@ export function mountAdv(dom, deps) {
     ...textbox,
     activate(line, options) {
       currentLine = line;
+      applyLineScene(line);
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);
@@ -430,20 +438,56 @@ export function mountAdv(dom, deps) {
   });
 
   let backgrounds = [];
+  let backgroundsLoaded = false;
   let works = [];
   let appliedBackground = null;
+  /** @type {string | null} */
+  let activeSceneBackground = null;
+  /** @type {string | null} */
+  let pendingSceneBackground = null;
+  /** @type {string | null} */
+  let turnStartSceneBackground = null;
   const storedBackground = () => normalizeBackgroundSelection({
     id: settings.advBackground, time: settings.advBgTime,
   });
-  // What the stage shows for a stored choice: auto follows the current character's work.
+  // What the stage shows for a stored choice: auto follows the current character's work,
+  // or a valid act.scene emitted during dialogue when in auto mode.
   const backgroundKey = (stored, work = deps.getCharacter?.()?.work || null) =>
     effectiveBackgroundKey(stored, { list: backgrounds, works, work });
-  const shownBackground = selection => ({ ...selection, id: backgroundKey(selection.id) });
+  const shownBackground = selection => {
+    if (!demoMode && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
+      const sceneKey = resolveSceneBackgroundKey(activeSceneBackground, {
+        list: backgrounds,
+        work: deps.getCharacter?.()?.work || null,
+      });
+      if (sceneKey) return { ...selection, id: sceneKey };
+    }
+    return { ...selection, id: backgroundKey(selection.id) };
+  };
   function syncBackground(options) {
     const next = shownBackground(storedBackground());
     if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
     appliedBackground = next;
     background.setSelection(next, options);
+  }
+  function applyLineScene(line) {
+    if (demoMode) return;
+    const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
+    if (!scene) return;
+    const stored = storedBackground();
+    if (!isAutoBackgroundSelection(stored.id)) return;
+    if (!backgroundsLoaded) {
+      pendingSceneBackground = scene;
+      return;
+    }
+    const sceneKey = resolveSceneBackgroundKey(scene, {
+      list: backgrounds,
+      work: deps.getCharacter?.()?.work || null,
+    });
+    if (!sceneKey) return;
+    pendingSceneBackground = null;
+    activeSceneBackground = sceneKey;
+    syncBackground();
   }
   const bgPanel = createBgPanel(stage.overlay, {
     getList: () => backgrounds,
@@ -451,6 +495,16 @@ export function mountAdv(dom, deps) {
     getWork: () => deps.getCharacter?.()?.work || null,
     getSelection: storedBackground,
     saveSettings: patch => {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, 'advBackground')) {
+        const prev = storedBackground();
+        const sameId = patch.advBackground === prev.id;
+        const sameTime = patch.advBgTime === undefined || patch.advBgTime === prev.time;
+        if (!sameId || sameTime) {
+          activeSceneBackground = null;
+          pendingSceneBackground = null;
+          turnStartSceneBackground = null;
+        }
+      }
       deps.saveSettings?.(patch);
       // main.js sends no session update for its own save, so reread it: reopening the panel
       // or picking a time must start from this choice, not the one loaded at mount.
@@ -516,7 +570,16 @@ export function mountAdv(dom, deps) {
     }
     if (destroyed) return;
     backgrounds = list;
+    backgroundsLoaded = true;
     works = workList;
+    if (!demoMode && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
+      const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, {
+        list: backgrounds,
+        work: deps.getCharacter?.()?.work || null,
+      });
+      if (pendingKey) activeSceneBackground = pendingKey;
+      pendingSceneBackground = null;
+    }
     backgroundsExpireAt = earliestExpiry(list.flatMap(item =>
       item?.variants && typeof item.variants === 'object' ? Object.values(item.variants) : []));
     background.setList(list);
@@ -1052,6 +1115,11 @@ export function mountAdv(dom, deps) {
     const changedOutfit = outfit !== nextSettings.advOutfit;
     const changedLanguage = settings.advPrimaryLanguage !== nextSettings.advPrimaryLanguage || settings.advSubtitleLanguage !== nextSettings.advSubtitleLanguage;
     settings = nextSettings;
+    if (switched || changedCharacter || !isAutoBackgroundSelection(nextSettings.advBackground)) {
+      activeSceneBackground = null;
+      pendingSceneBackground = null;
+      turnStartSceneBackground = null;
+    }
     if (switched) {
       // The new chat's character enters at a fresh spot; the one leaving fades out where it stands (see swap).
       staging.enter();
@@ -1204,6 +1272,7 @@ export function mountAdv(dom, deps) {
     turnLines = liveMessage.lines;
     failedUser = event.userMessage; turnId = event.assistantMessage.id; storedTurnId = null; currentLine = null;
     turnStartPose = resolved?.state.pose;
+    turnStartSceneBackground = activeSceneBackground;
     idleTurn = null; idleErrorShown = false;
     turnSeq += 1;
     activeTurn = { turn_seq: turnSeq, startedAtMs: clock.now(), first_audio_play_ms: null, entry: null };
@@ -1241,6 +1310,11 @@ export function mountAdv(dom, deps) {
               { emotion: 'gentle', act: { face: resolved.state.face, blush: resolved.state.blush, fx: null } },
               { costume: resolved.state.outfit, affectionLevel });
             if (next) resolved = next;
+          }
+          if (!demoMode && isAutoBackgroundSelection(storedBackground().id) && activeSceneBackground !== turnStartSceneBackground) {
+            activeSceneBackground = turnStartSceneBackground;
+            pendingSceneBackground = null;
+            syncBackground();
           }
         }
         const index = liveMessage.lines.findIndex(l => l.index === event.line.index);
@@ -1405,6 +1479,7 @@ export function mountAdv(dom, deps) {
     prepareHome() {
       configPanel.close({ revert: true }); closeBgPanel(); closeLog(); closeDrawer();
       renewBackgroundsIfExpiring();
+      activeSceneBackground = null; pendingSceneBackground = null; turnStartSceneBackground = null;
       temporarySkip = false;
       resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
       syncUnansweredQuestion();

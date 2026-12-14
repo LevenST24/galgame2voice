@@ -15,13 +15,17 @@ from typing import Any
 import aiosqlite
 
 from galgame2voice.adapters.base import ChatMessage
+from galgame2voice.config import get_settings
 from galgame2voice.database import crud
-from galgame2voice.services.chat_pipelines.acting_menu import build_acting_menu
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
+from galgame2voice.schemas.character_manifest import clean_character_work
+from galgame2voice.services.background_manifest import load_background_pack, load_background_packs
+from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_menu, build_acting_menu
+from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
 )
-from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
 from galgame2voice.services.character_behavior import (
     GENERIC_DEFAULT_BEHAVIOR,
     resolve_character_behavior,
@@ -132,6 +136,30 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
                 _ACTING_MENU_CACHE.pop(next(iter(_ACTING_MENU_CACHE)), None)
             _ACTING_MENU_CACHE[cache_key] = menu
     return menu
+
+
+def _load_available_scenes(character_name: str | None) -> list[Any]:
+    """Returns installed backgrounds for the character's work (or library fallback), or [] when none exist."""
+    try:
+        settings = get_settings()
+        backgrounds_dir = getattr(settings, "backgrounds_dir", None)
+        characters_dir = getattr(settings, "characters_dir", None)
+        if not isinstance(backgrounds_dir, Path):
+            return []
+        work: str | None = None
+        if character_name:
+            package = get_character_manager().get_character(character_name)
+            manifest = getattr(package, "manifest", None)
+            work = clean_character_work(getattr(manifest, "work", None))
+        if work:
+            pack = load_background_pack(backgrounds_dir, work, characters_dir)
+            if pack is not None and pack.backgrounds:
+                return list(pack.backgrounds)
+        packs = load_background_packs(backgrounds_dir, characters_dir)
+        return [bg for pack in packs for bg in pack.backgrounds]
+    except Exception as exc:
+        logger.warning("Failed to load available scenes for %s: %s", character_name, exc)
+        return []
 
 
 def _alias_package_name(character_name: str) -> str | None:
@@ -270,10 +298,13 @@ async def build_chat_context(
 
     is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
     if is_lookalike:
-        menu = None
+        scenes = await asyncio.to_thread(_load_available_scenes, None)
+        menu = attach_scenes_to_menu(None, scenes)
         behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
         menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
+        scenes = await asyncio.to_thread(_load_available_scenes, char_name)
+        menu = attach_scenes_to_menu(menu, scenes)
         behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
@@ -309,4 +340,10 @@ async def build_chat_context(
         memory_prompt_block=memory_block,
         conn=conn,
     )
+    continuity_hint = build_emotion_continuity_hint(raw_messages)
+    if continuity_hint and raw_messages and raw_messages[0].role == "system":
+        raw_messages[0] = ChatMessage(
+            role=raw_messages[0].role,
+            content=f"{raw_messages[0].content.rstrip()}\n\n{continuity_hint}",
+        )
     return BuiltContext(raw_messages, menu=menu)

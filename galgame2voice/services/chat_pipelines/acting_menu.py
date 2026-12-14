@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+import re
+from typing import Any, Iterable
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
@@ -17,7 +18,10 @@ from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVE
 logger = logging.getLogger(__name__)
 
 FACE_LIMIT = 40
-ACT_FIELDS = ("face", "pose", "motion", "blush", "fx", "move")
+SCENE_LIMIT = 16
+ACT_FIELDS = ("face", "pose", "motion", "blush", "fx", "move", "scene")
+_RE_SCENE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64})?$")
+_MAX_SCENE_NAME_LEN = 40
 
 
 async def get_recent_pose(db_path: str | Path, session_id: str) -> str | None:
@@ -59,11 +63,78 @@ def _costume_sprites(portrait: dict[str, Any], outfit: str | None) -> tuple[str 
     return (outfit if isinstance(outfit, str) else None), {}
 
 
-def build_acting_menu(portrait: dict | None, outfit: str | None = None) -> dict | None:
-    """Builds the acting menu from a normalized portrait payload, or None without one."""
-    if portrait is None:
-        return None
+def _normalize_scenes(scenes: Iterable[Any] | None, *, limit: int = SCENE_LIMIT) -> tuple[list[str], dict[str, str]]:
+    """Normalizes installed background descriptors into a capped ordered list and name map."""
+    if not scenes:
+        return [], {}
+    scene_ids: list[str] = []
+    scene_names: dict[str, str] = {}
+    for entry in scenes:
+        if len(scene_ids) >= limit:
+            break
+        raw_key: Any = None
+        raw_name: Any = None
+        if isinstance(entry, str):
+            raw_key = entry
+        elif isinstance(entry, (tuple, list)) and len(entry) >= 2:
+            raw_key, raw_name = entry[0], entry[1]
+        elif isinstance(entry, dict):
+            raw_key = entry.get("key") or entry.get("id")
+            raw_name = entry.get("name")
+        else:
+            raw_key = getattr(entry, "key", None) or getattr(entry, "id", None)
+            raw_name = getattr(entry, "name", None)
+        if not isinstance(raw_key, str):
+            continue
+        key = raw_key.strip()
+        if not key or not _RE_SCENE_KEY.fullmatch(key) or key in scene_names:
+            continue
+        if isinstance(raw_name, str):
+            clean_name = " ".join(raw_name.split()).strip()[:_MAX_SCENE_NAME_LEN]
+        else:
+            clean_name = ""
+        scene_ids.append(key)
+        scene_names[key] = clean_name or key
+    return scene_ids, scene_names
 
+
+def attach_scenes_to_menu(
+    menu: dict | None,
+    scenes: Iterable[Any] | None,
+    *,
+    limit: int = SCENE_LIMIT,
+) -> dict | None:
+    """Returns a menu carrying capped scene choices when scenes exist; untouched otherwise."""
+    scene_ids, scene_names = _normalize_scenes(scenes, limit=limit)
+    if not scene_ids:
+        return menu
+    if menu is None:
+        return {
+            "outfit": None,
+            "faces": [],
+            "face_ids": {},
+            "poses": [],
+            "blush": False,
+            "motions": list(MOTIONS),
+            "moves": list(MOVES),
+            "fx": list(FX),
+            "scenes": scene_ids,
+            "scene_names": scene_names,
+        }
+    return {**menu, "scenes": scene_ids, "scene_names": scene_names}
+
+
+def build_acting_menu(
+    portrait: dict | None,
+    outfit: str | None = None,
+    *,
+    scenes: Iterable[Any] | None = None,
+) -> dict | None:
+    """Builds the acting menu from a normalized portrait payload (and optional scenes), or None without either."""
+    if portrait is None:
+        return attach_scenes_to_menu(None, scenes)
+
+    resolved_outfit: str | None
     if portrait.get("version") == 3:
         outfits = portrait.get("outfits") or {}
         default_costume = portrait.get("default_costume") or portrait.get("defaultOutfit")
@@ -135,7 +206,7 @@ def build_acting_menu(portrait: dict | None, outfit: str | None = None) -> dict 
         labels = [label for label in labels
                   if all(label in pose_labels for pose_labels in look_faces.values())]
 
-        return {
+        menu: dict[str, Any] = {
             "outfit": resolved_outfit,
             "faces": labels,
             "face_ids": face_ids,
@@ -149,6 +220,7 @@ def build_acting_menu(portrait: dict | None, outfit: str | None = None) -> dict 
             "look_faces": look_faces,
             "look_blush": look_blush,
         }
+        return attach_scenes_to_menu(menu, scenes)
 
     resolved_outfit, costume_sprites = _costume_sprites(portrait, outfit)
     if not isinstance(costume_sprites, dict):
@@ -190,7 +262,7 @@ def build_acting_menu(portrait: dict | None, outfit: str | None = None) -> dict 
         if blush:
             break
 
-    return {
+    menu = {
         "outfit": resolved_outfit,
         "faces": labels,
         "face_ids": face_ids,
@@ -200,6 +272,7 @@ def build_acting_menu(portrait: dict | None, outfit: str | None = None) -> dict 
         "moves": list(MOVES),
         "fx": list(FX),
     }
+    return attach_scenes_to_menu(menu, scenes)
 
 
 def _log_drop(character: str, line_index: int, field: str, value: Any, reason: str) -> None:
@@ -233,8 +306,10 @@ def sanitize_act(
 
     faces = menu.get("faces") if isinstance(menu, dict) else None
     poses = menu.get("poses") if isinstance(menu, dict) else None
+    scenes = menu.get("scenes") if isinstance(menu, dict) else None
     allowed_faces = faces if isinstance(faces, list) else []
     allowed_poses = poses if isinstance(poses, list) else []
+    allowed_scenes = [s for s in scenes if isinstance(s, str) and s] if isinstance(scenes, list) else []
     blush_available = bool(menu.get("blush")) if isinstance(menu, dict) else False
 
     clean: dict[str, Any] = {}
@@ -308,7 +383,28 @@ def sanitize_act(
             else:
                 _log_drop(character, line_index, field, value, "fx not allowed")
 
-    # 5. Log unsupported act keys
+    # 5. Validate scene against advertised scene whitelist
+    if "scene" in act:
+        val = act["scene"]
+        if menu is None:
+            _log_drop(character, line_index, "scene", val, "no acting menu")
+        elif not isinstance(val, str) or not val.strip():
+            _log_drop(character, line_index, "scene", val, "scene must be a string")
+        else:
+            candidate = val.strip()
+            if candidate in allowed_scenes:
+                clean["scene"] = candidate
+            elif "/" not in candidate:
+                suffix = f"/{candidate}"
+                matches = [sid for sid in allowed_scenes if sid.endswith(suffix)]
+                if len(matches) == 1:
+                    clean["scene"] = matches[0]
+                else:
+                    _log_drop(character, line_index, "scene", val, "scene not in menu")
+            else:
+                _log_drop(character, line_index, "scene", val, "scene not in menu")
+
+    # 6. Log unsupported act keys
     for field, value in act.items():
         if field not in ACT_FIELDS:
             _log_drop(character, line_index, str(field), value, "unsupported act key")
@@ -316,4 +412,4 @@ def sanitize_act(
     return clean
 
 
-__all__ = ["build_acting_menu", "get_recent_pose", "sanitize_act"]
+__all__ = ["SCENE_LIMIT", "attach_scenes_to_menu", "build_acting_menu", "get_recent_pose", "sanitize_act"]

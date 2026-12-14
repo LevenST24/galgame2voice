@@ -25,6 +25,7 @@ _ACT_WORD_SPECS: dict[str, tuple[tuple[str, ...], bool]] = {
     "fx": (FX, True),
 }
 _RE_ACT_SEP = re.compile(r"[\s_]+")
+_RE_ACT_SCENE = re.compile(r"^[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64})?$")
 
 
 @dataclass
@@ -163,6 +164,15 @@ def _validate_act_blush(value: Any, act: dict[str, Any], issues: list[str]) -> N
     issues.append(f"invalid act blush: {value!r}")
 
 
+def _validate_act_scene(value: Any, act: dict[str, Any], issues: list[str]) -> None:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if _RE_ACT_SCENE.fullmatch(cleaned):
+            act["scene"] = cleaned
+            return
+    issues.append(f"invalid act scene: {value!r}")
+
+
 def _validate_act_entry(key: Any, value: Any, act: dict[str, Any], issues: list[str]) -> None:
     if key in _ACT_TOKEN_KEYS:
         _validate_act_token(key, value, act, issues)
@@ -173,6 +183,9 @@ def _validate_act_entry(key: Any, value: Any, act: dict[str, Any], issues: list[
         return
     if key == "blush":
         _validate_act_blush(value, act, issues)
+        return
+    if key == "scene":
+        _validate_act_scene(value, act, issues)
         return
     if key == "outfit":
         issues.append("act outfit is rejected")

@@ -48,7 +48,7 @@ def render_lines_contract(menu: dict | None) -> str:
          "act 可省略；不要输出 index、audio、outfit 或 pose。"),
     ]
     if allow_pose:
-        names = menu.get("pose_names", {})
+        names = menu.get("pose_names", {}) if isinstance(menu, dict) else {}
         choices = "、".join(f"{pid}（{names.get(pid, pid)}）" for pid in poses)
         parts.append(f"pose 可省略，只能取：{choices}；省略时保持当前姿势。")
     if faces:
@@ -58,6 +58,19 @@ def render_lines_contract(menu: dict | None) -> str:
     parts.append("fx 很少使用，大多数行不写；允许值：" + "、".join(FX) + "。")
     if isinstance(menu, dict) and menu.get("blush"):
         parts.append("blush 仅在需要时设为 true，省略或 false 表示不添加。")
+    scenes = menu.get("scenes", []) if isinstance(menu, dict) else []
+    valid_scenes = [sid for sid in scenes if isinstance(sid, str) and sid]
+    if valid_scenes:
+        scene_names = menu.get("scene_names", {}) if isinstance(menu, dict) else {}
+        scene_choices = "、".join(
+            f"{sid}（{scene_names[sid]}）"
+            if isinstance(scene_names, dict) and isinstance(scene_names.get(sid), str) and scene_names[sid] and scene_names[sid] != sid
+            else sid
+            for sid in valid_scenes
+        )
+        parts.append(
+            f"scene 可省略，只在对话真正切换到新场景时使用，不要每句都写；只能取：{scene_choices}。"
+        )
     return "\n".join(parts)
 
 
