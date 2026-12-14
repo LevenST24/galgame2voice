@@ -1,4 +1,4 @@
-"""Streaming chat cancellation test (re-exports MockStreamingLLMAdapter for backwards compatibility)."""
+"""Streaming chat cancellation test."""
 
 import asyncio
 from unittest.mock import AsyncMock
@@ -7,8 +7,6 @@ from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.tts_service import TtsService
 from tests.helpers.llm_mocks import MockStreamingLLMAdapter
-
-__all__ = ["MockStreamingLLMAdapter"]
 
 
 async def test_chat_service_cancellation(temp_db_path, mock_gpt_sovits, tmp_path):

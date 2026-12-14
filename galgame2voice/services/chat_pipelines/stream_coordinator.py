@@ -23,7 +23,6 @@ from galgame2voice.services.affection_service import AffectionService
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.tts_service import TtsService
-from galgame2voice.utils.audio_concat import concat_wav_files
 from galgame2voice.utils.error_diagnostics import (
     EmptyReplyError,
     chat_error_payload,
@@ -34,6 +33,7 @@ from galgame2voice.utils.profiler import ChatTurnProfiler
 from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
 from .acting_menu import get_recent_pose, sanitize_act
+from .audio_concat import concat_audio_chunks, concat_wav_files
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .llm_pipeline import LlmStreamPipeline
@@ -51,7 +51,6 @@ from .stream_persist_policy import (
     decide_early_exit_policy,
     decide_teardown_policy,
     decide_turn_message_action,
-    plan_master_audio_url,
 )
 from .stream_snapshot import (
     build_early_done_event,
@@ -1111,22 +1110,11 @@ class StreamCoordinator:
 
     async def _concat_audio_chunks(self, audio_chunks: list[dict[str, Any]]) -> str:
         """Concatenates chunk WAVs into a master WAV file in a worker thread."""
-        plan = plan_master_audio_url(audio_chunks)
-        if not plan["needs_concat"]:
-            return plan["audio_url"]
-
-        try:
-            full_filename = f"full_{uuid.uuid4().hex[:12]}.wav"
-            full_path = self.tts_service.audio_dir / full_filename
-            ok = await asyncio.to_thread(
-                self._concat_wav,
-                plan["chunk_paths"],
-                full_path,
-            )
-            return f"/audio/{full_filename}" if ok else plan["fallback_audio_url"]
-        except Exception as cat_err:
-            logger.warning("Failed to concatenate audio chunks: %s", cat_err)
-            return plan["fallback_audio_url"]
+        return await concat_audio_chunks(
+            audio_chunks,
+            audio_dir=self.tts_service.audio_dir,
+            concat_fn=self._concat_wav,
+        )
 
     @staticmethod
     def _clean_audio_chunks(
