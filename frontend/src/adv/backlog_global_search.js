@@ -1,0 +1,261 @@
+// @ts-check
+/**
+ * backlog_global_search.js - Cross-session LOG search controller and safe DOM rendering.
+ *
+ * Uses strictly textContent / createElement / createTextNode (zero innerHTML)
+ * to render search snippets, session titles, and <mark> highlights.
+ */
+
+export const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
+export const GLOBAL_SEARCH_EMPTY_PROMPT = '输入关键词搜索全部会话记录';
+
+/**
+ * Formats an ISO timestamp or epoch value into a compact local date/time label.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function formatSearchTimestamp(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  const date = new Date(/** @type {string | number} */ (raw));
+  if (Number.isNaN(date.getTime())) return String(raw);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Appends text to `parent`, wrapping case-insensitive matches of `query` in `<mark>` nodes.
+ * Uses only safe DOM APIs (never innerHTML).
+ * @param {any} parent
+ * @param {unknown} rawText
+ * @param {string} rawQuery
+ * @param {any} doc
+ */
+export function appendHighlightedText(parent, rawText, rawQuery, doc) {
+  const text = String(rawText ?? '');
+  const query = String(rawQuery ?? '').trim();
+  const appendPlain = (segment) => {
+    if (!segment) return;
+    if (typeof doc.createTextNode === 'function') {
+      parent.appendChild(doc.createTextNode(segment));
+    } else {
+      const span = doc.createElement('span');
+      span.textContent = segment;
+      parent.appendChild(span);
+    }
+  };
+  if (!query) {
+    parent.textContent = text;
+    return;
+  }
+  const lowerText = text.toLocaleLowerCase();
+  const lowerQuery = query.toLocaleLowerCase();
+  let cursor = 0;
+  let matched = false;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerQuery, cursor);
+    if (idx < 0) {
+      appendPlain(text.slice(cursor));
+      break;
+    }
+    matched = true;
+    if (idx > cursor) appendPlain(text.slice(cursor, idx));
+    const mark = doc.createElement('mark');
+    mark.textContent = text.slice(idx, idx + query.length);
+    parent.appendChild(mark);
+    cursor = idx + query.length;
+  }
+  if (!matched) {
+    parent.textContent = text;
+  }
+}
+
+/**
+ * Renders a single clickable cross-session search hit.
+ * @param {any} hit
+ * @param {string} query
+ * @param {any} doc
+ * @param {{ playerName?: string, onSelect: (hit: any) => void }} options
+ */
+export function renderGlobalSearchHit(hit, query, doc, { playerName = '我', onSelect }) {
+  const isUser = hit?.role === 'user';
+  const entryEl = doc.createElement('button');
+  entryEl.type = 'button';
+  entryEl.className = `adv-log-entry adv-log-hit ${isUser ? 'is-user' : 'is-assistant'}`;
+  entryEl.dataset.sessionId = String(hit?.session_id ?? '');
+  entryEl.dataset.messageId = String(hit?.message_id ?? '');
+  entryEl.setAttribute('data-session-id', String(hit?.session_id ?? ''));
+
+  const header = doc.createElement('div');
+  header.className = 'adv-log-entry-header';
+
+  const speakerEl = doc.createElement('span');
+  speakerEl.className = 'adv-log-speaker';
+  speakerEl.textContent = isUser ? (playerName || '我') : '角色';
+  header.appendChild(speakerEl);
+
+  const timeText = formatSearchTimestamp(hit?.created_at);
+  if (timeText) {
+    const metaEl = doc.createElement('span');
+    metaEl.className = 'adv-log-hit-meta';
+    metaEl.textContent = timeText;
+    header.appendChild(metaEl);
+  }
+
+  const textWrap = doc.createElement('div');
+  textWrap.className = 'adv-log-text-wrap';
+
+  const titleEl = doc.createElement('div');
+  titleEl.className = 'adv-log-hit-title';
+  titleEl.textContent = String(hit?.session_title || '未命名对话');
+  textWrap.appendChild(titleEl);
+
+  const snippetEl = doc.createElement('div');
+  snippetEl.className = 'adv-log-primary';
+  appendHighlightedText(snippetEl, hit?.snippet ?? '', query, doc);
+  textWrap.appendChild(snippetEl);
+
+  entryEl.appendChild(header);
+  entryEl.appendChild(textWrap);
+
+  entryEl.onclick = (e) => {
+    e.stopPropagation();
+    onSelect(hit);
+  };
+
+  return entryEl;
+}
+
+/**
+ * Manages debounced, abortable cross-session search inside the LOG list.
+ * @param {{
+ *   doc: any,
+ *   listEl: any,
+ *   countEl: any,
+ *   searchChatMessages: (params: any) => Promise<any>,
+ *   getRoleFilter: () => 'assistant' | null,
+ *   getPlayerName?: () => string,
+ *   onSelectHit: (hit: any) => void,
+ *   debounceMs?: number,
+ * }} options
+ */
+export function createGlobalSearchController({
+  doc,
+  listEl,
+  countEl,
+  searchChatMessages,
+  getRoleFilter,
+  getPlayerName = () => '我',
+  onSelectHit,
+  debounceMs = GLOBAL_SEARCH_DEBOUNCE_MS,
+}) {
+  let active = false;
+  let destroyed = false;
+  let requestSeq = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let debounceTimer = null;
+  /** @type {AbortController | null} */
+  let activeController = null;
+
+  function renderNotice(message) {
+    const notice = doc.createElement('div');
+    notice.className = 'adv-log-empty';
+    notice.textContent = message;
+    listEl.replaceChildren(notice);
+  }
+
+  function cancelPending() {
+    requestSeq += 1;
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  }
+
+  /** @param {string} rawQuery */
+  function runQuery(rawQuery) {
+    if (destroyed || !active) return;
+    cancelPending();
+    const query = String(rawQuery ?? '').trim();
+    if (!query) {
+      countEl.hidden = true;
+      countEl.textContent = '';
+      renderNotice(GLOBAL_SEARCH_EMPTY_PROMPT);
+      return;
+    }
+    const seq = requestSeq;
+    countEl.hidden = true;
+    countEl.textContent = '';
+    renderNotice('正在搜索全部会话…');
+
+    debounceTimer = setTimeout(async () => {
+      debounceTimer = null;
+      if (destroyed || !active || seq !== requestSeq) return;
+      const controller = new AbortController();
+      activeController = controller;
+      const role = getRoleFilter();
+      try {
+        const res = await searchChatMessages({
+          q: query,
+          role,
+          limit: 30,
+          offset: 0,
+          signal: controller.signal,
+        });
+        if (destroyed || !active || seq !== requestSeq || controller.signal.aborted) return;
+        const results = Array.isArray(res?.results) ? res.results : [];
+        const total = Number.isFinite(Number(res?.total)) ? Number(res.total) : results.length;
+        countEl.hidden = false;
+        countEl.textContent = `共 ${total} 条匹配`;
+        if (results.length === 0) {
+          renderNotice('没有找到匹配的对话记录');
+          return;
+        }
+        const playerName = getPlayerName();
+        const nodes = results.map((hit) => renderGlobalSearchHit(hit, query, doc, {
+          playerName,
+          onSelect: onSelectHit,
+        }));
+        listEl.replaceChildren(...nodes);
+        listEl.scrollTop = 0;
+      } catch (err) {
+        if (destroyed || !active || seq !== requestSeq || controller.signal.aborted || err?.name === 'AbortError') return;
+        countEl.hidden = true;
+        countEl.textContent = '';
+        const detail = err?.message || '请稍后重试';
+        renderNotice(`搜索失败：${detail}`);
+      } finally {
+        if (activeController === controller) activeController = null;
+      }
+    }, debounceMs);
+  }
+
+  /** @param {string} currentQuery */
+  function activate(currentQuery) {
+    if (destroyed) return;
+    active = true;
+    runQuery(currentQuery);
+  }
+
+  function deactivate() {
+    active = false;
+    cancelPending();
+  }
+
+  function destroy() {
+    destroyed = true;
+    deactivate();
+  }
+
+  return {
+    isActive: () => active,
+    activate,
+    deactivate,
+    runQuery,
+    cancel: cancelPending,
+    destroy,
+  };
+}

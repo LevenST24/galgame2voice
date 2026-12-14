@@ -618,6 +618,7 @@ export function mountAdv(dom, deps) {
       wallNow: () => deps.wallNow?.() ?? Date.now(),
       onSettings: openErrorSettings,
       onClose: closeLog,
+      onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
     });
     backlogRenderKey = computeBacklogRenderKey();
     stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;

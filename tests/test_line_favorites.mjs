@@ -133,11 +133,11 @@ test('LOG renders star bookmark button on assistant entries and filters with 已
   });
   t.after(() => log.destroy());
 
-  // 4th filter pill exists next to 全部 / 仅角色 / 有语音
+  // Filter pills include 全部 / 仅角色 / 有语音 / 已收藏 / 跨会话
   const filterButtons = log.element.querySelectorAll('[data-log-filter]');
   assert.deepEqual(
     filterButtons.map((b) => [b.dataset.logFilter, b.textContent]),
-    [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏']],
+    [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['global', '跨会话']],
   );
 
   const entries = log.listElement.querySelectorAll('.adv-log-entry');

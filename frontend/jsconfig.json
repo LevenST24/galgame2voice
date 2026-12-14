@@ -22,6 +22,8 @@
     "src/adv/adv_app.js",
     "src/adv/background.js",
     "src/adv/backlog.js",
+    "src/adv/backlog_global_search.js",
+    "src/adv/backlog_render.js",
     "src/adv/bg_controller.js",
     "src/adv/bg_panel.js",
     "src/adv/choice_overlay.js",

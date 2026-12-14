@@ -405,6 +405,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         onOpenSettings: () => openGlobalSettings(),
         onHome: () => returnHome(),
         onNewSession: newChat,
+        onJumpSession: sessionId => switchSession(sessionId),
         loadOlderHistory: session => loadOlderSessionHistory(session),
         playUserVoice,
         regenerateLineAudio,
