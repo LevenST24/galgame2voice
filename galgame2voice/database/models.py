@@ -375,6 +375,7 @@ class UserMemoryBase(BaseModel):
     source_message_id: int | None = None
     recall_count: int = 0
     last_recalled_at: str | None = None
+    fulfilled_at: str | None = None
 
 
 class UserMemoryCreate(UserMemoryBase):

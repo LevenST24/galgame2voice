@@ -2,7 +2,7 @@
 User memory and character affection CRUD operations for SQLite persistence in galgame2voice.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 import json
 import logging
 from typing import Any, Callable
@@ -16,6 +16,7 @@ from galgame2voice.database.models import (
     UserMemoryResponse,
 )
 from galgame2voice.database.session import immediate_transaction
+from galgame2voice.services.memory_layers import classify_memory_layer
 
 logger = logging.getLogger("galgame2voice.database.crud_modules.memory_affection")
 
@@ -33,10 +34,12 @@ __all__ = [
     "list_memories",
     "list_character_memories",
     "delete_character_memory",
+    "update_character_memory",
     "upsert_memory",
     "record_memory_recall_batch",
     "calculate_affection_level",
     "_format_affection_response",
+    "_build_default_affection_response",
     "get_or_create_character_affection",
     "get_user_affections_for_profiles",
     "get_character_affection",
@@ -53,12 +56,13 @@ async def create_memory(conn: aiosqlite.Connection, memory: UserMemoryCreate) ->
         cursor = await conn.execute("""
             INSERT INTO user_memories (
                 user_id, character_id, category, fact_key, fact_value,
-                confidence, source_message_id, recall_count, last_recalled_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                confidence, source_message_id, recall_count, last_recalled_at, fulfilled_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING *;
         """, (
             memory.user_id, memory.character_id, memory.category, memory.fact_key, memory.fact_value,
-            memory.confidence, memory.source_message_id, memory.recall_count, memory.last_recalled_at
+            memory.confidence, memory.source_message_id, memory.recall_count, memory.last_recalled_at,
+            memory.fulfilled_at,
         ))
         row = await cursor.fetchone()
         if not row and cursor.lastrowid:
@@ -183,6 +187,72 @@ async def delete_character_memory(
     return deleted
 
 
+async def update_character_memory(
+    conn: aiosqlite.Connection,
+    memory_id: int,
+    user_id: str,
+    character_id: int,
+    *,
+    fact_value: str | None = None,
+    fulfilled: bool | None = None,
+) -> UserMemoryResponse | None:
+    """Updates fact_value and/or promise fulfillment for one memory owned by (user_id, character_id).
+
+    Raises ValueError("只有约定类记忆才能标记完成") if ``fulfilled`` is set on a non-promise memory.
+    Syncs ``character_affection.custom_nickname`` when editing a ``nickname`` memory.
+    """
+    conn.row_factory = aiosqlite.Row
+    async with immediate_transaction(conn):
+        cursor = await conn.execute(
+            "SELECT * FROM user_memories WHERE id = ? AND user_id = ? AND character_id = ?;",
+            (memory_id, user_id, character_id),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+
+        category = str(row["category"] or "")
+        fact_key = str(row["fact_key"] or "")
+        if fulfilled is not None and classify_memory_layer(category, fact_key) != "promise":
+            raise ValueError("只有约定类记忆才能标记完成")
+
+        set_clauses: list[str] = []
+        params: list[Any] = []
+        if fact_value is not None:
+            set_clauses.append("fact_value = ?")
+            params.append(fact_value)
+        if fulfilled is not None:
+            fulfilled_ts = datetime.now(timezone.utc).isoformat() if fulfilled else None
+            set_clauses.append("fulfilled_at = ?")
+            params.append(fulfilled_ts)
+        set_clauses.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(memory_id)
+
+        cur_upd = await conn.execute(
+            f"UPDATE user_memories SET {', '.join(set_clauses)} WHERE id = ? RETURNING *;",
+            tuple(params),
+        )
+        updated_row = await cur_upd.fetchone()
+
+        if fact_value is not None and category == "nickname":
+            cur_aff = await conn.execute(
+                "UPDATE character_affection SET custom_nickname = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE user_id = ? AND character_id = ?;",
+                (fact_value, user_id, character_id),
+            )
+            if cur_aff.rowcount == 0:
+                await conn.execute(_INSERT_DEFAULT_AFFECTION_SQL, (user_id, character_id))
+                await conn.execute(
+                    "UPDATE character_affection SET custom_nickname = ?, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE user_id = ? AND character_id = ?;",
+                    (fact_value, user_id, character_id),
+                )
+
+    if updated_row is None:
+        return None
+    return UserMemoryResponse(**dict(updated_row))
+
+
 async def upsert_memory(conn: aiosqlite.Connection, memory: UserMemoryCreate) -> UserMemoryResponse | None:
     conn.row_factory = aiosqlite.Row
     character_id = memory.character_id if memory.character_id is not None else 1
@@ -190,18 +260,19 @@ async def upsert_memory(conn: aiosqlite.Connection, memory: UserMemoryCreate) ->
         cursor = await conn.execute("""
             INSERT INTO user_memories (
                 user_id, character_id, category, fact_key, fact_value,
-                confidence, source_message_id, recall_count, last_recalled_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
+                confidence, source_message_id, recall_count, last_recalled_at, fulfilled_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
             ON CONFLICT(user_id, character_id, fact_key) DO UPDATE SET
                 fact_value = excluded.fact_value,
                 category = excluded.category,
                 confidence = excluded.confidence,
                 source_message_id = COALESCE(excluded.source_message_id, source_message_id),
+                fulfilled_at = excluded.fulfilled_at,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING *;
         """, (
             memory.user_id, character_id, memory.category, memory.fact_key, memory.fact_value,
-            memory.confidence, memory.source_message_id,
+            memory.confidence, memory.source_message_id, memory.fulfilled_at,
         ))
         row = await cursor.fetchone()
         if not row:

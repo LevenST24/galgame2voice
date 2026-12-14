@@ -7,8 +7,10 @@ into model-ready ChatMessage lists.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -17,7 +19,7 @@ import aiosqlite
 from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
-from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig, StoryEventRule
 from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.background_manifest import load_background_pack, load_background_packs
 from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_menu, build_acting_menu
@@ -29,6 +31,7 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
 from galgame2voice.services.character_behavior import (
     GENERIC_DEFAULT_BEHAVIOR,
     resolve_character_behavior,
+    select_triggered_story_event,
 )
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.character_manager import get_character_manager
@@ -77,6 +80,105 @@ def clear_acting_menu_cache() -> None:
     """Clears cached acting menus."""
     with _ACTING_MENU_CACHE_LOCK:
         _ACTING_MENU_CACHE.clear()
+
+
+_SEEN_STORY_EVENTS: dict[tuple[str, int], set[str]] = {}
+_SEEN_STORY_EVENTS_LOCK = threading.Lock()
+_SEEN_STORY_EVENTS_MAX_OWNERS = 1024
+_SEEN_STORY_EVENTS_MAX_PER_OWNER = 128
+_RE_STORY_CONTROL_AND_BIDI = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+_RE_STORY_WS = re.compile(r"\s+")
+
+
+def clear_story_event_history() -> None:
+    """Clears in-memory once-only story event tracking (used by tests)."""
+    with _SEEN_STORY_EVENTS_LOCK:
+        _SEEN_STORY_EVENTS.clear()
+
+
+def _sanitize_story_text(text: str, *, max_len: int) -> str:
+    """Sanitizes a single-line story event title or hint for prompt injection."""
+    cleaned = _RE_STORY_WS.sub(" ", text)
+    cleaned = _RE_STORY_CONTROL_AND_BIDI.sub("", cleaned)
+    cleaned = _RE_STORY_WS.sub(" ", cleaned).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip()
+    return cleaned
+
+
+def _format_story_event_instruction(event: StoryEventRule) -> str:
+    """Formats one triggered story event as a single-line system instruction."""
+    clean_hint = _sanitize_story_text(event.prompt_hint, max_len=300)
+    if not clean_hint:
+        return ""
+    clean_title = _sanitize_story_text(event.title, max_len=100)
+    title_prefix = f"（{clean_title}）" if clean_title else ""
+    return f"【触发剧情事件】{title_prefix}{clean_hint}"
+
+
+def _select_and_record_story_event(
+    behavior_config: CharacterBehaviorConfig | None,
+    *,
+    user_id: str,
+    profile_id: int,
+    level: int,
+    user_message: str,
+    scene_id: str | None,
+) -> StoryEventRule | None:
+    """Atomically selects at most one story event and records once-only IDs per (user_id, character_id)."""
+    if behavior_config is None or not behavior_config.story_events:
+        return None
+    owner_key = (user_id, profile_id)
+    with _SEEN_STORY_EVENTS_LOCK:
+        seen = _SEEN_STORY_EVENTS.get(owner_key)
+        event = select_triggered_story_event(
+            behavior_config,
+            level=level,
+            user_message=user_message,
+            scene_id=scene_id,
+            seen_event_ids=seen if seen is not None else (),
+        )
+        if event is not None and event.once:
+            if seen is None:
+                if len(_SEEN_STORY_EVENTS) >= _SEEN_STORY_EVENTS_MAX_OWNERS:
+                    _SEEN_STORY_EVENTS.pop(next(iter(_SEEN_STORY_EVENTS)), None)
+                seen = set()
+                _SEEN_STORY_EVENTS[owner_key] = seen
+            if len(seen) < _SEEN_STORY_EVENTS_MAX_PER_OWNER:
+                seen.add(event.id)
+        return event
+
+
+def _resolve_session_scene_id(
+    session: Any | None,
+    menu: dict[str, Any] | None,
+    explicit_scene_id: str | None = None,
+) -> str | None:
+    """Resolves active scene ID from explicit override, session advBackground, or default acting menu scene."""
+    if isinstance(explicit_scene_id, str) and explicit_scene_id.strip():
+        return explicit_scene_id.strip()
+
+    explicit_none = False
+    raw_settings = getattr(session, "settings_json", None) if session is not None else None
+    if isinstance(raw_settings, str) and raw_settings.strip():
+        try:
+            parsed = json.loads(raw_settings)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            bg = parsed.get("advBackground")
+            if isinstance(bg, str):
+                cleaned = bg.strip()
+                if cleaned.lower() == "none":
+                    explicit_none = True
+                elif cleaned:
+                    return cleaned
+
+    if not explicit_none and isinstance(menu, dict):
+        scenes = menu.get("scenes")
+        if isinstance(scenes, list) and scenes and isinstance(scenes[0], str) and scenes[0].strip():
+            return scenes[0].strip()
+    return None
 
 
 def _dir_file_names(path: str | os.PathLike[str]) -> tuple[str, ...]:
@@ -195,8 +297,9 @@ async def _build_memory_prompt_block(
     conn: aiosqlite.Connection,
     *,
     behavior_config: CharacterBehaviorConfig | None = None,
+    scene_id: str | None = None,
 ) -> str | None:
-    """Retrieves relevant memory facts, character affection, and behavior stage/milestones for prompt injection."""
+    """Retrieves relevant memory facts, character affection, behavior stage/milestones, and story events."""
     if memory_service is None:
         return None
     try:
@@ -247,7 +350,22 @@ async def _build_memory_prompt_block(
                             aff_info["easter_egg_hint"] = f"{title_prefix}{'；'.join(hint_parts)}"
                         break
 
-        return memory_service.format_memory_prompt_block(recalled_memories, aff_info)
+        block = memory_service.format_memory_prompt_block(recalled_memories, aff_info)
+        story_event_line = ""
+        if behavior_config is not None and behavior_config.story_events:
+            triggered_story = _select_and_record_story_event(
+                behavior_config,
+                user_id=user_id,
+                profile_id=profile_id,
+                level=affection.affection_level,
+                user_message=user_prompt,
+                scene_id=scene_id,
+            )
+            if triggered_story is not None:
+                story_event_line = _format_story_event_instruction(triggered_story)
+        if story_event_line:
+            return f"{block}\n\n{story_event_line}" if block else story_event_line
+        return block
     except Exception as e:
         logger.warning("Failed to retrieve memories for prompt injection: %s", e)
         return None
@@ -267,6 +385,7 @@ async def build_chat_context(
     reply_format: str = "lines",
     outfit: str | None = None,
     db_settings: Any | None = None,
+    scene_id: str | None = None,
 ) -> BuiltContext:
     """
     Builds the complete message history and prompt context for LLM execution:
@@ -321,6 +440,7 @@ async def build_chat_context(
 
     user_id = session.user_id if session and session.user_id else "default_user"
     profile_id = memory_owner_id(active_profile.id if active_profile else None)
+    active_scene_id = _resolve_session_scene_id(session, menu, explicit_scene_id=scene_id)
 
     memory_block = await _build_memory_prompt_block(
         memory_service=memory_service,
@@ -329,7 +449,26 @@ async def build_chat_context(
         user_prompt=user_prompt,
         conn=conn,
         behavior_config=behavior_config,
+        scene_id=active_scene_id,
     )
+    if memory_service is None and behavior_config.story_events:
+        try:
+            affection = await crud.get_character_affection(conn, user_id=user_id, character_id=profile_id)
+            aff_level = affection.affection_level if affection is not None else 1
+            triggered_story = _select_and_record_story_event(
+                behavior_config,
+                user_id=user_id,
+                profile_id=profile_id,
+                level=aff_level,
+                user_message=user_prompt,
+                scene_id=active_scene_id,
+            )
+            if triggered_story is not None:
+                story_line = _format_story_event_instruction(triggered_story)
+                if story_line:
+                    memory_block = story_line
+        except Exception as exc:
+            logger.warning("Failed to evaluate story events without memory service: %s", exc)
 
     raw_messages = await session_manager.build_chat_messages(
         session_id=session_id,

@@ -1,6 +1,6 @@
 # 角色行为包（`behavior.json`）创作指南
 
-在角色包根目录放置可选的 `behavior.json`（与 `manifest.json` 同级），即可声明该角色专属的**好感加减关键词、冷却与每日上限、彩蛋触发、关系阶段语气指引与可解锁里程碑**，无需修改任何后端代码。
+在角色包根目录放置可选的 `behavior.json`（与 `manifest.json` 同级），即可声明该角色专属的**好感加减关键词、冷却与每日上限、彩蛋触发、关系阶段语气指引、可解锁里程碑与声明式剧情事件**，无需修改任何后端代码。
 
 ```text
 characters/
@@ -41,10 +41,11 @@ characters/
 | `easter_eggs` | `list` | `[]` | 最多 `64` 条 | 关键词触发彩蛋（含情绪、额外加分与 LLM 反应提示） |
 | `relationship_stages` | `list` | `[]` | 最多 `10` 条 | 自定义好感阶段名称与 LLM 语气指引 |
 | `milestones` | `list` | `[]` | 最多 `32` 条 | 到达等级/分数后永久解锁的里程碑与对话提示 |
+| `story_events` | `list` | `[]` | 最多 `32` 条 | 按好感等级、关键词与场景条件触发的声明式剧情事件（每轮最多触发 1 条） |
 
 ---
 
-## 三、五大核心配置结构
+## 三、六大核心配置结构
 
 ### 1. `positive_keywords`（正向关键词）
 
@@ -116,6 +117,21 @@ characters/
 | `prompt_unlock` | `string` | `""` | ≤ 400 字符 | 解锁后注入给 LLM 的长期关系变化说明 |
 | `chinese` / `japanese` | `string` | `""` | 各 ≤ 500 字符 | 可选纪念台词 |
 | `emotion` | `string \| null` | `null` | 支持的情绪名 | 可选关联情绪 |
+
+### 6. `story_events`（声明式剧情事件）
+
+按声明顺序匹配当前回合满足条件的第一条剧情事件（每轮最多注入 1 条，防止系统提示词膨胀），命中时以单行 `【触发剧情事件】` 指令注入对话上下文。
+
+| 字段 | 类型 | 默认值 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `string` | **必填** | 1~64 字符，**组内唯一** | 剧情事件唯一标识（用于 `once` 去重） |
+| `title` | `string` | **必填** | 1~100 字符 | 剧情事件标题 |
+| `min_level` | `int` | `1` | `1` ~ `5` | 最低好感等级门槛 |
+| `max_level` | `int \| null` | `null` | `1` ~ `5`（须 `>= min_level`） | 可选最高好感等级上限 |
+| `keywords` | `list[str]` | `[]` | 0~32 个词，单词 ≤ 64 字符 | 可选触发关键词（支持别名 `keyword`；留空则仅按等级/场景触发） |
+| `scene` | `string \| null` | `null` | ≤ 128 字符 | 可选场景匹配（支持完整 `<作品>/<场景>` 或短场景 ID） |
+| `prompt_hint` | `string` | **必填** | 1~300 字符 | 触发时注入给 LLM 的单行剧情演进提示 |
+| `once` | `bool` | `true` | — | 为 `true` 时同一用户与角色在当前会话生命周期内仅触发一次 |
 
 ---
 
@@ -215,6 +231,18 @@ python scripts/tools/character_packager.py install dist/sumikawa_shiori.zip --ta
       "title": "黄昏堤岸的散步邀请",
       "emotion": "gentle",
       "prompt_unlock": "现在可以在聊到傍晚或海边时，主动邀请对方一起沿着防波堤散步。"
+    }
+  ],
+  "story_events": [
+    {
+      "id": "ev_shiori_seaside_bookmark",
+      "title": "海风里的旧书签",
+      "min_level": 2,
+      "max_level": 5,
+      "keywords": ["晚霞", "防波堤"],
+      "scene": "seaside_sunset",
+      "prompt_hint": "海风吹起书页，自然地拿出夹在诗集里的押花书签，轻声提起第一次在海边相遇时的心情。",
+      "once": true
     }
   ]
 }
