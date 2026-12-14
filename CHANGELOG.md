@@ -6,6 +6,17 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-14
+### Added
+- 新增角色关系总览与长期记忆编辑、约定完成闭环：`user_memories` 增量补列 `fulfilled_at`（保持现有数据库 v7 结构 100% 兼容）；新增 `GET /api/characters/relationship` 返回好感等级与进度、内置/自定义里程碑解锁状态、`has_behavior_pack` 及待完成/已完成约定计数；新增 `PATCH /api/characters/{character_id}/memories/{memory_id}` 支持记忆行内修改（含 `nickname` 自定义称呼同步）及约定专属完成态切换，已完成约定退出活跃提醒提示词并在再次提及时自动恢复。
+- 角色行为包 `behavior.json` 新增声明式剧情事件 `story_events`（最多 32 条，每轮最多触发 1 条），支持按 `min_level`/`max_level`、`keywords`、`scene` 条件匹配及 `once` 会话生命周期内单次去重，命中时以单行 `【触发剧情事件】` 指令注入对话上下文，并同步更新中文创作指南 `docs/guides/character-behavior-pack.md`。
+- 「设置中心 → 长期记忆」面板升级：新增 Night-Glass 角色关系总览卡（展示好感阶段、等级进度条、里程碑徽章及约定完成计数），并在记忆列表支持行内「编辑 / 保存 / 取消」以及约定专属「标记完成 / 已完成」切换。
+
+### Changed
+- 长首句语音支持渐进双段切分合成：当回复的首条有声台词超过 38 字时，由确定性切分器 `split_lead_voice_clauses()` 拆分为至多两段自然分句（优先强句末标点，规避未闭合引号、括号、数字逗号、引用助词与过短碎片）并以高优先级合成，首段完成后即刻推流至前端降低首音等待，同时完整保留多片持久化、整句 WAV 拼接、部分失败结算与尾句语音打断机制。
+- 新增台词播放下一句语音预取与预解码机制：在 `StreamAudioController.prefetchAudio` 与 `line_player.js` 中为下一句台词提前预拉取并解码音频（自动跳过离线演示 URL、对在途请求去重，并在停止、重置、换轮或静音时干净中止与清理），减少句间播放停顿。
+- 模块化拆分 `frontend/src/controllers/voice_settings.js`（1,603 行拆分为 563 行兼容门面及 `voice_catalog.js`、`voice_custom.js`、`character_import_ui.js` 三个子模块），保持原有导出接口 100% 兼容并完善重复初始化监听清理，全部 63 个前端类型检查模块通过 `tsc` 零报错，同时整合样式使构建后 CSS 体积控制在 84,762 B。
+
 ## [3.4.0] - 2026-12-14
 ### Added
 - 支持在回复正文已完整生成、仅剩尾句语音合成或播放时直接发送下一条消息优雅打断尾句语音：立即停止当前语音播放避免串音，后端取消剩余尾句合成、完整保留已生成台词与已完成单句音频、仅结算一次好感度并顺畅衔接下一轮对话（正文中途仍禁止并发重发）。
@@ -654,7 +665,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/LevenST24/galgame2voice/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/LevenST24/galgame2voice/compare/v3.2.17...v3.3.0
 [3.2.17]: https://github.com/LevenST24/galgame2voice/compare/v3.2.16...v3.2.17
