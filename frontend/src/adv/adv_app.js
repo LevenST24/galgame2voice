@@ -8,6 +8,7 @@ import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
+import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
@@ -127,6 +128,7 @@ export function mountAdv(dom, deps) {
   const status = doc.createElement('button');
   status.type = 'button'; status.className = 'adv-art-status'; status.hidden = true;
   stage.stage.appendChild(status);
+  const stageNotice = createStageNotice(stage.stage, { clock });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,
@@ -923,6 +925,7 @@ export function mountAdv(dom, deps) {
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       bgController?.closeBgPanel();
       closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
+      stageNotice.clear();
       textbox.clearAnnouncement();
       textbox.setDraft(drafts.get(session?.id) || '');
     }
@@ -1138,6 +1141,7 @@ export function mountAdv(dom, deps) {
       if (level !== null && !(level === 1 && !affection.score && !affection.points_earned)) {
         ++affectionRevision; affectionRequest?.abort(); affectionLevel = level;
       }
+      if (!demoMode) stageNotice.enqueue(collectTurnStageNotices(event.meta));
     }
     if (!turnId) { if (!demoMode) textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() }); syncControls(); return; }
     storedTurnId = event.message?.id ?? null;
@@ -1240,7 +1244,7 @@ export function mountAdv(dom, deps) {
   update();
   turnTelemetry.syncTelemetryPerfSummary();
   return {
-    update, player, textbox, sprite, stage, action, configPanel,
+    update, player, textbox, sprite, stage, action, configPanel, stageNotice,
     background: bgController.view,
     bgPanel: bgController.panel,
     closeDrawer,
@@ -1251,6 +1255,7 @@ export function mountAdv(dom, deps) {
       bgController?.resetSceneState();
       temporarySkip = false;
       resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
+      stageNotice.clear();
       syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },
@@ -1278,6 +1283,7 @@ export function mountAdv(dom, deps) {
       configPanel.destroy();
       bgController?.dispose();
       spriteTransition.destroy();
+      stageNotice.dispose();
       destroyed = true; ++portraitRevision; ++affectionRevision;
       portraitRequest?.abort(); affectionRequest?.abort();
       deps.cancelMic?.();

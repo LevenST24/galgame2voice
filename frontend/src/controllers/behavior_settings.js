@@ -5,6 +5,20 @@
 import { requestJson as defaultRequestJson } from '../request.js';
 
 const RESET_CONFIRM_MS = 5000;
+export const MAX_BEHAVIOR_JSON_BYTES = 512 * 1024;
+
+/**
+ * Builds a filesystem-safe `<name>-behavior.json` download filename.
+ * @param {unknown} rawName
+ * @returns {string}
+ */
+export function safeBehaviorFilename(rawName) {
+  const cleaned = String(rawName ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f\s]+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '');
+  return `${cleaned || 'character'}-behavior.json`;
+}
 
 /** @type {Record<string, { label: string, pillClass: string }>} */
 export const BEHAVIOR_SOURCE_META = {
@@ -250,11 +264,20 @@ export function createBehaviorSettings({
     resetConfirmArmed = false;
   }
 
-  function cancelLoad() {
+  function resetInFlight({ rerender = true } = {}) {
+    const wasBusy = busy;
+    busy = false;
     disarmResetConfirm();
     loadGeneration += 1;
     loadController?.abort();
     loadController = null;
+    if (rerender && wasBusy && !disposed && draftConfig && isOpen()) {
+      render();
+    }
+  }
+
+  function cancelLoad() {
+    resetInFlight({ rerender: true });
   }
 
   function setError(message) {
@@ -483,20 +506,101 @@ export function createBehaviorSettings({
     render();
   }
 
+  /**
+   * Builds the current draft BehaviorConfig from either JSON mode or guided mode.
+   * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string }}
+   */
+  function buildDraftConfig() {
+    if (!draftConfig) return { ok: false, error: '当前没有可导出的行为配置。' };
+    if (jsonMode) return parseJsonDraft();
+    return { ok: true, config: buildGuidedPayload() };
+  }
+
+  function handleExport() {
+    if (busy || !draftConfig) return;
+    const built = buildDraftConfig();
+    if (!built.ok) {
+      setError(built.error);
+      showToast(built.error, 'error');
+      return;
+    }
+    const content = `${JSON.stringify(built.config, null, 2)}\n`;
+    const filename = safeBehaviorFilename(characterName || getCharacterName?.());
+    try {
+      const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }));
+      const link = doc.createElement('a');
+      link.href = url;
+      link.download = filename;
+      doc.body?.appendChild?.(link);
+      link.click();
+      link.remove?.();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('已导出角色行为配置 JSON', 'success');
+    } catch (err) {
+      const msg = `导出失败：${err?.message || '请稍后重试'}`;
+      setError(msg);
+      showToast(msg, 'error');
+    }
+  }
+
+  /** @param {File | { size?: number, text?: () => Promise<string> } | null | undefined} file */
+  async function handleImportFile(file) {
+    if (!file || !writable || busy || disposed) return;
+    const sizeErr = '导入失败：行为配置文件不能超过 512 KiB。';
+    if (typeof file.size === 'number' && file.size > MAX_BEHAVIOR_JSON_BYTES) {
+      setError(sizeErr);
+      showToast(sizeErr, 'error');
+      return;
+    }
+    const gen = loadGeneration;
+    let raw = '';
+    try {
+      raw = typeof file.text === 'function' ? await file.text() : String(file);
+    } catch (err) {
+      if (disposed || gen !== loadGeneration) return;
+      const msg = `导入失败：无法读取文件（${err?.message || '未知错误'}）。`;
+      setError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (disposed || gen !== loadGeneration) return;
+    if (new TextEncoder().encode(raw).byteLength > MAX_BEHAVIOR_JSON_BYTES) {
+      setError(sizeErr);
+      showToast(sizeErr, 'error');
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      const msg = `导入失败：JSON 格式无效（${err?.message || '请检查文件内容'}）。`;
+      setError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!isPlainObject(parsed)) {
+      const msg = '导入失败：JSON 根节点必须是对象（{ ... }）。';
+      setError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    disarmResetConfirm();
+    draftConfig = normalizeDraftConfig(parsed);
+    jsonDraftText = JSON.stringify(draftConfig, null, 2);
+    dirty = true;
+    errorText = '';
+    render();
+    showToast('已导入行为配置草稿，请核对后点击「保存至角色包」', 'info');
+  }
+
   async function handleSave() {
     if (busy || !writable || !loadedCharacterId || !draftConfig) return;
-    /** @type {Record<string, any>} */
-    let payload;
-    if (jsonMode) {
-      const parsed = parseJsonDraft();
-      if (!parsed.ok) {
-        setError(parsed.error);
-        return;
-      }
-      payload = parsed.config;
-    } else {
-      payload = buildGuidedPayload();
+    const built = buildDraftConfig();
+    if (!built.ok) {
+      setError(built.error);
+      return;
     }
+    const payload = built.config;
 
     disarmResetConfirm();
     const gen = loadGeneration;
@@ -1092,14 +1196,45 @@ export function createBehaviorSettings({
     resetBtn.disabled = !writable || busy;
     resetBtn.addEventListener('click', () => { void handleReset(); });
 
-    actions.append(saveBtn, resetBtn);
+    const exportBtn = doc.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'btn ghost';
+    exportBtn.setAttribute('data-behavior-action', 'export');
+    exportBtn.textContent = '导出 JSON';
+    exportBtn.disabled = busy;
+    exportBtn.addEventListener('click', handleExport);
+
+    const importInput = doc.createElement('input');
+    importInput.type = 'file';
+    importInput.accept = '.json,application/json';
+    importInput.hidden = true;
+    importInput.setAttribute('data-behavior-field', 'import_file');
+    importInput.addEventListener('change', () => {
+      const file = importInput.files?.[0];
+      importInput.value = '';
+      if (file) void handleImportFile(file);
+    });
+
+    const importBtn = doc.createElement('button');
+    importBtn.type = 'button';
+    importBtn.className = 'btn ghost';
+    importBtn.setAttribute('data-behavior-action', 'import');
+    importBtn.textContent = '导入 JSON';
+    importBtn.disabled = !writable || busy;
+    importBtn.addEventListener('click', () => {
+      if (!writable || busy) return;
+      importInput.value = '';
+      importInput.click();
+    });
+
+    actions.append(saveBtn, resetBtn, exportBtn, importBtn, importInput);
     container.appendChild(actions);
     bodyEl.appendChild(container);
   }
 
   async function load() {
     if (disposed || !detailsEl || !bodyEl || !isOpen()) return;
-    cancelLoad();
+    resetInFlight({ rerender: false });
     const gen = loadGeneration;
     const charId = normalizeCharacterId(getCharacterId?.());
     loadedCharacterId = charId;
@@ -1166,7 +1301,7 @@ export function createBehaviorSettings({
     if (tabName === 'memory') {
       if (!isOpen()) return;
       const currentId = normalizeCharacterId(getCharacterId?.());
-      if (dirty && draftConfig && currentId === loadedCharacterId) return;
+      if (dirty && !busy && draftConfig && currentId === loadedCharacterId) return;
       void load();
     } else {
       cancelLoad();
@@ -1187,14 +1322,14 @@ export function createBehaviorSettings({
   function refresh() {
     if (disposed || !isOpen()) return Promise.resolve();
     const currentId = normalizeCharacterId(getCharacterId?.());
-    if (dirty && draftConfig && currentId === loadedCharacterId) return Promise.resolve();
+    if (dirty && !busy && draftConfig && currentId === loadedCharacterId) return Promise.resolve();
     return load();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    cancelLoad();
+    resetInFlight({ rerender: false });
     detailsEl?.removeEventListener?.('toggle', onToggle);
   }
 

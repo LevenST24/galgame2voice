@@ -13,12 +13,11 @@
   pointer-events: auto;
   z-index: 60;
   background: rgba(3, 8, 20, 0.88);
-  transition: opacity 0.2s ease;
+  transition: opacity 0.2s;
   user-select: none;
   -webkit-user-select: none;
   font-family: inherit;
 }
-.adv-config-overlay[hidden] { display: none !important; }
 
 .adv-config-dialog {
   position: relative;
@@ -35,12 +34,14 @@
 }
 
 /* Standalone header & footer (hidden when embedded in the settings center) */
+.adv-config-group, .adv-config-row, .adv-config-label { display: flex; flex-direction: column; }
+.adv-config-header, .adv-config-row-main, .adv-config-footer { display: flex; align-items: center; justify-content: space-between; }
+.adv-config-group-title, .adv-config-control, .adv-config-sample-box, .adv-config-select-wrap,
+.adv-config-btn-toggle, .adv-config-btn-link { display: flex; align-items: center; }
+
 .adv-config-header {
   height: calc(84 * var(--u));
   padding: 0 calc(40 * var(--u));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   border-bottom: 1px solid var(--night-line);
   background: rgba(10, 14, 28, .6);
   flex-shrink: 0;
@@ -58,8 +59,7 @@
   border: 1px solid rgba(255, 255, 255, .18);
   border-radius: 50%;
   color: var(--night-text-2);
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 .adv-config-btn-close svg { width: calc(22 * var(--u)); height: calc(22 * var(--u)); }
 .adv-config-btn-close:hover { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .45); color: #fff; }
@@ -74,8 +74,6 @@
 }
 
 .adv-config-group {
-  display: flex;
-  flex-direction: column;
   gap: calc(16 * var(--u));
   background: rgba(255, 255, 255, .03);
   border: 1px solid var(--night-line);
@@ -89,35 +87,26 @@
   color: var(--night-accent);
   padding-bottom: calc(12 * var(--u));
   letter-spacing: .24em;
-  display: flex;
-  align-items: center;
   gap: calc(8 * var(--u));
 }
 
 .adv-config-row {
-  display: flex;
-  flex-direction: column;
   gap: calc(4 * var(--u));
   padding: calc(15 * var(--u)) 0;
   border-top: 1px solid var(--night-line);
 }
 .adv-config-row-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: calc(16 * var(--u));
   min-height: calc(38 * var(--u));
 }
 .adv-config-label {
-  display: flex;
-  flex-direction: column;
   flex: 1;
   font-size: calc(14.5 * var(--u));
   color: #fff;
   cursor: pointer;
 }
 .adv-config-hint { font-size: calc(12 * var(--u)); color: var(--night-text-3); margin-top: calc(2 * var(--u)); }
-.adv-config-control { display: flex; align-items: center; gap: calc(12 * var(--u)); }
+.adv-config-control { gap: calc(12 * var(--u)); }
 
 /* Slider with formatted value */
 .adv-config-slider {
@@ -140,7 +129,7 @@
   background: var(--night-accent);
   box-shadow: 0 0 calc(8 * var(--u)) rgba(255, 157, 135, .6);
   cursor: pointer;
-  transition: transform 0.1s ease;
+  transition: transform 0.1s;
 }
 .adv-config-slider::-moz-range-thumb { background: var(--night-accent); border: 0; border-radius: 50%; }
 .adv-config-slider::-webkit-slider-thumb:hover { transform: scale(1.15); }
@@ -163,13 +152,11 @@
   border: 1px solid var(--night-line);
   border-radius: calc(12 * var(--u));
   min-height: calc(34 * var(--u));
-  display: flex;
-  align-items: center;
   font-size: calc(13 * var(--u));
   color: #f8fafc;
   cursor: pointer;
   user-select: none;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s;
 }
 .adv-config-sample-box:hover { border-color: rgba(255, 255, 255, .28); }
 .adv-config-sample-label { color: var(--night-text-3); font-size: calc(12 * var(--u)); flex-shrink: 0; }
@@ -187,23 +174,20 @@
   font-family: var(--night-sans);
   font-size: calc(14 * var(--u));
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 .adv-config-input:focus-visible,
 .adv-config-select:focus-visible { border-color: var(--night-accent); box-shadow: 0 0 0 3px rgba(255, 157, 135, .18); }
 .adv-config-input { min-width: calc(200 * var(--u)); }
 .adv-config-control-dual { display: flex; gap: calc(10 * var(--u)); }
-.adv-config-select-wrap { display: flex; align-items: center; gap: calc(6 * var(--u)); }
+.adv-config-select-wrap { gap: calc(6 * var(--u)); }
 .adv-config-sublabel { font-size: calc(13 * var(--u)); color: var(--night-text-3); }
 
 .adv-config-field-error { font-size: calc(12 * var(--u)); color: #ff9b9b; padding-left: calc(2 * var(--u)); }
-.adv-config-field-error[hidden] { display: none !important; }
 .adv-config-row.has-error :is(.adv-config-input, .adv-config-select, .adv-config-slider) { border-color: #f87171 !important; }
 
 /* Toggle switch button */
 .adv-config-btn-toggle {
-  display: flex;
-  align-items: center;
   gap: calc(8 * var(--u));
   padding: calc(5 * var(--u)) calc(14 * var(--u));
   background: var(--panel, #10131f);
@@ -211,15 +195,14 @@
   border-radius: calc(18 * var(--u));
   color: #fff;
   font-size: calc(13 * var(--u));
-  cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  transition: border-color 0.2s, color 0.2s;
 }
 .adv-config-toggle-indicator {
   width: calc(10 * var(--u));
   height: calc(10 * var(--u));
   border-radius: 50%;
   background: #64748b;
-  transition: background 0.2s ease;
+  transition: background 0.2s;
 }
 .adv-config-btn-toggle[aria-pressed="true"] { border-color: #38bdf8; color: var(--night-accent); }
 .adv-config-btn-toggle[aria-pressed="true"] .adv-config-toggle-indicator {
@@ -230,17 +213,13 @@
 /* Standalone navigation links & footer */
 .adv-config-nav-buttons { display: flex; gap: calc(16 * var(--u)); }
 .adv-config-btn-link {
-  display: flex;
-  align-items: center;
   gap: calc(8 * var(--u));
   padding: calc(8 * var(--u)) calc(18 * var(--u));
-  background: transparent;
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
   color: var(--night-text-2);
   font-size: calc(13 * var(--u));
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 .adv-config-btn-link svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
 .adv-config-btn-link:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .38); color: #fff; }
@@ -252,27 +231,20 @@
 .adv-config-footer {
   min-height: calc(80 * var(--u));
   padding: calc(12 * var(--u)) calc(40 * var(--u));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   border-top: 1px solid var(--night-line);
   background: rgba(0, 0, 0, .2);
   flex-shrink: 0;
 }
 .adv-config-footer-status { color: #ff9b9b; font-size: calc(14 * var(--u)); }
-.adv-config-footer-status[hidden] { display: none !important; }
 .adv-config-footer-status.is-info { color: var(--night-accent); }
 .adv-config-footer-buttons { display: flex; flex-wrap: wrap; gap: calc(16 * var(--u)); margin-left: auto; }
 .adv-config-btn {
   padding: calc(10 * var(--u)) calc(26 * var(--u));
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
-  background: transparent;
   color: var(--night-text-2);
-  font-family: inherit;
   font-size: calc(15 * var(--u));
   font-weight: 600;
-  cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .adv-config-btn-cancel:hover { background: rgba(255, 255, 255, .08); color: #fff; }

@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import test from 'node:test';
 import {
   BEHAVIOR_SOURCE_META,
+  MAX_BEHAVIOR_JSON_BYTES,
   UNBOUND_CHARACTER_HINT,
   UNSUPPORTED_BEHAVIOR_API_HINT,
   createBehaviorSettings,
   formatKeywordList,
   nextUniqueId,
   parseKeywordList,
+  safeBehaviorFilename,
 } from '../frontend/src/controllers/behavior_settings.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
@@ -680,4 +682,158 @@ test('id-less positive rule plus newly added rule saves with zero duplicate IDs,
 
   assert.deepEqual(saved.easter_eggs.map((e) => e.id), ['egg_2', 'egg_1']);
   assert.deepEqual(saved.story_events.map((e) => e.id), ['event_2', 'event_1']);
+});
+
+test('mid-PUT cancelLoad resets busy cleanly so tab switches never strand buttons on 处理中…', async (t) => {
+  let resolvePut = null;
+  let getCalls = 0;
+  const h = setup(t, {
+    characterId: 21,
+    characterName: '澄川 栞',
+    requestImpl: (url, options = {}) => {
+      if (options.method === 'PUT') {
+        return new Promise((resolve) => { resolvePut = resolve; });
+      }
+      getCalls += 1;
+      return Promise.resolve({
+        character_id: 21,
+        character_name: '澄川 栞',
+        source: 'pack',
+        has_pack_folder: true,
+        writable: true,
+        validation_warning: null,
+        config: sampleConfig({ base_turn_points: 2 }),
+      });
+    },
+  });
+
+  await h.openDetails();
+  assert.equal(getCalls, 1);
+
+  // Make draft dirty, start PUT save -> busy = true, button shows 处理中…
+  const baseInput = h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]');
+  baseInput.value = '6';
+  baseInput.dispatchEvent({ type: 'input' });
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').disabled, true);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').textContent, '处理中…');
+
+  // Switch away mid-PUT -> cancelLoad resets busy and unlocks UI immediately
+  h.ctl.onTabChange('models');
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').disabled, false);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').textContent, '保存至角色包');
+
+  // Returning to memory preserves dirty draft with unlocked controls; late PUT result is ignored
+  h.ctl.onTabChange('memory');
+  await settle();
+  assert.equal(getCalls, 1);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '6');
+  resolvePut({
+    character_id: 21,
+    character_name: '澄川 栞',
+    source: 'pack',
+    has_pack_folder: true,
+    writable: true,
+    validation_warning: null,
+    config: sampleConfig({ base_turn_points: 9 }),
+  });
+  await settle();
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '6');
+
+  // Calling refresh() while PUT is actively in flight (busy === true) reloads instead of skipping
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').disabled, true);
+  await h.ctl.refresh();
+  assert.equal(getCalls, 2);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').disabled, false);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-action="save"]').textContent, '保存至角色包');
+});
+
+test('导出 JSON downloads sanitized pretty UTF-8 draft without backend calls, and 导入 JSON validates & marks draft dirty', async (t) => {
+  assert.equal(safeBehaviorFilename('澄川 栞'), '澄川_栞-behavior.json');
+  assert.equal(safeBehaviorFilename('A/B:C*?"<>|'), 'A_B_C-behavior.json');
+  assert.equal(safeBehaviorFilename('   '), 'character-behavior.json');
+
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  const prevCreateUrl = URL.createObjectURL;
+  const prevRevokeUrl = URL.revokeObjectURL;
+  URL.createObjectURL = (blob) => {
+    blobs.push(blob);
+    return `blob:mock-${blobs.length}`;
+  };
+  URL.revokeObjectURL = (url) => { revoked.push(url); };
+  t.after(() => {
+    URL.createObjectURL = prevCreateUrl;
+    URL.revokeObjectURL = prevRevokeUrl;
+  });
+
+  const h = setup(t, { characterId: 30, characterName: '澄川 栞' });
+  const origCreate = h.doc.createElement.bind(h.doc);
+  h.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (tag === 'a') {
+      el.click = () => downloads.push({ href: el.href, download: el.download });
+    }
+    return el;
+  };
+
+  await h.openDetails();
+  const requestsAfterOpen = h.requests.length;
+
+  // Edit base_turn_points and export without saving -> zero new backend calls
+  const baseInput = h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]');
+  baseInput.value = '8';
+  baseInput.dispatchEvent({ type: 'input' });
+  h.bodyEl.querySelector('[data-behavior-action="export"]').click();
+
+  assert.equal(h.requests.length, requestsAfterOpen, 'export must not call backend');
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].download, '澄川_栞-behavior.json');
+  assert.equal(blobs.length, 1);
+  const exportedText = await blobs[0].text();
+  assert.equal(JSON.parse(exportedText).base_turn_points, 8);
+  assert.equal(h.toasts.at(-1).kind, 'success');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(revoked, ['blob:mock-1']);
+
+  const triggerImport = async (file) => {
+    const input = h.bodyEl.querySelector('[data-behavior-field="import_file"]');
+    input.files = [file];
+    input.dispatchEvent({ type: 'change' });
+    await settle();
+  };
+
+  // Invalid JSON shows error toast and keeps current draft
+  await triggerImport({ size: 12, text: async () => '{bad json' });
+  assert.equal(h.toasts.at(-1).kind, 'error');
+  assert.match(h.toasts.at(-1).msg, /JSON/);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '8');
+
+  // Non-object JSON root is rejected
+  await triggerImport({ size: 10, text: async () => '[1, 2, 3]' });
+  assert.equal(h.toasts.at(-1).kind, 'error');
+  assert.match(h.toasts.at(-1).msg, /对象/);
+
+  // Oversize file (> 512 KiB) is rejected before applying
+  await triggerImport({ size: MAX_BEHAVIOR_JSON_BYTES + 1, text: async () => '{}' });
+  assert.equal(h.toasts.at(-1).kind, 'error');
+  assert.match(h.toasts.at(-1).msg, /512 KiB/);
+
+  // Valid JSON object loads into editor draft and marks dirty (no PUT yet; survives tab revisit)
+  const importedConfig = sampleConfig({ base_turn_points: 5, max_turn_points: 15 });
+  await triggerImport({ size: 1024, text: async () => JSON.stringify(importedConfig) });
+  assert.equal(h.requests.length, requestsAfterOpen, 'import must load draft without immediate PUT');
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '5');
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="max_turn_points"]').value, '15');
+  assert.equal(h.toasts.at(-1).kind, 'info');
+  assert.match(h.toasts.at(-1).msg, /保存至角色包/);
+
+  // Tab switch preserves imported dirty draft without reloading from backend
+  h.ctl.onTabChange('dashboard');
+  h.ctl.onTabChange('memory');
+  await settle();
+  assert.equal(h.requests.length, requestsAfterOpen);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '5');
 });
