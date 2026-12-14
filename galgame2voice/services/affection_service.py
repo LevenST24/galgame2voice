@@ -16,7 +16,7 @@ from typing import Any
 
 from galgame2voice.database.crud_modules.memory_affection import apply_turn_affection
 from galgame2voice.database.session import get_database_path, get_db
-from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig, EasterEggSpec
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig, EasterEggSpec, MilestoneSpec
 from galgame2voice.services.character_behavior import (
     DEFAULT_COMPLIMENT_KEYWORDS,
     resolve_character_behavior,
@@ -92,6 +92,7 @@ class AffectionService:
             "level_name": "初识/生疏",
             "emotion": emotion,
             "points_earned": 0,
+            "new_milestones": [],
         }
 
     def __init__(self, db_path: str | Path | None = None) -> None:
@@ -348,8 +349,12 @@ class AffectionService:
         *,
         behavior: CharacterBehaviorConfig | None = None,
         pack_dir: Path | None = None,
+        new_milestones_out: list[MilestoneSpec] | None = None,
     ) -> list[str]:
-        """Collects newly unlocked milestone and easter egg dialogue IDs for the current state."""
+        """Collects newly unlocked milestone and easter egg dialogue IDs for the current state.
+
+        When ``new_milestones_out`` is given, the newly reached ``MilestoneSpec`` objects are appended to it.
+        """
         cfg = behavior if behavior is not None else resolve_character_behavior(character_name, pack_dir=pack_dir)
         new_dialogue_ids: list[str] = []
         unlocked_set = set(updated.unlocked_dialogues)
@@ -361,6 +366,8 @@ class AffectionService:
             ):
                 new_dialogue_ids.append(milestone.id)
                 unlocked_set.add(milestone.id)
+                if new_milestones_out is not None:
+                    new_milestones_out.append(milestone)
 
         if triggered_egg and triggered_egg["id"] not in unlocked_set:
             new_dialogue_ids.append(triggered_egg["id"])
@@ -414,6 +421,7 @@ class AffectionService:
         triggered_egg: dict[str, Any] | None = None
         reasons: list[str] = []
         rule_rollback_log: list[tuple[str, Any, Any]] = []
+        new_milestones: list[MilestoneSpec] = []
 
         def _resolve_emotion(current: Any) -> str:
             nonlocal triggered_egg_spec, triggered_egg
@@ -451,8 +459,9 @@ class AffectionService:
             return points
 
         def _collect_dialogues(post_increment: Any) -> list[str]:
+            new_milestones.clear()
             return self._collect_new_dialogue_ids(
-                post_increment, triggered_egg, character_name, behavior=cfg
+                post_increment, triggered_egg, character_name, behavior=cfg, new_milestones_out=new_milestones
             )
 
         try:
@@ -487,6 +496,7 @@ class AffectionService:
             "level_up": level_up,
             "reasons": reasons,
             "easter_egg": triggered_egg,
+            "new_milestones": [{"id": m.id, "title": m.title, "level": m.level} for m in new_milestones],
             "unlocked_count": len(updated.unlocked_dialogues),
             "custom_nickname": updated.custom_nickname,
         }
