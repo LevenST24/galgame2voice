@@ -6,6 +6,16 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-14
+### Added
+- 新增角色行为包读取、保存与重置 API：`GET` / `PUT` / `DELETE /api/characters/{character_id}/behavior` 支持查看当前生效配置来源（`pack` / `builtin_natsume` / `default`）及校验警告 `validation_warning`，保存时严格校验并以临时文件 + fsync + 原子替换写入 `behavior.json`（512 KiB 大小上限，拦截软链接、路径越界与大小写歧义文件，统一规范为小写 `behavior.json`），保存或重置后立即刷新缓存；非角色包的同名自定义音色返回 400 隔离处理，并同步更新中文创作指南 `docs/guides/character-behavior-pack.md`。
+- 「设置中心 → 长期记忆」新增可折叠的 Night-Glass 角色行为包可视化编辑器：引导式编辑好感基础参数、正向关键词、彩蛋与剧情事件，支持切换 JSON 模式，保存时完整保留未在界面编辑的字段（`relationship_stages`、`negative_keywords`、`milestones`、`version`），提供未保存草稿防误刷新保护、非角色包自定义音色只读展示及行内两步确认恢复默认。
+- 对话备份新增陪伴数据迁移：`GET /api/chat/export` 在同一 WAL 读快照内一并导出角色长期记忆（含已绑定与未绑定角色、保留 `fulfilled_at`）与好感进度，超出上限时按从新到旧优雅截断，绝不阻断对话导出；`POST /api/chat/import` 按角色名、`identity_key` 或别名事务性恢复陪伴数据，统一 UTC 时间戳并按不回退规则合并，完全兼容旧版 v1 备份（数据库结构 v7 不变）；前端导出与导入完整透传陪伴数据，恢复后提示已恢复的记忆与好感条数。
+
+### Changed
+- 模块化拆分 `frontend/src/adv/adv_app.js`（1,527 行精简至 1,290 行），抽出 `turn_telemetry.js` 与 `bg_controller.js` 两个独立模块，全部 66 个前端类型检查模块通过 `tsc` 零报错，构建后 CSS 体积控制在 84,821 B。
+- 后端结构整理：将主 WAV 音频拼接逻辑抽出为独立模块 `galgame2voice/services/chat_pipelines/audio_concat.py`（完成 T05），并将最后一个以里程碑编号命名的测试 `tests/test_chat_streaming_m4.py` 更名为 `tests/test_chat_streaming_cancellation.py`（完成 T11），同步更新 `docs/development/TODO.md`。
+
 ## [3.5.0] - 2026-12-14
 ### Added
 - 新增角色关系总览与长期记忆编辑、约定完成闭环：`user_memories` 增量补列 `fulfilled_at`（保持现有数据库 v7 结构 100% 兼容）；新增 `GET /api/characters/relationship` 返回好感等级与进度、内置/自定义里程碑解锁状态、`has_behavior_pack` 及待完成/已完成约定计数；新增 `PATCH /api/characters/{character_id}/memories/{memory_id}` 支持记忆行内修改（含 `nickname` 自定义称呼同步）及约定专属完成态切换，已完成约定退出活跃提醒提示词并在再次提及时自动恢复。
@@ -665,7 +675,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/LevenST24/galgame2voice/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/LevenST24/galgame2voice/compare/v3.2.17...v3.3.0
