@@ -24,7 +24,9 @@ logger = logging.getLogger("galgame2voice.services.chat_pipelines.tts_pipeline")
 
 # Two model-weight switches, inference, and a minute for queue/IO overhead.
 # The same bound is advertised over HTTP; it is an end-to-end sentence budget.
-TTS_JOB_TIMEOUT_SECONDS = 2 * SWITCH_TIMEOUT.read + TTS_TIMEOUT.read + 60.0
+_SWITCH_READ_TIMEOUT = SWITCH_TIMEOUT.read if SWITCH_TIMEOUT.read is not None else 120.0
+_TTS_READ_TIMEOUT = TTS_TIMEOUT.read if TTS_TIMEOUT.read is not None else 300.0
+TTS_JOB_TIMEOUT_SECONDS = 2 * _SWITCH_READ_TIMEOUT + _TTS_READ_TIMEOUT + 60.0
 
 
 def _get_profile_attr(profile: Any, key: str, default: Any = None) -> Any:
@@ -59,6 +61,10 @@ class TtsStreamPipeline:
         """Determines if a sentence contains speakable phonetic content."""
         return TtsStreamPipeline.normalize_vocal_sentence(sentence) is not None
 
+    def reset_lead_line(self) -> None:
+        """Resets lead-line priority tracking when an obsolete draft generation is replaced."""
+        self._lead_line_prepared = False
+
     def prepare_chunk_options(
         self,
         base_options: dict[str, Any] | None,
@@ -67,6 +73,7 @@ class TtsStreamPipeline:
         sentence: str,
         *,
         normalized_text: str | None = None,
+        is_lead_line: bool | None = None,
     ) -> dict[str, Any]:
         """Prepares options dictionary for a specific sentence chunk."""
         opts = dict(base_options) if base_options else {}
@@ -107,9 +114,12 @@ class TtsStreamPipeline:
             opts["text_split_method"] = "cut0" if len(clean) <= 80 else "cut2"
 
         opts["_generation_id"] = self.generation_id
-        is_lead_line = chunk_index == 0 or not self._lead_line_prepared
+        if is_lead_line is None:
+            effective_lead = chunk_index == 0 or not self._lead_line_prepared
+        else:
+            effective_lead = bool(is_lead_line)
         self._lead_line_prepared = True
-        opts["_priority"] = 0 if is_lead_line else 1
+        opts["_priority"] = 0 if effective_lead else 1
         return opts
 
     async def synthesize_chunk(

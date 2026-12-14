@@ -31,6 +31,7 @@ from galgame2voice.utils.error_diagnostics import (
 from galgame2voice.utils.japanese_phonetics import is_chinese_voice_text
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.profiler import ChatTurnProfiler
+from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
 from .acting_menu import get_recent_pose, sanitize_act
 from .line_builder import make_line
@@ -137,6 +138,7 @@ class _StreamRun:
         self.chunk_counter: int = 0
         self.chunk_line_map: dict[int, int | None] = {}
         self.chunk_results: dict[int, dict[str, Any]] = {}
+        self.lead_voice_queued: bool = False
         self.persisted_lines: list[dict[str, Any]] | None = None
         self.profiler: ChatTurnProfiler = ChatTurnProfiler(turn_id=str(session_id))
 
@@ -367,7 +369,10 @@ class StreamCoordinator:
                         chunk_index += 1
                         continue
 
-                    cleaned_sentence = tts_pipe.normalize_vocal_sentence(sentence)
+                    if line_item is not None and "normalized_text" in line_item:
+                        cleaned_sentence = line_item["normalized_text"]
+                    else:
+                        cleaned_sentence = tts_pipe.normalize_vocal_sentence(sentence)
                     if cleaned_sentence is None:
                         logger.debug("Skipping non-vocal sentence chunk: '%s'", sentence)
                         async with run.line_audio_lock:
@@ -396,6 +401,7 @@ class StreamCoordinator:
                         chunk_index,
                         sentence,
                         normalized_text=cleaned_sentence,
+                        is_lead_line=line_item.get("is_lead_line") if line_item is not None else None,
                     )
                     if not await self._put_with_cancel(event_queue, {
                         "event": "voice_job", "data": {"index": chunk_index, "status": "started"},
@@ -615,39 +621,93 @@ class StreamCoordinator:
             run.current_pose = run.initial_pose
             run.current_scene = None
             run.line_generation = generation
+            run.lead_voice_queued = False
+            run.tts_pipe.reset_lead_line()
+
+    @staticmethod
+    def _plan_line_tts_jobs(
+        run: _StreamRun,
+        raw_ja: str,
+    ) -> tuple[list[tuple[str, bool, str | None]], bool]:
+        """Plans TTS jobs for one structured line: splits only the first voiced line when long.
+
+        Returns ``(jobs, is_lead_line)`` where each job is ``(clause_text, has_normalized, normalized_text)``.
+        Precomputed ``normalized_text`` avoids redundant ``normalize_japanese_for_tts`` calls in the worker.
+        """
+        if run.lead_voice_queued:
+            return [(raw_ja, False, None)], False
+        if not raw_ja or not raw_ja.strip():
+            return [(raw_ja, True, None)], False
+
+        candidate_clauses = split_lead_voice_clauses(raw_ja)
+        if len(candidate_clauses) == 2:
+            norm_head = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[0])
+            norm_tail = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[1])
+            if norm_head is not None and norm_tail is not None:
+                run.lead_voice_queued = True
+                return [
+                    (candidate_clauses[0], True, norm_head),
+                    (candidate_clauses[1], True, norm_tail),
+                ], True
+            if norm_head is not None or norm_tail is not None:
+                # One half stripped down to non-vocal content (e.g. long stage cue); keep whole line single-chunk.
+                run.lead_voice_queued = True
+                return [(raw_ja, False, None)], True
+            whole_norm = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+            if whole_norm is not None:
+                run.lead_voice_queued = True
+                return [(raw_ja, True, whole_norm)], True
+            return [(raw_ja, True, None)], False
+
+        cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+        if cleaned is not None:
+            run.lead_voice_queued = True
+            return [(raw_ja, True, cleaned)], True
+        return [(raw_ja, True, None)], False
 
     async def _queue_lines(self, run: _StreamRun) -> None:
-        """Publish completed lines before queueing one synthesis job per line."""
+        """Publish completed lines before queueing synthesis jobs (splitting long lead lines into 2 clauses)."""
         await self._adopt_reply_generation(run)
         for line in run.parser.normalized_lines(start_index=len(run.lines)):
             index = line["index"]
+            generation = run.parser.reply_generation
+            planned_jobs, is_lead_line = self._plan_line_tts_jobs(run, line["ja"])
             state = self._line_audio_state(run, index)
             # Reserve before publishing: the worker may finish a previous line
             # while the producer is waiting for event-queue space.
-            state["generation"] = run.parser.reply_generation
-            state["pending"] = 1
+            state["generation"] = generation
+            state["pending"] = len(planned_jobs)
             state["sealed"] = True
-            c_idx = run.chunk_counter
-            run.chunk_counter += 1
-            run.chunk_line_map[c_idx] = index
-            run.chunk_results[c_idx] = {
-                "settled": False, "chunk": None, "error": None,
-                "generation": run.parser.reply_generation,
-            }
+            for _ in planned_jobs:
+                c_idx = run.chunk_counter
+                run.chunk_counter += 1
+                run.chunk_line_map[c_idx] = index
+                run.chunk_results[c_idx] = {
+                    "settled": False, "chunk": None, "error": None,
+                    "generation": generation,
+                }
             await self._publish_line(run, line)
             run.profiler.record_first_sentence()
-            item = {
-                "line": index, "ja": line["ja"], "emotion": line["emotion"],
-                "generation": run.parser.reply_generation,
-                "enqueued_at": time.perf_counter(),
-            }
-            if is_chinese_voice_text(line["ja"]):
-                # The model wrote Chinese into ja; read it as Chinese, as plain replies are.
-                item["text_lang"] = "zh"
-            if not await self._put_with_cancel(
-                run.tts_queue, item, run.cancel_event, run.shutdown_event,
-            ):
-                return
+            line_text_lang = "zh" if is_chinese_voice_text(line["ja"]) else None
+            enqueued_at = time.perf_counter()
+            for clause_text, has_normalized, normalized_text in planned_jobs:
+                item: dict[str, Any] = {
+                    "line": index,
+                    "ja": clause_text,
+                    "emotion": line["emotion"],
+                    "generation": generation,
+                    "enqueued_at": enqueued_at,
+                    "is_lead_line": is_lead_line,
+                }
+                if has_normalized:
+                    item["normalized_text"] = normalized_text
+                if line_text_lang:
+                    # The model wrote Chinese into ja; read it as Chinese, as plain replies are.
+                    item["text_lang"] = line_text_lang
+                if not await self._put_with_cancel(
+                    run.tts_queue, item, run.cancel_event, run.shutdown_event,
+                ):
+                    return
 
     async def _queue_sentences(
         self,
