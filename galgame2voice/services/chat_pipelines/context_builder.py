@@ -124,7 +124,10 @@ def _format_story_event_instruction(event: StoryEventRule) -> str:
 
 def _story_event_meta(event: StoryEventRule) -> dict[str, Any]:
     """Lightweight public metadata of a story event injected into this turn's prompt."""
-    return {"id": event.id, "title": event.title}
+    meta: dict[str, Any] = {"id": event.id, "title": event.title}
+    if len(event.choices) >= 2:
+        meta["choices"] = list(event.choices)
+    return meta
 
 
 def _select_and_record_story_event(
