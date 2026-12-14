@@ -5,11 +5,19 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.4.0] - 2026-12-14
 ### Added
-- 新增数据驱动的角色行为包配置（`characters/<角色>/behavior.json`），支持按角色声明专属好感正/负关键词（含冷却与每日上限）、彩蛋触发奖励与反应提示、自定义关系阶段指引及可解锁里程碑；原四季夏目硬编码规则已迁移为独立内置预设，未配置行为包的通用角色与畸形配置均安全隔离回退。
-- 新增 5 层长期记忆分类与检索结构（玩家档案、角色关系、共同经历、未完成约定、情绪记忆），支持自动提取并召回共同经历与情绪记忆，按分层小节渲染提示词并在 `/api/characters/memories` 返回兼容的 `layer` 元数据，与现有数据库 v7 结构及历史记录 100% 兼容。
 - 支持在回复正文已完整生成、仅剩尾句语音合成或播放时直接发送下一条消息优雅打断尾句语音：立即停止当前语音播放避免串音，后端取消剩余尾句合成、完整保留已生成台词与已完成单句音频、仅结算一次好感度并顺畅衔接下一轮对话（正文中途仍禁止并发重发）。
 - 在「设置中心 → 运行状态」的最近对话阶段耗时面板中新增细分首音耗时监控，展示首句语音排队、语音生成（区分缓存命中与新合成）及浏览器下载解码耗时（无语音轮次严格不误报，不记录正文或密钥）。
+- 新增对话场景与背景自动联动及角色情绪连续性：自动背景模式下，角色回复可根据已安装背景白名单随剧情平滑切换场景并遵循时段设置，抑制连续重复，且绝不覆盖手动固定背景、无背景或离线演示模式；上下文提示词零额外数据库查询承接近期角色情绪余温。
+- 新增数据驱动的角色行为包配置（`characters/<角色>/behavior.json`），支持按角色声明专属好感正/负关键词（含冷却与每日上限）、彩蛋触发奖励与反应提示、自定义关系阶段指引及可解锁里程碑；原四季夏目硬编码规则已迁移为独立内置预设，未配置行为包的通用角色与畸形配置均安全隔离回退。
+- 新增 5 层长期记忆架构与管理面板（玩家档案、角色关系、共同经历、未完成约定、情绪记忆）：支持自动提取并分层召回共同经历与情绪记忆，`/api/characters/memories` 增量返回兼容的 `layer` 元数据（与现有数据库 v7 结构及历史记录 100% 兼容）；前端「长期记忆」设置面板升级为 5 层中文分类标签、分组标题与筛选胶囊，并保留旧分类回退与删除刷新机制。
+- 完善角色行为包打包、安全导入与创作文档：`scripts/tools/character_packager.py` 与压缩包导入流程全面支持 `behavior.json` 严格校验（路径边界、软链接拦截、512 KiB 大小限制与跨平台大小写冲突检测）、规范化归档名及非致命跳过警告，重扫角色目录自动刷新缓存；新增中文创作指南 `docs/guides/character-behavior-pack.md`（含已校验的「澄川 栞」完整示例）。
+
+### Changed
+- 角色与音色切换新增去重、可取消的后台异步预热机制：在音色激活及绑定会话加载/更新时自动触发单飞去重预热，连续快速切换或显式切换音色时在获取切换锁前按递增代次立即取消过期预热任务，并安全防护未配置端点与关闭清理。
+- 补全前后端共享 SSE 流契约测试覆盖（T06）：扩展 `tests/contracts/sse_turn_reply_v1.json` 及 Python / Node 共享契约校验套件，覆盖 `text`、`progress`（`queued` / `thinking` / `voice`）、`voice_job`（`started` / `finished`）、`audio_chunk_error`、结构化 `error`、进度流响应头以及 `done.telemetry` 细分首音耗时字段（含缓存命中、未命中与无语音 `null` 场景及缺字段/重复/未知阶段边界校验）。
 
 ## [3.3.0] - 2026-12-14
 ### Added
@@ -646,7 +654,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/LevenST24/galgame2voice/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/LevenST24/galgame2voice/compare/v3.2.17...v3.3.0
 [3.2.17]: https://github.com/LevenST24/galgame2voice/compare/v3.2.16...v3.2.17
 [3.2.16]: https://github.com/LevenST24/galgame2voice/compare/v3.2.15...v3.2.16
