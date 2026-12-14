@@ -23,7 +23,14 @@ from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
-from galgame2voice.services.chat_backup import export_chat_backup, import_timestamp, is_valid_outfit_id, validate_adv_settings
+from galgame2voice.services.chat_backup import (
+    export_chat_backup,
+    import_timestamp,
+    is_valid_outfit_id,
+    restore_companion_backup,
+    validate_adv_settings,
+    validate_companion_payload_bounds,
+)
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
@@ -362,6 +369,7 @@ class ImportedSession(BaseModel):
 
 class ChatImportRequest(BaseModel):
     sessions: list[ImportedSession] = Field(min_length=1, max_length=10000)
+    companion: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def bounded_unique_sessions(self):
@@ -372,7 +380,8 @@ class ChatImportRequest(BaseModel):
             + (len(json.dumps([line.to_persisted_dict() for line in message.lines], ensure_ascii=False)) if message.lines is not None else 0)
             for session in self.sessions for message in session.messages
         )
-        if len(set(ids)) != len(ids) or count > 50000 or size > 10_000_000:
+        companion_size = validate_companion_payload_bounds(self.companion)
+        if len(set(ids)) != len(ids) or count > 50000 or size + companion_size > 10_000_000:
             raise ValueError("备份编号重复或数据过大，请拆分后导入，当前记录未修改。")
         return self
 
@@ -437,7 +446,25 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             message_ids[session.id] = [int(row["id"]) for row in rows]
             if voice_profile_id is not None:
                 restored_sessions.append({"id": session.id, "voice_profile_id": voice_profile_id})
-    return {"status": "ok", "count": len(req.sessions), "restored_sessions": restored_sessions, "message_ids": message_ids}
+
+        companion_result: dict[str, int] | None = None
+        if req.companion is not None:
+            companion_result = await restore_companion_backup(
+                conn,
+                req.companion,
+                profile_rows=profile_rows,
+            )
+
+    response: dict[str, Any] = {
+        "status": "ok",
+        "count": len(req.sessions),
+        "restored_sessions": restored_sessions,
+        "message_ids": message_ids,
+    }
+    if companion_result is not None:
+        response["restored_memories"] = companion_result["restored_memories"]
+        response["restored_affection"] = companion_result["restored_affection"]
+    return response
 
 
 @router.get("/api/chat/export", summary="Export complete portable chat history")

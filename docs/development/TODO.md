@@ -33,8 +33,8 @@
     - Phase 1（已完成，PR294）：已将提供商表单/草稿/读取状态、模型与密钥渲染、连通性测试、保存与启用逻辑抽离至实例拥有的 `ProviderSettingsController`（`frontend/src/controllers/provider_settings.js`），保留原有页脚保存预约、细分版本守卫与草稿隔离语义。
     - Phase 2（最终收口）：完成全部剩余业务控制器的生命周期解耦，将遥测轮询与硬件诊断卡片渲染抽离至 `TelemetrySettingsController`（`telemetry_settings.js`），引擎精度自动保存/切换/重启及离线缓存清理抽离至 `EngineSettingsController`（`engine_settings.js`），原 Telegram 相关逻辑当时曾拆至 `TelegramSettingsController`（`telegram_settings.js`，现已随 Telegram 功能一并移除）；`global_settings.js` 收敛为纯粹的公共兼容门面与配置草稿协调器；每个控制器实例独立拥有 AbortController、代数守卫与事件解绑；`waitForEngine` 接入 AbortSignal 退出等待且不影响服务端重启；`initSettingsTabs` 与 `initEngineDirectory` 提供清理接口并在重新初始化时彻底释放旧监听器；消除了旧重启全局阻塞新操作、以及重复初始化堆叠监听器的缺陷；全部 17 项真实 Chromium 浏览器回归与 Node 全套回归（含新增 `test_settings_lifecycle_decomposition.mjs`）验证通过。
 
-- [ ] **T05 / P2：缩小流式协调器的职责边界。**
-  - 证据：[`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 曾约 1,374 行（经五阶段拆分后现约 1,240 行），覆盖上游解析、TTS 队列、SSE、快照、拼接、数据库提交和好感度结算。
+- [x] **T05 / P2：缩小流式协调器的职责边界。**
+  - 证据：[`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 曾覆盖上游解析、TTS 队列、SSE、快照、拼接、数据库提交和好感度结算，现经六阶段拆分后各终态与 I/O 边界均已独立收口。
   - 工作：优先提取纯粹的快照状态计算和最终持久化策略；统一由现有轮次生命周期拥有任务与清理。先写清完成、截断、取消、断网的终态，再移动代码。
   - 验收：同一轮只保存一次、只结算一次；中断仍保留有效文本和已完整生成的音频；断连任务全部收束；不新增竞争读取 ASGI `receive()` 的任务，也不改变既有音色隔离。
   - 阶段进展：
@@ -43,8 +43,8 @@
     - 第三阶段：新增 [`stream_turn_store.py`](../../galgame2voice/services/chat_pipelines/stream_turn_store.py) 的 `TurnReplyStore` 与单测 [`test_stream_turn_store.py`](../../tests/test_stream_turn_store.py)，把终态数据库读写执行（完整回复 `save_full`、中断回复 `save_partial`、撤回用户消息 `withdraw_user_message`）及“提交落地后才记为已保存、保留回调只触发一次”的守卫状态从协调器中移出。
     - 第四阶段：新增 [`stream_affection.py`](../../galgame2voice/services/chat_pipelines/stream_affection.py) 的 `TurnAffectionSettler` 与单测 [`test_stream_affection.py`](../../tests/test_stream_affection.py)，把好感度执行（`settle`、失败回退 `fallback`）及“已保存的停止回复留给收束阶段只结算一次”的守卫状态从协调器中移出。
     - 第五阶段：新增 [`stream_lifecycle.py`](../../galgame2voice/services/chat_pipelines/stream_lifecycle.py) 与单测 [`test_stream_lifecycle.py`](../../tests/test_stream_lifecycle.py)，把取消监听（`watch_cancel`）、只请求一次的停止（`request_pipeline_stop`）及断连收束时对取消监听、生产与合成任务的回收等待（`reap_pipeline_tasks`）从协调器中移出；协调器的收束只剩回收任务、保存或撤回未落库的轮次、结算已保留停止回复的好感度三步。
-    - 已覆盖验收：以纯函数单测明确了正常完成、异常截断、用户取消与客户端断网四类终态下的有效文本判定、落库/清理/好感度结算策略及已完成单句音频保留/未完成句标 `failed` 规则；委托切换后不新增竞争读取 ASGI `receive()` 的任务，也不改变既有音色隔离。
-    - 剩余未完成：主音频 WAV 拼接执行（`_concat_audio_chunks`）仍在 [`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 内；后台任务的启动（`_start_subtasks`）仍由协调器负责，因为生产与合成任务就是协调器自身的方法。
+    - 第六阶段（本次收口）：新增 [`audio_concat.py`](../../galgame2voice/services/chat_pipelines/audio_concat.py) 与单测 [`test_audio_concat.py`](../../tests/test_audio_concat.py)，将主音频 WAV 拼接执行（`concat_audio_chunks`、`concat_wav_files` 及兼容别名 `_concat_wav`）从 [`stream_coordinator.py`](../../galgame2voice/services/chat_pipelines/stream_coordinator.py) 移出；`StreamCoordinator._concat_wav` 与 `_concat_audio_chunks` 保留薄委托层以维持既有测试与调用方兼容；后台任务的启动（`_start_subtasks`）作为协调器编排职责保留在协调器自身。
+    - 已覆盖验收：以纯函数与管线单测明确了正常完成、异常截断、用户取消与客户端断网四类终态下的有效文本判定、落库/清理/好感度结算策略、主音频拼接与回退及已完成单句音频保留/未完成句标 `failed` 规则；委托切换后不新增竞争读取 ASGI `receive()` 的任务，也不改变既有音色隔离。
 
 - [x] **T06 / P2：让 SSE 和恢复接口契约可以被前后端共同核验。**
   - 证据：[`ai.js`](../../frontend/src/ai.js)、[`conversation.js`](../../frontend/src/conversation.js)、后端流式协调器及轮次恢复接口分别维护事件名、字段和身份判定。
@@ -87,14 +87,14 @@
   - 验收：可写、写失败与不可创建三种探测结果保持原含义，执行后仅本次目录被清理；重复收集测试不会持续制造垃圾目录。
   - 本次收口：探测在 `finally` 中用 `shutil.rmtree` 删除本次 `mkdtemp` 创建的目录，不按名字匹配任何已有目录；新增 [`test_capability_probes.py`](../../tests/test_capability_probes.py) 覆盖可写、写入失败、无法创建三种结果（修复前前两项失败）。修复前 conftest 会以 `conftest` 和 `tests.conftest` 各导入一次，每次 pytest 运行新增两个 `g2v_cap_*` 目录；系统临时目录不可写时落在当前目录（仓库根目录，因此 `.gitignore` 有 `g2v_cap_*/`）。修复后同样的运行不再新增目录。已有的遗留目录没有自动清理。
 
-- [ ] **T11 / P2：整理测试入口和模块归属。**
+- [x] **T11 / P2：整理测试入口和模块归属。**
   - 证据：[`frontend/package.json`](../../frontend/package.json) 的 `test` 是逐个文件维护的长命令；测试中仍有 `adversarial_m*`、`challenger` 等历史流程命名。
   - 工作：先建立明确的前端测试发现规则和排除清单，再按被测模块渐进改名/归档。避免一次重写全部测试或只为减少行数删除边界回归。
   - 验收：列出迁移前后同一测试集合；新增符合约定的测试自动执行；独立浏览器/素材/集成任务仍可单独运行；关键失败不会因 glob 或退出码处理漏掉。
   - 阶段进展：
     - 第一阶段（[PR #399](https://github.com/LevenST24/galgame2voice/pull/399)）：新增 [`run_tests.mjs`](../../frontend/run_tests.mjs) 与自检回归 [`test_frontend_test_discovery.mjs`](../../tests/test_frontend_test_discovery.mjs)，将 [`frontend/package.json`](../../frontend/package.json) 的 `npm test` 改为顶层 `tests/test_*.{mjs,js}` 按 ASCII 顺序自动发现（`discoverFrontendTests`）+ 显式冻结排除清单（`EXCLUDED_TESTS`）与临时探测前缀过滤（`TEMP_TEST_PREFIX_RE`）+ 逐文件独立 Node 子进程隔离执行。
     - 已覆盖验收：核对了迁移前 61 个前端测试集合零遗漏（合并时含自检共 62 项，后续新增的合规前端测试已自动纳入执行），独立浏览器/素材/集成脚本与 `tests/helpers/` 保持隔离可单独运行，子进程非零退出码、信号中断与空目录发现失败均严格透传并短路阻断。
-    - 剩余未完成：前期前端 `test_m7_audio_lru_challenger2.js` 与后端 `test_adversarial_*`、`challenger` 等历史里程碑测试已合并清理移除，目前 `tests/` 下仅余 [`test_chat_streaming_m4.py`](../../tests/test_chat_streaming_m4.py) 一项带里程碑编号的后端测试文件待按模块改名归档。
+    - 本次收口（第二阶段）：将历史带里程碑编号的后端测试 `test_chat_streaming_m4.py` 通过 `git mv` 按职责改名为 [`test_chat_streaming_cancellation.py`](../../tests/test_chat_streaming_cancellation.py)，移除过时的 `MockStreamingLLMAdapter` 重导出，并将 [`test_conftest_helpers.py`](../../tests/test_conftest_helpers.py) 与 [`test_portrait_emotion_cues.py`](../../tests/test_portrait_emotion_cues.py) 改为直接从 `tests.helpers.llm_mocks` 导入；至此 `tests/` 下不再残留 `m*` / `adversarial` / `challenger` 历史命名测试文件。
 
 - [ ] **T12 / P2：为内部界面建立可重复的浏览器视觉验收。**
   - 证据：现有发布 smoke 验证设置 Tab、LOG、导出和音频地址等行为，尚不能证明立绘部件对齐、排版比例或所有滚动/遮挡场景符合审美。

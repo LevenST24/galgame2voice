@@ -8,7 +8,7 @@ from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.emotion_classifier import classify_emotion, detect_emotion_cue
 from galgame2voice.services.gpt_sovits_client import GptSovitsClient
 from galgame2voice.services.tts_service import TtsService
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter
+from tests.helpers.llm_mocks import MockStreamingLLMAdapter
 
 
 def test_detect_emotion_cue_reports_only_signals_present_in_the_text():

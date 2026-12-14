@@ -22,7 +22,6 @@ import conftest
 from tests.helpers import MockStreamingLLMAdapter as HelpersRootMockLLM
 from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 from tests.helpers.llm_mocks import MockStreamingLLMAdapter
-from tests.test_chat_streaming_m4 import MockStreamingLLMAdapter as LegacyMockLLM
 
 TESTS_DIR = Path(__file__).resolve().parent
 
@@ -238,7 +237,6 @@ def test_write_test_wav_and_validation(tmp_path):
 @pytest.mark.asyncio
 async def test_mock_streaming_llm_adapter_shared_and_reexported():
     assert MockStreamingLLMAdapter is HelpersRootMockLLM
-    assert MockStreamingLLMAdapter is LegacyMockLLM
 
     adapter = MockStreamingLLMAdapter(stream_chunks=["a", "b"])
     chunks = [chunk async for chunk in adapter.stream_chat([], model="mock-chat")]
