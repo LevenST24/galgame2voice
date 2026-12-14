@@ -645,6 +645,40 @@ async def get_turn_reply(
         raise
 
 
+@router.get("/api/chat/search", summary="Search messages across all chat sessions")
+async def search_chat_messages(
+    q: str = Query(..., description="Search keyword"),
+    character_id: int | None = Query(default=None, ge=1, description="Filter by character voice profile ID"),
+    role: str | None = Query(default=None, description="Filter by message role ('user' or 'assistant')"),
+    limit: int = Query(default=30, ge=1, le=100, description="Max results per page"),
+    offset: int = Query(default=0, ge=0, description="Pagination offset"),
+) -> dict[str, Any]:
+    """Read-only cross-session search across bilingual message history."""
+    trimmed_q = (q or "").strip()
+    if not trimmed_q or len(trimmed_q) > 200:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="q must be between 1 and 200 non-whitespace characters",
+        )
+    normalized_role: str | None = None
+    if role is not None:
+        normalized_role = role.strip()
+        if normalized_role not in ("user", "assistant"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="role must be 'user' or 'assistant'",
+            )
+    async with get_db() as conn:
+        return await crud.search_messages(
+            conn,
+            trimmed_q,
+            character_id=character_id,
+            role=normalized_role,
+            limit=limit,
+            offset=offset,
+        )
+
+
 @router.get("/api/chat/history", summary="Get session message history")
 async def get_chat_history(
     session_id: str = Query(default="default", max_length=SESSION_ID_MAX_LENGTH, description="Conversation session ID"),
