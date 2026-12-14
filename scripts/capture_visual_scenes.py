@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 import urllib.request
 import wave
 import zlib
@@ -33,6 +33,47 @@ SCENES: tuple[str, ...] = ("stage", "settings", "log", "loading", "error")
 VIEWPORTS: tuple[tuple[str, int, int], ...] = (("1920x1080", 1920, 1080), ("1366x768", 1366, 768), ("narrow_900x700", 900, 700))
 DEFAULT_OUTPUT_DIR = Path(".local/visual-captures")
 _PROTECTED = ("characters", "backgrounds", "skins", "galgame2voice", "frontend", "data", "audio", "scripts", "tests", "docs", ".claude", ".git", ".github")
+
+# DOM layout & geometry audit. Per scene: critical elements (role -> selector) that must be
+# found, non-zero in size and inside the viewport; roles whose text must be non-empty; roles
+# whose overflowing content must be scrollable; primary buttons that must sit on-screen without
+# overlapping each other. Only visible buttons are checked (a hidden quick-menu button is fine).
+# The stage's text box (.adv-player-input-wrap) hides itself after a line is sent, so the stage
+# requires its always-present 输入 entry button instead.
+LAYOUT_TOLERANCE_PX = 2
+SCENE_LAYOUT_RULES: dict[str, dict[str, Any]] = {
+    "stage": {"elements": {"textbox": ".adv-textbox-root", "quick_menu": ".adv-quick-menu", "input_entry": '[data-action="input"]'},
+              "buttons": (".adv-qm-btn", '[data-action="input"]')},
+    "settings": {"elements": {"modal_body": "#globalModal .modal-body", "modal_close": "#globalModal [data-close]"},
+                 "scrollable": ("modal_body",), "buttons": ("#globalModal .settings-header-actions button",)},
+    "log": {"elements": {"log_overlay": ".adv-log-overlay", "log_close": ".adv-log-close-btn"}, "buttons": (".adv-log-close-btn",)},
+    "loading": {"elements": {"textbox": ".adv-textbox-root", "thinking_indicator": ".adv-thinking-dots:not(.is-hidden)"},
+                "buttons": (".adv-qm-btn",)},
+    "error": {"elements": {"error_banner": ".adv-error-wrap:not(.is-hidden)", "error_action": ".adv-error-btn"},
+              "nonempty": ("error_banner",), "buttons": (".adv-error-btn",)},
+}
+# Collects the geometry evaluate_scene_layout_metrics() checks; %s is the scene's rules as JSON.
+LAYOUT_PROBE_JS = """((rules) => {
+  const de = document.documentElement;
+  const box = (el) => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+      visible: r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05,
+      text_length: (el.innerText || el.textContent || '').trim().length,
+      scroll_height: el.scrollHeight, client_height: el.clientHeight, overflow_y: cs.overflowY }; };
+  const elements = {};
+  for (const [role, sel] of Object.entries(rules.elements)) {
+    const el = document.querySelector(sel);
+    elements[role] = el ? { selector: sel, found: true, ...box(el) } : { selector: sel, found: false };
+  }
+  const buttons = [];
+  for (const sel of rules.buttons) for (const el of document.querySelectorAll(sel)) {
+    const b = box(el);
+    if (b.visible) buttons.push({ selector: sel, label: (el.getAttribute('aria-label') || el.title || el.textContent || '').trim().slice(0, 40), ...b });
+  }
+  return { viewport: { width: window.innerWidth, height: window.innerHeight },
+    document: { scroll_width: Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0), client_width: de.clientWidth },
+    elements, buttons };
+})(%s)"""
 
 
 def resolve_output_dir(output_dir: Path, project_root: Path = PROJECT_ROOT) -> Path:
@@ -55,6 +96,75 @@ def build_capture_plan(output_dir: Path, *, scenes: Sequence[str] = SCENES, view
         raise ValueError(f"Unknown or invalid viewport in {list(viewports)!r}")
     out = Path(output_dir)
     return [{"scene": s, "viewport_id": vp_id, "width": w, "height": h, "path": out / vp_id / f"{s}.png"} for s in scenes for vp_id, w, h in viewports]
+
+
+def _offscreen_edges(box: Mapping[str, Any], width: int, height: int) -> list[str]:
+    tol, edges = LAYOUT_TOLERANCE_PX, []
+    if float(box.get("left", 0)) < -tol:
+        edges.append(f"left {float(box['left']):.0f} < 0")
+    if float(box.get("top", 0)) < -tol:
+        edges.append(f"top {float(box['top']):.0f} < 0")
+    if float(box.get("right", 0)) > width + tol:
+        edges.append(f"right {float(box['right']):.0f} > {width}")
+    if float(box.get("bottom", 0)) > height + tol:
+        edges.append(f"bottom {float(box['bottom']):.0f} > {height}")
+    return edges
+
+
+def evaluate_scene_layout_metrics(scene: str, viewport: tuple[int, int], metrics: Mapping[str, Any]) -> list[str]:
+    """Returns human-readable layout regressions found in one scene's LAYOUT_PROBE_JS metrics (empty = pass)."""
+    if scene not in SCENE_LAYOUT_RULES:
+        raise ValueError(f"Unknown scene {scene!r}; expected one of {SCENES}")
+    rules, (width, height), tol, issues = SCENE_LAYOUT_RULES[scene], viewport, LAYOUT_TOLERANCE_PX, []
+    doc = metrics.get("document") or {}
+    scroll_width, client_width = int(doc.get("scroll_width", 0)), int(doc.get("client_width", 0) or width)
+    if scroll_width > client_width + tol:
+        issues.append(f"horizontal overflow: scrollWidth {scroll_width} > clientWidth {client_width}")
+    elements = metrics.get("elements") or {}
+    for role, selector in rules["elements"].items():
+        el = elements.get(role) or {}
+        if not el.get("found"):
+            issues.append(f"{role}: critical element missing ({selector})")
+            continue
+        if float(el.get("width", 0)) <= 0 or float(el.get("height", 0)) <= 0:
+            issues.append(f"{role}: zero-area element ({float(el.get('width', 0)):.0f}x{float(el.get('height', 0)):.0f}) ({selector})")
+            continue
+        if not el.get("visible", True):
+            issues.append(f"{role}: element hidden (display/visibility/opacity) ({selector})")
+            continue
+        edges = _offscreen_edges(el, width, height)
+        if edges:
+            issues.append(f"{role}: clipped by viewport {width}x{height}: {', '.join(edges)} ({selector})")
+        if role in rules.get("nonempty", ()) and int(el.get("text_length", 0)) <= 0:
+            issues.append(f"{role}: element has no text ({selector})")
+        if (role in rules.get("scrollable", ()) and int(el.get("scroll_height", 0)) > int(el.get("client_height", 0)) + tol
+                and el.get("overflow_y") not in ("auto", "scroll", "overlay")):
+            issues.append(f"{role}: content overflows ({el.get('scroll_height')} > {el.get('client_height')}px) but overflow-y is "
+                          f"{el.get('overflow_y')!r}, so it cannot scroll ({selector})")
+    buttons = [b for b in (metrics.get("buttons") or []) if b.get("visible", True)]
+    for b in buttons:
+        edges = _offscreen_edges(b, width, height)
+        if edges:
+            issues.append(f"button {b.get('label') or b.get('selector')!r}: off-screen: {', '.join(edges)}")
+    for i, a in enumerate(buttons):
+        for b in buttons[i + 1:]:
+            overlap_w = min(float(a["right"]), float(b["right"])) - max(float(a["left"]), float(b["left"]))
+            overlap_h = min(float(a["bottom"]), float(b["bottom"])) - max(float(a["top"]), float(b["top"]))
+            if overlap_w > tol and overlap_h > tol:
+                issues.append(f"buttons {a.get('label') or a.get('selector')!r} and {b.get('label') or b.get('selector')!r} overlap "
+                              f"by {overlap_w:.0f}x{overlap_h:.0f}px")
+    return issues
+
+
+def summarize_layout_audit(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Builds the manifest's layout_audit section from per-capture {scene, viewport_id, width, height, issues, metrics}."""
+    issue_count = sum(len(r["issues"]) for r in results)
+    return {"passed": issue_count == 0, "issue_count": issue_count, "tolerance_px": LAYOUT_TOLERANCE_PX,
+            "failing": [f"{r['viewport_id']}/{r['scene']}" for r in results if r["issues"]], "results": list(results)}
+
+
+def layout_exit_code(layout_audit: Mapping[str, Any], fail_on_layout_issues: bool) -> int:
+    return 1 if fail_on_layout_issues and not layout_audit.get("passed", False) else 0
 
 
 def validate_port(port: int) -> int:
@@ -182,19 +292,25 @@ def _eval_js(client: Any, expr: str) -> Any:
     return res.get("result", {}).get("value")
 
 
-def _capture_viewports(client: Any, scene: str, out_dir: Path) -> None:
+def _capture_viewports(client: Any, scene: str, out_dir: Path, audits: list[dict[str, Any]] | None = None) -> None:
     settle_js = "new Promise(r => { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; requestAnimationFrame(() => { document.getAnimations().forEach(a => { try { a.finish(); } catch {} }); window.scrollTo(0, 0); setTimeout(r, 80); }); })"
+    probe_js = LAYOUT_PROBE_JS % json.dumps({"elements": SCENE_LAYOUT_RULES[scene]["elements"], "buttons": list(SCENE_LAYOUT_RULES[scene]["buttons"])})
     for vp_id, width, height in VIEWPORTS:
         client.send_command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
         _eval_js(client, settle_js)
         dest = out_dir / vp_id / f"{scene}.png"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(base64.b64decode(client.send_command("Page.captureScreenshot", {"format": "png"})["data"]))
+        if audits is not None:
+            metrics = _eval_js(client, probe_js) or {}
+            issues = evaluate_scene_layout_metrics(scene, (width, height), metrics)
+            audits.append({"scene": scene, "viewport_id": vp_id, "width": width, "height": height, "issues": issues, "metrics": metrics})
     client.send_command("Emulation.setDeviceMetricsOverride", {"width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": False})
     _eval_js(client, settle_js)
 
 
-def _drive_and_capture(client: Any, base_url: str, out_dir: Path) -> None:
+def _drive_and_capture(client: Any, base_url: str, out_dir: Path) -> list[dict[str, Any]]:
+    audits: list[dict[str, Any]] = []
     wait_for_initial_navigation(client, f"{base_url}/")
     _eval_js(client, """(async () => {
       const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -205,42 +321,41 @@ def _drive_and_capture(client: Any, base_url: str, out_dir: Path) -> None:
       await window.__g2vSend('你好，请展示测试台词。');
       await window.__g2vWait(() => { const imgs = [...document.querySelectorAll('.adv-layer-buffer.is-visible img.adv-sprite-layer')]; const p = document.querySelector('.adv-primary-text'), n = document.querySelector('.adv-name-text'); return document.querySelector('.adv-qm-status-dot.state-ok') && document.querySelector('.adv-click-glyph:not(.is-hidden)') && p && p.textContent.trim().length > 4 && n && n.textContent.trim().length > 0 && imgs.length > 0 && imgs.every(i => i.complete && i.naturalWidth > 0); }, 'stage ready');
     })()""")
-    _capture_viewports(client, "stage", out_dir)
+    _capture_viewports(client, "stage", out_dir, audits)
     _eval_js(client, "(async () => { document.querySelector('.adv-qm-btn-config').click(); await window.__g2vWait(() => document.querySelector('#globalModal:not(.hidden)'), 'settings'); })()")
-    _capture_viewports(client, "settings", out_dir)
+    _capture_viewports(client, "settings", out_dir, audits)
     _eval_js(client, "(async () => { document.querySelector('#globalModal [data-close]').click(); await window.__g2vWait(() => document.querySelector('#globalModal.hidden'), 'settings close'); })()")
     _eval_js(client, "(async () => { document.querySelector('.adv-qm-btn-log').click(); await window.__g2vWait(() => document.querySelector('.adv-log-overlay:not([hidden]):not(.hidden)') && document.querySelector('.adv-log-entry.is-user') && document.querySelector('.adv-log-entry.is-assistant .adv-log-replay-btn'), 'log'); })()")
-    _capture_viewports(client, "log", out_dir)
+    _capture_viewports(client, "log", out_dir, audits)
     _eval_js(client, "(async () => { document.querySelector('.adv-log-close-btn').click(); await window.__g2vWait(() => !document.querySelector('.adv-log-overlay'), 'log close'); })()")
     _eval_js(client, "(async () => { window.__origFetch = window.fetch; window.fetch = (input, init) => String(input.url || input).includes('/api/chat/stream') ? new Promise((_, rej) => { window.__abortHeld = () => rej(new DOMException('Aborted', 'AbortError')); if (init && init.signal) init.signal.addEventListener('abort', window.__abortHeld, { once: true }); }) : window.__origFetch(input, init); await window.__g2vSend('请展示加载等待态。'); await window.__g2vWait(() => document.querySelector('.adv-thinking-dots:not(.is-hidden)'), 'loading'); })()")
-    _capture_viewports(client, "loading", out_dir)
+    _capture_viewports(client, "loading", out_dir, audits)
     _eval_js(client, "(async () => { window.fetch = window.__origFetch; document.querySelector('[data-action=\"stop\"]').click(); window.__abortHeld(); await window.__g2vWait(() => document.querySelector('.adv-qm-status-dot.state-ok'), 'stop loading'); })()")
     _http_json("DELETE", f"{base_url}/api/providers/openai")
     _http_json("PUT", f"{base_url}/api/providers/openai", {"api_key": "", "is_active": True})
     _eval_js(client, "(async () => { await window.__g2vSend('请展示错误提示态。'); await window.__g2vWait(() => document.querySelector('.adv-error-wrap:not(.is-hidden) .adv-error-btn'), 'error'); })()")
-    _capture_viewports(client, "error", out_dir)
+    _capture_viewports(client, "error", out_dir, audits)
+    return audits
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture 3 viewports x 5 ADV visual scenes using synthetic assets.")
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--browser", type=Path, default=None)
-    for flag in ("--app-port", "--llm-port", "--tts-port", "--cdp-port"):
-        parser.add_argument(flag, type=int, default=None)
-    try:
-        args = parser.parse_args(list(argv) if argv is not None else None)
-        explicit = [validate_port(p) for p in (args.app_port, args.llm_port, args.tts_port, args.cdp_port) if p is not None]
-        if len(explicit) != len(set(explicit)):
-            raise ValueError("Explicit ports must be distinct")
-        out_dir, browser_exe = resolve_output_dir(args.output_dir), require_browser(args.browser)
-        plan = build_capture_plan(out_dir)
-    except SystemExit as exc:
-        return int(exc.code) if isinstance(exc.code, int) else 1
-    except ValueError as exc:
-        sys.stderr.write(f"参数错误：{exc}\n")
-        return 2
-    auto = iter(allocate_ephemeral_ports(4 - len(explicit), exclude=explicit))
-    app_port, llm_port, tts_port, cdp_port = (p if p is not None else next(auto) for p in (args.app_port, args.llm_port, args.tts_port, args.cdp_port))
+def write_capture_manifest(out_dir: Path, plan: Sequence[Mapping[str, Any]], audits: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    layout_audit = summarize_layout_audit(audits)
+    manifest = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "note": "本清单与截图仅供人工视觉检查对比，截图成功生成不代表自动通过视觉验收。",
+        "viewports": [{"id": v[0], "width": v[1], "height": v[2]} for v in VIEWPORTS],
+        "scenes": list(SCENES),
+        "captures": [{**item, "path": Path(item["path"]).relative_to(out_dir).as_posix()} for item in plan],
+        "layout_audit": layout_audit,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "capture_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int, int, int]) -> list[dict[str, Any]]:
+    """Starts the stand-ins, the app and a headless browser on the given ports, captures every scene, returns layout audits."""
+    app_port, llm_port, tts_port, cdp_port = ports
     procs, client = [], None
     with tempfile.TemporaryDirectory(prefix="g2v_visual_") as tmp:
         tmp_root, flags, static_dst = Path(tmp), getattr(subprocess, "CREATE_NO_WINDOW", 0), Path(tmp) / "galgame2voice" / "static"
@@ -267,20 +382,42 @@ def main(argv: Sequence[str] | None = None) -> int:
             with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=5) as res:
                 ws_url = next(t["webSocketDebuggerUrl"] for t in json.load(res) if t.get("type") == "page")
             client = make_cdp_client(ws_url)
-            _drive_and_capture(client, base_url, out_dir)
-            (out_dir / "capture_manifest.json").write_text(json.dumps({
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "note": "本清单与截图仅供人工视觉检查对比，截图成功生成不代表自动通过视觉验收。",
-                "viewports": [{"id": v[0], "width": v[1], "height": v[2]} for v in VIEWPORTS],
-                "scenes": list(SCENES),
-                "captures": [{**item, "path": item["path"].relative_to(out_dir).as_posix()} for item in plan],
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            return _drive_and_capture(client, base_url, out_dir)
         finally:
             if client is not None:
                 client.close()
             for proc in reversed(procs):
                 stop_browser_process(proc)
-    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Capture 3 viewports x 5 ADV visual scenes using synthetic assets.")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--browser", type=Path, default=None)
+    for flag in ("--app-port", "--llm-port", "--tts-port", "--cdp-port"):
+        parser.add_argument(flag, type=int, default=None)
+    parser.add_argument("--fail-on-layout-issues", action="store_true",
+                        help="Exit with code 1 when the DOM layout & geometry audit finds an issue (screenshots and manifest are still written).")
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+        explicit = [validate_port(p) for p in (args.app_port, args.llm_port, args.tts_port, args.cdp_port) if p is not None]
+        if len(explicit) != len(set(explicit)):
+            raise ValueError("Explicit ports must be distinct")
+        out_dir, browser_exe = resolve_output_dir(args.output_dir), require_browser(args.browser)
+        plan = build_capture_plan(out_dir)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 1
+    except ValueError as exc:
+        sys.stderr.write(f"参数错误：{exc}\n")
+        return 2
+    auto = iter(allocate_ephemeral_ports(4 - len(explicit), exclude=explicit))
+    app_port, llm_port, tts_port, cdp_port = (p if p is not None else next(auto) for p in (args.app_port, args.llm_port, args.tts_port, args.cdp_port))
+    audits = _run_capture_session(out_dir, browser_exe, (app_port, llm_port, tts_port, cdp_port))
+    layout_audit = write_capture_manifest(out_dir, plan, audits)["layout_audit"]
+    for result in layout_audit["results"]:
+        for issue in result["issues"]:
+            sys.stderr.write(f"布局检查问题 {result['viewport_id']}/{result['scene']}：{issue}\n")
+    return layout_exit_code(layout_audit, args.fail_on_layout_issues)
 
 
 if __name__ == "__main__":

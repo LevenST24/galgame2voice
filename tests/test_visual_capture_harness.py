@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 import struct
@@ -12,14 +13,20 @@ import scripts.capture_visual_scenes as harness
 from scripts.capture_visual_scenes import (
     DEFAULT_OUTPUT_DIR,
     FORBIDDEN_PORTS,
+    LAYOUT_TOLERANCE_PX,
+    SCENE_LAYOUT_RULES,
     SCENES,
     VIEWPORTS,
     allocate_ephemeral_ports,
     build_capture_plan,
     create_synthetic_character,
+    evaluate_scene_layout_metrics,
+    layout_exit_code,
     main,
     resolve_output_dir,
+    summarize_layout_audit,
     validate_port,
+    write_capture_manifest,
     write_synthetic_png,
 )
 from galgame2voice.services.portrait_manifest import load_portrait_manifest
@@ -139,3 +146,176 @@ def test_missing_browser_exits_nonzero_with_diagnostic(
     captured_explicit = capsys.readouterr()
     assert code_explicit == 2
     assert "--browser" in captured_explicit.err
+
+
+def _box(left: float, top: float, width: float, height: float, **extra: object) -> dict[str, object]:
+    return {
+        "found": True,
+        "left": left,
+        "top": top,
+        "right": left + width,
+        "bottom": top + height,
+        "width": width,
+        "height": height,
+        "visible": True,
+        "text_length": 12,
+        "scroll_height": int(height),
+        "client_height": int(height),
+        "overflow_y": "auto",
+        **extra,
+    }
+
+
+def _healthy_metrics(scene: str, width: int, height: int) -> dict[str, object]:
+    rules = SCENE_LAYOUT_RULES[scene]
+    elements: dict[str, dict[str, object]] = {}
+    for idx, (role, sel) in enumerate(rules["elements"].items()):
+        top = 24 + idx * 90
+        h = min(80, max(24, height - top - 48))
+        elements[role] = _box(24, top, min(400, width - 48), h, selector=sel)
+    buttons = [
+        {**_box(24 + idx * 110, height - 48, 96, 36), "selector": sel, "label": f"btn-{idx}"}
+        for idx, sel in enumerate(rules["buttons"])
+    ]
+    return {
+        "viewport": {"width": width, "height": height},
+        "document": {"scroll_width": width, "client_width": width},
+        "elements": elements,
+        "buttons": buttons,
+    }
+
+
+@pytest.mark.parametrize(("vp_id", "width", "height"), VIEWPORTS)
+@pytest.mark.parametrize("scene", SCENES)
+def test_evaluate_scene_layout_metrics_passes_healthy_layouts(vp_id: str, width: int, height: int, scene: str) -> None:
+    metrics = _healthy_metrics(scene, width, height)
+    assert evaluate_scene_layout_metrics(scene, (width, height), metrics) == [], f"{vp_id}/{scene}"
+
+
+def test_evaluate_scene_layout_metrics_detects_horizontal_overflow_and_respects_tolerance() -> None:
+    base = _healthy_metrics("stage", 900, 700)
+    # Within 2px tolerance -> still passes
+    base["document"] = {"scroll_width": 900 + LAYOUT_TOLERANCE_PX, "client_width": 900}
+    assert evaluate_scene_layout_metrics("stage", (900, 700), base) == []
+    # Exceeding tolerance -> flagged
+    base["document"] = {"scroll_width": 900 + LAYOUT_TOLERANCE_PX + 1, "client_width": 900}
+    issues = evaluate_scene_layout_metrics("stage", (900, 700), base)
+    assert len(issues) == 1
+    assert "horizontal overflow" in issues[0]
+
+
+def test_evaluate_scene_layout_metrics_detects_zero_area_hidden_missing_and_clipped_elements() -> None:
+    # Zero-height textbox
+    m_zero = _healthy_metrics("stage", 1366, 768)
+    m_zero["elements"]["textbox"] = _box(0, 500, 1366, 0, selector=".adv-textbox-root")  # type: ignore[index]
+    issues_zero = evaluate_scene_layout_metrics("stage", (1366, 768), m_zero)
+    assert any("textbox" in i and "zero-area" in i for i in issues_zero)
+
+    # Missing critical selector
+    m_missing = _healthy_metrics("log", 1920, 1080)
+    m_missing["elements"]["log_close"] = {"selector": ".adv-log-close-btn", "found": False}  # type: ignore[index]
+    issues_missing = evaluate_scene_layout_metrics("log", (1920, 1080), m_missing)
+    assert any("log_close" in i and "missing" in i for i in issues_missing)
+
+    # Hidden critical element
+    m_hidden = _healthy_metrics("loading", 1920, 1080)
+    m_hidden["elements"]["thinking_indicator"]["visible"] = False  # type: ignore[index]
+    issues_hidden = evaluate_scene_layout_metrics("loading", (1920, 1080), m_hidden)
+    assert any("thinking_indicator" in i and "hidden" in i for i in issues_hidden)
+
+    # Clipped bottom/right/left element
+    m_clip = _healthy_metrics("stage", 900, 700)
+    m_clip["elements"]["quick_menu"] = _box(-10, 680, 930, 40, selector=".adv-quick-menu")  # type: ignore[index]
+    issues_clip = evaluate_scene_layout_metrics("stage", (900, 700), m_clip)
+    assert any("quick_menu" in i and "left" in i and "right" in i and "bottom" in i for i in issues_clip)
+
+
+def test_evaluate_scene_layout_metrics_checks_buttons_error_text_and_settings_scroll() -> None:
+    # Off-screen bottom & overlapping primary buttons
+    m_btn = _healthy_metrics("stage", 900, 700)
+    m_btn["buttons"] = [
+        {**_box(100, 680, 100, 36), "selector": ".adv-qm-btn", "label": "设置"},
+        {**_box(150, 640, 100, 36), "selector": ".adv-qm-btn", "label": "记录"},
+        {**_box(160, 650, 100, 36), "selector": '[data-action="input"]', "label": "输入"},
+    ]
+    issues_btn = evaluate_scene_layout_metrics("stage", (900, 700), m_btn)
+    assert any("设置" in i and "off-screen" in i and "bottom" in i for i in issues_btn)
+    assert any("记录" in i and "输入" in i and "overlap" in i for i in issues_btn)
+
+    # Empty error banner text
+    m_err = _healthy_metrics("error", 1366, 768)
+    m_err["elements"]["error_banner"]["text_length"] = 0  # type: ignore[index]
+    issues_err = evaluate_scene_layout_metrics("error", (1366, 768), m_err)
+    assert any("error_banner" in i and "no text" in i for i in issues_err)
+
+    # Overflowing settings modal body that cannot scroll vs scrollable
+    m_set = _healthy_metrics("settings", 900, 700)
+    body = m_set["elements"]["modal_body"]  # type: ignore[index]
+    body["scroll_height"] = 1200
+    body["client_height"] = 500
+    body["overflow_y"] = "hidden"
+    issues_set = evaluate_scene_layout_metrics("settings", (900, 700), m_set)
+    assert any("modal_body" in i and "cannot scroll" in i for i in issues_set)
+    body["overflow_y"] = "auto"
+    assert evaluate_scene_layout_metrics("settings", (900, 700), m_set) == []
+
+    # Unknown scene rejected
+    with pytest.raises(ValueError, match="Unknown scene"):
+        evaluate_scene_layout_metrics("nonexistent", (1920, 1080), {})
+
+
+def test_fail_on_layout_issues_cli_exit_behavior_and_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_browser = tmp_path / "chrome.exe"
+    fake_browser.write_bytes(b"")
+
+    clean_audit = [
+        {"scene": "stage", "viewport_id": "1920x1080", "width": 1920, "height": 1080, "issues": [], "metrics": {}}
+    ]
+    failing_audit = [
+        {
+            "scene": "stage",
+            "viewport_id": "narrow_900x700",
+            "width": 900,
+            "height": 700,
+            "issues": ["horizontal overflow: scrollWidth 940 > clientWidth 900"],
+            "metrics": {},
+        }
+    ]
+    assert layout_exit_code(summarize_layout_audit(failing_audit), fail_on_layout_issues=False) == 0
+    assert layout_exit_code(summarize_layout_audit(failing_audit), fail_on_layout_issues=True) == 1
+    assert layout_exit_code(summarize_layout_audit(clean_audit), fail_on_layout_issues=True) == 0
+
+    # With issues and --fail-on-layout-issues: exit 1, manifest still written with layout_audit
+    out_fail = tmp_path / "out_fail"
+    monkeypatch.setattr(harness, "_run_capture_session", lambda _o, _b, _p: failing_audit)
+    code_fail = main(["--output-dir", str(out_fail), "--browser", str(fake_browser), "--fail-on-layout-issues"])
+    captured = capsys.readouterr()
+    assert code_fail == 1
+    assert "narrow_900x700/stage" in captured.err
+    manifest = json.loads((out_fail / "capture_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["layout_audit"]["passed"] is False
+    assert manifest["layout_audit"]["issue_count"] == 1
+    assert manifest["layout_audit"]["failing"] == ["narrow_900x700/stage"]
+
+    # Without --fail-on-layout-issues: exit 0 even when layout issues exist
+    out_warn = tmp_path / "out_warn"
+    code_warn = main(["--output-dir", str(out_warn), "--browser", str(fake_browser)])
+    assert code_warn == 0
+
+    # Clean audit with --fail-on-layout-issues: exit 0
+    out_ok = tmp_path / "out_ok"
+    monkeypatch.setattr(harness, "_run_capture_session", lambda _o, _b, _p: clean_audit)
+    code_ok = main(["--output-dir", str(out_ok), "--browser", str(fake_browser), "--fail-on-layout-issues"])
+    assert code_ok == 0
+    manifest_ok = json.loads((out_ok / "capture_manifest.json").read_text(encoding="utf-8"))
+    assert manifest_ok["layout_audit"]["passed"] is True
+    assert manifest_ok["layout_audit"]["issue_count"] == 0
+
+    # write_capture_manifest standalone check
+    plan = build_capture_plan(tmp_path / "standalone")
+    written = write_capture_manifest(tmp_path / "standalone", plan, clean_audit)
+    assert written["layout_audit"]["passed"] is True
+    assert len(written["captures"]) == 15
+
