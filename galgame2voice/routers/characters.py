@@ -11,7 +11,7 @@ from typing import Any, Literal
 from urllib.parse import quote, unquote
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from galgame2voice.database import crud
@@ -34,6 +34,14 @@ from galgame2voice.services.character_behavior import (
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.memory_layers import classify_memory_layer
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
+from galgame2voice.services.character_package_export import (
+    EXPORT_READ_CHUNK_BYTES,
+    CharacterExportNotFoundError,
+    CharacterExportTooLargeError,
+    CharacterExportUnsafePackError,
+    build_content_disposition,
+    export_character_package,
+)
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
 from galgame2voice.services.chat_pipelines.context_builder import (
@@ -1011,6 +1019,65 @@ async def delete_character_behavior(character_id: int) -> dict[str, Any]:
         "validation_warning": validation_warning,
         "config": config.model_dump(mode="json"),
     }
+
+
+def _stream_and_close_archive(fileobj: Any) -> Any:
+    """Streams chunks from an open temporary archive handle and always closes it."""
+    try:
+        while True:
+            chunk = fileobj.read(EXPORT_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        fileobj.close()
+
+
+@router.get(
+    "/{character_id}/export",
+    response_class=StreamingResponse,
+    summary="Export Character Package Archive",
+    description="Exports a character's portable, re-importable .zip package archive with manifest.json, optional behavior.json, and optional assets.",
+)
+async def export_character_pack(
+    character_id: int,
+    include_assets: bool = Query(
+        default=True,
+        description="Include character assets (portraits, voice refs, weights). Set false for metadata-only export.",
+    ),
+) -> StreamingResponse:
+    try:
+        exported = await export_character_package(character_id, include_assets=include_assets)
+    except CharacterExportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CharacterExportUnsafePackError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except CharacterExportTooLargeError as exc:
+        raise HTTPException(
+            status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        safe_err = sanitize_error_detail(exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"导出角色包失败: {safe_err}",
+        ) from exc
+
+    headers = {
+        "Content-Disposition": build_content_disposition(
+            exported.download_filename,
+            exported.ascii_filename,
+        ),
+        "Content-Length": str(exported.size_bytes),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return StreamingResponse(
+        _stream_and_close_archive(exported.fileobj),
+        media_type="application/zip",
+        headers=headers,
+    )
 
 
 @router.post(

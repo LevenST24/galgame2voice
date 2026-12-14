@@ -261,5 +261,6 @@ python scripts/tools/character_packager.py install dist/sumikawa_shiori.zip --ta
 | `GET /api/characters/{character_id}/behavior` | 读取角色当前生效的行为配置、来源（`pack` / `builtin_natsume` / `default`）、是否关联可写本地角色包（`has_pack_folder` / `writable`）以及磁盘校验警告（`validation_warning`）。若磁盘上的 `behavior.json` 损坏或校验失败，会安全回退为默认配置并在 `validation_warning` 中返回原因。 |
 | `PUT /api/characters/{character_id}/behavior` | 提交完整的 `CharacterBehaviorConfig` JSON 请求体，经严格类型与 512 KiB 体积上限校验后原子写入角色包根目录的 `behavior.json` 并立即刷新缓存；未关联本地角色包的纯自建音色会返回 `400`，字段或安全校验失败返回 `422`。 |
 | `DELETE /api/characters/{character_id}/behavior` | 删除角色包根目录的 `behavior.json`、立即刷新缓存并返回重置后的回退配置（`removed` 表示是否实际删除了文件；文件本就不存在时幂等返回 `removed: false`）。 |
+| `GET /api/characters/{character_id}/export` | 导出可移植、可直接再次导入的标准 `.zip` 角色包（始终包含规范化根目录 `manifest.json`，若角色存在合法 `behavior.json` 一并打包；查询参数 `include_assets=true` 默认打包立绘/语音参考等安全素材，设为 `false` 时仅导出元数据；自动过滤系统垃圾文件、密钥与对话记忆，拒绝符号链接越界并限制单包 ≤ 500 文件 / 256 MiB）。 |
 
-> 常见工作流：先调用 `GET` 获取当前生效配置（或内置/默认起点）→ 在编辑器中修改规则 → `PUT` 原子写回并立即在下一轮对话生效；若想放弃自定义配置回到内置/通用默认行为，调用 `DELETE` 即可一键重置。
+> 常见工作流：先调用 `GET` 获取当前生效配置（或内置/默认起点）→ 在编辑器中修改规则 → `PUT` 原子写回并立即在下一轮对话生效；编辑完成后可直接调用 `GET /api/characters/{character_id}/export` 导出 `.zip` 角色包分享或备份，并通过 `POST /api/characters/import` 一键重新导入。若想放弃自定义配置回到内置/通用默认行为，调用 `DELETE` 即可一键重置。
