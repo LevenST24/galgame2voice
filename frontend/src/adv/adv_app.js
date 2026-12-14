@@ -9,6 +9,7 @@ import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
+import { createChoiceOverlay } from './choice_overlay.js';
 import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
@@ -110,15 +111,17 @@ export function mountAdv(dom, deps) {
     clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
     onAdvance: () => action('advance'),
-    onSend: text => canSendNow() && controller.send(text),
+    onSend: text => canSendNow() && (choiceOverlay.clear(), controller.send(text)),
     onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
+      choiceOverlay.clear();
       player.beginPlayerEdit();
       stopStageReplay();
     },
     onAction: (actionName, data) => {
-      if (actionName === 'player_edit') { deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
+      if (actionName === 'player_edit') { choiceOverlay.clear(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
+      if (actionName === 'send') choiceOverlay.clear();
       if (actionName === 'swap_languages') {
         deps.saveSettings?.({ advPrimaryLanguage: data.primary, advSubtitleLanguage: data.subtitle });
         update();
@@ -129,6 +132,9 @@ export function mountAdv(dom, deps) {
   status.type = 'button'; status.className = 'adv-art-status'; status.hidden = true;
   stage.stage.appendChild(status);
   const stageNotice = createStageNotice(stage.stage, { clock });
+  const choiceOverlay = createChoiceOverlay(stage.stage, {
+    onSelect: text => { if (!demoMode && canSendNow()) controller.send(text); },
+  });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,
@@ -209,6 +215,7 @@ export function mountAdv(dom, deps) {
         return;
       }
       textbox.enterInput(options); sprite.suspend();
+      choiceOverlay.flush(!demoMode && !textbox.draft.trim());
     },
     logOnly(line) {
       textbox.logOnly(line);
@@ -706,7 +713,7 @@ export function mountAdv(dom, deps) {
         if (deps.onOpenReadingSettings) deps.onOpenReadingSettings();
         else configPanel.open();
         break;
-      case 'home': if (!demoMode) deps.onHome?.(); break;
+      case 'home': choiceOverlay.clear(); if (!demoMode) deps.onHome?.(); break;
       case 'demo_replay': demoMode?.onReplay?.(); break;
       case 'demo_exit': demoMode?.onExit?.(); break;
       case 'model_status': if (!demoMode) deps.onModelSettings?.(); break;
@@ -716,6 +723,7 @@ export function mountAdv(dom, deps) {
         textbox.swapLanguages(); break;
       case 'new_session': if (!demoMode) deps.onNewSession?.(); break;
       case 'stop':
+        choiceOverlay.clear();
         if (demoMode) {
           demoMode.onExit?.();
           break;
@@ -787,6 +795,10 @@ export function mountAdv(dom, deps) {
   listen(stage.stage, 'keydown', unlockAudio);
   listen(stage.stage, 'touchend', unlockAudio, { capture: true, passive: true });
   listen(stage.stage, 'click', unlockAudio, { capture: true, passive: true });
+  listen(stage.stage, 'keydown', event => {
+    if (!player.hidden && !stage.stage.classList.contains('is-home') && !drawer && !backlog
+      && !externalOverlay && !configPanel?.isOpen && !bgController?.isOpen) choiceOverlay.handleKey(event);
+  });
   // Trap focus in the temporary drawer, including its existing playback controls.
   listen(stage.stage, 'keydown', event => {
     if (!drawer || event.key !== 'Tab') return;
@@ -925,7 +937,7 @@ export function mountAdv(dom, deps) {
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       bgController?.closeBgPanel();
       closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
-      stageNotice.clear();
+      stageNotice.clear(); choiceOverlay.clear();
       textbox.clearAnnouncement();
       textbox.setDraft(drafts.get(session?.id) || '');
     }
@@ -1015,6 +1027,7 @@ export function mountAdv(dom, deps) {
     syncControls();
   }
   function resetInput() {
+    choiceOverlay.clear();
     deps.cancelMic?.();
     liveMessage = null;
     turnLines = [];
@@ -1062,6 +1075,7 @@ export function mountAdv(dom, deps) {
   disposers.push(controller.on('turnstart', event => {
     update();
     if (event.originId !== sessionId) return;
+    choiceOverlay.clear();
     if (demoMode) {
       demoStarted = true;
       textbox.clearDemoEnd();
@@ -1142,14 +1156,21 @@ export function mountAdv(dom, deps) {
         ++affectionRevision; affectionRequest?.abort(); affectionLevel = level;
       }
       if (!demoMode) stageNotice.enqueue(collectTurnStageNotices(event.meta));
+      if (!demoMode && !event.meta?.truncated) choiceOverlay.queue(event.meta?.choices);
+    } else {
+      choiceOverlay.clear();
     }
-    if (!turnId) { if (!demoMode) textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() }); syncControls(); return; }
+    if (!turnId) {
+      if (!demoMode) { textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() }); choiceOverlay.flush(!textbox.draft.trim()); }
+      syncControls(); return;
+    }
     storedTurnId = event.message?.id ?? null;
     const hasContent = msg => Boolean(msg?.content?.trim() || msg?.japanese?.trim() ||
       msg?.lines?.some(l => l.zh?.trim() || l.ja?.trim()));
     const isEmptyDone = kind === 'done' && !hasContent(event.message) && !hasContent(liveMessage);
     liveMessage = null;
     if (isEmptyDone) {
+      choiceOverlay.clear();
       if (failedUser && !failedUser.failed) {
         failedUser.failed = { error: '模型这次没有返回内容。请点「重新发送」再试；仍失败请检查「对话模型」设置。', code: 'empty_reply' };
       }
@@ -1172,6 +1193,7 @@ export function mountAdv(dom, deps) {
       for (const line of turnLines.filter(l => l.index > shownIndex).sort((a, b) => a.index - b.index)) carryPose(line);
     }
     player.settle(turnId, kind === 'done' || keepsReading ? { ok: true } : { kind, error: { message: event.error, code: event.code || event.kind } });
+    if (kind === 'done' && player.state === 'input') choiceOverlay.flush(!demoMode && !textbox.draft.trim());
     if (kind !== 'done' && !keepsReading) stopStageReplay();
     syncControls();
   }));
@@ -1244,7 +1266,7 @@ export function mountAdv(dom, deps) {
   update();
   turnTelemetry.syncTelemetryPerfSummary();
   return {
-    update, player, textbox, sprite, stage, action, configPanel, stageNotice,
+    update, player, textbox, sprite, stage, action, configPanel, stageNotice, choiceOverlay,
     background: bgController.view,
     bgPanel: bgController.panel,
     closeDrawer,
@@ -1255,7 +1277,7 @@ export function mountAdv(dom, deps) {
       bgController?.resetSceneState();
       temporarySkip = false;
       resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
-      stageNotice.clear();
+      stageNotice.clear(); choiceOverlay.clear();
       syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },
@@ -1283,7 +1305,7 @@ export function mountAdv(dom, deps) {
       configPanel.destroy();
       bgController?.dispose();
       spriteTransition.destroy();
-      stageNotice.dispose();
+      stageNotice.dispose(); choiceOverlay.dispose();
       destroyed = true; ++portraitRevision; ++affectionRevision;
       portraitRequest?.abort(); affectionRequest?.abort();
       deps.cancelMic?.();

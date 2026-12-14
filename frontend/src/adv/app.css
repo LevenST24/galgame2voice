@@ -67,6 +67,35 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-stage-notice[data-kind="story_event"] b { color: #93c5fd; }
 .adv-stage-notice[data-kind="easter_egg"] { border-color: #ffc85780; }
 .adv-stage-notice[data-kind="easter_egg"] b { color: var(--warn); }
+.adv-choices {
+  position: absolute;
+  left: 50%;
+  bottom: calc(300 * var(--u));
+  transform: translateX(-50%);
+  z-index: 47;
+  width: min(calc(860 * var(--u)), calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--u));
+}
+.adv-choice-btn {
+  width: 100%;
+  padding: calc(12 * var(--u)) calc(24 * var(--u));
+  border: 1px solid rgba(255, 255, 255, .24);
+  border-radius: calc(14 * var(--u));
+  background: rgba(12, 14, 24, .82);
+  color: #fff;
+  font: 600 max(13px, calc(24 * var(--u)))/1.4 var(--night-sans);
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  transition: border-color .15s, background-color .15s;
+}
+.adv-choice-btn:hover,
+.adv-choice-btn:focus-visible {
+  border-color: var(--night-accent);
+  background: rgba(24, 26, 44, .92);
+  outline: none;
+}
 
 /* Session drawer (inner sidebar styling lives canonically in styles.css) */
 .adv-drawer {
@@ -231,7 +260,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   white-space: pre-wrap;
   word-break: break-word;
 }
-:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button) {
+:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button, .adv-log-fav) {
   padding: calc(5 * var(--u)) calc(16 * var(--u));
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
@@ -242,15 +271,17 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   gap: calc(4 * var(--u));
   transition: all 0.15s;
 }
+.adv-log-fav { padding: calc(5 * var(--u)) calc(12 * var(--u)); }
 .adv-log-more-btn { align-self: center; margin-bottom: calc(8 * var(--u)); }
-:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button):hover:not(:disabled) {
+:is(.adv-log-replay-btn, .adv-log-regenerate-btn, .adv-log-user-recording-btn, .adv-log-more-btn, .adv-log-tools button, .adv-log-fav):hover:not(:disabled) {
   border-color: rgba(255, 255, 255, .45);
   background: rgba(255, 255, 255, .08);
   color: #fff;
 }
 .adv-log-regenerate-btn { border-color: transparent; color: var(--night-text-3); }
 :is(.adv-log-replay-btn, .adv-log-user-recording-btn).is-playing,
-.adv-log-tools button[aria-pressed="true"] {
+.adv-log-tools button[aria-pressed="true"],
+.adv-log-fav[aria-pressed="true"] {
   border-color: var(--night-accent);
   color: var(--night-accent);
   background: rgba(255, 157, 135, .1);

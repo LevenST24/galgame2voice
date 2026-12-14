@@ -8,8 +8,10 @@ import {
   UNSUPPORTED_BEHAVIOR_API_HINT,
   createBehaviorSettings,
   formatKeywordList,
+  formatStoryEventChoices,
   nextUniqueId,
   parseKeywordList,
+  parseStoryEventChoices,
   safeBehaviorFilename,
 } from '../frontend/src/controllers/behavior_settings.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
@@ -836,4 +838,97 @@ test('导出 JSON downloads sanitized pretty UTF-8 draft without backend calls, 
   await settle();
   assert.equal(h.requests.length, requestsAfterOpen);
   assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '5');
+});
+
+test('story_events[].choices guided form round-trips choices, caps at 4x80, and omits empty choices on save', async (t) => {
+  const longChoice = '选'.repeat(95);
+  assert.deepEqual(
+    parseStoryEventChoices(` 留在海边、 去咖啡馆 , 留在海边；${longChoice}，回家，第五项 `),
+    ['留在海边', '去咖啡馆', '选'.repeat(80), '回家'],
+  );
+  assert.equal(formatStoryEventChoices(['留在海边', '去咖啡馆']), '留在海边、去咖啡馆');
+
+  const puts = [];
+  const h = setup(t, {
+    characterId: 35,
+    characterName: '澄川 栞',
+    requestImpl: async (_url, options = {}) => {
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body);
+        puts.push(body);
+        return {
+          character_id: 35,
+          character_name: '澄川 栞',
+          source: 'pack',
+          has_pack_folder: true,
+          writable: true,
+          validation_warning: null,
+          config: body,
+        };
+      }
+      return {
+        character_id: 35,
+        character_name: '澄川 栞',
+        source: 'pack',
+        has_pack_folder: true,
+        writable: true,
+        validation_warning: null,
+        config: sampleConfig({
+          story_events: [
+            {
+              id: 'ev_beach',
+              title: '海边黄昏',
+              min_level: 2,
+              keywords: ['海边'],
+              scene: 'beach',
+              prompt_hint: '询问玩家接下来的安排',
+              choices: ['留在海边看夕阳', '去附近喝杯热茶'],
+              once: true,
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  await h.openDetails();
+  const eventCard = () => h.bodyEl.querySelector('[data-behavior-rule="event"]');
+  const choicesInput = eventCard()?.querySelector('[data-rule-field="choices"]');
+  assert.ok(choicesInput, 'story event card must render choices input');
+  assert.equal(choicesInput.value, '留在海边看夕阳、去附近喝杯热茶');
+
+  // Edit choices and save via PUT
+  choicesInput.value = '牵起她的手, 笑着转移话题、静静看海';
+  choicesInput.dispatchEvent({ type: 'input' });
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  assert.equal(puts.length, 1);
+  assert.deepEqual(puts[0].story_events[0].choices, ['牵起她的手', '笑着转移话题', '静静看海']);
+
+  // Round-trip through JSON mode and back preserves choices
+  h.bodyEl.querySelector('[data-behavior-action="toggle-mode"]').click();
+  const rawJson = JSON.parse(h.bodyEl.querySelector('[data-behavior-field="raw_json"]').value);
+  assert.deepEqual(rawJson.story_events[0].choices, ['牵起她的手', '笑着转移话题', '静静看海']);
+  h.bodyEl.querySelector('[data-behavior-action="toggle-mode"]').click();
+  assert.equal(
+    eventCard()?.querySelector('[data-rule-field="choices"]')?.value,
+    '牵起她的手、笑着转移话题、静静看海',
+  );
+
+  // Clearing choices omits the optional key on save
+  const refreshedChoices = eventCard()?.querySelector('[data-rule-field="choices"]');
+  refreshedChoices.value = '   ';
+  refreshedChoices.dispatchEvent({ type: 'input' });
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  assert.equal(puts.length, 2);
+  assert.equal('choices' in puts[1].story_events[0], false);
+});
+
+test('behavior_settings.js is modularized cleanly below 750 LOC with behavior_schema.js and behavior_sections.js', () => {
+  const settingsSrc = fs.readFileSync(new URL('../frontend/src/controllers/behavior_settings.js', import.meta.url), 'utf8');
+  const loc = settingsSrc.replace(/\r?\n$/, '').split(/\r?\n/).length;
+  assert.ok(loc < 750, `expected behavior_settings.js < 750 LOC, got ${loc}`);
+  assert.equal(fs.existsSync(new URL('../frontend/src/controllers/behavior_schema.js', import.meta.url)), true);
+  assert.equal(fs.existsSync(new URL('../frontend/src/controllers/behavior_sections.js', import.meta.url)), true);
 });

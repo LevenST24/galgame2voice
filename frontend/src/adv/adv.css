@@ -452,7 +452,8 @@
 .adv-quick-menu-strip.is-hidden,
 .adv-quick-menu.is-hidden,
 .adv-stage.is-window-hidden .adv-quick-menu-strip,
-.adv-stage.is-window-hidden .adv-quick-menu {
+.adv-stage.is-window-hidden .adv-quick-menu,
+.adv-stage.is-window-hidden .adv-choices {
   display: none !important;
   opacity: 0 !important;
   pointer-events: none !important;

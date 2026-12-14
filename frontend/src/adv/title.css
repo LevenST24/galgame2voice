@@ -92,7 +92,7 @@
 .adv-stage.is-home .adv-sprite-staging { transform: none !important; }
 .adv-stage .adv-layer-textbox, .adv-stage .adv-layer-quickmenu { transition: opacity 300ms; }
 .adv-stage.is-home .adv-layer-textbox, .adv-stage.is-home .adv-layer-quickmenu,
-.adv-stage.is-home .adv-app-tools, .adv-stage.is-home .adv-art-status, .adv-stage.is-home .adv-stage-notice,
+.adv-stage.is-home .adv-app-tools, .adv-stage.is-home .adv-art-status, .adv-stage.is-home .adv-stage-notice, .adv-stage.is-home .adv-choices,
 .adv-stage.is-home .adv-layer-overlay > :not(.adv-title-screen):not(.adv-config-overlay) { opacity: 0; visibility: hidden; pointer-events: none; }
 .adv-stage:not(.is-home) .adv-layer-quickmenu,
 .adv-stage:not(.is-home) .adv-layer-quickmenu * { visibility: visible; }

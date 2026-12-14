@@ -246,7 +246,7 @@ function decideAction(event, context) {
       if (typeof t.closest === 'function') {
         if (t.closest('input, textarea, [contenteditable="true"], .adv-player-input-wrap')) return null;
         if (t.closest('.adv-quick-menu, .adv-quick-menu-strip, .adv-layer-quickmenu')) return null;
-        if (t.closest('.adv-error-actions, .adv-demo-end, .adv-demo-end-actions')) return null;
+        if (t.closest('.adv-error-actions, .adv-demo-end, .adv-demo-end-actions, .adv-choices')) return null;
         if (t.closest('.adv-shell') && !t.closest('.adv-stage')) return null;
       }
       if (t.classList?.contains?.('adv-shell')) return null;
