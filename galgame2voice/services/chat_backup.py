@@ -124,8 +124,9 @@ def _parse_datetime(value: str | None) -> datetime | None:
     cleaned = value.strip()
     if not cleaned or len(cleaned) > _MAX_TIMESTAMP_LEN or "\x00" in cleaned:
         return None
+    normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith(("Z", "z")) else cleaned
     try:
-        dt = datetime.fromisoformat(cleaned)
+        dt = datetime.fromisoformat(normalized)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt
