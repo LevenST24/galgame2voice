@@ -13,16 +13,16 @@ const EXPECTED_CORE_FILES = [
     'portrait_cache', 'quick_menu', 'replay', 'settings', 'shortcuts', 'sprite', 'sprite_fx', 'stage', 'staging', 'textbox',
     'title', 'title_hook', 'transitions'].map(name => `src/adv/${name}.js`),
   ...['ai', 'api', 'audio_player', 'audio_request', 'auth', 'cache', 'chat_backup'].map(name => `src/${name}.js`),
-  ...['audio_player_ui', 'config_recovery', 'engine_directory', 'engine_recovery', 'engine_settings', 'global_settings',
+  ...['audio_player_ui', 'character_import_ui', 'config_recovery', 'engine_directory', 'engine_recovery', 'engine_settings', 'global_settings',
     'line_audio_recovery', 'memory_settings', 'provider_recovery', 'provider_settings', 'session_backup', 'settings_center',
-    'settings_draft_store', 'telemetry_settings', 'turn_reply_identity', 'update_manager', 'voice_settings']
+    'settings_draft_store', 'telemetry_settings', 'turn_reply_identity', 'update_manager', 'voice_catalog', 'voice_custom', 'voice_settings']
     .map(name => `src/controllers/${name}.js`),
   ...['conversation', 'main', 'model_badge', 'request', 'session_api', 'session_data', 'settings', 'settings_ui',
     'sprite_state', 'store', 'tar_pack', 'ui', 'voice'].map(name => `src/${name}.js`),
 ];
 
-test('frontend/jsconfig.json enables checkJs + noEmit and covers all 60 checked modules with // @ts-check', () => {
-  assert.equal(EXPECTED_CORE_FILES.length, 60);
+test('frontend/jsconfig.json enables checkJs + noEmit and covers all 63 checked modules with // @ts-check', () => {
+  assert.equal(EXPECTED_CORE_FILES.length, 63);
   assert.equal(fs.existsSync(JSCONFIG_PATH), true, 'frontend/jsconfig.json must exist');
   const jsconfig = JSON.parse(fs.readFileSync(JSCONFIG_PATH, 'utf8'));
   assert.equal(jsconfig?.compilerOptions?.checkJs, true);

@@ -249,6 +249,8 @@ export function mountAdv(dom, deps) {
     },
     stop(options) { ++voiceSequence; audio.stopLine(destroyed ? { fadeMs: 0 } : options); textbox.setVoice({ active: false }); sprite.stopLipSync(); },
     progress: () => audio.lineProgress?.() ?? null,
+    prefetchAudio: (url, options) => audio.prefetchAudio?.(url, options),
+    cancelPrefetch: () => audio.cancelPrefetch?.(),
   };
   // 去设置 on a failed reply, in the textbox and in LOG: model errors and endpoint connection failures open 对话模型.
   const openErrorSettings = error => {
