@@ -19,7 +19,7 @@ characters/
    - 角色包内存在合法的 `behavior.json` → 使用该配置。
    - `behavior.json` 缺失 → 使用干净的通用默认行为（仅保留通用夸奖词，不混入其他角色设定）。
    - `behavior.json` 畸形、超出体积上限或字段不合法 → 运行时记录警告并安全回退到通用默认行为；网页端导入角色包时会跳过无效的 `behavior.json` 并提示警告，不影响角色包其余内容正常使用。
-2. **热重载**：修改已安装角色包里的 `behavior.json` 后，在「设置中心 → 角色与会话」点击**「扫描」**（或调用 `POST /api/characters/rescan`），行为配置缓存会立即清空并生效，无需重启程序。
+2. **热重载**：修改已安装角色包里的 `behavior.json` 后，在「设置中心 → 角色与会话」点击**「扫描」**（或调用 `POST /api/characters/rescan`），行为配置缓存会立即清空并生效，无需重启程序；通过应用内编辑器或下方 REST API 保存/重置时也会自动清空缓存并立即生效。
 3. **文件编码与体积限制**：
    - 必须为 JSON 对象（`{ ... }`），推荐使用 **UTF-8** 编码。
    - 单文件大小上限 **512 KiB**（`524288` 字节），不得为符号链接或越界路径。
@@ -247,3 +247,17 @@ python scripts/tools/character_packager.py install dist/sumikawa_shiori.zip --ta
   ]
 }
 ```
+
+---
+
+## 六、应用内编辑与 REST API
+
+除手动编辑文件外，已关联本地角色包的角色还支持通过应用内行为编辑器或以下 REST API 直接读取、原子保存与重置 `behavior.json`（无需重启服务或手动重新扫描）：
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /api/characters/{character_id}/behavior` | 读取角色当前生效的行为配置、来源（`pack` / `builtin_natsume` / `default`）、是否关联可写本地角色包（`has_pack_folder` / `writable`）以及磁盘校验警告（`validation_warning`）。若磁盘上的 `behavior.json` 损坏或校验失败，会安全回退为默认配置并在 `validation_warning` 中返回原因。 |
+| `PUT /api/characters/{character_id}/behavior` | 提交完整的 `CharacterBehaviorConfig` JSON 请求体，经严格类型与 512 KiB 体积上限校验后原子写入角色包根目录的 `behavior.json` 并立即刷新缓存；未关联本地角色包的纯自建音色会返回 `400`，字段或安全校验失败返回 `422`。 |
+| `DELETE /api/characters/{character_id}/behavior` | 删除角色包根目录的 `behavior.json`、立即刷新缓存并返回重置后的回退配置（`removed` 表示是否实际删除了文件；文件本就不存在时幂等返回 `removed: false`）。 |
+
+> 常见工作流：先调用 `GET` 获取当前生效配置（或内置/默认起点）→ 在编辑器中修改规则 → `PUT` 原子写回并立即在下一轮对话生效；若想放弃自定义配置回到内置/通用默认行为，调用 `DELETE` 即可一键重置。
