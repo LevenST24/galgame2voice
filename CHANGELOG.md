@@ -6,6 +6,18 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-14
+### Added
+- 对话 SSE `done` 事件新增本轮实时陪伴里程碑与剧情事件推送：在同一好感事务内（零额外数据库查询）填充 `done.affection.new_milestones`（`[{id, title, level}]`），并在正常完成轮次推送命中的声明式剧情事件 `story_event`（`{id, title}`，未触发或回复撤回时省略，完整保留 `once=True` 去重语义）。
+- ADV 舞台新增非阻塞视觉小说事件通知条（`stage_notice.js`）：实时以自动排队与淡出动效展示本轮好感提升、解锁里程碑、触发彩蛋与剧情事件，不阻断输入操作且不影响离线演示模式。
+- 对话记录（LOG）新增交互式搜索与筛选工具栏（`#advLogSearch`、「全部 / 仅角色 / 有语音」筛选胶囊、命中计数与空结果提示，按 `Esc` 优先清空检索词），同时覆盖结构化分句与旧版记录并完整保留单句重播与音频修复。
+- 「设置中心 → 长期记忆」角色行为包编辑器新增一键本地「导出 JSON」与「导入 JSON」（含 512 KiB 大小校验）能力，并修复提交保存期间切换页签后 `busy` 状态未重置的问题。
+- 视觉回归抓取脚本 `scripts/capture_visual_scenes.py` 新增确定性 DOM 布局与几何审计（`evaluate_scene_layout_metrics`、`LAYOUT_PROBE_JS`、`capture_manifest.json` `layout_audit` 及 `--fail-on-layout-issues`），15/15 场景×视口真实截图零布局异常通过。
+
+### Changed
+- 模块化拆分 `galgame2voice/services/gpt_sovits_client.py`（1,462 行精简至 799 行），抽出零循环依赖的 `gpt_sovits_errors.py`、`gpt_sovits_payload.py` 与 `gpt_sovits_switching.py`，保持 100% 向后兼容的重导出及子类/测试钩子。
+- 模块化拆分 `frontend/src/main.js`（1,548 行精简至 1,245 行），抽出独立会话同步模块 `frontend/src/session_sync.js`；全部 68 个前端类型检查模块通过 `tsc` 零报错，构建后 CSS 体积控制在 84,732 B（139/139 前端测试文件全绿）。
+
 ## [3.6.0] - 2026-12-14
 ### Added
 - 新增角色行为包读取、保存与重置 API：`GET` / `PUT` / `DELETE /api/characters/{character_id}/behavior` 支持查看当前生效配置来源（`pack` / `builtin_natsume` / `default`）及校验警告 `validation_warning`，保存时严格校验并以临时文件 + fsync + 原子替换写入 `behavior.json`（512 KiB 大小上限，拦截软链接、路径越界与大小写歧义文件，统一规范为小写 `behavior.json`），保存或重置后立即刷新缓存；非角色包的同名自定义音色返回 400 隔离处理，并同步更新中文创作指南 `docs/guides/character-behavior-pack.md`。
@@ -675,7 +687,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...HEAD
+[3.7.0]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/LevenST24/galgame2voice/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/LevenST24/galgame2voice/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/LevenST24/galgame2voice/compare/v3.3.0...v3.4.0
