@@ -25,7 +25,6 @@ from galgame2voice.database.models import MessageCreate, VoiceProfileCreate
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.routers import chat, voice
 from galgame2voice.routers.chat import get_chat_service, set_chat_service
-from galgame2voice.services.audio_artifacts import REPAIR_AUDIO_PREFIX
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.services.tts_scheduler import TtsScheduler
@@ -128,8 +127,9 @@ async def test_turn_reply_repair_roundtrip_business_contract(tmp_path, monkeypat
 
     async def fake_engine_synthesize(text, options=None):
         options = options or {}
-        # Chat stream generation keeps the voice pending until cancelled.
-        if options.get("_priority", 1) > 0 and options.get("filename_prefix") != REPAIR_AUDIO_PREFIX:
+        # Chat stream synthesis (including HIGH-priority lead lines, _priority=0) runs before
+        # /__test/release-cleanup and stays pending until cancelled; explicit repair runs after release.
+        if not release_cleanup.is_set():
             await asyncio.wait_for(chat_tts_hang.wait(), timeout=10.0)
         return create_pcm_wav(200)
 

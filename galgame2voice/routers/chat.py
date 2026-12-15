@@ -299,6 +299,32 @@ class SessionRenameRequest(BaseModel):
         return trimmed
 
 
+class SessionForkRequest(BaseModel):
+    """Request payload for branching an existing chat session from an optional message anchor."""
+
+    up_to_message_id: int | None = Field(
+        default=None,
+        ge=1,
+        description="Copy messages up to and including this server message ID (omit to copy entire session)",
+    )
+    title: str | None = Field(
+        default=None,
+        description="Optional custom title for the forked session (1-120 trimmed characters)",
+    )
+
+    @field_validator("title")
+    @classmethod
+    def _validate_optional_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Session title cannot be empty or whitespace")
+        if len(trimmed) > SESSION_TITLE_MAX_LENGTH:
+            raise ValueError(f"Session title cannot exceed {SESSION_TITLE_MAX_LENGTH} characters")
+        return trimmed
+
+
 ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx"})
 _ALLOWED_ACT_MOTIONS = frozenset(MOTIONS)
 _ALLOWED_ACT_MOVES = frozenset(MOVES)
@@ -609,6 +635,35 @@ async def rename_chat_session(session_id: str, req: SessionRenameRequest) -> dic
     return updated
 
 
+@router.post("/api/chat/sessions/{session_id}/fork", summary="Fork a conversation session into a new branch")
+async def fork_chat_session(
+    session_id: str,
+    req: SessionForkRequest | None = None,
+) -> dict[str, Any]:
+    """Creates a new branch session copying settings and messages up to an optional anchor message."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    payload = req or SessionForkRequest()
+    async with get_db() as conn:
+        try:
+            result = await crud.fork_session(
+                conn,
+                clean_id,
+                up_to_message_id=payload.up_to_message_id,
+                title=payload.title,
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from None
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{clean_id}' not found",
+        )
+    return result
+
+
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")
 async def delete_chat_session_by_id(session_id: str) -> dict[str, Any]:
     """
@@ -652,9 +707,11 @@ async def get_turn_reply(
     # Read before the lookup: a turn that ends in between has already committed its reply.
     in_progress = turn_in_progress(db_path, clean_session_id)
     try:
-        async with aiosqlite.connect(db_path, timeout=0.0) as conn:
+        async with aiosqlite.connect(db_path, timeout=0.05) as conn:
             conn.row_factory = aiosqlite.Row
-            await conn.execute("PRAGMA busy_timeout = 0;")
+            # Brief 50ms busy window avoids spurious 'unavailable' during normal WAL commits,
+            # while still failing fast under sustained exclusive locks.
+            await conn.execute("PRAGMA busy_timeout = 50;")
             result = await crud.lookup_turn_reply(conn, clean_session_id, user_message_id)
         if result["status"] == "pending" and not in_progress:
             result["status"] = "unanswered"
