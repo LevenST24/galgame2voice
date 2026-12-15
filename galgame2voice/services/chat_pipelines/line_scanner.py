@@ -10,8 +10,9 @@ import re
 from typing import Any
 
 from .line_json_repair import (
-    _step_string_char, loads_line_json as loads_line_json,
-    recover_open_line_elem, repair_line_quotes as repair_line_quotes, try_parse_complete_line_elem,
+    _has_unmatched_array_close as _has_unmatched_array_close, _parses_as_line as _parses_as_line,
+    _step_string_char, loads_line_json as loads_line_json, recover_open_line_elem,
+    repair_line_quotes as repair_line_quotes, try_parse_complete_line_elem,
 )
 from .line_validation import (
     EMOTIONS as EMOTIONS, FX as FX, MOTIONS as MOTIONS, MOVES as MOVES,
