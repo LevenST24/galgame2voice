@@ -32,6 +32,7 @@
     "src/adv/graphemes.js",
     "src/adv/line_favorites.js",
     "src/adv/line_player.js",
+    "src/adv/line_player_audio.js",
     "src/adv/paginate.js",
     "src/adv/portrait_cache.js",
     "src/adv/quick_menu.js",

@@ -3,7 +3,15 @@
  * line_player.js - DOM-free line state machine for the visual-novel (ADV) UI.
  */
 
-import { countGraphemes, countAutoGraphemes } from './graphemes.js';
+import { countGraphemes } from './graphemes.js';
+import {
+  computeAutoDelayMs,
+  computePageGraphemes,
+  createLineAudioChannel,
+  isAudioPlayable,
+  resolvePagesForLine,
+  resolveRepaginatedPage,
+} from './line_player_audio.js';
 
 export const DEFAULT_SETTINGS = {
   revealMsPerGrapheme: 30,
@@ -17,9 +25,6 @@ export const DEFAULT_SETTINGS = {
   skipIntervalMs: 80,
   primary: 'zh', // 'zh' | 'ja'
 };
-
-/** How often a page of a voiced line checks whether the voice has reached the next page. */
-const FOLLOW_POLL_MS = 100;
 
 /** States where the stage is showing or about to show a line of the current turn. */
 const PRESENTING_STATES = new Set(['waiting_line', 'waiting_audio', 'revealing', 'waiting_advance']);
@@ -50,18 +55,18 @@ export function createLinePlayer({
   let currentTurnId = null;
   let currentIndex = null;
   let page = 0;
+  /** @type {string[]} */
   let pages = [];
   /** @type {number[]} */
   let pageCumulativeGraphemes = [];
   let totalPageGraphemes = 0;
+  /** @type {any[]} */
   let lines = [];
   const lineAudio = new Map(); // index -> { status, chunks }
   let turnSettled = false;
   let isPlayerEditing = false;
   // The server said the reply text is final and only voice is still being made.
   let textDone = false;
-  let voicePlaying = false;
-  let voiceEnded = false;
   /** @type {false | 'manual' | 'auto'} who asked to advance once the voice ends */
   let pendingAdvance = false;
   let suspendedFrom = null;
@@ -73,14 +78,6 @@ export function createLinePlayer({
   // The current line's first voice arrived while an overlay held its shown text.
   let heldVoice = false;
 
-  // Track play calls with unique token to avoid stale voice promise resolutions
-  let playSequence = 0;
-  let currentVoiceToken = null;
-  /** @type {AbortController | null} */
-  let prefetchController = null;
-  /** @type {Set<string>} */
-  const prefetchedUrls = new Set();
-
   let auto = false;
   let skip = false;
   let hidden = false;
@@ -90,31 +87,88 @@ export function createLinePlayer({
   let audioWaitTimerId = null;
   let autoTimerId = null;
   let skipTimerId = null;
-  let followTimerId = null;
 
   // Event listeners
   const listeners = new Map();
 
+  const audioChannel = createLineAudioChannel({
+    clock,
+    voice,
+    getContext: () => ({
+      turnId: currentTurnId,
+      currentIndex,
+      state,
+      settings,
+      skip,
+      hidden,
+      isPlayerEditing,
+      replaying,
+      page,
+      pageCount: pages.length,
+      pageCumulativeGraphemes,
+      totalPageGraphemes,
+      lineAudio,
+    }),
+    onFollowReached: () => {
+      if (replaying) showPage(page + 1);
+      else if (state === 'waiting_advance') advance();
+    },
+    onVoiceEnd: (result) => {
+      // Download/decode or AudioContext activation can fail before playback starts.
+      // Text must remain accessible even when there was no start notification.
+      const wasWaitingAudio = state === 'waiting_audio';
+      if (wasWaitingAudio) revealPage(page);
+
+      if (pendingAdvance) {
+        pendingAdvance = false;
+        advance();
+        return;
+      }
+
+      if (result === 'ended' && !hidden && !skip && settings.voiceEnabled && page < pages.length - 1) {
+        audioChannel.voiceEnded = true;
+        if (!wasWaitingAudio && state === 'waiting_advance') {
+          advance();
+        }
+        if (page < pages.length - 1) {
+          audioChannel.followVoice();
+        } else {
+          audioChannel.voiceEnded = false;
+        }
+      }
+
+      if (auto && !hidden && state === 'waiting_advance' && autoTimerId === null
+        && settings.autoMode === 'voice-priority') {
+        startAutoTimer();
+      }
+    },
+  });
+
   function on(event, fn) {
-    if (!listeners.has(event)) {
-      listeners.set(event, new Set());
-    }
+    if (!listeners.has(event)) listeners.set(event, new Set());
     listeners.get(event).add(fn);
-    return () => {
-      listeners.get(event)?.delete(fn);
-    };
+    return () => { listeners.get(event)?.delete(fn); };
   }
 
   function emit(event, ...args) {
     const set = listeners.get(event);
     if (!set) return;
     for (const fn of Array.from(set)) {
-      try {
-        fn(...args);
-      } catch (err) {
-        console.error(err);
-      }
+      try { fn(...args); } catch (err) { console.error(err); }
     }
+  }
+
+  function clearTimer(id) {
+    if (id !== null) clock.clearTimeout(id);
+    return null;
+  }
+
+  function clearAllTimers() {
+    revealTimerId = clearTimer(revealTimerId);
+    audioWaitTimerId = clearTimer(audioWaitTimerId);
+    autoTimerId = clearTimer(autoTimerId);
+    skipTimerId = clearTimer(skipTimerId);
+    audioChannel.clearFollowTimer();
   }
 
   function changeState(newState) {
@@ -127,194 +181,11 @@ export function createLinePlayer({
     emit('state', newState);
   }
 
-  function clearAllTimers() {
-    if (revealTimerId !== null) {
-      clock.clearTimeout(revealTimerId);
-      revealTimerId = null;
-    }
-    if (audioWaitTimerId !== null) {
-      clock.clearTimeout(audioWaitTimerId);
-      audioWaitTimerId = null;
-    }
-    if (autoTimerId !== null) {
-      clock.clearTimeout(autoTimerId);
-      autoTimerId = null;
-    }
-    if (skipTimerId !== null) {
-      clock.clearTimeout(skipTimerId);
-      skipTimerId = null;
-    }
-    clearFollowTimer();
-  }
-
-  function clearFollowTimer() {
-    if (followTimerId !== null) {
-      clock.clearTimeout(followTimerId);
-      followTimerId = null;
-    }
-  }
-
   function setPages(nextPages) {
     pages = nextPages;
-    pageCumulativeGraphemes = new Array(pages.length);
-    let cumulative = 0;
-    for (let i = 0; i < pages.length; i++) {
-      cumulative += countGraphemes(pages[i] ?? '');
-      pageCumulativeGraphemes[i] = cumulative;
-    }
-    totalPageGraphemes = cumulative;
-  }
-
-  function getPagesForLine(line) {
-    const primaryField = settings.primary || 'zh';
-    const selected = line?.[primaryField] || '';
-    const primaryText = selected.trim() ? selected : (line?.[primaryField === 'zh' ? 'ja' : 'zh'] || '');
-    let result = paginate(line, primaryText);
-    if (!Array.isArray(result) || result.length === 0) {
-      result = [primaryText];
-    }
-    return result;
-  }
-
-  function isAudioPlayable(status, chunks) {
-    return (status === 'ready' || status === 'failed') && Array.isArray(chunks) && chunks.length > 0;
-  }
-
-  function extractChunkUrls(chunks) {
-    if (!Array.isArray(chunks)) return [];
-    /** @type {string[]} */
-    const urls = [];
-    for (const c of chunks) {
-      const u = typeof c === 'string' ? c : (c?.audio_url || c?.url || '');
-      if (u) urls.push(u);
-    }
-    return urls;
-  }
-
-  function clearPrefetch() {
-    if (prefetchController) {
-      prefetchController.abort();
-      prefetchController = null;
-    }
-    prefetchedUrls.clear();
-    voice?.cancelPrefetch?.();
-  }
-
-  function maybePrefetchNextAudio() {
-    const prefetchFn = typeof voice?.prefetchAudio === 'function'
-      ? voice.prefetchAudio.bind(voice)
-      : (typeof voice?.prefetch === 'function' ? voice.prefetch.bind(voice) : null);
-    if (!prefetchFn || !settings.voiceEnabled || skip || hidden || isPlayerEditing) return;
-    if (currentIndex === null) return;
-    if (!voicePlaying && state !== 'revealing' && state !== 'waiting_advance') return;
-    const nextAudio = lineAudio.get(currentIndex + 1);
-    if (!nextAudio || nextAudio.status !== 'ready') return;
-    const urls = extractChunkUrls(nextAudio.chunks);
-    if (!urls.length) return;
-    if (!prefetchController || prefetchController.signal.aborted) {
-      prefetchController = new AbortController();
-    }
-    const { signal } = prefetchController;
-    for (const url of urls) {
-      if (prefetchedUrls.has(url)) continue;
-      prefetchedUrls.add(url);
-      try {
-        Promise.resolve(prefetchFn(url, { signal })).catch(() => {});
-      } catch (_) {}
-    }
-  }
-
-  function playVoice(lineIndex, chunks, onStart) {
-    playSequence++;
-    const token = {
-      turnId: currentTurnId,
-      lineIndex,
-      seq: playSequence,
-    };
-    currentVoiceToken = token;
-    voicePlaying = true;
-    voiceEnded = false;
-    followVoice();
-    maybePrefetchNextAudio();
-
-    let playPromise;
-    try {
-      playPromise = Promise.resolve(voice?.play?.(lineIndex, chunks || [], { onStart: () => {
-        if (currentVoiceToken === token) onStart?.();
-      } }));
-    } catch (err) {
-      playPromise = Promise.reject(err);
-    }
-    playPromise
-      .then((result) => {
-        onVoiceEnd(token, result);
-      })
-      .catch(() => {
-        onVoiceEnd(token, 'failed');
-      });
-  }
-
-  // A line wider than the text window is split into pages, but its voice is one
-  // recording. While it plays, turn to the next page once the voice has played
-  // that page's share of the text, so nobody has to click to keep up with it.
-  function followVoice() {
-    clearFollowTimer();
-    if (skip || hidden || page >= pages.length - 1) return;
-    if (!voiceEnded && (!(voicePlaying || replaying) || typeof voice?.progress !== 'function')) return;
-    followTimerId = clock.setTimeout(() => {
-      followTimerId = null;
-      if (skip || hidden || page >= pages.length - 1 || (!voicePlaying && !replaying && !voiceEnded)) return;
-      const heard = voiceEnded ? 1 : voice.progress();
-      const before = pageCumulativeGraphemes[page] ?? 0;
-      const reached = typeof heard === 'number' && heard * totalPageGraphemes >= before;
-      if (reached && replaying) showPage(page + 1);
-      else if (reached && state === 'waiting_advance') advance();
-      if (page >= pages.length - 1) voiceEnded = false;
-      followVoice();
-    }, FOLLOW_POLL_MS);
-  }
-
-  function onVoiceEnd(token, result) {
-    if (
-      !currentVoiceToken ||
-      currentVoiceToken.turnId !== token.turnId ||
-      currentVoiceToken.lineIndex !== token.lineIndex ||
-      currentVoiceToken.seq !== token.seq
-    ) {
-      // Stale resolution from superseded or stopped playback
-      return;
-    }
-    currentVoiceToken = null;
-    voicePlaying = false;
-    clearFollowTimer();
-
-    // Download/decode or AudioContext activation can fail before playback starts.
-    // Text must remain accessible even when there was no start notification.
-    const wasWaitingAudio = state === 'waiting_audio';
-    if (wasWaitingAudio) revealPage(page);
-
-    if (pendingAdvance) {
-      pendingAdvance = false;
-      advance();
-      return;
-    }
-
-    if (result === 'ended' && !hidden && !skip && settings.voiceEnabled && page < pages.length - 1) {
-      voiceEnded = true;
-      if (!wasWaitingAudio && state === 'waiting_advance') {
-        advance();
-      }
-      if (page < pages.length - 1) {
-        followVoice();
-      } else {
-        voiceEnded = false;
-      }
-    }
-
-    if (auto && !hidden && state === 'waiting_advance' && autoTimerId === null
-      && settings.autoMode === 'voice-priority') {
-      startAutoTimer();
-    }
+    const stats = computePageGraphemes(pages);
+    pageCumulativeGraphemes = stats.cumulative;
+    totalPageGraphemes = stats.total;
   }
 
   function playAndReveal(index, chunks, pageIndex = 0) {
@@ -322,11 +193,11 @@ export function createLinePlayer({
     // shows it as soon as playable audio is known, however long decoding takes.
     if (voice?.supportsStartNotification === true && settings.autoMode === 'voice-priority') {
       changeState('waiting_audio');
-      playVoice(index, chunks, () => {
+      audioChannel.playVoice(index, chunks, () => {
         if (state === 'waiting_audio') revealPage(pageIndex);
       });
     } else {
-      playVoice(index, chunks);
+      audioChannel.playVoice(index, chunks);
       revealPage(pageIndex);
     }
   }
@@ -335,11 +206,10 @@ export function createLinePlayer({
     currentIndex = index;
     page = 0;
     heldVoice = false;
-    voiceEnded = false;
     pendingAdvance = false;
-    clearFollowTimer();
+    audioChannel.resetVoiceEnded();
     const line = lines[index];
-    setPages(getPagesForLine(line));
+    setPages(resolvePagesForLine(line, settings, paginate));
 
     const skipping = !!skip;
     const reducedMotion = !!settings.reducedMotion;
@@ -359,7 +229,7 @@ export function createLinePlayer({
       } else {
         // skipped, or failed without playable chunks: reveal immediately
         revealPage(0);
-        maybePrefetchNextAudio();
+        audioChannel.maybePrefetchNextAudio();
       }
     } else {
       waitForAudio();
@@ -387,10 +257,7 @@ export function createLinePlayer({
     page = pageIndex;
     const pageText = pages[pageIndex] ?? '';
     const pageCount = pages.length;
-    if (pageIndex >= pageCount - 1) {
-      voiceEnded = false;
-      clearFollowTimer();
-    }
+    if (pageIndex >= pageCount - 1) audioChannel.resetVoiceEnded();
 
     render?.glyph?.(false);
 
@@ -427,29 +294,17 @@ export function createLinePlayer({
   }
 
   function onRevealComplete() {
-    if (revealTimerId !== null) {
-      clock.clearTimeout(revealTimerId);
-      revealTimerId = null;
-    }
-    if (!skip) {
-      render?.glyph?.(true);
-    }
-    if (auto && !hidden && state !== 'suspended') {
-      startAutoTimer();
-    }
+    revealTimerId = clearTimer(revealTimerId);
+    if (!skip) render?.glyph?.(true);
+    if (auto && !hidden && state !== 'suspended') startAutoTimer();
   }
 
   function startAutoTimer() {
-    if (autoTimerId !== null) {
-      clock.clearTimeout(autoTimerId);
-      autoTimerId = null;
-    }
-    if (!auto || hidden || state === 'suspended' || state === 'error' || state === 'input') {
-      return;
-    }
+    autoTimerId = clearTimer(autoTimerId);
+    if (!auto || hidden || state === 'suspended' || state === 'error' || state === 'input') return;
 
     const isFinalPage = page === pages.length - 1;
-    if (settings.autoMode === 'voice-priority' && voicePlaying
+    if (settings.autoMode === 'voice-priority' && audioChannel.voicePlaying
       && (isFinalPage || typeof voice?.progress === 'function')) {
       // In voice-priority mode the final page's delay starts after the voice
       // ends, and earlier pages turn when the voice reaches them (followVoice).
@@ -462,27 +317,30 @@ export function createLinePlayer({
       return;
     }
 
-    const pageText = pages[page] ?? '';
-    const count = countAutoGraphemes(pageText);
-    const D = Math.min(6000, Math.max(1200, settings.autoBaseMs + settings.autoPerCharMs * count));
-
+    const delayMs = computeAutoDelayMs(pages[page] ?? '', settings);
     autoTimerId = clock.setTimeout(() => {
       autoTimerId = null;
       advance(true);
-    }, D);
+    }, delayMs);
   }
 
   function scheduleSkipAdvance() {
-    if (skipTimerId !== null) {
-      clock.clearTimeout(skipTimerId);
-      skipTimerId = null;
-    }
+    skipTimerId = clearTimer(skipTimerId);
     if (!skip) return;
-
     skipTimerId = clock.setTimeout(() => {
       skipTimerId = null;
       advance();
     }, settings.skipIntervalMs);
+  }
+
+  function enterInputReady() {
+    if (skip) {
+      skip = false;
+      skipTimerId = clearTimer(skipTimerId);
+    }
+    changeState('input');
+    render?.enterInput?.({ canSend: true });
+    emit('input', { canSend: true });
   }
 
   function moveToNextLine() {
@@ -490,25 +348,13 @@ export function createLinePlayer({
     const nextIndex = currentIndex + 1;
     if (lines[nextIndex]) {
       activateLine(nextIndex);
+    } else if (turnSettled) {
+      enterInputReady();
+    } else if (textDone) {
+      enterVoiceTail();
     } else {
-      // Out of lines
-      if (turnSettled) {
-        if (skip) {
-          skip = false;
-          if (skipTimerId !== null) {
-            clock.clearTimeout(skipTimerId);
-            skipTimerId = null;
-          }
-        }
-        changeState('input');
-        render?.enterInput?.({ canSend: true });
-        emit('input', { canSend: true });
-      } else if (textDone) {
-        enterVoiceTail();
-      } else {
-        changeState('waiting_line');
-        render?.thinking?.(true);
-      }
+      changeState('waiting_line');
+      render?.thinking?.(true);
     }
   }
 
@@ -539,109 +385,68 @@ export function createLinePlayer({
   }
 
   function advance(fromAuto = false) {
-    if (state === 'error' || state === 'input' || state === 'idle' || state === 'suspended') {
+    if (state === 'error' || state === 'input' || state === 'idle' || state === 'suspended' || state === 'waiting_line') {
       return;
     }
-
-    if (state === 'waiting_line') {
-      return;
-    }
-
     if (state === 'waiting_audio') {
-      if (audioWaitTimerId !== null) {
-        clock.clearTimeout(audioWaitTimerId);
-        audioWaitTimerId = null;
-      }
+      audioWaitTimerId = clearTimer(audioWaitTimerId);
       revealPage(0);
       return;
     }
-
     if (state === 'revealing') {
-      if (revealTimerId !== null) {
-        clock.clearTimeout(revealTimerId);
-        revealTimerId = null;
-      }
+      revealTimerId = clearTimer(revealTimerId);
       render?.completeReveal?.();
       changeState('waiting_advance');
       onRevealComplete();
       return;
     }
-
     if (state === 'waiting_advance') {
-      if (autoTimerId !== null) {
-        clock.clearTimeout(autoTimerId);
-        autoTimerId = null;
-      }
-
+      autoTimerId = clearTimer(autoTimerId);
       if (page < pages.length - 1) {
         revealPage(page + 1);
         return;
       }
-
       // Final page: moving to next line
-      if (voicePlaying && !skip) {
+      if (audioChannel.voicePlaying && !skip) {
         if (settings.interruptVoice) {
-          currentVoiceToken = null;
-          voicePlaying = false;
           const hasNextLine = Boolean(lines[currentIndex + 1]);
-          voice?.stop?.(hasNextLine ? { fadeMs: 40, keepPrefetch: true } : { fadeMs: 40 });
+          audioChannel.stopVoice(hasNextLine ? { fadeMs: 40, keepPrefetch: true } : { fadeMs: 40 });
         } else {
           pendingAdvance = pendingAdvance === 'manual' || !fromAuto ? 'manual' : 'auto';
           return;
         }
       }
-
       moveToNextLine();
     }
   }
 
-  function setAuto(on) {
-    const next = !!on;
+  function setAuto(onFlag) {
+    const next = !!onFlag;
     if (auto === next) return;
     auto = next;
     if (auto) {
-      if (skip) {
-        setSkip(false);
-      }
-      if (state === 'waiting_advance' && !hidden) {
-        startAutoTimer();
-      }
+      if (skip) setSkip(false);
+      if (state === 'waiting_advance' && !hidden) startAutoTimer();
     } else {
-      if (autoTimerId !== null) {
-        clock.clearTimeout(autoTimerId);
-        autoTimerId = null;
-      }
+      autoTimerId = clearTimer(autoTimerId);
       if (pendingAdvance === 'auto') pendingAdvance = false;
     }
   }
 
-  function setSkip(on) {
-    const next = !!on;
+  function setSkip(onFlag) {
+    const next = !!onFlag;
     if (skip === next || (next && hidden)) return;
     skip = next;
     if (skip) {
-      if (auto) {
-        setAuto(false);
-      }
-      voiceEnded = false;
-      clearFollowTimer();
-      clearPrefetch();
-      if (voicePlaying) {
-        currentVoiceToken = null;
-        voicePlaying = false;
-        voice?.stop?.({ fadeMs: 40 });
-      }
+      if (auto) setAuto(false);
+      audioChannel.resetVoiceEnded();
+      audioChannel.clearPrefetch();
+      audioChannel.stopVoice({ fadeMs: 40 });
       if (state === 'waiting_audio') {
-        if (audioWaitTimerId !== null) {
-          clock.clearTimeout(audioWaitTimerId);
-          audioWaitTimerId = null;
-        }
+        audioWaitTimerId = clearTimer(audioWaitTimerId);
         revealPage(page);
       } else if (state === 'revealing') {
-        if (revealTimerId !== null) {
-          clock.clearTimeout(revealTimerId);
-          revealTimerId = null;
-        }
+        revealTimerId = clearTimer(revealTimerId);
         render?.completeReveal?.();
         changeState('waiting_advance');
         scheduleSkipAdvance();
@@ -649,15 +454,10 @@ export function createLinePlayer({
         scheduleSkipAdvance();
       }
     } else {
-      if (skipTimerId !== null) {
-        clock.clearTimeout(skipTimerId);
-        skipTimerId = null;
-      }
+      skipTimerId = clearTimer(skipTimerId);
       if (state === 'waiting_advance') {
         render?.glyph?.(true);
-        if (auto && !hidden) {
-          startAutoTimer();
-        }
+        if (auto && !hidden) startAutoTimer();
       }
     }
   }
@@ -666,20 +466,16 @@ export function createLinePlayer({
     if (hidden) return;
     hidden = true;
     pendingAdvance = false;
-    voiceEnded = false;
-    clearFollowTimer();
+    audioChannel.resetVoiceEnded();
     setSkip(false);
-    if (autoTimerId !== null) {
-      clock.clearTimeout(autoTimerId);
-      autoTimerId = null;
-    }
+    autoTimerId = clearTimer(autoTimerId);
   }
 
   function unhide() {
     if (!hidden) return;
     hidden = false;
-    if ((voicePlaying || replaying) && !skip && page < pages.length - 1) {
-      followVoice();
+    if ((audioChannel.voicePlaying || replaying) && !skip && page < pages.length - 1) {
+      audioChannel.followVoice();
     }
     if (state === 'waiting_line' && !hidden) {
       const nextIndex = currentIndex === null ? 0 : currentIndex + 1;
@@ -688,16 +484,14 @@ export function createLinePlayer({
         activateLine(nextIndex);
       } else if (turnSettled) {
         render?.thinking?.(false);
-        changeState('input');
-        render?.enterInput?.({ canSend: true });
-        emit('input', { canSend: true });
+        enterInputReady();
       } else if (textDone && currentIndex !== null) {
         enterVoiceTail();
       }
     } else if (auto && state === 'waiting_advance') {
       startAutoTimer();
     }
-    maybePrefetchNextAudio();
+    audioChannel.maybePrefetchNextAudio();
   }
 
   function suspend(reason = 'default') {
@@ -706,28 +500,12 @@ export function createLinePlayer({
     suspendedFrom = state;
     // Clearing pendingAdvance explicitly on suspend: after resume the user advances again
     pendingAdvance = false;
-    voiceEnded = false;
-    clearFollowTimer();
-    if (skip) {
-      setSkip(false);
-    }
-    if (autoTimerId !== null) {
-      clock.clearTimeout(autoTimerId);
-      autoTimerId = null;
-    }
-    if (voicePlaying) {
-      currentVoiceToken = null;
-      voicePlaying = false;
-      voice?.stop?.({ fadeMs: 40 });
-    }
-    if (revealTimerId !== null) {
-      clock.clearTimeout(revealTimerId);
-      revealTimerId = null;
-    }
-    if (audioWaitTimerId !== null) {
-      clock.clearTimeout(audioWaitTimerId);
-      audioWaitTimerId = null;
-    }
+    audioChannel.resetVoiceEnded();
+    if (skip) setSkip(false);
+    autoTimerId = clearTimer(autoTimerId);
+    audioChannel.stopVoice({ fadeMs: 40 });
+    revealTimerId = clearTimer(revealTimerId);
+    audioWaitTimerId = clearTimer(audioWaitTimerId);
     changeState('suspended');
   }
 
@@ -740,7 +518,7 @@ export function createLinePlayer({
     replaying = true;
     heldVoice = false;
     showPage(0);
-    followVoice();
+    audioChannel.followVoice();
   }
 
   function showPage(pageIndex) {
@@ -752,7 +530,7 @@ export function createLinePlayer({
   function resume(reason = 'default', { ended = false, silent = false } = {}) {
     if (reason === 'replay' && replaying) {
       replaying = false;
-      clearFollowTimer();
+      audioChannel.clearFollowTimer();
       // A replay heard to its end leaves the last page on screen, as the first play does.
       if (ended) showPage(pages.length - 1);
       // One that could not play at all (load failure, blocked audio) turned no page
@@ -760,8 +538,7 @@ export function createLinePlayer({
       else if (silent) showPage(Math.min(replayFromPage, pages.length - 1));
     }
     pauseReasons.delete(reason);
-    if (pauseReasons.size) return;
-    if (state !== 'suspended') return;
+    if (pauseReasons.size || state !== 'suspended') return;
     const restoreTo = suspendedFrom;
     suspendedFrom = null;
 
@@ -773,24 +550,19 @@ export function createLinePlayer({
       const audioInfo = heldVoice ? lineAudio.get(currentIndex) : null;
       heldVoice = false;
       if (audioInfo && isAudioPlayable(audioInfo.status, audioInfo.chunks)
-        && !skip && settings.voiceEnabled && !voicePlaying) {
-        playVoice(currentIndex, audioInfo.chunks);
+        && !skip && settings.voiceEnabled && !audioChannel.voicePlaying) {
+        audioChannel.playVoice(currentIndex, audioInfo.chunks);
       }
-      if (auto && !hidden) {
-        startAutoTimer();
-      }
-      maybePrefetchNextAudio();
+      if (auto && !hidden) startAutoTimer();
+      audioChannel.maybePrefetchNextAudio();
     } else if (restoreTo === 'waiting_audio') {
       const audioInfo = lineAudio.get(currentIndex);
       if (!settings.voiceEnabled) {
         // Voice may have been disabled while the settings overlay was open.
-        // Do not keep waiting for synthesis when the user returns to the line.
         revealPage(page);
       } else if (audioInfo) {
-        if (isAudioPlayable(audioInfo.status, audioInfo.chunks)) {
-          if (!skip && settings.voiceEnabled) {
-            playAndReveal(currentIndex, audioInfo.chunks, page);
-          } else revealPage(page);
+        if (isAudioPlayable(audioInfo.status, audioInfo.chunks) && !skip && settings.voiceEnabled) {
+          playAndReveal(currentIndex, audioInfo.chunks, page);
         } else {
           revealPage(page);
         }
@@ -809,9 +581,7 @@ export function createLinePlayer({
         activateLine(nextIndex);
       } else if (turnSettled) {
         render?.thinking?.(false);
-        changeState('input');
-        render?.enterInput?.({ canSend: true });
-        emit('input', { canSend: true });
+        enterInputReady();
       } else if (textDone && currentIndex !== null) {
         enterVoiceTail();
       } else {
@@ -835,16 +605,11 @@ export function createLinePlayer({
 
     auto = false;
     skip = false;
-    voiceEnded = false;
     pendingAdvance = false;
+    audioChannel.resetVoiceEnded();
     clearAllTimers();
-    clearPrefetch();
-
-    if (voicePlaying) {
-      currentVoiceToken = null;
-      voicePlaying = false;
-      voice?.stop?.({ fadeMs: 40 });
-    }
+    audioChannel.clearPrefetch();
+    audioChannel.stopVoice({ fadeMs: 40 });
 
     render?.completeReveal?.();
     render?.glyph?.(false);
@@ -873,31 +638,31 @@ export function createLinePlayer({
     emit('input', { canSend: true });
   }
 
-  function reset() {
-    pauseReasons.clear();
-    replaying = false;
-    currentTurnId = null;
-    currentVoiceToken = null;
+  function clearTurnBuffers() {
     clearAllTimers();
-    clearPrefetch();
-    if (voicePlaying) {
-      voicePlaying = false;
-      voice?.stop?.({ fadeMs: 40 });
-    }
-    auto = false;
-    skip = false;
-    hidden = false;
-    isPlayerEditing = false;
-    textDone = false;
-    turnSettled = false;
-    voiceEnded = false;
-    pendingAdvance = false;
-    suspendedFrom = null;
+    audioChannel.clearPrefetch();
+    audioChannel.stopVoice({ fadeMs: 40 });
+    audioChannel.voiceEnded = false;
     currentIndex = null;
     page = 0;
     setPages([]);
     lines = [];
     lineAudio.clear();
+    textDone = false;
+    pendingAdvance = false;
+  }
+
+  function reset() {
+    pauseReasons.clear();
+    replaying = false;
+    currentTurnId = null;
+    clearTurnBuffers();
+    auto = false;
+    skip = false;
+    hidden = false;
+    isPlayerEditing = false;
+    turnSettled = false;
+    suspendedFrom = null;
 
     render?.glyph?.(false);
     render?.thinking?.(false);
@@ -907,24 +672,10 @@ export function createLinePlayer({
   function startTurn(turnId) {
     pauseReasons.clear();
     replaying = false;
-    clearAllTimers();
-    clearPrefetch();
-    currentVoiceToken = null;
-    if (voicePlaying) {
-      voicePlaying = false;
-      voice?.stop?.({ fadeMs: 40 });
-    }
+    clearTurnBuffers();
     currentTurnId = turnId;
-    currentIndex = null;
-    page = 0;
-    setPages([]);
-    lines = [];
-    lineAudio.clear();
     turnSettled = false;
     isPlayerEditing = false;
-    textDone = false;
-    voiceEnded = false;
-    pendingAdvance = false;
     suspendedFrom = null;
 
     render?.glyph?.(false);
@@ -935,28 +686,11 @@ export function createLinePlayer({
   function pushLine(turnId, line) {
     if (turnId !== currentTurnId) return;
     if (line.index === 0 && lines.length > 0) {
-      clearAllTimers();
-      clearPrefetch();
-      currentVoiceToken = null;
-      if (voicePlaying) {
-        voicePlaying = false;
-        voice?.stop?.({ fadeMs: 40 });
-      }
-      currentIndex = null;
-      page = 0;
-      setPages([]);
-      lines = [];
-      lineAudio.clear();
-      textDone = false;
-      voiceEnded = false;
-      pendingAdvance = false;
+      clearTurnBuffers();
       if (!isPlayerEditing) {
         render?.glyph?.(false);
-        if (state === 'suspended') {
-          suspendedFrom = 'waiting_line';
-        } else {
-          changeState('waiting_line');
-        }
+        if (state === 'suspended') suspendedFrom = 'waiting_line';
+        else changeState('waiting_line');
       }
     }
     lines[line.index] = line;
@@ -987,28 +721,21 @@ export function createLinePlayer({
     if (index === currentIndex) {
       const playable = isAudioPlayable(status, chunkList);
       if (state === 'waiting_audio') {
-        if (audioWaitTimerId !== null) {
-          clock.clearTimeout(audioWaitTimerId);
-          audioWaitTimerId = null;
-        }
-        if (playable) {
-          if (!skip && settings.voiceEnabled) {
-            playAndReveal(index, chunkList);
-          } else revealPage(0);
+        audioWaitTimerId = clearTimer(audioWaitTimerId);
+        if (playable && !skip && settings.voiceEnabled) {
+          playAndReveal(index, chunkList);
         } else {
-          // skipped or failed without chunks
           revealPage(0);
         }
       } else {
         // Late audio while line is still current and on screen; never while
         // suspended under an overlay, typing in input mode, or in an error.
         const onScreen = state === 'revealing' || state === 'waiting_advance';
-        if (onScreen && playable && !skip && settings.voiceEnabled && !voicePlaying) {
-          playVoice(index, chunkList);
+        if (onScreen && playable && !skip && settings.voiceEnabled && !audioChannel.voicePlaying) {
+          audioChannel.playVoice(index, chunkList);
           if (auto && autoTimerId !== null && settings.autoMode === 'voice-priority'
             && (page === pages.length - 1 || typeof voice?.progress === 'function')) {
-            clock.clearTimeout(autoTimerId);
-            autoTimerId = null;
+            autoTimerId = clearTimer(autoTimerId);
           }
         } else if (state === 'waiting_advance' && !playable && auto) {
           startAutoTimer();
@@ -1018,7 +745,7 @@ export function createLinePlayer({
         }
       }
     } else if (currentIndex !== null && index === currentIndex + 1) {
-      maybePrefetchNextAudio();
+      audioChannel.maybePrefetchNextAudio();
     }
   }
 
@@ -1027,9 +754,8 @@ export function createLinePlayer({
 
     if (result.ok === true) {
       turnSettled = true;
-      if (state === 'waiting_audio' && !voicePlaying) {
-        if (audioWaitTimerId !== null) clock.clearTimeout(audioWaitTimerId);
-        audioWaitTimerId = null;
+      if (state === 'waiting_audio' && !audioChannel.voicePlaying) {
+        audioWaitTimerId = clearTimer(audioWaitTimerId);
         revealPage(page);
       }
       if (isPlayerEditing) {
@@ -1050,34 +776,19 @@ export function createLinePlayer({
           activateLine(nextIndex);
           return;
         }
-        if (skip) {
-          skip = false;
-          if (skipTimerId !== null) {
-            clock.clearTimeout(skipTimerId);
-            skipTimerId = null;
-          }
-        }
-        changeState('input');
-        render?.enterInput?.({ canSend: true });
-        emit('input', { canSend: true });
+        enterInputReady();
         return;
       }
       // Otherwise unread lines are still current; do not jump over them
       if (state === 'waiting_advance' && auto && autoTimerId === null) startAutoTimer();
     } else {
       turnSettled = true;
-      voiceEnded = false;
       pendingAdvance = false;
+      audioChannel.resetVoiceEnded();
       clearAllTimers();
-      clearPrefetch();
-      if (voicePlaying) {
-        currentVoiceToken = null;
-        voicePlaying = false;
-        voice?.stop?.({ fadeMs: 40 });
-      }
-      if (skip) {
-        skip = false;
-      }
+      audioChannel.clearPrefetch();
+      audioChannel.stopVoice({ fadeMs: 40 });
+      skip = false;
       render?.glyph?.(false);
       render?.thinking?.(false);
 
@@ -1104,35 +815,27 @@ export function createLinePlayer({
     const previousVoice = settings.voiceEnabled;
     const previousMode = settings.autoMode;
     settings = { ...settings, ...patch };
-    if (state === 'waiting_audio' && !voicePlaying && previousMode !== settings.autoMode) {
-      if (audioWaitTimerId !== null) clock.clearTimeout(audioWaitTimerId);
-      audioWaitTimerId = null;
+    if (state === 'waiting_audio' && !audioChannel.voicePlaying && previousMode !== settings.autoMode) {
+      audioWaitTimerId = clearTimer(audioWaitTimerId);
       waitForAudio();
     }
     if (!settings.voiceEnabled) {
-      voiceEnded = false;
-      clearFollowTimer();
-      clearPrefetch();
+      audioChannel.resetVoiceEnded();
+      audioChannel.clearPrefetch();
     }
-    if (!settings.voiceEnabled && voicePlaying) {
-      currentVoiceToken = null;
-      voicePlaying = false;
-      voice?.stop?.({ fadeMs: 40 });
+    if (!settings.voiceEnabled && audioChannel.voicePlaying) {
+      audioChannel.stopVoice({ fadeMs: 40 });
       if (pendingAdvance && state === 'waiting_advance') {
         pendingAdvance = false;
         advance();
       }
     }
     if (!settings.voiceEnabled && state === 'waiting_audio') {
-      if (audioWaitTimerId !== null) clock.clearTimeout(audioWaitTimerId);
-      audioWaitTimerId = null;
+      audioWaitTimerId = clearTimer(audioWaitTimerId);
       revealPage(page);
     }
     if (settings.reducedMotion && state === 'revealing') {
-      if (revealTimerId !== null) {
-        clock.clearTimeout(revealTimerId);
-        revealTimerId = null;
-      }
+      revealTimerId = clearTimer(revealTimerId);
       render?.completeReveal?.();
       changeState('waiting_advance');
       onRevealComplete();
@@ -1143,61 +846,25 @@ export function createLinePlayer({
 
   function repaginate() {
     if (currentIndex === null || !lines[currentIndex]) return null;
-    const before = pages.join('');
-    let offset = pages.slice(0, page).join('').length;
-    const middle = offset + (pages[page]?.length ?? 0) / 2;
-    setPages(getPagesForLine(lines[currentIndex]));
-    const after = pages.join('');
-    if (after !== before && before.length > 0) {
-      // The other language is now primary, so a text offset of the old one points
-      // elsewhere in this one. Both are paired to turn at the same points of the
-      // line: open the page holding the middle of the old page at the same share.
-      offset = middle / before.length * after.length;
-    }
-    let start = 0;
-    page = pages.findIndex(text => { start += text.length; return start > offset; });
-    if (page < 0) page = Math.max(0, pages.length - 1);
+    const oldPages = pages;
+    const nextPages = resolvePagesForLine(lines[currentIndex], settings, paginate);
+    setPages(nextPages);
+    page = resolveRepaginatedPage(oldPages, page, pages);
     if (page >= pages.length - 1) {
-      voiceEnded = false;
-      clearFollowTimer();
-    } else if (voicePlaying || voiceEnded) {
+      audioChannel.resetVoiceEnded();
+    } else if (audioChannel.voicePlaying || audioChannel.voiceEnded) {
       // A wider window can leave one page, a narrower one can need more.
-      followVoice();
+      audioChannel.followVoice();
     }
     return pages;
   }
 
-  function isPresenting() {
-    return PRESENTING_STATES.has(state === 'suspended' ? suspendedFrom : state);
-  }
+  function isPresenting() { return PRESENTING_STATES.has(state === 'suspended' ? suspendedFrom : state); }
 
   return {
-    // Stream input
-    startTurn,
-    pushLine,
-    setLineAudio,
-    settle,
-    textComplete,
-
-    // User input
-    advance,
-    setAuto,
-    setSkip,
-    hide,
-    unhide,
-    suspend,
-    resume,
-    replay,
-    beginPlayerEdit,
-    dismissError,
-    reset,
-    repaginate,
-
-    // Settings
-    setSettings,
-
-    // Introspection
-    isPresenting,
+    startTurn, pushLine, setLineAudio, settle, textComplete,
+    advance, setAuto, setSkip, hide, unhide, suspend, resume, replay,
+    beginPlayerEdit, dismissError, reset, repaginate, setSettings, isPresenting, on,
     get state() { return state; },
     get currentIndex() { return currentIndex; },
     get page() { return page; },
@@ -1207,8 +874,5 @@ export function createLinePlayer({
     get settings() { return { ...settings }; },
     get canSend() { return turnSettled || textDone; },
     get inVoiceTail() { return textDone && !turnSettled; },
-
-    // Subscription
-    on,
   };
 }

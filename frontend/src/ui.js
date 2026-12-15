@@ -15,6 +15,7 @@ function timeLabel(ts) {
 }
 
 const TOAST_BATCH_MS = 1000;
+const MAX_VISIBLE_TOASTS = 2;
 
 /** @typedef {HTMLDivElement & { _shownAt?: number, _timer?: ReturnType<typeof setTimeout> }} ToastElement */
 
@@ -55,6 +56,14 @@ export function showToast(message, type = 'info', options = null) {
   }
   const now = Date.now();
   dropToastsOlderThanBatch(root, now);
+  // Keep at most MAX_VISIBLE_TOASTS notices on screen so bursts do not obscure headers or forms.
+  const activeToasts = /** @type {ToastElement[]} */ ([...root.querySelectorAll('.toast')].filter(t => !t.classList.contains('leaving')));
+  while (activeToasts.length >= MAX_VISIBLE_TOASTS) {
+    const dropIdx = activeToasts.findIndex(t => !t.classList.contains('toast-with-action'));
+    const victim = activeToasts.splice(dropIdx >= 0 ? dropIdx : 0, 1)[0];
+    clearTimeout(victim._timer);
+    victim.remove();
+  }
   /** @type {ToastElement} */
   const el = document.createElement('div');
   el.className = `toast toast-${type}${action ? ' toast-with-action' : ''}`;
