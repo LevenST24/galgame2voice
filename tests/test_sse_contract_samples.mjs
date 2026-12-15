@@ -416,6 +416,7 @@ test('SSE done.telemetry contract: voiced miss, voiced cache hit, and no-voice n
       { event: 'line_audio', data: { line: 0, status: 'skipped', chunks: [] } },
       ev.done_no_voice,
     ],
+    [ev.turn_started, ev.line_0, { event: 'line_audio', data: { line: 0, status: 'skipped', chunks: [] } }, ev.done_with_story_and_choices],
   ];
   let fetchIndex = 0;
   const controller = createConversation({
@@ -553,6 +554,16 @@ test('SSE done.telemetry contract: voiced miss, voiced cache hit, and no-voice n
     formatTurnTimelineEntry(timelines[2]),
     '#3 首字: 95ms | 首句切出: 140ms | 首音就绪: -- | 首音播放: --',
   );
+
+  // Turn 4: done_with_story_and_choices surfaces stageNotice (level_up, milestone, easter_egg, story_event) and choiceOverlay.
+  const turn4 = await runTurn(7000, '触发剧情与选项');
+  assert.deepEqual(turn4.meta.affection, ev.done_with_story_and_choices.data.affection);
+  assert.deepEqual(turn4.meta.storyEvent, ev.done_with_story_and_choices.data.story_event);
+  assert.deepEqual(turn4.meta.choices, ev.done_with_story_and_choices.data.choices);
+  assert.equal(app.stageNotice.current?.kind, 'level_up');
+  app.action('advance');
+  assert.equal(app.choiceOverlay.isVisible(), true);
+  assert.deepEqual(app.choiceOverlay.choices, ['一起去天台', '先去买饮料']);
 });
 
 test('SSE events contract: streamChat and createConversation consume truncated turn', async () => {

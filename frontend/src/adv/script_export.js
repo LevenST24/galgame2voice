@@ -228,6 +228,7 @@ export function countExportableDialogueLines(messages) {
  *   character?: any,
  *   favorites?: any,
  *   exportedAt?: string | number | Date,
+ *   revokeDelayMs?: number,
  *   onToast?: ((message: string, type?: string) => void) | null,
  * }} [options]
  */
@@ -241,6 +242,7 @@ export function exportDialogueScript({
   character = null,
   favorites = null,
   exportedAt = Date.now(),
+  revokeDelayMs = 1000,
   onToast = null,
 } = {}) {
   const sessionMessages = Array.isArray(session?.messages) ? session.messages : [];
@@ -275,8 +277,10 @@ export function exportDialogueScript({
     link.click?.();
   } finally {
     link.remove?.();
-    try { urlApi.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+    const revoke = () => { try { urlApi.revokeObjectURL(objectUrl); } catch { /* ignore */ } };
+    if (revokeDelayMs > 0) setTimeout(revoke, revokeDelayMs);
+    else revoke();
   }
-  onToast?.('已导出对话剧本', 'success');
+  onToast?.(session?.hasMoreHistory ? '已导出对话剧本（仅含当前已加载记录）' : '已导出对话剧本', 'success');
   return { exported: true, filename, markdown };
 }

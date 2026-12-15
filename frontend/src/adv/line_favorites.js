@@ -55,6 +55,13 @@ export function makeLineFavoriteKey(input) {
   if (typeof rawServerId === 'string' && rawServerId.trim()) {
     return `srv:${rawServerId.trim()}:${idx}`;
   }
+  if (typeof input.messageId === 'string') {
+    const m = /^m_(\d+)$/.exec(input.messageId.trim());
+    if (m) {
+      const parsed = Number(m[1]);
+      if (Number.isSafeInteger(parsed) && parsed > 0) return `srv:${parsed}:${idx}`;
+    }
+  }
   const sessionId = String(input.sessionId ?? '').trim();
   const messageId = String(input.messageId ?? '').trim();
   const digest = textDigest(input.zh, input.ja);
@@ -137,6 +144,17 @@ export function createLineFavoritesStore(storage = defaultStorage()) {
       persist();
       return true;
     },
+    /** @param {string} oldKey @param {string} newKey @returns {boolean} */
+    replaceKey(oldKey, newKey) {
+      if (typeof oldKey !== 'string' || typeof newKey !== 'string') return false;
+      const from = oldKey.trim();
+      const to = newKey.trim();
+      if (!from || !to || from === to || !items.has(from)) return false;
+      items.delete(from);
+      items.add(to);
+      persist();
+      return true;
+    },
     count() {
       return items.size;
     },
@@ -154,4 +172,31 @@ export function createLineFavoritesStore(storage = defaultStorage()) {
       }
     },
   };
+}
+
+/**
+ * Migrates mid-stream local favorite keys to persisted server-ID keys once `done` assigns `serverMessageId`.
+ * @param {ReturnType<typeof createLineFavoritesStore> | null | undefined} store
+ * @param {{ sessionId?: string | number | null, fromMessageId?: string | number | null, toMessage?: any }} [opts]
+ * @returns {number}
+ */
+export function migrateFavoriteMessageKeys(store, { sessionId, fromMessageId, toMessage } = {}) {
+  if (!fromMessageId || !toMessage) return 0;
+  const targetStore = store || createLineFavoritesStore();
+  let migrated = 0;
+  const lines = Array.isArray(toMessage.lines) && toMessage.lines.length > 0 ? toMessage.lines : null;
+  if (lines) {
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const lineIndex = Number.isInteger(line?.index) && line.index >= 0 ? line.index : i;
+      const oldKey = makeLineFavoriteKey({ sessionId, messageId: fromMessageId, lineIndex, zh: line?.zh, ja: line?.ja });
+      const newKey = makeLineFavoriteKey({ sessionId, serverId: toMessage.serverMessageId, messageId: toMessage.id, lineIndex, zh: line?.zh, ja: line?.ja });
+      if (oldKey && newKey && oldKey !== newKey && targetStore.replaceKey?.(oldKey, newKey)) migrated += 1;
+    }
+  } else {
+    const oldKey = makeLineFavoriteKey({ sessionId, messageId: fromMessageId, lineIndex: null, zh: toMessage.content, ja: toMessage.japanese });
+    const newKey = makeLineFavoriteKey({ sessionId, serverId: toMessage.serverMessageId, messageId: toMessage.id, lineIndex: null, zh: toMessage.content, ja: toMessage.japanese });
+    if (oldKey && newKey && oldKey !== newKey && targetStore.replaceKey?.(oldKey, newKey)) migrated += 1;
+  }
+  return migrated;
 }

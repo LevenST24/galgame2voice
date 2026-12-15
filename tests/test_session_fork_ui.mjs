@@ -73,7 +73,7 @@ test('createSessionForker inserts forked session, switches, syncs remapped ancho
   assert.deepEqual(toasts, [{ msg: '已创建分支会话「天台 · 分支」', type: 'success' }]);
 });
 
-test('LOG renders a single 分支 button per persisted assistant turn and invokes onForkFromMessage', () => {
+test('LOG renders a single 分支 button per persisted assistant turn and invokes onForkFromMessage', async () => {
   assert.equal(extractPersistedMessageId({ id: 'm_101' }), 101);
   assert.equal(extractPersistedMessageId({ id: 'local_1', serverMessageId: 202 }), 202);
   assert.equal(extractPersistedMessageId({ id: 'local_unsaved' }), null);
@@ -127,5 +127,29 @@ test('LOG renders a single 分支 button per persisted assistant turn and invoke
   assert.equal(forkCalls.length, 1);
   assert.equal(forkCalls[0].sessionId, 's_main');
   assert.equal(forkCalls[0].messageId, 10);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(forkBtns[0].disabled, false, 'fork button must re-enable after promise settles');
   log.destroy();
+});
+
+test('createSessionForker shows error toast when switchSession returns false', async (t) => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return { status: 'ok', session: { id: 's_branch_fail', title: '分支', settings: {} } };
+    },
+  });
+  t.after(() => { globalThis.fetch = prevFetch; });
+
+  const toasts = [];
+  const fork = createSessionForker({
+    insertSession: (s) => s,
+    switchSession: async () => false,
+    showToast: (msg, type) => toasts.push({ msg, type }),
+  });
+  const res = await fork({ sessionId: 's_orig', messageId: 15 });
+  assert.equal(res, null);
+  assert.deepEqual(toasts, [{ msg: '创建分支失败：切换到分支会话失败', type: 'error' }]);
 });

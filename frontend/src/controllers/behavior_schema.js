@@ -302,6 +302,33 @@ export function buildGuidedPayload(draftConfig) {
 }
 
 /**
+ * Validates a built BehaviorConfig draft before save or export.
+ * @param {Record<string, any> | null | undefined} config
+ * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string }}
+ */
+export function validateBehaviorDraft(config) {
+  if (!isPlainObject(config)) {
+    return { ok: false, error: '行为配置必须是对象。' };
+  }
+  if (Array.isArray(config.story_events)) {
+    for (let i = 0; i < config.story_events.length; i += 1) {
+      const ev = config.story_events[i];
+      if (!isPlainObject(ev)) continue;
+      if (parseStoryEventChoices(ev.choices).length === 1) {
+        const label = (typeof ev.title === 'string' && ev.title.trim())
+          || (typeof ev.id === 'string' && ev.id.trim())
+          || `第 ${i + 1} 项`;
+        return {
+          ok: false,
+          error: `剧情事件「${label}」的分支选项不能只有 1 项，请留空或填写 2～4 个选项。`,
+        };
+      }
+    }
+  }
+  return { ok: true, config };
+}
+
+/**
  * Parses raw JSON editor text strictly as a JSON object.
  * @param {string} jsonDraftText
  * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string }}

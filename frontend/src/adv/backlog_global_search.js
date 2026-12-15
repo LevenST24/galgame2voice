@@ -151,6 +151,9 @@ export function createGlobalSearchController({
   let active = false;
   let destroyed = false;
   let requestSeq = 0;
+  let loadedCount = 0;
+  let loadingMore = false;
+  let activeQuery = '';
   /** @type {ReturnType<typeof setTimeout> | null} */
   let debounceTimer = null;
   /** @type {AbortController | null} */
@@ -165,6 +168,7 @@ export function createGlobalSearchController({
 
   function cancelPending() {
     requestSeq += 1;
+    loadingMore = false;
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
@@ -173,6 +177,54 @@ export function createGlobalSearchController({
       activeController.abort();
       activeController = null;
     }
+  }
+
+  function createMoreButton(seq) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'adv-log-more-btn';
+    btn.textContent = '加载更多匹配';
+    btn.setAttribute('aria-label', '加载更多匹配');
+    btn.onclick = async (e) => {
+      e?.stopPropagation?.();
+      if (destroyed || !active || loadingMore || seq !== requestSeq) return;
+      loadingMore = true;
+      btn.disabled = true;
+      btn.textContent = '正在加载更多匹配…';
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const res = await searchChatMessages({
+          q: activeQuery,
+          role: getRoleFilter(),
+          limit: 30,
+          offset: loadedCount,
+          signal: controller.signal,
+        });
+        if (destroyed || !active || seq !== requestSeq || controller.signal.aborted) return;
+        const results = Array.isArray(res?.results) ? res.results : [];
+        loadedCount += results.length;
+        const playerName = getPlayerName();
+        for (const hit of results) {
+          const node = renderGlobalSearchHit(hit, activeQuery, doc, { playerName, onSelect: onSelectHit });
+          listEl.insertBefore(node, btn);
+        }
+        if (res?.has_more === true && results.length > 0) {
+          btn.disabled = false;
+          btn.textContent = '加载更多匹配';
+        } else {
+          btn.remove?.();
+        }
+      } catch (err) {
+        if (destroyed || !active || seq !== requestSeq || controller.signal.aborted || err?.name === 'AbortError') return;
+        btn.disabled = false;
+        btn.textContent = '加载更多匹配（点击重试）';
+      } finally {
+        loadingMore = false;
+        if (activeController === controller) activeController = null;
+      }
+    };
+    return btn;
   }
 
   /** @param {string} rawQuery */
@@ -187,6 +239,8 @@ export function createGlobalSearchController({
       return;
     }
     const seq = requestSeq;
+    activeQuery = query;
+    loadedCount = 0;
     countEl.hidden = true;
     countEl.textContent = '';
     renderNotice('正在搜索全部会话…');
@@ -215,10 +269,12 @@ export function createGlobalSearchController({
           return;
         }
         const playerName = getPlayerName();
+        loadedCount = results.length;
         const nodes = results.map((hit) => renderGlobalSearchHit(hit, query, doc, {
           playerName,
           onSelect: onSelectHit,
         }));
+        if (res?.has_more === true) nodes.push(createMoreButton(seq));
         listEl.replaceChildren(...nodes);
         listEl.scrollTop = 0;
       } catch (err) {
@@ -273,9 +329,19 @@ export function resolveHistoryHitLine(messages, hit = null) {
   let target = rawHitId
     ? list.find((m) => {
         const mid = String(m?.id ?? '');
-        return mid === rawHitId || (hitNorm && mid.replace(/^m_/, '') === hitNorm);
+        const sid = m?.serverMessageId != null ? String(m.serverMessageId) : '';
+        return mid === rawHitId || sid === rawHitId
+          || (hitNorm && (mid.replace(/^m_/, '') === hitNorm || sid === hitNorm));
       })
     : null;
+  const snippet = String(hit?.snippet || '').trim();
+  const needle = snippet.replace(/^(?:…|\.\.\.)+|(?:…|\.\.\.)+$/g, '').trim();
+  if (rawHitId && !target && snippet) {
+    return {
+      line: { zh: snippet, ja: '', emotion: 'gentle', act: {} },
+      role: hit?.role === 'user' ? 'user' : 'assistant',
+    };
+  }
   if (!target) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const m = list[i];
@@ -286,14 +352,13 @@ export function resolveHistoryHitLine(messages, hit = null) {
       }
     }
   }
-  const snippet = String(hit?.snippet || '').trim();
   const role = target?.role || (hit?.role === 'user' ? 'user' : 'assistant');
   /** @type {{ zh: string, ja: string, emotion: string, act: Record<string, any> } | null} */
   let line = null;
   if (target?.role === 'assistant' && Array.isArray(target.lines) && target.lines.length) {
     const valid = target.lines.filter((l) => String(l?.zh || l?.ja || '').trim());
-    const matched = snippet
-      ? valid.find((l) => String(l.zh || '').includes(snippet) || String(l.ja || '').includes(snippet))
+    const matched = needle
+      ? valid.find((l) => String(l.zh || '').includes(needle) || String(l.ja || '').includes(needle))
       : null;
     const chosen = matched || valid[valid.length - 1];
     if (chosen) line = { zh: String(chosen.zh || ''), ja: String(chosen.ja || ''), emotion: chosen.emotion || 'gentle', act: chosen.act || {} };

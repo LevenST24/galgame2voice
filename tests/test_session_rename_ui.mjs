@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renameSession } from '../frontend/src/api.js';
-import { renamePersistedSession } from '../frontend/src/session_api.js';
+import { createSessionRenamer, renamePersistedSession } from '../frontend/src/session_api.js';
 import { renderSessionList } from '../frontend/src/ui.js';
 import { Element, fakeDocument } from './helpers/adv_dom.mjs';
 
@@ -119,7 +119,41 @@ test('renderSessionList inline rename commits on Enter, cancels on Escape, and i
   renameBtn.click();
   input = container.querySelector('.si-rename-input');
   input.value = '  樱花树下的回忆  ';
+  input.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true, preventDefault() {}, stopPropagation() {} });
+  assert.equal(renamed.length, 0, 'IME composing Enter must not commit');
   input.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {}, stopPropagation() {} });
   assert.deepEqual(renamed, [{ id: 's1', title: '樱花树下的回忆' }]);
   assert.equal(selected.length, 0, 'renaming must not trigger session selection');
+});
+
+test('createSessionRenamer falls back to persistSession when PATCH returns 404', async (t) => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 404,
+    async json() { return { detail: 'Session not found' }; },
+  });
+  t.after(() => { globalThis.fetch = prevFetch; });
+
+  const sess = { id: 's_local_only', title: '新对话', settings: {} };
+  const persisted = [];
+  const toasts = [];
+  const rename = createSessionRenamer({
+    getSession: (id) => (id === sess.id ? sess : null),
+    saveState() {},
+    onUpdated() {},
+    onRevert() {},
+    showToast: (msg, type) => toasts.push({ msg, type }),
+    persistSession: async (s) => {
+      persisted.push(s);
+      return { id: s.id, title: s.title };
+    },
+  });
+
+  const ok = await rename('s_local_only', '我的新标题');
+  assert.equal(ok, true);
+  assert.equal(sess.title, '我的新标题');
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].title, '我的新标题');
+  assert.deepEqual(toasts, [{ msg: '已重命名为「我的新标题」', type: 'success' }]);
 });

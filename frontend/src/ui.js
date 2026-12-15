@@ -194,6 +194,7 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
         input.addEventListener('click', ev => ev.stopPropagation());
         input.addEventListener('keydown', (ev) => {
           ev.stopPropagation();
+          if (ev.isComposing || ev.keyCode === 229) return;
           if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
           else if (ev.key === 'Escape') { ev.preventDefault(); settled = true; restore(); renameBtn.focus(); }
         });

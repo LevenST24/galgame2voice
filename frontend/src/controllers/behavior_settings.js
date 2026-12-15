@@ -23,6 +23,7 @@ import {
   parseKeywordList,
   parseStoryEventChoices,
   safeBehaviorFilename,
+  validateBehaviorDraft,
 } from './behavior_schema.js';
 import {
   createBehaviorFormHelpers,
@@ -218,8 +219,9 @@ export function createBehaviorSettings({
    */
   function buildDraftConfig() {
     if (!draftConfig) return { ok: false, error: '当前没有可导出的行为配置。' };
-    if (jsonMode) return parseBehaviorJsonDraft(jsonDraftText);
-    return { ok: true, config: buildGuidedPayload(draftConfig) };
+    const built = jsonMode ? parseBehaviorJsonDraft(jsonDraftText) : { ok: /** @type {const} */ (true), config: buildGuidedPayload(draftConfig) };
+    if (!built.ok) return built;
+    return validateBehaviorDraft(built.config);
   }
 
   function handleExport() {

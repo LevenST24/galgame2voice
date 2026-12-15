@@ -5,6 +5,7 @@ import {
   MAX_LINE_FAVORITES,
   createLineFavoritesStore,
   makeLineFavoriteKey,
+  migrateFavoriteMessageKeys,
 } from '../frontend/src/adv/line_favorites.js';
 import { createBacklog } from '../frontend/src/adv/backlog.js';
 import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
@@ -184,4 +185,26 @@ test('LOG renders star bookmark button on assistant entries and filters with 已
   assert.equal(visible().length, 0);
   assert.equal(log.listElement.querySelector('.adv-log-empty')?.textContent, '没有找到匹配的对话记录');
   assert.equal(closed, 0);
+});
+
+test('makeLineFavoriteKey normalizes m_<id> and migrateFavoriteMessageKeys preserves mid-stream favorites', () => {
+  assert.equal(makeLineFavoriteKey({ sessionId: 's1', messageId: 'm_42', lineIndex: 1 }), 'srv:42:1');
+
+  const store = createLineFavoritesStore(makeMemoryStorage());
+  const localKey = makeLineFavoriteKey({ sessionId: 's1', messageId: 'm_live_1', lineIndex: 0, zh: '早安', ja: 'おはよう' });
+  store.toggle(localKey);
+  assert.equal(store.has(localKey), true);
+
+  const migrated = migrateFavoriteMessageKeys(store, {
+    sessionId: 's1',
+    fromMessageId: 'm_live_1',
+    toMessage: {
+      id: 'm_99',
+      serverMessageId: 99,
+      lines: [{ index: 0, zh: '早安', ja: 'おはよう' }],
+    },
+  });
+  assert.equal(migrated, 1);
+  assert.equal(store.has(localKey), false);
+  assert.equal(store.has('srv:99:0'), true);
 });
