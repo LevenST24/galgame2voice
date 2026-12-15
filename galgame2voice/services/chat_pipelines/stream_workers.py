@@ -218,9 +218,19 @@ async def adopt_reply_generation(run: _StreamRun, *, has_reply: bool = False) ->
         run.tts_pipe.reset_lead_line()
 
 
+# ADV frontend (`line_player.js` / `StreamAudioController.playLine`) begins line
+# playback only on final `line_audio` (once all chunks for the line finish) rather
+# than incrementally streaming `audio_chunk`, so serializing 2 TTS calls for a
+# single lead line increases real playable TTFA and creates a prosody seam.
+# Keep `split_lead_voice_clauses` intact for future true incremental playback.
+ENABLE_LEAD_CLAUSE_SPLIT: bool = False
+
+
 def plan_line_tts_jobs(
     run: _StreamRun,
     raw_ja: str,
+    *,
+    enable_clause_split: bool | None = None,
 ) -> tuple[list[tuple[str, bool, str | None]], bool]:
     """Plans TTS jobs for one structured line: splits only the first voiced line when long.
 
@@ -230,6 +240,14 @@ def plan_line_tts_jobs(
     if run.lead_voice_queued:
         return [(raw_ja, False, None)], False
     if not raw_ja or not raw_ja.strip():
+        return [(raw_ja, True, None)], False
+
+    split_enabled = ENABLE_LEAD_CLAUSE_SPLIT if enable_clause_split is None else enable_clause_split
+    if not split_enabled:
+        cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+        if cleaned is not None:
+            run.lead_voice_queued = True
+            return [(raw_ja, True, cleaned)], True
         return [(raw_ja, True, None)], False
 
     candidate_clauses = split_lead_voice_clauses(raw_ja)
