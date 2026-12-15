@@ -768,10 +768,18 @@ async def search_messages(
         "("
         "LOWER(COALESCE(m.content_chinese, '')) LIKE LOWER(?) ESCAPE '\\' "
         "OR LOWER(COALESCE(m.content_japanese, '')) LIKE LOWER(?) ESCAPE '\\' "
-        "OR LOWER(COALESCE(m.lines_json, '')) LIKE LOWER(?) ESCAPE '\\'"
+        "OR ("
+        "m.lines_json IS NOT NULL "
+        "AND json_valid(m.lines_json) "
+        "AND EXISTS ("
+        "SELECT 1 FROM json_each(m.lines_json) AS je "
+        "WHERE LOWER(COALESCE(CASE WHEN je.type = 'object' THEN json_extract(je.value, '$.zh') END, '')) LIKE LOWER(?) ESCAPE '\\' "
+        "OR LOWER(COALESCE(CASE WHEN je.type = 'object' THEN json_extract(je.value, '$.ja') END, '')) LIKE LOWER(?) ESCAPE '\\'"
+        ")"
+        ")"
         ")"
     ]
-    params: list[Any] = [pattern, pattern, pattern]
+    params: list[Any] = [pattern, pattern, pattern, pattern]
 
     if character_id is not None:
         where_clauses.append("s.voice_profile_id = ?")

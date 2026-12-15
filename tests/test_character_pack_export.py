@@ -428,3 +428,68 @@ async def test_export_import_true_round_trip(tmp_path: Path, monkeypatch: pytest
         assert not (installed_dir / ".DS_Store").exists()
         assert not (installed_dir / "secrets.json").exists()
         assert not (installed_dir / "local.sqlite3").exists()
+
+
+@pytest.mark.asyncio
+async def test_export_strips_host_paths_normalizes_case_and_include_assets_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-3: Out-of-pack host paths are stripped, Manifest.json case is preserved, and include_assets=false has no dangling refs."""
+    from galgame2voice.services.character_package_export import (
+        MAX_EXPORT_FILES,
+        MAX_EXPORT_UNCOMPRESSED_BYTES,
+    )
+
+    assert MAX_EXPORT_FILES == 50_000
+    assert MAX_EXPORT_UNCOMPRESSED_BYTES == 8 * 1024 * 1024 * 1024
+
+    root = tmp_path / "env"
+    root.mkdir()
+    app = await _bootstrap_env(root, monkeypatch)
+    pack_dir = _create_full_pack(root / "characters", "CasePack", char_id="case_pack", name="CasePack")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _rescan_and_get_id(client, "CasePack")
+
+    # Replace manifest.json with mixed-case Manifest.json containing out-of-pack host paths
+    (pack_dir / "manifest.json").unlink()
+    (pack_dir / "Manifest.json").write_text(
+        json.dumps(
+            {
+                "id": "case_pack",
+                "name": "CasePack",
+                "gpt_weights": "C:/secret/host/gpt.ckpt",
+                "portrait": {"base": "C:/secret/host/portrait.png"},
+                "emotions": {
+                    "happy": {"audio": "C:/secret/host/happy.wav", "text": "好开心", "language": "zh"},
+                    "gentle": {"audio": "refs/gentle.wav", "text": "你好", "language": "zh"},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+
+        # 1. include_assets=true: strips host paths, keeps relative ref.wav, normalizes Manifest.json -> manifest.json
+        r_full = await client.get(f"/api/characters/{cid}/export")
+        assert r_full.status_code == 200, r_full.text
+        with zipfile.ZipFile(io.BytesIO(r_full.content)) as zf:
+            names = zf.namelist()
+            assert names.count("manifest.json") == 1
+            assert "Manifest.json" not in names
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert "gpt_weights" not in manifest
+            assert manifest.get("portrait") == {}
+            assert "audio" not in manifest["emotions"]["happy"]
+            assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
+
+        # 2. include_assets=false: strips all asset refs cleanly
+        r_meta = await client.get(f"/api/characters/{cid}/export", params={"include_assets": "false"})
+        assert r_meta.status_code == 200, r_meta.text
+        with zipfile.ZipFile(io.BytesIO(r_meta.content)) as zf:
+            manifest_meta = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert "gpt_weights" not in manifest_meta
+            assert "sovits_weights" not in manifest_meta
+            assert "portrait" not in manifest_meta
+            assert "audio" not in manifest_meta["emotions"]["gentle"]
