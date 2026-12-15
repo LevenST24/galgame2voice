@@ -10,7 +10,6 @@ import sys
 import threading
 import wave
 from collections import OrderedDict
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +41,6 @@ def project_file(path: str | Path) -> Path | None:
 
 REFERENCE_AUDIO_MIN_SECONDS: float = 3.0
 REFERENCE_AUDIO_MAX_SECONDS: float = 10.0
-WAV_HEADER_BYTES: int = 44
-PCM_32KHZ_16BIT_MONO_BYTE_RATE: float = 64000.0
 
 
 def _safe_resolve_path(path_val: str | Path) -> Path:
@@ -55,19 +52,11 @@ def _safe_resolve_path(path_val: str | Path) -> Path:
         return p.absolute()
 
 
-@dataclass(frozen=True)
-class AudioSpec:
-    """Audio specification containing duration in seconds, sample rate, and channel count."""
-
-    duration_s: float
-    sample_rate: int = 0
-    channels: int = 1
-
-
 from galgame2voice.utils.audio_probing import (  # noqa: E402, F401
-    _MP3_MAX_PROBE_BYTES, _mp3_frame, _mp3_vbr_header_samples, _parse_wav_chunks,
+    PCM_32KHZ_16BIT_MONO_BYTE_RATE, WAV_HEADER_BYTES, AudioSpec,
+    _MP3_MAX_PROBE_BYTES, _mp3_frame, _mp3_vbr_header_samples, _parse_wav_chunk_views, _parse_wav_chunks,
     _probe_flac_streaminfo, _probe_from_bytes, _probe_mp3_frames, _probe_ogg_granule,
-    _probe_soundfile, _probe_wav_riff_header, _spec_from_wave, _parse_wav_chunk_views, _spec_from_wave_within,
+    _probe_soundfile, _probe_wav_riff_header, _spec_from_wave, _spec_from_wave_within,
 )
 
 

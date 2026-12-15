@@ -5,13 +5,20 @@ from __future__ import annotations
 import io
 import struct
 import wave
+from dataclasses import dataclass
 from typing import Any
 
-from galgame2voice.utils.audio_spec import (
-    PCM_32KHZ_16BIT_MONO_BYTE_RATE,
-    WAV_HEADER_BYTES,
-    AudioSpec,
-)
+WAV_HEADER_BYTES: int = 44
+PCM_32KHZ_16BIT_MONO_BYTE_RATE: float = 64000.0
+
+
+@dataclass(frozen=True)
+class AudioSpec:
+    """Audio specification containing duration in seconds, sample rate, and channel count."""
+
+    duration_s: float
+    sample_rate: int = 0
+    channels: int = 1
 
 
 def _parse_wav_chunks(
