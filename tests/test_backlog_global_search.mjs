@@ -296,4 +296,75 @@ test('advApp.showHistoryMessage renders matched hit or latest message on stage t
   // Fallback when hit has no matching id renders latest message
   assert.equal(app.showHistoryMessage({ message_id: 'm_999' }), true);
   assert.match(app.stage.stage.querySelector('.adv-primary-text')?.textContent || '', /星海灯塔约定/);
+
+  // Off-page hit with snippet renders snippet instead of latest message
+  assert.equal(app.showHistoryMessage({ message_id: 'm_888', role: 'assistant', snippet: '…更早的约定片段…' }), true);
+  assert.match(app.stage.stage.querySelector('.adv-primary-text')?.textContent || '', /…更早的约定片段…/);
+
+  // serverMessageId matching & ellipsis-trimmed needle matching
+  const sessionB = {
+    id: 's_b',
+    settings: { ...DEFAULT_SESSION_SETTINGS, advTextIntervalMs: 0 },
+    messages: [
+      { id: 'local_1', serverMessageId: 42, role: 'assistant', lines: [{ index: 0, zh: '第一句', ja: '' }, { index: 1, zh: '中间藏着关键词的台词', ja: '' }] },
+    ],
+  };
+  const appB = mountAdv({ root: doc.createElement('div') }, {
+    controller: { busy: false, on: () => () => {}, send: () => true, canRetry: () => false, stop() {} },
+    audio: { playLine: async () => 'ended', stopLine() {} },
+    clock: fakeClock(),
+    getSession: () => sessionB,
+    voiceEnabled: () => false,
+    getCharacter: () => ({ id: 1, name: '夏目' }),
+    raf: () => 1,
+    cancelRaf() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    viewport: doc.createElement('div'),
+  });
+  t.after(() => appB.unmount());
+  assert.equal(appB.showHistoryMessage({ message_id: 42, role: 'assistant', snippet: '…藏着关键词…' }), true);
+  assert.match(appB.stage.stage.querySelector('.adv-primary-text')?.textContent || '', /中间藏着关键词的台词/);
+});
+
+test('global search pagination loads more results via .adv-log-more-btn', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const { log } = setupBacklog(t, {
+    searchChatMessages: async (params) => {
+      calls.push(params);
+      if (params.offset === 0) {
+        return {
+          query: params.q,
+          total: 2,
+          limit: 30,
+          offset: 0,
+          has_more: true,
+          results: [{ message_id: 'm_1', session_id: 's1', session_title: 'S1', role: 'assistant', snippet: '第一页匹配' }],
+        };
+      }
+      return {
+        query: params.q,
+        total: 2,
+        limit: 30,
+        offset: 1,
+        has_more: false,
+        results: [{ message_id: 'm_2', session_id: 's1', session_title: 'S1', role: 'assistant', snippet: '第二页匹配' }],
+      };
+    },
+  });
+
+  log.element.querySelector('[data-log-filter="global"]').click();
+  typeSearch(log.searchInput, '匹配');
+  t.mock.timers.tick(GLOBAL_SEARCH_DEBOUNCE_MS);
+  await flush();
+
+  const moreBtn = log.listElement.querySelector('.adv-log-more-btn');
+  assert.ok(moreBtn, 'expected .adv-log-more-btn when has_more is true');
+  moreBtn.click();
+  await flush();
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].offset, 1);
+  assert.equal(log.listElement.querySelectorAll('.adv-log-hit').length, 2);
+  assert.equal(log.listElement.querySelector('.adv-log-more-btn'), null);
 });

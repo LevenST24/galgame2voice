@@ -7,7 +7,7 @@
  */
 
 import { searchChatMessages as defaultSearchChatMessages } from '../api.js';
-import { createLineFavoritesStore } from './line_favorites.js';
+import { createLineFavoritesStore, migrateFavoriteMessageKeys } from './line_favorites.js';
 import {
   buildEntriesForMessage,
   entryKey,
@@ -592,6 +592,7 @@ export function createBacklog(container, deps = {}) {
             state.activeReplayKey = regenerationKey(event.message.id, state.activeReplayLiveIndex);
           }
           state.activeReplayLiveIndex = null;
+          if (kind === 'done' && event.message) migrateFavoriteMessageKeys(favorites, { sessionId: deps.getSession?.()?.id, fromMessageId: deps.getLiveMessage?.()?.id, toMessage: event.message });
 
           renderAll();
 

@@ -84,9 +84,12 @@ export function renamePersistedSession(id, title) {
  *   onUpdated: () => void,
  *   onRevert: () => void,
  *   showToast: (msg: string, type?: string) => void,
+ *   persist?: (session: any) => Promise<any>,
+ *   persistSession?: (session: any) => Promise<any>,
  * }} deps
  */
-export function createSessionRenamer({ getSession, saveState, onUpdated, onRevert, showToast }) {
+export function createSessionRenamer({ getSession, saveState, onUpdated, onRevert, showToast, persist = persistSession, persistSession: persistSessionOpt }) {
+  const persistFn = persistSessionOpt || persist;
   const renamingIds = new Set();
   return async function rename(id, rawTitle) {
     if (renamingIds.has(id) || isSessionDeleting(id) || isSessionImporting(id)) {
@@ -104,7 +107,16 @@ export function createSessionRenamer({ getSession, saveState, onUpdated, onRever
     if (sess.title === title) return true;
     renamingIds.add(id);
     try {
-      const updated = await renamePersistedSession(id, title);
+      let updated;
+      try {
+        updated = await renamePersistedSession(id, title);
+      } catch (err) {
+        if (err?.status === 404 && typeof persistFn === 'function') {
+          updated = await persistFn({ ...sess, title });
+        } else {
+          throw err;
+        }
+      }
       sess.title = updated?.title || title;
       saveState();
       onUpdated();
@@ -175,7 +187,8 @@ export function createSessionForker({ insertSession, switchSession, showHistoryM
       const created = result?.session;
       if (!created?.id) throw new Error('服务端未返回分支会话信息');
       const localSess = insertSession(created);
-      await switchSession(created.id, { focusInput: false });
+      const switched = await switchSession(created.id, { focusInput: false });
+      if (switched === false) throw new Error('切换到分支会话失败');
       const mappedId = messageId != null ? result?.message_id_map?.[String(messageId)] ?? result?.message_id_map?.[messageId] : null;
       if (mappedId) showHistoryMessage?.({ message_id: Number(mappedId) });
       else showHistoryMessage?.(null);

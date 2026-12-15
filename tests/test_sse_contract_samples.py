@@ -195,7 +195,8 @@ def test_done_lines_and_persisted_message_validate_against_pydantic_models():
     done_voiced_cached_lines = contract["sse_events"]["done_voiced_cached"]["data"]["lines"]
     done_no_voice_lines = contract["sse_events"]["done_no_voice"]["data"]["lines"]
     done_truncated_lines = contract["sse_events"]["done_truncated"]["data"]["lines"]
-    for line in done_complete_lines + done_voiced_cached_lines + done_no_voice_lines + done_truncated_lines:
+    done_story_lines = contract["sse_events"]["done_with_story_and_choices"]["data"]["lines"]
+    for line in done_complete_lines + done_voiced_cached_lines + done_no_voice_lines + done_truncated_lines + done_story_lines:
         assert ReplyLineRecord.model_validate(line).model_dump(exclude_unset=True) == line
     assert decode_lines(done_complete_lines) == done_complete_lines
     assert decode_lines(json.dumps(done_complete_lines, ensure_ascii=False)) == done_complete_lines

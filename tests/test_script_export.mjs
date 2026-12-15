@@ -104,7 +104,8 @@ test('buildScriptExportFilename sanitizes unsafe characters and falls back clean
   assert.ok(longName.length <= 64 + '-script.md'.length);
 });
 
-test('LOG 导出剧本 button triggers UTF-8 Markdown Blob download, revokes object URL, and shows toast', async (t) => {
+test('LOG 导出剧本 button triggers UTF-8 Markdown Blob download, defers object URL revocation, and shows toast', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const doc = fakeDocument();
   const root = doc.createElement('div');
   doc.body.appendChild(root);
@@ -184,6 +185,8 @@ test('LOG 导出剧本 button triggers UTF-8 Markdown Blob download, revokes obj
     href: 'blob:mock-script-1',
     download: '放学后的教室-script.md',
   });
+  assert.deepEqual(revokedUrls, []);
+  t.mock.timers.tick(1000);
   assert.deepEqual(revokedUrls, ['blob:mock-script-1']);
   assert.deepEqual(toasts, [{ msg: '已导出对话剧本', type: 'success' }]);
 
@@ -191,6 +194,25 @@ test('LOG 导出剧本 button triggers UTF-8 Markdown Blob download, revokes obj
   assert.ok(text.includes('# 放学后的教室'));
   assert.ok(text.includes('**主角**: 一起回去吧。'));
   assert.ok(text.includes('**小樱** ★: 好呀，走吧！\n> うん、帰ろう！'));
+});
+
+test('exportDialogueScript warns when session hasMoreHistory is true', () => {
+  const doc = fakeDocument();
+  const toasts = [];
+  const res = exportDialogueScript({
+    doc,
+    urlApi: { createObjectURL: () => 'blob:partial', revokeObjectURL: () => {} },
+    revokeDelayMs: 0,
+    session: {
+      id: 's_partial',
+      title: '长对话',
+      hasMoreHistory: true,
+      messages: [{ id: 'u1', role: 'user', content: '你好' }],
+    },
+    onToast: (msg, type) => toasts.push({ msg, type }),
+  });
+  assert.equal(res.exported, true);
+  assert.deepEqual(toasts, [{ msg: '已导出对话剧本（仅含当前已加载记录）', type: 'success' }]);
 });
 
 test('LOG 导出剧本 shows empty-session toast without creating a Blob download', (t) => {

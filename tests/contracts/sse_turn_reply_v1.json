@@ -483,6 +483,66 @@
         "user_message_id": 101
       }
     },
+    "done_with_story_and_choices": {
+      "event": "done",
+      "data": {
+        "chinese": "早安。",
+        "japanese": "おはよう。",
+        "emotion": "happy",
+        "reply_format": "lines",
+        "truncated": false,
+        "tts_params": null,
+        "audio_url": "",
+        "total_audio_url": "",
+        "chunks": [],
+        "lines": [
+          {
+            "index": 0,
+            "zh": "早安。",
+            "ja": "おはよう。",
+            "emotion": "happy",
+            "act": {
+              "face": "smile",
+              "motion": "nod",
+              "blush": false,
+              "fx": null
+            },
+            "audio": {
+              "status": "skipped",
+              "chunks": []
+            }
+          }
+        ],
+        "affection": {
+          "score": 25,
+          "level": 2,
+          "level_name": "熟络",
+          "points_earned": 5,
+          "level_up": true,
+          "new_milestones": [
+            {
+              "id": "ms_lv2",
+              "title": "心意相通"
+            }
+          ],
+          "easter_egg": {
+            "id": "egg_morning",
+            "title": "晨间问候"
+          }
+        },
+        "story_event": {
+          "id": "ev_rooftop",
+          "title": "天台约定"
+        },
+        "choices": [
+          "一起去天台",
+          "先去买饮料"
+        ],
+        "session_id": "sess_contract_1",
+        "message_id": 106,
+        "user_message_id": 101
+      }
+    },
     "error_empty_reply": {
       "event": "error",
       "data": {

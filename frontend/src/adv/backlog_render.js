@@ -329,7 +329,9 @@ export function createForkButton(msg, ctx) {
     if (!sessionId) return;
     forkBtn.disabled = true;
     deps.onClose?.();
-    Promise.resolve(deps.onForkFromMessage({ sessionId, messageId, msg })).catch(() => {});
+    Promise.resolve(deps.onForkFromMessage({ sessionId, messageId, msg }))
+      .catch(() => {})
+      .finally(() => { forkBtn.disabled = false; });
   };
   return forkBtn;
 }
@@ -464,7 +466,7 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
 
   const favKey = makeLineFavoriteKey({
     sessionId: deps.getSession?.()?.id,
-    serverId: msg.serverMessageId,
+    serverId: extractPersistedMessageId(msg),
     messageId: msg.id,
     lineIndex: line.index,
     zh: line.zh,
@@ -680,7 +682,7 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
 
   const favKey = makeLineFavoriteKey({
     sessionId: deps.getSession?.()?.id,
-    serverId: msg.serverMessageId,
+    serverId: extractPersistedMessageId(msg),
     messageId: msg.id,
     lineIndex: null,
     zh: msg.content,

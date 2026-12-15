@@ -8,6 +8,7 @@ import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
+import { migrateFavoriteMessageKeys } from './line_favorites.js';
 import { resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
@@ -632,10 +633,13 @@ export function mountAdv(dom, deps) {
     switch (name) {
       case 'advance':
         stopStageReplay(); flushRelayout();
-        if (historyPreviewShown && player.state === 'input') {
-          historyPreviewShown = false;
-          textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() });
-          break;
+        if (historyPreviewPages && player.state === 'input') {
+          if (++historyPreviewIndex < historyPreviewPages.length) {
+            textbox.reveal(historyPreviewPages[historyPreviewIndex] || '', { durationMs: 0, pageIndex: historyPreviewIndex, pageCount: historyPreviewPages.length });
+            textbox.glyph(true); break;
+          }
+          historyPreviewPages = null; historyPreviewIndex = 0;
+          textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() }); break;
         }
         // Advancing the stage closes an input box opened over the line before any typing.
         // A line that reached the stage under the box is shown first, not skipped.
@@ -746,7 +750,7 @@ export function mountAdv(dom, deps) {
         if (demoMode) break;
         // AUTO or SKIP would advance to the next line and hide the box the player just opened.
         // Lines stay queued; they are only dropped once the player actually starts typing.
-        temporarySkip = false;
+        temporarySkip = false; historyPreviewPages = null; historyPreviewIndex = 0;
         if (player.skip) { player.setSkip(false); restoreSprite(); }
         player.setAuto(false);
         textbox.prepareInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() });
@@ -1035,9 +1039,9 @@ export function mountAdv(dom, deps) {
     if (bgController?.isOpen) player.suspend('background');
     syncControls();
   }
-  let historyPreviewShown = false;
+  let historyPreviewPages = null, historyPreviewIndex = 0;
   function resetInput() {
-    historyPreviewShown = false;
+    historyPreviewPages = null; historyPreviewIndex = 0;
     choiceOverlay.clear();
     deps.cancelMic?.();
     liveMessage = null;
@@ -1086,7 +1090,7 @@ export function mountAdv(dom, deps) {
   disposers.push(controller.on('turnstart', event => {
     update();
     if (event.originId !== sessionId) return;
-    choiceOverlay.clear();
+    choiceOverlay.clear(); historyPreviewPages = null; historyPreviewIndex = 0;
     if (demoMode) {
       demoStarted = true;
       textbox.clearDemoEnd();
@@ -1176,6 +1180,7 @@ export function mountAdv(dom, deps) {
       syncControls(); return;
     }
     storedTurnId = event.message?.id ?? null;
+    if (kind === 'done' && event.message) migrateFavoriteMessageKeys(backlog?.favoritesStore, { sessionId, fromMessageId: turnId, toMessage: event.message });
     const hasContent = msg => Boolean(msg?.content?.trim() || msg?.japanese?.trim() ||
       msg?.lines?.some(l => l.zh?.trim() || l.ja?.trim()));
     const isEmptyDone = kind === 'done' && !hasContent(event.message) && !hasContent(liveMessage);
@@ -1280,13 +1285,15 @@ export function mountAdv(dom, deps) {
     const resolvedHit = !destroyed && !demoMode ? resolveHistoryHitLine(deps.getSession?.()?.messages, hit) : null;
     if (!resolvedHit) return false;
     const { line, role } = resolvedHit;
-    currentLine = line; historyPreviewShown = true;
+    choiceOverlay.clear();
+    currentLine = line;
     textbox.releaseInput();
     textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     textbox.activate(line, { skipping: true, reducedMotion: true });
     const primary = settings.advPrimaryLanguage === 'ja' ? (line.ja || line.zh) : (line.zh || line.ja);
     const pages = textbox.paginate(line, primary);
-    textbox.reveal(pages[0] || primary, { durationMs: 0, pageIndex: 0, pageCount: Math.max(1, pages.length) });
+    historyPreviewPages = pages.length ? pages : [primary]; historyPreviewIndex = 0;
+    textbox.reveal(historyPreviewPages[0] || primary, { durationMs: 0, pageIndex: 0, pageCount: historyPreviewPages.length });
     textbox.glyph(true); syncControls();
     return true;
   }
