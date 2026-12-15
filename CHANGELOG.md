@@ -6,6 +6,20 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-15
+### Added
+- 新增会话标题重命名接口与行内编辑能力：后端新增 `PATCH /api/chat/sessions/{session_id}` 与 `crud.rename_session`（严格校验 1–120 字符并保持数据库 v7 结构零变更，支持 200/404/422 语义）；前端会话抽屉新增行内「重命名」编辑（支持回车确认、Esc 取消、空白标题回退及持久化同步）（`#1424`、`#1426`）。
+- 对话记录（LOG）新增一键「导出剧本」Markdown（`.md`）导出功能（`frontend/src/adv/script_export.js`）：完整保留中/日双语台词与 `★` 收藏标记，安全净化文件名并通过 UTF-8 Blob 下载导出（`#1425`）。
+
+### Changed
+- 模块化拆分 `galgame2voice/services/chat_pipelines/stream_coordinator.py`（1,407 行精简至 567 行），抽出 `stream_finalizer.py` 与 `stream_workers.py` 两个无循环依赖子模块，保持全部对外导出与测试钩子 100% 向后兼容（`#1424`）。
+- 模块化拆分 `frontend/src/adv/sprite.js`（1,133 行精简至 589 行），抽出 `sprite_layers.js` 承载分层立绘规划、图片预加载及眨眼/口型动画逻辑；整合并压缩样式，构建后 CSS 体积控制在 84,214 B（146/146 前端测试文件全绿）（`#1425`、`#1426`）。
+
+### Fixed
+- 修复竖屏移动端（390×844）首页、对话舞台与弹层体验：将首页全屏竖向滚动布局扩展至老用户且消除「最近还聊过」与摘录重叠；优化竖屏输入框与「我」名牌及分支选项间距；将竖屏对话记录（LOG）浮层提升为全屏铺满显示；窄屏设置中心内通知条改置顶部避免遮挡底部「关闭设置」按钮（`#1426`）。
+- 修复跨会话全局搜索点击命中条目切换会话后舞台对话框偶发留空的问题：通过 `resolveHistoryHitLine` 与 `showHistoryMessage` 立即同步展示命中或最新台词（`#1426`）。
+- 修复剧情分支选项键盘快捷键与输入框联动问题：在输入区聚焦时严格拦截 `1`–`4` 快捷键防止误触发，失焦后在文档级正常响应数字快捷键，并在展开输入区编辑时保留分支选项直至发送或切换会话（`#1426`）。
+
 ## [3.9.0] - 2026-12-15
 ### Added
 - 新增可移植角色包 `.zip` 导出接口 `GET /api/characters/{character_id}/export`：严格拦截软链接与路径越界，限制单包最多 500 个文件 / 256 MiB 总大小，自动排除凭据与敏感文件，并完整验证导出→重新导入往返一致性（`#1421`）。
@@ -709,7 +723,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.9.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.10.0...HEAD
+[3.10.0]: https://github.com/LevenST24/galgame2voice/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/LevenST24/galgame2voice/compare/v3.6.0...v3.7.0
