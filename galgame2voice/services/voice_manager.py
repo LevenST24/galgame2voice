@@ -596,39 +596,47 @@ class VoiceManager:
                     if pid is not None:
                         self._register_warmup_task(pid, current_task)
 
-                    if not await asyncio.to_thread(self.is_active_profile, profile):
+                    already_active = await asyncio.to_thread(self.is_active_profile, profile)
+                    already_loaded = (
+                        already_active
+                        and bool(getattr(self.client, "current_gpt_weights", None))
+                        and bool(getattr(self.client, "current_sovits_weights", None))
+                        and bool(getattr(self.client, "current_refer_audio", None))
+                    )
+                    if not already_active:
                         await asyncio.to_thread(self._check_switch_memory_guard, False)
 
                     if self._is_stale_warmup(_generation):
                         return False
 
                     previous = self.client.active_profile
-                    try:
-                        if pid is not None:
-                            self._switching_profile_id = pid
-                        switched = await self.client.switch_voice_profile(profile, force=False)
-                        if switched and pid is not None:
-                            async def verify_after_load() -> bool:
-                                if await self._catalog_get_profile(pid) is None:
-                                    await self._restore_loaded_profile(previous, pid)
+                    if not already_loaded:
+                        try:
+                            if pid is not None:
+                                self._switching_profile_id = pid
+                            switched = await self.client.switch_voice_profile(profile, force=False)
+                            if switched and pid is not None:
+                                async def verify_after_load() -> bool:
+                                    if await self._catalog_get_profile(pid) is None:
+                                        await self._restore_loaded_profile(previous, pid)
+                                        return False
+                                    return True
+
+                                if not await await_protected(verify_after_load()):
+                                    logger.debug(
+                                        "Warm-up aborted after load: profile %d was deleted.", pid
+                                    )
                                     return False
-                                return True
+                        finally:
+                            if pid is not None and self._switching_profile_id == pid:
+                                self._switching_profile_id = None
 
-                            if not await await_protected(verify_after_load()):
-                                logger.debug(
-                                    "Warm-up aborted after load: profile %d was deleted.", pid
-                                )
-                                return False
-                    finally:
-                        if pid is not None and self._switching_profile_id == pid:
-                            self._switching_profile_id = None
-
-                    if not switched:
-                        logger.debug(
-                            "Warm-up model load failed for '%s'.",
-                            getattr(profile, "name", "unknown"),
-                        )
-                        return False
+                        if not switched:
+                            logger.debug(
+                                "Warm-up model load failed for '%s'.",
+                                getattr(profile, "name", "unknown"),
+                            )
+                            return False
 
                     if self._is_stale_warmup(_generation):
                         return False
