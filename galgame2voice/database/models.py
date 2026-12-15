@@ -236,6 +236,7 @@ class ReplyLineAct(BaseModel):
     move: Literal["approach", "retreat", "closeup", "left", "right", "center"] | None = None
     blush: bool = False
     fx: Literal["sweat", "anger", "heart", "sparkle", "question", "exclamation"] | None = None
+    scene: str | None = None
 
 
 class ReplyLineChunk(BaseModel):

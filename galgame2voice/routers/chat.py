@@ -325,15 +325,15 @@ class SessionForkRequest(BaseModel):
         return trimmed
 
 
-ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx"})
+ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx", "scene"})
 _ALLOWED_ACT_MOTIONS = frozenset(MOTIONS)
 _ALLOWED_ACT_MOVES = frozenset(MOVES)
 _ALLOWED_ACT_FX = frozenset(FX)
 
 
 def _valid_imported_act_item(key: Any, val: Any) -> bool:
-    if key in ("face", "pose"):
-        return isinstance(val, str) and bool(val)
+    if key in ("face", "pose", "scene"):
+        return isinstance(val, str) and bool(val.strip()) and len(val) <= 120
     if key == "motion":
         return isinstance(val, str) and val in _ALLOWED_ACT_MOTIONS
     if key == "move":
@@ -778,23 +778,10 @@ async def get_chat_history(
     Supports cursor pagination via before_id to browse arbitrarily long conversation history.
     """
     clean_session_id = (session_id or "").strip() or "default"
-    warmup_profile_id: int | None = None
     async with get_db() as conn:
         fetched = await crud.get_recent_messages(
             conn, session_id=clean_session_id, limit=limit + 1, before_id=before_id
         )
-        if before_id is None:
-            try:
-                from galgame2voice.services.voice_manager import get_initialized_voice_manager
-
-                if get_initialized_voice_manager() is not None:
-                    session_row = await crud.get_session(conn, clean_session_id)
-                    if session_row is not None and session_row.voice_profile_id is not None:
-                        warmup_profile_id = session_row.voice_profile_id
-            except Exception as exc:
-                logger.debug("Session voice warmup lookup skipped for %s: %s", clean_session_id, exc)
-    if warmup_profile_id is not None:
-        _schedule_session_voice_warmup(warmup_profile_id)
     has_more = len(fetched) > limit
     messages = fetched[-limit:] if has_more else fetched
     oldest_id = messages[0].id if messages else None

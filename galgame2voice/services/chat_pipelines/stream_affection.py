@@ -22,12 +22,14 @@ class TurnAffectionSettler:
         character_id: int | None,
         user_text: str,
         character_name: str,
+        behavior_config: Any | None = None,
     ) -> None:
         self.affection_service = affection_service
         self.user_id = user_id
         self.character_id = character_id
         self.user_text = user_text
         self.character_name = character_name
+        self.behavior_config = behavior_config
         # Text of a kept stopped reply whose affection the shielded teardown still has to settle.
         self.held_reply: tuple[str, str] | None = None
 
@@ -46,6 +48,7 @@ class TurnAffectionSettler:
                 assistant_text=assistant_text,
                 explicit_emotion=emotion,
                 character_name=self.character_name,
+                behavior=self.behavior_config,
             )
             emotion = result.get("emotion", emotion)
         except Exception as aff_err:

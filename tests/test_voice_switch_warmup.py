@@ -331,7 +331,7 @@ class TestRouteWiringAndOfflineIsolation:
             in_flight_b = warmup_stack.manager._active_warmup_task
             assert isinstance(in_flight_b, asyncio.Task)
 
-            # 2. Loading the same session coalesces onto the same in-flight warmup task!
+            # 2. Read-only GET /api/chat/history must NOT trigger or supersede GPU warmup!
             hist_b = await asyncio.wait_for(
                 http.get("/api/chat/history", params={"session_id": "sess_b"}),
                 timeout=2.0,
@@ -339,7 +339,8 @@ class TestRouteWiringAndOfflineIsolation:
             assert hist_b.status_code == 200, hist_b.text
             assert warmup_stack.manager._active_warmup_task is in_flight_b
 
-            # 3. Loading another session bound to C supersedes and cancels B's pending warmup!
+            # 3. Read-only GET /api/chat/history for another session also triggers zero warmup;
+            #    explicitly binding via POST /api/chat/sessions supersedes and cancels B's pending warmup!
             async with get_db(warmup_stack.db_path) as conn:
                 await crud.upsert_session(
                     conn, session_id="sess_c", title="C会话", voice_profile_id=warmup_stack.c.id,
@@ -350,6 +351,16 @@ class TestRouteWiringAndOfflineIsolation:
                 timeout=2.0,
             )
             assert hist_c.status_code == 200, hist_c.text
+            assert warmup_stack.manager._active_warmup_task is in_flight_b
+
+            up_c = await asyncio.wait_for(
+                http.post(
+                    "/api/chat/sessions",
+                    json={"id": "sess_c", "title": "C会话", "voice_profile_id": warmup_stack.c.id},
+                ),
+                timeout=2.0,
+            )
+            assert up_c.status_code == 200, up_c.text
             in_flight_c = warmup_stack.manager._active_warmup_task
             assert isinstance(in_flight_c, asyncio.Task) and in_flight_c is not in_flight_b
 

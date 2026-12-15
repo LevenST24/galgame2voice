@@ -15,6 +15,7 @@ from typing import Any, AsyncGenerator, Callable, Mapping, Sequence
 
 from galgame2voice.adapters.base import configured_reasoning_effort
 from galgame2voice.services.affection_service import AffectionService
+from galgame2voice.services.character_behavior import GENERIC_DEFAULT_BEHAVIOR
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
@@ -116,6 +117,7 @@ class StreamCoordinator:
         on_turn_kept: Callable[[], None] | None = None,
         on_voice_tail: Callable[[], None] | None = None,
         story_event: dict[str, Any] | None = None,
+        behavior_config: Any | None = None,
     ) -> None:
         self.adapter = adapter
         self.messages = messages
@@ -160,12 +162,20 @@ class StreamCoordinator:
             or getattr(self.active_prof, "name", None)
             or "Character"
         )
+        self.behavior_config = (
+            behavior_config
+            if behavior_config is not None
+            else getattr(messages, "behavior_config", None)
+        )
+        if self.behavior_config is None and self.active_prof is None and self.character_name == "Character":
+            self.behavior_config = GENERIC_DEFAULT_BEHAVIOR
         self.affection = TurnAffectionSettler(
             affection_service=affection_service,
             user_id=user_id,
             character_id=profile_id,
             user_text=prompt,
             character_name=self.character_name,
+            behavior_config=self.behavior_config,
         )
 
     @property
