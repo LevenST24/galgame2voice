@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from .line_json_repair import (
-    _drop_trailing_commas, _parses_as_line, _step_string_char, loads_line_json as loads_line_json,
+    _step_string_char, loads_line_json as loads_line_json,
     recover_open_line_elem, repair_line_quotes as repair_line_quotes, try_parse_complete_line_elem,
 )
 from .line_validation import (
