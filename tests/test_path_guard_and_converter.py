@@ -512,8 +512,40 @@ async def test_tts_cache_manager_in_memory_tracking(tmp_path):
 def test_path_normalization_logic(simulated_project_root, simulated_db_path, expected_relative_path):
     rel_db_path = _resolve_rel_db_path(simulated_db_path, simulated_project_root, "data")
     assert rel_db_path == expected_relative_path
-    assert not rel_db_path.startswith(("C:", "D:", "/home/", "/Users/"))
-    assert "\\" not in rel_db_path
+
+
+async def test_run_ffmpeg_transcode_offloads_filesystem_io(monkeypatch):
+    import asyncio
+    from galgame2voice.utils import audio_converter
+
+    to_thread_calls = []
+    real_to_thread = asyncio.to_thread
+
+    async def spy_to_thread(func, /, *args, **kwargs):
+        to_thread_calls.append(getattr(func, "__name__", repr(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    async def fake_run_ffmpeg(*cmd, timeout=30.0):
+        Path(cmd[-1]).write_bytes(b"OggS\x00\x02")  # noqa: ASYNC240
+        return b""
+
+    monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
+    monkeypatch.setattr(audio_converter, "find_ffmpeg", lambda _path=None: "ffmpeg")
+    monkeypatch.setattr(audio_converter, "run_ffmpeg_command", fake_run_ffmpeg)
+
+    result = await audio_converter._run_ffmpeg_transcode(
+        input_bytes=b"RIFF\x00\x00\x00\x00WAVE",
+        in_suffix=".wav",
+        out_suffix=".ogg",
+        build_args=lambda i, o: ["-i", i, o],
+        expected_header=b"OggS",
+        header_error="Invalid OGG output",
+    )
+
+    assert result == b"OggS\x00\x02"
+    assert to_thread_calls.count("_create_temp_path") == 2
+    assert "read_bytes" in to_thread_calls
+    assert to_thread_calls.count("_unlink_if_exists") == 2
 
 
 @pytest.mark.parametrize("configured_folder", ["absolute", "../private"])

@@ -254,14 +254,28 @@ def _require_ffmpeg_bin(ffmpeg_path: str | None = None) -> str:
     return ffmpeg_bin
 
 
+def _unlink_if_exists(path: Path) -> None:
+    """Unlinks path if it exists."""
+    if path.exists():
+        path.unlink(missing_ok=True)
+
+
+def _create_temp_path(suffix: str, data: bytes | None = None) -> Path:
+    """Creates a named temporary file, optionally writing initial bytes."""
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_file:
+        path = Path(tmp_file.name)
+    if data is not None:
+        path.write_bytes(data)
+    return path
+
+
 async def _cleanup_temp_paths(*paths: Path | None) -> None:
     """Unlinks temporary paths with retry logic to handle file locking on Windows/Linux."""
     for p in paths:
         if p is not None:
             for _ in range(10):
                 try:
-                    if p.exists():
-                        p.unlink(missing_ok=True)
+                    await asyncio.to_thread(_unlink_if_exists, p)
                     break
                 except OSError:
                     await asyncio.sleep(0.02)
@@ -282,15 +296,12 @@ async def _run_ffmpeg_transcode(
     in_path: Path | None = None
     out_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=in_suffix, delete=False) as in_file:
-            in_path = Path(in_file.name)
-        with tempfile.NamedTemporaryFile(suffix=out_suffix, delete=False) as out_file:
-            out_path = Path(out_file.name)
+        in_path = await asyncio.to_thread(_create_temp_path, in_suffix, input_bytes)
+        out_path = await asyncio.to_thread(_create_temp_path, out_suffix)
 
-        in_path.write_bytes(input_bytes)
         cmd = [ffmpeg_bin, "-y", *build_args(str(in_path), str(out_path))]
         await run_ffmpeg_command(*cmd, timeout=timeout)
-        result_bytes = out_path.read_bytes()
+        result_bytes = await asyncio.to_thread(out_path.read_bytes)
         if not result_bytes or not result_bytes.startswith(expected_header):
             raise ValueError(header_error)
         return result_bytes
