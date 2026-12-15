@@ -4,7 +4,6 @@ from contextvars import ContextVar, Token
 import json
 import logging
 from typing import Any, AsyncIterator, Callable
-import httpx
 
 from galgame2voice.utils.error_diagnostics import (
     CONTENT_FILTER_FINISH_REASONS,
@@ -328,24 +327,3 @@ def validate_stream_completion(
     interrupted = yielded_any and finish_reason in ("insufficient_system_resource", "network_error")
     if interrupted or (not saw_terminal and not finish_reason):
         raise StreamIncompleteError("上游模型连接意外中断，回复未能完整结束。可以重新发送尝试重试。")
-
-
-# Streaming chat waits this long for the next byte. A local model loading its weights or a
-# relay holding a reasoning model's reply can stay silent for minutes; the timeout message must
-# still reach the page before the browser stops waiting (frontend/src/ai.js idleTimeoutMs).
-STREAM_READ_TIMEOUT_S = 110.0
-
-
-def stream_request_timeout(timeout_s: float | None = None) -> httpx.Timeout:
-    """Per-request timeout for a streaming chat call; an explicit timeout_s keeps its flat meaning."""
-    if timeout_s is not None:
-        return httpx.Timeout(timeout_s)
-    return httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT_S, write=30.0, pool=30.0)
-
-
-def should_retry_network_error(exc: BaseException) -> bool:
-    """A read timeout means the provider has the request and is still working on it.
-
-    Sending it again only pays for the same reply again and outlasts the browser's wait.
-    """
-    return not isinstance(exc, httpx.ReadTimeout)

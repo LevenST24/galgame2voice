@@ -15,28 +15,12 @@ from typing import AsyncIterator, Any, Callable
 import httpx
 from pydantic import BaseModel, Field
 
-from galgame2voice.adapters.sse_stream import (
-    _extract_sse_data as _extract_sse_data,
-    _flush_sse_data_buffer as _flush_sse_data_buffer,
-    _has_reasoning_text as _has_reasoning_text,
-    _has_thinking_part as _has_thinking_part,
-    _is_typed_part as _is_typed_part,
-    _notify_stream_progress as _notify_stream_progress,
-    _parse_and_extract_token as _parse_and_extract_token,
-    _progress_stage as _progress_stage,
-    aclose_stream_context as aclose_stream_context,
-    bind_stream_progress_hook as bind_stream_progress_hook,
-    content_text as content_text,
-    extract_stream_token as extract_stream_token,
-    is_html_response as is_html_response,
-    is_json_response as is_json_response,
-    iter_text_lines as iter_text_lines,
-    parse_sse_lines as parse_sse_lines,
-    reset_stream_progress_hook as reset_stream_progress_hook,
-    should_retry_network_error as should_retry_network_error,
-    STREAM_READ_TIMEOUT_S as STREAM_READ_TIMEOUT_S,
-    stream_request_timeout as stream_request_timeout,
-    validate_stream_completion as validate_stream_completion,
+from galgame2voice.adapters.sse_stream import (  # noqa: E501
+    _extract_sse_data as _extract_sse_data, _flush_sse_data_buffer as _flush_sse_data_buffer, _has_reasoning_text as _has_reasoning_text, _has_thinking_part as _has_thinking_part,
+    _is_typed_part as _is_typed_part, _notify_stream_progress as _notify_stream_progress, _parse_and_extract_token as _parse_and_extract_token, _progress_stage as _progress_stage,
+    aclose_stream_context as aclose_stream_context, bind_stream_progress_hook as bind_stream_progress_hook, content_text as content_text, extract_stream_token as extract_stream_token,
+    is_html_response as is_html_response, is_json_response as is_json_response, iter_text_lines as iter_text_lines, parse_sse_lines as parse_sse_lines,
+    reset_stream_progress_hook as reset_stream_progress_hook, validate_stream_completion as validate_stream_completion,
 )
 from galgame2voice.utils.error_diagnostics import (
     RateLimitedError,
@@ -66,6 +50,27 @@ TRANSIENT_NETWORK_EXCEPTIONS = (
     ConnectionResetError,
     ConnectionError,
 )
+
+# Streaming chat waits this long for the next byte. A local model loading its weights or a
+# relay holding a reasoning model's reply can stay silent for minutes; the timeout message must
+# still reach the page before the browser stops waiting (frontend/src/ai.js idleTimeoutMs).
+STREAM_READ_TIMEOUT_S = 110.0
+
+
+def stream_request_timeout(timeout_s: float | None = None) -> httpx.Timeout:
+    """Per-request timeout for a streaming chat call; an explicit timeout_s keeps its flat meaning."""
+    if timeout_s is not None:
+        return httpx.Timeout(timeout_s)
+    return httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT_S, write=30.0, pool=30.0)
+
+
+def should_retry_network_error(exc: BaseException) -> bool:
+    """A read timeout means the provider has the request and is still working on it.
+
+    Sending it again only pays for the same reply again and outlasts the browser's wait.
+    """
+    return not isinstance(exc, httpx.ReadTimeout)
+
 
 def parse_retry_after(headers: Any | None) -> float | None:
     """
