@@ -6,21 +6,17 @@ Supports standard OpenAI REST endpoints, streaming SSE parsing, connection testi
 import contextlib
 import asyncio
 import logging
-import time
 from typing import AsyncIterator, Any
 import httpx
 
 from galgame2voice.adapters.base import (
     BaseLLMAdapter,
     ChatMessage,
-    StreamRetryPolicy,
     TestResult,
     TRANSIENT_STATUS_CODES,
     assert_safe_llm_url,
     calculate_backoff_delay,
-    content_text,
     get_llm_http_client,
-    is_html_response,
     iter_text_lines,
     parse_retry_after,
     parse_sse_lines,
@@ -28,84 +24,47 @@ from galgame2voice.adapters.base import (
     stream_request_timeout,
     validate_stream_completion,
 )
-from galgame2voice.utils.error_diagnostics import WebpageEndpointError, format_provider_error
-from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
-from galgame2voice.utils.logger import sanitize_error_detail
-from galgame2voice.utils.provider_diagnostics import (
-    get_provider_default_chat_model,
-    resolve_preset_default_model_by_url,
+from galgame2voice.adapters.llm.openai_helpers import (
+    _AUTH_ERROR_KEYWORDS,
+    _CHAT_COMPLETIONS_SUFFIX,
+    _GEMINI_UNSUPPORTED_PARAMS,
+    _OPENAI_NO_NONE_EFFORT_PREFIXES,
+    _OPENAI_REASONING_PREFIXES,
+    _OPENAI_REASONING_REJECTED_PARAMS,
+    _OPENAI_STREAM_RETRY_POLICY,
+    _ZERO_DEFAULT_PENALTIES,
+    _failed_test_result,
+    _has_choices,
+    _strip_chat_completions_suffix,
+    build_openai_headers,
+    build_openai_payload,
+    diagnose_openai_failure,
+    extract_finish_reason,
+    filter_openai_payload_kwargs,
+    parse_non_stream_json_reply,
+    probe_chat_fallback,
+    resolve_openai_test_model,
+    run_openai_test_connection,
 )
+from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 
 logger = logging.getLogger("galgame2voice.adapters.llm.openai")
 
-# Parameters that are valid for OpenAI but rejected by Google Gemini's
-# OpenAI-compatible endpoint (generativelanguage.googleapis.com).
-_GEMINI_UNSUPPORTED_PARAMS = frozenset({
-    "frequency_penalty", "presence_penalty", "logit_bias",
-    "logprobs", "top_logprobs", "n", "seed", "user",
-})
-_ZERO_DEFAULT_PENALTIES = frozenset({"frequency_penalty", "presence_penalty"})
-
-_AUTH_ERROR_KEYWORDS: tuple[str, ...] = (
-    "api key",
-    "apikey",
-    "unauthorized",
-    "invalid key",
-    "incorrect api key",
-    "valid api key",
-    "invalid-argument",
-    "invalid_argument",
-    "authentication",
-)
-
-_CHAT_COMPLETIONS_SUFFIX = "/chat/completions"
-
-_OPENAI_STREAM_RETRY_POLICY = StreamRetryPolicy(
-    auth_error_template="Authentication error ({status}): {body}",
-    rate_limit_template="Rate limit exceeded ({status}): {body}",
-    status_error_template="API returned status {status}: {body}",
-    check_body_retry_delay=True,
-    check_out_of_balance=True,
-    log_prefix="Streaming",
-)
-
-
-def _strip_chat_completions_suffix(base_url: str) -> str:
-    """Drop a pasted trailing /chat/completions, as the Anthropic adapter drops /messages."""
-    url = base_url.rstrip("/")
-    if url.lower().endswith(_CHAT_COMPLETIONS_SUFFIX):
-        url = url[: -len(_CHAT_COMPLETIONS_SUFFIX)]
-    return url
-
-
-def _has_choices(resp: httpx.Response) -> bool:
-    """A real chat completion: a JSON object with choices and no error."""
-    try:
-        data = resp.json()
-    except ValueError:
-        return False
-    return isinstance(data, dict) and bool(data.get("choices")) and not data.get("error")
-
-
-def _failed_test_result(
-    diag: dict[str, Any],
-    diag_guide: str,
-    *,
-    message: str,
-    latency_ms: float | None,
-    fallback_error: str | None = None,
-    fallback_status: int | None = None,
-) -> TestResult:
-    status = diag.get("status_code")
-    return TestResult(
-        success=False,
-        message=message,
-        latency_ms=latency_ms,
-        error_code=diag.get("error_code"),
-        error=diag.get("error") if diag.get("error") is not None else fallback_error,
-        diagnostic=diag_guide,
-        status_code=status if status is not None else fallback_status,
-    )
+__all__ = [
+    "OpenAICompatibleLLMAdapter",
+    "OpenAILLMAdapter",
+    "_AUTH_ERROR_KEYWORDS",
+    "_CHAT_COMPLETIONS_SUFFIX",
+    "_GEMINI_UNSUPPORTED_PARAMS",
+    "_OPENAI_NO_NONE_EFFORT_PREFIXES",
+    "_OPENAI_REASONING_PREFIXES",
+    "_OPENAI_REASONING_REJECTED_PARAMS",
+    "_OPENAI_STREAM_RETRY_POLICY",
+    "_ZERO_DEFAULT_PENALTIES",
+    "_failed_test_result",
+    "_has_choices",
+    "_strip_chat_completions_suffix",
+]
 
 
 class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
@@ -130,41 +89,22 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         return _strip_chat_completions_suffix(self.base_url)
 
     def _record_finish_reason(self, chunk: dict[str, Any]) -> str | None:
-        choices = chunk.get("choices")
-        if isinstance(choices, list) and choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
-            reason = str(choices[0]["finish_reason"])
+        reason = extract_finish_reason(chunk)
+        if reason:
             self.last_finish_reason = reason
-            return reason
-        return None
+        return reason
 
     def _resolve_test_model(self, model: str | None = None) -> str:
-        """Resolves the test model: arg, then configured default, then preset/domain map, then OpenAI default."""
-        if model and str(model).strip():
-            return str(model).strip()
-        openai_default = get_provider_default_chat_model("openai") or "gpt-6-luna"
-        default_model = str(getattr(self, "default_model", "") or "").strip()
-        if default_model and default_model != openai_default:
-            return default_model
-        chat_model = self.extra_config.get("chat_model") or self.extra_config.get("model")
-        if chat_model and str(chat_model).strip():
-            return str(chat_model).strip()
-        pid = self.extra_config.get("provider_id") or self.extra_config.get("provider_type") or getattr(self, "provider_id", None)
-        if pid:
-            preset_model = get_provider_default_chat_model(str(pid))
-            if preset_model:
-                return preset_model
-        return resolve_preset_default_model_by_url(self.base_url) or openai_default
+        return resolve_openai_test_model(
+            model,
+            default_model=str(getattr(self, "default_model", "") or "").strip(),
+            extra_config=self.extra_config,
+            provider_id_attr=getattr(self, "provider_id", None),
+            base_url=self.base_url,
+        )
 
     def _get_headers(self) -> dict[str, str]:
-        """Constructs request headers including bearer auth and custom extra headers."""
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        custom_headers = self.extra_config.get("custom_headers")
-        if isinstance(custom_headers, dict):
-            headers.update(custom_headers)
-        return headers
+        return build_openai_headers(self.api_key, self.extra_config)
 
     @property
     def _is_gemini(self) -> bool:
@@ -172,10 +112,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         return "googleapis.com" in (self.base_url or "")
 
     def _filter_payload_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Filters out kwargs that are internal or unsupported by the current provider."""
-        _INTERNAL = {"client_override", "custom_headers", "timeout_s", "max_retries", "base_delay"}
-        skip = _INTERNAL | (_GEMINI_UNSUPPORTED_PARAMS if self._is_gemini else frozenset())
-        return {k: v for k, v in kwargs.items() if k not in skip}
+        return filter_openai_payload_kwargs(kwargs, is_gemini=self._is_gemini)
 
     def _reasoning_fields(self, effort: str | None, model: str) -> dict[str, Any]:
         if effort is None:
@@ -190,40 +127,19 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         stream: bool = False,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Formats chat messages and parameters into standard OpenAI completion payload."""
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": [
-                {
-                    "role": m.get("role") if isinstance(m, dict) else m.role,
-                    "content": m.get("content") if isinstance(m, dict) else m.content,
-                }
-                for m in messages
-            ],
-            "temperature": temperature,
-        }
-        if stream:
-            payload["stream"] = True
-        reasoning_effort = (extra or {}).get("reasoning_effort", self.reasoning_effort)
-        payload.update(self._reasoning_fields(reasoning_effort, model))
-        if extra:
-            for k, v in self._filter_payload_kwargs(extra).items():
-                # A zero penalty is the API default; omitting it lets relays that reject the field still work.
-                if k in _ZERO_DEFAULT_PENALTIES and v == 0:
-                    continue
-                if k != "reasoning_effort":
-                    payload[k] = v
-        return payload
+        return build_openai_payload(
+            messages,
+            model,
+            temperature=temperature,
+            stream=stream,
+            extra=extra,
+            default_reasoning_effort=self.reasoning_effort,
+            reasoning_fields_fn=self._reasoning_fields,
+            is_gemini=self._is_gemini,
+        )
 
     def _parse_non_stream_json_reply(self, data: Any, body: str, status_code: int) -> tuple[str | None, str | None]:
-        choices = data.get("choices") if isinstance(data, dict) and not data.get("error") else None
-        first = choices[0] if isinstance(choices, list) and choices else None
-        message = first.get("message") if isinstance(first, dict) else None
-        if not isinstance(first, dict) or not isinstance(message, dict):
-            raise RuntimeError(f"API returned status {status_code}: {body}")
-        self._record_finish_reason(data)
-        content = content_text(message.get("content") or "")
-        return (content or None), first.get("finish_reason")
+        return parse_non_stream_json_reply(data, body, status_code, on_finish_reason=self._record_finish_reason)
 
     async def _consume_sse_stream(self, lines_iter: AsyncIterator[str]) -> AsyncIterator[str]:
         saw_done = False
@@ -293,13 +209,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         temperature: float = 1.0,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
-        """
-        Asynchronously streams text tokens via Server-Sent Events (SSE) with retries.
-        """
+        """Asynchronously streams text tokens via Server-Sent Events (SSE) with retries."""
         self.last_finish_reason = None
         client_override = kwargs.get("client_override")
         if client_override is not None:
-            # Client provided by caller (e.g. test mock); execute directly without retry loop
             resp = await client_override.post(
                 f"{self._endpoint_base_url()}/chat/completions",
                 json=self._build_payload(messages, model, temperature=temperature, stream=True, extra=kwargs),
@@ -322,7 +235,6 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             default_base_delay=0.01 if self.mock_server else 1.0,
         )
 
-        # Handle mock server for test environments
         if self.mock_server:
             async for token in self._stream_chat_mock(
                 messages=messages,
@@ -370,20 +282,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         *,
         api_key_configured: bool | None = None,
     ) -> tuple[dict[str, Any], str]:
-        diag = format_provider_error(
-            provider_id=provider_id,
-            status_code=status_code,
-            raw_error=raw_error,
-            api_key_configured=api_key_configured,
+        return diagnose_openai_failure(
+            provider_id, status_code, raw_error, api_key_configured=api_key_configured, log=logger
         )
-        resolved_status = status_code if status_code is not None else diag.get("status_code")
-        logger.warning(
-            "Provider connectivity check failed (provider=%s, status=%s): %s",
-            provider_id or "openai",
-            resolved_status,
-            sanitize_error_detail(raw_error),
-        )
-        return diag, diag.get("diagnostic", "")
 
     _MAX_TOKENS_KEY = "max_tokens"
 
@@ -395,46 +296,22 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         provider_id: str | None,
         t0: float,
     ) -> TestResult:
-        """Fallback connectivity probe via 1-token chat completion when /models is unsupported."""
-        chat_url = f"{self._endpoint_base_url()}/chat/completions"
-        chat_resp = await client.post(
-            chat_url,
-            json={
-                "model": test_model, "messages": [{"role": "user", "content": "ping"}], self._MAX_TOKENS_KEY: 1,
-                **self._reasoning_fields(self.reasoning_effort, test_model),
-            },
+        return await probe_chat_fallback(
+            client,
+            chat_url=f"{self._endpoint_base_url()}/chat/completions",
+            base_url=self.base_url,
+            test_model=test_model,
             headers=headers,
-        )
-        latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-        chat_text = chat_resp.text or ""
-        if chat_resp.status_code == 200 and _has_choices(chat_resp):
-            return TestResult(
-                success=True,
-                message=f"Connected successfully to {self.base_url}",
-                latency_ms=latency_ms,
-                models=[test_model] if test_model else None,
-            )
-
-        webpage = chat_resp.status_code == 200 and is_html_response(chat_resp)
-        diag, diag_guide = self._diagnose_failure(
-            provider_id,
-            chat_resp.status_code,
-            WebpageEndpointError(chat_url) if webpage else chat_text,
+            provider_id=provider_id,
+            t0=t0,
+            max_tokens_key=self._MAX_TOKENS_KEY,
+            reasoning_fields=self._reasoning_fields(self.reasoning_effort, test_model),
             api_key_configured=self.api_key_configured,
-        )
-        return _failed_test_result(
-            diag,
-            diag_guide,
-            message=f"Provider test returned HTTP {chat_resp.status_code}: {diag_guide or chat_text[:200]}",
-            latency_ms=latency_ms,
-            fallback_error=f"HTTP {chat_resp.status_code}",
-            fallback_status=chat_resp.status_code,
+            log=logger,
         )
 
     async def test_connection(self, model: str | None = None) -> TestResult:
-        """
-        Tests connectivity and validates API credentials against the provider.
-        """
+        """Tests connectivity and validates API credentials against the provider."""
         provider_id = (
             self.extra_config.get("provider_id")
             or self.extra_config.get("provider_type")
@@ -442,16 +319,10 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         )
         if not self.api_key:
             diag, diag_guide = self._diagnose_failure(
-                provider_id,
-                None,
-                "Authentication failed: API key is not configured",
-                api_key_configured=False,
+                provider_id, None, "Authentication failed: API key is not configured", api_key_configured=False
             )
             return _failed_test_result(
-                diag,
-                diag_guide,
-                message="Authentication failed: Invalid API key",
-                latency_ms=None,
+                diag, diag_guide, message="Authentication failed: Invalid API key", latency_ms=None
             )
 
         if self.mock_server:
@@ -468,77 +339,23 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 models=self.mock_server.simulated_models,
             )
 
-        t0 = time.perf_counter()
         test_model = self._resolve_test_model(model)
-        url = f"{self._endpoint_base_url()}/models"
-        await assert_safe_llm_url(url, allow_private=self._allow_private)
-        headers = self._get_headers()
-
-        async with create_async_client(timeout=10.0, trust_env=not is_local_or_lan_url(url)) as client:
-            try:
-                resp = await client.get(url, headers=headers)
-                latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-                resp_text = resp.text or ""
-                resp_lower = resp_text.lower()
-
-                # Intercept HTTP 400 auth errors: xAI returns 400 with "Incorrect API key provided"
-                # and Gemini returns 400 with "API key not valid" or "Please pass a valid API key".
-                is_auth_error = resp.status_code in (401, 403) or (
-                    resp.status_code == 400
-                    and any(kw in resp_lower for kw in _AUTH_ERROR_KEYWORDS)
-                )
-
-                if resp.status_code == 200:
-                    models = []
-                    try:
-                        data = resp.json()
-                        models = [m["id"] for m in data.get("data", []) if "id" in m]
-                    except (ValueError, KeyError, TypeError):
-                        pass
-                    if not models and test_model:
-                        return await self._probe_chat_fallback(client, test_model, headers, provider_id, t0)
-                    return TestResult(
-                        success=True,
-                        message=f"Connected successfully to {self.base_url}",
-                        latency_ms=latency_ms,
-                        models=models if models else None,
-                    )
-                if is_auth_error:
-                    diag, diag_guide = self._diagnose_failure(
-                        provider_id,
-                        resp.status_code,
-                        resp_text,
-                        api_key_configured=self.api_key_configured,
-                    )
-                    return _failed_test_result(
-                        diag,
-                        diag_guide,
-                        message=f"Authentication failed ({resp.status_code}): {diag_guide or 'Invalid credentials'}",
-                        latency_ms=latency_ms,
-                        fallback_error="Authentication failed",
-                        fallback_status=resp.status_code,
-                    )
-                return await self._probe_chat_fallback(client, test_model, headers, provider_id, t0)
-            except Exception as exc:
-                latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-                diag, diag_guide = self._diagnose_failure(
-                    provider_id,
-                    getattr(exc, "status_code", None),
-                    exc,
-                    api_key_configured=self.api_key_configured,
-                )
-                return _failed_test_result(
-                    diag,
-                    diag_guide,
-                    message=f"Connection error: {type(exc).__name__} - {sanitize_error_detail(exc)}",
-                    latency_ms=latency_ms,
-                    fallback_error=type(exc).__name__,
-                )
+        return await run_openai_test_connection(
+            endpoint_base_url=self._endpoint_base_url(),
+            base_url=self.base_url,
+            test_model=test_model,
+            headers=self._get_headers(),
+            provider_id=provider_id,
+            allow_private=self._allow_private,
+            max_tokens_key=self._MAX_TOKENS_KEY,
+            reasoning_fields=self._reasoning_fields(self.reasoning_effort, test_model),
+            api_key_configured=self.api_key_configured,
+            client_factory=create_async_client,
+            log=logger,
+        )
 
     async def list_models(self) -> list[str]:
-        """
-        Fetches the available model list from the provider API.
-        """
+        """Fetches the available model list from the provider API."""
         self._validate_credentials()
 
         if self.mock_server:
@@ -566,13 +383,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 if isinstance(exc, ValueError):
                     raise
 
-        # Provider does not support the model listing endpoint
         return []
-
-
-_OPENAI_REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
-_OPENAI_NO_NONE_EFFORT_PREFIXES = ("gpt-6.1-sol", "gpt-6-astra")
-_OPENAI_REASONING_REJECTED_PARAMS = ("temperature", "top_p", "logprobs", "top_logprobs")
 
 
 class OpenAILLMAdapter(OpenAICompatibleLLMAdapter):
