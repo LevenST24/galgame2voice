@@ -89,6 +89,13 @@ test('createChoiceOverlay renders numbered Night-Glass buttons, handles click & 
     assert.equal(overlay.handleKey(ev), false);
     assert.equal(ev.prevented, false);
   }
+  // Even when event.target is stageEl, focused activeElement <textarea> must block digit shortcuts
+  const prevActive = doc.activeElement;
+  doc.activeElement = textarea;
+  const evFocused = { key: '1', target: stageEl, prevented: false, preventDefault() { this.prevented = true; } };
+  assert.equal(overlay.handleKey(evFocused), false);
+  assert.equal(evFocused.prevented, false);
+  doc.activeElement = prevActive;
   assert.equal(overlay.handleKey({ key: '3', target: stageEl }), false, 'out-of-range digit ignored');
   assert.equal(overlay.handleKey({ key: '1', ctrlKey: true, target: stageEl }), false, 'modified digit ignored');
   assert.equal(overlay.handleKey({ key: '1', repeat: true, target: stageEl }), false, 'repeated digit ignored');
@@ -249,12 +256,16 @@ test('mountAdv shows turn choices once settled into input, sends on click/key, a
     meta: { choices: ['选项一', '选项二'] },
   });
   assert.equal(live.app.choiceOverlay.isVisible(), true);
-  // Typing in textarea clears choices instead of hijacking digit
+  // Typing in textarea does not hijack digit or prematurely clear choices until sent
   live.app.textbox.inputElement.value = '自己打字';
   live.app.textbox.inputElement.dispatchEvent({ type: 'input' });
+  assert.equal(live.app.choiceOverlay.isVisible(), true);
+  // Sending clears choices
+  live.app.textbox.inputElement.dispatchEvent({ type: 'keydown', key: 'Enter' });
   assert.equal(live.app.choiceOverlay.isVisible(), false);
+  assert.deepEqual(live.sent, ['去海边看夕阳', '自己打字']);
 
-  // Clear draft, emit done again, verify stage keydown '2' works
+  // Clear draft, emit done again, verify stage keydown '2' works when focus is outside textarea
   live.app.textbox.setDraft('');
   live.emit('done', {
     originId: 's1',
@@ -262,8 +273,27 @@ test('mountAdv shows turn choices once settled into input, sends on click/key, a
     meta: { choices: ['左边', '右边'] },
   });
   assert.equal(live.app.choiceOverlay.isVisible(), true);
+  live.doc.activeElement = live.app.textbox.inputElement;
   live.app.stage.stage.dispatchEvent({ type: 'keydown', key: '2' });
-  assert.deepEqual(live.sent, ['去海边看夕阳', '右边']);
+  assert.equal(live.app.choiceOverlay.isVisible(), true, 'focused textarea blocks stage keydown digit');
+  live.doc.activeElement = live.app.stage.stage;
+  live.app.stage.stage.dispatchEvent({ type: 'keydown', key: '2' });
+  assert.deepEqual(live.sent, ['去海边看夕阳', '自己打字', '右边']);
+  assert.equal(live.app.choiceOverlay.isVisible(), false);
+
+  // Document-level keydown works when focus is on body (after textarea blur), yet stays blocked if textarea is focused
+  live.emit('done', {
+    originId: 's1',
+    message: { id: 'm3b', role: 'assistant', content: '失焦按键测试' },
+    meta: { choices: ['去天台', '留教室'] },
+  });
+  assert.equal(live.app.choiceOverlay.isVisible(), true);
+  live.doc.activeElement = live.app.textbox.inputElement;
+  live.doc.dispatchEvent({ type: 'keydown', key: '1', target: live.doc.body });
+  assert.equal(live.app.choiceOverlay.isVisible(), true, 'focused textarea blocks document-level digit');
+  live.doc.activeElement = live.doc.body;
+  live.doc.dispatchEvent({ type: 'keydown', key: '1', target: live.doc.body });
+  assert.deepEqual(live.sent, ['去海边看夕阳', '自己打字', '右边', '去天台']);
   assert.equal(live.app.choiceOverlay.isVisible(), false);
 
   // Truncated replies never display choices

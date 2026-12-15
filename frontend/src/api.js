@@ -73,3 +73,16 @@ export function searchChatMessages({ q, characterId = null, role = null, limit =
   if (signal) options.signal = signal;
   return requestJson(`/api/chat/search?${params.toString()}`, options);
 }
+
+/**
+ * Renames a chat session (`PATCH /api/chat/sessions/{id}`).
+ * @param {string} sessionId
+ * @param {string} title
+ */
+export function renameSession(sessionId, title) {
+  return requestJson(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: String(title ?? '').trim() }),
+  });
+}

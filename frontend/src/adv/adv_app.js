@@ -8,6 +8,7 @@ import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
+import { resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createConfigPanel } from './config_panel.js';
@@ -120,7 +121,7 @@ export function mountAdv(dom, deps) {
       stopStageReplay();
     },
     onAction: (actionName, data) => {
-      if (actionName === 'player_edit') { choiceOverlay.clear(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
+      if (actionName === 'player_edit') { deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
       if (actionName === 'send') choiceOverlay.clear();
       if (actionName === 'swap_languages') {
         deps.saveSettings?.({ advPrimaryLanguage: data.primary, advSubtitleLanguage: data.subtitle });
@@ -630,6 +631,11 @@ export function mountAdv(dom, deps) {
     switch (name) {
       case 'advance':
         stopStageReplay(); flushRelayout();
+        if (historyPreviewShown && player.state === 'input') {
+          historyPreviewShown = false;
+          textbox.enterInput({ canSend: canSendNow(), voicePending: isVoiceTailNow() });
+          break;
+        }
         // Advancing the stage closes an input box opened over the line before any typing.
         // A line that reached the stage under the box is shown first, not skipped.
         if (player.isPresenting() && player.state !== 'suspended' && textbox.releaseInput()) break;
@@ -797,10 +803,10 @@ export function mountAdv(dom, deps) {
   listen(stage.stage, 'keydown', unlockAudio);
   listen(stage.stage, 'touchend', unlockAudio, { capture: true, passive: true });
   listen(stage.stage, 'click', unlockAudio, { capture: true, passive: true });
-  listen(stage.stage, 'keydown', event => {
-    if (!player.hidden && !stage.stage.classList.contains('is-home') && !drawer && !backlog
-      && !externalOverlay && !configPanel?.isOpen && !bgController?.isOpen) choiceOverlay.handleKey(event);
-  });
+  const onChoiceKey = e => !player.hidden && !stage.stage.classList.contains('is-home') && !drawer && !backlog
+    && !externalOverlay && !configPanel?.isOpen && !bgController?.isOpen && choiceOverlay.handleKey(e);
+  listen(stage.stage, 'keydown', onChoiceKey);
+  listen(doc, 'keydown', e => { if (!e?.defaultPrevented && !stage.stage.contains?.(e?.target)) onChoiceKey(e); });
   // Trap focus in the temporary drawer, including its existing playback controls.
   listen(stage.stage, 'keydown', event => {
     if (!drawer || event.key !== 'Tab') return;
@@ -1028,7 +1034,9 @@ export function mountAdv(dom, deps) {
     if (bgController?.isOpen) player.suspend('background');
     syncControls();
   }
+  let historyPreviewShown = false;
   function resetInput() {
+    historyPreviewShown = false;
     choiceOverlay.clear();
     deps.cancelMic?.();
     liveMessage = null;
@@ -1267,8 +1275,22 @@ export function mountAdv(dom, deps) {
   bgController.loadBackgrounds();
   update();
   turnTelemetry.syncTelemetryPerfSummary();
+  function showHistoryMessage(hit = null) {
+    const resolvedHit = !destroyed && !demoMode ? resolveHistoryHitLine(deps.getSession?.()?.messages, hit) : null;
+    if (!resolvedHit) return false;
+    const { line, role } = resolvedHit;
+    currentLine = line; historyPreviewShown = true;
+    textbox.releaseInput();
+    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
+    textbox.activate(line, { skipping: true, reducedMotion: true });
+    const primary = settings.advPrimaryLanguage === 'ja' ? (line.ja || line.zh) : (line.zh || line.ja);
+    const pages = textbox.paginate(line, primary);
+    textbox.reveal(pages[0] || primary, { durationMs: 0, pageIndex: 0, pageCount: Math.max(1, pages.length) });
+    textbox.glyph(true); syncControls();
+    return true;
+  }
   return {
-    update, player, textbox, sprite, stage, action, configPanel, stageNotice, choiceOverlay,
+    update, player, textbox, sprite, stage, action, configPanel, stageNotice, choiceOverlay, showHistoryMessage,
     background: bgController.view,
     bgPanel: bgController.panel,
     closeDrawer,

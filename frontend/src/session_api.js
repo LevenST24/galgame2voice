@@ -49,6 +49,77 @@ export function persistSession(session) {
   return write;
 }
 
+/**
+ * Renames a persisted session via `PATCH /api/chat/sessions/{id}`.
+ * @param {string} id
+ * @param {string} title
+ */
+export function renamePersistedSession(id, title) {
+  if (importing.has(id)) {
+    return Promise.reject(new Error('该对话正在导入中，请稍后重试。'));
+  }
+  if (deletions.has(id) || deleted.has(id)) {
+    return Promise.reject(new Error('该对话正在删除或已删除，无法重命名。'));
+  }
+  const cleanTitle = wellFormed(String(title ?? '').trim());
+  const options = {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: cleanTitle }),
+  };
+  const pending = writes.get(id);
+  const run = () => requestJson(`/api/chat/sessions/${encodeURIComponent(id)}`, options);
+  const write = pending ? pending.catch(() => {}).then(run) : run();
+  writes.set(id, write);
+  const cleanup = () => { if (writes.get(id) === write) writes.delete(id); };
+  write.then(cleanup, cleanup);
+  return write;
+}
+
+/**
+ * Creates a guarded UI rename handler for persisted chat sessions.
+ * @param {{
+ *   getSession: (id: string) => any,
+ *   saveState: () => void,
+ *   onUpdated: () => void,
+ *   onRevert: () => void,
+ *   showToast: (msg: string, type?: string) => void,
+ * }} deps
+ */
+export function createSessionRenamer({ getSession, saveState, onUpdated, onRevert, showToast }) {
+  const renamingIds = new Set();
+  return async function rename(id, rawTitle) {
+    if (renamingIds.has(id) || isSessionDeleting(id) || isSessionImporting(id)) {
+      if (isSessionImporting(id)) showToast('该对话正在导入中，请稍后重试。', 'info');
+      return false;
+    }
+    const title = String(rawTitle ?? '').trim();
+    if (!title || title.length > 120) {
+      showToast(!title ? '对话标题不能为空' : '对话标题不能超过 120 个字符', 'error');
+      onRevert();
+      return false;
+    }
+    const sess = getSession(id);
+    if (!sess) return false;
+    if (sess.title === title) return true;
+    renamingIds.add(id);
+    try {
+      const updated = await renamePersistedSession(id, title);
+      sess.title = updated?.title || title;
+      saveState();
+      onUpdated();
+      showToast(`已重命名为「${sess.title}」`, 'success');
+      return true;
+    } catch (error) {
+      showToast(`重命名失败：${error?.message || error}`, 'error');
+      onRevert();
+      return false;
+    } finally {
+      renamingIds.delete(id);
+    }
+  };
+}
+
 export function deletePersistedSession(id) {
   if (importing.has(id)) {
     return Promise.reject(new Error('该对话正在导入中，请稍后重试。'));

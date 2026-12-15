@@ -39,8 +39,9 @@ function installSessionMarkup() {
       preview.className = 'si-preview';
       const del = doc.createElement('button');
       del.className = 'si-del';
-      const label = text.match(/aria-label="([^"]*)"/)?.[1] || '';
-      const tip = text.match(/title="([^"]*)"/)?.[1] || '';
+      const delMarkup = text.match(/<button[^>]*class="si-del"[^>]*>/)?.[0] || text;
+      const label = delMarkup.match(/aria-label="([^"]*)"/)?.[1] || '';
+      const tip = delMarkup.match(/title="([^"]*)"/)?.[1] || '';
       del.setAttribute('aria-label', label);
       del.setAttribute('title', tip);
       this.append(title, preview, del);

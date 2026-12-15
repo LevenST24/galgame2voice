@@ -17,9 +17,6 @@
   --night-line: rgba(255, 255, 255, .10);
   --night-text-2: rgba(255, 255, 255, .78);
   --night-text-3: rgba(255, 255, 255, .55);
-  --night-sans: "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  --night-serif: "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
-  --night-mincho: "Yu Mincho", "SimSun", serif;
 }
 /* A custom property is not checked when declared, so a dvh --u would break every
    calc(N * var(--u)) on browsers without dvh (Chromium < 108, Safari < 15.4). */

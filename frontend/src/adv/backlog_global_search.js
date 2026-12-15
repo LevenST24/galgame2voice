@@ -259,3 +259,50 @@ export function createGlobalSearchController({
     destroy,
   };
 }
+
+/**
+ * Resolves the display line and speaker role for a global-search jump target or latest history entry.
+ * @param {any[] | null | undefined} messages
+ * @param {{ message_id?: string | number | null, role?: string | null, snippet?: string | null } | null} [hit]
+ * @returns {{ line: { zh: string, ja: string, emotion: string, act: Record<string, any> }, role: string } | null}
+ */
+export function resolveHistoryHitLine(messages, hit = null) {
+  const list = Array.isArray(messages) ? messages : [];
+  const rawHitId = hit?.message_id != null ? String(hit.message_id) : '';
+  const hitNorm = rawHitId.replace(/^m_/, '');
+  let target = rawHitId
+    ? list.find((m) => {
+        const mid = String(m?.id ?? '');
+        return mid === rawHitId || (hitNorm && mid.replace(/^m_/, '') === hitNorm);
+      })
+    : null;
+  if (!target) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const m = list[i];
+      const hasLines = Array.isArray(m?.lines) && m.lines.some((l) => String(l?.zh || l?.ja || '').trim());
+      if (hasLines || String(m?.content || m?.japanese || '').trim()) {
+        target = m;
+        break;
+      }
+    }
+  }
+  const snippet = String(hit?.snippet || '').trim();
+  const role = target?.role || (hit?.role === 'user' ? 'user' : 'assistant');
+  /** @type {{ zh: string, ja: string, emotion: string, act: Record<string, any> } | null} */
+  let line = null;
+  if (target?.role === 'assistant' && Array.isArray(target.lines) && target.lines.length) {
+    const valid = target.lines.filter((l) => String(l?.zh || l?.ja || '').trim());
+    const matched = snippet
+      ? valid.find((l) => String(l.zh || '').includes(snippet) || String(l.ja || '').includes(snippet))
+      : null;
+    const chosen = matched || valid[valid.length - 1];
+    if (chosen) line = { zh: String(chosen.zh || ''), ja: String(chosen.ja || ''), emotion: chosen.emotion || 'gentle', act: chosen.act || {} };
+  }
+  if (!line && target) {
+    const zh = String(target.content || '').trim();
+    const ja = String(target.japanese || '').trim();
+    if (zh || ja) line = { zh: zh || ja, ja: zh ? ja : '', emotion: 'gentle', act: {} };
+  }
+  if (!line && snippet) line = { zh: snippet, ja: '', emotion: 'gentle', act: {} };
+  return line ? { line, role } : null;
+}
