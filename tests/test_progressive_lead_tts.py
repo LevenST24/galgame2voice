@@ -59,6 +59,76 @@ async def _init_turn_db(db_path: Path, session_id: str = "prog_sess") -> tuple[P
 # ============================================================================
 
 
+@pytest.fixture(autouse=True)
+def _enable_lead_clause_split_for_unit_suite(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
+    if request.node.name.startswith("test_default_lead_tts_"):
+        return
+    from galgame2voice.services.chat_pipelines import stream_workers
+
+    monkeypatch.setattr(stream_workers, "ENABLE_LEAD_CLAUSE_SPLIT", True)
+
+
+def test_default_lead_tts_disables_serial_clause_split() -> None:
+    from galgame2voice.services.chat_pipelines import stream_workers
+
+    assert stream_workers.ENABLE_LEAD_CLAUSE_SPLIT is False
+    fake_run = SimpleNamespace(
+        lead_voice_queued=False,
+        tts_pipe=SimpleNamespace(normalize_vocal_sentence=lambda text: text),
+    )
+    long_ja = "今日はとてもいい天気ですね、午後は一緒に海辺までお散歩に行きませんか？"
+    jobs, is_lead = stream_workers.plan_line_tts_jobs(fake_run, long_ja)
+    assert is_lead is True
+    assert len(jobs) == 1
+    assert jobs[0][0] == long_ja
+    assert fake_run.lead_voice_queued is True
+
+
+@pytest.mark.asyncio
+async def test_default_lead_tts_synthesizes_long_lead_line_as_single_chunk_aligning_ttfa(tmp_path: Path) -> None:
+    db_path, user_msg = await _init_turn_db(tmp_path / "default_lead_single.db", "default_lead_single")
+    long_ja = "おはようございます、先輩！今日はとてもいい天気なので、一緒に屋上でお昼を食べませんか？"
+    synth_calls: list[tuple[str, TtsPriority]] = []
+
+    async def synthesize_to_file(sentence: str, options: dict | None = None, filename_prefix: str = "chunk"):
+        synth_calls.append((sentence, TtsPriority.from_options(options)))
+        wav = _write_pcm_wav(tmp_path / f"{filename_prefix}.wav", frame_count=160)
+        return f"/audio/{wav.name}", wav, {}
+
+    async def tokens(*_args, **_kwargs):
+        yield json.dumps(
+            {"lines": [{"zh": "早上好，前辈！", "ja": long_ja, "emotion": "happy", "act": {}}]},
+            ensure_ascii=False,
+        )
+
+    coordinator = StreamCoordinator(
+        adapter=SimpleNamespace(stream_chat=tokens, api_key="synthetic"),
+        messages=[],
+        model_name="test-model",
+        actual_provider_id="custom",
+        session_id="default_lead_single",
+        prompt="hi",
+        user_msg=user_msg,
+        tts_service=SimpleNamespace(audio_dir=tmp_path, synthesize_to_file=AsyncMock(side_effect=synthesize_to_file)),
+        db_path=str(db_path),
+        metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
+        affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(return_value={"emotion": "happy"})),
+        concat_wav_fn=lambda *args: True,
+        reply_format="lines",
+    )
+
+    events = [ev async for ev in coordinator]
+    assert synth_calls == [(long_ja, TtsPriority.HIGH)]
+    line_audio = [e["data"] for e in events if e.get("event") == "line_audio"]
+    assert len(line_audio) == 1
+    assert line_audio[0]["line"] == 0
+    assert line_audio[0]["status"] == "ready"
+    assert len(line_audio[0]["chunks"]) == 1
+    tel = events[-1]["data"]["telemetry"]
+    assert tel["t5_app_ttfa_ms"] is not None and tel["t5_app_ttfa_ms"] >= 0.0
+    assert tel["chunk_count"] == 1
+
+
 class TestSplitLeadVoiceClauses:
     def test_empty_and_short_lines_unchanged(self):
         assert split_lead_voice_clauses("") == []
