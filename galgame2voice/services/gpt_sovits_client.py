@@ -18,14 +18,22 @@ from typing import Any, AsyncGenerator
 
 import httpx
 
-from galgame2voice.services.audio_identity import SourceFile, VoicePreparation, bind_audio_options
-from galgame2voice.services.voice_resources import VoiceResourceGuard
+from galgame2voice.services.audio_identity import SourceFile, bind_audio_options
 from galgame2voice.services.engine_supervisor import get_managed_launch_for_url, mark_engine_launch_ready
 from galgame2voice.services.gpt_sovits_errors import (
     ENGINE_CANNOT_READ_LOCAL_FILES_ERROR, MISSING_VOICE_FILE_ERROR, NON_AUDIO_RESPONSE_ERROR, TRANSIENT_TTS_ERRORS,
     _IncrementalWavPeakScanner, _NON_ZERO_BYTE_RE, _StreamAudioGate, _is_wav_payload, _tts_status_error,
     describe_engine_file_error, describe_sovits_api_error, describe_tts_synthesis_error, is_transient_tts_error,
     missing_character_voice_message,
+)
+from galgame2voice.services.gpt_sovits_helpers import (
+    consume_stream_tts_queue,
+    probe_engine_health,
+    probe_tcp_engine_alive,
+    produce_stream_tts_chunks,
+    stream_mock_server_chunks,
+    synthesize_with_retries,
+    validate_audio_options_locked,
 )
 from galgame2voice.services.gpt_sovits_payload import (
     ENDPOINT_CONTROL, ENDPOINT_SET_GPT_WEIGHTS, ENDPOINT_SET_REFER_AUDIO, ENDPOINT_SET_SOVITS_WEIGHTS, ENDPOINT_TTS,
@@ -49,7 +57,6 @@ from galgame2voice.utils.prosody import (
     DYNAMIC_SPEED_MIN, DYNAMIC_SPEED_MAX, DYNAMIC_TEMP_MIN, DYNAMIC_TEMP_MAX,
     clamp_dynamic_speed, clamp_dynamic_temperature,
 )
-from galgame2voice.services.dynamic_batcher import get_speed_tracker
 from galgame2voice.utils.japanese_phonetics import (
     clean_japanese_parentheses, extract_stage_directions_and_emotion, normalize_japanese_for_tts,
 )
@@ -293,83 +300,8 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
     # ------------------------------------------------------------------
 
     async def check_health(self) -> dict[str, Any]:
-        """
-        Probes GPT-SoVITS reachability via GET /control (api_v2 control endpoint returns 400 when active).
-        HTTP 200/400 proves the engine is alive and listening; other codes / network errors are unreachable.
-        One connection error is retried on the same path; only a second consecutive connection
-        error forgets loaded models. GET / is tried only when /control fails some other way:
-        on Windows a refused local connection runs into the 1 s connect budget, so probing /
-        after it doubled the wait for an engine that is not running.
-        Dispatches through the mock server when one is configured (tests).
-        """
-        base_url = self.base_url
-        before_launch = get_managed_launch_for_url(base_url)
-        generation = self._endpoint_generation
-        revision = self._model_state_revision
-        try:
-            server = self.server if (self.server is not None and hasattr(self.server, "handle_request")) else None
-            client = None if server is not None else self._get_http_client()
-            connection_errors = HEALTH_CONNECTION_ERRORS
-
-            async def probe(path: str) -> httpx.Response:
-                async def once() -> httpx.Response:
-                    if server is not None:
-                        return await server.handle_request("GET", path)
-                    assert client is not None
-                    return await client.get(f"{base_url}{path}", timeout=HEALTH_TIMEOUT)
-
-                try:
-                    return await once()
-                except connection_errors:
-                    # A single broken keep-alive or a stalled proxy hop is not an
-                    # engine restart. httpx drops that connection; retry this path once.
-                    try:
-                        return await once()
-                    except connection_errors:
-                        # Two failures in a row may bridge a restart.
-                        # A slow response, pool wait, or HTTP 503 does not.
-                        # Never erase a later model confirmation or another URL.
-                        self._observe_connection_loss(generation, revision)
-                        raise
-
-            try:
-                resp = await probe(ENDPOINT_CONTROL)
-            except connection_errors:
-                raise
-            except httpx.ReadTimeout:
-                # Connected, but silent: api_v2 synthesizes on its only event loop and
-                # answers nothing else until the line is done. The engine is there.
-                return {"connected": False, "status": "busy", "url": base_url,
-                        "error": "ReadTimeout: engine accepted the connection but is busy"}
-            except Exception:
-                resp = await probe("/")
-
-            if resp.status_code in (200, 400):
-                mark_engine_launch_ready(before_launch, base_url)
-                return {
-                    "connected": True,
-                    "status": "running",
-                    "url": base_url,
-                    "http_status": resp.status_code,
-                    "current_gpt_weights": self.current_gpt_weights if generation == self._endpoint_generation else None,
-                    "current_sovits_weights": self.current_sovits_weights if generation == self._endpoint_generation else None,
-                }
-            return {
-                "connected": False,
-                "status": "unreachable",
-                "url": base_url,
-                "http_status": resp.status_code,
-                "error": f"Unexpected status code: {resp.status_code}",
-                "current_gpt_weights": self.current_gpt_weights if generation == self._endpoint_generation else None,
-                "current_sovits_weights": self.current_sovits_weights if generation == self._endpoint_generation else None,
-            }
-        except Exception as exc:
-            return {
-                "connected": False,
-                "status": "unreachable",
-                "url": base_url,
-                "error": f"{type(exc).__name__}: {exc}",
-            }
+        """Probes GPT-SoVITS reachability via GET /control (with GET / fallback)."""
+        return await probe_engine_health(self, HEALTH_TIMEOUT, HEALTH_CONNECTION_ERRORS, get_managed_launch_for_url)
 
     async def forget_models_if_engine_stopped(self) -> None:
         """Notice a player-run engine that holds a voice going away.
@@ -380,28 +312,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         console stays quiet. As in check_health, two failed connects in a row forget
         the models. The app watches the engines it starts itself.
         """
-        if self.server is not None or self.lock.locked():
-            return
-        if not (self.current_gpt_weights or self.current_sovits_weights):
-            return
-        base_url = self.base_url
-        if get_managed_launch_for_url(base_url) is not None:
-            return
-        generation = self._endpoint_generation
-        revision = self._model_state_revision
-        url = httpx.URL(base_url)
-        port = url.port or (443 if url.scheme == "https" else 80)
-        for _ in range(2):
-            try:
-                _, writer = await asyncio.wait_for(
-                    asyncio.open_connection(url.host, port, happy_eyeballs_delay=0.25),
-                    ENGINE_WATCH_CONNECT_TIMEOUT,
-                )
-            except (OSError, asyncio.TimeoutError):
-                continue
-            writer.close()
-            return
-        self._observe_connection_loss(generation, revision)
+        await probe_tcp_engine_alive(self, ENGINE_WATCH_CONNECT_TIMEOUT, get_managed_launch_for_url)
 
     async def control(self, command: str = "restart") -> dict[str, Any]:
         """Sends control command to GPT-SoVITS service."""
@@ -445,40 +356,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
             self._loaded_refer_source = source
 
     async def _validate_audio_options(self, opts: dict[str, Any], ref_audio_path: str | None = None) -> None:
-        identity = opts["_audio_identity"]
-        preparation = opts.get('_voice_preparation')
-        if isinstance(preparation, VoicePreparation):
-            await asyncio.to_thread(identity.validate_sources, opts, self)
-            if not await asyncio.to_thread(identity.models_match, self):
-                await asyncio.to_thread(VoiceResourceGuard(engine_url=self.base_url).check)
-                if identity.engine_url and identity.engine_url != self.base_url.rstrip('/'):
-                    raise ValueError('语音引擎地址已改变，请重新选择音色后重试。')
-                target = {
-                    'id': opts.get('voice_profile_id'), 'name': preparation.name,
-                    'gpt_weights_path': opts['gpt_weights_path'],
-                    'sovits_weights_path': opts['sovits_weights_path'],
-                    'ref_audio_path': opts.get('ref_audio_path') or opts.get('refer_audio_path', ''),
-                    'prompt_text': opts.get('prompt_text', ''),
-                    'prompt_lang': opts.get('prompt_lang', 'ja'),
-                    'text_lang': opts.get('text_lang', 'ja'),
-                }
-                if not await self._switch_voice_profile_locked(target):
-                    missing = await asyncio.to_thread(missing_character_voice_message, target)
-                    raise ValueError(missing or self.last_switch_error or '语音引擎还没准备好，现在只有文字、没有声音。可在「运行状态」查看引擎。')
-        await asyncio.to_thread(identity.validate, opts, self)
-        # Hot URL swaps do not wait for the potentially long inference mutex.
-        if identity.engine_url and identity.engine_url != self.base_url.rstrip("/"):
-            raise ValueError("语音引擎地址已改变，请重新选择音色后重试。")
-        # /tts reuses the engine's cached prompt for the same path, so reload a clip saved over the cached one.
-        prompt_source = self._prompt_refer_source
-        if prompt_source is not None and identity.reference.path == prompt_source.path and identity.reference != prompt_source:
-            reload_path = ref_audio_path or self.current_refer_audio
-            if reload_path:
-                resp = await self._request_model_state(
-                    ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: reload_path}, self._endpoint_generation)
-                if resp.status_code != 200:
-                    raise ValueError(describe_sovits_api_error(resp.text) or "参考音频重新加载失败，请重新选择音色后重试。")
-                self._record_prompt_refer(identity.reference)
+        await validate_audio_options_locked(self, opts, ref_audio_path)
 
     async def synthesize(
         self,
@@ -492,60 +370,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         Guarded by the shared inference mutex lock.
         Retries once on transient network failures.
         """
-        opts = await bind_audio_options(dict(options or {}), self)
-        async with self.lock:
-            cleaned_text = _resolve_cleaned_tts_text(text, opts, normalize_japanese_for_tts)
-            if not cleaned_text:
-                raise ValueError("Text is empty after cleaning stage directions")
-
-            opts[PARAM_STREAMING_MODE] = False
-            payload = self._build_tts_payload(cleaned_text, opts)
-
-            attempt = 0
-            while True:
-                attempt += 1
-                try:
-                    await self._validate_audio_options(opts, payload.get("ref_audio_path"))
-                    generation = self._endpoint_generation
-                    t_synth_start = time.perf_counter()
-                    req_client = None if (self.server is not None and hasattr(self.server, "handle_request")) else self._get_http_client()
-                    self._inc_inflight(req_client)
-                    try:
-                        resp = await self._request("POST", ENDPOINT_TTS, json_data=payload, client=req_client)
-                    finally:
-                        self._dec_inflight(req_client)
-                    elapsed_s = time.perf_counter() - t_synth_start
-                    if resp.status_code != 200:
-                        raise _tts_status_error(resp.status_code, resp.text[:300], payload)
-                    if not resp.content:
-                        raise RuntimeError("TTS synthesis returned empty audio payload")
-                    if not _is_wav_payload(resp.content):
-                        raise RuntimeError(NON_AUDIO_RESPONSE_ERROR)
-                    if generation == self._endpoint_generation:
-                        self._record_prompt_refer(opts["_audio_identity"].reference)
-                    if wav_is_silent(resp.content):
-                        raise RuntimeError(SILENT_AUDIO_ERROR)
-
-                    dur_est = extract_wav_duration(resp.content)
-                    try:
-                        get_speed_tracker().record(
-                            char_count=len(cleaned_text),
-                            elapsed_s=elapsed_s,
-                            audio_dur_s=dur_est,
-                        )
-                    except Exception as exc:
-                        logger.debug("Speed tracker record error: %s", exc)
-
-                    return resp.content
-                except Exception as exc:
-                    if attempt <= retries and self._is_transient(exc):
-                        logger.warning(
-                            "TTS transient failure (attempt %d/%d, %d chars): %s — retrying",
-                            attempt, attempt + retries, len(cleaned_text), exc,
-                        )
-                        await asyncio.sleep(0.8 * attempt)
-                        continue
-                    raise
+        return await synthesize_with_retries(self, text, options, retries, normalize_japanese_for_tts)
 
     async def _stream_mock_server(
         self,
@@ -554,20 +379,8 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         options: dict[str, Any] | None = None,
     ) -> AsyncGenerator[bytes, None]:
         """Streams synthesis from in-process mock server (used in test suite stubs)."""
-        async with self.lock:
-            if options is not None:
-                await self._validate_audio_options(options, payload.get("ref_audio_path"))
-            generation = self._endpoint_generation
-            resp = await self._request("POST", ENDPOINT_TTS, json_data=payload)
-            if resp.status_code != 200:
-                raise _tts_status_error(resp.status_code, resp.text, payload)
-            if options is not None and generation == self._endpoint_generation:
-                self._record_prompt_refer(options["_audio_identity"].reference)
-            audio_bytes = resp.content
-            if wav_is_silent(audio_bytes):
-                raise RuntimeError(SILENT_AUDIO_ERROR)
-            for i in range(0, len(audio_bytes), chunk_size):
-                yield audio_bytes[i:i + chunk_size]
+        async for chunk in stream_mock_server_chunks(self, payload, chunk_size, options):
+            yield chunk
 
     async def _produce_stream_tts_chunks(
         self,
@@ -581,46 +394,9 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         options: dict[str, Any] | None = None,
     ) -> None:
         """Pumps streamed bytes from upstream GPT-SoVITS into queue with concurrency & inflight tracking."""
-        try:
-            async with self.lock:
-                if options is not None:
-                    await self._validate_audio_options(options, payload.get("ref_audio_path"))
-                base_url = url.removesuffix(ENDPOINT_TTS)
-                before_launch = get_managed_launch_for_url(base_url)
-                generation = self._endpoint_generation
-                revision = self._model_state_revision
-                self._inc_inflight(client)
-                try:
-                    async with client.stream("POST", url, json=payload, timeout=TTS_TIMEOUT) as resp:
-                        if resp.status_code in (200, 400):
-                            mark_engine_launch_ready(before_launch, base_url)
-                        if resp.status_code != 200:
-                            err_bytes = await resp.aread()
-                            raise _tts_status_error(resp.status_code, err_bytes.decode('utf-8', errors='ignore')[:300], payload)
-                        if options is not None and generation == self._endpoint_generation:
-                            self._record_prompt_refer(options["_audio_identity"].reference)
-                        first_upstream_chunk = True
-                        async for chunk in resp.aiter_bytes(chunk_size=chunk_size):
-                            if chunk:
-                                if first_upstream_chunk:
-                                    if profiler and hasattr(profiler, "record_upstream_first_byte"):
-                                        profiler.record_upstream_first_byte()
-                                    first_upstream_chunk = False
-                                await queue.put(chunk)
-                except (httpx.NetworkError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
-                    self._observe_connection_loss(generation, revision)
-                    raise
-                finally:
-                    self._dec_inflight(client)
-        except asyncio.CancelledError:
-            # The consumer has gone away: enqueueing an error or EOF into its
-            # full buffer would prevent cancellation from ever completing.
-            raise
-        except Exception as exc:
-            await queue.put(exc)
-        # EOF is needed only while a consumer is still reading. In particular,
-        # cancellation during normal data/error enqueue must bypass this put.
-        await queue.put(sentinel)
+        await produce_stream_tts_chunks(
+            self, client, url, payload, queue, sentinel, profiler, chunk_size, TTS_TIMEOUT, options
+        )
 
     async def stream_tts(
         self,
@@ -672,43 +448,11 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
                 options=opts,
             )
         )
-        # Holds bytes back until a non-zero sample arrives (incremental O(N) peak scan).
-        gate = _StreamAudioGate(STREAM_SILENCE_PRE_BUFFER_MAX_BYTES)
-        total_bytes_streamed = 0
-
         try:
-            while True:
-                item = await queue.get()
-                if item is sentinel:
-                    break
-                if isinstance(item, BaseException):
-                    raise item
-                was_open = gate.opened
-                data = gate.feed(item)
-                if data is None:
-                    continue
-                if not was_open and profiler and hasattr(profiler, "record_app_first_chunk"):
-                    profiler.record_app_first_chunk()
-                total_bytes_streamed += len(data)
-                yield data
-
-            held = gate.finish()
-            if held is not None:
-                if profiler and hasattr(profiler, "record_app_first_chunk"):
-                    profiler.record_app_first_chunk()
-                total_bytes_streamed += len(held)
-                yield held
-
-            elapsed_s = time.perf_counter() - t_stream_start
-            try:
-                get_speed_tracker().record(
-                    char_count=len(cleaned_text),
-                    elapsed_s=elapsed_s,
-                    audio_dur_s=total_bytes_streamed / PCM_32KHZ_16BIT_MONO_BYTE_RATE,
-                )
-            except Exception as exc:
-                logger.debug("Stream speed tracker record error: %s", exc)
-
+            async for chunk in consume_stream_tts_queue(
+                queue, sentinel, profiler, cleaned_text, t_stream_start, STREAM_SILENCE_PRE_BUFFER_MAX_BYTES
+            ):
+                yield chunk
         finally:
             if not producer_task.done():
                 producer_task.cancel()
