@@ -9,24 +9,18 @@ import json
 import re
 from typing import Any
 
+from .line_json_repair import (
+    _drop_trailing_commas, _parses_as_line, _step_string_char, loads_line_json as loads_line_json,
+    recover_open_line_elem, repair_line_quotes as repair_line_quotes, try_parse_complete_line_elem,
+)
 from .line_validation import (
-    EMOTIONS as EMOTIONS,
-    FX as FX,
-    MOTIONS as MOTIONS,
-    MOVES as MOVES,
-    ScannedLine as ScannedLine,
-    ScanResult as ScanResult,
-    _RE_ASTERISK_SPAN as _RE_ASTERISK_SPAN,
-    _RE_LEADING_NAME_LABEL as _RE_LEADING_NAME_LABEL,
-    _RE_MARKDOWN_BOLD as _RE_MARKDOWN_BOLD,
-    _act_word as _act_word,
-    _leading_name_label as _leading_name_label,
-    _match_named_label as _match_named_label,
-    _show_asterisk_span as _show_asterisk_span,
-    _strip_markdown_bold as _strip_markdown_bold,
-    aggregate as aggregate,
-    show_asterisk_actions as show_asterisk_actions,
-    strip_speaker_label as strip_speaker_label,
+    EMOTIONS as EMOTIONS, FX as FX, MOTIONS as MOTIONS, MOVES as MOVES,
+    ScannedLine as ScannedLine, ScanResult as ScanResult, _RE_ASTERISK_SPAN as _RE_ASTERISK_SPAN,
+    _RE_LEADING_NAME_LABEL as _RE_LEADING_NAME_LABEL, _RE_MARKDOWN_BOLD as _RE_MARKDOWN_BOLD,
+    _act_word as _act_word, _leading_name_label as _leading_name_label,
+    _match_named_label as _match_named_label, _show_asterisk_span as _show_asterisk_span,
+    _strip_markdown_bold as _strip_markdown_bold, aggregate as aggregate,
+    show_asterisk_actions as show_asterisk_actions, strip_speaker_label as strip_speaker_label,
     validate_line as validate_line,
 )
 
@@ -44,22 +38,6 @@ _PHASE_ARRAY_OPENING = 4
 
 _FENCE_PREFIXES = frozenset(("`", "``", "```", "```j", "```js", "```jso", "```json"))
 _COMPLETE_FENCES = frozenset(("```", "```json"))
-
-_LINE_FIELD_NAMES = "zh|ja|chinese|japanese|emotion|act"
-# Chinese-tuned models type ， instead of , between two fields: "zh": "加油！"，"ja": "頑張ろう！"
-_RE_FULL_WIDTH_FIELD_COMMA = re.compile(rf'(?<!\\)"\s*，\s*(?="(?:{_LINE_FIELD_NAMES})"\s*:)')
-# Where the next reply line starts inside an element that never closed.
-_RE_NEXT_LINE_START = re.compile(rf',\s*(?=\{{\s*"(?:{_LINE_FIELD_NAMES})"\s*:)')
-_RE_ARRAY_CLOSE = re.compile(r"\]")
-_RE_LINES_ROOT_CLOSE = re.compile(r'\](?:\s*,\s*"tts"\s*:\s*(\{[^{}]*\}))?\s*\}')
-_RE_LINE_STR_OPEN = re.compile(r'"(?:zh|ja|chinese|japanese|emotion)"\s*:\s*"')
-_RE_NEXT_KNOWN_FIELD = re.compile(rf'\s*(?:\}}\s*$|,\s*"(?:{_LINE_FIELD_NAMES})"\s*:)')
-_RE_NEXT_OTHER_FIELD = re.compile(r'\s*,\s*"[A-Za-z_][A-Za-z0-9_]*"\s*:\s*["{\[\dtfn-]')
-_RE_BROKEN_NEXT_FIELD = re.compile(
-    r'\s*(?:,\s*"(?:zh|ja|chinese|japanese|emotion|act)"\s*(?!:)'
-    r'|,\s*(?:zh|ja|chinese|japanese|emotion|act)\s*:'
-    r'|"(?:zh|ja|chinese|japanese|emotion|act)"\s*:|,\s*\}\s*$)'
-)
 
 
 def _is_think_prefix(s: str) -> bool:
@@ -93,218 +71,6 @@ def _is_partial_think_open(tag: str) -> bool:
     return any(t.startswith(tag_part) for t in _THINK_TAG_NAMES) or bool(_RE_THINK_OPEN_MATCH.match(tag))
 
 
-def _step_string_char(ch: str, escaped: bool) -> tuple[bool, bool]:
-    """Advances JSON string state for one character, returning (escaped, still_in_string)."""
-    if escaped:
-        return False, True
-    if ch == "\\":
-        return True, True
-    return False, ch != '"'
-
-
-def _drop_trailing_commas(raw_json: str) -> str:
-    """Removes a comma that is followed only by whitespace and } or ], outside strings."""
-    out: list[str] = []
-    in_str = False
-    escaped = False
-    pending_comma = -1
-    for ch in raw_json:
-        if in_str:
-            escaped, in_str = _step_string_char(ch, escaped)
-            out.append(ch)
-            continue
-        if ch == ",":
-            pending_comma = len(out)
-            out.append(ch)
-            continue
-        if ch in "}]" and pending_comma >= 0:
-            del out[pending_comma]
-            pending_comma = -1
-        elif not ch.isspace():
-            pending_comma = -1
-        if ch == '"':
-            in_str = True
-        out.append(ch)
-    return "".join(out)
-
-
-def loads_line_json(raw_json: str) -> Any:
-    """Parses one object of the reply, forgiving what models often get wrong.
-
-    A raw newline or tab inside a string, a trailing comma ({"emotion": "happy",}), a full-width
-    comma between fields ("zh": "好"，"ja": "うん") and unescaped quotes in zh/ja (他说"早上好")
-    are accepted. Raises ValueError otherwise.
-    """
-    try:
-        return json.loads(raw_json, strict=False)
-    except ValueError as first_error:
-        cleaned = _drop_trailing_commas(_RE_FULL_WIDTH_FIELD_COMMA.sub('",', raw_json))
-        for candidate in (cleaned, repair_line_quotes(cleaned)):
-            if candidate == raw_json:
-                continue
-            try:
-                return json.loads(candidate, strict=False)
-            except ValueError:
-                continue
-        raise first_error
-
-
-def _try_parse_strict_line(raw_json: str) -> tuple[bool, Any]:
-    """Parses raw_json as a single JSON object (allowing trailing commas, without quote repair)."""
-    try:
-        return True, json.loads(_drop_trailing_commas(raw_json), strict=False)
-    except ValueError:
-        return False, None
-
-
-def _parses_as_line(raw_json: str) -> bool:
-    """True only if raw_json is already one valid JSON object (without quote-repair merging lines)."""
-    ok, _ = _try_parse_strict_line(raw_json)
-    return ok
-
-
-def _has_unmatched_array_close(raw_json: str) -> bool:
-    """True when raw_json contains a ']' outside strings with no matching '[' inside it."""
-    in_str = False
-    escaped = False
-    arr_depth = 0
-    for ch in raw_json:
-        if in_str:
-            escaped, in_str = _step_string_char(ch, escaped)
-            continue
-        if ch == '"':
-            in_str = True
-            continue
-        if ch == "[":
-            arr_depth += 1
-            continue
-        if ch == "]":
-            if arr_depth == 0:
-                return True
-            arr_depth -= 1
-    return False
-
-
-def _escape_inner_quotes(inner: str) -> str:
-    out: list[str] = []
-    escaped = False
-    for ch in inner:
-        if escaped:
-            out.append(ch)
-            escaped = False
-            continue
-        if ch == "\\":
-            out.append(ch)
-            escaped = True
-            continue
-        out.append('\\"' if ch == '"' else ch)
-    return "".join(out)
-
-
-def _find_line_str_close(raw_json: str, val_start: int) -> int | None:
-    """Finds the closing quote of a top-level zh/ja/emotion value, or None if malformed."""
-    val_esc = False
-    inner_quotes = 0
-    for q in range(val_start, len(raw_json)):
-        vc = raw_json[q]
-        if val_esc:
-            val_esc = False
-            continue
-        if vc == "\\":
-            val_esc = True
-            continue
-        if vc != '"':
-            continue
-        if _RE_NEXT_KNOWN_FIELD.match(raw_json, q + 1) or (
-            inner_quotes % 2 == 0 and _RE_NEXT_OTHER_FIELD.match(raw_json, q + 1)
-        ):
-            return q
-        if inner_quotes % 2 == 0 and _RE_BROKEN_NEXT_FIELD.match(raw_json, q + 1):
-            return None
-        inner_quotes += 1
-    return None
-
-
-def _try_repair_field_at(raw_json: str, pos: int) -> tuple[bool, int, int, str] | None:
-    """Attempts to match and escape a top-level string field starting at pos.
-
-    Returns None when pos does not open a repairable field; otherwise returns
-    (ok, val_start, close_q, escaped_inner) where ok=False aborts repair.
-    """
-    match = _RE_LINE_STR_OPEN.match(raw_json, pos)
-    if match is None:
-        return None
-    val_start = match.end()
-    close_q = _find_line_str_close(raw_json, val_start)
-    if close_q is None:
-        return (False, val_start, -1, "")
-    return (True, val_start, close_q, _escape_inner_quotes(raw_json[val_start:close_q]))
-
-
-def _step_repair_delimiter(ch: str, depth: int, expect_key: bool) -> tuple[int, bool, bool]:
-    """Updates brace depth, expect_key, and in_str for one non-repaired char outside strings."""
-    if ch == '"':
-        return depth, expect_key, True
-    if ch == "{":
-        return depth + 1, expect_key or depth == 0, False
-    if ch == "}":
-        return depth - 1, expect_key, False
-    if depth == 1 and ch in ",:":
-        return depth, ch == ",", False
-    return depth, expect_key, False
-
-
-def repair_line_quotes(raw_json: str) -> str:
-    """
-    Escapes unescaped ASCII double quotes inside top-level zh/ja/emotion string
-    fields of a single line JSON object while leaving act untouched.
-    """
-    pieces: list[str] = []
-    last_copied = 0
-    depth = 0
-    expect_key = False
-    in_str = False
-    escaped = False
-    i = 0
-    n = len(raw_json)
-
-    while i < n:
-        ch = raw_json[i]
-        if in_str:
-            escaped, in_str = _step_string_char(ch, escaped)
-            i += 1
-            continue
-        repaired = _try_repair_field_at(raw_json, i) if (ch == '"' and depth == 1 and expect_key) else None
-        if repaired is not None:
-            ok, val_start, close_q, escaped_inner = repaired
-            if not ok:
-                return raw_json
-            if escaped_inner != raw_json[val_start:close_q]:
-                pieces.append(raw_json[last_copied:val_start])
-                pieces.append(escaped_inner)
-                last_copied = close_q
-            expect_key = False
-            i = close_q + 1
-            continue
-        depth, expect_key, in_str = _step_repair_delimiter(ch, depth, expect_key)
-        i += 1
-
-    if not pieces:
-        return raw_json
-    pieces.append(raw_json[last_copied:])
-    return "".join(pieces)
-
-
-def _parse_recovery_piece(piece: str) -> Any | None:
-    piece = piece.strip()
-    for closing in ("", "}", "}}"):
-        try:
-            return loads_line_json(piece + closing)
-        except ValueError:
-            continue
-    return None
-
-
 class LineScanner:
     """
     Incremental quote-, escape-, and nesting-aware scanner for extracting
@@ -322,70 +88,30 @@ class LineScanner:
         self.lines: list[ScannedLine] = []
         self.issues: list[str] = []
         self.trailing_text: str = ""
-
         self._line_ordinal: int = 0
         self._phase: int = _PHASE_BEFORE_ROOT
-
-        # Root shape tracking (top-level array vs root object / flat line object)
         self._can_open_array: bool = True
-        self._fence_buf: str = ""
-        self._fence_consumed: bool = False
-        self._root_is_array: bool = False
-        self._saw_lines_key: bool = False
-        self._saw_flat_line_key: bool = False
-        self._saw_tts_key: bool = False
-        self._saw_other_key: bool = False
-        # The root that just closed was one flat line object (or a lone tts object), so another '{'
-        # right after it is the next object, not trailing text.
-        self._after_flat_line_root: bool = False
-        # The root that just closed held only tts, so a '[' right after it may open a lines array.
-        self._after_tts_root: bool = False
+        self._fence_buf = self._tag_pending = self._orphan_close_pending = ""
+        self._fence_consumed = self._root_is_array = False
+        self._saw_lines_key = self._saw_flat_line_key = self._saw_tts_key = self._saw_other_key = False
+        self._after_flat_line_root = self._after_tts_root = False
         self._root_chars: list[str] = []
-
-        # Thinking tag tracking
         self._think_depth: int = 0
-        self._tag_pending: str = ""
-        self._orphan_close_pending: str = ""
-
         self._reset_root_buffers()
 
     def _reset_root_buffers(self) -> None:
-        # String / escape tracking
-        self._in_string: bool = False
-        self._escape: bool = False
-
-        # Root object key/value state
-        self._reading_key: bool = False
+        self._in_string = self._escape = False
+        self._reading_key = self._waiting_colon = self._waiting_value = False
         self._key_chars: list[str] = []
-        self._waiting_colon: bool = False
-        self._waiting_value: bool = False
         self._current_key: str | None = None
+        self._in_lines = self._in_tts = self._in_other_val = False
 
-        # Mode inside IN_ROOT
-        self._in_lines: bool = False
-        self._in_tts: bool = False
-        self._in_other_val: bool = False
-
-        # tts buffering
         self._tts_chars: list[str] = []
-        self._tts_obj_depth: int = 0
-
-        # lines element buffering
-        self._in_line_elem: bool = False
         self._elem_chars: list[str] = []
-        self._elem_obj_depth: int = 0
-        # a // note a model wrote between two lines, skipped up to its line break
-        self._in_gap_comment: bool = False
-
-        # non-object element in lines buffering
-        self._in_non_obj_elem: bool = False
         self._non_obj_chars: list[str] = []
-        self._non_obj_obj_depth: int = 0
-        self._non_obj_arr_depth: int = 0
-
-        # other value depth tracking
-        self._other_obj_depth: int = 0
-        self._other_arr_depth: int = 0
+        self._tts_obj_depth = self._elem_obj_depth = self._non_obj_obj_depth = self._non_obj_arr_depth = 0
+        self._other_obj_depth = self._other_arr_depth = 0
+        self._in_line_elem = self._in_gap_comment = self._in_non_obj_elem = False
 
     def _record_line(self, line: ScannedLine, emitted_lines: list[ScannedLine] | None) -> None:
         if self._speaker_name:
@@ -736,24 +462,15 @@ class LineScanner:
 
     def _finish_line_elem(self, emitted_lines: list[ScannedLine]) -> None:
         raw_json = "".join(self._elem_chars)
-        looks_merged = bool(
-            _RE_NEXT_LINE_START.search(raw_json)
-            or ("]" in raw_json and _has_unmatched_array_close(raw_json))
-        )
-        preparsed_ok = False
-        obj: Any = None
-        if looks_merged:
-            preparsed_ok, obj = _try_parse_strict_line(raw_json)
-            if not preparsed_ok:
-                # A } went missing, so this "element" swallowed the lines after it
-                # or the lines' own ]}. finish() splits it back into lines.
-                return
+        looks_merged, preparsed_ok, obj = try_parse_complete_line_elem(raw_json)
+        if looks_merged and not preparsed_ok:
+            return
         self._in_line_elem = False
         self._elem_chars = []
         if preparsed_ok:
             self._emit_validated_obj(obj, emitted_lines)
-            return
-        self._parse_and_emit_line(raw_json, emitted_lines)
+        else:
+            self._parse_and_emit_line(raw_json, emitted_lines)
 
     def _process_line_elem_char(self, c: str, emitted_lines: list[ScannedLine]) -> None:
         self._elem_chars.append(c)
@@ -998,39 +715,13 @@ class LineScanner:
             self._emit_validated_obj(obj, None)
 
     def _recover_open_line_elem(self) -> bool:
-        """Salvages the lines inside an element whose quotes or braces never balanced.
-
-        One line like {"zh": "他说“明天见"就走了。"} leaves the quotes unpaired for the rest of
-        the reply, so every later line lands in the same open element. Splitting it where the
-        next line starts keeps those lines. Only a reply that visibly ended (] or ]}) is
-        salvaged: one that was cut off keeps just the lines that closed. Returns True if salvaged.
-        """
-        raw = "".join(self._elem_chars)
-        close_re = _RE_ARRAY_CLOSE if self._root_is_array else _RE_LINES_ROOT_CLOSE
-        matches = list(close_re.finditer(raw))
-        if not matches:
+        """Salvages the lines inside an element whose quotes or braces never balanced."""
+        recovered = recover_open_line_elem("".join(self._elem_chars), self._root_is_array)
+        if recovered is None:
             return False
-
-        for match in reversed(matches[-8:]):
-            trailing = raw[match.end() :]
-            if trailing.startswith('"'):
-                continue
-            body = raw[: match.start()].strip()
-            if body.endswith(","):
-                body = body[:-1].rstrip()
-            if not body or (trailing.strip().rstrip("`").strip() and not body.endswith("}")):
-                continue
-
-            parsed_objs = [_parse_recovery_piece(piece) for piece in _RE_NEXT_LINE_START.split(body)]
-            # The last piece before the closing ] / ]} must parse; otherwise this ] / ]}
-            # was inside an unclosed string of a truncated reply.
-            if not parsed_objs or parsed_objs[-1] is None:
-                continue
-
-            tts_raw = None if self._root_is_array else match.group(1)
-            self._apply_recovered_lines(parsed_objs, tts_raw, trailing)
-            return True
-        return False
+        parsed_objs, tts_raw, trailing = recovered
+        self._apply_recovered_lines(parsed_objs, tts_raw, trailing)
+        return True
 
     def _resolve_truncation(self) -> bool:
         if self._phase == _PHASE_AFTER_ROOT:
@@ -1052,10 +743,6 @@ class LineScanner:
         # In legacy format or unknown, return no lines
         lines_to_return = list(self.lines) if self.format == "lines" else []
         return ScanResult(
-            format=self.format,
-            tts=self.tts,
-            lines=lines_to_return,
-            truncated=truncated,
-            issues=list(self.issues),
-            trailing_text=self.trailing_text,
+            format=self.format, tts=self.tts, lines=lines_to_return,
+            truncated=truncated, issues=list(self.issues), trailing_text=self.trailing_text,
         )
