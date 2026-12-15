@@ -45,3 +45,43 @@ async def test_character_switch_404_precedence_and_switch(client):
         assert res_switch.status_code == 200
         assert res_switch.json()["status"] == "switched"
         assert res_switch.json()["character_id"] == 2
+
+
+async def test_export_ticket_and_media_download(client, tmp_path):
+    res_404 = await client.post("/api/characters/9999/export-ticket")
+    assert res_404.status_code == 404
+
+    res_ticket = await client.post("/api/characters/1/export-ticket?include_assets=false")
+    assert res_ticket.status_code == 200
+    body = res_ticket.json()
+    assert "ticket" in body
+    assert body["url"] == f"/api/media/characters/1/export?ticket={body['ticket']}"
+
+    # Invalid ticket or character mismatch -> 403
+    assert (await client.get("/api/media/characters/1/export?ticket=bad.sig")).status_code == 403
+    assert (await client.get(f"/api/media/characters/2/export?ticket={body['ticket']}")).status_code == 403
+
+    # Valid ticket -> streams zip with Content-Disposition
+    zip_path = tmp_path / "export.zip"
+    zip_path.write_bytes(b"PK\x03\x04dummyzip")
+    fake_exported = type(
+        "Exported",
+        (),
+        {
+            "fileobj": open(zip_path, "rb"),
+            "download_filename": "default_char.zip",
+            "ascii_filename": "default_char.zip",
+            "size_bytes": zip_path.stat().st_size,
+        },
+    )()
+    with patch(
+        "galgame2voice.routers.character_export_tickets.export_character_package",
+        new_callable=AsyncMock,
+        return_value=fake_exported,
+    ) as mock_export:
+        res_dl = await client.get(body["url"])
+        assert res_dl.status_code == 200
+        assert res_dl.headers["content-type"] == "application/zip"
+        assert "attachment;" in res_dl.headers["content-disposition"]
+        assert res_dl.content == b"PK\x03\x04dummyzip"
+        mock_export.assert_awaited_once_with(1, include_assets=False)

@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_database_path, get_db
@@ -25,17 +25,13 @@ from galgame2voice.security.media_urls import (
 from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
 from galgame2voice.services.character_behavior import (
     BEHAVIOR_FILENAME,
-    GENERIC_DEFAULT_BEHAVIOR,
     inspect_character_behavior,
     reset_character_behavior,
-    resolve_character_behavior_with_source,
     save_character_behavior,
 )
-from galgame2voice.services.character_identity import identity_key, memory_owner_id
-from galgame2voice.services.memory_layers import classify_memory_layer
+from galgame2voice.services.character_identity import identity_key
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
 from galgame2voice.services.character_package_export import (
-    EXPORT_READ_CHUNK_BYTES,
     CharacterExportNotFoundError,
     CharacterExportTooLargeError,
     CharacterExportUnsafePackError,
@@ -44,11 +40,6 @@ from galgame2voice.services.character_package_export import (
 )
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
-from galgame2voice.services.chat_pipelines.context_builder import (
-    _is_lookalike_voice,
-    _resolve_context_voice_profile,
-)
-from galgame2voice.services.package_redeem import get_redeem_progress, redeem_download, redeem_list
 from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
@@ -64,30 +55,30 @@ from galgame2voice.services.voice_resolver import (
 )
 from galgame2voice.utils.logger import sanitize_error_detail
 
+from galgame2voice.routers.character_export_tickets import (
+    _stream_and_close_archive,
+    media_router as character_export_tickets_media_router,
+    router as character_export_tickets_router,
+)
+from galgame2voice.routers.character_memories import router as character_memories_router
+from galgame2voice.routers.character_redeem import router as character_redeem_router
+
 logger = logging.getLogger("galgame2voice.routers.characters")
 
 router = APIRouter(prefix="/api/characters", tags=["characters"])
 media_router = APIRouter(prefix="/api/media", tags=["media"])
 
-
 async def _get_voice_profile_or_404(conn: aiosqlite.Connection, character_id: int) -> Any:
     """Fetches voice profile by ID or raises 404 HTTPException if not found."""
     prof = await crud.get_voice_profile(conn, character_id)
     if not prof:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Character with ID {character_id} not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Character with ID {character_id} not found")
     return prof
-
 
 async def _get_character_name_or_404(character_id: int) -> str:
     """Resolves character_id -> voice profile name via VoiceProfileResolver cache, raising 404 if missing."""
     if character_id < 1:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Character with ID {character_id} not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Character with ID {character_id} not found")
     try:
         ctx = await get_voice_resolver().resolve_context(
             db_path=get_database_path(),
@@ -98,12 +89,8 @@ async def _get_character_name_or_404(character_id: int) -> str:
             prof = await _get_voice_profile_or_404(conn, character_id)
             return prof.name
     if ctx is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Character with ID {character_id} not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Character with ID {character_id} not found")
     return ctx.name
-
 
 def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) -> None:
     """把立绘清单里 sprites 和 v3 layers 的 file 路径改写为签名媒体 URL（密钥不可用时回退为旧版文件接口 URL）。"""
@@ -189,7 +176,6 @@ def _rewrite_sprite_urls(data: dict[str, Any], character_id: int, root: Path) ->
             rewritten_layers[layer_key] = layer_copy
         data["layers"] = rewritten_layers
 
-
 def _resolve_character_portrait(
     char_name: str, character_id: int | None = None, *, profiles: list[Any] | None = None
 ) -> dict[str, Any] | None:
@@ -227,12 +213,10 @@ def _resolve_character_portrait(
         _rewrite_sprite_urls(data, character_id, pkg.folder / "portrait")
     return data
 
-
 class CharacterSwitchRequest(BaseModel):
     character_id: int | None = Field(default=None, ge=1)
     character_name: str | None = Field(default=None, max_length=100)
     force: bool = False
-
 
 def _resolve_character_list_metadata(
     profiles: list[Any],
@@ -244,12 +228,7 @@ def _resolve_character_list_metadata(
     ]
     return resolved, get_character_manager().catalog_warning
 
-
-@router.get(
-    "",
-    summary="List Characters",
-    description="Returns all available character profiles with active flag and user affection state.",
-)
+@router.get("", summary="List Characters", description="Returns all available character profiles with active flag and user affection state.",)
 async def list_characters(
     user_id: str = Query(default="default_user", min_length=1, max_length=128, description="User ID"),
 ) -> dict[str, Any]:
@@ -292,17 +271,9 @@ async def list_characters(
         }
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to list characters: {safe_err}",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to list characters: {safe_err}") from exc
 
-
-@router.post(
-    "/rescan",
-    summary="Rescan Character Packages",
-    description="Re-discovers character packages in characters/ and synchronizes them with SQLite voice_profiles without restarting the server.",
-)
+@router.post("/rescan", summary="Rescan Character Packages", description="Re-discovers character packages in characters/ and synchronizes them with SQLite voice_profiles without restarting the server.",)
 async def rescan_character_packages(request: Request) -> dict[str, Any]:
     try:
         # Keep scan, DB synchronization and cache invalidation in request order.
@@ -317,11 +288,7 @@ async def rescan_character_packages(request: Request) -> dict[str, Any]:
         )
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"扫描角色包失败: {safe_err}",
-        ) from exc
-
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"扫描角色包失败: {safe_err}") from exc
 
 @router.post(
     "/import",
@@ -348,286 +315,9 @@ async def import_character_packages(
         raise
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"导入角色包失败: {safe_err}",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"导入角色包失败: {safe_err}") from exc
 
-
-class RedeemCodeRequest(BaseModel):
-    code: str = Field(default="", max_length=2048)
-    package_id: str = Field(default="", max_length=128)
-    overwrite: bool = False
-    same_name: Literal["", "replace", "keep_both"] = ""
-
-
-@router.post("/redeem/list")
-async def list_redeem_packages(req: RedeemCodeRequest) -> dict[str, Any]:
-    return await redeem_list(req.code)
-
-
-@router.post("/redeem/download", response_model=None)
-async def download_redeem_package(request: Request, req: RedeemCodeRequest) -> Any:
-    return await redeem_download(
-        request, code=req.code, package_id=req.package_id, overwrite=req.overwrite, same_name=req.same_name
-    )
-
-
-@router.get("/redeem/progress")
-async def get_redeem_download_progress() -> dict[str, Any]:
-    return get_redeem_progress()
-
-
-async def _get_memory_session(conn: aiosqlite.Connection, session_id: str | None) -> tuple[Any | None, str]:
-    """Returns the stored session and the user_id chat uses for its memories (same rule as build_chat_context)."""
-    session = await crud.get_session(conn, session_id) if session_id else None
-    return session, session.user_id if session and session.user_id else "default_user"
-
-
-async def _resolve_memory_target(
-    conn: aiosqlite.Connection,
-    session_id: str | None,
-    character_id: int | None,
-) -> tuple[str, Any | None, int]:
-    """Resolves (user_id, bound_profile_or_None, memory_owner_char_id) identically across memories & relationship APIs."""
-    session, user_id = await _get_memory_session(conn, session_id)
-    # Chat sends the browser's bound voice with every message and prefers it over the stored session
-    # (chat_service resolves request -> tts_options -> session), so these endpoints follow the same order.
-    hinted = await crud.get_voice_profile(conn, character_id) if character_id else None
-    profile = await _resolve_context_voice_profile(conn, session, None, active_profile=hinted)
-    resolved_char_id = memory_owner_id(profile.id if profile else None)
-    return user_id, profile, resolved_char_id
-
-
-def _format_memory_item(mem: Any) -> dict[str, Any]:
-    """Serializes one UserMemoryResponse to the API memory item shape."""
-    return {
-        "id": mem.id,
-        "category": mem.category,
-        "fact_value": mem.fact_value,
-        "layer": classify_memory_layer(mem.category, mem.fact_key),
-        "fulfilled": bool(getattr(mem, "fulfilled_at", None)),
-    }
-
-
-def _count_promises(memories: list[Any]) -> dict[str, int]:
-    """Counts active vs fulfilled promises from a character's memory list."""
-    active = 0
-    fulfilled = 0
-    for mem in memories:
-        if classify_memory_layer(mem.category, mem.fact_key) == "promise":
-            if getattr(mem, "fulfilled_at", None):
-                fulfilled += 1
-            else:
-                active += 1
-    return {"active": active, "fulfilled": fulfilled}
-
-
-def _build_affection_summary(affection: Any, behavior_config: Any) -> dict[str, Any]:
-    """Computes clamped affection summary with level progress and custom/default stage name."""
-    score = max(0, min(100, int(affection.affection_score)))
-    level, default_level_name = crud.calculate_affection_level(score)
-    custom_stage = behavior_config.resolve_stage(score) if behavior_config is not None else None
-    stage_name = custom_stage.display_name if custom_stage is not None else default_level_name
-
-    if level >= 5:
-        next_level_score: int | None = None
-        progress_percent = 100
-    else:
-        current_floor = (level - 1) * 20
-        next_level_score = level * 20
-        span = next_level_score - current_floor
-        progress_percent = max(0, min(100, round((score - current_floor) * 100 / span)))
-
-    return {
-        "score": score,
-        "level": level,
-        "stage_name": stage_name,
-        "next_level_score": next_level_score,
-        "progress_percent": progress_percent,
-        "interaction_count": int(affection.interaction_count),
-    }
-
-
-class CharacterMemoryPatchRequest(BaseModel):
-    fact_value: str | None = None
-    fulfilled: bool | None = None
-
-    @field_validator("fulfilled", mode="before")
-    @classmethod
-    def _strict_optional_bool(cls, value: Any) -> bool | None:
-        if value is None:
-            return None
-        if not isinstance(value, bool):
-            raise ValueError("fulfilled must be a boolean")
-        return value
-
-
-@router.get(
-    "/memories",
-    summary="List Character Memories",
-    description="Lists the long-term memories of the character the given session chats with, newest first.",
-)
-async def list_character_memories_endpoint(
-    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
-    character_id: int | None = Query(
-        default=None, ge=1, description="Voice profile the browser session is bound to (chat sends it, so it wins)"
-    ),
-) -> dict[str, Any]:
-    async with get_db() as conn:
-        user_id, profile, resolved_char_id = await _resolve_memory_target(conn, session_id, character_id)
-        memories = await crud.list_character_memories(conn, user_id, resolved_char_id)
-        return {
-            "character_id": resolved_char_id,
-            "character_name": profile.name if profile else None,
-            "memories": [_format_memory_item(mem) for mem in memories],
-        }
-
-
-@router.get(
-    "/relationship",
-    summary="Get Character Relationship Summary",
-    description="Returns affection progress, unlocked milestones, and active/fulfilled promise counts for the current character.",
-)
-async def get_character_relationship_endpoint(
-    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
-    character_id: int | None = Query(
-        default=None, ge=1, description="Voice profile the browser session is bound to (chat sends it, so it wins)"
-    ),
-) -> dict[str, Any]:
-    async with get_db() as conn:
-        user_id, profile, resolved_char_id = await _resolve_memory_target(conn, session_id, character_id)
-        memories = await crud.list_character_memories(conn, user_id, resolved_char_id)
-        promises = _count_promises(memories)
-        if profile is None:
-            return {
-                "character_id": None,
-                "character_name": None,
-                "has_behavior_pack": False,
-                "affection": None,
-                "milestones": [],
-                "promises": promises,
-            }
-
-        affection = await crud.get_character_affection(conn, user_id=user_id, character_id=profile.id)
-        if affection is None:
-            affection = crud._build_default_affection_response(user_id=user_id, character_id=profile.id)
-
-        is_lookalike = await _is_lookalike_voice(conn, profile.name, profile)
-
-    if is_lookalike:
-        behavior_config, has_behavior_pack = GENERIC_DEFAULT_BEHAVIOR, False
-    else:
-        behavior_config, has_behavior_pack = await asyncio.to_thread(
-            resolve_character_behavior_with_source, profile.name
-        )
-
-    affection_summary = _build_affection_summary(affection, behavior_config)
-    unlocked_set = set(affection.unlocked_dialogues or ())
-    milestones = [
-        {
-            "level": ms.level,
-            "title": ms.title or ms.id,
-            "unlocked": (
-                ms.id in unlocked_set
-                or ms.is_reached(affection_summary["level"], affection_summary["score"])
-            ),
-            "description": ms.prompt_unlock or ms.chinese or "",
-        }
-        for ms in behavior_config.milestones
-    ]
-
-    return {
-        "character_id": profile.id,
-        "character_name": profile.name,
-        "has_behavior_pack": has_behavior_pack,
-        "affection": affection_summary,
-        "milestones": milestones,
-        "promises": promises,
-    }
-
-
-@router.patch(
-    "/{character_id}/memories/{memory_id}",
-    summary="Edit Character Memory or Toggle Promise Fulfillment",
-    description="Updates a memory's text value (syncing nickname) and/or toggles fulfillment status for promise memories.",
-)
-async def patch_character_memory_endpoint(
-    character_id: int,
-    memory_id: int,
-    req: CharacterMemoryPatchRequest,
-    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
-) -> dict[str, Any]:
-    if req.fact_value is None and req.fulfilled is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="请至少提供要修改的记忆内容或完成状态",
-        )
-
-    cleaned_value: str | None = None
-    if req.fact_value is not None:
-        cleaned_value = req.fact_value.strip()
-        if not cleaned_value:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="记忆内容不能为空",
-            )
-        if len(cleaned_value) > 200:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="记忆内容不能超过 200 个字符",
-            )
-
-    async with get_db() as conn:
-        _, user_id = await _get_memory_session(conn, session_id)
-        try:
-            updated = await crud.update_character_memory(
-                conn,
-                memory_id,
-                user_id,
-                character_id,
-                fact_value=cleaned_value,
-                fulfilled=req.fulfilled,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
-            ) from exc
-
-    if updated is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="这条记忆不存在或已被删除",
-        )
-    return _format_memory_item(updated)
-
-
-@router.delete(
-    "/{character_id}/memories/{memory_id}",
-    summary="Delete Character Memory",
-    description="Deletes one memory of the given character, clearing the matching custom_nickname.",
-)
-async def delete_character_memory_endpoint(
-    character_id: int,
-    memory_id: int,
-    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
-) -> dict[str, Any]:
-    async with get_db() as conn:
-        _, user_id = await _get_memory_session(conn, session_id)
-        if not await crud.delete_character_memory(conn, memory_id, user_id, character_id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="这条记忆不存在或已被删除",
-            )
-    return {"status": "deleted"}
-
-
-@router.get(
-    "/{character_id}/portrait",
-    summary="Get Character Standing CG Portrait Manifest",
-    description="Returns available standing CG sprites, outfits, emotions and coordinates.",
-)
+@router.get("/{character_id}/portrait", summary="Get Character Standing CG Portrait Manifest", description="Returns available standing CG sprites, outfits, emotions and coordinates.",)
 async def get_character_portrait(character_id: int) -> dict[str, Any]:
     prof_name = await _get_character_name_or_404(character_id)
     async with get_db() as conn:
@@ -637,7 +327,6 @@ async def get_character_portrait(character_id: int) -> dict[str, Any]:
         return {"enabled": False, "message": "No standing CG portrait available for this character"}
     return {"enabled": True, **portrait}
 
-
 _PORTRAIT_IMAGE_MEDIA_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
@@ -645,12 +334,7 @@ _PORTRAIT_IMAGE_MEDIA_TYPES = {
     ".jpeg": "image/jpeg",
 }
 
-
-@router.get(
-    "/{character_id}/portrait/file/{costume}/{file_name}",
-    summary="Get Character Portrait Sprite Image",
-    description="Serves a standing CG portrait sprite image from the character's self-contained package.",
-)
+@router.get("/{character_id}/portrait/file/{costume}/{file_name}", summary="Get Character Portrait Sprite Image", description="Serves a standing CG portrait sprite image from the character's self-contained package.",)
 async def get_character_portrait_file(character_id: int, costume: str, file_name: str) -> FileResponse:
     # 安全：拒绝路径遍历
     if (
@@ -685,12 +369,10 @@ async def get_character_portrait_file(character_id: int, costume: str, file_name
         headers={"X-Content-Type-Options": "nosniff"},
     )
 
+def _has_unsafe_path_segment(value: str) -> bool:
+    return not value or ".." in value or "/" in value or "\\" in value or ":" in value or "\0" in value or value in (".", "..")
 
-@media_router.get(
-    "/portrait/{character_id}/{costume}/{file_name}",
-    summary="Get Signed Character Portrait Sprite Image",
-    description="Serves an HMAC-SHA256 signed, expiring standing CG portrait sprite image without requiring a console token header.",
-)
+@media_router.get("/portrait/{character_id}/{costume}/{file_name}", summary="Get Signed Character Portrait Sprite Image", description="Serves an HMAC-SHA256 signed, expiring standing CG portrait sprite image without requiring a console token header.",)
 async def get_media_portrait(
     request: Request,
     character_id: int,
@@ -706,38 +388,12 @@ async def get_media_portrait(
     if "%2e%2e" in raw_lower or "%2f" in raw_lower or "%5c" in raw_lower:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sprite path")
 
-    if (
-        not costume
-        or not file_name
-        or ".." in costume
-        or ".." in file_name
-        or "/" in costume
-        or "/" in file_name
-        or "\\" in costume
-        or "\\" in file_name
-        or ":" in costume
-        or ":" in file_name
-        or "\0" in costume
-        or "\0" in file_name
-        or costume in (".", "..")
-        or file_name in (".", "..")
-    ):
+    if _has_unsafe_path_segment(costume) or _has_unsafe_path_segment(file_name):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sprite path")
 
     unquoted_costume = unquote(costume)
     unquoted_file = unquote(file_name)
-    if (
-        ".." in unquoted_costume
-        or ".." in unquoted_file
-        or "/" in unquoted_costume
-        or "/" in unquoted_file
-        or "\\" in unquoted_costume
-        or "\\" in unquoted_file
-        or ":" in unquoted_costume
-        or ":" in unquoted_file
-        or "\0" in unquoted_costume
-        or "\0" in unquoted_file
-    ):
+    if _has_unsafe_path_segment(unquoted_costume) or _has_unsafe_path_segment(unquoted_file):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sprite path")
 
     if Path(unquoted_costume).is_absolute() or Path(unquoted_file).is_absolute():
@@ -782,7 +438,6 @@ async def get_media_portrait(
     max_age = min(seconds_until_exp, 86400)
     return FileResponse(str(file_path), headers={"Cache-Control": f"private, max-age={max_age}"})
 
-
 def _validate_layer_segments(request: Request, canvas: str, file_name: str) -> tuple[str, str]:
     """Reject encoded separators and traversal before interpreting either segment."""
     raw_path = request.scope.get("raw_path", b"").decode("latin-1", errors="ignore").lower()
@@ -798,7 +453,6 @@ def _validate_layer_segments(request: Request, canvas: str, file_name: str) -> t
         if not CANVAS_ID_RE.fullmatch(segments[0]) or not LAYER_FILE_NAME_RE.fullmatch(segments[1]):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid layer path")
     return unquote(canvas), unquote(file_name)
-
 
 async def _resolve_layer_file(character_id: int, canvas: str, file_name: str) -> Path:
     if character_id < 1:
@@ -817,7 +471,6 @@ async def _resolve_layer_file(character_id: int, canvas: str, file_name: str) ->
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sprite image not found")
     return file_path
 
-
 @router.get("/{character_id}/portrait/layers/{canvas}/{file_name}")
 async def get_character_portrait_layer(
     request: Request, character_id: int, canvas: str, file_name: str,
@@ -825,6 +478,8 @@ async def get_character_portrait_layer(
     canvas, file_name = _validate_layer_segments(request, canvas, file_name)
     return FileResponse(str(await _resolve_layer_file(character_id, canvas, file_name)))
 
+def _has_unsafe_path_segment(value: str) -> bool:
+    return not value or ".." in value or "/" in value or "\\" in value or ":" in value or "\0" in value or value in (".", "..")
 
 @media_router.get("/portrait/{character_id}/layers/{canvas}/{file_name}")
 async def get_media_portrait_layer(
@@ -853,13 +508,11 @@ async def get_media_portrait_layer(
     max_age = min(seconds_until_exp, 86400)
     return FileResponse(str(file_path), headers={"Cache-Control": f"private, max-age={max_age}"})
 
-
 class SystemPromptUpdate(BaseModel):
     system_prompt: str = Field(
         ..., min_length=1, max_length=20000,
         description="角色人设提示词（写回角色包，全局生效）",
     )
-
 
 @router.put(
     "/{character_id}/system-prompt",
@@ -876,7 +529,6 @@ async def update_character_system_prompt(character_id: int, req: SystemPromptUpd
         db_factory=get_db,
     )
 
-
 def _resolve_behavior_pack_folder(character_name: str) -> Path | None:
     """Returns the valid local character package folder for ``character_name``, or None."""
     pkg = get_character_manager().get_character(character_name)
@@ -888,14 +540,10 @@ def _resolve_behavior_pack_folder(character_name: str) -> Path | None:
     pack_folder = Path(folder)
     return pack_folder if pack_folder.is_dir() else None
 
-
 async def _resolve_behavior_profile_and_folder(character_id: int) -> tuple[Any, bool, Path | None]:
     """Resolves ``(voice_profile, is_lookalike, pack_folder_or_None)`` for behavior endpoints."""
     if character_id < 1:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Character with ID {character_id} not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Character with ID {character_id} not found")
     async with get_db() as conn:
         prof = await _get_voice_profile_or_404(conn, character_id)
         is_lookalike = await _is_lookalike_voice(conn, prof.name, prof)
@@ -904,12 +552,7 @@ async def _resolve_behavior_profile_and_folder(character_id: int) -> tuple[Any, 
     pack_folder = await asyncio.to_thread(_resolve_behavior_pack_folder, prof.name)
     return prof, False, pack_folder
 
-
-@router.get(
-    "/{character_id}/behavior",
-    summary="Get Character Behavior Configuration",
-    description="Returns the effective CharacterBehaviorConfig, its source, writability, and any on-disk validation warning.",
-)
+@router.get("/{character_id}/behavior", summary="Get Character Behavior Configuration", description="Returns the effective CharacterBehaviorConfig, its source, writability, and any on-disk validation warning.",)
 async def get_character_behavior(character_id: int) -> dict[str, Any]:
     prof, is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
     has_pack_folder = pack_folder is not None
@@ -931,26 +574,15 @@ async def get_character_behavior(character_id: int) -> dict[str, Any]:
         "config": config.model_dump(mode="json"),
     }
 
-
-@router.put(
-    "/{character_id}/behavior",
-    summary="Save Character Behavior Configuration",
-    description="Atomically writes a validated behavior.json to the character's local package folder and invalidates cache.",
-)
+@router.put("/{character_id}/behavior", summary="Save Character Behavior Configuration", description="Atomically writes a validated behavior.json to the character's local package folder and invalidates cache.",)
 async def put_character_behavior(character_id: int, req: CharacterBehaviorConfig) -> dict[str, Any]:
     prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
     if pack_folder is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该音色未关联本地角色包，无法保存行为配置",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该音色未关联本地角色包，无法保存行为配置")
     try:
         await asyncio.to_thread(save_character_behavior, pack_folder, req)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except OSError as exc:
         logger.warning(
             "Failed to save behavior.json for character %s (%s): %s",
@@ -958,10 +590,7 @@ async def put_character_behavior(character_id: int, req: CharacterBehaviorConfig
             prof.name,
             sanitize_error_detail(exc),
         )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="保存行为配置失败，请检查角色包目录写入权限",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="保存行为配置失败，请检查角色包目录写入权限") from exc
     return {
         "character_id": prof.id,
         "character_name": prof.name,
@@ -973,26 +602,15 @@ async def put_character_behavior(character_id: int, req: CharacterBehaviorConfig
         "config": req.model_dump(mode="json"),
     }
 
-
-@router.delete(
-    "/{character_id}/behavior",
-    summary="Reset Character Behavior Configuration",
-    description="Removes behavior.json from the character's local package folder, clears cache, and returns the fallback config.",
-)
+@router.delete("/{character_id}/behavior", summary="Reset Character Behavior Configuration", description="Removes behavior.json from the character's local package folder, clears cache, and returns the fallback config.",)
 async def delete_character_behavior(character_id: int) -> dict[str, Any]:
     prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
     if pack_folder is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该音色未关联本地角色包，无法重置行为配置",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该音色未关联本地角色包，无法重置行为配置")
     try:
         removed = await asyncio.to_thread(reset_character_behavior, pack_folder)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except OSError as exc:
         logger.warning(
             "Failed to reset behavior.json for character %s (%s): %s",
@@ -1000,10 +618,7 @@ async def delete_character_behavior(character_id: int) -> dict[str, Any]:
             prof.name,
             sanitize_error_detail(exc),
         )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="重置行为配置失败，请检查角色包目录写入权限",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="重置行为配置失败，请检查角色包目录写入权限") from exc
     config, source, validation_warning = await asyncio.to_thread(
         inspect_character_behavior,
         prof.name,
@@ -1020,25 +635,7 @@ async def delete_character_behavior(character_id: int) -> dict[str, Any]:
         "config": config.model_dump(mode="json"),
     }
 
-
-def _stream_and_close_archive(fileobj: Any) -> Any:
-    """Streams chunks from an open temporary archive handle and always closes it."""
-    try:
-        while True:
-            chunk = fileobj.read(EXPORT_READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            yield chunk
-    finally:
-        fileobj.close()
-
-
-@router.get(
-    "/{character_id}/export",
-    response_class=StreamingResponse,
-    summary="Export Character Package Archive",
-    description="Exports a character's portable, re-importable .zip package archive with manifest.json, optional behavior.json, and optional assets.",
-)
+@router.get("/{character_id}/export", summary="Export Character Package Archive", description="Exports a character's portable, re-importable .zip package archive with manifest.json, optional behavior.json, and optional assets.",)
 async def export_character_pack(
     character_id: int,
     include_assets: bool = Query(
@@ -1059,10 +656,7 @@ async def export_character_pack(
         ) from exc
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"导出角色包失败: {safe_err}",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"导出角色包失败: {safe_err}") from exc
 
     headers = {
         "Content-Disposition": build_content_disposition(
@@ -1079,12 +673,7 @@ async def export_character_pack(
         headers=headers,
     )
 
-
-@router.post(
-    "/switch",
-    summary="Switch Active Character",
-    description="Atomically switches the active character voice profile with memory safety and auto-rollback.",
-)
+@router.post("/switch", summary="Switch Active Character", description="Atomically switches the active character voice profile with memory safety and auto-rollback.",)
 async def switch_character(req: CharacterSwitchRequest) -> dict[str, Any]:
     profile = await get_character_voice_catalog().switch_active_profile(
         profile_id=req.character_id,
@@ -1102,3 +691,8 @@ async def switch_character(req: CharacterSwitchRequest) -> dict[str, Any]:
         "character": profile.name,
         "character_id": profile.id,
     }
+
+router.include_router(character_redeem_router)
+router.include_router(character_memories_router)
+router.include_router(character_export_tickets_router)
+media_router.include_router(character_export_tickets_media_router)
