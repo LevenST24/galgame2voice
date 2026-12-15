@@ -285,3 +285,27 @@ async def test_search_ignores_json_metadata_keys_and_tolerates_corrupt_lines_jso
         assert hit_zh["total"] == 1
         hit_ja = await crud.search_messages(conn, "いい天気")
         assert hit_ja["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_search_survives_lines_json_whose_items_are_not_objects(tmp_path) -> None:
+    """Valid JSON that is not a list of line objects must not turn every search into malformed JSON."""
+    db_path = tmp_path / "search_shapes.db"
+    await init_db(db_path)
+    async with get_db(db_path) as conn:
+        await crud.upsert_session(conn, session_id="s_shape", title="形状测试")
+        await crud.add_message(
+            conn,
+            MessageCreate(session_id="s_shape", role="assistant", content_chinese="今天天气真好。"),
+        )
+        for raw in ('["天气真好"]', '{"zh": "天气真好"}', "[null, 3]", '"天气真好"'):
+            await conn.execute(
+                "INSERT INTO messages (session_id, role, content_chinese, lines_json) VALUES (?, ?, ?, ?)",
+                ("s_shape", "assistant", "旧格式记录", raw),
+            )
+        await conn.commit()
+
+        hit = await crud.search_messages(conn, "天气真好")
+        assert [row["message_id"] for row in hit["results"]] == [1]
+        assert (await crud.search_messages(conn, "旧格式"))["total"] == 4
+        assert (await crud.search_messages(conn, "没有这句话"))["total"] == 0
