@@ -2,27 +2,67 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 import json
 import math
 from typing import Any, Sequence
-import unicodedata
 
 import aiosqlite
-from fastapi import HTTPException
 
 from galgame2voice.database.crud_modules.memory_affection import calculate_affection_level
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.models import decode_lines
 from galgame2voice.database.session import get_db
-from galgame2voice.services.background_manifest import BACKGROUND_ID_RE
-from galgame2voice.services.character_identity import (
-    UNBOUND_CHARACTER_ID,
-    AmbiguousProfileName,
-    identity_key,
-    resolve_profile_for_query,
+from galgame2voice.services.character_identity import UNBOUND_CHARACTER_ID
+from galgame2voice.services.chat_backup_validation import (
+    _COMPANION_WRAPPER_OVERHEAD,
+    _MAX_EMOTION_LEN,
+    _clean_text,
+    _format_utc_sqlite_timestamp,
+    _merge_unlocked_dialogues,
+    _parse_datetime,
+    _parse_timestamp_ms,
+    _parse_unlocked_dialogues,
+    _sanitize_unlocked_dialogues,
+    _timestamp,
+    _too_large,
+    _valid_adv_setting,
+    build_profile_lookup,
+    import_timestamp,
+    is_valid_outfit_id,
+    parse_affection_entry,
+    parse_memory_entry,
+    resolve_companion_character_id,
+    validate_adv_settings,
+    validate_companion_payload_bounds as _validate_companion_payload_bounds,
 )
+
+__all__ = [
+    "MAX_SESSIONS",
+    "MAX_MESSAGES",
+    "MAX_TEXT",
+    "MAX_COMPANION_MEMORIES",
+    "MAX_COMPANION_AFFECTION",
+    "MAX_COMPANION_TEXT",
+    "SESSION_SETTINGS",
+    "is_valid_outfit_id",
+    "_valid_adv_setting",
+    "validate_adv_settings",
+    "_parse_datetime",
+    "_parse_timestamp_ms",
+    "_format_utc_sqlite_timestamp",
+    "_timestamp",
+    "import_timestamp",
+    "_too_large",
+    "_clean_text",
+    "_sanitize_unlocked_dialogues",
+    "_parse_unlocked_dialogues",
+    "_merge_unlocked_dialogues",
+    "validate_companion_payload_bounds",
+    "_export_companion_snapshot",
+    "restore_companion_backup",
+    "export_chat_backup",
+]
 
 MAX_SESSIONS = 10000
 MAX_MESSAGES = 50000
@@ -30,19 +70,6 @@ MAX_TEXT = 10_000_000
 MAX_COMPANION_MEMORIES = 5000
 MAX_COMPANION_AFFECTION = 500
 MAX_COMPANION_TEXT = 4_000_000
-
-_MAX_USER_ID_LEN = 128
-_MAX_CHARACTER_NAME_LEN = 200
-_MAX_MEMORY_FIELD_LEN = 200
-_MAX_CUSTOM_NICKNAME_LEN = 64
-_MAX_TIMESTAMP_LEN = 64
-_MAX_EMOTION_LEN = 64
-_MAX_UNLOCKED_DIALOGUES = 500
-_MAX_DIALOGUE_ID_LEN = 128
-_MAX_INTERACTION_COUNT = 1_000_000_000
-# Wrapper margin for {"version": 1, "memories": [], "affection": [], "truncated": true}
-# so a truncated companion export stays within both MAX_COMPANION_TEXT and MAX_TEXT on re-import.
-_COMPANION_WRAPPER_OVERHEAD = 80
 
 SESSION_SETTINGS = frozenset({
     "systemPrompt", "voiceProfileId", "temperature", "topP", "maxTokens",
@@ -54,182 +81,10 @@ SESSION_SETTINGS = frozenset({
     "advBackground", "advBgTime",
 })
 
-_ADV_ENUMS = {
-    "advPrimaryLanguage": {"zh", "ja"}, "advSubtitleLanguage": {"zh", "ja", "none"},
-    "advAutoMode": {"normal", "voice-priority"},
-    "advBgTime": {"auto", "day", "evening", "night"},
-}
-_ADV_RANGES = {"advWindowOpacity": 100, "advTextIntervalMs": 100, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200}
-# ECMAScript trim (pickSettings), which differs from Python str.strip for BOM/NEL.
-# The browser enforces the 40-grapheme player-name limit with Intl.Segmenter.
-# The server only bounds the length, so it never drops a name the browser accepts.
-_PLAYER_NAME_MAX_CODEPOINTS = 400
-_JS_WHITESPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-
-
-def is_valid_outfit_id(value: object) -> bool:
-    """Manifest keys, never paths: the same rule the portrait loader and the frontend use."""
-    if not isinstance(value, str):
-        return False
-    if value == "":
-        return True
-    return (
-        bool(value.strip(_JS_WHITESPACE))
-        and value != "."
-        and len(value) <= 200
-        and ".." not in value
-        and not any(char in "/\\" or unicodedata.category(char) == "Cc" for char in value)
-    )
-
-
-def _valid_adv_setting(key: str, value: Any) -> bool:
-    if key in {"advInterruptVoice", "advBlink", "advLipSync"}:
-        return type(value) is bool
-    if key in _ADV_ENUMS:
-        return isinstance(value, str) and value in _ADV_ENUMS[key]
-    if key in _ADV_RANGES:
-        # JSON numbers have one type in JS: 75.0 is an integer there, true is not.
-        return type(value) in {int, float} and 0 <= value <= _ADV_RANGES[key] and math.isfinite(value) and int(value) == value
-    if key == "advPlayerName":
-        return isinstance(value, str) and bool(value.strip(_JS_WHITESPACE)) and len(value) <= _PLAYER_NAME_MAX_CODEPOINTS
-    if key == "advOutfit":
-        return is_valid_outfit_id(value)
-    if key == "advBackground":
-        # "" (follow the character's work), "none" (plain sky) or a global "<work>/<id>" key.
-        if not isinstance(value, str):
-            return False
-        if value in ("", "none"):
-            return True
-        parts = value.split("/")
-        return len(parts) == 2 and all(BACKGROUND_ID_RE.fullmatch(part) for part in parts)
-    return True
-
-
-def validate_adv_settings(settings: dict[str, Any]) -> dict[str, Any]:
-    """Drop invalid P3 values, preserving every unrelated key for the caller."""
-    result = {
-        key: value
-        for key, value in settings.items()
-        if key not in {"advEnabled", "advReplyFormat"} and _valid_adv_setting(key, value)
-    }
-    primary = result.get("advPrimaryLanguage", "zh")
-    if result.get("advSubtitleLanguage", "ja") == primary:
-        result.pop("advSubtitleLanguage", None)
-    return result
-
-
-def _parse_datetime(value: str | None) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or len(cleaned) > _MAX_TIMESTAMP_LEN or "\x00" in cleaned:
-        return None
-    normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith(("Z", "z")) else cleaned
-    try:
-        dt = datetime.fromisoformat(normalized)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except (ValueError, OverflowError, OSError):
-        return None
-
-
-def _parse_timestamp_ms(value: str | None) -> int | None:
-    dt = _parse_datetime(value)
-    if dt is None:
-        return None
-    try:
-        return int(dt.timestamp() * 1000)
-    except (ValueError, OverflowError, OSError):
-        return None
-
-
-def _format_utc_sqlite_timestamp(dt: datetime) -> str:
-    """Formats a parsed datetime to canonical UTC SQLite TIMESTAMP order."""
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _timestamp(value: str | None) -> int:
-    parsed = _parse_timestamp_ms(value)
-    return parsed if parsed is not None else 0
-
-
-def import_timestamp(value: int | None) -> str:
-    dt = datetime.now(timezone.utc) if value is None else datetime.fromtimestamp(value / 1000, timezone.utc)
-    return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-
-
-def _too_large() -> HTTPException:
-    return HTTPException(413, "记录超过单份聊天备份的导入上限，请关闭程序后备份整个 data 文件夹；当前记录未修改。")
-
-
-def _clean_text(value: Any, max_len: int) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or len(cleaned) > max_len or "\x00" in cleaned:
-        return None
-    return cleaned
-
-
-def _sanitize_unlocked_dialogues(items: Sequence[Any]) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for item in items:
-        cleaned = _clean_text(item, _MAX_DIALOGUE_ID_LEN)
-        if cleaned and cleaned not in seen:
-            result.append(cleaned)
-            seen.add(cleaned)
-            if len(result) >= _MAX_UNLOCKED_DIALOGUES:
-                break
-    return result
-
-
-def _parse_unlocked_dialogues(raw: Any) -> list[str]:
-    if isinstance(raw, list):
-        return _sanitize_unlocked_dialogues(raw)
-    if not isinstance(raw, str) or not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(parsed, list):
-        return []
-    return _sanitize_unlocked_dialogues(parsed)
-
-
-def _merge_unlocked_dialogues(existing: list[str], incoming: list[str]) -> list[str]:
-    merged: list[str] = []
-    seen: set[str] = set()
-    for item in (*existing, *incoming):
-        if item and item not in seen:
-            merged.append(item)
-            seen.add(item)
-            if len(merged) >= _MAX_UNLOCKED_DIALOGUES:
-                break
-    return merged
-
 
 def validate_companion_payload_bounds(companion: dict[str, Any] | None) -> int:
-    """Validates companion backup payload size/count bounds and returns serialized length."""
-    if companion is None:
-        return 0
-    memories = companion.get("memories")
-    if isinstance(memories, list) and len(memories) > MAX_COMPANION_MEMORIES:
-        raise ValueError("备份中的记忆数量超过上限，请拆分后导入，当前记录未修改。")
-    affection = companion.get("affection")
-    if isinstance(affection, list) and len(affection) > MAX_COMPANION_AFFECTION:
-        raise ValueError("备份中的好感记录数量超过上限，请拆分后导入，当前记录未修改。")
-    try:
-        encoded = json.dumps(companion, ensure_ascii=False)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("备份中的记忆与好感数据格式无效，当前记录未修改。") from exc
-    if len(encoded) > MAX_COMPANION_TEXT:
-        raise ValueError("备份中的记忆与好感数据过大，请拆分后导入，当前记录未修改。")
-    if not memories and not affection and len(encoded) <= _COMPANION_WRAPPER_OVERHEAD:
-        return 0
-    return len(encoded)
+    """Validates companion backup payload size/count bounds using active limits."""
+    return _validate_companion_payload_bounds(companion, max_memories=MAX_COMPANION_MEMORIES, max_affection=MAX_COMPANION_AFFECTION, max_text=MAX_COMPANION_TEXT)
 
 
 async def _export_companion_snapshot(
@@ -385,36 +240,7 @@ async def restore_companion_backup(
     else:
         rows = list(profile_rows)
 
-    exact_by_name: dict[str, int | None] = {}
-    key_by_name: dict[str, int | None] = {}
-    for row in rows:
-        raw_name = str(row["name"] or "").strip()
-        pid = int(row["id"])
-        if raw_name:
-            exact_by_name[raw_name] = None if raw_name in exact_by_name else pid
-        key = identity_key(raw_name)
-        if key:
-            key_by_name[key] = None if key in key_by_name else pid
-
-    async def _resolve_char_id(character_name: str) -> int | None:
-        cleaned = character_name.strip()
-        if not cleaned or len(cleaned) > _MAX_CHARACTER_NAME_LEN or "\x00" in cleaned:
-            return None
-        if cleaned in exact_by_name:
-            return exact_by_name[cleaned]
-        key = identity_key(cleaned)
-        if not key or key == "default":
-            return None
-        if key in key_by_name:
-            return key_by_name[key]
-        try:
-            profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, rows, cleaned)
-        except AmbiguousProfileName:
-            key_by_name[key] = None
-            return None
-        resolved = int(profile["id"]) if profile is not None else None
-        key_by_name[key] = resolved
-        return resolved
+    exact_by_name, key_by_name = build_profile_lookup(rows)
 
     restored_memory_keys: set[tuple[str, int, str]] = set()
     restored_nicknames: dict[tuple[str, int], str] = {}
@@ -422,83 +248,31 @@ async def restore_companion_backup(
     raw_memories = companion.get("memories")
     if isinstance(raw_memories, list):
         for entry in raw_memories[:MAX_COMPANION_MEMORIES]:
-            if not isinstance(entry, dict):
+            parsed_mem = parse_memory_entry(entry)
+            if parsed_mem is None:
                 skipped_memories += 1
                 continue
 
-            raw_uid = entry.get("user_id")
-            if raw_uid is None:
-                user_id = "default_user"
-            else:
-                uid_clean = _clean_text(raw_uid, _MAX_USER_ID_LEN)
-                if uid_clean is None:
-                    skipped_memories += 1
-                    continue
-                user_id = uid_clean
-
-            raw_char = entry.get("character_name")
+            raw_char = parsed_mem["character_name"]
             if raw_char is None:
                 character_id = UNBOUND_CHARACTER_ID
-            elif isinstance(raw_char, str):
-                resolved_id = await _resolve_char_id(raw_char)
+            else:
+                resolved_id = await resolve_companion_character_id(
+                    raw_char, rows, exact_by_name, key_by_name
+                )
                 if resolved_id is None or resolved_id <= 0:
                     skipped_memories += 1
                     continue
                 character_id = resolved_id
-            else:
-                skipped_memories += 1
-                continue
 
-            category = _clean_text(entry.get("category"), _MAX_MEMORY_FIELD_LEN)
-            fact_key = _clean_text(entry.get("fact_key"), _MAX_MEMORY_FIELD_LEN)
-            fact_value = _clean_text(entry.get("fact_value"), _MAX_MEMORY_FIELD_LEN)
-            if category is None or fact_key is None or fact_value is None:
-                skipped_memories += 1
-                continue
-
-            raw_conf = entry.get("confidence", 1.0)
-            if raw_conf is None:
-                confidence = 1.0
-            elif isinstance(raw_conf, bool) or not isinstance(raw_conf, (int, float)):
-                skipped_memories += 1
-                continue
-            else:
-                conf_f = float(raw_conf)
-                if not math.isfinite(conf_f):
-                    skipped_memories += 1
-                    continue
-                confidence = max(0.0, min(1.0, conf_f))
-
-            raw_fulfilled = entry.get("fulfilled_at")
-            if raw_fulfilled is None or raw_fulfilled == "":
-                fulfilled_at: str | None = None
-            elif isinstance(raw_fulfilled, str):
-                parsed_fulfilled = _parse_datetime(raw_fulfilled)
-                if parsed_fulfilled is None:
-                    skipped_memories += 1
-                    continue
-                fulfilled_at = _format_utc_sqlite_timestamp(parsed_fulfilled)
-            else:
-                skipped_memories += 1
-                continue
-
-            raw_updated = entry.get("updated_at")
-            if raw_updated is None or raw_updated == "":
-                updated_at: str | None = None
-                imported_ms: int | None = None
-            elif isinstance(raw_updated, str):
-                parsed_updated = _parse_datetime(raw_updated)
-                if parsed_updated is None:
-                    skipped_memories += 1
-                    continue
-                imported_ms = _parse_timestamp_ms(raw_updated)
-                if imported_ms is None:
-                    skipped_memories += 1
-                    continue
-                updated_at = _format_utc_sqlite_timestamp(parsed_updated)
-            else:
-                skipped_memories += 1
-                continue
+            user_id = parsed_mem["user_id"]
+            category = parsed_mem["category"]
+            fact_key = parsed_mem["fact_key"]
+            fact_value = parsed_mem["fact_value"]
+            confidence = parsed_mem["confidence"]
+            fulfilled_at = parsed_mem["fulfilled_at"]
+            updated_at = parsed_mem["updated_at"]
+            imported_ms = parsed_mem["imported_ms"]
 
             existing_mem = await (
                 await conn.execute(
@@ -554,100 +328,28 @@ async def restore_companion_backup(
     raw_affection = companion.get("affection")
     if isinstance(raw_affection, list):
         for entry in raw_affection[:MAX_COMPANION_AFFECTION]:
-            if not isinstance(entry, dict):
+            parsed_aff = parse_affection_entry(entry)
+            if parsed_aff is None:
                 skipped_affection += 1
                 continue
 
-            raw_uid = entry.get("user_id")
-            if raw_uid is None:
-                user_id = "default_user"
-            else:
-                uid_clean = _clean_text(raw_uid, _MAX_USER_ID_LEN)
-                if uid_clean is None:
-                    skipped_affection += 1
-                    continue
-                user_id = uid_clean
-
-            raw_char = entry.get("character_name")
-            if not isinstance(raw_char, str):
-                skipped_affection += 1
-                continue
-            resolved_id = await _resolve_char_id(raw_char)
+            resolved_id = await resolve_companion_character_id(
+                parsed_aff["character_name"], rows, exact_by_name, key_by_name
+            )
             if resolved_id is None or resolved_id <= 0:
                 skipped_affection += 1
                 continue
             character_id = resolved_id
 
-            raw_score = entry.get("score")
-            if isinstance(raw_score, bool) or not isinstance(raw_score, int):
-                skipped_affection += 1
-                continue
-            score = max(0, min(100, raw_score))
-
-            raw_level = entry.get("level")
-            if raw_level is not None and (isinstance(raw_level, bool) or not isinstance(raw_level, int)):
-                skipped_affection += 1
-                continue
-            level, _ = calculate_affection_level(score)
-
-            raw_ic = entry.get("interaction_count", 0)
-            if raw_ic is None:
-                interaction_count = 0
-            elif isinstance(raw_ic, bool) or not isinstance(raw_ic, int) or raw_ic < 0:
-                skipped_affection += 1
-                continue
-            else:
-                interaction_count = min(raw_ic, _MAX_INTERACTION_COUNT)
-
-            raw_nick = entry.get("custom_nickname")
-            if raw_nick is None:
-                custom_nickname: str | None = None
-            elif isinstance(raw_nick, str):
-                nick_clean = raw_nick.strip()
-                if not nick_clean:
-                    custom_nickname = None
-                elif len(nick_clean) > _MAX_CUSTOM_NICKNAME_LEN or "\x00" in nick_clean:
-                    skipped_affection += 1
-                    continue
-                else:
-                    custom_nickname = nick_clean
-            else:
-                skipped_affection += 1
-                continue
-
-            raw_last = entry.get("last_interaction")
-            if raw_last is None or raw_last == "":
-                last_interaction_date = ""
-                aff_updated_at: str | None = None
-            elif isinstance(raw_last, str):
-                parsed_last = _parse_datetime(raw_last)
-                if parsed_last is None:
-                    skipped_affection += 1
-                    continue
-                utc_last = parsed_last.astimezone(timezone.utc)
-                last_interaction_date = utc_last.date().isoformat()
-                aff_updated_at = _format_utc_sqlite_timestamp(utc_last)
-            else:
-                skipped_affection += 1
-                continue
-
-            raw_emotion = entry.get("current_emotion")
-            if raw_emotion is None or raw_emotion == "":
-                imported_emotion: str | None = None
-            else:
-                imported_emotion = _clean_text(raw_emotion, _MAX_EMOTION_LEN)
-                if imported_emotion is None:
-                    skipped_affection += 1
-                    continue
-
-            raw_unlocked = entry.get("unlocked_dialogues")
-            if raw_unlocked is None:
-                imported_unlocked: list[str] = []
-            elif isinstance(raw_unlocked, list):
-                imported_unlocked = _sanitize_unlocked_dialogues(raw_unlocked)
-            else:
-                skipped_affection += 1
-                continue
+            user_id = parsed_aff["user_id"]
+            score = parsed_aff["score"]
+            level = parsed_aff["level"]
+            interaction_count = parsed_aff["interaction_count"]
+            custom_nickname = parsed_aff["custom_nickname"]
+            last_interaction_date = parsed_aff["last_interaction_date"]
+            aff_updated_at = parsed_aff["aff_updated_at"]
+            imported_emotion = parsed_aff["imported_emotion"]
+            imported_unlocked = parsed_aff["imported_unlocked"]
 
             existing_aff = await (
                 await conn.execute(
