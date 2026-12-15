@@ -130,9 +130,18 @@ test('导出角色包 button disables during fetch, prevents double-click, sends
   // Second click while busy is ignored
   busyBtn.click();
   assert.equal(fetchCalls.length, 1);
-  assert.equal(fetchCalls[0].url, '/api/characters/42/export');
-  assert.equal(fetchCalls[0].init.method, 'GET');
+  assert.equal(fetchCalls[0].url, '/api/characters/42/export-ticket');
+  assert.equal(fetchCalls[0].init.method, 'POST');
   assert.equal(fetchCalls[0].init.headers.get('Authorization'), 'Bearer secret-token-123');
+
+  // Ticket endpoint returns 404 -> falls back to GET /export blob
+  resolveFetch({ ok: false, status: 404, async json() { return {}; } });
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[1].url, '/api/characters/42/export');
+  assert.equal(fetchCalls[1].init.method, 'GET');
 
   // Resolve with UTF-8 Content-Disposition and zip blob
   resolveFetch({

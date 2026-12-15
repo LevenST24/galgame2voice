@@ -7,7 +7,9 @@ import { createShortcuts } from './shortcuts.js';
 import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
-import { createBacklog } from './backlog.js';
+import { createAdvOverlayController } from './adv_overlay_controller.js';
+import { createAdvResizeController } from './adv_resize_controller.js';
+import { validAffectionLevel, computePortraitRefreshDelay, previewHistoryMessage } from './adv_helpers.js';
 import { migrateFavoriteMessageKeys } from './line_favorites.js';
 import { resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
@@ -27,10 +29,6 @@ const KEPT_LINES_ERRORS = new Set(['stream_truncated_on_length', 'stream_incompl
 const ART_DECODE_NOTICE = '立绘暂时无法显示，点击重试';
 
 export { formatTurnTimelineEntry };
-
-function validAffectionLevel(value) {
-  return Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
-}
 
 /** Mount one disposable renderer. Controller remains the sole history writer.
  * dom: { root, sidebar? }
@@ -500,134 +498,21 @@ export function mountAdv(dom, deps) {
       configPanel.focusFirstControl?.();
     }
   }
-  function restore(node) {
-    const position = moved.get(node);
-    if (!position) return;
-    position.parent.insertBefore(node, position.next?.parentNode === position.parent ? position.next : null);
-    node.inert = position.inert;
-    moved.delete(node);
-  }
-  function closeDrawer() {
-    if (!drawer) return;
-    const node = drawer.node;
-    restore(node); drawer.element.remove(); drawer = null;
-    stage.textbox.inert = false; stage.quickmenu.inert = false; tools.inert = false;
-    player.resume('overlay');
-    if (!externalOverlay && !backlog && !configPanel?.isOpen) restoreSprite();
-    if (savedFocus?.isConnected) savedFocus.focus();
-    syncControls();
-  }
-  function openDrawer(kind) {
-    bgController?.closeBgPanel();
-    closeDrawer();
-    closeLog();
-    if (configPanel?.isOpen) configPanel.close({ revert: true });
-    const node = dom.sidebar;
-    if (!node?.parentNode) return;
-    savedFocus = doc.activeElement;
-    deps.cancelMic?.();
-    player.suspend('overlay'); stopStageReplay(); deps.stopOtherVoice?.(); sprite.suspend(); textbox.completeReveal(); textbox.glyph(false);
-    const element = doc.createElement('div'); element.className = `adv-drawer adv-drawer-${kind}`;
-    element.setAttribute('role', 'dialog'); element.setAttribute('aria-modal', 'true');
-    element.setAttribute('aria-label', '会话列表');
-    const close = doc.createElement('button'); close.type = 'button'; close.textContent = '关闭';
-    // Drawer nodes are disposed on close; don't retain their handlers in the app. The drawer is
-    // gone once this runs, so a click left to bubble would reach the stage as an advance.
-    close.onclick = event => { event.stopPropagation(); closeDrawer(); };
-    moved.set(node, { parent: node.parentNode, next: node.nextSibling, inert: node.inert });
-    element.appendChild(close); element.appendChild(node); node.inert = false;
-    stage.overlay.appendChild(element); drawer = { element, node, kind };
-    stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;
-    syncControls(); close.focus();
-  }
-  function computeBacklogRenderKey(session = deps.getSession?.(), character = deps.getCharacter?.()) {
-    const recoveryVoice = deps.getRecoveryVoice?.();
-    return [
-      session?.id ?? '',
-      settings.advPrimaryLanguage ?? '',
-      settings.advSubtitleLanguage ?? '',
-      settings.advPlayerName ?? '',
-      character?.id ?? '',
-      character?.name ?? '',
-      deps.voiceEnabled?.() ? '1' : '0',
-      recoveryVoice ? '1' : '0',
-      recoveryVoice?.id ?? '',
-      recoveryVoice?.name ?? '',
-    ].map(value => {
-      const part = String(value);
-      return `${part.length}:${part}`;
-    }).join('|');
-  }
-  function closeLog() {
-    if (!backlog) return;
-    backlog.destroy();
-    backlog = null;
-    backlogRenderKey = null;
-    stage.textbox.inert = false; stage.quickmenu.inert = false; tools.inert = false;
-    player.resume('overlay');
-    if (!externalOverlay && !drawer) restoreSprite();
-    if (savedFocus?.isConnected) savedFocus.focus();
-    syncControls();
-  }
-  // A finished reply stores new line objects. Repair writes those, while this
-  // turn's stage line and the player's audio table still hold the earlier ones.
-  function adoptRepairedLineAudio(messageId, lineIndex, audio) {
-    const sameTurn = messageId === turnId || messageId === storedTurnId
-      || (liveMessage != null && messageId === liveMessage.id);
-    if (!sameTurn || !audio || !Number.isInteger(lineIndex) || turnId == null) return;
-    const stageLine = turnLines.find(line => line.index === lineIndex);
-    if (stageLine) stageLine.audio = audio;
-    if (currentLine?.index === lineIndex) currentLine.audio = audio;
-    player.setLineAudio(turnId, lineIndex, audio);
-  }
-  const regenerateLineAudio = deps.regenerateLineAudio && (async request => {
-    const result = await deps.regenerateLineAudio(request);
-    adoptRepairedLineAudio(request.messageId, request.lineIndex, result.audio);
-    return result;
+  // Backlog and drawer overlay controller
+  const {
+    openDrawer, closeDrawer, openLog, closeLog, adoptRepairedLineAudio, computeBacklogRenderKey,
+  } = createAdvOverlayController({
+    doc, stage, tools, player, audio, sprite, textbox, clock, controller,
+    deps: { ...deps, getSidebarNode: () => dom.sidebar },
+    getSettings: () => settings, getConfigPanel: () => configPanel, getBgController: () => bgController,
+    getState: () => ({ drawer, backlog, externalOverlay, savedFocus, turnId, storedTurnId, liveMessage, turnLines, currentLine }),
+    setState: (p) => {
+      if ('drawer' in p) drawer = p.drawer; if ('backlog' in p) backlog = p.backlog;
+      if ('backlogRenderKey' in p) backlogRenderKey = p.backlogRenderKey;
+      if ('savedFocus' in p) savedFocus = p.savedFocus; if ('temporarySkip' in p) temporarySkip = p.temporarySkip;
+    },
+    stopStageReplay, restoreSprite, syncControls, openErrorSettings, showToast, listen,
   });
-  function openLog() {
-    bgController?.closeBgPanel();
-    closeDrawer();
-    closeLog();
-    if (configPanel?.isOpen) configPanel.close({ revert: true });
-    savedFocus = doc.activeElement;
-    temporarySkip = false;
-    player.setSkip(false);
-    player.suspend('overlay');
-    deps.cancelMic?.();
-    const stoppedReplay = stopStageReplay({ fadeMs: 0 });
-    deps.stopOtherVoice?.();
-    if (!stoppedReplay) audio.stopLine?.({ fadeMs: 0 });
-    sprite.suspend();
-    textbox.glyph(false);
-    backlog = createBacklog(stage.overlay, {
-      controller,
-      audio,
-      clock,
-      getSession: () => deps.getSession?.(),
-      getLiveMessage: () => liveMessage,
-      getSettings: () => settings,
-      getCharacter: () => deps.getCharacter?.(),
-      getHiddenFrom: () => (turnId && player.isPresenting()
-        ? { messageIds: [turnId, storedTurnId].filter(Boolean), after: currentLine?.index ?? -1 } : null),
-      voiceEnabled: () => Boolean(deps.voiceEnabled?.()),
-      loadOlderHistory: session => (deps.loadOlderHistory || deps.loadOlderSessionHistory)?.(session),
-      playUserVoice: (msg, ctl) => (deps.playUserVoice || deps.playVoice)?.(msg, ctl),
-      stopOtherVoice: () => deps.stopOtherVoice?.(),
-      regenerateLineAudio,
-      getRecoveryVoice: () => deps.getRecoveryVoice?.(),
-      onChooseVoice: () => { closeLog(); deps.onSettings?.(); },
-      wallNow: () => deps.wallNow?.() ?? Date.now(),
-      onSettings: openErrorSettings,
-      onClose: closeLog,
-      onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
-      onForkFromMessage: deps.onForkFromMessage,
-      onToast: (message, type) => showToast(message, type || 'info'),
-    });
-    backlogRenderKey = computeBacklogRenderKey();
-    stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;
-    syncControls();
-  }
   function action(name) {
     if (destroyed) return;
     switch (name) {
@@ -909,14 +794,8 @@ export function mountAdv(dom, deps) {
         painted = paint();
         preloadNextLine();
       }
-      // Signed image URLs are transient; renew once, a minute before expiry.
-      const spriteFiles = Object.values(model?.sprites || {}).flatMap(faces =>
-        faces && typeof faces === 'object' ? Object.values(faces) : []
-      );
-      const layerFiles = Object.values(model?.layers || {});
-      const minExpiry = earliestExpiry([...spriteFiles, ...layerFiles].map(item => item?.file));
-      if (minExpiry > 0) {
-        const delay = Math.max(1000, minExpiry * 1000 - (deps.wallNow?.() ?? Date.now()) - 60000);
+      const delay = computePortraitRefreshDelay(model, deps.wallNow?.() ?? Date.now());
+      if (delay !== null) {
         refreshTimer = clock.setTimeout(() => { refreshTimer = null; loadPortrait(true); }, delay);
       }
       await painted;
@@ -1017,7 +896,7 @@ export function mountAdv(dom, deps) {
     syncUnansweredQuestion();
     if (changedLanguage && currentLine && player.isPresenting()) {
       if (player.hidden) {
-        relayoutLine = currentLine;
+        resizeController.setRelayoutLine(currentLine);
       } else {
         // Reflow presentation only; no activate/live announcement/acting/voice replay.
         const pages = player.repaginate();
@@ -1213,90 +1092,34 @@ export function mountAdv(dom, deps) {
     if (kind !== 'done' && !keepsReading) stopStageReplay();
     syncControls();
   }));
-  // A resize while an overlay or replay holds the player is applied once it resumes,
-  // so the page laid out for the old window size does not stay on screen.
-  let relayoutLine = null, activeState = player.state;
-  let resizeRafId = null, resizeTrailing = false;
-  const RELAYOUT_STATES = ['revealing', 'waiting_advance', 'waiting_audio'];
-  function cancelResizeThrottle() {
-    if (resizeRafId !== null) {
-      cancelRaf(resizeRafId);
-      resizeRafId = null;
-    }
-    resizeTrailing = false;
-  }
-  function relayout() {
-    if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
-    // A hidden window measures 0 wide; lay the page out once it is shown again.
-    if (player.hidden) { relayoutLine = currentLine; return; }
-    relayoutLine = null;
-    const wasRevealing = player.state === 'revealing';
-    const pages = player.repaginate();
-    textbox.reflow({ pageIndex: player.page, pages });
-    if (wasRevealing) player.advance();
-  }
-  function flushRelayout() {
-    const hasPendingTrailing = resizeTrailing;
-    cancelResizeThrottle();
-    if ((relayoutLine && relayoutLine === currentLine) || hasPendingTrailing) relayout();
-  }
-  function handleViewportResize() {
-    if (destroyed) return;
-    if (currentLine && player.state === 'suspended' && RELAYOUT_STATES.includes(activeState)) {
-      relayoutLine = currentLine;
-      return;
-    }
-    if (!currentLine || !RELAYOUT_STATES.includes(player.state)) return;
-    if (player.hidden) {
-      relayoutLine = currentLine;
-      return;
-    }
-    if (resizeRafId !== null) {
-      resizeTrailing = true;
-      return;
-    }
-    relayout();
-    resizeRafId = raf(() => {
-      resizeRafId = null;
-      if (destroyed) return;
-      if (resizeTrailing) {
-        resizeTrailing = false;
-        handleViewportResize();
-      }
-    });
-  }
-  disposers.push(cancelResizeThrottle);
+  const resizeController = createAdvResizeController({
+    player,
+    textbox,
+    getCurrentLine: () => currentLine,
+    isDestroyed: () => destroyed,
+    raf,
+    cancelRaf,
+  });
+  const flushRelayout = resizeController.flushRelayout;
+  disposers.push(resizeController.cancelResizeThrottle);
   disposers.push(player.on('state', syncControls));
   disposers.push(player.on('state', state => {
-    if (state === 'suspended') return;
-    if (state === 'input') idleErrorShown = false;
-    activeState = state;
-    if (!relayoutLine) return;
-    // Let resume() finish restoring the line before the page is laid out again.
-    if (relayoutLine === currentLine && RELAYOUT_STATES.includes(state)) queueMicrotask(flushRelayout);
-    else relayoutLine = null;
+    if (state !== 'suspended' && state === 'input') idleErrorShown = false;
+    resizeController.onPlayerState(state);
   }));
   if (deps.subscribe) disposers.push(deps.subscribe(update));
-  listen(deps.viewport || globalThis.window, 'resize', handleViewportResize);
+  listen(deps.viewport || globalThis.window, 'resize', resizeController.handleViewportResize);
   bgController.loadBackgrounds();
   update();
   turnTelemetry.syncTelemetryPerfSummary();
-  function showHistoryMessage(hit = null) {
-    const resolvedHit = !destroyed && !demoMode ? resolveHistoryHitLine(deps.getSession?.()?.messages, hit) : null;
-    if (!resolvedHit) return false;
-    const { line, role } = resolvedHit;
-    choiceOverlay.clear();
-    currentLine = line;
-    textbox.releaseInput();
-    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
-    textbox.activate(line, { skipping: true, reducedMotion: true });
-    const primary = settings.advPrimaryLanguage === 'ja' ? (line.ja || line.zh) : (line.zh || line.ja);
-    const pages = textbox.paginate(line, primary);
-    historyPreviewPages = pages.length ? pages : [primary]; historyPreviewIndex = 0;
-    textbox.reveal(historyPreviewPages[0] || primary, { durationMs: 0, pageIndex: 0, pageCount: historyPreviewPages.length });
-    textbox.glyph(true); syncControls();
-    return true;
-  }
+  const showHistoryMessage = (hit = null) => previewHistoryMessage({
+    destroyed, demoMode, messages: deps.getSession?.()?.messages, hit,
+    resolveHistoryHitLine, choiceOverlay, textbox, settings,
+    characterName: deps.getCharacter?.()?.name || '角色',
+    setCurrentLine: (line) => { currentLine = line; },
+    setPreviewPages: (pages) => { historyPreviewPages = pages; historyPreviewIndex = 0; },
+    syncControls,
+  });
   return {
     update, player, textbox, sprite, stage, action, configPanel, stageNotice, choiceOverlay, showHistoryMessage,
     background: bgController.view,

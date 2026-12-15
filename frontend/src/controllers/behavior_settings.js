@@ -269,8 +269,37 @@ export function createBehaviorSettings({
       if (token && isUsableConsoleToken(token)) {
         headers.set('Authorization', `Bearer ${token}`);
       }
+      const encodedId = encodeURIComponent(String(targetId));
+      const ticketResp = await fetchImpl(
+        `/api/characters/${encodedId}/export-ticket`,
+        { method: 'POST', headers, signal: controller.signal },
+      );
+      if (disposed || gen !== loadGeneration || controller.signal.aborted) return;
+
+      if (ticketResp.ok) {
+        const ticketData = await ticketResp.json().catch(() => null);
+        const signedUrl = ticketData?.url || ticketData?.download_url || '';
+        if (signedUrl) {
+          const filename = safePackFilename(ticketData?.filename || fallbackName);
+          const link = doc.createElement('a');
+          link.href = signedUrl;
+          link.download = filename;
+          doc.body?.appendChild?.(link);
+          link.click();
+          link.remove?.();
+          showToast(`已导出角色包：${filename}`, 'success');
+          return;
+        }
+      } else if (ticketResp.status !== 404 && ticketResp.status !== 405 && ticketResp.status !== 501) {
+        const data = await ticketResp.json().catch(() => null);
+        const msg = getErrorMessage(data, `HTTP ${ticketResp.status}`);
+        setError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
       const response = await fetchImpl(
-        `/api/characters/${encodeURIComponent(String(targetId))}/export`,
+        `/api/characters/${encodedId}/export`,
         { method: 'GET', headers, signal: controller.signal },
       );
       if (disposed || gen !== loadGeneration || controller.signal.aborted) return;

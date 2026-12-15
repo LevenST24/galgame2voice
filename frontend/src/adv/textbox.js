@@ -6,84 +6,16 @@
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
 
-const QUOTE_PAIRS = /** @type {Record<string, string>} */ ({ '「': '」', '『': '』', '“': '”', '"': '"' });
-const CLOSING_TO_OPEN = /** @type {Record<string, string>} */ ({ '」': '「', '』': '『', '”': '“', '"': '"' });
-/** End marks that may follow a closing quote without making it an inner quotation. */
-const TRAILING_MARKS = /[。．.！!？?…～〜~、，,]+$/u;
-const STAGE_DIRECTION_ONLY = /^(?:[（(][^（）()]+[）)]\s*)+$/u;
-/** @param {string} text */
-const stripTrailingMarks = (text) => text.replace(TRAILING_MARKS, '').trimEnd();
+import { formatDisplayQuote } from './textbox_quotes.js';
+import { createTextboxOverlays } from './textbox_overlays.js';
+import {
+  buildTextboxDom,
+  INPUT_PLACEHOLDER,
+  VOICE_INTERRUPT_PLACEHOLDER,
+  VOICE_WAIT_PLACEHOLDER,
+} from './textbox_dom.js';
 
-/**
- * How a line's own quote marks sit around it:
- * 'whole' when one pair encloses the whole line, perhaps followed by end marks or another whole quote,
- * 'open' when the first opener is never closed,
- * 'close' when the line ends on a closer (perhaps followed by end marks) that has no opener, and 'none' otherwise.
- * An inner quotation at either end (「笨蛋」什么的 / 就是「笨蛋」) is 'none'.
- * @param {string} trimmed
- */
-function outerQuoteShape(trimmed) {
-  const open = trimmed[0];
-  const close = QUOTE_PAIRS[open];
-  if (close) {
-    let closeIndex = -1;
-    if (open === close) {
-      closeIndex = trimmed.indexOf(close, 1);
-      if (closeIndex === -1) return 'open';
-    } else {
-      let depth = 0;
-      for (let i = 0; i < trimmed.length; i++) {
-        if (trimmed[i] === open) depth++;
-        else if (trimmed[i] === close && --depth === 0) {
-          closeIndex = i;
-          break;
-        }
-      }
-      if (depth > 0) return 'open';
-    }
-    if (closeIndex > 0) {
-      // 「好啊」。 and 「等等！」「听我说！」 are already quoted as a whole.
-      const rest = trimmed.slice(closeIndex + 1).trimStart();
-      if (!stripTrailingMarks(rest) || (rest[0] in QUOTE_PAIRS && outerQuoteShape(rest) === 'whole')) {
-        return 'whole';
-      }
-    }
-  }
-  const core = stripTrailingMarks(trimmed);
-  const last = core.at(-1) || '';
-  const opener = CLOSING_TO_OPEN[last];
-  if (!opener) return 'none';
-  if (opener === last) return (core.split(last).length - 1) % 2 === 1 ? 'close' : 'none';
-  let depth = 0;
-  for (let i = core.length - 1; i >= 0; i--) {
-    if (core[i] === last) depth++;
-    else if (core[i] === opener && --depth === 0) return 'none';
-  }
-  return 'close';
-}
-
-/**
- * Wraps text with display-only quotation marks if it is character speech
- * and not already enclosed in quotes. Never mutates the raw stored string.
- * @param {string} text
- * @param {string} mode
- */
-export function formatDisplayQuote(text, mode) {
-  if (!text) return '';
-  if (mode !== 'character') return text;
-  const trimmed = text.trim();
-  // A line that is only a stage direction, （转过身去） or （笑）, is not something said aloud.
-  if (STAGE_DIRECTION_ONLY.test(trimmed)) return text;
-  switch (outerQuoteShape(trimmed)) {
-    case 'whole': return text;
-    case 'open': return `${text}${QUOTE_PAIRS[trimmed[0]]}`;
-    case 'close': {
-      const last = stripTrailingMarks(trimmed).at(-1) || '';
-      return `${CLOSING_TO_OPEN[last] || '「'}${text}`;
-    }
-    default: return `「${text}」`;
-  }
-}
+export { formatDisplayQuote };
 
 /**
  * Creates the ADV textbox inside container.
@@ -113,239 +45,43 @@ export function createTextbox(container, opts = {}) {
   };
 
   const eventDisposers = [];
-  const errorDisposers = [];
-  const demoEndDisposers = [];
   function listen(el, type, handler, disposers = eventDisposers) {
     el.addEventListener(type, handler);
     disposers.push(() => el.removeEventListener(type, handler));
   }
 
-  // Root wrapper
-  const rootEl = document.createElement('div');
-  rootEl.className = 'adv-textbox-root';
-
-  // 1. Gradient band
-  const bandEl = document.createElement('div');
-  bandEl.className = 'adv-band';
-  bandEl.setAttribute('aria-hidden', 'true');
-
-  // 2. Face window slot (x=0, y=696, w=450, h=404)
-  const faceSlot = document.createElement('div');
-  faceSlot.className = 'adv-face-slot';
-  faceSlot.setAttribute('aria-hidden', 'true');
-
-  // 3. Name plate (x=468, y=822, w=1120, h=48)
-  const namePlateEl = document.createElement('div');
-  namePlateEl.className = 'adv-name-plate';
-
-  const bracketLeft = document.createElement('span');
-  bracketLeft.className = 'adv-name-bracket adv-name-bracket-left';
-  bracketLeft.setAttribute('aria-hidden', 'true');
-  bracketLeft.textContent = '【';
-
-  const nameTextEl = document.createElement('span');
-  nameTextEl.className = 'adv-name-text';
-
-  const bracketRight = document.createElement('span');
-  bracketRight.className = 'adv-name-bracket adv-name-bracket-right';
-  bracketRight.setAttribute('aria-hidden', 'true');
-  bracketRight.textContent = '】';
-
-  namePlateEl.appendChild(bracketLeft);
-  namePlateEl.appendChild(nameTextEl);
-  namePlateEl.appendChild(bracketRight);
-
-  // 4. Text column
-  const textColumnEl = document.createElement('div');
-  textColumnEl.className = 'adv-text-column';
-
-  // Hidden DOM measurer for paginate()
-  const measurerEl = document.createElement('div');
-  measurerEl.className = 'adv-text-measurer';
-  measurerEl.setAttribute('aria-hidden', 'true');
-  textColumnEl.appendChild(measurerEl);
-
-  const subMeasurerEl = document.createElement('div');
-  subMeasurerEl.className = 'adv-subtitle-measurer';
-  subMeasurerEl.setAttribute('aria-hidden', 'true');
-  textColumnEl.appendChild(subMeasurerEl);
-
-  // Speech view (primary + subtitle + thinking)
-  const speechViewEl = document.createElement('div');
-  speechViewEl.className = 'adv-speech-view';
-
-  const primaryTextEl = document.createElement('div');
-  primaryTextEl.className = 'adv-primary-text';
-  primaryTextEl.setAttribute('role', 'text');
-
-  const subtitleTextEl = document.createElement('div');
-  subtitleTextEl.className = 'adv-subtitle-text';
-  subtitleTextEl.setAttribute('role', 'text');
-
-  const thinkingDotsEl = document.createElement('span');
-  thinkingDotsEl.className = 'adv-thinking-dots is-hidden';
-  thinkingDotsEl.setAttribute('aria-hidden', 'true');
-  thinkingDotsEl.textContent = '……';
-
-  // While a line waits for its voice, the dots stay where the line will appear. This note
-  // sits in the subtitle row and only fades in (CSS) once the wait has lasted a few seconds.
-  const waitHintEl = document.createElement('span');
-  waitHintEl.className = 'adv-wait-hint is-hidden';
-  waitHintEl.setAttribute('aria-hidden', 'true');
-  waitHintEl.textContent = '语音还在准备，点击可先看文字';
-
-  speechViewEl.appendChild(primaryTextEl);
-  speechViewEl.appendChild(subtitleTextEl);
-  speechViewEl.appendChild(thinkingDotsEl);
-  speechViewEl.appendChild(waitHintEl);
-
-  // Player input view
-  const inputWrapEl = document.createElement('div');
-  inputWrapEl.className = 'adv-player-input-wrap is-hidden';
-
-  const textareaEl = document.createElement('textarea');
-  textareaEl.className = 'adv-player-textarea';
-  textareaEl.rows = 2;
-  textareaEl.maxLength = 4000;
-  const INPUT_PLACEHOLDER = '请输入你的回答（Enter 发送，Shift+Enter 换行）';
-  // The reply text is all in, while its last voice lines are still being made:
-  // the player can send right away to skip the remaining tail voice, or keep writing.
-  const VOICE_INTERRUPT_PLACEHOLDER = '语音还在准备，可直接发送下一句（发送将跳过剩余语音）';
-  const VOICE_WAIT_PLACEHOLDER = '语音还在准备，可以先写下一句';
-  textareaEl.placeholder = INPUT_PLACEHOLDER;
-
-  function isOverlayBlocked() {
-    /** @type {any} */
-    let cur = rootEl;
-    while (cur) {
-      if (cur.inert || (cur.getAttribute?.('inert') ?? null) !== null) return true;
-      cur = cur.parentNode;
-    }
-    if (container) {
-      /** @type {any} */
-      let curC = container;
-      while (curC) {
-        if (curC.inert || (curC.getAttribute?.('inert') ?? null) !== null) return true;
-        curC = curC.parentNode;
-      }
-    }
-    return Boolean(opts.isOverlayOpen?.());
-  }
-
-  const origTextareaFocus = textareaEl.focus;
-  if (typeof origTextareaFocus === 'function') {
-    textareaEl.focus = function (...args) {
-      if (isOverlayBlocked()) {
-        return;
-      }
-      return origTextareaFocus.apply(this, args);
-    };
-  }
-
-  const playerControlsEl = document.createElement('div');
-  playerControlsEl.className = 'adv-player-controls';
-
-  const micBtn = document.createElement('button');
-  micBtn.type = 'button';
-  micBtn.className = 'adv-player-mic-btn';
-  micBtn.title = '语音输入';
-  micBtn.setAttribute('aria-label', '语音输入');
-  micBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" fill="currentColor"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" fill="currentColor"/></svg>';
-
-  const sendBtn = document.createElement('button');
-  sendBtn.type = 'button';
-  sendBtn.className = 'adv-player-send-btn';
-  sendBtn.title = '发送 (Enter)';
-  sendBtn.setAttribute('aria-label', '发送');
-  sendBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" fill="currentColor"/></svg>';
-
-  playerControlsEl.appendChild(micBtn);
-  playerControlsEl.appendChild(sendBtn);
-
-  inputWrapEl.appendChild(textareaEl);
-  inputWrapEl.appendChild(playerControlsEl);
-
-  // Error view
-  const errorWrapEl = document.createElement('div');
-  errorWrapEl.className = 'adv-error-wrap is-hidden';
-  errorWrapEl.setAttribute('role', 'alert');
-
-  const errorMessageEl = document.createElement('span');
-  errorMessageEl.className = 'adv-error-message';
-
-  const errorActionsEl = document.createElement('div');
-  errorActionsEl.className = 'adv-error-actions';
-
-  errorWrapEl.appendChild(errorMessageEl);
-  errorWrapEl.appendChild(errorActionsEl);
-
-  // Offline demo ending bar
-  const demoEndEl = document.createElement('div');
-  demoEndEl.className = 'adv-demo-end is-hidden';
-  demoEndEl.setAttribute('role', 'region');
-  demoEndEl.setAttribute('aria-label', '离线体验结束');
-
-  const demoEndMsgEl = document.createElement('p');
-  demoEndMsgEl.className = 'adv-demo-end-message';
-
-  const demoEndActionsEl = document.createElement('div');
-  demoEndActionsEl.className = 'adv-demo-end-actions';
-
-  demoEndEl.appendChild(demoEndMsgEl);
-  demoEndEl.appendChild(demoEndActionsEl);
-
-  textColumnEl.appendChild(speechViewEl);
-  textColumnEl.appendChild(inputWrapEl);
-  textColumnEl.appendChild(errorWrapEl);
-  textColumnEl.appendChild(demoEndEl);
-
-  // 5. Click-wait glyph (x=1640, y=990, w=30, h=36)
-  const clickGlyphEl = document.createElement('div');
-  clickGlyphEl.className = 'adv-click-glyph is-hidden';
-  clickGlyphEl.setAttribute('aria-hidden', 'true');
-  clickGlyphEl.innerHTML = '<svg viewBox="0 0 32 32" class="adv-glyph-svg"><path d="M 6 26 C 8 20 12 14 18 10 C 24 6 28 5 28 5 C 28 5 27 10 23 15 C 19 20 14 24 7 27 Z" fill="currentColor"/><path d="M 12 21 C 15 17 18 14 23 12" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/><circle cx="26" cy="7" r="2" fill="#ffe27a"/></svg>';
-
-  // 6. VOICE display (x=1710, y=988, w=160, h=28)
-  const voiceDisplayEl = document.createElement('div');
-  voiceDisplayEl.className = 'adv-voice-display is-hidden';
-  voiceDisplayEl.setAttribute('aria-hidden', 'true');
-
-  const voiceLabelEl = document.createElement('span');
-  voiceLabelEl.className = 'adv-voice-label';
-  voiceLabelEl.textContent = '语音';
-
-  const voiceMeterEl = document.createElement('div');
-  voiceMeterEl.className = 'adv-voice-meter';
-  for (let i = 1; i <= 5; i++) {
-    const bar = document.createElement('span');
-    bar.className = `adv-voice-bar bar-${i}`;
-    voiceMeterEl.appendChild(bar);
-  }
-
-  const voiceProgressEl = document.createElement('span');
-  voiceProgressEl.className = 'adv-voice-progress';
-
-  voiceDisplayEl.appendChild(voiceLabelEl);
-  voiceDisplayEl.appendChild(voiceMeterEl);
-  voiceDisplayEl.appendChild(voiceProgressEl);
-
-  // 7. Visually hidden aria-live polite region
-  const liveRegionEl = document.createElement('div');
-  liveRegionEl.className = 'adv-live-region';
-  liveRegionEl.setAttribute('aria-live', 'polite');
-  liveRegionEl.setAttribute('aria-atomic', 'true');
-
-  rootEl.appendChild(bandEl);
-  rootEl.appendChild(faceSlot);
-  rootEl.appendChild(namePlateEl);
-  rootEl.appendChild(textColumnEl);
-  rootEl.appendChild(clickGlyphEl);
-  rootEl.appendChild(voiceDisplayEl);
-  rootEl.appendChild(liveRegionEl);
-
-  if (container) {
-    container.appendChild(rootEl);
-  }
+  const {
+    rootEl,
+    bandEl,
+    faceSlot,
+    namePlateEl,
+    bracketLeft,
+    bracketRight,
+    nameTextEl,
+    textColumnEl,
+    measurerEl,
+    subMeasurerEl,
+    speechViewEl,
+    primaryTextEl,
+    subtitleTextEl,
+    thinkingDotsEl,
+    waitHintEl,
+    inputWrapEl,
+    textareaEl,
+    micBtn,
+    sendBtn,
+    errorWrapEl,
+    errorMessageEl,
+    errorActionsEl,
+    demoEndEl,
+    demoEndMsgEl,
+    demoEndActionsEl,
+    clickGlyphEl,
+    voiceDisplayEl,
+    voiceProgressEl,
+    liveRegionEl,
+    isOverlayBlocked,
+  } = buildTextboxDom(container, opts);
 
   // State
   let currentSpeaker = { name: '', mode: 'character' };
@@ -884,85 +620,24 @@ export function createTextbox(container, opts = {}) {
     }
   }
 
-  function showError({ message = '', actions = [] } = {}) {
-    inputHeld = false;
-    pageRevealed = false;
-    clearDemoEnd();
-    clearError();
-    clearTypewriter();
-    glyph(false);
-
-    errorMessageEl.textContent = message;
-    errorActionsEl.innerHTML = '';
-
-    for (const act of actions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'adv-error-btn';
-      btn.textContent = act.label || '';
-      listen(btn, 'click', (e) => {
-        e.stopPropagation();
-        act.run?.();
-      }, errorDisposers);
-      errorActionsEl.appendChild(btn);
-    }
-
-    speechViewEl.classList.add('is-hidden');
-    inputWrapEl.classList.add('is-hidden');
-    errorWrapEl.classList.remove('is-hidden');
-  }
-
-  function clearError() {
-    for (const off of errorDisposers.splice(0)) off();
-    errorActionsEl.innerHTML = '';
-    errorMessageEl.textContent = '';
-    errorWrapEl.classList.add('is-hidden');
-    speechViewEl.classList.remove('is-hidden');
-  }
-
-  /** @param {{ message?: string, actions?: Array<{ id?: string, label?: string, run?: () => void }> }} [opts] */
-  function showDemoEnd({ message = '', actions = [] } = {}) {
-    inputHeld = false;
-    pageRevealed = false;
-    clearError();
-    clearDemoEnd();
-    clearTypewriter();
-    glyph(false);
-
-    demoEndMsgEl.textContent = message;
-    demoEndActionsEl.innerHTML = '';
-
-    /** @type {HTMLButtonElement | null} */
-    let firstButton = null;
-    actions.forEach((act, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = idx === 0 ? 'adv-demo-end-btn is-primary' : 'adv-demo-end-btn';
-      if (act.id) btn.dataset.demoEndAction = act.id;
-      btn.textContent = act.label || '';
-      listen(btn, 'click', (e) => {
-        e.stopPropagation();
-        act.run?.();
-      }, demoEndDisposers);
-      demoEndActionsEl.appendChild(btn);
-      if (idx === 0) firstButton = btn;
-    });
-
-    speechViewEl.classList.add('is-hidden');
-    inputWrapEl.classList.add('is-hidden');
-    errorWrapEl.classList.add('is-hidden');
-    demoEndEl.classList.remove('is-hidden');
-    if (firstButton && !isOverlayBlocked()) {
-      try { /** @type {HTMLButtonElement} */ (firstButton).focus?.({ preventScroll: true }); } catch {}
-    }
-  }
-
-  function clearDemoEnd() {
-    for (const off of demoEndDisposers.splice(0)) off();
-    demoEndActionsEl.innerHTML = '';
-    demoEndMsgEl.textContent = '';
-    demoEndEl.classList.add('is-hidden');
-  }
+  const { showError, clearError, showDemoEnd, clearDemoEnd } = createTextboxOverlays({
+    speechViewEl,
+    inputWrapEl,
+    errorWrapEl,
+    errorMessageEl,
+    errorActionsEl,
+    demoEndEl,
+    demoEndMsgEl,
+    demoEndActionsEl,
+    listen,
+    isOverlayBlocked,
+    resetBeforeOverlay() {
+      inputHeld = false;
+      pageRevealed = false;
+      clearTypewriter();
+      glyph(false);
+    },
+  });
 
   // Kept until voicePending clears, so a later setCanSend(...) from syncControls keeps the note.
   /** @param {boolean} value @param {{ voicePending?: boolean }} [options] */

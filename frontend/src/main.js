@@ -1,3 +1,5 @@
+import { launchOfflineDemo, probeEngineStatus, importChatToBackend } from './main_helpers.js';
+import { createHistoryLoader } from './history_loader.js';
 // @ts-check
 // 应用入口：事件绑定、渲染调度、设置协调、流式回复
 import {
@@ -485,107 +487,21 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
 
   /* ---------- 会话操作 ---------- */
-  async function loadSessionHistory(session) {
-    if (!session) return;
-    const isBehind = sessionsBehindServer.has(session.id);
-    if (!isBehind && session.messages && session.messages.length > 0) return;
-    const initialCount = session.messages ? session.messages.length : 0;
-    // A retry already in flight cleared `failed` without adding a message. Another
-    // load, including the home preview after startup, must not replace it.
-    if (conversation.busy && getActive() === session) return;
-    // beforeSend bumps this when a message is sent or retried during the request.
-    const historyGen = _syncSessionsGen;
-    try {
-      const data = await fetchSessionHistoryPage(session.id, { limit: 100 });
-      // A send during this load, or a session that was deleted, wins over this page.
-      // If the chat is still in the list, keep it behind so the next open refetches.
-      const loadedSession = getSession(session.id);
-      if (historyGen !== _syncSessionsGen || loadedSession !== session || (session.messages ? session.messages.length : 0) !== initialCount) {
-        if (loadedSession === session) sessionsBehindServer.add(session.id);
-        return;
-      }
-      if (Array.isArray(data.messages) && data.messages.length > 0) {
-        const incoming = mergeServerHistory(session.messages, data.messages.map(mapBackendMessage), { audioStore, uid });
-        const freshOldestId = Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(incoming);
-        const keptOlder = olderMessagesToKeep(session, freshOldestId, data.has_more);
-        session.messages = keptOlder.length ? [...keptOlder, ...incoming] : incoming;
-        session.hasServerMessages = Boolean(data.has_more) || incoming.some((m) => m.role === 'user');
-        session.hasMoreHistory = keptOlder.length ? session.hasMoreHistory : Boolean(data.has_more);
-        session.oldestMessageId = keptOlder.length
-          ? session.oldestMessageId
-          : Number.isInteger(data.oldest_id) ? data.oldest_id : earliestServerMessageId(session.messages);
-        autoTitle(session);
-        sessionsBehindServer.delete(session.id);
-        saveState();
-      } else {
-        if (Array.isArray(data.messages)) {
-          const retained = retainLocalOnlyMessages(session.messages);
-          const changed = initialCount !== retained.length || Boolean(session.lastLine);
-          session.messages = retained;
-          session.lastLine = '';
-          session.hasServerMessages = false;
-          if (changed) saveState();
-        }
-        session.hasMoreHistory = false;
-        session.oldestMessageId = null;
-        sessionsBehindServer.delete(session.id);
-      }
-    } catch (e) {
-      console.debug('Failed to load session history:', e);
-      // Switching away or deleting the chat stays quiet. A send that bumped the
-      // generation still has to leave this chat behind, or the next click will not retry.
-      const loadedSession = getSession(session.id);
-      if (historyGen !== _syncSessionsGen || loadedSession !== session || getActive() !== session) {
-        if (historyGen !== _syncSessionsGen && loadedSession === session) sessionsBehindServer.add(session.id);
-        return;
-      }
-      showToast(`历史记录暂时无法读取：${e.message} 恢复连接后点击当前对话可重试。`, 'error');
-    }
-  }
-
-  async function loadOlderSessionHistory(session) {
-    if (!session || session.loadingOlder) return;
-    if (conversation.busy) {
-      showToast('回复完成后即可查看更早的聊天记录。', 'info');
-      return;
-    }
-    const beforeId = Number.isInteger(session.oldestMessageId)
-      ? session.oldestMessageId
-      : earliestServerMessageId(session.messages);
-    if (!beforeId || beforeId <= 1) {
-      session.hasMoreHistory = false;
-      if (getActive() === session) fullRender();
-      return;
-    }
-    session.loadingOlder = true;
-    updateControls();
-    if (getActive() === session) fullRender();
-    try {
-      const data = await fetchSessionHistoryPage(session.id, { limit: 100, beforeId });
-      if (getSession(session.id) !== session) return;
-      const incoming = Array.isArray(data.messages) ? data.messages.map(mapBackendMessage) : [];
-      const existingIds = new Set((session.messages || []).map((m) => m.id));
-      const uniqueOlder = incoming.filter((m) => !existingIds.has(m.id));
-      if (uniqueOlder.length > 0) {
-        session.messages = [...uniqueOlder, ...(session.messages || [])];
-      }
-      session.hasMoreHistory = Boolean(data.has_more);
-      session.oldestMessageId = Number.isInteger(data.oldest_id)
-        ? data.oldest_id
-        : earliestServerMessageId(session.messages);
-      autoTitle(session);
-      saveState();
-    } catch (e) {
-      if (getSession(session.id) !== session || getActive() !== session) return;
-      showToast('加载更早消息失败：请恢复连接后点「加载更早的记录」重试。', 'error');
-    } finally {
-      session.loadingOlder = false;
-      updateControls();
-      if (getActive() === session) {
-        fullRender();
-      }
-    }
-  }
+  const { loadSessionHistory, loadOlderSessionHistory } = createHistoryLoader({
+    sessionsBehindServer,
+    isBusy: () => conversation.busy,
+    getActive,
+    getSession,
+    getSyncGen: () => _syncSessionsGen,
+    audioStore,
+    uid,
+    autoTitle,
+    saveState,
+    showToast,
+    updateControls,
+    fullRender,
+    fetchSessionHistoryPage,
+  });
 
   function ensureHomeEntryVoice(session) {
     const want = session?.settings?.voiceProfileId;
@@ -752,42 +668,18 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     modelLoaded: haveProvidersLoaded(), hasModel: Boolean(getCurrentActiveProvider()),
   });
   /** @param {{ trigger?: HTMLElement | null, onExit?: ((opts?: { restoreFocus?: boolean }) => void) | null }} [options] */
-  function startDemo({ trigger = null, onExit: onTitleExit = null } = {}) {
-    if (activeDemo) return activeDemo;
-    const advRoot = dom.advRoot || (!injectedDom && $('advRoot'));
-    let demoRoot = dom.demoRoot || (!injectedDom && $('demoRoot'));
-    if (!demoRoot && document?.body) {
-      demoRoot = document.createElement('div');
-      demoRoot.id = 'demoRoot';
-      demoRoot.hidden = true;
-      document.body.appendChild(demoRoot);
-    }
-    const finishDemo = ({ importCharacter = false } = {}) => {
-      activeDemo = null;
-      if (advRoot) advRoot.inert = hasOpenModal();
-      onTitleExit?.({ restoreFocus: !importCharacter });
-      if (importCharacter) openSessionSettings();
-    };
-    const handle = startOfflineDemo({
-      root: demoRoot,
-      audio: streamAudioController,
-      documentObj: document,
-      fetchImpl: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
-      triggerElement: trigger,
-      onBeforeStart: () => {
-        statusProbeAbort?.abort();
-        statusProbeAbort = null;
-        stopCurrentVoice();
-        advApp?.stageNotice?.clear();
-        if (advRoot) advRoot.inert = true;
-      },
-      onImportCharacter: () => finishDemo({ importCharacter: true }),
-      onExit: () => finishDemo({ importCharacter: false }),
-      onError: message => showToast(message, 'info'),
-    });
-    activeDemo = handle;
-    return handle;
-  }
+  const startDemo = (options) => launchOfflineDemo({
+    dom, injectedDom, $, document, streamAudioController,
+    fetchImpl: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
+    getActiveDemo: () => activeDemo,
+    setActiveDemo: (handle) => { activeDemo = handle; },
+    abortStatusProbe: () => { statusProbeAbort?.abort(); statusProbeAbort = null; },
+    stopCurrentVoice,
+    clearStageNotice: () => advApp?.stageNotice?.clear(),
+    hasOpenModal,
+    openSessionSettings,
+    showToast,
+  }, options);
   const actions = createTitleActions({
     getSessions: () => state.sessions, getProfiles: getVoiceProfiles,
     getActiveId: () => state.activeId,
@@ -817,29 +709,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       statusProbeAbort?.abort();
       const probe = new AbortController();
       statusProbeAbort = probe;
-      let engine, engineRead = true;
-      try { engine = await requestJson('/api/system/engine-status', { signal: probe.signal }, { timeoutMs: 10000 }); }
-      catch (error) {
-        if (activeDemo || probe.signal.aborted) return null;
-        engine = { state: 'unavailable', message: error.message }; engineRead = false;
-      }
-      if (activeDemo || probe.signal.aborted) return null;
-      // A remote address or an unreadable status is fixed in 「语音服务」, not with the start button.
-      if (engineRead && engine?.state !== 'ready' && engine?.directory_configured == null
-        && isManagedEngineUrl(engine?.base_url)) {
-        try {
-          const dir = await requestJson('/api/system/sovits-directory', { signal: probe.signal }, { timeoutMs: 5000 });
-          if (activeDemo || probe.signal.aborted) return null;
-          engine = { ...engine, directory_configured: Boolean(dir?.valid) };
-        } catch (_) {
-          if (activeDemo || probe.signal.aborted) return null;
-        }
-      }
+      const engine = await probeEngineStatus(probe, () => Boolean(activeDemo) || probe.signal.aborted);
+      if (!engine) return null;
       if (statusProbeAbort === probe) statusProbeAbort = null;
-      if (activeDemo || probe.signal.aborted) return null;
       syncAdv();
-      // Read the model fields together. Providers may finish during the engine
-      // request; do not pair that flag with a snapshot taken earlier.
       return { ...sampleModel(), engine };
     },
     voiceEnabled: () => state.global.voiceMode,
@@ -984,35 +857,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   // history, so put it on this server under the same id before a reply or a settings save starts
   // the chat over empty there (the next sync would then replace the browser copy with that).
   /** @param {import('./session_data.js').ChatSession} session @returns {Promise<boolean>} whether this server now has the history */
-  async function importChatFromAnotherDatabase(session) {
-    // Live-sent user messages carry local uids without serverMessageId, so keep every
-    // non-starter, non-failed-local message rather than filtering only by extractServerId.
-    const saved = (session.messages || []).filter(isImportableHistoryMessage);
-    if (saved.length === 0) return false;
-    let release = null;
-    try {
-      release = reserveSessionImport([session.id]);
-      const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessions: [{ id: session.id, title: session.title, settings: session.settings,
-          created_at: session.createdAt, updated_at: session.updatedAt,
-          messages: saved.map((m) => ({ role: m.role, content: m.content, japanese: m.japanese || '', ts: m.ts, lines: m.lines })) }] }) },
-      { timeoutMs: 60000 });
-      const ids = response?.message_ids?.[session.id];
-      if (!Array.isArray(ids) || ids.length !== saved.length) return false;
-      forgetDeletedSessions([session.id]);
-      adoptImportedIds(saved, ids);
-      session.hasServerMessages = saved.some((m) => m.role === 'user');
-      session.hasMoreHistory = false;
-      session.oldestMessageId = ids[0] ?? null;
-      saveState();
-      return true;
-    } catch (err) {
-      console.debug('Failed to import a chat saved by another database:', err);
-      return false;
-    } finally {
-      release?.();
-    }
-  }
+  const importChatFromAnotherDatabase = (session) => importChatToBackend(session, saveState);
   async function runSyncSessions(gen, { fromReturn = false } = {}) {
     const isStale = () => gen !== _syncSessionsGen;
     const privacySync = syncPrivacyConfig();
