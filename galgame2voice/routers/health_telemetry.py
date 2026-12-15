@@ -154,7 +154,8 @@ async def _get_dir_metrics_cached(directory: Path, owner: TelemetryJobs | None =
     if not absolute.is_absolute():
         absolute = await asyncio.to_thread(absolute.absolute)
     key = os.path.normcase(str(absolute))
-    now = time.monotonic()
+    time_mod = _h("time", time)
+    now = time_mod.monotonic()
     with _dir_metrics_cache_lock:
         cached = _dir_metrics_cache.get(key)
         if cached is not None:
@@ -165,9 +166,9 @@ async def _get_dir_metrics_cached(directory: Path, owner: TelemetryJobs | None =
                 return value
 
     async def collect():
-        value = await asyncio.to_thread(_scan_dir_sync, absolute)
+        value = await asyncio.to_thread(_h("_scan_dir_sync", _scan_dir_sync), absolute)
         with _dir_metrics_cache_lock:
-            _dir_metrics_cache[key] = (time.monotonic(), value)
+            _dir_metrics_cache[key] = (_h("time", time).monotonic(), value)
             while len(_dir_metrics_cache) > _DIR_METRICS_MAX_ENTRIES:
                 _dir_metrics_cache.pop(next(iter(_dir_metrics_cache)))
         return value
@@ -196,14 +197,15 @@ def _get_gpu_telemetry_cached() -> tuple[bool, str]:
     global _gpu_telemetry_cache
     health_mod = sys.modules.get("galgame2voice.routers.health")
     cache = getattr(health_mod, "_gpu_telemetry_cache", _gpu_telemetry_cache) if health_mod else _gpu_telemetry_cache
-    now = time.monotonic()
+    time_mod = _h("time", time)
+    now = time_mod.monotonic()
     if cache is not None:
         stamp, val = cache
         if now - stamp < _GPU_METRICS_TTL_SECONDS:
             return val
-    gpu_avail, gpu_name, _ = detect_gpu_capability(allow_torch_import=False)
+    gpu_avail, gpu_name, _ = _h("detect_gpu_capability", detect_gpu_capability)(allow_torch_import=False)
     val = (gpu_avail, gpu_name or "N/A")
-    _gpu_telemetry_cache = (time.monotonic(), val)
+    _gpu_telemetry_cache = (time_mod.monotonic(), val)
     if health_mod is not None and hasattr(health_mod, "_gpu_telemetry_cache"):
         health_mod._gpu_telemetry_cache = _gpu_telemetry_cache
     return val

@@ -56,12 +56,9 @@ from galgame2voice.routers.health_telemetry import (
 from galgame2voice.services.sovits_endpoint import DEFAULT_SOVITS_BASE_URL, SovitsEndpoint, parse_sovits_endpoint
 from galgame2voice.utils.logger import describe_storage_error
 from galgame2voice.utils.async_tasks import cancel_and_drain
-from galgame2voice.utils.hardware import get_system_memory_status as get_system_memory_status
+from galgame2voice.utils.hardware import detect_gpu_capability as detect_gpu_capability, get_system_memory_status as get_system_memory_status
 from galgame2voice.utils.precision import (
-    read_db_precision,
-    resolve_initial_device_and_half,
-    sync_runtime_precision_override,
-    write_precision_cache,
+    read_db_precision, resolve_initial_device_and_half, sync_runtime_precision_override, write_precision_cache,
 )
 
 logger = logging.getLogger("galgame2voice.routers.health")
