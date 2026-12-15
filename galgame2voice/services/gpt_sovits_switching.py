@@ -239,14 +239,17 @@ class GptSovitsModelSwitchMixin:
         logger.info("Switching voice profile to '%s' (GPT: %s, SoVITS: %s)...",
                     spec.name, spec.gpt_weights_path, spec.sovits_weights_path)
 
+        prev_uncertain = self._model_state_uncertain
+        engine_mutated = False
         try:
-            self._model_state_uncertain = True
             gpt_source = await asyncio.to_thread(SourceFile.capture, spec.gpt_weights_path)
             sovits_source = await asyncio.to_thread(SourceFile.capture, spec.sovits_weights_path)
             # Step 1: GPT weights (skip if identical weights already loaded and not force)
             needs_gpt_update = (force or not self.current_gpt_weights or self.current_gpt_weights != spec.gpt_weights_path
                                 or self._loaded_gpt_source is not None and self._loaded_gpt_source != gpt_source)
             if needs_gpt_update:
+                self._model_state_uncertain = True
+                engine_mutated = True
                 r1 = await self._request_model_state(ENDPOINT_SET_GPT_WEIGHTS, {PARAM_WEIGHTS_PATH: spec.gpt_weights_path}, generation, SWITCH_TIMEOUT)
                 if r1.status_code != 200:
                     self.last_switch_error = describe_engine_file_error(r1.text, spec.gpt_weights_path)
@@ -261,6 +264,8 @@ class GptSovitsModelSwitchMixin:
             needs_sovits_update = (force or not self.current_sovits_weights or self.current_sovits_weights != spec.sovits_weights_path
                                    or self._loaded_sovits_source is not None and self._loaded_sovits_source != sovits_source)
             if needs_sovits_update:
+                self._model_state_uncertain = True
+                engine_mutated = True
                 r2 = await self._request_model_state(ENDPOINT_SET_SOVITS_WEIGHTS, {PARAM_WEIGHTS_PATH: spec.sovits_weights_path}, generation, SWITCH_TIMEOUT)
                 if r2.status_code != 200:
                     self.last_switch_error = describe_engine_file_error(r2.text, spec.sovits_weights_path)
@@ -284,6 +289,8 @@ class GptSovitsModelSwitchMixin:
                 and self.current_refer_language == spec.refer_language
             )
             if force or not is_same_refer:
+                self._model_state_uncertain = True
+                engine_mutated = True
                 r3 = await self._request_model_state(ENDPOINT_SET_REFER_AUDIO, {PARAM_REFER_AUDIO_PATH: resolved_ref_audio}, generation)
                 if r3.status_code != 200:
                     self.last_switch_error = describe_engine_file_error(r3.text, resolved_ref_audio)
@@ -302,7 +309,9 @@ class GptSovitsModelSwitchMixin:
             return True
 
         except asyncio.CancelledError:
-            self.active_profile = None
+            if engine_mutated or prev_uncertain:
+                self._model_state_uncertain = True
+                self.active_profile = None
             raise
         except Exception as exc:
             logger.error("Exception during voice profile switch to '%s': %s. Rolling back...", spec.name, exc, exc_info=True)

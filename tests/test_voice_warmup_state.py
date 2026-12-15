@@ -289,3 +289,67 @@ async def test_r1_warmup_current_profile_timeout_and_no_profile(temp_db_path, mo
     vm.active_profile = await _create_default_profile(temp_db_path, "TimeoutWarmupChar", "timeout")
     with patch.object(client, "synthesize", side_effect=asyncio.TimeoutError("Probe timeout")):
         assert await vm.warmup_current_profile() is False
+
+
+async def test_cancel_before_http_mutation_preserves_active_profile_and_clean_state(warmup, monkeypatch):
+    from galgame2voice.services import gpt_sovits_switching
+
+    assert await warmup.manager.switch_profile(warmup.a, persist=False) is True
+    assert warmup.client.active_profile.id == warmup.a.id
+    assert warmup.client._model_state_uncertain is False
+
+    orig_capture = gpt_sovits_switching.SourceFile.capture
+    entered = asyncio.Event()
+
+    def blocking_capture(path, audio=False):
+        if str(path).startswith("B."):
+            entered.set()
+        return orig_capture(path, audio=audio)
+
+    monkeypatch.setattr(gpt_sovits_switching.SourceFile, "capture", blocking_capture)
+    task = asyncio.create_task(warmup.client.switch_voice_profile(warmup.b))
+    await asyncio.wait_for(entered.wait(), 1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert warmup.client.active_profile.id == warmup.a.id
+    assert warmup.client._model_state_uncertain is False
+
+
+async def test_cancel_during_http_weight_load_marks_state_uncertain_and_clears_active_profile(warmup, monkeypatch):
+    assert await warmup.manager.switch_profile(warmup.a, persist=False) is True
+    entered = asyncio.Event()
+
+    async def slow_request(endpoint, params, generation, timeout=None):
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(warmup.client, "_request_model_state", slow_request)
+    task = asyncio.create_task(warmup.client.switch_voice_profile(warmup.b))
+    try:
+        await asyncio.wait_for(entered.wait(), 1.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert warmup.client.active_profile is None
+        assert warmup.client._model_state_uncertain is True
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_warmup_on_already_loaded_profile_skips_switch_and_preserves_rollback_under_cancel(warmup, monkeypatch):
+    assert await warmup.manager.switch_profile(warmup.a, persist=False) is True
+    switch_calls = 0
+    orig_switch = warmup.client.switch_voice_profile
+
+    async def spy_switch(*args, **kwargs):
+        nonlocal switch_calls
+        switch_calls += 1
+        return await orig_switch(*args, **kwargs)
+
+    monkeypatch.setattr(warmup.client, "switch_voice_profile", spy_switch)
+    assert await warmup.manager.warmup_current_profile(warmup.a.id) is True
+    assert switch_calls == 0
+    warmup.client.synthesize.assert_awaited_once()
