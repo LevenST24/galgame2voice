@@ -40,6 +40,7 @@ from galgame2voice.text_encoding import decode_text
 from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_db_sync import (
     DELETED_PROFILE_ID_FILE as DELETED_PROFILE_ID_FILE,
+    insert_new_profile,
     iter_default_emotion_candidates as _iter_default_emotion_candidates,
     resolve_package_profile_defaults,
     resolve_profile_reference,
@@ -587,9 +588,8 @@ class CharacterManager:
     _weight_needs_healing = staticmethod(weight_needs_healing)
     _resolve_package_profile_defaults = staticmethod(resolve_package_profile_defaults)
     _resolve_profile_reference = staticmethod(resolve_profile_reference)
-
-    async def sync_with_db(self, conn: aiosqlite.Connection) -> int:
-        return await _sync_with_db(self, conn)
+    _insert_new_profile = staticmethod(insert_new_profile)
+    async def sync_with_db(self, conn: aiosqlite.Connection) -> int: return await _sync_with_db(self, conn)
 
 
 def get_character_manager(characters_dir: Path | None = None) -> CharacterManager:

@@ -448,7 +448,7 @@ async def sync_with_db(manager: CharacterManager, conn: aiosqlite.Connection) ->
                     is_default_val = 1
                     has_default = True
 
-                new_id = await insert_new_profile(conn, char_name, manifest, defaults, is_default_val)
+                new_id = await manager._insert_new_profile(conn, char_name, manifest, defaults, is_default_val)
                 await adopt_deleted_profile_data(conn, pkg, new_id)
                 existing_count += 1
                 synced_count += 1
