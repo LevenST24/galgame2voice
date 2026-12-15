@@ -417,6 +417,7 @@ async def restore_companion_backup(
         return resolved
 
     restored_memory_keys: set[tuple[str, int, str]] = set()
+    restored_nicknames: dict[tuple[str, int], str] = {}
     skipped_memories = 0
     raw_memories = companion.get("memories")
     if isinstance(raw_memories, list):
@@ -530,6 +531,8 @@ async def restore_companion_backup(
                         ),
                     )
                 restored_memory_keys.add((user_id, character_id, fact_key))
+                if fact_key == "nickname":
+                    restored_nicknames[(user_id, character_id)] = fact_value
             else:
                 existing_ms = _parse_timestamp_ms(existing_mem["updated_at"])
                 if imported_ms is not None and (existing_ms is None or imported_ms > existing_ms):
@@ -541,6 +544,8 @@ async def restore_companion_backup(
                         (category, fact_value, confidence, fulfilled_at, updated_at, existing_mem["id"]),
                     )
                     restored_memory_keys.add((user_id, character_id, fact_key))
+                    if fact_key == "nickname":
+                        restored_nicknames[(user_id, character_id)] = fact_value
                 else:
                     skipped_memories += 1
 
@@ -677,19 +682,18 @@ async def restore_companion_backup(
             else:
                 existing_ic = int(existing_aff["interaction_count"] or 0)
                 existing_score = int(existing_aff["affection_score"] or 0)
+                existing_unlocked = _parse_unlocked_dialogues(existing_aff["unlocked_dialogues"])
+                merged_unlocked = _merge_unlocked_dialogues(existing_unlocked, imported_unlocked)
+                synced_nickname = restored_nicknames.get((user_id, character_id))
                 should_update = (
                     interaction_count > existing_ic
                     or (interaction_count == existing_ic and score > existing_score)
                 )
                 if should_update:
-                    merged_unlocked = _merge_unlocked_dialogues(
-                        _parse_unlocked_dialogues(existing_aff["unlocked_dialogues"]),
-                        imported_unlocked,
-                    )
                     merged_nick = (
                         custom_nickname
                         if custom_nickname is not None
-                        else existing_aff["custom_nickname"]
+                        else (synced_nickname if synced_nickname is not None else existing_aff["custom_nickname"])
                     )
                     merged_emotion = imported_emotion or str(existing_aff["current_emotion"] or "normal")
                     merged_date = last_interaction_date or str(existing_aff["last_interaction_date"] or "")
@@ -713,8 +717,38 @@ async def restore_companion_backup(
                         ),
                     )
                     restored_affection_keys.add((user_id, character_id))
+                elif merged_unlocked != existing_unlocked or (
+                    synced_nickname is not None and synced_nickname != existing_aff["custom_nickname"]
+                ):
+                    merged_nick = synced_nickname if synced_nickname is not None else existing_aff["custom_nickname"]
+                    await conn.execute(
+                        "UPDATE character_affection "
+                        "SET unlocked_dialogues = ?, custom_nickname = ? "
+                        "WHERE id = ?",
+                        (
+                            json.dumps(merged_unlocked, ensure_ascii=False),
+                            merged_nick,
+                            existing_aff["id"],
+                        ),
+                    )
+                    restored_affection_keys.add((user_id, character_id))
                 else:
                     skipped_affection += 1
+
+    for (nick_uid, nick_pid), nick_val in restored_nicknames.items():
+        if (nick_uid, nick_pid) in restored_affection_keys:
+            continue
+        existing_row = await (
+            await conn.execute(
+                "SELECT id, custom_nickname FROM character_affection WHERE user_id = ? AND character_id = ?",
+                (nick_uid, nick_pid),
+            )
+        ).fetchone()
+        if existing_row is not None and existing_row["custom_nickname"] != nick_val:
+            await conn.execute(
+                "UPDATE character_affection SET custom_nickname = ? WHERE id = ?",
+                (nick_val, existing_row["id"]),
+            )
 
     return {
         "restored_memories": len(restored_memory_keys),

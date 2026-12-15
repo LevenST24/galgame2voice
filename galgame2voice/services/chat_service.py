@@ -94,6 +94,37 @@ class ChatService:
         # Strong references for fire-and-forget background tasks (prevent GC mid-flight).
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
+    def _on_turn_kept(
+        self,
+        *,
+        user_id: str,
+        profile_id: int,
+        prompt: str,
+        user_msg_id: int,
+        pending_once_story_event: tuple[str, int, str] | None,
+    ) -> None:
+        self._spawn_background(
+            self._extract_memory_safe(user_id, profile_id, prompt, user_msg_id)
+        )
+        if pending_once_story_event is not None:
+            ev_uid, ev_pid, ev_id = pending_once_story_event
+            from galgame2voice.services.chat_pipelines.context_builder import _record_story_event_in_memory
+
+            _record_story_event_in_memory(ev_uid, ev_pid, ev_id)
+            self._spawn_background(
+                self._record_story_event_seen_safe(ev_uid, ev_pid, ev_id)
+            )
+
+    async def _record_story_event_seen_safe(self, user_id: str, profile_id: int, event_id: str) -> None:
+        """Persists a played once-only story event ID without interrupting the chat response."""
+        try:
+            from galgame2voice.services.chat_pipelines.context_builder import record_story_event_seen
+
+            async with get_db(self.db_path) as conn:
+                await record_story_event_seen(conn, user_id, profile_id, event_id)
+        except Exception as exc:
+            logger.warning("Background story event persistence failed: %s", exc)
+
     def _spawn_background(self, coro: Any) -> None:
         """Runs a coroutine in the background with strong ref + error logging."""
         try:
@@ -452,6 +483,7 @@ class ChatService:
                 }
                 return
 
+            pending_once_story_event = getattr(messages, "pending_once_story_event", None)
             coordinator = StreamCoordinator(
                 adapter=adapter,
                 messages=messages,
@@ -481,10 +513,15 @@ class ChatService:
                 character_name=character_name or (active_prof.name if active_prof else None),
                 acting_menu=getattr(messages, "menu", None),
                 story_event=getattr(messages, "story_event", None),
-                # Learn from the prompt only once its reply is kept; a withdrawn
-                # prompt (empty reply, error, stop before any line) teaches nothing.
-                on_turn_kept=lambda: self._spawn_background(
-                    self._extract_memory_safe(user_id, profile_id, prompt, getattr(user_msg, "id", 0))
+                behavior_config=getattr(messages, "behavior_config", None),
+                # Learn from the prompt and mark once-only story events only once its reply is kept;
+                # a withdrawn prompt (empty reply, error, stop before any line) teaches nothing.
+                on_turn_kept=lambda: self._on_turn_kept(
+                    user_id=user_id,
+                    profile_id=profile_id,
+                    prompt=prompt,
+                    user_msg_id=getattr(user_msg, "id", 0),
+                    pending_once_story_event=pending_once_story_event,
                 ),
                 on_voice_tail=_on_voice_tail,
             )

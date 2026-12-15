@@ -497,7 +497,9 @@ class AffectionService:
             "reasons": reasons,
             "easter_egg": triggered_egg,
             "new_milestones": [{"id": m.id, "title": m.title, "level": m.level} for m in new_milestones],
-            "unlocked_count": len(updated.unlocked_dialogues),
+            "unlocked_count": sum(
+                1 for item in updated.unlocked_dialogues if not str(item).startswith("story_event:")
+            ),
             "custom_nickname": updated.custom_nickname,
         }
 

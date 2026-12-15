@@ -330,6 +330,9 @@ class TestContextBuilderStoryEventInjection:
             story_lines_1 = [line for line in sys1.splitlines() if line.startswith("【触发剧情事件】")]
             assert len(story_lines_1) == 1
             assert story_lines_1[0] == "【触发剧情事件】（海风旧书签）从诗集里抽出押花书签 递到对方眼前。"
+            assert ctx1.pending_once_story_event == ("user_a", 1, "ev_seaside_once")
+            from galgame2voice.services.chat_pipelines.context_builder import record_story_event_seen
+            await record_story_event_seen(conn, *ctx1.pending_once_story_event)
 
             # Turn 2 for user_a: ev_seaside_once is already seen -> falls through to repeatable ev_seaside_repeat
             ctx2 = await build_chat_context(

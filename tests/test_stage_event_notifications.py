@@ -232,6 +232,10 @@ class TestContextBuilderStoryEventMeta:
         first = await self._build(isolate_test_database, "我带了星尘曲奇", memory=memory)
         assert first.story_event == {"id": "ev_star_promise", "title": "星空约定"}
         assert "【触发剧情事件】（星空约定）约定下次一起去天台看星星。" in first[0].content
+        assert first.pending_once_story_event == ("u_story", 1, "ev_star_promise")
+        from galgame2voice.services.chat_pipelines.context_builder import record_story_event_seen
+        async with get_db(isolate_test_database) as conn:
+            await record_story_event_seen(conn, *first.pending_once_story_event)
 
         again = await self._build(isolate_test_database, "还有星尘曲奇哦", memory=memory)
         assert again.story_event is None

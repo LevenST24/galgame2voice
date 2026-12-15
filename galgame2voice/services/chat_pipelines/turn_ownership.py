@@ -110,14 +110,27 @@ def serialize_stream_turn(func):
                 lock.tail_interrupt_waiters = max(0, lock.tail_interrupt_waiters - 1)
                 waiter_registered = False
             owner_token = object()
-            effective_cancel_event = caller_cancel_event if caller_cancel_event is not None else asyncio.Event()
-            lock.begin_owner(owner_token, effective_cancel_event)
-            bound.arguments["cancel_event"] = effective_cancel_event
+            # Keep turn_cancel_event separate from caller_cancel_event so an internal
+            # voice-tail interrupt stops TTS without telling sse_event_formatter to
+            # drop the terminal done frame.
+            turn_cancel_event = asyncio.Event()
+            forward_task: asyncio.Task[None] | None = None
+            if caller_cancel_event is not None:
+                async def _forward_caller_cancel() -> None:
+                    await caller_cancel_event.wait()
+                    turn_cancel_event.set()
+                forward_task = asyncio.create_task(_forward_caller_cancel())
+            lock.begin_owner(owner_token, turn_cancel_event)
+            bound.arguments["cancel_event"] = turn_cancel_event
             bound.arguments["_require_existing_session"] = queued
             bound.arguments["_on_voice_tail"] = lambda: lock.mark_voice_tail(owner_token)
             inner = func(*bound.args, **bound.kwargs)
-            async for event in inner:
-                yield event
+            try:
+                async for event in inner:
+                    yield event
+            finally:
+                if forward_task is not None:
+                    await cancel_and_drain((forward_task,))
         finally:
             if waiter_registered:
                 lock.tail_interrupt_waiters = max(0, lock.tail_interrupt_waiters - 1)

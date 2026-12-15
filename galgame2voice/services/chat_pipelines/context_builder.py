@@ -13,7 +13,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 import aiosqlite
 
 from galgame2voice.adapters.base import ChatMessage
@@ -45,17 +45,21 @@ PERSONA_FORMAT_OVERRIDE = "以下回复格式取代上文人设中任何输出�
 
 
 class BuiltContext(list):
-    """Message history list carrying the resolved turn acting menu and the story event injected this turn."""
+    """Message history list carrying the resolved turn acting menu, behavior config, and story event."""
 
     def __init__(
         self,
         messages: list[ChatMessage] | None = None,
         menu: dict | None = None,
         story_event: dict[str, Any] | None = None,
+        behavior_config: CharacterBehaviorConfig | None = None,
+        pending_once_story_event: tuple[str, int, str] | None = None,
     ):
         super().__init__(messages or [])
         self.menu: dict | None = menu
         self.story_event: dict[str, Any] | None = story_event
+        self.behavior_config: CharacterBehaviorConfig | None = behavior_config
+        self.pending_once_story_event: tuple[str, int, str] | None = pending_once_story_event
 
 
 async def _resolve_context_voice_profile(
@@ -130,7 +134,54 @@ def _story_event_meta(event: StoryEventRule) -> dict[str, Any]:
     return meta
 
 
-def _select_and_record_story_event(
+STORY_EVENT_UNLOCK_PREFIX = "story_event:"
+
+
+def extract_seen_story_event_ids(unlocked_dialogues: Sequence[str] | None) -> set[str]:
+    """Extracts persisted once-only story event IDs from ``character_affection.unlocked_dialogues``."""
+    return {
+        item[len(STORY_EVENT_UNLOCK_PREFIX):]
+        for item in (unlocked_dialogues or ())
+        if isinstance(item, str) and item.startswith(STORY_EVENT_UNLOCK_PREFIX)
+    }
+
+
+def _record_story_event_in_memory(user_id: str, profile_id: int, event_id: str) -> None:
+    """Records a seen once-only story event ID in the bounded in-process cache."""
+    if not event_id:
+        return
+    owner_key = (user_id, profile_id)
+    with _SEEN_STORY_EVENTS_LOCK:
+        seen = _SEEN_STORY_EVENTS.get(owner_key)
+        if seen is None:
+            if len(_SEEN_STORY_EVENTS) >= _SEEN_STORY_EVENTS_MAX_OWNERS:
+                _SEEN_STORY_EVENTS.pop(next(iter(_SEEN_STORY_EVENTS)), None)
+            seen = set()
+            _SEEN_STORY_EVENTS[owner_key] = seen
+        if len(seen) < _SEEN_STORY_EVENTS_MAX_PER_OWNER:
+            seen.add(event_id)
+
+
+async def record_story_event_seen(
+    conn: aiosqlite.Connection,
+    user_id: str,
+    profile_id: int,
+    event_id: str,
+) -> None:
+    """Persists a played once-only story event ID to SQLite and updates the in-process cache."""
+    if not event_id:
+        return
+    _record_story_event_in_memory(user_id, profile_id, event_id)
+    await crud.get_or_create_character_affection(conn, user_id=user_id, character_id=profile_id)
+    await crud.unlock_character_dialogues(
+        conn,
+        user_id,
+        profile_id,
+        [f"{STORY_EVENT_UNLOCK_PREFIX}{event_id}"],
+    )
+
+
+def _select_story_event(
     behavior_config: CharacterBehaviorConfig | None,
     *,
     user_id: str,
@@ -138,37 +189,31 @@ def _select_and_record_story_event(
     level: int,
     user_message: str,
     scene_id: str | None,
+    persisted_unlocked: Sequence[str] | None = None,
 ) -> StoryEventRule | None:
-    """Atomically selects at most one story event and records once-only IDs per (user_id, character_id)."""
+    """Selects at most one eligible story event without mutating seen history before turn commit."""
     if behavior_config is None or not behavior_config.story_events:
         return None
     owner_key = (user_id, profile_id)
     with _SEEN_STORY_EVENTS_LOCK:
-        seen = _SEEN_STORY_EVENTS.get(owner_key)
-        event = select_triggered_story_event(
-            behavior_config,
-            level=level,
-            user_message=user_message,
-            scene_id=scene_id,
-            seen_event_ids=seen if seen is not None else (),
-        )
-        if event is not None and event.once:
-            if seen is None:
-                if len(_SEEN_STORY_EVENTS) >= _SEEN_STORY_EVENTS_MAX_OWNERS:
-                    _SEEN_STORY_EVENTS.pop(next(iter(_SEEN_STORY_EVENTS)), None)
-                seen = set()
-                _SEEN_STORY_EVENTS[owner_key] = seen
-            if len(seen) < _SEEN_STORY_EVENTS_MAX_PER_OWNER:
-                seen.add(event.id)
-        return event
+        mem_seen = set(_SEEN_STORY_EVENTS.get(owner_key) or ())
+    seen = mem_seen | extract_seen_story_event_ids(persisted_unlocked)
+    return select_triggered_story_event(
+        behavior_config,
+        level=level,
+        user_message=user_message,
+        scene_id=scene_id,
+        seen_event_ids=seen,
+    )
 
 
 def _resolve_session_scene_id(
     session: Any | None,
     menu: dict[str, Any] | None,
     explicit_scene_id: str | None = None,
+    recent_scene_id: str | None = None,
 ) -> str | None:
-    """Resolves active scene ID from explicit override, session advBackground, or default acting menu scene."""
+    """Resolves active scene ID from explicit override, session advBackground, recent act.scene, or default scene."""
     if isinstance(explicit_scene_id, str) and explicit_scene_id.strip():
         return explicit_scene_id.strip()
 
@@ -190,8 +235,47 @@ def _resolve_session_scene_id(
 
     if not explicit_none and isinstance(menu, dict):
         scenes = menu.get("scenes")
-        if isinstance(scenes, list) and scenes and isinstance(scenes[0], str) and scenes[0].strip():
-            return scenes[0].strip()
+        if isinstance(scenes, list):
+            if isinstance(recent_scene_id, str) and recent_scene_id.strip() in scenes:
+                return recent_scene_id.strip()
+            if scenes and isinstance(scenes[0], str) and scenes[0].strip():
+                return scenes[0].strip()
+    return None
+
+
+async def _resolve_recent_session_scene(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    valid_scenes: set[str],
+) -> str | None:
+    """Finds the latest valid ``act.scene`` from recent assistant messages in auto-background mode."""
+    if not valid_scenes:
+        return None
+    try:
+        recent = await crud.get_recent_messages(conn, session_id=session_id, limit=6)
+    except Exception:
+        return None
+    for msg in reversed(recent):
+        if getattr(msg, "role", None) != "assistant":
+            continue
+        lines = getattr(msg, "lines", None)
+        if not lines:
+            raw_lines = getattr(msg, "lines_json", None)
+            if isinstance(raw_lines, str) and raw_lines.strip():
+                try:
+                    parsed_lines = json.loads(raw_lines)
+                    if isinstance(parsed_lines, list):
+                        lines = parsed_lines
+                except (ValueError, TypeError):
+                    lines = None
+        if not isinstance(lines, list):
+            continue
+        for line in reversed(lines):
+            act = line.get("act") if isinstance(line, dict) else getattr(line, "act", None)
+            if isinstance(act, dict):
+                scene = act.get("scene")
+                if isinstance(scene, str) and scene.strip() in valid_scenes:
+                    return scene.strip()
     return None
 
 
@@ -371,18 +455,21 @@ async def _build_memory_prompt_block(
         block = memory_service.format_memory_prompt_block(recalled_memories, aff_info)
         story_event_line = ""
         if behavior_config is not None and behavior_config.story_events:
-            triggered_story = _select_and_record_story_event(
+            triggered_story = _select_story_event(
                 behavior_config,
                 user_id=user_id,
                 profile_id=profile_id,
                 level=affection.affection_level,
                 user_message=user_prompt,
                 scene_id=scene_id,
+                persisted_unlocked=affection.unlocked_dialogues,
             )
             if triggered_story is not None:
                 story_event_line = _format_story_event_instruction(triggered_story)
                 if story_event_line and turn_meta is not None:
                     turn_meta["story_event"] = _story_event_meta(triggered_story)
+                    if triggered_story.once:
+                        turn_meta["pending_once_story_event"] = (user_id, profile_id, triggered_story.id)
         if story_event_line:
             return f"{block}\n\n{story_event_line}" if block else story_event_line
         return block
@@ -434,11 +521,17 @@ async def build_chat_context(
         )
 
     char_name = character_name or (active_profile.name if active_profile else "Character")
+    unbound_generic = active_profile is None and not (character_name and character_name.strip())
 
     is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
     if is_lookalike:
         scenes = await asyncio.to_thread(_load_available_scenes, None)
         menu = attach_scenes_to_menu(None, scenes)
+        behavior_config = GENERIC_DEFAULT_BEHAVIOR
+    elif unbound_generic:
+        menu = await asyncio.to_thread(_build_acting_menu, None, outfit)
+        scenes = await asyncio.to_thread(_load_available_scenes, None)
+        menu = attach_scenes_to_menu(menu, scenes)
         behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
         menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
@@ -460,7 +553,16 @@ async def build_chat_context(
 
     user_id = session.user_id if session and session.user_id else "default_user"
     profile_id = memory_owner_id(active_profile.id if active_profile else None)
-    active_scene_id = _resolve_session_scene_id(session, menu, explicit_scene_id=scene_id)
+    menu_scenes = set(menu.get("scenes") or ()) if isinstance(menu, dict) else set()
+    recent_scene_id = None
+    if not scene_id and menu_scenes:
+        recent_scene_id = await _resolve_recent_session_scene(conn, session_id, menu_scenes)
+    active_scene_id = _resolve_session_scene_id(
+        session,
+        menu,
+        explicit_scene_id=scene_id,
+        recent_scene_id=recent_scene_id,
+    )
 
     turn_meta: dict[str, Any] = {}
     memory_block = await _build_memory_prompt_block(
@@ -477,19 +579,23 @@ async def build_chat_context(
         try:
             affection = await crud.get_character_affection(conn, user_id=user_id, character_id=profile_id)
             aff_level = affection.affection_level if affection is not None else 1
-            triggered_story = _select_and_record_story_event(
+            persisted_unlocked = affection.unlocked_dialogues if affection is not None else ()
+            triggered_story = _select_story_event(
                 behavior_config,
                 user_id=user_id,
                 profile_id=profile_id,
                 level=aff_level,
                 user_message=user_prompt,
                 scene_id=active_scene_id,
+                persisted_unlocked=persisted_unlocked,
             )
             if triggered_story is not None:
                 story_line = _format_story_event_instruction(triggered_story)
                 if story_line:
                     memory_block = story_line
                     turn_meta["story_event"] = _story_event_meta(triggered_story)
+                    if triggered_story.once:
+                        turn_meta["pending_once_story_event"] = (user_id, profile_id, triggered_story.id)
         except Exception as exc:
             logger.warning("Failed to evaluate story events without memory service: %s", exc)
 
@@ -508,4 +614,10 @@ async def build_chat_context(
             role=raw_messages[0].role,
             content=f"{raw_messages[0].content.rstrip()}\n\n{continuity_hint}",
         )
-    return BuiltContext(raw_messages, menu=menu, story_event=turn_meta.get("story_event"))
+    return BuiltContext(
+        raw_messages,
+        menu=menu,
+        story_event=turn_meta.get("story_event"),
+        behavior_config=behavior_config,
+        pending_once_story_event=turn_meta.get("pending_once_story_event"),
+    )

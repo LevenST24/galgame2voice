@@ -22,12 +22,14 @@ class TurnAffectionSettler:
         character_id: int | None,
         user_text: str,
         character_name: str,
+        behavior_config: Any | None = None,
     ) -> None:
         self.affection_service = affection_service
         self.user_id = user_id
         self.character_id = character_id
         self.user_text = user_text
         self.character_name = character_name
+        self.behavior_config = behavior_config
         # Text of a kept stopped reply whose affection the shielded teardown still has to settle.
         self.held_reply: tuple[str, str] | None = None
 
@@ -39,14 +41,17 @@ class TurnAffectionSettler:
     async def settle(self, assistant_text: str, emotion: str) -> tuple[dict[str, Any], str]:
         """Update affection for a finished reply; returns the payload and the emotion it settled on."""
         try:
-            result = await self.affection_service.handle_turn_affection(
-                user_id=self.user_id,
-                character_id=self.character_id,
-                user_text=self.user_text,
-                assistant_text=assistant_text,
-                explicit_emotion=emotion,
-                character_name=self.character_name,
-            )
+            aff_kwargs: dict[str, Any] = {
+                "user_id": self.user_id,
+                "character_id": self.character_id,
+                "user_text": self.user_text,
+                "assistant_text": assistant_text,
+                "explicit_emotion": emotion,
+                "character_name": self.character_name,
+            }
+            if self.behavior_config is not None:
+                aff_kwargs["behavior"] = self.behavior_config
+            result = await self.affection_service.handle_turn_affection(**aff_kwargs)
             emotion = result.get("emotion", emotion)
         except Exception as aff_err:
             logger.warning("Affection update in stream_chat failed: %s", aff_err)
