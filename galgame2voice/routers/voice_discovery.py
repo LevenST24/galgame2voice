@@ -203,7 +203,7 @@ def _scan_models_sync() -> dict[str, Any]:
         if _is_path_or_subpath_of_any(Path(root_dir), excluded_cache_dirs):
             continue
         try:
-            for root, dirs, filenames in os.walk(root_dir):
+            for root, dirs, filenames in voice_mod.os.walk(root_dir):
                 try:
                     resolved_root: Path | None = Path(root).resolve()
                 except (OSError, ValueError):
@@ -265,12 +265,12 @@ def _scan_models_sync() -> dict[str, Any]:
 async def scan_discovered_models():
     voice_mod = _voice_module()
     now = time.monotonic()
-    generation = _scan_cache.get("generation", 0)
-    cached = _scan_cache.get("result")
+    generation = voice_mod._scan_cache.get("generation", 0)
+    cached = voice_mod._scan_cache.get("result")
     if cached is not None and now - cached[0] < _SCAN_TTL_SECONDS:
         return cached[1]
 
     result = await asyncio.to_thread(voice_mod._scan_models_sync)
-    if _scan_cache.get("generation", 0) == generation:
-        _scan_cache["result"] = (now, result)
+    if voice_mod._scan_cache.get("generation", 0) == generation:
+        voice_mod._scan_cache["result"] = (now, result)
     return result

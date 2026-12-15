@@ -6,6 +6,7 @@ and switching active character models with auto-rollback.
 
 import asyncio
 import logging
+import os as os
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
