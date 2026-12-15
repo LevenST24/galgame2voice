@@ -175,6 +175,7 @@ try:
         resolve_initial_device_and_half,
         sync_runtime_precision,
     )
+    from galgame2voice.utils.hardware import get_gpu_vram_status  # noqa: E402, F401
     from galgame2voice.services.sovits_installation import (  # noqa: E402, F401
         find_engine_python,
         missing_engine_parts,
@@ -522,7 +523,6 @@ def find_gpt_sovits_directory() -> Path | None:
                 return valid_dir
 
     return None
-
 
 from scripts.sovits_launcher import (  # noqa: E402, F401
     _calibrate_precision_after_ready,

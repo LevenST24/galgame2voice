@@ -10,7 +10,6 @@ from galgame2voice.services.engine_supervisor import (
     build_gpt_sovits_env as _build_gpt_sovits_env,
     get_engine_supervisor,
 )
-from galgame2voice.utils.hardware import get_gpu_vram_status
 
 def _run_server():
     from scripts import run_server
@@ -89,7 +88,7 @@ def run_hardware_diagnostics() -> dict[str, Any]:
         nvidia_names = [g for g in gpu_names if any(k in g.lower() for k in ["nvidia", "geforce", "rtx", "gtx"])]
         detected_name = nvidia_names[0] if nvidia_names else (gpu_names[0] if gpu_names else "NVIDIA GPU")
         print(f"      [硬件就绪] 检测到独立显卡: {detected_name} (按厂商名匹配识别，实际推理设备与精度以引擎校准结果为准)")
-        vram_total, vram_free = get_gpu_vram_status()
+        vram_total, vram_free = _run_server().get_gpu_vram_status()
         if vram_total is not None:
             diag["vram_total_gb"] = vram_total
             diag["vram_free_gb"] = vram_free
