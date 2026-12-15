@@ -367,3 +367,38 @@ def test_touch_throttle_hard_cap_prunes_oldest_fresh_entries(tmp_path):
     for i in range(4, 132):
         assert f"k{i}" in mgr._touch_throttle
     assert mgr._throttle_touch("brand_new") is False
+
+
+def test_tts_cache_manager_stays_compact() -> None:
+    svc_dir = Path(__file__).resolve().parents[1] / "galgame2voice" / "services"
+    assert len((svc_dir / "tts_cache_manager.py").read_text(encoding="utf-8").splitlines()) < 950
+    assert len((svc_dir / "tts_cache_key.py").read_text(encoding="utf-8").splitlines()) < 300
+
+
+@pytest.mark.asyncio
+async def test_tts_cache_manager_offloads_mkdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    cache_dir = tmp_path / "missing_cache_dir"
+    db_path = tmp_path / "cache.db"
+    from galgame2voice.database.session import init_db
+    await init_db(db_path)
+
+    event_loop_tid = threading.get_ident()
+    mkdir_tids: list[int] = []
+    orig_mkdir = Path.mkdir
+
+    def spy_mkdir(self, *args, **kwargs):
+        if self == cache_dir:
+            mkdir_tids.append(threading.get_ident())
+        return orig_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", spy_mkdir)
+    mgr = TtsCacheManager(cache_dir=cache_dir, db_path=db_path)
+    try:
+        key, clean, params_hash = mgr.compute_cache_key("テスト")
+        await mgr.put(key, "テスト", clean, 1, params_hash, b"RIFF" + b"\x00" * 44)
+        assert cache_dir.is_dir()
+        assert mkdir_tids and all(tid != event_loop_tid for tid in mkdir_tids)
+    finally:
+        await mgr.aclose()
