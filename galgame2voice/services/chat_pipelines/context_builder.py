@@ -524,9 +524,14 @@ async def build_chat_context(
     unbound_generic = active_profile is None and not (character_name and character_name.strip())
 
     is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
-    if unbound_generic or is_lookalike:
+    if is_lookalike:
         scenes = await asyncio.to_thread(_load_available_scenes, None)
         menu = attach_scenes_to_menu(None, scenes)
+        behavior_config = GENERIC_DEFAULT_BEHAVIOR
+    elif unbound_generic:
+        menu = await asyncio.to_thread(_build_acting_menu, None, outfit)
+        scenes = await asyncio.to_thread(_load_available_scenes, None)
+        menu = attach_scenes_to_menu(menu, scenes)
         behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
         menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
