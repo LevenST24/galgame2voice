@@ -6,6 +6,20 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-15
+### Added
+- 新增 Galgame 对话分支存档（前后端打通）：后端新增 `POST /api/chat/sessions/{session_id}/fork` 与原子事务 `crud.fork_session`（支持可选 `up_to_message_id` 锚点克隆历史消息并自动重映射 `reply_to_message_id`、校验自定义标题并保持数据库 v7 结构零变更）（`#1428`）；前端对话记录（LOG）在每条已持久化角色回复上提供「分支」按钮，点击即可创建并切换至新分支会话，仅保留截至该节点的历史并在刷新后持久化，同时完整保留原会话（`#1429`）。
+- 视觉回归抓取脚本 `scripts/capture_visual_scenes.py`（T12）扩展至 4 视口（`1920x1080`、`1366x768`、`narrow_900x700`、`portrait_390x844`）× 6 场景（新增 `title` 首页场景）共 24 图自动化抓取与 DOM 防重叠布局审计（新增首页摘录/最近会话及错误条/快捷菜单防重叠断言）（`#1430`）。
+
+### Changed
+- 模块化拆分 `frontend/src/adv/line_player.js`（1,214 行精简至 878 行），抽出音频播放与预取生命周期子模块 `frontend/src/adv/line_player_audio.js`；至此仓库中前后端全部非入口模块均控制在 1,000 行以内（`#1429`）。
+
+### Fixed
+- 限制通知条并发可见上限（`MAX_VISIBLE_TOASTS = 2`，`frontend/src/ui.js`）：连续触发多条提示时优先淘汰最早的普通提示并保留带操作按钮的交互提示，避免窄屏设置中心顶部标题与表单被多条通知遮挡（`#1429`）。
+- 修复竖屏移动端（390×844）错误提示条 `.adv-error-wrap` 与语音状态条 `.adv-voice-display` 和底部快捷菜单 `.adv-quick-menu` 重叠及裁切问题，重建静态资源后 CSS 体积控制在 84,630 B（`#1430`）。
+- 修复 `tests/test_turn_reply_roundtrip.py` 中首句高优先级（`_priority=0`）绕过清理暂停屏障导致的偶发 CI 竞态，并为 `GET /api/chat/turn-reply` 增加 50 ms SQLite `busy_timeout` 消除短暂 WAL 锁导致的误报 `unavailable`（`#1428`）。
+- 修复 `tests/test_home_layout_browser.py` 在 `--virtual-time-budget=5000` 下因嵌套 `@import './title.css'` 尚未加载完成导致的偶发假阳性，并提升 `scripts/smoke_windows_ui.py::make_cdp_client` WebSocket 帧上限至 32 MiB 以避免 1080p 截图触发 `1009 (message too big)` 断连（`#1430`）。
+
 ## [3.10.0] - 2026-12-15
 ### Added
 - 新增会话标题重命名接口与行内编辑能力：后端新增 `PATCH /api/chat/sessions/{session_id}` 与 `crud.rename_session`（严格校验 1–120 字符并保持数据库 v7 结构零变更，支持 200/404/422 语义）；前端会话抽屉新增行内「重命名」编辑（支持回车确认、Esc 取消、空白标题回退及持久化同步）（`#1424`、`#1426`）。
@@ -723,7 +737,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.10.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.11.0...HEAD
+[3.11.0]: https://github.com/LevenST24/galgame2voice/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/LevenST24/galgame2voice/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/LevenST24/galgame2voice/compare/v3.7.0...v3.8.0
