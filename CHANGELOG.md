@@ -5,10 +5,11 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.11.1] - 2026-12-16
 ### Changed
 - 首句较长时不再拆成两段分别合成：舞台要等整句语音合成完才开播，拆分只会让第一句更晚出声、中间还有接缝（`#1434`）。
 - 模块化拆分三个较大的后端文件，行为不变：`japanese_phonetics.py`（1,120 行精简至 733 行，抽出 `stage_direction_emotion.py` 与 `japanese_tts_readings.py`）（`#1437`）、`memory_service.py`（1,094 行精简至 571 行，抽出 `memory_heuristics.py`）（`#1438`）、`tts_cache_manager.py`（1,087 行精简至 913 行，抽出 `tts_cache_key.py`，缓存目录改在工作线程里创建）（`#1439`）。
-
 ### Fixed
 - 没有绑定角色的对话不再按内置的「四季夏目」行为包结算好感、触发彩蛋和里程碑；同名的自定义音色也不再借用同名角色包的行为配置（`#1432`）。
 - 只触发一次的剧情事件改为在回复真正保留之后才记录，并写入数据库：生成失败或中途停止的回合不再白白消耗掉事件，重启程序或导入备份后也不会重播（`#1432`）。
@@ -751,7 +752,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.11.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.11.1...HEAD
+[3.11.1]: https://github.com/LevenST24/galgame2voice/compare/v3.11.0...v3.11.1
 [3.11.0]: https://github.com/LevenST24/galgame2voice/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/LevenST24/galgame2voice/compare/v3.9.0...v3.10.0
 [3.9.0]: https://github.com/LevenST24/galgame2voice/compare/v3.8.0...v3.9.0
