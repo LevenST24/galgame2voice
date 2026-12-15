@@ -86,3 +86,20 @@ export function renameSession(sessionId, title) {
     body: JSON.stringify({ title: String(title ?? '').trim() }),
   });
 }
+
+/**
+ * Forks an existing chat session into a new branch (`POST /api/chat/sessions/{id}/fork`).
+ * @param {string} sessionId
+ * @param {{ upToMessageId?: number | null, title?: string | null }} [options]
+ */
+export function forkSession(sessionId, { upToMessageId = null, title = null } = {}) {
+  /** @type {Record<string, any>} */
+  const payload = {};
+  if (Number.isInteger(upToMessageId) && /** @type {number} */ (upToMessageId) > 0) {
+    payload.up_to_message_id = upToMessageId;
+  }
+  if (typeof title === 'string' && title.trim()) {
+    payload.title = title.trim();
+  }
+  return requestJson(`/api/chat/sessions/${encodeURIComponent(sessionId)}/fork`, post(payload));
+}

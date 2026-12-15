@@ -620,6 +620,7 @@ export function mountAdv(dom, deps) {
       onSettings: openErrorSettings,
       onClose: closeLog,
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
+      onForkFromMessage: deps.onForkFromMessage,
       onToast: (message, type) => showToast(message, type || 'info'),
     });
     backlogRenderKey = computeBacklogRenderKey();

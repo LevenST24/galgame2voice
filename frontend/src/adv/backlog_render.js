@@ -295,6 +295,45 @@ export function createFavoriteButton(favKey, ctx) {
   return favBtn;
 }
 
+/** @param {any} msg @returns {number | null} */
+export function extractPersistedMessageId(msg) {
+  if (!msg || msg.failed) return null;
+  if (Number.isSafeInteger(msg.serverMessageId) && msg.serverMessageId > 0) return msg.serverMessageId;
+  const match = typeof msg.id === 'string' ? /^m_(\d+)$/.exec(msg.id) : null;
+  if (match) {
+    const id = Number(match[1]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
+  }
+  return null;
+}
+
+/**
+ * Creates a compact "branch from here" button for a persisted LOG entry.
+ * @param {any} msg
+ * @param {any} ctx
+ */
+export function createForkButton(msg, ctx) {
+  const { doc, deps, state } = ctx;
+  const messageId = extractPersistedMessageId(msg);
+  if (!deps.onForkFromMessage || !messageId) return null;
+  const forkBtn = doc.createElement('button');
+  forkBtn.type = 'button';
+  forkBtn.className = 'adv-log-fork';
+  forkBtn.textContent = '分支';
+  forkBtn.title = '从此处创建分支会话';
+  forkBtn.setAttribute('aria-label', '从此处创建分支会话');
+  forkBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (state.destroyed || forkBtn.disabled) return;
+    const sessionId = deps.getSession?.()?.id;
+    if (!sessionId) return;
+    forkBtn.disabled = true;
+    deps.onClose?.();
+    Promise.resolve(deps.onForkFromMessage({ sessionId, messageId, msg })).catch(() => {});
+  };
+  return forkBtn;
+}
+
 /**
  * Renders a structured assistant line entry.
  * @param {any} line
@@ -432,9 +471,12 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
     ja: line.ja,
   });
   const favBtn = createFavoriteButton(favKey, ctx);
+  const isLastLine = !Array.isArray(msg.lines) || msg.lines[msg.lines.length - 1] === line;
+  const forkBtn = isLastLine ? createForkButton(msg, ctx) : null;
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
+  if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
     rightControls.appendChild(regenerateBtn);
@@ -645,9 +687,11 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
     ja: msg.japanese,
   });
   const favBtn = createFavoriteButton(favKey, ctx);
+  const forkBtn = createForkButton(msg, ctx);
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
+  if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
     rightControls.appendChild(regenerateBtn);

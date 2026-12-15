@@ -120,6 +120,76 @@ export function createSessionRenamer({ getSession, saveState, onUpdated, onRever
   };
 }
 
+/**
+ * Forks a persisted session via `POST /api/chat/sessions/{id}/fork`.
+ * @param {string} id
+ * @param {{ upToMessageId?: number | null, title?: string | null }} [options]
+ */
+export function forkPersistedSession(id, { upToMessageId = null, title = null } = {}) {
+  if (importing.has(id)) {
+    return Promise.reject(new Error('该对话正在导入中，请稍后重试。'));
+  }
+  if (deletions.has(id) || deleted.has(id)) {
+    return Promise.reject(new Error('该对话正在删除或已删除，无法创建分支。'));
+  }
+  /** @type {Record<string, any>} */
+  const payload = {};
+  if (Number.isInteger(upToMessageId) && /** @type {number} */ (upToMessageId) > 0) {
+    payload.up_to_message_id = upToMessageId;
+  }
+  if (typeof title === 'string' && title.trim()) {
+    payload.title = wellFormed(title.trim());
+  }
+  const options = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  };
+  const pending = writes.get(id);
+  const run = () => requestJson(`/api/chat/sessions/${encodeURIComponent(id)}/fork`, options);
+  return pending ? pending.catch(() => {}).then(run) : run();
+}
+
+/**
+ * Creates a guarded UI fork handler that branches a session, inserts it locally,
+ * switches into it, and synchronizes the stage to the forked anchor message.
+ * @param {{
+ *   insertSession: (backendSession: any) => any,
+ *   switchSession: (id: string, opts?: { focusInput?: boolean }) => Promise<any>,
+ *   showHistoryMessage?: (hit: any) => void,
+ *   showToast: (msg: string, type?: string) => void,
+ * }} deps
+ */
+export function createSessionForker({ insertSession, switchSession, showHistoryMessage, showToast }) {
+  let forking = false;
+  /** @param {{ sessionId?: string, messageId?: number | null, title?: string | null }} [opts] */
+  return async function forkFromMessage({ sessionId, messageId = null, title = null } = {}) {
+    if (!sessionId || forking) return null;
+    if (isSessionDeleting(sessionId) || isSessionImporting(sessionId)) {
+      if (isSessionImporting(sessionId)) showToast('该对话正在导入中，请稍后重试。', 'info');
+      return null;
+    }
+    forking = true;
+    try {
+      const result = await forkPersistedSession(sessionId, { upToMessageId: messageId, title });
+      const created = result?.session;
+      if (!created?.id) throw new Error('服务端未返回分支会话信息');
+      const localSess = insertSession(created);
+      await switchSession(created.id, { focusInput: false });
+      const mappedId = messageId != null ? result?.message_id_map?.[String(messageId)] ?? result?.message_id_map?.[messageId] : null;
+      if (mappedId) showHistoryMessage?.({ message_id: Number(mappedId) });
+      else showHistoryMessage?.(null);
+      showToast(`已创建分支会话「${localSess?.title || created.title || '新分支'}」`, 'success');
+      return result;
+    } catch (error) {
+      showToast(`创建分支失败：${error?.message || error}`, 'error');
+      return null;
+    } finally {
+      forking = false;
+    }
+  };
+}
+
 export function deletePersistedSession(id) {
   if (importing.has(id)) {
     return Promise.reject(new Error('该对话正在导入中，请稍后重试。'));

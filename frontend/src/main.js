@@ -35,7 +35,7 @@ import { createSettingsCenter } from './controllers/settings_center.js';
 import { createBehaviorSettings } from './controllers/behavior_settings.js';
 import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
-import { persistSession, createSessionRenamer, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
+import { persistSession, createSessionRenamer, createSessionForker, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
   reserveSessionImport, forgetDeletedSessions } from './session_api.js';
 import { serverTimestamp, pickSettings } from './session_data.js';
 import { mapBackendMessage, hasServerChatMessages, isManagedEngineUrl, retainLocalOnlyMessages, sessionFromBackend,
@@ -406,6 +406,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         onHome: () => returnHome(),
         onNewSession: newChat,
         onJumpSession: async (sessionId, hit = null) => Boolean(sessionId && await switchSession(sessionId, { focusInput: false }) !== false && state.activeId === sessionId && (advApp?.showHistoryMessage?.(hit), true)),
+        onForkFromMessage: handleForkSession,
         loadOlderHistory: session => loadOlderSessionHistory(session),
         playUserVoice,
         regenerateLineAudio,
@@ -626,6 +627,10 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   }
 
   const handleRename = createSessionRenamer({ getSession, saveState, onRevert: renderSidebar, showToast, onUpdated: () => { fullRender(); advApp?.update?.(); } });
+  const handleForkSession = createSessionForker({
+    insertSession: (s) => { const local = sessionFromBackend(s); state.sessions.unshift(local); saveState(); return local; },
+    switchSession, showHistoryMessage: hit => advApp?.showHistoryMessage?.(hit), showToast,
+  });
 
   async function handleDelete(id) {
     if (isSessionDeleting(id) || isSessionImporting(id)) {

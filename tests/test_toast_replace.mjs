@@ -55,3 +55,23 @@ test('showing the same notice again keeps one node and refreshes its timer', (t)
   t.mock.timers.tick(400);
   assert.equal(first.classList.contains('leaving'), true);
 });
+
+test('burst of three plain notices caps simultaneous visible toasts at two', (t) => {
+  const root = mount(t);
+  showToast('第一条提示', 'info');
+  t.mock.timers.tick(100);
+  showToast('第二条提示', 'success');
+  t.mock.timers.tick(100);
+  showToast('第三条提示', 'success');
+  assert.deepEqual(messages(root), ['第二条提示', '第三条提示']);
+});
+
+test('toast cap evicts plain notices before action toasts', (t) => {
+  const root = mount(t);
+  showToast('需要操作', 'error', { actionLabel: '去设置', onAction() {} });
+  t.mock.timers.tick(100);
+  showToast('普通提示A', 'info');
+  t.mock.timers.tick(100);
+  showToast('普通提示B', 'success');
+  assert.deepEqual(messages(root), ['需要操作', '普通提示B']);
+});
