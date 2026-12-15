@@ -235,3 +235,53 @@ async def test_search_validation_errors_return_422(search_env, params):
     client = search_env["client"]
     resp = await client.get("/api/chat/search", params=params)
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_search_ignores_json_metadata_keys_and_tolerates_corrupt_lines_json(
+    tmp_path,
+) -> None:
+    """P1-4: Searching JSON keys/values like 'audio', 'status', 'skipped', 'gentle' must not match metadata."""
+    import json
+
+    db_path = tmp_path / "search_json.db"
+    await init_db(db_path)
+    async with get_db(db_path) as conn:
+        await crud.upsert_session(conn, session_id="s_meta", title="元数据测试")
+        await crud.add_message(
+            conn,
+            MessageCreate(
+                session_id="s_meta",
+                role="assistant",
+                content_chinese="今天天气真好。",
+                content_japanese="今日はいい天気ですね。",
+                lines_json=json.dumps(
+                    [
+                        {
+                            "index": 0,
+                            "zh": "今天天气真好。",
+                            "ja": "今日はいい天気ですね。",
+                            "emotion": "gentle",
+                            "act": {"face": "smile"},
+                            "audio": {"status": "skipped", "chunks": []},
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+            ),
+        )
+        # Corrupt lines_json row must not break json_each via OperationalError
+        await conn.execute(
+            "INSERT INTO messages (session_id, role, content_chinese, lines_json) VALUES (?, ?, ?, ?)",
+            ("s_meta", "assistant", "损坏记录", "{corrupt_json"),
+        )
+        await conn.commit()
+
+        for meta_term in ("audio", "status", "skipped", "gentle", "chunks", "face"):
+            res = await crud.search_messages(conn, meta_term)
+            assert res["total"] == 0, f"Metadata term {meta_term!r} should not match"
+
+        hit_zh = await crud.search_messages(conn, "天气真好")
+        assert hit_zh["total"] == 1
+        hit_ja = await crud.search_messages(conn, "いい天気")
+        assert hit_ja["total"] == 1

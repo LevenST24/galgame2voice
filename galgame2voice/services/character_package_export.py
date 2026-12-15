@@ -31,8 +31,8 @@ from galgame2voice.text_encoding import decode_text
 
 logger = logging.getLogger("galgame2voice.services.character_package_export")
 
-MAX_EXPORT_FILES = 500
-MAX_EXPORT_UNCOMPRESSED_BYTES = 256 * 1024 * 1024  # 256 MiB
+MAX_EXPORT_FILES = 50_000
+MAX_EXPORT_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB (matches import ceiling)
 EXPORT_READ_CHUNK_BYTES = 64 * 1024  # 64 KiB
 _DETERMINISTIC_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 
@@ -253,12 +253,20 @@ def _validate_pack_root(pack_folder: Path, characters_dir: Path) -> Path:
 
 
 def _load_existing_manifest(pack_root: Path) -> dict[str, Any]:
-    """Reads and parses root ``manifest.json`` from ``pack_root`` if present and safe."""
-    manifest_path = pack_root / "manifest.json"
+    """Reads and parses root ``manifest.json`` (case-insensitive) from ``pack_root`` if present and safe."""
+    manifest_path: Path | None = None
+    exact = pack_root / "manifest.json"
+    if exact.exists() or exact.is_symlink():
+        manifest_path = exact
+    else:
+        for entry in sorted(pack_root.iterdir(), key=lambda p: p.name.lower()):
+            if entry.name.lower() == "manifest.json":
+                manifest_path = entry
+                break
+    if manifest_path is None:
+        return {}
     if manifest_path.is_symlink():
         raise CharacterExportUnsafePackError("manifest.json 不能是符号链接")
-    if not manifest_path.exists():
-        return {}
     try:
         resolved = manifest_path.resolve()
     except OSError as exc:
@@ -296,6 +304,8 @@ def _build_normalized_manifest(
     profile: Any,
     existing: dict[str, Any],
     pack_root: Path | None,
+    *,
+    include_assets: bool = True,
 ) -> dict[str, Any]:
     """Merges on-disk pack manifest with DB profile metadata into a clean re-importable manifest."""
     manifest: dict[str, Any] = dict(existing)
@@ -330,12 +340,33 @@ def _build_normalized_manifest(
         manifest["system_prompt"] = fallback_prompt
 
     for weight_key in ("gpt_weights", "sovits_weights"):
-        if weight_key in manifest and manifest[weight_key] is not None:
+        if not include_assets:
+            manifest.pop(weight_key, None)
+        elif weight_key in manifest and manifest[weight_key] is not None:
             normalized = _normalize_relative_asset_ref(manifest[weight_key], pack_root)
             if normalized is not None:
                 manifest[weight_key] = normalized
             else:
                 manifest.pop(weight_key, None)
+
+    if not include_assets:
+        manifest.pop("portrait", None)
+    elif isinstance(manifest.get("portrait"), str):
+        norm_portrait = _normalize_relative_asset_ref(manifest["portrait"], pack_root)
+        if norm_portrait is not None:
+            manifest["portrait"] = norm_portrait
+        else:
+            manifest.pop("portrait", None)
+    elif isinstance(manifest.get("portrait"), dict):
+        cleaned_portrait: dict[str, Any] = {}
+        for pk, pv in manifest["portrait"].items():
+            if isinstance(pv, str) and (Path(pv).is_absolute() or "/" in pv or "\\" in pv):
+                norm_pv = _normalize_relative_asset_ref(pv, pack_root)
+                if norm_pv is not None:
+                    cleaned_portrait[pk] = norm_pv
+            else:
+                cleaned_portrait[pk] = pv
+        manifest["portrait"] = cleaned_portrait
 
     raw_emotions = manifest.get("emotions")
     normalized_emotions: dict[str, Any] = {}
@@ -344,9 +375,14 @@ def _build_normalized_manifest(
             if not isinstance(emo_key, str) or not isinstance(emo_val, dict):
                 continue
             emo_copy = dict(emo_val)
-            audio_ref = _normalize_relative_asset_ref(emo_copy.get("audio"), pack_root)
-            if audio_ref is not None:
-                emo_copy["audio"] = audio_ref
+            if not include_assets:
+                emo_copy.pop("audio", None)
+            else:
+                audio_ref = _normalize_relative_asset_ref(emo_copy.get("audio"), pack_root)
+                if audio_ref is not None:
+                    emo_copy["audio"] = audio_ref
+                else:
+                    emo_copy.pop("audio", None)
             normalized_emotions[emo_key] = emo_copy
     manifest["emotions"] = normalized_emotions
 
@@ -462,7 +498,9 @@ def _build_export_zip_sync(
         pack_root = _validate_pack_root(pack_folder, characters_dir)
 
     existing_manifest = _load_existing_manifest(pack_root) if pack_root is not None else {}
-    manifest_dict = _build_normalized_manifest(profile, existing_manifest, pack_root)
+    manifest_dict = _build_normalized_manifest(
+        profile, existing_manifest, pack_root, include_assets=include_assets
+    )
     manifest_bytes = (json.dumps(manifest_dict, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
     behavior_bytes = _load_validated_behavior_bytes(pack_root) if pack_root is not None else None
