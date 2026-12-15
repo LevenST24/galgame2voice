@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 from galgame2voice.config import get_settings
-from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.character_identity import (
     AmbiguousProfileName,
     CharacterIndex,
@@ -186,7 +184,7 @@ def resolve_package_profile_defaults(pkg: CharacterPackage) -> dict[str, Any]:
         "system_prompt": system_prompt,
     }
 
-def _build_profile_updates(
+def build_profile_updates(
     cls,
     existing_row: Any,
     pkg: CharacterPackage,
@@ -321,7 +319,7 @@ def resolve_profile_reference(
             pass
     return None
 
-async def _update_existing_profile(
+async def update_existing_profile(
     cls,
     conn: aiosqlite.Connection,
     existing_row: Any,

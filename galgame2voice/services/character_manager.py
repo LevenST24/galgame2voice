@@ -22,6 +22,7 @@ from galgame2voice.schemas.character_manifest import (
     CharacterManifest,
     EmotionConfig,
     VoiceParamsConfig,
+    clean_character_work,
     emotion_audio_duration_error,
     emotion_audio_missing_error,
     emotion_audio_unreadable_error,
@@ -35,11 +36,10 @@ from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MIN_SECONDS,
     REFERENCE_AUDIO_MAX_SECONDS,
 )
-from galgame2voice.utils.path_guard import to_project_relative_path
 from galgame2voice.text_encoding import decode_text
 from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_db_sync import (
-    DELETED_PROFILE_ID_FILE,
+    DELETED_PROFILE_ID_FILE as DELETED_PROFILE_ID_FILE,
     iter_default_emotion_candidates as _iter_default_emotion_candidates,
     resolve_package_profile_defaults,
     resolve_profile_reference,
