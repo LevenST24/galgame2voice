@@ -89,14 +89,17 @@ export function showToast(message, type = 'info', options = null) {
 const DELETE_CONFIRM_MS = 5000;
 let disarmPending = () => {};
 
-export function renderSessionList(container, { sessions, activeId, onSelect, onDelete }) {
+const MAX_SESSION_TITLE_LEN = 120;
+
+export function renderSessionList(container, { sessions, activeId, onSelect, onDelete, onRename }) {
   disarmPending();
   // The redraw removes the focused row, and focus would fall to <body>, out of reach of
-  // the drawer's Esc and Tab. Put it back on the same row (or its 删除), else a neighbour.
+  // the drawer's Esc and Tab. Put it back on the same row (or its 删除/重命名), else a neighbour.
   const focused = /** @type {HTMLElement | null} */ (document.activeElement);
   const focusedId = focused && container.contains(focused)
     ? /** @type {HTMLElement | null} */ (focused?.closest('.session-item'))?.dataset.id : undefined;
   const focusedOnDelete = Boolean(focused?.classList.contains('si-del'));
+  const focusedOnRename = Boolean(focused?.classList.contains('si-rename'));
   const oldIds = focusedId ? [...container.querySelectorAll('.session-item')].map(item => item.dataset.id) : [];
   container.innerHTML = '';
   const frag = document.createDocumentFragment();
@@ -125,17 +128,71 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
           <span class="si-preview"></span>
         </div>
       </div>
-      <button class="si-del" title="删除对话" aria-label="删除对话">
-        <svg class="icon"><use href="#i-trash"></use></svg>
-      </button>`;
-    /** @type {HTMLElement} */ (item.querySelector('.si-title')).textContent = s.title;
-    /** @type {HTMLElement} */ (item.querySelector('.si-title')).title = s.title;
+      <div class="si-actions">
+        ${onRename ? '<button type="button" class="si-rename" title="重命名对话" aria-label="重命名对话">重命名</button>' : ''}
+        <button type="button" class="si-del" title="删除对话" aria-label="删除对话">
+          <svg class="icon"><use href="#i-trash"></use></svg>
+        </button>
+      </div>`;
+    const titleEl = /** @type {HTMLElement} */ (item.querySelector('.si-title'));
+    titleEl.textContent = s.title;
+    titleEl.title = s.title;
     /** @type {HTMLElement} */ (item.querySelector('.si-preview')).textContent = preview;
 
-    item.addEventListener('click', () => onSelect(s.id));
+    item.addEventListener('click', () => {
+      if (titleEl.querySelector('.si-rename-input')) return;
+      onSelect(s.id);
+    });
     item.addEventListener('keydown', (e) => {
       if (e.target === item && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(s.id); }
     });
+    const renameBtn = /** @type {HTMLButtonElement | null} */ (item.querySelector('.si-rename'));
+    if (renameBtn && onRename) {
+      renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        disarmPending();
+        if (titleEl.querySelector('.si-rename-input')) return;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'si-rename-input';
+        input.maxLength = MAX_SESSION_TITLE_LEN;
+        input.value = s.title;
+        input.setAttribute('aria-label', '输入新的对话标题');
+        titleEl.textContent = '';
+        titleEl.appendChild(input);
+        let settled = false;
+        const restore = () => {
+          titleEl.textContent = s.title;
+          titleEl.title = s.title;
+        };
+        const commit = () => {
+          if (settled) return;
+          settled = true;
+          const next = input.value.trim();
+          if (!next || next === s.title) {
+            restore();
+            return;
+          }
+          if (next.length > MAX_SESSION_TITLE_LEN) {
+            showToast(`标题不能超过 ${MAX_SESSION_TITLE_LEN} 个字符`, 'error');
+            restore();
+            return;
+          }
+          titleEl.textContent = next;
+          titleEl.title = next;
+          onRename(s.id, next);
+        };
+        input.addEventListener('click', ev => ev.stopPropagation());
+        input.addEventListener('keydown', (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
+          else if (ev.key === 'Escape') { ev.preventDefault(); settled = true; restore(); renameBtn.focus(); }
+        });
+        input.addEventListener('blur', commit);
+        input.focus();
+        input.select?.();
+      });
+    }
     const del = /** @type {HTMLButtonElement} */ (item.querySelector('.si-del'));
     del.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -168,7 +225,9 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
   const at = oldIds.indexOf(focusedId);
   const same = rows.get(focusedId);
   const near = [...oldIds.slice(at + 1), ...oldIds.slice(0, at).reverse()].find(id => rows.has(id));
-  const target = same ? (focusedOnDelete ? same.querySelector('.si-del') : same) : rows.get(near);
+  const target = same
+    ? (focusedOnDelete ? same.querySelector('.si-del') : focusedOnRename ? same.querySelector('.si-rename') : same)
+    : rows.get(near);
   /** @type {HTMLElement | null | undefined} */ (target
     || container.closest('[role="dialog"]')?.querySelector('button, [tabindex]'))?.focus();
 }

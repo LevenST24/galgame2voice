@@ -161,8 +161,7 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.isComposing || event.keyCode === 229) {
       return false;
     }
-    const target = event.target ?? getDoc()?.activeElement ?? null;
-    if (isTypingElement(target)) return false;
+    if (isTypingElement(event.target) || isTypingElement(getDoc()?.activeElement)) return false;
     const key = typeof event.key === 'string' ? event.key : '';
     if (key.length !== 1 || key < '1' || key > '4') return false;
     const index = Number(key) - 1;

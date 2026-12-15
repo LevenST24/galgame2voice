@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { searchChatMessages } from '../frontend/src/api.js';
 import { createBacklog } from '../frontend/src/adv/backlog.js';
+import { mountAdv } from '../frontend/src/adv/adv_app.js';
 import { GLOBAL_SEARCH_DEBOUNCE_MS, GLOBAL_SEARCH_EMPTY_PROMPT } from '../frontend/src/adv/backlog_global_search.js';
 import { DEFAULT_SESSION_SETTINGS } from '../frontend/src/store.js';
-import { fakeDocument } from './helpers/adv_dom.mjs';
+import { fakeClock, fakeDocument } from './helpers/adv_dom.mjs';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -254,4 +255,45 @@ test('global search renders friendly empty and error states', async (t) => {
   t.mock.timers.tick(GLOBAL_SEARCH_DEBOUNCE_MS);
   await flush();
   assert.match(log.listElement.querySelector('.adv-log-empty')?.textContent || '', /搜索失败：服务暂时不可用/);
+});
+
+test('advApp.showHistoryMessage renders matched hit or latest message on stage textbox with input closed', (t) => {
+  const doc = fakeDocument();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = prevDoc; });
+
+  const sessionA = {
+    id: 's_a',
+    title: '星海灯塔',
+    settings: { ...DEFAULT_SESSION_SETTINGS, advTextIntervalMs: 0 },
+    messages: [
+      { id: 'm_1', role: 'user', content: '你还记得星海灯塔约定吗？' },
+      { id: 'm_2', role: 'assistant', content: '那晚我们在星海灯塔约定，以后每年夏天都要回来看看。', lines: [{ index: 0, zh: '那晚我们在星海灯塔约定，以后每年夏天都要回来看看。', ja: 'あの夜、灯台で約束したよね。' }] },
+    ],
+  };
+  const root = doc.createElement('div');
+  doc.body.appendChild(root);
+  const app = mountAdv({ root }, {
+    controller: { busy: false, on: () => () => {}, send: () => true, canRetry: () => false, stop() {} },
+    audio: { playLine: async () => 'ended', stopLine() {} },
+    clock: fakeClock(),
+    getSession: () => sessionA,
+    voiceEnabled: () => false,
+    getCharacter: () => ({ id: 1, name: '夏目' }),
+    raf: () => 1,
+    cancelRaf() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    viewport: doc.createElement('div'),
+  });
+  t.after(() => app.unmount());
+
+  // Jumping to matched assistant message displays it on stage with player input closed
+  assert.equal(app.showHistoryMessage({ message_id: 'm_2', role: 'assistant', snippet: '星海灯塔约定' }), true);
+  assert.match(app.stage.stage.querySelector('.adv-primary-text')?.textContent || '', /星海灯塔约定/);
+  assert.equal(app.stage.stage.querySelector('.adv-player-input-wrap')?.classList.contains('is-hidden'), true);
+
+  // Fallback when hit has no matching id renders latest message
+  assert.equal(app.showHistoryMessage({ message_id: 'm_999' }), true);
+  assert.match(app.stage.stage.querySelector('.adv-primary-text')?.textContent || '', /星海灯塔约定/);
 });
