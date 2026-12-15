@@ -818,3 +818,21 @@ def test_punctuated_or_emphasized_look_cues_stay_voiced(text, spoken):
 ])
 def test_particle_after_kanji_is_not_treated_as_okurigana_furigana(text, spoken):
     assert normalize_japanese_for_tts(text) == spoken
+
+
+def test_japanese_phonetics_modules_stay_compact_and_decoupled() -> None:
+    import ast
+    from pathlib import Path
+
+    utils_dir = Path(__file__).resolve().parents[1] / "galgame2voice" / "utils"
+    for name in ("japanese_phonetics.py", "stage_direction_emotion.py", "japanese_tts_readings.py"):
+        path = utils_dir / name
+        src = path.read_text(encoding="utf-8")
+        assert len(src.splitlines()) < 800, f"{name} exceeds 800 LOC"
+        tree = ast.parse(src, filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith(("galgame2voice.services", "galgame2voice.routers"))
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(("galgame2voice.services", "galgame2voice.routers"))
