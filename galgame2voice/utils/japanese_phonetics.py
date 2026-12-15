@@ -5,6 +5,41 @@ and parses inline Japanese furigana brackets before sending text to GPT-SoVITS.
 """
 
 import re
+
+from .stage_direction_emotion import (
+    _ASCII_STAGE_CUE_PATTERNS,  # noqa: F401
+    _CLAUSE_START_KEYWORDS,  # noqa: F401
+    _JA_NEGATION_SUFFIXES,  # noqa: F401
+    _JA_PROHIBITIVE_VERBS,  # noqa: F401
+    _KEYWORD_EXCLUDED_PREFIXES,  # noqa: F401
+    _KEYWORD_EXCLUDED_SUFFIXES,  # noqa: F401
+    _NOT_BETSUNI,  # noqa: F401
+    _RE_EN_TAG_NEGATION,  # noqa: F401
+    _RE_JA_PROHIBITIVE,  # noqa: F401
+    _RE_NEGATED_TAIL,  # noqa: F401
+    _STANDALONE_KEYWORDS,  # noqa: F401
+    compile_ascii_emotion_pattern,  # noqa: F401
+    has_affirmed_keyword,  # noqa: F401
+    infer_stage_cue_emotion,  # noqa: F401
+    is_negated_tag,  # noqa: F401
+)
+from .japanese_tts_readings import (
+    _INLINE_READING,  # noqa: F401
+    _OKURIGANA_PARTICLES,  # noqa: F401
+    _RE_UNSPOKEN_DECORATION,  # noqa: F401
+    _UNSPOKEN_DECORATION_UNIT,  # noqa: F401
+    _WORD_TRAILING_MARKS,  # noqa: F401
+    GALGAME_PHONETIC_REPLACEMENTS,  # noqa: F401
+    INLINE_FURIGANA_PATTERN,  # noqa: F401
+    INLINE_OKURIGANA_FURIGANA_PATTERN,  # noqa: F401
+    INLINE_RUBY_PATTERN,  # noqa: F401
+    _drop_unspoken_decoration,  # noqa: F401
+    normalize_galgame_names_and_readings,  # noqa: F401
+    normalize_japanese_furigana,  # noqa: F401
+)
+
+
+
 import unicodedata
 
 from galgame2voice.utils.japanese_marks import drop_quote_marks, read_middle_dots, read_wave_dash
@@ -629,437 +664,17 @@ def clean_japanese_parentheses(text: str, max_passes: int = 5) -> str:
     return cleaned.strip()
 
 
-# ============================================================================
-# Pure Emotion Tag & Keyword Negation Helpers (shared with emotion_classifier)
-# ============================================================================
-
-# A keyword right after a negator says the opposite: 不开心 / 别难过 / 一点也不高兴.
-# Exclude 特别 ("especially") from 别, allow degree modifiers like 不是太 / 不是特别,
-# and handle standalone 不是 / 并不是 without treating the question 是不是 as negation.
-# Comforting lines tell the other person not to feel it: 不用难过 / 用不着生气 / 没什么好抱歉的,
-# or not to say it: 别说对不起 / 不用说什么抱歉.
-_RE_NEGATED_TAIL = re.compile(
-    r"(?:(?:不|不要|不用|不必|不准|不许|用不着|犯不着|没必要|何必|没什么好|有什么好|没|没有|(?<!特)别再?|并不)"
-    r"(?:太|很|那么|怎么|是很|是太|是特别|特别|再)?(?:说什么|说)?|(?<!是)并?不是)$"
-)
-# Japanese negates after the stem: 嬉しくない / 恥ずかしくない / 悲しまないで / 怒ってない,
-# the tsundere 嬉しくなんかない / 嬉しくもない, and 泣くもんか ("I won't cry").
-_JA_NEGATION_SUFFIXES = (
-    "くない", "くなかった", "くなく", "くありません", "くなんか", "くなんて", "くもない",
-    "しくない", "しくなかった", "しくなく", "しくありません", "しくなんか", "しくなんて", "しくもない",
-    "まない", "らない", "わない", "ってない", "っていない", "もんか", "ものか",
-)
-# 笑 alone reads as happy, but 苦笑 / 冷笑 / 嘲笑 / 可笑 / 取笑 / 说笑 / 耻笑 / 开玩笑 do not, and 微笑 belongs to gentle.
-# 怒 alone must not bypass negation on 愤怒 / 恼怒 (which are already listed in angry).
-# 好开心 / 好棒 must not split 没什么好 / 有什么好 and bypass negation.
-_NOT_BETSUNI = ("特", "格", "個", "区", "性", "差", "選", "判", "識", "分")
-# A verb said with the prohibitive な tells the other person not to: 泣くな / 笑うなよ / 怒るなって.
-# Only dictionary-form verbs take it, so 寂しいな / 嬉しいなあ stay as they are.
-_JA_PROHIBITIVE_VERBS = {"泣く": "", "怒る": "", "怒": "る", "喜ぶ": "", "笑": "う"}
-_RE_JA_PROHIBITIVE = re.compile(r"^な(?:よ|って|っ?(?:$|[、。！!？?…〜~ 　」』）)\n]))")
-_KEYWORD_EXCLUDED_PREFIXES: dict[str, tuple[str, ...]] = {
-    "笑": ("苦", "冷", "嘲", "讥", "干", "假", "奸", "坏", "微", "可", "取", "说", "耻", "见", "玩"),
-    "怒": ("愤", "恼"),
-    # 一个人 is "alone"; 每一个人 / 第一个人 / 另一个人 / 同一个人 are not.
-    "一个人": ("每", "第", "另", "同", "哪", "任何"),
-    # 甘辛い is a sweet and salty taste.
-    "辛い": ("甘",),
-    # 別に is a cold "whatever", but 特別に / 格別に / 個別に just say "specially" or "separately".
-    "別に": _NOT_BETSUNI,
-    "別にあんた": _NOT_BETSUNI,
-    # ふふん is a smug "heh", not a cold huff.
-    "ふん": ("ふ",),
-    "好开心": ("没什么", "有什么"),
-    "好棒": ("没什么", "有什么"),
-}
-# Words that read wrong when something follows: 哼哼~ / 哼着歌 / ふんふん♪ hum, not huff.
-_KEYWORD_EXCLUDED_SUFFIXES: dict[str, tuple[str, ...]] = {
-    "哼": ("哼", "着", "歌", "唱", "了一首"),
-    # 辛いもの / 辛いカレー is spicy food, not a hard time.
-    "辛い": ("もの", "物", "料理", "食べ物", "カレー", "ラーメン", "味", "ソース"),
-    # 笑わせないで / 笑わせるな scoffs: "don't make me laugh"; 笑えない is "not funny",
-    # 笑い事じゃない "no laughing matter" and 笑われる "be laughed at".
-    "笑": ("わせないで", "わせるな", "えない", "えなかった", "えません", "い事", "いごと", "われ"),
-    # ばかり means "only" or "just now" (来たばかり), ばかばかしい "absurd" and ばかにする
-    # "make fun of"; 怒涛 is a surge.
-    "ばか": ("り", "しい", "ばかしい", "にし", "にする", "にされ"),
-    # 怒られた is "I got scolded", not anger.
-    "怒": ("涛", "られ"),
-    # 大丈夫じゃない is "not okay"; 最高気温 / 最高裁 are just "highest".
-    "大丈夫": ("じゃない", "じゃなかった", "ではない", "ではなかった"),
-    "最高": ("気温", "裁", "値", "速"),
-    # 勘違いしないでよね is the tsundere line; 勘違いしてた / 私の勘違いでした admit a mistake.
-    "勘違い": ("してた", "していた", "してました", "してしまった", "しちゃった", "しちゃって", "だった", "でした", "かも"),
-    # 何より is "above all"; ふんわり is "fluffy" and ふんばる "hang on".
-    "何よ": ("り",),
-    "ふん": ("ふん", "ふー", "♪", "わり", "ばる", "ばっ", "ばれ"),
-    "ふふ": ("ん",),
-    # やったことある / やったら: the verb "did", not the cheer.
-    "やった": ("こと", "ら"),
-}
-# 讨厌 is a shy 撒娇 only said on its own (讨厌啦~ / 讨厌，别看我 / 讨厌死了);
-# 我最讨厌虫子了 dislikes something and is not shy.
-# やった is a cheer only when it opens a clause (やった！ / よし、やった); 宿題やった？ / もうやったよ
-# use the verb "did".
-_CLAUSE_START_KEYWORDS: dict[str, str] = {
-    "やった": "、。！？!?…~〜「『（( \n　,，ー♪",
-}
-_STANDALONE_KEYWORDS: dict[str, str] = {
-    "讨厌": "啦啊呀嘛呢哦喔~～，,。！!？?…、 \n死",
-}
-# (not happy) / (unhappy) / (no longer sad) in an English tag.
-_RE_EN_TAG_NEGATION = re.compile(r"(?:\bnot|n't|\bno longer|\bnever|\bun)\s*$")
-
-
-def compile_ascii_emotion_pattern(keyword: str) -> re.Pattern[str]:
-    """Compile an English word-boundary pattern allowing regular inflections."""
-    return re.compile(rf"(?<![a-z]){re.escape(keyword)}(?:[bg]?ing|[bg]?ed|ly|ness|s|es)?(?![a-z])")
-
-
-_ASCII_STAGE_CUE_PATTERNS: dict[str, re.Pattern[str]] = {
-    k: compile_ascii_emotion_pattern(k)
-    for k in STAGE_CUE_EMOTION_MAP
-    if k.isascii()
-}
-
-
-def has_affirmed_keyword(text: str, keyword: str) -> bool:
-    """True when keyword occurs at least once without a negator or a prefix that flips it."""
-    excluded = _KEYWORD_EXCLUDED_PREFIXES.get(keyword, ())
-    excluded_after = _KEYWORD_EXCLUDED_SUFFIXES.get(keyword, ())
-    standalone_after = _STANDALONE_KEYWORDS.get(keyword)
-    clause_start_before = _CLAUSE_START_KEYWORDS.get(keyword)
-    start = text.find(keyword)
-    while start != -1:
-        before = text[max(0, start - 11):start]
-        after = text[start + len(keyword):]
-        negated = bool(_RE_NEGATED_TAIL.search(before)) or after.startswith(_JA_NEGATION_SUFFIXES)
-        stem_end = _JA_PROHIBITIVE_VERBS.get(keyword)
-        if stem_end is not None and after.startswith(stem_end) and _RE_JA_PROHIBITIVE.match(after[len(stem_end):]):
-            negated = True
-        flipped = (excluded and before.endswith(excluded)) or (excluded_after and after.startswith(excluded_after))
-        # A repeated keyword (哼哼) is flipped by its own next copy, and also not affirmed by it.
-        if keyword in excluded_after and before.endswith(keyword):
-            flipped = True
-        if standalone_after is not None and after and after[0] not in standalone_after:
-            flipped = True
-        if clause_start_before is not None and before and before[-1] not in clause_start_before:
-            flipped = True
-        if not negated and not flipped:
-            return True
-        start = text.find(keyword, start + 1)
-    return False
-
-
-def is_negated_tag(
-    candidate: str,
-    keyword: str,
-    *,
-    ascii_pattern: re.Pattern[str] | None = None,
-) -> bool:
-    """True when every mention of keyword in a tag is negated: （不开心） （一点也不害羞） (not happy)."""
-    if not keyword.isascii():
-        return not has_affirmed_keyword(candidate, keyword)
-    pattern = ascii_pattern if ascii_pattern is not None else _ASCII_STAGE_CUE_PATTERNS.get(keyword)
-    if pattern is not None:
-        return all(_RE_EN_TAG_NEGATION.search(candidate[:m.start()]) for m in pattern.finditer(candidate))
-    start = candidate.find(keyword)
-    while start != -1:
-        if not _RE_EN_TAG_NEGATION.search(candidate[:start]):
-            return False
-        start = candidate.find(keyword, start + 1)
-    return True
-
-
 def extract_stage_directions_and_emotion(text: str) -> tuple[str, str | None]:
-    """
-    Cleans stage cues and action prompts from text for pure dialogue speech synthesis,
-    while simultaneously inferring character emotion ('gentle', 'shy', 'happy', 'tsundere', 'cool', 'sad', 'angry')
-    from the stripped action cues.
-    Returns (cleaned_text, inferred_emotion_or_none).
-    """
+    """Cleans stage cues for TTS while inferring character emotion from stripped cues."""
     if not text:
         return "", None
-
-    inferred_emotion: str | None = None
-
-    # Scan bracketed contents and asterisks (half-width or full-width) to infer emotion
-    matches = list(_RE_BRACKET_CUES.finditer(text))
-
-    for match in matches:
-        raw_cue = match.group(1) if match.group(1) is not None else match.group(3)
-        cue = _RE_BRACKET_STRIP_EDGES.sub('', raw_cue.strip()).strip()
-        cue_bare = _RE_PUNCT_ELLIPSIS_STRIP.sub('', cue).strip()
-        # Direct match in map
-        if cue_bare in STAGE_CUE_EMOTION_MAP:
-            inferred_emotion = STAGE_CUE_EMOTION_MAP[cue_bare]
-            break
-        # Substring match in map
-        cue_lower = cue.lower()
-        for k, v in STAGE_CUE_EMOTION_MAP.items():
-            if k in cue_bare:
-                tag = cue_lower if k in cue_lower else cue_bare.lower()
-                if not is_negated_tag(tag, k):
-                    inferred_emotion = v
-                    break
-        if inferred_emotion:
-            break
-
-    cleaned_text = clean_japanese_parentheses(text)
-    return cleaned_text, inferred_emotion
-
-
-# ============================================================================
-# Furigana & Proper Name Normalization
-# ============================================================================
-
-# A reading in kana. A full name may put ・ between its parts: 王小明（ワン・シャオミン）.
-_INLINE_READING = r'[ぁ-んァ-ヶー]+(?:・[ぁ-んァ-ヶー]+)*'
-# Pattern to extract explicit inline furigana: 漢字（ふりがな） or 漢字(ふりがな) -> ふりがな
-# e.g., 乃愛（のあ） -> のあ, 李空（りく） -> りく
-INLINE_FURIGANA_PATTERN = re.compile(
-    r'([一-龥々]+)[（\(](' + _INLINE_READING + r')[）\)]'
-)
-# Furigana over a word with okurigana: 待って（まって）, 行こう（いこう）. The reading covers the
-# kana after the kanji too, so it ends with them.
-INLINE_OKURIGANA_FURIGANA_PATTERN = re.compile(r'([一-龥々]+)([ぁ-ん]{1,4})[（\(]([ぁ-ん]+)[）\)]')
-# Particles that follow a kanji noun and must not be mistaken for okurigana before a parenthetical aside.
-_OKURIGANA_PARTICLES = frozenset({
-    "は", "が", "を", "と", "の", "で", "へ", "や", "に", "も",
-    "から", "まで", "より", "だけ", "でも", "ほど", "など", "こそ", "さえ", "すら",
-    "には", "では", "とは", "にも", "への",
-})
-# Web-novel ruby: 乃愛《のあ》, ｜本気《マジ》. A ｜ marks where the base starts; without it the
-# base is the kanji run before 《.
-INLINE_RUBY_PATTERN = re.compile(
-    r'[|｜]([^|｜《》\s]{1,20})《(' + _INLINE_READING + r')》|([一-龥々]+)《(' + _INLINE_READING + r')》'
-)
-
-# Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
-# (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)
-# Note: Longer multi-kanji names must precede shorter substrings to prevent partial collisions.
-GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
-    # --- Tenshi Souzou RE-BOOT! (天使☆騒々 RE-BOOT!) ---
-    # 白雪乃愛 (Shirayuki Noa) - MeCab erroneously maps 乃愛 to リノ (rino)!
-    (re.compile(r'白雪乃[愛爱]'), 'しらゆきのあ'),
-    (re.compile(r'乃[愛爱]'), 'のあ'),
-    # 谷風天音 (Tanikaze Amane) - MeCab reads 天音 alone as テンオン (ten-on)!
-    (re.compile(r'谷[風风]天音'), 'たにかぜあまね'),
-    (re.compile(r'天音'), 'あまね'),
-    # 谷風李空 (Tanikaze Riku) - MeCab reads 李空 as リイソラ (riisora)!
-    (re.compile(r'谷[風风]李空'), 'たにかぜりく'),
-    (re.compile(r'李空'), 'りく'),
-    # 小雲雀来海 (Kohibari Kurumi) - MeCab reads 来海 as ライウミ (raiumi)!
-    (re.compile(r'小[雲云]雀来海'), 'こひばりくるみ'),
-    (re.compile(r'小[雲云]雀'), 'こひばり'),
-    # Skip 〜来 + 海 compounds (将来海外, 本来海, 未来海岸, 以来海, etc.),
-    # while keeping 来海 after unrelated kanji adverbs like 今日来海 / 最近来海 / 将来来海.
-    (re.compile(r'(?<![将未以従古元旧爾渡伝舶到往再飛襲招由])(?<!(?<![一-龥々])[本生外在近])来海'), 'くるみ'),
-    # 星河輝耶 (Hoshikawa Kaguya) - MeCab reads 輝耶 as テル (teru)!
-    (re.compile(r'星河[輝辉]耶'), 'ほしかわかぐや'),
-    (re.compile(r'星河'), 'ほしかわ'),
-    (re.compile(r'[輝辉]耶'), 'かぐや'),
-    # 高楯オリエ (Takadate Orie) - MeCab reads 高楯 as コーダテ
-    (re.compile(r'高楯オリエ'), 'たかだておりえ'),
-    (re.compile(r'高楯[欧歐]麗[葉叶]'), 'たかだておりえ'),
-    (re.compile(r'高楯'), 'たかだて'),
-    # 西園寺風莉 (Saionji Fuuri) - MeCab reads 風莉 as カゼリ (kazeri)
-    (re.compile(r'西[園园]寺[風风]莉'), 'さいおんじふうり'),
-    (re.compile(r'[風风]莉'), 'ふうり'),
-    # 仮屋和奏 (Kariya Wakana) - MeCab reads 和奏 as ワソー (waso)
-    (re.compile(r'[仮假]屋和奏'), 'かりやわかな'),
-    (re.compile(r'[仮假]屋'), 'かりや'),
-    (re.compile(r'和奏'), 'わかな'),
-
-    # --- RIDDLE JOKER ---
-    # 在原七海 (Arihara Nanami) - MeCab reads 七海 alone as ナナウミ (nanaumi), 在原 as アリワラ
-    (re.compile(r'在原七海'), 'ありはらななみ'),
-    (re.compile(r'在原[暁晓]'), 'ありはらさとる'),
-    (re.compile(r'在原'), 'ありはら'),
-    (re.compile(r'七海'), 'ななみ'),
-    # 三司あやせ (Mitsukasa Ayase) - MeCab reads 三司 as サンツカサ (santsukasa)
-    (re.compile(r'三司あやせ'), 'みつかさあやせ'),
-    (re.compile(r'三司[綾绫][瀬濑]'), 'みつかさあやせ'),
-    (re.compile(r'三司'), 'みつかさ'),
-    # 式部茉優 (Shikibe Mayu)
-    (re.compile(r'式部茉[優优]'), 'しきぶまゆ'),
-    (re.compile(r'茉[優优]'), 'まゆ'),
-    # 二条院羽月 (Nijoin Hazuki) - MeCab reads 羽月 as ハツキ (hatsuki unvoiced)
-    (re.compile(r'二条院羽月'), 'にじょういんはづき'),
-    (re.compile(r'二条院'), 'にじょういん'),
-    (re.compile(r'羽月'), 'はづき'),
-    # 戸隠憧子 (Togakushi Toko) - MeCab reads 憧子 as ショーコ (shoko)
-    (re.compile(r'[戸户][隠隐]憧子'), 'とがくしとうこ'),
-    (re.compile(r'[戸户][隠隐]'), 'とがくし'),
-    (re.compile(r'憧子'), 'とうこ'),
-
-    # --- Senren * Banka (千恋＊万花) ---
-    # 朝武芳乃 (Tomotake Yoshino) - MeCab reads 朝武 as アサタケ
-    (re.compile(r'朝武芳乃'), 'ともたけよしの'),
-    (re.compile(r'朝武'), 'ともたけ'),
-    # 常陸茉子 (Hitachi Mako)
-    (re.compile(r'常[陸陆]茉子'), 'ひたちまこ'),
-    (re.compile(r'常[陸陆]'), 'ひたち'),
-    (re.compile(r'茉子'), 'まこ'),
-    # 幼刀ムラサメ / 叢雨 (Murasame) - MeCab reads 叢雨 as クサムラウ (kusamurau)
-    (re.compile(r'[叢丛]雨'), 'むらさめ'),
-    # 鞍馬小春 (Kurama Koharu) - MeCab reads 鞍馬 as アンバ
-    (re.compile(r'鞍[馬马]小春'), 'くらまこはる'),
-    (re.compile(r'鞍[馬马]'), 'くらま'),
-
-    # --- Cafe Stella and the Reaper's Butterflies (喫茶ステラと死神の蝶) ---
-    # 明月栞那 (Mayuzuki Kanna) - MeCab reads 栞那 as シオリアノ (shoriano)
-    (re.compile(r'明月栞那'), 'めいげつかんな'),
-    (re.compile(r'栞那'), 'かんな'),
-    # 四季夏目 (Shiki Natsume)
-    (re.compile(r'四季夏目'), 'しきなつめ'),
-
-    # --- Sanoba Witch (サノバウィッチ) ---
-    # 綾地寧々 (Ayachi Nene) - MeCab reads 綾地 as アヤジ
-    (re.compile(r'[綾绫]地[寧宁][々宁]'), 'あやちねね'),
-    (re.compile(r'[綾绫]地'), 'あやち'),
-    # 椎葉紬 (Shiiba Tsumugi)
-    (re.compile(r'椎[葉叶]紬'), 'しいばつむぎ'),
-
-    # --- DRACU-RIOT! ---
-    # 矢来美羽 (Yarai Miu) - MeCab reads 美羽 as ミワ (miwa)!
-    (re.compile(r'矢来美羽'), 'やらいみう'),
-    (re.compile(r'矢来'), 'やらい'),
-    (re.compile(r'(?<![ぁ-んァ-ヶー\w])美羽(?![ぁ-んァ-ヶー\w])'), 'みう'),
-    # 布良梓 (Mera Azusa) - MeCab reads 布良 as フリョウ
-    (re.compile(r'布良梓'), 'めらあずさ'),
-    (re.compile(r'布良'), 'めら'),
-    # 稲叢莉音 (Inamura Rion)
-    (re.compile(r'稲[叢丛]莉音'), 'いなむらりおん'),
-    (re.compile(r'稲[叢丛]'), 'いなむら'),
-    (re.compile(r'莉音'), 'りおん'),
-    # エリナ・オレゴヴナ・アヴェーン (Erina)
-    (re.compile(r'エリナ・オレゴヴナ・アヴェーン'), 'えりな'),
-    (re.compile(r'(?i)DRACU-RIOT!?'), 'どらくりおっと'),
-
-    # --- Tenjin Ranman (天神乱漫) ---
-    # 千歳佐奈 (Chitose Sana)
-    (re.compile(r'千[歳岁]佐奈'), 'ちとせさな'),
-    # 竜胆ルリ (Rindou Ruri)
-    (re.compile(r'[竜龍]胆ルリ'), 'りんどうるり'),
-    (re.compile(r'[竜龍]胆[瑠璃]'), 'りんどうるり'),
-    (re.compile(r'[竜龍]胆'), 'りんどう'),
-
-    # --- Series & World Names ---
-    (re.compile(r'千恋[＊\*]?万花'), 'せんれんばんか'),
-    (re.compile(r'天使[☆\*]?騒々'), 'てんしさわぎ'),
-    (re.compile(r'天色アイルノーツ'), 'あまいろあいるのーつ'),
-    (re.compile(r'サノバウィッチ'), 'さのばうぃっち'),
-    (re.compile(r'喫茶ステラと死神の蝶'), 'きっさてらとしにがみのちょう'),
-
-    # --- Visual Novel Kinship & Honorific Vocatives ---
-    # お兄様 (Oniisama) - MeCab reads as オアニサマ (oanisama)!
-    (re.compile(r'お兄(?:様|さま)'), 'おにいさま'),
-    # お兄 (Onii standalone) - MeCab reads as オアニ (oani)!
-    # Any お兄 (お兄の, お兄だって, お兄なんて, お兄へ…), but not お兄ちゃん/さん/ぃ (MeCab reads
-    # them right), お兄様/さま (rule above) or the compounds お兄貴/お兄上.
-    (
-        re.compile(
-            r'(?<![ぁ-んァ-ヶー\w])お兄(?!ちゃん|さん|様|さま|貴|上|ぃ)'
-        ),
-        'おにい'
-    ),
-    # お姉様 (Oneesama) - MeCab reads as オアネサマ (oanesama)!
-    (re.compile(r'お姉(?:様|さま)'), 'おねえさま'),
-    # お姉 (Onee standalone) - MeCab reads as オアネ (oane)!
-    # Same exclusions as お兄.
-    (
-        re.compile(
-            r'(?<![ぁ-んァ-ヶー\w])お姉(?!ちゃん|さん|様|さま|貴|上|ぇ)'
-        ),
-        'おねえ'
-    ),
-    # 義妹 (Gimai) / 義兄 (Gikei)
-    (re.compile(r'[義义]妹'), 'ぎまい'),
-    (re.compile(r'[義义]兄'), 'ぎけい'),
-]
-
-
-def normalize_japanese_furigana(text: str) -> str:
-    """
-    Substitutes inline furigana bracket patterns with the target kana pronunciation.
-    e.g., "乃愛（のあ）" -> "のあ"
-          "李空(りく)" -> "りく"
-          "乃愛《のあ》" / "｜本気《マジ》" -> "のあ" / "マジ"
-          "待って（まって）" -> "まって"
-    Preserves preceding kanji when the bracket is not spoken dialogue
-    (a stage cue or laugh such as 先生（ふふっ）, 先生（うふふっ）)
-    or the reading is shorter than the preceding kanji run
-    (e.g. 生徒会長白雪（しらゆき）).
-    """
-    if not text:
-        return ""
-
-    def _replace_furigana(match: re.Match) -> str:
-        kanji = match.group(1)
-        kana = match.group(2)
-        if not is_spoken_dialogue_inside_brackets(kana):
-            return kanji
-        if len(kanji) <= len(kana):
-            return kana
-        return kanji
-
-    def _replace_ruby(match: re.Match) -> str:
-        # The base is read as its ruby, so keep only one of them: 乃愛《のあ》 is のあ, not のあのあ.
-        if match.group(1) is not None:
-            return match.group(2)
-        kanji, kana = match.group(3), match.group(4)
-        return kana if len(kanji) <= len(kana) else kanji
-
-    def _replace_okurigana_furigana(match: re.Match) -> str:
-        # 待って（まって） is まって, not 待ってまって. Anything else is left for the bracket cleaner.
-        kanji, okurigana, reading = match.group(1), match.group(2), match.group(3)
-        if okurigana in _OKURIGANA_PARTICLES or not is_spoken_dialogue_inside_brackets(reading):
-            return match.group(0)
-        if reading.endswith(okurigana) and len(kanji) <= len(reading) - len(okurigana):
-            return reading
-        return match.group(0)
-
-    text = INLINE_RUBY_PATTERN.sub(_replace_ruby, text)
-    text = INLINE_OKURIGANA_FURIGANA_PATTERN.sub(_replace_okurigana_furigana, text)
-    return INLINE_FURIGANA_PATTERN.sub(_replace_furigana, text)
-
-
-def normalize_galgame_names_and_readings(text: str) -> str:
-    """
-    Normalizes Galgame proper names and vocatives to their canonical phonetic kana readings.
-    Prevents pyopenjtalk / MeCab IPADic from misreading names (e.g. 乃愛 -> rino, 天音 -> ten-on).
-    """
-    if not text:
-        return ""
-    result = text
-    for pattern, replacement in GALGAME_PHONETIC_REPLACEMENTS:
-        result = pattern.sub(replacement, result)
-    return result
-
-
-# Marks with no reading (♪, ☆, ♡, the blush mark ///, emoji) reach the engine as unknown
-# tokens and can come out as a glitch. Between two words they become a short pause.
-_UNSPOKEN_DECORATION_UNIT = (
-    r'(?:/{2,}|[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?'
-    r'(?:\u200d[\u2600-\u27bf\U0001f300-\U0001faff]\ufe0f?)*|\ufe0f)'
-)
-_RE_UNSPOKEN_DECORATION = re.compile(
-    rf'{_UNSPOKEN_DECORATION_UNIT}(?:[ \t]*{_UNSPOKEN_DECORATION_UNIT})*'
-)
-_WORD_TRAILING_MARKS = "ー々〜～"
-
-
-def _drop_unspoken_decoration(text: str) -> str:
-    def _replace(m: re.Match) -> str:
-        before = text[:m.start()].rstrip()
-        after = text[m.end():].lstrip()
-        before_stem = before.rstrip(_WORD_TRAILING_MARKS)
-        if before_stem and after and has_vocal_text(before_stem[-1]) and has_vocal_text(after[0]):
-            return "、"
-        return ""
-
-    return _RE_UNSPOKEN_DECORATION.sub(_replace, text)
+    inferred_emotion = infer_stage_cue_emotion(
+        text,
+        _RE_BRACKET_CUES,
+        _RE_BRACKET_STRIP_EDGES,
+        _RE_PUNCT_ELLIPSIS_STRIP,
+    )
+    return clean_japanese_parentheses(text), inferred_emotion
 
 
 def normalize_japanese_for_tts(text: str) -> str:
