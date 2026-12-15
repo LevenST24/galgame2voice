@@ -530,3 +530,14 @@ class TestMemoryServiceHardening:
         block = svc.format_memory_prompt_block([dummy_mem], {"level": "invalid", "level_name": None})
         assert "咖啡" in block
         assert "亲密度等级" in block
+
+
+def test_memory_service_and_heuristics_stay_compact_and_preserve_exports() -> None:
+    from pathlib import Path
+    from galgame2voice.services import memory_service as ms_mod
+
+    svc_dir = Path(__file__).resolve().parents[1] / "galgame2voice" / "services"
+    assert len((svc_dir / "memory_service.py").read_text(encoding="utf-8").splitlines()) < 700
+    assert len((svc_dir / "memory_heuristics.py").read_text(encoding="utf-8").splitlines()) < 700
+    for name in ("MEMORY_LAYERS", "MEMORY_LAYER_ORDER", "classify_memory_layer", "MemoryService"):
+        assert hasattr(ms_mod, name)
