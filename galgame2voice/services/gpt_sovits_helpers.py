@@ -150,6 +150,7 @@ async def validate_audio_options_locked(
     client_obj: Any,
     opts: dict[str, Any],
     ref_audio_path: str | None = None,
+    resource_guard_cls: Any = VoiceResourceGuard,
 ) -> None:
     """Validate audio identity, switch voice profile if needed, and reload changed prompt refer."""
     identity = opts["_audio_identity"]
@@ -157,7 +158,7 @@ async def validate_audio_options_locked(
     if isinstance(preparation, VoicePreparation):
         await asyncio.to_thread(identity.validate_sources, opts, client_obj)
         if not await asyncio.to_thread(identity.models_match, client_obj):
-            await asyncio.to_thread(VoiceResourceGuard(engine_url=client_obj.base_url).check)
+            await asyncio.to_thread(resource_guard_cls(engine_url=client_obj.base_url).check)
             if identity.engine_url and identity.engine_url != client_obj.base_url.rstrip("/"):
                 raise ValueError("语音引擎地址已改变，请重新选择音色后重试。")
             target = {

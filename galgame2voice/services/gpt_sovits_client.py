@@ -19,6 +19,7 @@ from typing import Any, AsyncGenerator
 import httpx
 
 from galgame2voice.services.audio_identity import SourceFile, bind_audio_options
+from galgame2voice.services.voice_resources import VoiceResourceGuard
 from galgame2voice.services.engine_supervisor import get_managed_launch_for_url, mark_engine_launch_ready
 from galgame2voice.services.gpt_sovits_errors import (
     ENGINE_CANNOT_READ_LOCAL_FILES_ERROR, MISSING_VOICE_FILE_ERROR, NON_AUDIO_RESPONSE_ERROR, TRANSIENT_TTS_ERRORS,
@@ -356,7 +357,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
             self._loaded_refer_source = source
 
     async def _validate_audio_options(self, opts: dict[str, Any], ref_audio_path: str | None = None) -> None:
-        await validate_audio_options_locked(self, opts, ref_audio_path)
+        await validate_audio_options_locked(self, opts, ref_audio_path, VoiceResourceGuard)
 
     async def synthesize(
         self,
