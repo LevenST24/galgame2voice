@@ -567,6 +567,15 @@ class TestSmokeWindowsUi(unittest.TestCase):
             srv.close()
             thread.join(timeout=2.0)
 
+    def test_make_cdp_client_raises_websocket_max_size_for_full_hd_screenshots(self) -> None:
+        fake_ws = MagicMock()
+        with patch("websockets.sync.client.connect", return_value=fake_ws) as connect_mock:
+            client = smoke_windows_ui.make_cdp_client("ws://127.0.0.1:9222/devtools/page/1", timeout=10.0)
+        self.assertIs(client.ws, fake_ws)
+        max_size = connect_mock.call_args.kwargs.get("max_size")
+        self.assertIsInstance(max_size, int)
+        self.assertGreaterEqual(max_size, 16 * 1024 * 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

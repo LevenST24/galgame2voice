@@ -29,8 +29,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from scripts.smoke_windows_ui import find_browser, make_cdp_client, stop_browser_process, wait_for_initial_navigation  # noqa: E402
 
 FORBIDDEN_PORTS: frozenset[int] = frozenset({8080, 8081, 9880, 18080, 18996, 18997, 18998})
-SCENES: tuple[str, ...] = ("stage", "settings", "log", "loading", "error")
-VIEWPORTS: tuple[tuple[str, int, int], ...] = (("1920x1080", 1920, 1080), ("1366x768", 1366, 768), ("narrow_900x700", 900, 700))
+SCENES: tuple[str, ...] = ("title", "stage", "settings", "log", "loading", "error")
+VIEWPORTS: tuple[tuple[str, int, int], ...] = (
+    ("1920x1080", 1920, 1080),
+    ("1366x768", 1366, 768),
+    ("narrow_900x700", 900, 700),
+    ("portrait_390x844", 390, 844),
+)
 DEFAULT_OUTPUT_DIR = Path(".local/visual-captures")
 _PROTECTED = ("characters", "backgrounds", "skins", "galgame2voice", "frontend", "data", "audio", "scripts", "tests", "docs", ".claude", ".git", ".github")
 
@@ -42,6 +47,12 @@ _PROTECTED = ("characters", "backgrounds", "skins", "galgame2voice", "frontend",
 # requires its always-present 输入 entry button instead.
 LAYOUT_TOLERANCE_PX = 2
 SCENE_LAYOUT_RULES: dict[str, dict[str, Any]] = {
+    "title": {
+        "elements": {"topbar": ".home-topbar", "excerpt": ".home-excerpt", "continue_btn": ".home-continue", "gear_btn": ".home-gear"},
+        "optional_elements": {"recents": ".home-recents"},
+        "non_overlapping": (("topbar", "excerpt"), ("excerpt", "recents")),
+        "buttons": (".home-continue", ".home-gear"),
+    },
     "stage": {"elements": {"textbox": ".adv-textbox-root", "quick_menu": ".adv-quick-menu", "input_entry": '[data-action="input"]'},
               "buttons": (".adv-qm-btn", '[data-action="input"]')},
     "settings": {"elements": {"modal_body": "#globalModal .modal-body", "modal_close": "#globalModal [data-close]"},
@@ -50,6 +61,8 @@ SCENE_LAYOUT_RULES: dict[str, dict[str, Any]] = {
     "loading": {"elements": {"textbox": ".adv-textbox-root", "thinking_indicator": ".adv-thinking-dots:not(.is-hidden)"},
                 "buttons": (".adv-qm-btn",)},
     "error": {"elements": {"error_banner": ".adv-error-wrap:not(.is-hidden)", "error_action": ".adv-error-btn"},
+              "optional_elements": {"quick_menu": ".adv-quick-menu"},
+              "non_overlapping": (("error_banner", "quick_menu"),),
               "nonempty": ("error_banner",), "buttons": (".adv-error-btn",)},
 }
 # Collects the geometry evaluate_scene_layout_metrics() checks; %s is the scene's rules as JSON.
@@ -61,7 +74,7 @@ LAYOUT_PROBE_JS = """((rules) => {
       text_length: (el.innerText || el.textContent || '').trim().length,
       scroll_height: el.scrollHeight, client_height: el.clientHeight, overflow_y: cs.overflowY }; };
   const elements = {};
-  for (const [role, sel] of Object.entries(rules.elements)) {
+  for (const [role, sel] of Object.entries({ ...(rules.elements || {}), ...(rules.optional_elements || {}) })) {
     const el = document.querySelector(sel);
     elements[role] = el ? { selector: sel, found: true, ...box(el) } : { selector: sel, found: false };
   }
@@ -141,6 +154,13 @@ def evaluate_scene_layout_metrics(scene: str, viewport: tuple[int, int], metrics
                 and el.get("overflow_y") not in ("auto", "scroll", "overlay")):
             issues.append(f"{role}: content overflows ({el.get('scroll_height')} > {el.get('client_height')}px) but overflow-y is "
                           f"{el.get('overflow_y')!r}, so it cannot scroll ({selector})")
+    for role_a, role_b in rules.get("non_overlapping", ()):
+        a, b = elements.get(role_a) or {}, elements.get(role_b) or {}
+        if a.get("found") and b.get("found") and a.get("visible", True) and b.get("visible", True):
+            overlap_w = min(float(a.get("right", 0)), float(b.get("right", 0))) - max(float(a.get("left", 0)), float(b.get("left", 0)))
+            overlap_h = min(float(a.get("bottom", 0)), float(b.get("bottom", 0))) - max(float(a.get("top", 0)), float(b.get("top", 0)))
+            if overlap_w > tol and overlap_h > tol:
+                issues.append(f"elements {role_a} and {role_b} overlap by {overlap_w:.0f}x{overlap_h:.0f}px")
     buttons = [b for b in (metrics.get("buttons") or []) if b.get("visible", True)]
     for b in buttons:
         edges = _offscreen_edges(b, width, height)
@@ -294,9 +314,14 @@ def _eval_js(client: Any, expr: str) -> Any:
 
 def _capture_viewports(client: Any, scene: str, out_dir: Path, audits: list[dict[str, Any]] | None = None) -> None:
     settle_js = "new Promise(r => { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; requestAnimationFrame(() => { document.getAnimations().forEach(a => { try { a.finish(); } catch {} }); window.scrollTo(0, 0); setTimeout(r, 80); }); })"
-    probe_js = LAYOUT_PROBE_JS % json.dumps({"elements": SCENE_LAYOUT_RULES[scene]["elements"], "buttons": list(SCENE_LAYOUT_RULES[scene]["buttons"])})
+    rule = SCENE_LAYOUT_RULES[scene]
+    probe_js = LAYOUT_PROBE_JS % json.dumps({
+        "elements": rule["elements"],
+        "optional_elements": rule.get("optional_elements", {}),
+        "buttons": list(rule["buttons"]),
+    })
     for vp_id, width, height in VIEWPORTS:
-        client.send_command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        client.send_command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": height > width})
         _eval_js(client, settle_js)
         dest = out_dir / vp_id / f"{scene}.png"
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -316,6 +341,10 @@ def _drive_and_capture(client: Any, base_url: str, out_dir: Path) -> list[dict[s
       const sleep = ms => new Promise(r => setTimeout(r, ms));
       window.__g2vWait = async (fn, desc, ms = 12000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(60)) { window.scrollTo(0, 0); document.getAnimations().forEach(a => { try { a.finish(); } catch {} }); const v = await fn(); if (v) return v; } throw new Error('Timeout: ' + desc); };
       window.__g2vSend = async (text) => { if (document.querySelector('.adv-player-input-wrap.is-hidden')) document.querySelector('[data-action="input"]').click(); const ta = await window.__g2vWait(() => document.querySelector('.adv-player-textarea'), 'textarea'); ta.value = text; ta.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.adv-player-send-btn').click(); window.scrollTo(0, 0); };
+      await window.__g2vWait(() => document.querySelector('.adv-stage.is-home') && document.querySelector('.home-continue'), 'title ready');
+    })()""")
+    _capture_viewports(client, "title", out_dir, audits)
+    _eval_js(client, """(async () => {
       (await window.__g2vWait(() => document.querySelector('[data-session="s_visual_capture"], .home-continue'), 'home')).click();
       await window.__g2vWait(() => document.querySelector('.adv-stage:not(.is-home)'), 'stage');
       await window.__g2vSend('你好，请展示测试台词。');
@@ -360,6 +389,8 @@ def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int
     with tempfile.TemporaryDirectory(prefix="g2v_visual_") as tmp:
         tmp_root, flags, static_dst = Path(tmp), getattr(subprocess, "CREATE_NO_WINDOW", 0), Path(tmp) / "galgame2voice" / "static"
         shutil.copytree(PROJECT_ROOT / "galgame2voice" / "static" / "assets", static_dst / "assets")
+        if (PROJECT_ROOT / "galgame2voice" / "static" / "demo").is_dir():
+            shutil.copytree(PROJECT_ROOT / "galgame2voice" / "static" / "demo", static_dst / "demo")
         shutil.copy2(PROJECT_ROOT / "galgame2voice" / "static" / "index.html", static_dst / "index.html")
         create_synthetic_character(tmp_root / "characters")
         py_paths = [str(PROJECT_ROOT), str(PROJECT_ROOT / ".venv" / "Lib" / "site-packages"), os.environ.get("PYTHONPATH", "")]
@@ -378,6 +409,7 @@ def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int
             _http_json("POST", f"{base_url}/api/providers/openai/activate", {})
             pid = _http_json("GET", f"{base_url}/api/characters")["characters"][0]["id"]
             _http_json("POST", f"{base_url}/api/characters/switch", {"character_id": pid, "force": True})
+            _http_json("POST", f"{base_url}/api/chat/sessions", {"id": "s_visual_recent", "title": "最近历史会话", "voice_profile_id": pid, "settings": {"voiceProfileId": pid, "advAutoMode": "normal"}})
             _http_json("POST", f"{base_url}/api/chat/sessions", {"id": "s_visual_capture", "title": "视觉采集会话", "voice_profile_id": pid, "settings": {"voiceProfileId": pid, "advAutoMode": "normal"}})
             with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=5) as res:
                 ws_url = next(t["webSocketDebuggerUrl"] for t in json.load(res) if t.get("type") == "page")
@@ -391,7 +423,7 @@ def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture 3 viewports x 5 ADV visual scenes using synthetic assets.")
+    parser = argparse.ArgumentParser(description="Capture 4 viewports x 6 ADV visual scenes using synthetic assets.")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--browser", type=Path, default=None)
     for flag in ("--app-port", "--llm-port", "--tts-port", "--cdp-port"):

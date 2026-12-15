@@ -191,6 +191,9 @@ const ui = createTitleScreen(stage.overlay, {actions: {
     engine:{state: input.voiceReady ? 'ready' : 'unavailable'}}),
 }});
 ui.open();
+if (document.readyState !== 'complete') {
+  await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+}
 await new Promise(resolve => setTimeout(resolve,100));
 await document.fonts.ready;
 const rect = selector => {
@@ -558,6 +561,9 @@ const ui = createTitleScreen(stage.overlay, {actions: {
     engine: {state: 'unavailable', message: '语音引擎未连接'}}),
 }});
 ui.open();
+if (document.readyState !== 'complete') {
+  await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+}
 await new Promise(resolve => setTimeout(resolve, 100));
 if (input.textOnly) {
   document.querySelector('.home-text-only').click();

@@ -189,7 +189,13 @@ def make_cdp_client(ws_url: str, timeout: float = 15.0) -> Any:
                     pass
 
         return _WsAdapter(
-            ws_connect(ws_url, origin="http://127.0.0.1", open_timeout=min(10.0, effective), close_timeout=3),
+            ws_connect(
+                ws_url,
+                origin="http://127.0.0.1",
+                open_timeout=min(10.0, effective),
+                close_timeout=3,
+                max_size=32 * 1024 * 1024,
+            ),
             effective,
         )
     except (ImportError, Exception):
