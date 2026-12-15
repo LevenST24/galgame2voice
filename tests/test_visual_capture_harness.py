@@ -78,15 +78,16 @@ def test_synthetic_character_portrait_and_package_valid(
 
 
 def test_capture_plan_output_paths_and_port_guards(tmp_path: Path) -> None:
-    assert SCENES == ("stage", "settings", "log", "loading", "error")
+    assert SCENES == ("title", "stage", "settings", "log", "loading", "error")
     assert VIEWPORTS == (
         ("1920x1080", 1920, 1080),
         ("1366x768", 1366, 768),
         ("narrow_900x700", 900, 700),
+        ("portrait_390x844", 390, 844),
     )
     out_dir = tmp_path / "captures"
     plan = build_capture_plan(out_dir)
-    assert len(plan) == 15
+    assert len(plan) == 24
     assert {(item["viewport_id"], item["scene"]) for item in plan} == {
         (vp[0], scene) for vp in VIEWPORTS for scene in SCENES
     }
@@ -170,6 +171,10 @@ def _healthy_metrics(scene: str, width: int, height: int) -> dict[str, object]:
     rules = SCENE_LAYOUT_RULES[scene]
     elements: dict[str, dict[str, object]] = {}
     for idx, (role, sel) in enumerate(rules["elements"].items()):
+        top = 24 + idx * 90
+        h = min(80, max(24, height - top - 48))
+        elements[role] = _box(24, top, min(400, width - 48), h, selector=sel)
+    for idx, (role, sel) in enumerate(rules.get("optional_elements", {}).items(), start=len(elements)):
         top = 24 + idx * 90
         h = min(80, max(24, height - top - 48))
         elements[role] = _box(24, top, min(400, width - 48), h, selector=sel)
@@ -259,6 +264,19 @@ def test_evaluate_scene_layout_metrics_checks_buttons_error_text_and_settings_sc
     body["overflow_y"] = "auto"
     assert evaluate_scene_layout_metrics("settings", (900, 700), m_set) == []
 
+    # Non-overlapping element pairs on title & error scenes (catches portrait collisions)
+    m_title = _healthy_metrics("title", 390, 844)
+    m_title["elements"]["excerpt"] = _box(16, 120, 358, 220, selector=".home-excerpt")  # type: ignore[index]
+    m_title["elements"]["recents"] = _box(16, 260, 358, 80, selector=".home-recents")  # type: ignore[index]
+    issues_title = evaluate_scene_layout_metrics("title", (390, 844), m_title)
+    assert any("excerpt" in i and "recents" in i and "overlap" in i for i in issues_title)
+
+    m_err_overlap = _healthy_metrics("error", 390, 844)
+    m_err_overlap["elements"]["error_banner"] = _box(16, 180, 358, 40, selector=".adv-error-wrap:not(.is-hidden)")  # type: ignore[index]
+    m_err_overlap["elements"]["quick_menu"] = _box(0, 198, 390, 20, selector=".adv-quick-menu")  # type: ignore[index]
+    issues_err_overlap = evaluate_scene_layout_metrics("error", (390, 844), m_err_overlap)
+    assert any("error_banner" in i and "quick_menu" in i and "overlap" in i for i in issues_err_overlap)
+
     # Unknown scene rejected
     with pytest.raises(ValueError, match="Unknown scene"):
         evaluate_scene_layout_metrics("nonexistent", (1920, 1080), {})
@@ -317,5 +335,5 @@ def test_fail_on_layout_issues_cli_exit_behavior_and_manifest(
     plan = build_capture_plan(tmp_path / "standalone")
     written = write_capture_manifest(tmp_path / "standalone", plan, clean_audit)
     assert written["layout_audit"]["passed"] is True
-    assert len(written["captures"]) == 15
+    assert len(written["captures"]) == 24
 
