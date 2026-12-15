@@ -1,6 +1,7 @@
 """Tests for /api/characters list and switch endpoints."""
 
 from contextlib import closing
+import io
 import sqlite3
 from unittest.mock import AsyncMock, patch
 
@@ -62,16 +63,14 @@ async def test_export_ticket_and_media_download(client, tmp_path):
     assert (await client.get(f"/api/media/characters/2/export?ticket={body['ticket']}")).status_code == 403
 
     # Valid ticket -> streams zip with Content-Disposition
-    zip_path = tmp_path / "export.zip"
-    zip_path.write_bytes(b"PK\x03\x04dummyzip")
     fake_exported = type(
         "Exported",
         (),
         {
-            "fileobj": open(zip_path, "rb"),
+            "fileobj": io.BytesIO(b"PK\x03\x04dummyzip"),
             "download_filename": "default_char.zip",
             "ascii_filename": "default_char.zip",
-            "size_bytes": zip_path.stat().st_size,
+            "size_bytes": len(b"PK\x03\x04dummyzip"),
         },
     )()
     with patch(

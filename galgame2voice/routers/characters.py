@@ -17,14 +17,11 @@ from pydantic import BaseModel, Field
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.routers.common import validate_user_id
-from galgame2voice.security.media_urls import (
-    get_media_signing_key,
-    sign_media_url,
-    verify_media_url_signature,
-)
+from galgame2voice.security.media_urls import get_media_signing_key, sign_media_url, verify_media_url_signature
 from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
 from galgame2voice.services.character_behavior import (
     BEHAVIOR_FILENAME,
+    GENERIC_DEFAULT_BEHAVIOR,
     inspect_character_behavior,
     reset_character_behavior,
     save_character_behavior,
@@ -40,6 +37,7 @@ from galgame2voice.services.character_package_export import (
 )
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
+from galgame2voice.services.chat_pipelines.context_builder import _is_lookalike_voice
 from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
