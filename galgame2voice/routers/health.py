@@ -44,6 +44,7 @@ from galgame2voice.routers.health_telemetry import (
     _collect_hardware_telemetry as _collect_hardware_telemetry,
     _collect_hardware_telemetry_sync as _collect_hardware_telemetry_sync,
     _collect_system_status as _collect_system_status,
+    _dir_metrics_cache as _dir_metrics_cache,
     _get_dir_metrics_cached as _get_dir_metrics_cached,
     _get_gpu_telemetry_cached as _get_gpu_telemetry_cached,
     _gpu_telemetry_cache as _gpu_telemetry_cache,

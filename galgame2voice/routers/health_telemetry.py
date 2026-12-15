@@ -186,14 +186,15 @@ def _get_process_memory_mb() -> float | None:
         return None
 
 
-def _health_module():
-    return sys.modules.get("galgame2voice.routers.health")
+def _h(name: str, default):
+    health_mod = sys.modules.get("galgame2voice.routers.health")
+    return getattr(health_mod, name, default) if health_mod is not None else default
 
 
 def _get_gpu_telemetry_cached() -> tuple[bool, str]:
     """TTL-cached static GPU capability to prevent blocking subprocess spawning on frequent status polls."""
     global _gpu_telemetry_cache
-    health_mod = _health_module()
+    health_mod = sys.modules.get("galgame2voice.routers.health")
     cache = getattr(health_mod, "_gpu_telemetry_cache", _gpu_telemetry_cache) if health_mod else _gpu_telemetry_cache
     now = time.monotonic()
     if cache is not None:
@@ -213,21 +214,19 @@ def _collect_hardware_telemetry_sync(
     gpu_snapshot: tuple[bool, str] | None = None,
 ) -> HardwareTelemetry:
     """Collects GPU capability and host RAM telemetry synchronously."""
-    health_mod = _health_module()
-    mem_fn = getattr(health_mod, "get_system_memory_status", get_system_memory_status) if health_mod else get_system_memory_status
-    total_ram, avail_ram = mem_fn()
-    gpu_fn = getattr(health_mod, "_get_gpu_telemetry_cached", _get_gpu_telemetry_cached) if health_mod else _get_gpu_telemetry_cached
-    gpu_avail, gpu_name = gpu_snapshot if gpu_snapshot is not None else gpu_fn()
-    settings_fn = getattr(health_mod, "get_settings", get_settings) if health_mod else get_settings
-    settings = settings_fn()
+    total_ram, avail_ram = _h("get_system_memory_status", get_system_memory_status)()
+    gpu_avail, gpu_name = (
+        gpu_snapshot if gpu_snapshot is not None else _h("_get_gpu_telemetry_cached", _get_gpu_telemetry_cached)()
+    )
+    settings = _h("get_settings", get_settings)()
     project_root = settings.project_root
     try:
-        sovits_dir = read_sovits_directory(project_root) or project_root
+        sovits_dir = _h("read_sovits_directory", read_sovits_directory)(project_root) or project_root
     except (OSError, ValueError, UnicodeError):
         # The directory card explains an unreadable hint; telemetry must still load.
         sovits_dir = project_root
 
-    device, is_half, source = resolve_initial_device_and_half(
+    device, is_half, source = _h("resolve_initial_device_and_half", resolve_initial_device_and_half)(
         project_root, sovits_dir, db_path=settings.db_path, gpu_available=gpu_avail,
     )
     next_prec: str | None = "CPU" if device == "cpu" else "FP16" if is_half else "FP32"
@@ -235,9 +234,9 @@ def _collect_hardware_telemetry_sync(
         # A failed native inventory does not prove CPU-only hardware. Explicit
         # env/DB/cache/YAML choices still have a known next launch mode.
         next_prec = None
-    active_prec = get_engine_supervisor().get_managed_precision(endpoint)
+    active_prec = _h("get_engine_supervisor", get_engine_supervisor)().get_managed_precision(endpoint)
 
-    cfg_prec = read_db_precision(project_root, db_path=settings.db_path) or "auto"
+    cfg_prec = _h("read_db_precision", read_db_precision)(project_root, db_path=settings.db_path) or "auto"
     env_prec = os.environ.get("GPT_SOVITS_PRECISION", "").strip().lower()
     if env_prec == "cpu" or os.environ.get("GPT_SOVITS_DEVICE", "").strip().lower() == "cpu":
         cfg_prec = "cpu"
@@ -278,10 +277,8 @@ def _resolve_rel_db_path(db_path: Path, project_root: Path, data_dir_name: str) 
 async def _collect_hardware_telemetry(endpoint: SovitsEndpoint | None, owner: TelemetryJobs) -> HardwareTelemetry:
     # Physical GPU identity can be shared, while configuration and managed-engine
     # precision are sampled afresh for each request after the slow probe finishes.
-    health_mod = _health_module()
-    gpu_fn = getattr(health_mod, "_get_gpu_telemetry_cached", _get_gpu_telemetry_cached) if health_mod else _get_gpu_telemetry_cached
-    gpu = await owner.run(("gpu",), lambda: asyncio.to_thread(gpu_fn))
-    return await asyncio.to_thread(_collect_hardware_telemetry_sync, endpoint, gpu)
+    gpu = await owner.run(("gpu",), lambda: asyncio.to_thread(_h("_get_gpu_telemetry_cached", _get_gpu_telemetry_cached)))
+    return await asyncio.to_thread(_h("_collect_hardware_telemetry_sync", _collect_hardware_telemetry_sync), endpoint, gpu)
 
 
 async def _collect_system_status(request: Request, owner: TelemetryJobs) -> SystemStatusResponse:
@@ -289,9 +286,7 @@ async def _collect_system_status(request: Request, owner: TelemetryJobs) -> Syst
     Deep diagnostic telemetry endpoint for Web Management Console.
     Inspects DB state, GPT-SoVITS latency, storage sizes, memory usage, and hardware telemetry.
     """
-    health_mod = _health_module()
-    settings_fn = getattr(health_mod, "get_settings", get_settings) if health_mod else get_settings
-    settings = settings_fn()
+    settings = _h("get_settings", get_settings)()
     start_time = getattr(request.app.state, "start_time", time.time())
     uptime = round(time.time() - start_time, 2)
     start_time_iso = getattr(
@@ -302,16 +297,17 @@ async def _collect_system_status(request: Request, owner: TelemetryJobs) -> Syst
 
     # 1-5 gathered in PARALLEL: the GPT-SoVITS probe (network-bound) overlaps
     # with storage scans, memory retrieval, and hardware telemetry (thread-bound) so total latency = max, not sum.
-    sovits_endpoint = await _resolve_sovits_endpoint_best_effort()
+    sovits_endpoint = await _h("_resolve_sovits_endpoint_best_effort", _resolve_sovits_endpoint_best_effort)()
+    probe_fn = _h("_probe_gpt_sovits", engine_state.probe_gpt_sovits)
+    url_fn = _h("get_effective_sovits_url", get_effective_sovits_url)
     gpt_probe_task = asyncio.create_task(
-        engine_state.probe_gpt_sovits(
-            sovits_endpoint.base_url if sovits_endpoint else await get_effective_sovits_url()
-        )
+        probe_fn(sovits_endpoint.base_url if sovits_endpoint else await url_fn())
     )
-    audio_metrics_task = asyncio.create_task(_get_dir_metrics_cached(settings.audio_dir, owner))
-    data_metrics_task = asyncio.create_task(_get_dir_metrics_cached(settings.data_dir, owner))
-    memory_task = asyncio.create_task(asyncio.to_thread(_get_process_memory_mb))
-    hardware_task = asyncio.create_task(_collect_hardware_telemetry(sovits_endpoint, owner))
+    dir_metrics_fn = _h("_get_dir_metrics_cached", _get_dir_metrics_cached)
+    audio_metrics_task = asyncio.create_task(dir_metrics_fn(settings.audio_dir, owner))
+    data_metrics_task = asyncio.create_task(dir_metrics_fn(settings.data_dir, owner))
+    memory_task = asyncio.create_task(asyncio.to_thread(_h("_get_process_memory_mb", _get_process_memory_mb)))
+    hardware_task = asyncio.create_task(_h("_collect_hardware_telemetry", _collect_hardware_telemetry)(sovits_endpoint, owner))
     database_exists_task = asyncio.create_task(asyncio.to_thread(settings.db_path.exists))
 
     tasks = [gpt_probe_task, audio_metrics_task, data_metrics_task, memory_task, hardware_task, database_exists_task]
