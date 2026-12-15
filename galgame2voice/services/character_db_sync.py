@@ -185,7 +185,6 @@ def resolve_package_profile_defaults(pkg: CharacterPackage) -> dict[str, Any]:
     }
 
 def build_profile_updates(
-    cls,
     existing_row: Any,
     pkg: CharacterPackage,
     defaults: dict[str, Any],
@@ -320,7 +319,6 @@ def resolve_profile_reference(
     return None
 
 async def update_existing_profile(
-    cls,
     conn: aiosqlite.Connection,
     existing_row: Any,
     pkg: CharacterPackage,
