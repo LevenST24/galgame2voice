@@ -131,7 +131,7 @@ async def _clean_lru_cache_from_db(
         (cutoff_iso,),
     )
     rows = await cur.fetchall()
-    unlinked_keys = await asyncio.to_thread(_unlink_expired_cache_files, cache_dir, rows, protected_audio_names)
+    unlinked_keys = await asyncio.to_thread(_unlink_expired_cache_files, cache_dir, list(rows), protected_audio_names)
 
     if unlinked_keys:
         async with immediate_transaction(conn):

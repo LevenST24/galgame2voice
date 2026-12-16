@@ -6,6 +6,7 @@ Each record is persisted to SQLite (token_usage_metrics).
 """
 
 from collections import Counter, deque
+from collections.abc import Iterable
 from datetime import datetime, timezone
 import logging
 import math
@@ -184,6 +185,7 @@ class MetricsCollector:
             sample = chunk[:256]
             # A mostly unique chunk gains little from a frequency table. Keep
             # this branch local to the chunk so later repetitive text is fast.
+            counts: Iterable[tuple[str, int]]
             if len(sample) == 256 and len(set(sample)) >= 128:
                 counts = zip(chunk, repeat(1))
             else:

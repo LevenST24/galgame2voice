@@ -141,6 +141,8 @@ async def create_voice_profile(conn: aiosqlite.Connection, profile: VoiceProfile
         ))
         new_id = cursor.lastrowid
         await invalidate_profiles_after_commit(conn)
+    if new_id is None:
+        raise RuntimeError("Failed to retrieve created voice profile id")
     res = await get_voice_profile(conn, new_id)
     if res is None:
         raise RuntimeError(f"Failed to retrieve created voice profile {new_id}")

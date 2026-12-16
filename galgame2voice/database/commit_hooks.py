@@ -23,7 +23,8 @@ def after_commit(conn: aiosqlite.Connection, callback: Callable[[], None], *, ke
         raise RuntimeError("after_commit requires the current task's immediate transaction")
     callbacks = getattr(conn, "_after_commit_callbacks", None)
     if callbacks is None:
-        callbacks = conn._after_commit_callbacks = []
+        callbacks = []
+        setattr(conn, "_after_commit_callbacks", callbacks)  # noqa: B010
     callbacks.append((key, callback))
 
 
@@ -35,7 +36,7 @@ def discard_callbacks(conn: aiosqlite.Connection, mark: int) -> None:
 
 def notify_committed(conn: aiosqlite.Connection) -> None:
     callbacks = getattr(conn, "_after_commit_callbacks", ())
-    conn._after_commit_callbacks = []
+    setattr(conn, "_after_commit_callbacks", [])  # noqa: B010
     notified = set()
     for key, callback in callbacks:
         if key is not None:
