@@ -126,7 +126,7 @@ def build_portable() -> Path:
         "--exclude-module", "imageio_ffmpeg",
         str(PROJECT_ROOT / "scripts" / "desktop_entry.py"),
     ]
-    subprocess.run(command, cwd=PROJECT_ROOT, check=True)
+    subprocess.run(command, cwd=PROJECT_ROOT, check=True, timeout=900)
     folder = staging / "app" / "Galgame2Voice"
     assemble_portable_files(folder, ffmpeg_candidates[0])
     copy_runtime_licenses(folder / "THIRD_PARTY_LICENSES")

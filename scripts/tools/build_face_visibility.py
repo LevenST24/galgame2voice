@@ -22,7 +22,7 @@ def head_signature(path: Path):
     with Image.open(path) as im:
         w, h = im.size
         band = im.convert("L").crop((0, int(h * HEAD_TOP), w, int(h * HEAD_BOTTOM)))
-        return list(band.resize(SIGNATURE_SIZE, Image.BILINEAR).getdata())
+        return list(band.resize(SIGNATURE_SIZE, Image.Resampling.BILINEAR).getdata())
 
 
 def l1(a, b) -> float:

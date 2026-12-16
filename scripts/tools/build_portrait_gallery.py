@@ -43,7 +43,7 @@ def cut_sprites(src_dir: Path, out_dir: Path, face_ids: list[str]) -> dict:
                 # plain scale keeps every frame registered for cross-fading.
                 tw = max(1, round(w * SPRITE_HEIGHT / h))
                 if not dest.exists() or dest.stat().st_mtime < src.stat().st_mtime:
-                    im.resize((tw, SPRITE_HEIGHT), Image.LANCZOS).save(
+                    im.resize((tw, SPRITE_HEIGHT), Image.Resampling.LANCZOS).save(
                         dest, "WEBP", quality=WEBP_QUALITY, method=6
                     )
             sprites[variant] = {"file": dest.name, "width": tw, "height": SPRITE_HEIGHT}
