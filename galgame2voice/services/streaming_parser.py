@@ -12,26 +12,36 @@ from galgame2voice.services.emotion_classifier import (
     EMOTION_NAME_MAP,
     VALID_EMOTIONS,
     classify_emotion,
-    detect_emotion_cue,
     extract_bracketed_emotion,
+)
+from galgame2voice.services.streaming_parser_json import (
+    apply_fallback_buffer_parsing as _apply_fallback_buffer_parsing_impl,
+    apply_parsed_json_dict as _apply_parsed_json_dict_impl,
+    build_dynamic_tts_options as _build_dynamic_tts_options_impl,
+    build_normalized_lines as _build_normalized_lines_impl,
+    consume_completed_lines as _consume_completed_lines_impl,
+    drain_new_ja_sentences as _drain_new_ja_sentences_impl,
+    extract_new_ja_sentences as _extract_new_ja_sentences_impl,
+    extract_trailing_bracketed_emotion as _extract_trailing_bracketed_emotion_impl,
+    finalize_parser as _finalize_parser_impl,
+    parse_dynamic_tts_block as _parse_dynamic_tts_block_impl,
 )
 from galgame2voice.services.streaming_parser_text import (
     CLAUSE_PUNCT_WITH_CLOSING, TERMINAL_PUNCT_WITH_CLOSING, TRAILING_PUNCT_AND_CLOSING,
-    _RE_BOLD_SPAN, _RE_THINK_BLOCK_UNCLOSED, _before_japanese_label, _check_leading_think_open,
+    _RE_THINK_BLOCK_UNCLOSED, _before_japanese_label, _check_leading_think_open,
     _classify_reply_head, _extract_numeric_param, _fallback_sections, _has_unclosed_quote,
     _is_bracketed_japanese_line, _normalize_fallback_labels, _normalize_valid_emotion,
     _show_streaming_asterisk_actions, _strip_closed_think_blocks, _strip_streaming_bold,
     _strip_think_buffer as _strip_think_buffer_impl, _trim_partial_japanese_label,
     _trim_unclosed_sentence, _visible_fallback_chinese,
     clean_markdown_delimiters as _clean_markdown_delimiters, count_orphan_think_closes,
-    extract_dynamic_tts_params, extract_streaming_chinese_step, extract_streaming_japanese_step,
-    merge_adaptive_tts_options, parse_json_payload as _parse_json_payload_impl,
-    resolve_fallback_bilingual_text, strip_incomplete_escape as _strip_incomplete_escape_impl,
+    extract_streaming_chinese_step, extract_streaming_japanese_step,
+    parse_json_payload as _parse_json_payload_impl,
+    strip_incomplete_escape as _strip_incomplete_escape_impl,
     unescape_json_string as _unescape_json_string_impl,
 )
 from galgame2voice.utils.japanese_phonetics import (
-    STAGE_CUE_EXACT_SET, clean_japanese_parentheses, extract_stage_directions_and_emotion,
-    has_kana, is_chinese_voice_text,
+    STAGE_CUE_EXACT_SET, clean_japanese_parentheses, has_kana, is_chinese_voice_text,
 )
 from galgame2voice.utils.prosody import (
     calculate_adaptive_prosody, clamp_dynamic_fragment_interval, clamp_dynamic_speed,
@@ -39,7 +49,7 @@ from galgame2voice.utils.prosody import (
 )
 from galgame2voice.utils.text_splitter import (
     ends_inside_number, has_unclosed_cue_brackets, is_natural_clause_boundary,
-    is_short_salutation, split_japanese_sentences,
+    is_short_salutation,
 )
 
 logger = logging.getLogger("galgame2voice.services.streaming_parser")
@@ -142,93 +152,20 @@ class StreamingBilingualParser:
         emotion_override: str | None = None,
     ) -> dict[str, Any]:
         """Merges base session TTS options with dynamic LLM parameters and adaptive prosody."""
-        opts = dict(base_options or {})
-        if "ai_adaptive_voice" in opts or not adaptive_enabled:
-            opts["ai_adaptive_voice"] = bool(adaptive_enabled)
-        if not adaptive_enabled:
-            return opts
-
-        has_dynamic_llm = any(
-            v is not None
-            for v in (
-                self.tts_speed, self.tts_temperature, self.tts_top_k,
-                self.tts_top_p, self.tts_fragment_interval, self.tts_emotion,
-            )
-        )
-        has_explicit_emotion = bool(emotion_override or self.tts_emotion or opts.get("emotion"))
-        if not has_dynamic_llm and not has_explicit_emotion and not sentence_text and not self.is_plain_text_fallback:
-            return opts
-
-        emo = emotion_override or self.tts_emotion or opts.get("emotion")
-        if not emo and sentence_text:
-            _, text_emo = extract_stage_directions_and_emotion(sentence_text)
-            emo = text_emo or emo
-        effective_buf: str | None = None
-        if not emo and self.buffer:
-            effective_buf, _ = _strip_and_check_think_buffer(self.buffer)
-            if effective_buf:
-                _, text_emo = extract_stage_directions_and_emotion(effective_buf)
-                emo = text_emo or emo
-        emo = emo or self.get_emotion()
-
-        text_context = sentence_text or self.japanese_extracted or self.chinese_extracted
-        if not text_context:
-            if effective_buf is None:
-                effective_buf, _ = _strip_and_check_think_buffer(self.buffer)
-            text_context = effective_buf
-        user_options = (base_options or {}) if self.line_scanner.format == "lines" else {}
-        return merge_adaptive_tts_options(
-            opts,
-            text_context=text_context,
-            emo=emo,
-            user_options=user_options,
-            tts_speed=self.tts_speed,
-            tts_temperature=self.tts_temperature,
-            tts_top_k=self.tts_top_k,
-            tts_top_p=self.tts_top_p,
-            tts_fragment_interval=self.tts_fragment_interval,
+        return _build_dynamic_tts_options_impl(
+            self,
+            base_options=base_options,
+            adaptive_enabled=adaptive_enabled,
+            sentence_text=sentence_text,
+            emotion_override=emotion_override,
+            strip_think_fn=_strip_and_check_think_buffer,
         )
 
     def _parse_dynamic_tts_block(self, sanitized: str) -> None:
-        """Extracts dynamic TTS parameters and emotion tags from regex matches in raw stream buffer."""
-        params, tts_emotion, standalone_emotion = extract_dynamic_tts_params(sanitized)
-        if "speed" in params:
-            self.tts_speed = params["speed"]
-        if "temperature" in params:
-            self.tts_temperature = params["temperature"]
-        if "top_k" in params:
-            self.tts_top_k = params["top_k"]
-        if "top_p" in params:
-            self.tts_top_p = params["top_p"]
-        if "fragment_interval" in params:
-            self.tts_fragment_interval = params["fragment_interval"]
-        if params:
-            self.tts_params.update(params)
-        if tts_emotion:
-            self.tts_emotion = tts_emotion
-            self.emotion_extracted = tts_emotion
-            self.tts_params["emotion"] = tts_emotion
-        if standalone_emotion:
-            self.emotion_extracted = standalone_emotion
+        _parse_dynamic_tts_block_impl(self, sanitized)
 
     def _consume_completed_lines(self, completed_lines: list[Any]) -> tuple[str, list[str]]:
-        if not self._lines_started:
-            self._lines_started = True
-            self.chinese_extracted = ""
-            self.japanese_extracted = ""
-            self.is_plain_text_fallback = False
-        delta = "".join(line.zh for line in completed_lines)
-        self.chinese_extracted += delta
-        self.japanese_extracted += "".join(line.ja for line in completed_lines)
-        if self.line_scanner.tts is not None:
-            self._apply_parsed_json_dict({"tts": self.line_scanner.tts})
-        elif not self.emotion_extracted:
-            for line in completed_lines:
-                if line.emotion:
-                    self.emotion_extracted = line.emotion
-                    break
-        self.emitted_chinese_len = len(self.chinese_extracted)
-        return delta, []
+        return _consume_completed_lines_impl(self, completed_lines)
 
     def _reset_after_orphan_close(self) -> None:
         """Discards any buffered state accumulated before an unmatched closing reasoning tag."""
@@ -354,77 +291,20 @@ class StreamingBilingualParser:
         return new_chinese_delta, new_sentences
 
     def _extract_new_ja_sentences(self, current_ja: str, is_closed: bool) -> list[str]:
-        """Splits accumulated Japanese text into sentences and drains newly confirmed ones."""
-        is_first = not self.first_sentence_emitted
-        all_sentences = split_japanese_sentences(current_ja, is_first_chunk=is_first)
-        if not is_closed and not current_ja.rstrip(" \t\r").endswith("\n"):
-            all_sentences = _trim_unclosed_sentence(all_sentences, is_first)
-        return self._drain_new_ja_sentences(all_sentences)
+        return _extract_new_ja_sentences_impl(self, current_ja, is_closed)
 
     def _drain_new_ja_sentences(self, confirmed_sentences: list[str]) -> list[str]:
-        """Drain original sentence spans without joining away newline boundaries."""
-        new_sentences = []
-        search_from = 0
-        for sentence in confirmed_sentences:
-            start = self.japanese_extracted.find(sentence, search_from)
-            if start < 0:
-                raise ValueError("Confirmed Japanese sentence has no source offset")
-            end = start + len(sentence)
-            search_from = end
-            if end <= self.emitted_japanese_len:
-                continue
-            remainder = self.japanese_extracted[max(start, self.emitted_japanese_len):end].strip()
-            if remainder:
-                new_sentences.append(remainder)
-            self.emitted_japanese_len = end
-        if new_sentences:
-            self.first_sentence_emitted = True
-        return new_sentences
+        return _drain_new_ja_sentences_impl(self, confirmed_sentences)
 
     @staticmethod
     def _parse_json_payload(sanitized: str) -> dict[str, Any] | None:
         return _parse_json_payload_impl(sanitized)
 
     def _apply_parsed_json_dict(self, parsed: dict[str, Any]) -> None:
-        """Applies parsed JSON fields to extracted Chinese, Japanese, and TTS parameters."""
-        if isinstance(parsed.get("chinese"), str):
-            self.chinese_extracted = parsed["chinese"]
-        if isinstance(parsed.get("japanese"), str):
-            self.japanese_extracted = parsed["japanese"]
-        if "emotion" in parsed:
-            norm_e = _normalize_valid_emotion(parsed["emotion"])
-            if norm_e:
-                self.emotion_extracted = norm_e
-        if "tts" in parsed and isinstance(parsed["tts"], dict):
-            t_dict = parsed["tts"]
-            if "speed" in t_dict or "speed_factor" in t_dict:
-                self.tts_speed = clamp_dynamic_speed(t_dict.get("speed", t_dict.get("speed_factor")))
-                self.tts_params["speed"] = self.tts_speed
-            if "temp" in t_dict or "temperature" in t_dict:
-                self.tts_temperature = clamp_dynamic_temperature(t_dict.get("temp", t_dict.get("temperature")))
-                self.tts_params["temperature"] = self.tts_params["temp"] = self.tts_temperature
-            if "emotion" in t_dict:
-                norm_te = _normalize_valid_emotion(t_dict["emotion"])
-                if norm_te:
-                    self.tts_emotion = self.emotion_extracted = self.tts_params["emotion"] = norm_te
+        _apply_parsed_json_dict_impl(self, parsed)
 
     def _apply_fallback_buffer_parsing(self, sanitized: str) -> None:
-        """Extracts Chinese, Japanese, and TTS parameters using regex and heuristics on unclosed buffer."""
-        self._parse_dynamic_tts_block(sanitized)
-        ch, ja, lead_emo, from_ch = resolve_fallback_bilingual_text(
-            sanitized,
-            chinese_extracted=self.chinese_extracted,
-            japanese_extracted=self.japanese_extracted,
-            emotion_extracted=self.emotion_extracted,
-            unlabeled_text_mode=self._unlabeled_text_mode,
-            emitted_japanese_len=self.emitted_japanese_len,
-        )
-        self.chinese_extracted = ch
-        self.japanese_extracted = ja
-        if lead_emo:
-            self._set_lead_emotion(lead_emo)
-        if from_ch:
-            self.japanese_from_chinese = True
+        _apply_fallback_buffer_parsing_impl(self, sanitized)
 
     def voice_text_lang(self, sentence: str) -> str | None:
         """The engine language for a sentence that is not Japanese, else None for the voice's own."""
@@ -439,91 +319,15 @@ class StreamingBilingualParser:
         return None
 
     def _extract_trailing_bracketed_emotion(self) -> None:
-        """Extracts and strips bracketed emotion from extracted Chinese or Japanese text if emotion is unset."""
-        if self.emotion_extracted:
-            return
-        lead_emo = None
-        if self.chinese_extracted:
-            lead_emo, cl_ch = extract_bracketed_emotion(self.chinese_extracted)
-            if lead_emo and cl_ch:
-                self.chinese_extracted = cl_ch
-                if self.japanese_from_chinese:
-                    self.japanese_extracted = cl_ch
-        if not lead_emo and self.japanese_extracted:
-            lead_emo, cl_ja = extract_bracketed_emotion(self.japanese_extracted)
-            if lead_emo and cl_ja:
-                self.japanese_extracted = cl_ja
-        if lead_emo:
-            self._set_lead_emotion(lead_emo)
+        _extract_trailing_bracketed_emotion_impl(self)
 
     def finalize(self) -> tuple[str, str, list[str]]:
         """Flushes parser buffer at end of stream."""
-        self.is_thinking = False
-        effective_buffer, is_inside_think = _strip_and_check_think_buffer(self.buffer, is_final=True)
-        if self._scanner_deferred or self._needs_effective_replay:
-            self._scanner_deferred = False
-            self._needs_effective_replay = False
-            self.line_scanner._reset_state()
-            self.line_scanner.feed(effective_buffer)
-
-        scanned = self.line_scanner.finish()
-        if scanned.format == "lines":
-            from galgame2voice.services.chat_pipelines.line_scanner import aggregate
-
-            self.lines_truncated = scanned.truncated
-            self.chinese_extracted, self.japanese_extracted = aggregate(scanned.lines)
-            if scanned.tts is not None:
-                self._apply_parsed_json_dict({"tts": scanned.tts})
-            elif not self.emotion_extracted:
-                for line in scanned.lines:
-                    if line.emotion:
-                        self.emotion_extracted = line.emotion
-                        break
-            self.emotion_extracted = self.get_emotion()
-            return self.chinese_extracted, self.japanese_extracted, []
-        if is_inside_think or scanned.truncated:
-            self.lines_truncated = True
-
-        sanitized = self.clean_markdown_delimiters(effective_buffer).strip()
-        if not sanitized:
-            self.chinese_extracted = self.japanese_extracted = ""
-            return "", "", []
-
-        parsed = self._parse_json_payload(sanitized)
-        if parsed is not None:
-            self._apply_parsed_json_dict(parsed)
-        else:
-            self._apply_fallback_buffer_parsing(sanitized)
-
-        self._extract_trailing_bracketed_emotion()
-        self.emotion_extracted = classify_emotion(self.chinese_extracted, self.japanese_extracted, self.emotion_extracted)
-
-        remaining_sentences: list[str] = []
-        if self.japanese_extracted:
-            remaining_sentences = self._extract_new_ja_sentences(self.japanese_extracted, is_closed=True)
-            if parsed is None:
-                self.japanese_extracted = _RE_BOLD_SPAN.sub(r"\1", self.japanese_extracted)
-
-        from galgame2voice.services.chat_pipelines.line_scanner import show_asterisk_actions
-
-        self.chinese_extracted = show_asterisk_actions(self.chinese_extracted)
-        self.japanese_extracted = show_asterisk_actions(self.japanese_extracted)
-        return self.chinese_extracted, self.japanese_extracted, remaining_sentences
+        return _finalize_parser_impl(self, strip_think_fn=_strip_and_check_think_buffer)
 
     def normalized_lines(self, *, with_audio: bool = False, start_index: int = 0) -> list[dict[str, Any]]:
         """Snapshot validated lines with server indexes and per-line emotion fallback."""
-        result = []
-        for index in range(start_index, len(self.line_scanner.lines)):
-            line = self.line_scanner.lines[index]
-            emotion = line.emotion or detect_emotion_cue(line.zh, line.ja) or self.tts_emotion or "gentle"
-            record = {
-                "index": index, "zh": line.zh, "ja": line.ja,
-                "emotion": emotion, "act": dict(line.act),
-            }
-            if with_audio:
-                record["audio"] = {"status": "skipped", "chunks": []}
-            result.append(record)
-        return result
+        return _build_normalized_lines_impl(self, with_audio=with_audio, start_index=start_index)
 
 
 __all__ = [
