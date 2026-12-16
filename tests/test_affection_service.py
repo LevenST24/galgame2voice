@@ -175,7 +175,7 @@ class TestAffectionTurnHandlingAndDailyCap:
         char_id = 1
 
         # Earn points up to cap (15 points)
-        for i in range(5):
+        for _ in range(5):
             await affection_service.handle_turn_affection(
                 user_id=user_id,
                 character_id=char_id,
