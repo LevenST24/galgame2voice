@@ -2,6 +2,7 @@
 
 from fastapi.testclient import TestClient
 
+from galgame2voice.config import get_settings
 from galgame2voice.main import create_app
 
 
@@ -50,13 +51,15 @@ def test_cross_site_guard_blocks_cross_origin_mutations():
 
 def test_cors_headers_allow_loopback_and_reject_untrusted_origin():
     """CORS reflects trusted loopback Origin and omits untrusted Origin."""
+    port = get_settings().port
+    trusted_origin = f"http://127.0.0.1:{port}"
     with _make_client() as client:
         trusted = client.get(
             "/api/health",
-            headers={"Origin": "http://127.0.0.1:8080"},
+            headers={"Origin": trusted_origin},
         )
         assert trusted.status_code == 200
-        assert trusted.headers.get("access-control-allow-origin") == "http://127.0.0.1:8080"
+        assert trusted.headers.get("access-control-allow-origin") == trusted_origin
 
         untrusted = client.get(
             "/api/health",
