@@ -1,5 +1,6 @@
 """Unit tests for bounded process cleanup in run_layout_browser."""
 
+import os
 import subprocess
 
 import pytest
@@ -30,6 +31,7 @@ class _HangingProc:
         self.kill_calls += 1
 
 
+@pytest.mark.skipif(os.name != "nt", reason="taskkill is Windows-only")
 def test_run_layout_browser_handles_taskkill_timeout(monkeypatch):
     procs = []
     taskkill_calls = []
@@ -39,7 +41,6 @@ def test_run_layout_browser_handles_taskkill_timeout(monkeypatch):
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(browser_mod.os, "name", "nt")
     monkeypatch.setattr(browser_mod.subprocess, "Popen", fake_popen)
 
     def fake_run(cmd, **kwargs):
@@ -65,9 +66,9 @@ def test_run_layout_browser_handles_taskkill_timeout(monkeypatch):
 def test_run_layout_browser_handles_post_kill_wait_timeout(monkeypatch):
     proc = _HangingProc(["chrome", "--headless"], wait_hangs_after_kill=True)
 
-    monkeypatch.setattr(browser_mod.os, "name", "nt")
     monkeypatch.setattr(browser_mod.subprocess, "Popen", lambda *a, **kw: proc)
     monkeypatch.setattr(browser_mod.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(browser_mod.os, "killpg", lambda *a, **kw: None, raising=False)
 
     with pytest.warns(UserWarning), pytest.raises(subprocess.TimeoutExpired):
         browser_mod.run_layout_browser(["chrome", "--headless"])
