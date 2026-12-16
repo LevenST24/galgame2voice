@@ -11,6 +11,7 @@ import logging
 import os
 import secrets
 import sys
+from typing import Any
 import tempfile
 import threading
 from typing import Optional
@@ -111,6 +112,8 @@ def _get_fallback_key(*, create: bool = True) -> bytes:
 # Windows DPAPI Implementation via ctypes
 # ---------------------------------------------------------------------------
 _HAS_DPAPI = False
+_crypt32: Any = None
+_kernel32: Any = None
 if sys.platform == "win32":
     try:
         import ctypes
@@ -128,6 +131,10 @@ if sys.platform == "win32":
     except Exception as exc:
         logger.debug("Windows DPAPI initialization failed: %s", exc)
         _HAS_DPAPI = False
+else:
+    import ctypes
+
+    _DATA_BLOB: Any = None
 
 
 def _dpapi_protect(plaintext_bytes: bytes) -> bytes:
