@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from pathlib import Path
@@ -21,75 +20,33 @@ from galgame2voice.config import get_settings
 from galgame2voice.database.crud_modules.voice_profiles import update_voice_profile
 from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
-from galgame2voice.schemas.character_manifest import read_manifest_text
 from galgame2voice.services import character_archive_extract as _archive_extract
+from galgame2voice.services import character_package_discovery as _package_discovery
 from galgame2voice.services import character_package_staging as _package_staging
-from galgame2voice.services.character_archive_extract import (
-    EXTRACT_COPY_CHUNK_BYTES as EXTRACT_COPY_CHUNK_BYTES,
-    LONG_PATH_DETAIL as LONG_PATH_DETAIL,
-    MAX_IMPORT_BYTES as MAX_IMPORT_BYTES,
-    MAX_IMPORT_MEMBERS as MAX_IMPORT_MEMBERS,
-    MEMBER_LIMIT_EXCEEDED_DETAIL as MEMBER_LIMIT_EXCEEDED_DETAIL,
-    SIZE_LIMIT_EXCEEDED_DETAIL as SIZE_LIMIT_EXCEEDED_DETAIL,
-    STALE_IMPORT_TEMP_SECONDS as STALE_IMPORT_TEMP_SECONDS,
-    TEMP_FILE_DELETE_WAIT_SECONDS as TEMP_FILE_DELETE_WAIT_SECONDS,
-    _ILLEGAL_FOLDER_CHARS_RE as _ILLEGAL_FOLDER_CHARS_RE,
-    _LEGACY_ZIP_ENCODINGS as _LEGACY_ZIP_ENCODINGS,
-    _MAX_MANIFEST_PROBE_BYTES as _MAX_MANIFEST_PROBE_BYTES,
-    _MAX_MANIFEST_PROBE_COUNT as _MAX_MANIFEST_PROBE_COUNT,
-    _OS_METADATA_NAMES as _OS_METADATA_NAMES,
-    _WINDOWS_RESERVED_NAMES as _WINDOWS_RESERVED_NAMES,
-    _ImportValidationError as _ImportValidationError,
-    _add_portrait_sprite_paths as _add_portrait_sprite_paths,
-    _choose_zip_name_encoding as _choose_zip_name_encoding,
-    _decode_zip_member_name as _decode_zip_member_name,
-    _extract_members as _extract_members,
-    _is_long_path_error as _is_long_path_error,
-    _is_os_metadata as _is_os_metadata,
-    _manifest_strings as _manifest_strings,
-    _plausible_gbk as _plausible_gbk,
-    _raw_zip_member_name as _raw_zip_member_name,
-    _reference_score as _reference_score,
-    _resolve_safe_extract_path as _resolve_safe_extract_path,
-    _rmtree_force as _rmtree_force,
-    _zip_name_references as _zip_name_references,
-    detect_archive_format as detect_archive_format,
-    discard_temp_file as discard_temp_file,
-    extract_archive_safely as extract_archive_safely,
-    sweep_import_leftovers as sweep_import_leftovers,
+from galgame2voice.services.character_archive_extract import (  # noqa: E501
+    EXTRACT_COPY_CHUNK_BYTES as EXTRACT_COPY_CHUNK_BYTES, LONG_PATH_DETAIL as LONG_PATH_DETAIL, MAX_IMPORT_BYTES as MAX_IMPORT_BYTES, MAX_IMPORT_MEMBERS as MAX_IMPORT_MEMBERS,
+    MEMBER_LIMIT_EXCEEDED_DETAIL as MEMBER_LIMIT_EXCEEDED_DETAIL, SIZE_LIMIT_EXCEEDED_DETAIL as SIZE_LIMIT_EXCEEDED_DETAIL, STALE_IMPORT_TEMP_SECONDS as STALE_IMPORT_TEMP_SECONDS, TEMP_FILE_DELETE_WAIT_SECONDS as TEMP_FILE_DELETE_WAIT_SECONDS,
+    _ILLEGAL_FOLDER_CHARS_RE as _ILLEGAL_FOLDER_CHARS_RE, _LEGACY_ZIP_ENCODINGS as _LEGACY_ZIP_ENCODINGS, _MAX_MANIFEST_PROBE_BYTES as _MAX_MANIFEST_PROBE_BYTES, _MAX_MANIFEST_PROBE_COUNT as _MAX_MANIFEST_PROBE_COUNT,
+    _OS_METADATA_NAMES as _OS_METADATA_NAMES, _WINDOWS_RESERVED_NAMES as _WINDOWS_RESERVED_NAMES, _ImportValidationError as _ImportValidationError, _add_portrait_sprite_paths as _add_portrait_sprite_paths,
+    _choose_zip_name_encoding as _choose_zip_name_encoding, _decode_zip_member_name as _decode_zip_member_name, _extract_members as _extract_members, _is_long_path_error as _is_long_path_error,
+    _is_os_metadata as _is_os_metadata, _manifest_strings as _manifest_strings, _plausible_gbk as _plausible_gbk, _raw_zip_member_name as _raw_zip_member_name,
+    _reference_score as _reference_score, _resolve_safe_extract_path as _resolve_safe_extract_path, _rmtree_force as _rmtree_force, _zip_name_references as _zip_name_references,
+    detect_archive_format as detect_archive_format, discard_temp_file as discard_temp_file, extract_archive_safely as extract_archive_safely, sweep_import_leftovers as sweep_import_leftovers,
 )
-from galgame2voice.services.character_behavior import (
-    BEHAVIOR_FILENAME,
-    clear_behavior_config_cache,
-    validate_behavior_file,
-)
+from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_identity import DuplicateCharacterId, OWN_VOICE_SUFFIX
-from galgame2voice.services.character_manager import (
-    CharacterManager,
-    CharacterPackage,
-    get_character_manager,
+from galgame2voice.services.character_manager import CharacterManager, CharacterPackage, get_character_manager
+from galgame2voice.services.character_package_discovery import (  # noqa: E501
+    MAX_PACKAGE_DISCOVERY_DEPTH as MAX_PACKAGE_DISCOVERY_DEPTH, NO_PACKAGE_FOUND_DETAIL as NO_PACKAGE_FOUND_DETAIL, _is_portrait_manifest as _is_portrait_manifest,
+    _missing_package_detail as _missing_package_detail, _package_import_meta as _package_import_meta, _package_missing_voice_weights as _package_missing_voice_weights,
+    _resolve_folder_name as _resolve_folder_name, _sanitize_staged_behavior_files as _sanitize_staged_behavior_files, discover_extracted_packages as discover_extracted_packages,
 )
-from galgame2voice.services.character_package_staging import (
-    _OWN_VOICE_COLS as _OWN_VOICE_COLS,
-    _VOICE_FILE_COLUMNS as _VOICE_FILE_COLUMNS,
-    _backup_installed_folder as _backup_installed_folder,
-    _claim_own_voices as _claim_own_voices,
-    _clear_for_restore as _clear_for_restore,
-    _display_name_occupants as _display_name_occupants,
-    _files_other_voices_use as _files_other_voices_use,
-    _keep_left_out_files as _keep_left_out_files,
-    _manifest_display_name as _manifest_display_name,
-    _manifest_id_key as _manifest_id_key,
-    _missing_character_audio as _missing_character_audio,
-    _own_voice_clashes as _own_voice_clashes,
-    _place_packages as _place_packages,
-    _rename_own_voices as _rename_own_voices,
-    _restore_own_voices as _restore_own_voices,
-    _retire_other_folders as _retire_other_folders,
-    _rollback_and_rescan as _rollback_and_rescan,
-    _safe_relative_package_path as _safe_relative_package_path,
-    _staged_identities as _staged_identities,
-    _target_installed_folders as _target_installed_folders,
+from galgame2voice.services.character_package_staging import (  # noqa: E501
+    _OWN_VOICE_COLS as _OWN_VOICE_COLS, _VOICE_FILE_COLUMNS as _VOICE_FILE_COLUMNS, _backup_installed_folder as _backup_installed_folder, _claim_own_voices as _claim_own_voices,
+    _clear_for_restore as _clear_for_restore, _display_name_occupants as _display_name_occupants, _files_other_voices_use as _files_other_voices_use, _keep_left_out_files as _keep_left_out_files,
+    _manifest_display_name as _manifest_display_name, _manifest_id_key as _manifest_id_key, _missing_character_audio as _missing_character_audio, _own_voice_clashes as _own_voice_clashes,
+    _place_packages as _place_packages, _rename_own_voices as _rename_own_voices, _restore_own_voices as _restore_own_voices, _retire_other_folders as _retire_other_folders,
+    _rollback_and_rescan as _rollback_and_rescan, _safe_relative_package_path as _safe_relative_package_path, _staged_identities as _staged_identities, _target_installed_folders as _target_installed_folders,
     _validate_placed_packages as _validate_placed_packages,
 )
 from galgame2voice.services.character_voice_catalog import (
@@ -101,169 +58,8 @@ from galgame2voice.utils.async_tasks import await_protected
 from galgame2voice.utils.logger import sanitize_error_detail
 
 STREAM_WRITE_BUFFER_BYTES = 1024 * 1024  # 1 MiB
-MAX_PACKAGE_DISCOVERY_DEPTH = 3
-
-NO_PACKAGE_FOUND_DETAIL = "没有找到角色包：需要包含 manifest.json 的文件夹"
 
 logger = logging.getLogger("galgame2voice.services.character_package_import")
-
-
-def _package_missing_voice_weights(pkg: CharacterPackage) -> bool:
-    """True when GPT or SoVITS does not resolve to a file the catalog accepts."""
-    missing = CharacterManager._weight_needs_healing
-    return missing(pkg.resolve_weight_path("gpt_weights")) or missing(pkg.resolve_weight_path("sovits_weights"))
-
-
-def _package_import_meta(pkg: CharacterPackage) -> tuple[bool, bool]:
-    """Returns (missing_voice_weights, has_behavior) for an imported character package."""
-    return (
-        _package_missing_voice_weights(pkg),
-        (pkg.folder / BEHAVIOR_FILENAME).is_file(),
-    )
-
-
-def _sanitize_staged_behavior_files(staged: list[tuple[str, Path]]) -> list[str]:
-    """Validates and normalizes optional root ``behavior.json`` in each staged package.
-
-    Matching runtime semantics, an invalid or oversized ``behavior.json`` does not block
-    importing the character package: it is removed from staging with a non-fatal warning.
-    Valid files are canonicalized to lowercase ``behavior.json``.
-    """
-    warnings: list[str] = []
-    for folder_name, src_dir in staged:
-        resolved_dir = src_dir.resolve()
-        try:
-            matching_entries = [
-                entry
-                for entry in resolved_dir.iterdir()
-                if entry.name.lower() == BEHAVIOR_FILENAME and (entry.is_file() or entry.is_symlink())
-            ]
-        except OSError:
-            continue
-        if not matching_entries:
-            continue
-
-        cfg, behavior_path, behavior_err = validate_behavior_file(resolved_dir)
-        display_label = _manifest_display_name(resolved_dir) or folder_name
-
-        if behavior_err is not None or cfg is None or behavior_path is None:
-            for entry in matching_entries:
-                try:
-                    if entry.parent.resolve() == resolved_dir:
-                        entry.unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning("移除无效 behavior.json 失败 (%s): %s", entry, exc)
-            reason = behavior_err or "格式无效"
-            logger.warning("导入角色包「%s」时跳过无效的 behavior.json：%s", display_label, reason)
-            warnings.append(f"角色包「{display_label}」的 behavior.json 无效，已跳过（{reason}）。")
-            continue
-
-        canonical = resolved_dir / BEHAVIOR_FILENAME
-        # Remove secondary case-variant duplicates on case-sensitive filesystems.
-        for entry in matching_entries:
-            if entry.name != behavior_path.name and entry.parent.resolve() == resolved_dir:
-                try:
-                    entry.unlink(missing_ok=True)
-                except OSError:
-                    pass
-        if behavior_path.name != BEHAVIOR_FILENAME:
-            # Two-step rename works cleanly on both case-insensitive (Windows/macOS) and case-sensitive OSes.
-            tmp_rename = resolved_dir / f".{BEHAVIOR_FILENAME}.{os.getpid()}.tmp"
-            try:
-                os.replace(behavior_path, tmp_rename)
-                os.replace(tmp_rename, canonical)
-            except OSError as exc:
-                logger.warning("规范化 behavior.json 文件名失败 (%s): %s", behavior_path, exc)
-                if tmp_rename.exists() and not canonical.exists():
-                    try:
-                        os.replace(tmp_rename, behavior_path)
-                    except OSError:
-                        pass
-    return warnings
-
-
-def _missing_package_detail(filename: str) -> str:
-    name = filename.strip().lower()
-    if name.endswith((".zip", ".tar", ".tgz", ".tar.gz")):
-        return "这个压缩包里没有 manifest.json"
-    return NO_PACKAGE_FOUND_DETAIL
-
-
-def _resolve_folder_name(raw_name: str, pkg_dir: Path | None = None) -> str:
-    base = (raw_name or "").replace("\\", "/").strip("/").rsplit("/", 1)[-1].strip()
-    if pkg_dir is not None:
-        for ext in (".tar.gz", ".zip", ".tar", ".tgz"):
-            if base.lower().endswith(ext):
-                base = base[: -len(ext)]
-                break
-        if not base.strip(". "):
-            try:
-                raw = json.loads(read_manifest_text(pkg_dir / "manifest.json"))
-                base = next(
-                    (
-                        raw[k]
-                        for k in ("id", "name")
-                        if isinstance(raw, dict) and isinstance(raw.get(k), str) and raw[k].strip()
-                    ),
-                    "",
-                )
-            except Exception:
-                base = ""
-    cleaned = _ILLEGAL_FOLDER_CHARS_RE.sub("_", base.strip()).strip(". ")[:100].rstrip(". ")
-    if not cleaned or cleaned in {".", ".."}:
-        return "character_package"
-    return f"_{cleaned}" if cleaned.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES else cleaned
-
-
-def _is_portrait_manifest(cur_dir: Path, manifest_file: Path, depth: int) -> bool:
-    if depth == 0 or cur_dir.name.lower() != "portrait":
-        return False
-    try:
-        raw = json.loads(read_manifest_text(manifest_file))
-        return isinstance(raw, dict) and ("sprites" in raw or "costumes" in raw) and "emotions" not in raw
-    except Exception:
-        return False
-
-
-def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> list[tuple[str, Path]]:
-    found: list[tuple[str, Path]] = []
-    saw_background_pack = False
-
-    def _walk(cur_dir: Path, depth: int) -> None:
-        nonlocal saw_background_pack
-        manifest_file = cur_dir / "manifest.json"
-        if manifest_file.is_file() and not _is_portrait_manifest(cur_dir, manifest_file, depth):
-            try:
-                raw = json.loads(read_manifest_text(manifest_file))
-            except Exception:
-                raw = None
-            if isinstance(raw, dict) and isinstance(raw.get("backgrounds"), list) and "emotions" not in raw:
-                saw_background_pack = True
-                return
-            found.append(
-                (_resolve_folder_name(filename, cur_dir) if depth == 0 else _resolve_folder_name(cur_dir.name), cur_dir)
-            )
-            return
-        if depth >= MAX_PACKAGE_DISCOVERY_DEPTH:
-            return
-        for child in sorted(cur_dir.iterdir(), key=lambda p: p.name):
-            if child.is_dir() and not child.is_symlink() and child.name != "__MACOSX":
-                _walk(child, depth + 1)
-
-    _walk(extract_dir, 0)
-    if not found and saw_background_pack:
-        raise HTTPException(
-            422,
-            "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
-        )
-    if not found:
-        raise HTTPException(422, _missing_package_detail(filename))
-    seen: set[str] = set()
-    for folder_name, _ in found:
-        if folder_name in seen:
-            raise HTTPException(422, f"导入内容中包含多个同名角色包文件夹「{folder_name}」，请重命名后重试。")
-        seen.add(folder_name)
-    return found
 
 
 async def _stream_request_to_file(request: Request, archive_path: Path, max_bytes: int = MAX_IMPORT_BYTES) -> None:
@@ -511,51 +307,45 @@ async def import_character_archive(
         await asyncio.to_thread(discard_temp_file, upload_path)
 
 
-_ARCHIVE_EXPORTS = frozenset(
-    {
-        "EXTRACT_COPY_CHUNK_BYTES", "LONG_PATH_DETAIL", "MAX_IMPORT_BYTES", "MAX_IMPORT_MEMBERS",
-        "MEMBER_LIMIT_EXCEEDED_DETAIL", "SIZE_LIMIT_EXCEEDED_DETAIL", "STALE_IMPORT_TEMP_SECONDS",
-        "TEMP_FILE_DELETE_WAIT_SECONDS", "_ILLEGAL_FOLDER_CHARS_RE", "_LEGACY_ZIP_ENCODINGS",
-        "_MAX_MANIFEST_PROBE_BYTES", "_MAX_MANIFEST_PROBE_COUNT", "_OS_METADATA_NAMES",
-        "_WINDOWS_RESERVED_NAMES", "_ImportValidationError", "_add_portrait_sprite_paths",
-        "_choose_zip_name_encoding", "_decode_zip_member_name", "_extract_members", "_is_long_path_error",
-        "_is_os_metadata", "_manifest_strings", "_plausible_gbk", "_raw_zip_member_name",
-        "_reference_score", "_resolve_safe_extract_path", "_rmtree_force", "_zip_name_references",
-        "detect_archive_format", "discard_temp_file", "extract_archive_safely", "sweep_import_leftovers",
-    }
-)
-_STAGING_EXPORTS = frozenset(
-    {
-        "_OWN_VOICE_COLS", "_VOICE_FILE_COLUMNS", "_backup_installed_folder", "_claim_own_voices",
-        "_clear_for_restore", "_display_name_occupants", "_files_other_voices_use", "_keep_left_out_files",
-        "_manifest_display_name", "_manifest_id_key", "_missing_character_audio", "_own_voice_clashes",
-        "_place_packages", "_rename_own_voices", "_restore_own_voices", "_retire_other_folders",
-        "_rollback_and_rescan", "_safe_relative_package_path", "_staged_identities",
-        "_target_installed_folders", "_validate_placed_packages",
-    }
-)
+_ARCHIVE_EXPORTS = frozenset({  # noqa: E501
+    "EXTRACT_COPY_CHUNK_BYTES", "LONG_PATH_DETAIL", "MAX_IMPORT_BYTES", "MAX_IMPORT_MEMBERS", "MEMBER_LIMIT_EXCEEDED_DETAIL", "SIZE_LIMIT_EXCEEDED_DETAIL",
+    "STALE_IMPORT_TEMP_SECONDS", "TEMP_FILE_DELETE_WAIT_SECONDS", "_ILLEGAL_FOLDER_CHARS_RE", "_LEGACY_ZIP_ENCODINGS", "_MAX_MANIFEST_PROBE_BYTES", "_MAX_MANIFEST_PROBE_COUNT",
+    "_OS_METADATA_NAMES", "_WINDOWS_RESERVED_NAMES", "_ImportValidationError", "_add_portrait_sprite_paths", "_choose_zip_name_encoding", "_decode_zip_member_name",
+    "_extract_members", "_is_long_path_error", "_is_os_metadata", "_manifest_strings", "_plausible_gbk", "_raw_zip_member_name", "_reference_score",
+    "_resolve_safe_extract_path", "_rmtree_force", "_zip_name_references", "detect_archive_format", "discard_temp_file", "extract_archive_safely", "sweep_import_leftovers",
+})
+_STAGING_EXPORTS = frozenset({  # noqa: E501
+    "_OWN_VOICE_COLS", "_VOICE_FILE_COLUMNS", "_backup_installed_folder", "_claim_own_voices", "_clear_for_restore", "_display_name_occupants",
+    "_files_other_voices_use", "_keep_left_out_files", "_manifest_display_name", "_manifest_id_key", "_missing_character_audio", "_own_voice_clashes",
+    "_place_packages", "_rename_own_voices", "_restore_own_voices", "_retire_other_folders", "_rollback_and_rescan", "_safe_relative_package_path",
+    "_staged_identities", "_target_installed_folders", "_validate_placed_packages",
+})
+_DISCOVERY_EXPORTS = frozenset({  # noqa: E501
+    "MAX_PACKAGE_DISCOVERY_DEPTH", "NO_PACKAGE_FOUND_DETAIL", "_is_portrait_manifest", "_missing_package_detail",
+    "_package_import_meta", "_package_missing_voice_weights", "_resolve_folder_name", "_sanitize_staged_behavior_files", "discover_extracted_packages",
+})
 _SHARED_SYNC_TARGETS: dict[str, tuple[types.ModuleType, ...]] = {
-    "_ImportValidationError": (_archive_extract, _package_staging),
-    "_rmtree_force": (_archive_extract, _package_staging),
-    "shutil": (_archive_extract, _package_staging),
-    "time": (_archive_extract, _package_staging),
-    "get_db": (_package_staging,),
-    "get_settings": (_package_staging,),
-    "_move_folder": (_package_staging,),
-    "_resolved_path": (_package_staging,),
-    "update_voice_profile": (_package_staging,),
-    "clear_behavior_config_cache": (_package_staging,),
+    "_ImportValidationError": (_archive_extract, _package_staging), "_rmtree_force": (_archive_extract, _package_staging),
+    "shutil": (_archive_extract, _package_staging), "time": (_archive_extract, _package_staging),
+    "get_db": (_package_staging,), "get_settings": (_package_staging,), "_move_folder": (_package_staging,),
+    "_resolved_path": (_package_staging,), "update_voice_profile": (_package_staging,), "clear_behavior_config_cache": (_package_staging,),
 }
+
+
+_SUBMODULE_MAP = (
+    (_ARCHIVE_EXPORTS, _archive_extract),
+    (_DISCOVERY_EXPORTS, _package_discovery),
+    (_STAGING_EXPORTS, _package_staging),
+)
 
 
 class _CharacterPackageImportModule(types.ModuleType):
     """Keep legacy character_package_import monkeypatch attributes synchronized with extracted submodules."""
 
     def __getattribute__(self, name: str) -> Any:
-        if name in _ARCHIVE_EXPORTS:
-            return getattr(_archive_extract, name)
-        if name in _STAGING_EXPORTS:
-            return getattr(_package_staging, name)
+        for exports, mod in _SUBMODULE_MAP:
+            if name in exports:
+                return getattr(mod, name)
         return super().__getattribute__(name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -563,10 +353,11 @@ class _CharacterPackageImportModule(types.ModuleType):
         if targets is not None:
             for mod in targets:
                 setattr(mod, name, value)
-        elif name in _ARCHIVE_EXPORTS:
-            setattr(_archive_extract, name, value)
-        elif name in _STAGING_EXPORTS:
-            setattr(_package_staging, name, value)
+        else:
+            for exports, mod in _SUBMODULE_MAP:
+                if name in exports:
+                    setattr(mod, name, value)
+                    break
         super().__setattr__(name, value)
 
     def __delattr__(self, name: str) -> None:
@@ -575,10 +366,11 @@ class _CharacterPackageImportModule(types.ModuleType):
             for mod in targets:
                 if hasattr(mod, name):
                     delattr(mod, name)
-        elif name in _ARCHIVE_EXPORTS and hasattr(_archive_extract, name):
-            delattr(_archive_extract, name)
-        elif name in _STAGING_EXPORTS and hasattr(_package_staging, name):
-            delattr(_package_staging, name)
+        else:
+            for exports, mod in _SUBMODULE_MAP:
+                if name in exports and hasattr(mod, name):
+                    delattr(mod, name)
+                    break
         super().__delattr__(name)
 
 
