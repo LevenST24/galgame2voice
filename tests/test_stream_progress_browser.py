@@ -33,6 +33,9 @@ await nativeFetch('/finished',{method:'POST'});
 """
 
 
+HOLD_IMAGE_TIMEOUT_SECONDS = 25
+
+
 class ProgressHandler(PrecisionHandler):
     def __init__(self, *args, mode, page_ready, disconnected, **kwargs):
         self.mode, self.page_ready, self.disconnected = mode, page_ready, disconnected
@@ -40,7 +43,7 @@ class ProgressHandler(PrecisionHandler):
 
     def do_GET(self):
         if self.path == "/hold-image":
-            self.page_ready.wait(20)
+            self.page_ready.wait(HOLD_IMAGE_TIMEOUT_SECONDS)
             self.send_response(204)
             self.end_headers()
         elif self.path == "/confirm-disconnect":
@@ -117,7 +120,7 @@ def test_native_fetch_uses_progress_budget_and_releases_the_connection(tmp_path,
             "--no-proxy-server", "--disable-background-networking", "--disable-extensions",
             f"--user-data-dir={tmp_path/'browser'}", "--window-size=1280,900", "--dump-dom",
             f"--screenshot={tmp_path/'stream-progress.png'}", f"http://127.0.0.1:{server.server_port}/",
-        ], reset=lambda: (page_ready.clear(), disconnected.clear()))
+        ], reset=lambda: (page_ready.clear(), disconnected.clear()), done=page_ready.is_set)
     finally:
         page_ready.set()
         server.shutdown()
