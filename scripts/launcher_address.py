@@ -34,7 +34,7 @@ def _detect_lan_ipv4() -> list[str]:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM):
-            found.append(info[4][0])
+            found.append(str(info[4][0]))
     except Exception:
         pass
     return [address for address in dict.fromkeys(found) if _usable_ipv4(address)][:_MAX_LAN_URLS]

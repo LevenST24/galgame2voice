@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _identifier(value: str) -> str:
@@ -27,7 +28,7 @@ def export_portraits(coordinates: dict, plan: dict, slices: Path, output: Path, 
     if output.exists():
         raise ValueError("Output already exists; use a new directory and review before installing")
     jobs = []
-    provenance = {"version": 1, "height": height, "costumes": {}, "source_sha256": {}}
+    provenance: dict[str, Any] = {"version": 1, "height": height, "costumes": {}, "source_sha256": {}}
     loaded = {}
     seen = set()
     # Preflight every requested layer before producing any output.

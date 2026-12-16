@@ -69,12 +69,12 @@ def verify_archive(
                    if name.startswith(PREFIX + "galgame2voice/static/")}
         if shipped != expected:
             raise ValueError("ZIP static assets differ from the deployed frontend")
-        for relative in expected:
-            content = (static / relative).read_bytes()
-            if content != bundle.read(PREFIX + "galgame2voice/static/" + relative):
-                raise ValueError(f"ZIP frontend content differs: {relative}")
-            if require_vite_dist and content != (built / relative).read_bytes():
-                raise ValueError(f"Deployed frontend differs from Vite build: {relative}")
+        for relative_path in expected:
+            content = (static / relative_path).read_bytes()
+            if content != bundle.read(PREFIX + "galgame2voice/static/" + relative_path):
+                raise ValueError(f"ZIP frontend content differs: {relative_path}")
+            if require_vite_dist and content != (built / relative_path).read_bytes():
+                raise ValueError(f"Deployed frontend differs from Vite build: {relative_path}")
         if bundle.read(PREFIX + "使用说明.md") != (project_root / "docs" / "WINDOWS_PORTABLE.md").read_bytes():
             raise ValueError("Portable guide differs from the current documentation")
     return {
