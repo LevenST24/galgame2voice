@@ -225,7 +225,7 @@ async def test_stream_chat_dynamic_voice_disabled(temp_db_path, mock_gpt_sovits,
         prompt="早安", session_id="sess-fixed-mode", ai_adaptive_voice=False,
         tts_options={"speed": 0.85, "temperature": 1.05},
     )]
-    assert [e for e in events if e["event"] == "done"][0]["data"]["tts_params"]["adaptive_enabled"] is False
+    assert next(e for e in events if e["event"] == "done")["data"]["tts_params"]["adaptive_enabled"] is False
     # Fixed parameter mode keeps the user's sliders, not the LLM's speed=1.25.
     assert len(captured_chunk_options) >= 1
     for opt in captured_chunk_options:

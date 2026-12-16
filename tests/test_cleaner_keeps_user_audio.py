@@ -42,5 +42,5 @@ def test_synthesized_audio_is_still_cleaned(tmp_path):
     cleaned, _ = _scan_and_clean(audio, set(), time.time() - 30 * 60, time.time() - 7 * 86400, set())
 
     assert cleaned == 4
-    assert not any(p.exists() for p in expired + [repair])
+    assert not any(p.exists() for p in [*expired, repair])
     assert fresh.exists()

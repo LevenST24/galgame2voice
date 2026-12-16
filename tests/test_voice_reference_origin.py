@@ -606,7 +606,7 @@ async def _setup_alice_tts_service(tmp_path: Path, monkeypatch, *, install_alice
     async with aiosqlite.connect(str(db_path)) as conn:
         conn.row_factory = aiosqlite.Row
         await mgr.sync_with_db(conn)
-        alice_prof = [p for p in await crud.list_voice_profiles(conn) if p.name == "Alice"][0]
+        alice_prof = next(p for p in await crud.list_voice_profiles(conn) if p.name == "Alice")
     client = GptSovitsClient("http://127.0.0.1:9880")
     return TtsService(client=client, audio_dir=tmp_path / "audio", db_path=str(db_path)), alice_prof, client
 

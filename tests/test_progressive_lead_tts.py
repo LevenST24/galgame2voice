@@ -737,8 +737,8 @@ async def test_interrupt_voice_tail_cancels_second_clause_of_lead_line_cleanly(t
     turn1_done = [e["data"] for e in turn1_events if e.get("event") == "done"]
     assert len(turn1_done) == 1
     assert turn1_done[0]["truncated"] is False
-    assert [e["data"] for e in turn1_events if e.get("event") == "audio_chunk"][0]["sentence"] == head
-    assert [e["data"] for e in turn2_events if e.get("event") == "done"][0]["chinese"] == "好的，下一句。"
+    assert next(e["data"] for e in turn1_events if e.get("event") == "audio_chunk")["sentence"] == head
+    assert next(e["data"] for e in turn2_events if e.get("event") == "done")["chinese"] == "好的，下一句。"
     assert affection_mock.await_count == 2
 
     async with get_db(db_path) as conn:
