@@ -20,6 +20,7 @@ async def test_crash_loop_backoff_ceilings_and_recovery_state(monkeypatch, tmp_p
     log_path = tmp_path / "gpt_sovits.log"
     delays: list[float] = []
 
+    monkeypatch.setattr(engine_supervisor, "_RUNTIME_HOST", None)
     monkeypatch.setattr(engine_supervisor, "_READY_SOVITS_LAUNCH", None)
 
     for attempt in range(5):
