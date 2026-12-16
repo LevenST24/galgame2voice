@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SYSTEM_TEMP = tempfile.gettempdir()
 BROWSER_TIMEOUT_SECONDS = 40
 BROWSER_LAUNCH_STALL_RETRIES = 3
+TASKKILL_TIMEOUT_SECONDS = 10
+PROC_KILL_WAIT_SECONDS = 5
 _SERVERS_BY_PORT = weakref.WeakValueDictionary()
 
 
@@ -103,21 +105,28 @@ def run_layout_browser(command, reset=None, done=None):
                 proc.wait(timeout=BROWSER_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                        creationflags=subprocess.CREATE_NO_WINDOW,
-                    )
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                            timeout=TASKKILL_TIMEOUT_SECONDS,
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                        )
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
                 else:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
                     except OSError:
                         pass
                 proc.kill()
-                proc.wait()
+                try:
+                    proc.wait(timeout=PROC_KILL_WAIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
                 raise subprocess.TimeoutExpired(
                     launched,
                     BROWSER_TIMEOUT_SECONDS,
