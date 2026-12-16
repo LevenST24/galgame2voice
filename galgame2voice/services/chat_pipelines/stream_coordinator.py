@@ -10,8 +10,9 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, AsyncGenerator, Callable, Mapping, Sequence
+from typing import Any
 
 from galgame2voice.adapters.base import configured_reasoning_effort
 from galgame2voice.services.affection_service import AffectionService
