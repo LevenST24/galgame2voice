@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any
 
@@ -39,14 +40,10 @@ async def watch_cancel(run: Any) -> None:
     await run.cancel_event.wait()
     cancel_scheduled_voice(run, "_watch_cancel")
     request_pipeline_stop(run)
-    try:
+    with contextlib.suppress(asyncio.QueueFull, Exception):
         run.tts_queue.put_nowait(None)
-    except (asyncio.QueueFull, Exception):
-        pass
-    try:
+    with contextlib.suppress(asyncio.QueueFull, Exception):
         run.event_queue.put_nowait(_CANCEL_SENTINEL)
-    except (asyncio.QueueFull, Exception):
-        pass
 
 
 async def reap_pipeline_tasks(run: Any) -> None:
@@ -59,10 +56,8 @@ async def reap_pipeline_tasks(run: Any) -> None:
 
     if run.cancel_monitor and not run.cancel_monitor.done():
         run.cancel_monitor.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await run.cancel_monitor
-        except (asyncio.CancelledError, Exception):
-            pass
 
     request_pipeline_stop(run)
     for task in (run.producer_task, run.worker_task):

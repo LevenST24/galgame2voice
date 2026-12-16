@@ -6,7 +6,8 @@ assembly, and done event payload construction from asyncio queues and database s
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 
 def has_meaningful_text(chinese: str | None = "", japanese: str | None = "") -> bool:

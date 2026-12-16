@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
-from typing import Any, Callable
+from typing import Any
 
 from galgame2voice.database import crud
 from galgame2voice.database.commit_hooks import after_commit

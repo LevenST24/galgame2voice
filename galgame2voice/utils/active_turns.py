@@ -8,6 +8,7 @@ reaches its teardown, and the lines the player already saw are never saved.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import threading
 
@@ -41,9 +42,7 @@ def stop_active_turns(timeout: float) -> bool:
     with _changed:
         turns = list(_turns.values())
     for loop, cancel_event in turns:
-        try:
-            loop.call_soon_threadsafe(cancel_event.set)
-        except RuntimeError:
-            pass  # The loop already closed; nothing left to stop there.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(cancel_event.set)  # The loop already closed; nothing left to stop there.
     with _changed:
         return _changed.wait_for(lambda: not _turns, timeout)
