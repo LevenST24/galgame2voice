@@ -4,6 +4,7 @@ Implements native Anthropic /v1/messages API with x-api-key headers,
 system parameter separation, content_block_delta streaming, and exponential backoff retry.
 """
 
+import asyncio as asyncio
 import contextlib
 import logging
 import time
