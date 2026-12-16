@@ -38,7 +38,7 @@ from galgame2voice.utils.audio_spec import (
     PCM_32KHZ_16BIT_MONO_BYTE_RATE, REFERENCE_AUDIO_MAX_SECONDS, REFERENCE_AUDIO_MIN_SECONDS, SILENT_AUDIO_ERROR,
     AudioSpec, AudioSpecCache, _AUDIO_SPEC_CACHE, _safe_resolve_path, async_probe_audio_duration_seconds,
     extract_wav_duration, is_silent_audio, probe_audio_duration_seconds, probe_audio_spec,
-    resolve_reference_audio_path, validate_reference_audio, wav_is_silent, wav_peak_amplitude,
+    resolve_reference_audio_path, speech_is_cut_off, validate_reference_audio, wav_is_silent, wav_peak_amplitude,
 )
 from galgame2voice.services.tts_options import (
     TTS_PRESETS, VoiceProfileWeightSpec, _TTS_NUMERIC_RANGES, _TTS_STRING_MAXLEN, _extract_weight_spec,
@@ -490,7 +490,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         Synthesizes text into complete WAV audio bytes.
         Cleans Japanese stage cues before synthesis.
         Guarded by the shared inference mutex lock.
-        Retries once on transient network failures.
+        Retries once on transient network failures, and once when the speech was cut off.
         """
         opts = await bind_audio_options(dict(options or {}), self)
         async with self.lock:
@@ -502,6 +502,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
             payload = self._build_tts_payload(cleaned_text, opts)
 
             attempt = 0
+            cut_off_take = None
             while True:
                 attempt += 1
                 try:
@@ -526,6 +527,16 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
                     if wav_is_silent(resp.content):
                         raise RuntimeError(SILENT_AUDIO_ERROR)
 
+                    # A fixed seed would only repeat the same take.
+                    if cut_off_take is None and payload["seed"] < 0 and speech_is_cut_off(
+                        resp.content, payload["text"], speed_factor=payload["speed_factor"],
+                        trailing_pause=payload["fragment_interval"],
+                    ):
+                        logger.warning("TTS cut a %d-character line short, synthesizing it again", len(cleaned_text))
+                        cut_off_take = resp.content
+                        attempt = 0
+                        continue
+
                     dur_est = extract_wav_duration(resp.content)
                     try:
                         get_speed_tracker().record(
@@ -536,7 +547,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
                     except Exception as exc:
                         logger.debug("Speed tracker record error: %s", exc)
 
-                    return resp.content
+                    return max(resp.content, cut_off_take or b"", key=len)
                 except Exception as exc:
                     if attempt <= retries and self._is_transient(exc):
                         logger.warning(
