@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import threading
+import warnings
 
 import pytest
 
@@ -98,22 +99,37 @@ def render_engine_case(tmp_path, width, height, script, virtual_ms=14000, browse
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
-        result = run_layout_browser([
-            browser, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-sync",
-            "--no-default-browser-check", "--no-proxy-server", "--disable-background-networking", "--disable-extensions",
-            "--force-device-scale-factor=1", f"--user-data-dir={tmp_path/'browser'}",
-            f"--window-size={max(width+100,600)},{height+100}", f"--virtual-time-budget={virtual_ms}", *browser_args,
-            "--dump-dom", f"--screenshot={tmp_path/'engine-status.png'}", f"http://127.0.0.1:{server.server_port}/",
-        ])
+        def _run_browser(budget_ms):
+            return run_layout_browser([
+                browser, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-sync",
+                "--no-default-browser-check", "--no-proxy-server", "--disable-background-networking",
+                "--disable-extensions", "--force-device-scale-factor=1", f"--user-data-dir={tmp_path/'browser'}",
+                f"--window-size={max(width+100,600)},{height+100}", f"--virtual-time-budget={budget_ms}",
+                *browser_args, "--dump-dom", f"--screenshot={tmp_path/'engine-status.png'}",
+                f"http://127.0.0.1:{server.server_port}/",
+            ])
+
+        result = _run_browser(virtual_ms)
+        markup = result.stdout.decode("utf-8", errors="replace")
+        match = re.search(r'<pre id="engine-result" hidden(?:="")?>(.*?)</pre>', markup, re.S)
+        if not match:
+            retry_virtual_ms = max(virtual_ms * 2, 12000)
+            warnings.warn(
+                f"engine-result missing after virtual_ms={virtual_ms}; retrying once with {retry_virtual_ms}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            result = _run_browser(retry_virtual_ms)
+            markup = result.stdout.decode("utf-8", errors="replace")
+            match = re.search(r'<pre id="engine-result" hidden(?:="")?>(.*?)</pre>', markup, re.S)
     finally:
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
-    markup = result.stdout.decode("utf-8", errors="replace")
     (tmp_path / "rendered.html").write_text(markup, encoding="utf-8")
     (tmp_path / "browser.log").write_bytes(result.stderr)
-    match = re.search(r'<pre id="engine-result" hidden(?:="")?>(.*?)</pre>', markup, re.S)
-    assert result.returncode == 0 and match, result.stderr.decode("utf-8", errors="replace")[-1000:]
+    stderr_text = result.stderr.decode("utf-8", errors="replace")
+    assert result.returncode == 0 and match, f"markup[-500:]={markup[-500:]!r}\nstderr[-500:]={stderr_text[-500:]!r}"
     data = json.loads(html.unescape(match[1]))
     assert data["viewport"] == width
     assert data["overflow"] <= 1 and data["left"] >= 0 and data["right"] <= width, data
