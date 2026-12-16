@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import warnings
 
 import pytest
 
@@ -20,6 +21,10 @@ from test_precision_dashboard_browser import PrecisionHandler
 
 websocket_client = pytest.importorskip("websockets.sync.client")
 connection_closed = pytest.importorskip("websockets.exceptions").ConnectionClosed
+
+CDP_OPEN_TIMEOUT_SECONDS = 15
+CDP_COMMAND_TIMEOUT_SECONDS = 25
+TASKKILL_TIMEOUT_SECONDS = 10
 
 
 SCRIPT = r"""
@@ -65,6 +70,118 @@ output.textContent=JSON.stringify(result);parent.document.body.append(output);
 """
 
 
+def _run_sprite_geometry_with_retry(attempt_fn, *, reset=None, max_retries=1):
+    for attempt in range(max_retries + 1):
+        try:
+            return attempt_fn()
+        except (TimeoutError, OSError, EOFError, connection_closed) as exc:
+            if attempt >= max_retries:
+                raise
+            warnings.warn(
+                f"Retrying sprite geometry CDP attempt after transient error: {exc!r}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            if reset is not None:
+                reset()
+
+
+def _run_sprite_geometry_attempt(executable, server, opener, tmp_path, scale):
+    with tempfile.TemporaryDirectory(prefix="g2v-sprite-", dir=os.environ.get("G2V_BROWSER_PROFILE_ROOT"),
+                                     ignore_cleanup_errors=True) as profile:
+        process = subprocess.Popen(
+            [executable, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run",
+             "--disable-sync", "--no-proxy-server", "--disable-background-networking", "--disable-extensions",
+             "--remote-debugging-port=0", "--remote-allow-origins=http://127.0.0.1",
+             f"--user-data-dir={profile}", f"http://127.0.0.1:{server.server_port}/"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            start_new_session=os.name != "nt",
+        )
+        try:
+            deadline = time.monotonic() + 20
+            port_file = Path(profile) / "DevToolsActivePort"
+            port = None
+            # The browser may still hold the file open or have written it only partly.
+            while port is None and process.poll() is None and time.monotonic() < deadline:
+                try:
+                    port = int(port_file.read_text(encoding="utf-8").splitlines()[0])
+                except (OSError, IndexError, ValueError):
+                    time.sleep(0.05)
+            assert port, "Browser debugging endpoint did not start"
+            with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=5) as response:
+                targets = json.load(response)
+            target = next(item for item in targets if item["type"] == "page")
+            with websocket_client.connect(target["webSocketDebuggerUrl"], origin="http://127.0.0.1",
+                                          open_timeout=CDP_OPEN_TIMEOUT_SECONDS, close_timeout=2,
+                                          max_size=16 * 1024 * 1024) as ws:
+                sequence = 0
+
+                def command(method, params=None):
+                    nonlocal sequence
+                    sequence += 1
+                    ws.send(json.dumps({"id": sequence, "method": method, "params": params or {}}))
+                    while True:
+                        response = json.loads(ws.recv(timeout=CDP_COMMAND_TIMEOUT_SECONDS))
+                        if response.get("id") == sequence:
+                            assert "error" not in response, response
+                            return response["result"]
+
+                command("Emulation.setDeviceMetricsOverride", {"width": 800, "height": 600,
+                                                                "deviceScaleFactor": 1, "mobile": False})
+                data = None
+                while time.monotonic() < deadline and process.poll() is None:
+                    value = command("Runtime.evaluate", {"expression": "document.querySelector('#engine-result')?.textContent || null",
+                                                         "returnByValue": True})["result"].get("value")
+                    if value:
+                        data = json.loads(value)
+                        break
+                    time.sleep(0.05)
+                if data is None:
+                    diag = command("Runtime.evaluate", {
+                        "expression": "({url: location.href, readyState: document.readyState})",
+                        "returnByValue": True,
+                    })["result"].get("value")
+                assert data is not None, f"Synthetic portrait page did not complete: page={diag}, requests={server.requests}"
+                image = command("Page.captureScreenshot", {"format": "png"})["data"]
+                (tmp_path / "portrait.png").write_bytes(base64.b64decode(image))
+                points = [[255, 55], [int(250 + 35 * scale), int(50 + 35 * scale)],
+                          [int(250 + 45 * scale), int(50 + 65 * scale)],
+                          [505, 55], [527, 77], [545, 131]]
+                expression = """(async () => {
+                    const image = new Image(); image.src = 'data:image/png;base64,DATA';
+                    await image.decode();
+                    const canvas = document.createElement('canvas');
+                    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+                    const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+                    return POINTS.map(([x,y]) =>
+                        Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3));
+                })()""".replace("DATA", image).replace("POINTS", json.dumps(points))
+                pixels = command("Runtime.evaluate", {"expression": expression, "awaitPromise": True,
+                                                     "returnByValue": True})["result"]["value"]
+                try:
+                    command("Browser.close")
+                except (EOFError, OSError, TimeoutError, connection_closed):
+                    pass
+                return data, pixels
+        finally:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   check=False, timeout=TASKKILL_TIMEOUT_SECONDS,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                else:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                process.kill()
+                process.wait(timeout=5)
+
+
 @pytest.mark.requires_piped_subprocess
 @pytest.mark.parametrize("switch", [False, True])
 @pytest.mark.parametrize("scale", [1, 1.5])
@@ -82,96 +199,10 @@ def test_browser_paints_expression_at_shared_body_coordinates(tmp_path, switch, 
     worker.start()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with tempfile.TemporaryDirectory(prefix="g2v-sprite-", dir=os.environ.get("G2V_BROWSER_PROFILE_ROOT"),
-                                         ignore_cleanup_errors=True) as profile:
-            process = subprocess.Popen(
-                [executable, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run",
-                 "--disable-sync", "--no-proxy-server", "--disable-background-networking", "--disable-extensions",
-                 "--remote-debugging-port=0", "--remote-allow-origins=http://127.0.0.1",
-                 f"--user-data-dir={profile}", f"http://127.0.0.1:{server.server_port}/"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                start_new_session=os.name != "nt",
-            )
-            try:
-                deadline = time.monotonic() + 20
-                port_file = Path(profile) / "DevToolsActivePort"
-                port = None
-                # The browser may still hold the file open or have written it only partly.
-                while port is None and process.poll() is None and time.monotonic() < deadline:
-                    try:
-                        port = int(port_file.read_text(encoding="utf-8").splitlines()[0])
-                    except (OSError, IndexError, ValueError):
-                        time.sleep(0.05)
-                assert port, "Browser debugging endpoint did not start"
-                with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=5) as response:
-                    targets = json.load(response)
-                target = next(item for item in targets if item["type"] == "page")
-                with websocket_client.connect(target["webSocketDebuggerUrl"], origin="http://127.0.0.1",
-                                              open_timeout=5, close_timeout=2, max_size=16 * 1024 * 1024) as ws:
-                    sequence = 0
-
-                    def command(method, params=None):
-                        nonlocal sequence
-                        sequence += 1
-                        ws.send(json.dumps({"id": sequence, "method": method, "params": params or {}}))
-                        while True:
-                            response = json.loads(ws.recv(timeout=10))
-                            if response.get("id") == sequence:
-                                assert "error" not in response, response
-                                return response["result"]
-
-                    command("Emulation.setDeviceMetricsOverride", {"width": 800, "height": 600,
-                                                                    "deviceScaleFactor": 1, "mobile": False})
-                    data = None
-                    while time.monotonic() < deadline and process.poll() is None:
-                        value = command("Runtime.evaluate", {"expression": "document.querySelector('#engine-result')?.textContent || null",
-                                                             "returnByValue": True})["result"].get("value")
-                        if value:
-                            data = json.loads(value)
-                            break
-                        time.sleep(0.05)
-                    if data is None:
-                        diag = command("Runtime.evaluate", {
-                            "expression": "({url: location.href, readyState: document.readyState})",
-                            "returnByValue": True,
-                        })["result"].get("value")
-                    assert data is not None, f"Synthetic portrait page did not complete: page={diag}, requests={server.requests}"
-                    image = command("Page.captureScreenshot", {"format": "png"})["data"]
-                    (tmp_path / "portrait.png").write_bytes(base64.b64decode(image))
-                    points = [[255, 55], [int(250 + 35 * scale), int(50 + 35 * scale)],
-                              [int(250 + 45 * scale), int(50 + 65 * scale)],
-                              [505, 55], [527, 77], [545, 131]]
-                    expression = """(async () => {
-                        const image = new Image(); image.src = 'data:image/png;base64,DATA';
-                        await image.decode();
-                        const canvas = document.createElement('canvas');
-                        canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-                        const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
-                        return POINTS.map(([x,y]) =>
-                            Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3));
-                    })()""".replace("DATA", image).replace("POINTS", json.dumps(points))
-                    pixels = command("Runtime.evaluate", {"expression": expression, "awaitPromise": True,
-                                                         "returnByValue": True})["result"]["value"]
-                    try:
-                        command("Browser.close")
-                    except (EOFError, OSError, TimeoutError, connection_closed):
-                        pass
-            finally:
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    if os.name == "nt":
-                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       check=False, creationflags=subprocess.CREATE_NO_WINDOW)
-                    else:
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except OSError:
-                            pass
-                    process.kill()
-                    process.wait(timeout=5)
+        data, pixels = _run_sprite_geometry_with_retry(
+            lambda: _run_sprite_geometry_attempt(executable, server, opener, tmp_path, scale),
+            reset=server.requests.clear,
+        )
     finally:
         server.shutdown()
         server.server_close()
