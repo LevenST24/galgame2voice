@@ -3,9 +3,11 @@ Comprehensive Test Fixtures and Mocks for galgame2voice E2E Test Suite.
 Includes Mock GPT-SoVITS Server, Mock LLM/STT Providers, In-Memory SQLite DB, and Test Clients.
 """
 
+from __future__ import annotations
+
 import asyncio
 import atexit
-from contextlib import closing
+from contextlib import closing, suppress
 import json
 import os
 from pathlib import Path
@@ -16,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Dict, Any, List, Optional
+from typing import Any
 import pytest
 import httpx
 
@@ -162,10 +164,8 @@ def _probe_process_termination() -> bool:
     except OSError:
         return False
     finally:
-        try:
+        with suppress(OSError):
             proc.kill()
-        except OSError:
-            pass
 
 
 _CAPABILITY_PROBE_NAMES = {
@@ -173,7 +173,7 @@ _CAPABILITY_PROBE_NAMES = {
     "HOST_SUPPORTS_PIPED_SUBPROCESS": "_probe_piped_subprocess",
     "HOST_SUPPORTS_PROCESS_TERMINATION": "_probe_process_termination",
 }
-_CAPABILITY_CACHE: Dict[str, bool] = {}
+_CAPABILITY_CACHE: dict[str, bool] = {}
 
 _MARKER_CAPABILITY_SPECS = (
     ("requires_piped_subprocess", "HOST_SUPPORTS_PIPED_SUBPROCESS", PIPED_SUBPROCESS_SKIP_REASON),
@@ -281,23 +281,23 @@ class MockGptSovitsServer:
         self.current_refer_language: str = "ja"
         
         # Diagnostics & Call Tracking
-        self.call_history: List[Dict[str, Any]] = []
-        self.failure_step: Optional[str] = None
+        self.call_history: list[dict[str, Any]] = []
+        self.failure_step: str | None = None
         self.simulate_latency_s: float = 0.0
         self.concurrent_requests_count: int = 0
         self.max_concurrent_seen: int = 0
 
-    def record_call(self, endpoint: str, payload: Dict[str, Any]):
+    def record_call(self, endpoint: str, payload: dict[str, Any]):
         self.call_history.append({"endpoint": endpoint, "payload": payload})
 
-    def fail_on_step(self, step_name: Optional[str]):
+    def fail_on_step(self, step_name: str | None):
         """Forces failure on a specific step: 'set_gpt_weights', 'set_sovits_weights', 'set_refer_audio', 'tts'"""
         self.failure_step = step_name
 
     def set_online(self, status: bool):
         self.is_online = status
 
-    async def handle_request(self, method: str, path: str, json_data: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> httpx.Response:
+    async def handle_request(self, method: str, path: str, json_data: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> httpx.Response:
         if not self.is_online:
             return httpx.Response(status_code=503, json={"error": "GPT-SoVITS backend service is offline"})
 
@@ -377,23 +377,23 @@ class MockLLMServer:
     def __init__(self, api_key: str = "sk-test-mock-key-12345"):
         self.api_key = api_key
         self.simulated_models = ["gpt-4o", "gpt-4o-mini", "deepseek-chat", "qwen-max", "glm-4-flash"]
-        self.force_error_code: Optional[int] = None
+        self.force_error_code: int | None = None
         self.force_error_message: str = "Mocked LLM API Error"
         self.default_chinese_reply: str = "你好！很高兴见到你，今天想聊些什么呢？"
         self.default_japanese_reply: str = "こんにちは！お会いできて嬉しいです、今日は何をお話ししましょうか？"
 
-    def set_error(self, code: Optional[int], message: str = "Mocked LLM API Error"):
+    def set_error(self, code: int | None, message: str = "Mocked LLM API Error"):
         self.force_error_code = code
         self.force_error_message = message
 
-    def generate_bilingual_json(self, chinese: Optional[str] = None, japanese: Optional[str] = None) -> str:
+    def generate_bilingual_json(self, chinese: str | None = None, japanese: str | None = None) -> str:
         payload = {
             "chinese": chinese or self.default_chinese_reply,
             "japanese": japanese or self.default_japanese_reply
         }
         return json.dumps(payload, ensure_ascii=False)
 
-    def generate_streaming_chunks(self, full_text: str) -> List[str]:
+    def generate_streaming_chunks(self, full_text: str) -> list[str]:
         """Splits full_text into small incremental token chunks formatted as SSE data: lines"""
         chunks = []
         chunk_size = max(1, len(full_text) // 10)
@@ -422,7 +422,7 @@ class MockLLMServer:
         chunks.append("data: [DONE]\n\n")
         return chunks
 
-    async def handle_chat_completion(self, json_data: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> httpx.Response:
+    async def handle_chat_completion(self, json_data: dict[str, Any], headers: dict[str, str] | None = None) -> httpx.Response:
         auth_header = (headers or {}).get("authorization", "")
         if not auth_header or not auth_header.startswith("Bearer "):
             return httpx.Response(status_code=401, json={"error": {"message": "Invalid or missing API key", "type": "invalid_request_error"}})
@@ -486,7 +486,7 @@ class MockLLMServer:
 # 3. Temporary SQLite Database Fixtures & Real Migration Template Helper
 # ============================================================================
 
-_MIGRATED_TEMPLATE_DIR: Optional[Path] = None
+_MIGRATED_TEMPLATE_DIR: Path | None = None
 _TEMPLATE_SIDECAR_FILES = (".master_key", ".console_token")
 
 
@@ -512,7 +512,7 @@ def _ensure_migrated_template_dir() -> Path:
     template_db_path = template_data_dir / "galgame2voice.db"
     env_keys = ("DATA_DIR_NAME", "GALGAME2VOICE_DB_PATH", "GALGAME_DB_PATH")
     saved_env = {k: os.environ.get(k) for k in env_keys}
-    errors: List[BaseException] = []
+    errors: list[BaseException] = []
 
     def _init_worker() -> None:
         try:
@@ -704,10 +704,8 @@ def isolate_test_database(monkeypatch, tmp_path):
     set_chat_service(None)
     for db_file in (path, f"{path}-wal", f"{path}-shm"):
         if os.path.exists(db_file):
-            try:
+            with suppress(OSError):
                 os.remove(db_file)
-            except OSError:
-                pass
 
 
 @pytest.fixture(autouse=True)
@@ -835,10 +833,8 @@ def temp_db_path():
 
     for db_file in (path, f"{path}-wal", f"{path}-shm"):
         if os.path.exists(db_file):
-            try:
+            with suppress(OSError):
                 os.remove(db_file)
-            except OSError:
-                pass
 
 
 @pytest.fixture
