@@ -58,7 +58,7 @@ IGNORED_PATTERNS = {
 
 def should_ignore(path: Path) -> bool:
     for part in path.parts:
-        if part in IGNORED_PATTERNS or part.endswith(".pyc") or part.endswith(".tmp"):
+        if part in IGNORED_PATTERNS or part.endswith((".pyc", ".tmp")):
             return True
     return False
 
@@ -101,11 +101,10 @@ def cmd_validate(character_dir: Path) -> int:
                 f"/ 里程碑 {len(behavior_cfg.milestones)})"
             )
         return 0
-    else:
-        print(f"[FAIL] 角色包验证失败，发现 {len(errors)} 处问题:", file=sys.stderr)
-        for err in errors:
-            print(f"  - {err}", file=sys.stderr)
-        return 1
+    print(f"[FAIL] 角色包验证失败，发现 {len(errors)} 处问题:", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    return 1
 
 
 def cmd_pack(character_dir: Path, output_zip: Path, force: bool = False) -> int:
@@ -264,9 +263,9 @@ def main() -> int:
 
     if args.command == "validate":
         return cmd_validate(args.character_dir)
-    elif args.command == "pack":
+    if args.command == "pack":
         return cmd_pack(args.character_dir, args.output, force=args.force)
-    elif args.command == "install":
+    if args.command == "install":
         return cmd_install(args.zip_path, args.target_dir, force=args.force)
 
     return 0

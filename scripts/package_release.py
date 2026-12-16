@@ -71,9 +71,8 @@ def should_include(rel_path: Path) -> bool:
         return False
     demo_path = _is_demo_path(parts)
     if any(
-        part.startswith(".")
+        part.startswith((".", "pytest-of-", "g2v_cap_"))
         or (part in EXCLUDE_DIRS and not (demo_path and idx == 3 and part == "audio"))
-        or part.startswith(("pytest-of-", "g2v_cap_"))
         for idx, part in enumerate(parts)
     ):
         return False
