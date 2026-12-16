@@ -157,11 +157,14 @@ def _pick_manifest_fallback_audio(pkg: Any) -> tuple[str, str, str] | None:
     if not (pkg.manifest and pkg.manifest.emotions):
         return None
     candidate_emotions = []
-    gentle_emo = pkg.manifest.emotions.get("gentle")
-    if gentle_emo:
-        candidate_emotions.append(gentle_emo)
+    seen_keys: set[str] = set()
+    default_key = getattr(pkg.manifest, "default_emotion", None)
+    for key in (default_key, "gentle"):
+        if key and key not in seen_keys and key in pkg.manifest.emotions:
+            candidate_emotions.append(pkg.manifest.emotions[key])
+            seen_keys.add(key)
     for emo_key, emo_val in pkg.manifest.emotions.items():
-        if emo_key != "gentle":
+        if emo_key not in seen_keys:
             candidate_emotions.append(emo_val)
 
     for emo in candidate_emotions:
