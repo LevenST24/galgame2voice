@@ -2,7 +2,14 @@
 
 from pathlib import Path
 import re
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:
+        tomllib = None  # type: ignore[assignment]
 
 from pydantic import AliasChoices
 
@@ -66,24 +73,39 @@ def test_env_example_vars_align_with_config_settings() -> None:
 
 
 def test_pyproject_toml_contract_invariants() -> None:
-    data = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))
-    project = data["project"]
+    text = PYPROJECT_PATH.read_text(encoding="utf-8")
+    if tomllib is not None:
+        data = tomllib.loads(text)
+        project = data["project"]
 
-    assert project["name"] == "galgame2voice"
-    assert project["requires-python"] == ">=3.10"
-    assert re.fullmatch(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.-]+)?", project["version"])
+        assert project["name"] == "galgame2voice"
+        assert project["requires-python"] == ">=3.10"
+        assert re.fullmatch(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.-]+)?", project["version"])
 
-    ruff_cfg = data["tool"]["ruff"]
-    assert ruff_cfg["target-version"] == "py310"
-    assert ruff_cfg["line-length"] == 120
-    for rule in ("E4", "E7", "E9", "F", "B", "ASYNC"):
-        assert rule in ruff_cfg["lint"]["select"]
+        ruff_cfg = data["tool"]["ruff"]
+        assert ruff_cfg["target-version"] == "py310"
+        assert ruff_cfg["line-length"] == 120
+        for rule in ("E4", "E7", "E9", "F", "B", "ASYNC"):
+            assert rule in ruff_cfg["lint"]["select"]
 
-    mypy_cfg = data["tool"]["mypy"]
-    assert mypy_cfg["python_version"] == "3.10"
-    assert mypy_cfg["explicit_package_bases"] is True
+        mypy_cfg = data["tool"]["mypy"]
+        assert mypy_cfg["python_version"] == "3.10"
+        assert mypy_cfg["explicit_package_bases"] is True
 
-    dev_deps = " ".join(project["optional-dependencies"]["dev"])
-    assert "pytest>=" in dev_deps
-    assert "ruff>=" in dev_deps
-    assert "mypy>=" in dev_deps
+        dev_deps = " ".join(project["optional-dependencies"]["dev"])
+        assert "pytest>=" in dev_deps
+        assert "ruff>=" in dev_deps
+        assert "mypy>=" in dev_deps
+    else:
+        assert re.search(r'^name\s*=\s*"galgame2voice"', text, re.MULTILINE)
+        assert re.search(r'^requires-python\s*=\s*">=3\.10"', text, re.MULTILINE)
+        assert re.search(r'^version\s*=\s*"\d+\.\d+\.\d+(?:[a-zA-Z0-9.-]+)?"', text, re.MULTILINE)
+        assert re.search(r'^target-version\s*=\s*"py310"', text, re.MULTILINE)
+        assert re.search(r"^line-length\s*=\s*120", text, re.MULTILINE)
+        for rule in ("E4", "E7", "E9", "F", "B", "ASYNC"):
+            assert f'"{rule}"' in text
+        assert re.search(r'^python_version\s*=\s*"3\.10"', text, re.MULTILINE)
+        assert re.search(r"^explicit_package_bases\s*=\s*true", text, re.MULTILINE)
+        assert "pytest>=" in text
+        assert "ruff>=" in text
+        assert "mypy>=" in text
