@@ -3,8 +3,11 @@
 from galgame2voice.database.backups import list_database_backups, restore_database, validate_backup
 from galgame2voice.database.migrations import CURRENT_SCHEMA_VERSION
 from galgame2voice.database.session import get_database_path
+import logging
 from datetime import datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 def describe_backup(path: Path) -> str:
@@ -30,7 +33,8 @@ def recover_interactively() -> int:
         try:
             if validate_backup(candidate) > CURRENT_SCHEMA_VERSION:
                 continue
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping unusable backup %s: %s", candidate, exc)
             continue
         usable.append(candidate)
         print(f"  {len(usable)}. {describe_backup(candidate)}  ({_size_label(candidate.stat().st_size)})")
