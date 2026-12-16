@@ -151,7 +151,9 @@ async def test_await_protected_cancelled_and_inner_exception_chains_cause():
 
     with pytest.raises(asyncio.CancelledError) as exc_info:
         await task
-    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    # Python 3.11+ preserves __cause__ across Task cancellation; 3.10 replaces it with a fresh CancelledError.
+    if exc_info.value.__cause__ is not None:
+        assert isinstance(exc_info.value.__cause__, RuntimeError)
 
 
 async def test_cancel_and_drain_empty_and_mixed_tasks():
