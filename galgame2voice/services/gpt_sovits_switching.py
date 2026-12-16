@@ -186,22 +186,28 @@ class GptSovitsModelSwitchMixin:
         if not prev_spec:
             return
         generation = self._endpoint_generation
-        if rollback_sovits and prev_spec.sovits_weights_path:
-            if not current_spec or prev_spec.sovits_weights_path != current_spec.sovits_weights_path:
-                source = await asyncio.to_thread(SourceFile.capture, prev_spec.sovits_weights_path)
-                response = await self._request_model_state(ENDPOINT_SET_SOVITS_WEIGHTS, {PARAM_WEIGHTS_PATH: prev_spec.sovits_weights_path}, generation, SWITCH_TIMEOUT)
-                if response.status_code != 200:
-                    raise RuntimeError("SoVITS 模型回滚失败，请重新选择音色。")
-                self.current_sovits_weights = prev_spec.sovits_weights_path
-                self._loaded_sovits_source = source
-        if rollback_gpt and prev_spec.gpt_weights_path:
-            if not current_spec or prev_spec.gpt_weights_path != current_spec.gpt_weights_path:
-                source = await asyncio.to_thread(SourceFile.capture, prev_spec.gpt_weights_path)
-                response = await self._request_model_state(ENDPOINT_SET_GPT_WEIGHTS, {PARAM_WEIGHTS_PATH: prev_spec.gpt_weights_path}, generation, SWITCH_TIMEOUT)
-                if response.status_code != 200:
-                    raise RuntimeError("GPT 模型回滚失败，请重新选择音色。")
-                self.current_gpt_weights = prev_spec.gpt_weights_path
-                self._loaded_gpt_source = source
+        if (
+            rollback_sovits
+            and prev_spec.sovits_weights_path
+            and (not current_spec or prev_spec.sovits_weights_path != current_spec.sovits_weights_path)
+        ):
+            source = await asyncio.to_thread(SourceFile.capture, prev_spec.sovits_weights_path)
+            response = await self._request_model_state(ENDPOINT_SET_SOVITS_WEIGHTS, {PARAM_WEIGHTS_PATH: prev_spec.sovits_weights_path}, generation, SWITCH_TIMEOUT)
+            if response.status_code != 200:
+                raise RuntimeError("SoVITS 模型回滚失败，请重新选择音色。")
+            self.current_sovits_weights = prev_spec.sovits_weights_path
+            self._loaded_sovits_source = source
+        if (
+            rollback_gpt
+            and prev_spec.gpt_weights_path
+            and (not current_spec or prev_spec.gpt_weights_path != current_spec.gpt_weights_path)
+        ):
+            source = await asyncio.to_thread(SourceFile.capture, prev_spec.gpt_weights_path)
+            response = await self._request_model_state(ENDPOINT_SET_GPT_WEIGHTS, {PARAM_WEIGHTS_PATH: prev_spec.gpt_weights_path}, generation, SWITCH_TIMEOUT)
+            if response.status_code != 200:
+                raise RuntimeError("GPT 模型回滚失败，请重新选择音色。")
+            self.current_gpt_weights = prev_spec.gpt_weights_path
+            self._loaded_gpt_source = source
         if rollback_refer and prev_spec.refer_audio_path:
             rollback_ref = resolve_reference_audio_path(prev_spec.refer_audio_path)
             source = await asyncio.to_thread(SourceFile.capture, rollback_ref, audio=True)
