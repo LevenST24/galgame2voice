@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
@@ -256,7 +257,7 @@ class TestDbAndEnvPrecision:
         assert read_db_precision(tmp_path) is None
         db_file = tmp_path / "data" / "galgame2voice.db"
         db_file.parent.mkdir(parents=True)
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn:
             conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, inference_precision TEXT);")
             conn.execute("INSERT INTO settings (id, inference_precision) VALUES (1, ' FP16 ');")
             conn.commit()
@@ -318,7 +319,7 @@ class TestResolveInitialDeviceAndHalf:
         # 2. DB wins over cache/yaml/default
         db_file = tmp_path / "data" / "galgame2voice.db"
         db_file.parent.mkdir(parents=True)
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn:
             conn.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, inference_precision TEXT);")
             conn.execute("INSERT INTO settings (id, inference_precision) VALUES (1, 'cpu');")
             conn.commit()
