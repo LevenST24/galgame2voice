@@ -107,7 +107,7 @@ def test_desktop_instance_windows_mutex_lifecycle(tmp_path: Path, monkeypatch: p
     fake_api.CreateMutexW.return_value = 42
     monkeypatch.setattr(desktop_instance.sys, "platform", "win32")
     monkeypatch.setattr(desktop_instance, "kernel32", lambda: fake_api)
-    monkeypatch.setattr(desktop_instance.ctypes, "get_last_error", lambda: 0)
+    monkeypatch.setattr(desktop_instance.ctypes, "get_last_error", lambda: 0, raising=False)
 
     inst = desktop_instance.DesktopInstance(tmp_path)
     assert inst.name.startswith("Local\\Galgame2Voice-")
@@ -122,7 +122,7 @@ def test_desktop_instance_windows_mutex_already_exists(tmp_path: Path, monkeypat
     fake_api.CreateMutexW.return_value = 99
     monkeypatch.setattr(desktop_instance.sys, "platform", "win32")
     monkeypatch.setattr(desktop_instance, "kernel32", lambda: fake_api)
-    monkeypatch.setattr(desktop_instance.ctypes, "get_last_error", lambda: 183)
+    monkeypatch.setattr(desktop_instance.ctypes, "get_last_error", lambda: 183, raising=False)
 
     inst = desktop_instance.DesktopInstance(tmp_path)
     assert inst.acquire() is False
