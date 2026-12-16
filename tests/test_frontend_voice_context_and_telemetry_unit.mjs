@@ -17,10 +17,16 @@ import {
 
 function withMockBrowser(fn) {
   const prevWindow = globalThis.window;
+  const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const prevUrl = globalThis.URL;
   const revoked = [];
 
   globalThis.window = {};
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {},
+    configurable: true,
+    writable: true,
+  });
   globalThis.URL = {
     revokeObjectURL(url) {
       revoked.push(url);
@@ -31,6 +37,11 @@ function withMockBrowser(fn) {
     return fn({ revoked });
   } finally {
     globalThis.window = prevWindow;
+    if (prevNavigatorDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+    } else {
+      delete globalThis.navigator;
+    }
     globalThis.URL = prevUrl;
   }
 }
