@@ -31,21 +31,15 @@ EXEMPT_API_PREFIXES = ("/api/media/",)
 _PATH_PARAM_RE = re.compile(r"\{([^}:]+)(?::[^}]+)?\}")
 
 
-def _iter_api_routes(routes):
-    """Yield (path, methods) for all /api/* routes, including wrapped _IncludedRouter."""
-    for route in routes:
-        nested = getattr(route, "routes", None)
-        if nested is None:
-            router_obj = getattr(route, "router", None)
-            nested = getattr(router_obj, "routes", None) if router_obj is not None else None
-        if nested is not None:
-            yield from _iter_api_routes(nested)
+def _iter_api_routes(app):
+    """Yield (path, methods) for all /api/* routes via app.openapi() paths."""
+    paths = app.openapi().get("paths", {})
+    for path, operations in paths.items():
+        if not path.startswith("/api/") or not isinstance(operations, dict):
             continue
-
-        path = getattr(route, "path", "")
-        methods_set = getattr(route, "methods", None)
-        if path.startswith("/api/") and methods_set:
-            yield path, methods_set
+        methods = {m.upper() for m in operations.keys() if m.upper() not in {"HEAD", "OPTIONS", "PARAMETERS"}}
+        if methods:
+            yield path, methods
 
 
 def _materialize_path(path: str) -> str:
@@ -80,7 +74,7 @@ class TestApiAuthEnforcementMatrix:
         app, client = auth_matrix_client
         checked = 0
 
-        for path, methods_set in _iter_api_routes(app.routes):
+        for path, methods_set in _iter_api_routes(app):
             if path in EXEMPT_API_PATHS or path.startswith(EXEMPT_API_PREFIXES):
                 continue
 
@@ -106,7 +100,7 @@ class TestApiAuthEnforcementMatrix:
         app, client = auth_matrix_client
         headers = {"Authorization": "Bearer invalid-wrong-token"}
 
-        for path, methods_set in _iter_api_routes(app.routes):
+        for path, methods_set in _iter_api_routes(app):
             if path in EXEMPT_API_PATHS or path.startswith(EXEMPT_API_PREFIXES):
                 continue
 
