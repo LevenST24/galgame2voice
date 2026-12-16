@@ -81,8 +81,9 @@ async def get_system_version(
         return unavailable
     tag = release.get("tag_name") if isinstance(release, dict) else None
     latest = _parse_version(tag) if isinstance(tag, str) else None
-    if latest is None:
+    if not isinstance(tag, str) or latest is None:
         return unavailable
+    current = _parse_version(__version__)
 
     html_url = release.get("html_url")
     return local.model_copy(
@@ -92,6 +93,6 @@ async def get_system_version(
             if isinstance(html_url, str) and html_url.startswith(_RELEASE_URL_PREFIX)
             else GITHUB_RELEASES_URL,
             "published_at": release.get("published_at"),
-            "has_update": latest > _parse_version(__version__),
+            "has_update": current is not None and latest > current,
         }
     )

@@ -71,7 +71,7 @@ def get_media_background(
     pack = load_background_pack(settings.backgrounds_dir, work, settings.characters_dir)
     background = next((bg for bg in pack.backgrounds if bg.id == bg_id), None) if pack else None
     path = background.variants.get(variant) if background else None
-    if path is None:
+    if pack is None or path is None:
         raise HTTPException(404, "Background not found")
     try:
         pack_root = pack.folder.resolve()

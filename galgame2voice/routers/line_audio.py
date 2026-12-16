@@ -87,12 +87,12 @@ async def _stored_line(conn, req: LineAudioRequest):
     except Exception as exc:
         raise HTTPException(422, "历史台词数据损坏，原记录未修改。") from exc
 
-    line = next((item for item in lines if item["index"] == req.line_index), None)
-    if line is None:
+    matched_line: dict[str, Any] | None = next((item for item in lines if item["index"] == req.line_index), None)
+    if matched_line is None:
         raise HTTPException(404, "这句历史台词已不存在，请刷新聊天记录后再试。")
-    if line["ja"] != req.text:
+    if matched_line["ja"] != req.text:
         raise HTTPException(409, "这句台词内容已变化，原音频未修改，请重新打开「对话记录」后再试。")
-    return lines, line, None
+    return lines, matched_line, None
 
 
 async def _synthesize_connected(request: Request, service, text, options):
