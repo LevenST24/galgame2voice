@@ -64,7 +64,7 @@ def get_audio_duration(path: Path) -> float:
 
 def md5_file(path: Path) -> str:
     """Computes MD5 hash of a file."""
-    h = hashlib.md5()
+    h = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         while chunk := f.read(65536):
             h.update(chunk)
