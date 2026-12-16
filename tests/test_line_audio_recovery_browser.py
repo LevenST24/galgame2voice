@@ -403,8 +403,41 @@ if (tab === '2') {
 """)
 
 
+TWO_TAB_BARRIER_TIMEOUT_SECONDS = 25
+
+
+def _new_two_tab_shared_state():
+    return {
+        "generation": 0,
+        "barrier": threading.Event(),
+        "line_audio": None,
+        "regen_posts": [],
+        "post_responses": [],
+        "history_gets": [],
+        "audio_gets": [],
+        "tab1_result": {},
+        "tab2_result": {},
+    }
+
+
+def _reset_two_tab_state(shared_state, state_lock, ready):
+    with state_lock:
+        old_barrier = shared_state["barrier"]
+        shared_state["generation"] += 1
+        shared_state["barrier"] = threading.Event()
+        shared_state["line_audio"] = None
+        shared_state["regen_posts"].clear()
+        shared_state["post_responses"].clear()
+        shared_state["history_gets"].clear()
+        shared_state["audio_gets"].clear()
+        shared_state["tab1_result"].clear()
+        shared_state["tab2_result"].clear()
+        ready.clear()
+        old_barrier.set()
+
+
 class TwoTabRecoveryHandler(AudioRecoveryHandler):
-    def __init__(self, *args, case, shared_state, state_lock, barrier_event, wav_bytes, width=1280, height=900, page=b"", **kwargs):
+    def __init__(self, *args, case, shared_state, state_lock, wav_bytes, barrier_event=None, width=1280, height=900, page=b"", **kwargs):
         self.case = case
         self.shared_state = shared_state
         self.state_lock = state_lock
@@ -467,16 +500,21 @@ class TwoTabRecoveryHandler(AudioRecoveryHandler):
         if parsed.path == "/api/voice/regenerate-line":
             body = _read_json_body(self)
             with self.state_lock:
+                my_gen = self.shared_state["generation"]
+                my_barrier = self.shared_state["barrier"]
                 self.shared_state["regen_posts"].append(body)
                 if len(self.shared_state["regen_posts"]) >= 2:
-                    self.barrier_event.set()
+                    my_barrier.set()
 
             # Bounded barrier: wait until both live pages have their POSTs in flight!
-            if not self.barrier_event.wait(timeout=15):
+            if not my_barrier.wait(timeout=TWO_TAB_BARRIER_TIMEOUT_SECONDS):
                 self.send_error(500, "Timed out waiting for both POSTs to be in flight")
                 return
 
             with self.state_lock:
+                if self.shared_state["generation"] != my_gen:
+                    self.send_error(503, "Stale generation after retry reset")
+                    return
                 if self.shared_state.get("line_audio") is None:
                     # First concurrent request to acquire lock commits first (HTTP 200)
                     audio = _ready_line_audio("こんにちは。")
@@ -492,16 +530,19 @@ class TwoTabRecoveryHandler(AudioRecoveryHandler):
                     }, ensure_ascii=False).encode("utf-8")
                     _send_body(self, 409, "application/json; charset=utf-8", conflict_resp)
         elif parsed.path == "/result":
+            with self.state_lock:
+                my_gen = self.shared_state["generation"]
             payload = _read_json_body(self)
             tab = payload.get("tab")
             with self.state_lock:
-                if tab == 1:
-                    self.shared_state["tab1_result"] = payload
-                else:
-                    self.shared_state["tab2_result"] = payload
-                # Release hold-image only when both live pages have completed
-                if self.shared_state.get("tab1_result") and self.shared_state.get("tab2_result"):
-                    self.ready.set()
+                if self.shared_state["generation"] == my_gen:
+                    if tab == 1:
+                        self.shared_state["tab1_result"] = payload
+                    else:
+                        self.shared_state["tab2_result"] = payload
+                    # Release hold-image only when both live pages have completed
+                    if self.shared_state.get("tab1_result") and self.shared_state.get("tab2_result"):
+                        self.ready.set()
             self.send_response(204)
             self.end_headers()
         else:
@@ -525,24 +566,14 @@ def test_two_tab_repair_sync_via_409(tmp_path, warm_cache):
     case = _module_case(script)
 
     ready = threading.Event()
-    barrier_event = threading.Event()
     state_lock = threading.Lock()
-    shared_state = {
-        "line_audio": None,
-        "regen_posts": [],
-        "post_responses": [],
-        "history_gets": [],
-        "audio_gets": [],
-        "tab1_result": {},
-        "tab2_result": {},
-    }
+    shared_state = _new_two_tab_shared_state()
 
     server = make_layout_server(partial(
         TwoTabRecoveryHandler,
         case=case,
         shared_state=shared_state,
         state_lock=state_lock,
-        barrier_event=barrier_event,
         wav_bytes=wav_bytes,
         ready=ready,
         result={},
@@ -557,7 +588,9 @@ def test_two_tab_repair_sync_via_409(tmp_path, warm_cache):
         ready.clear()
         browser_proc = _launch_browser(
             executable, server.server_port, browser_dir, tmp_path / "tabs.png", width, height,
-            extra_args=("--disable-popup-blocking",), reset=lambda: ready.clear(),
+            extra_args=("--disable-popup-blocking",),
+            done=ready.is_set,
+            reset=lambda: _reset_two_tab_state(shared_state, state_lock, ready),
         )
         assert browser_proc.returncode == 0, browser_proc.stderr[-1000:]
 
@@ -610,7 +643,7 @@ def test_two_tab_repair_sync_via_409(tmp_path, warm_cache):
             for path in audio_gets:
                 assert path.split("?")[0] == "/audio/repair_browser.wav", path
     finally:
-        _stop_layout_server(server, ready, worker, barrier_event)
+        _stop_layout_server(server, ready, worker, shared_state["barrier"])
 
 
 LEGACY_SCRIPT = _fill_page_js("""
