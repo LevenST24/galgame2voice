@@ -24,18 +24,29 @@ from typing import Any, AsyncGenerator, Callable
 import aiosqlite
 from anyio import CancelScope
 
-from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter, clean_model_name, configured_reasoning_effort
-from galgame2voice.adapters.registry import PROVIDER_PRESETS, get_llm_adapter, get_provider_preset
+from galgame2voice.adapters.base import ChatMessage, BaseLLMAdapter
+from galgame2voice.adapters.registry import get_llm_adapter
 from galgame2voice.database import crud
-from galgame2voice.database.models import MessageCreate
 from galgame2voice.database.session import get_database_path, get_db, immediate_transaction
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.services.session_manager import SessionManager
 from galgame2voice.services.memory_service import MemoryService
 from galgame2voice.services.affection_service import AffectionService
 from galgame2voice.services.metrics_collector import get_metrics_collector, MetricsCollector
-from galgame2voice.services.character_identity import AmbiguousProfileName
-from galgame2voice.services.voice_selection import select_voice_profile
+from galgame2voice.services.chat_turn_setup import (
+    build_existing_reply_event,
+    build_stream_coordinator,
+    extract_memory_safe,
+    get_active_llm_adapter,
+    init_turn_session_and_message,
+    on_turn_kept,
+    record_story_event_seen_safe,
+    resolve_adapter_and_messages,
+    resolve_adapter_triple,
+    resolve_ai_adaptive_voice,
+    resolve_voice_profile,
+    spawn_background,
+)
 from galgame2voice.utils.async_tasks import drain_background_tasks
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_japanese_sentences
@@ -95,52 +106,22 @@ class ChatService:
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _on_turn_kept(
-        self,
-        *,
-        user_id: str,
-        profile_id: int,
-        prompt: str,
-        user_msg_id: int,
+        self, *, user_id: str, profile_id: int, prompt: str, user_msg_id: int,
         pending_once_story_event: tuple[str, int, str] | None,
     ) -> None:
-        self._spawn_background(
-            self._extract_memory_safe(user_id, profile_id, prompt, user_msg_id)
+        on_turn_kept(
+            bg_tasks=self._bg_tasks, db_path=self.db_path,
+            extract_memory_coro=self._extract_memory_safe(user_id, profile_id, prompt, user_msg_id),
+            user_id=user_id, profile_id=profile_id, pending_once_story_event=pending_once_story_event,
         )
-        if pending_once_story_event is not None:
-            ev_uid, ev_pid, ev_id = pending_once_story_event
-            from galgame2voice.services.chat_pipelines.context_builder import _record_story_event_in_memory
-
-            _record_story_event_in_memory(ev_uid, ev_pid, ev_id)
-            self._spawn_background(
-                self._record_story_event_seen_safe(ev_uid, ev_pid, ev_id)
-            )
 
     async def _record_story_event_seen_safe(self, user_id: str, profile_id: int, event_id: str) -> None:
         """Persists a played once-only story event ID without interrupting the chat response."""
-        try:
-            from galgame2voice.services.chat_pipelines.context_builder import record_story_event_seen
-
-            async with get_db(self.db_path) as conn:
-                await record_story_event_seen(conn, user_id, profile_id, event_id)
-        except Exception as exc:
-            logger.warning("Background story event persistence failed: %s", exc)
+        await record_story_event_seen_safe(self.db_path, user_id, profile_id, event_id)
 
     def _spawn_background(self, coro: Any) -> None:
         """Runs a coroutine in the background with strong ref + error logging."""
-        try:
-            task = asyncio.create_task(coro)
-            self._bg_tasks.add(task)
-
-            def _on_done(t: asyncio.Task[Any]) -> None:
-                self._bg_tasks.discard(t)
-                if not t.cancelled():
-                    exc = t.exception()
-                    if exc:
-                        logger.warning("Background task raised unhandled exception: %s", exc)
-
-            task.add_done_callback(_on_done)
-        except RuntimeError:
-            pass
+        spawn_background(self._bg_tasks, coro)
 
     async def aclose(self) -> None:
         """Waits for pending background tasks (memory extraction, etc.) to finish."""
@@ -150,15 +131,7 @@ class ChatService:
         self, user_id: str, profile_id: int | None, message_text: str, message_id: int
     ) -> None:
         """Background memory fact extraction that never raises."""
-        try:
-            await self.memory_service.process_user_message(
-                user_id=user_id,
-                character_id=profile_id,
-                message_text=message_text,
-                source_message_id=message_id,
-            )
-        except Exception as mem_err:
-            logger.warning("Memory fact extraction failed: %s", mem_err)
+        await extract_memory_safe(self.memory_service, user_id, profile_id, message_text, message_id)
 
     async def _resolve_adapter_triple(
         self,
@@ -167,51 +140,24 @@ class ChatService:
         provider_id: str | None = None,
     ) -> tuple[BaseLLMAdapter, str, str]:
         """Normalizes the adapter-factory result into (adapter, model, provider_id)."""
-        if isinstance(res, (tuple, list)) and len(res) >= 3:
-            return res[0], res[1], res[2] or "custom"
-        adapter, model_name = res[0], res[1]
-        active_p = await crud.get_active_provider_raw(conn)
-        actual_provider_id = provider_id or getattr(adapter, "provider_type", None) or (active_p.id if active_p else "custom")
-        return adapter, model_name, actual_provider_id
+        return await resolve_adapter_triple(res, conn, provider_id)
 
     async def _resolve_adapter_and_messages(
-        self,
-        conn: aiosqlite.Connection,
-        session_id: str,
-        prompt: str,
-        character_name: str | None = None,
-        provider_id: str | None = None,
-        system_prompt: str | None = None,
-        max_context: int | None = None,
-        active_prof: Any | None = None,
-        session: Any | None = None,
-        outfit: str | None = None,
+        self, conn: aiosqlite.Connection, session_id: str, prompt: str,
+        character_name: str | None = None, provider_id: str | None = None,
+        system_prompt: str | None = None, max_context: int | None = None,
+        active_prof: Any | None = None, session: Any | None = None, outfit: str | None = None,
     ) -> tuple[BaseLLMAdapter, str, str, list[ChatMessage]]:
         """Resolves active LLM adapter, model name, provider ID, and prepared chat messages."""
-        db_settings: Any | None = None
-        if getattr(self._get_active_llm_adapter, "__func__", None) is _DEFAULT_GET_ACTIVE_LLM_ADAPTER:
-            db_settings = await crud.get_settings_raw(conn)
-            res = await self._get_active_llm_adapter(
-                conn=conn, provider_id=provider_id, db_settings=db_settings
-            )
-        else:
-            res = await self._get_active_llm_adapter(conn=conn, provider_id=provider_id)
-        adapter, model_name, actual_provider_id = await self._resolve_adapter_triple(
-            res, conn, provider_id
+        return await resolve_adapter_and_messages(
+            conn=conn, session_id=session_id, prompt=prompt,
+            get_active_llm_adapter_fn=self._get_active_llm_adapter,
+            default_get_active_llm_adapter=_DEFAULT_GET_ACTIVE_LLM_ADAPTER,
+            prepare_messages_fn=self._prepare_messages,
+            character_name=character_name, provider_id=provider_id,
+            system_prompt=system_prompt, max_context=max_context,
+            active_prof=active_prof, session=session, outfit=outfit,
         )
-        messages = await self._prepare_messages(
-            conn,
-            session_id,
-            prompt,
-            character_name,
-            system_prompt_override=system_prompt,
-            max_history_override=max_context,
-            active_profile=active_prof,
-            session=session,
-            outfit=outfit,
-            db_settings=db_settings,
-        )
-        return adapter, model_name, actual_provider_id, messages
 
     async def _get_active_llm_adapter(
         self,
@@ -219,84 +165,29 @@ class ChatService:
         provider_id: str | None = None,
         db_settings: Any | None = None,
     ) -> tuple[BaseLLMAdapter, str, str]:
-        """
-        Loads the configured or requested LLM adapter, target chat model, and resolved provider ID from DB.
-        """
-        async def _fetch(active_conn: aiosqlite.Connection) -> tuple[BaseLLMAdapter, str, str]:
-            settings = db_settings if db_settings is not None else await crud.get_settings_raw(active_conn)
-            allow_private = bool(getattr(settings, "allow_private_llm_endpoints", False))
-            if provider_id:
-                provider = await crud.get_provider_raw(active_conn, provider_id)
-                if provider is None:
-                    raise ConfigurationSelectionError(
-                        "指定的模型配置已不存在，请在「设置中心 → 对话模型」重新选择并启用模型。",
-                        error_code="PROVIDER_NOT_FOUND",
-                    )
-            else:
-                provider = await crud.get_active_provider_raw(active_conn)
-
-            openai_default = PROVIDER_PRESETS["openai"]["default_chat_model"]
-            if provider:
-                adapter = get_llm_adapter(provider, allow_private=allow_private)
-                chat_model = clean_model_name(provider.chat_model)
-                if not chat_model:
-                    preset = get_provider_preset(provider.id)
-                    chat_model = (
-                        (preset.get("default_chat_model") if preset else None)
-                        or getattr(adapter, "default_model", None)
-                        or openai_default
-                    )
-                return adapter, chat_model, provider.id
-
-            adapter = get_llm_adapter("openai", allow_private=allow_private)
-            return adapter, openai_default, "openai"
-
-        if conn is not None:
-            return await _fetch(conn)
-
-        async with get_db(self.db_path) as local_conn:
-            return await _fetch(local_conn)
-
-    async def _prepare_messages(
-        self,
-        conn: aiosqlite.Connection,
-        session_id: str,
-        user_prompt: str,
-        character_name: str | None = None,
-        system_prompt_override: str | None = None,
-        max_history_override: int | None = None,
-        active_profile: Any | None = None,
-        session: Any | None = None,
-        reply_format: str = "lines",
-        outfit: str | None = None,
-        db_settings: Any | None = None,
-    ) -> list[ChatMessage]:
-        """
-        Constructs system prompt and conversation history messages for LLM using SessionManager.
-        Injects dynamically recalled memories and character affection status into prompt context.
-        """
-        return await build_chat_context(
-            conn=conn,
-            session_id=session_id,
-            user_prompt=user_prompt,
-            session_manager=self.session_manager,
-            memory_service=self.memory_service,
-            character_name=character_name,
-            system_prompt_override=system_prompt_override,
-            max_history_override=max_history_override,
-            active_profile=active_profile,
-            session=session,
-            outfit=outfit,
-            db_settings=db_settings,
+        """Loads the configured or requested LLM adapter, target chat model, and resolved provider ID from DB."""
+        return await get_active_llm_adapter(
+            self.db_path, conn=conn, provider_id=provider_id, db_settings=db_settings, get_llm_adapter_fn=get_llm_adapter,
         )
 
-    def _concat_wav_files(
-        self,
-        chunk_paths: list[str | Path],
-        output_path: str | Path,
-        pause_duration: float = 0.0,
-    ) -> bool:
-        """Synchronous WAV concatenation with parameter validation and streaming frames — ALWAYS run via asyncio.to_thread()."""
+    async def _prepare_messages(
+        self, conn: aiosqlite.Connection, session_id: str, user_prompt: str,
+        character_name: str | None = None, system_prompt_override: str | None = None,
+        max_history_override: int | None = None, active_profile: Any | None = None,
+        session: Any | None = None, reply_format: str = "lines",
+        outfit: str | None = None, db_settings: Any | None = None,
+    ) -> list[ChatMessage]:
+        """Constructs system prompt and conversation history messages for LLM."""
+        return await build_chat_context(
+            conn=conn, session_id=session_id, user_prompt=user_prompt,
+            session_manager=self.session_manager, memory_service=self.memory_service,
+            character_name=character_name, system_prompt_override=system_prompt_override,
+            max_history_override=max_history_override, active_profile=active_profile,
+            session=session, outfit=outfit, db_settings=db_settings,
+        )
+
+    def _concat_wav_files(self, chunk_paths: list[str | Path], output_path: str | Path, pause_duration: float = 0.0) -> bool:
+        """Synchronous WAV concatenation — ALWAYS run via asyncio.to_thread()."""
         return concat_wav_files(chunk_paths, output_path, pause_duration)
 
     @staticmethod
@@ -305,10 +196,7 @@ class ChatService:
         tts_options: dict[str, Any] | None,
     ) -> bool:
         """Resolves whether AI adaptive voice prosody is enabled."""
-        if ai_adaptive_voice is not None:
-            return bool(ai_adaptive_voice)
-        opts_map = tts_options or {}
-        return bool(opts_map.get("ai_adaptive_voice", opts_map.get("aiAdaptiveVoice", True)))
+        return resolve_ai_adaptive_voice(ai_adaptive_voice, tts_options)
 
     @staticmethod
     async def _resolve_voice_profile(
@@ -319,65 +207,18 @@ class ChatService:
         character_name: str | None,
     ) -> Any | None:
         """Explicit ID/name selectors precede a session binding and global default."""
-        name = character_name.strip() if character_name else None
-        target_profile_id = voice_profile_id
-        if target_profile_id is None:
-            target_profile_id = (tts_options or {}).get("voice_profile_id")
-        if target_profile_id is None and not name:
-            target_profile_id = getattr(sess_obj, "voice_profile_id", None)
-        try:
-            profile = await select_voice_profile(conn, target_profile_id, name)
-        except AmbiguousProfileName as exc:
-            raise ConfigurationSelectionError(str(exc), error_code="VOICE_PROFILE_AMBIGUOUS", status_code=409) from exc
-        if profile is None and (target_profile_id is not None or name):
-            raise ConfigurationSelectionError(
-                "所选音色已不存在，请在「设置中心 → 角色与会话」重新选择音色。",
-                error_code="VOICE_PROFILE_NOT_FOUND",
-            )
-        return profile
+        return await resolve_voice_profile(conn, voice_profile_id, tts_options, sess_obj, character_name)
 
     async def _init_turn_session_and_message(
-        self,
-        conn: aiosqlite.Connection,
-        session_id: str,
-        prompt: str,
-        voice_profile_id: int | None,
-        tts_options: dict[str, Any] | None,
-        character_name: str | None,
-        require_existing_session: bool = False,
-        resend: bool = False,
+        self, conn: aiosqlite.Connection, session_id: str, prompt: str,
+        voice_profile_id: int | None, tts_options: dict[str, Any] | None,
+        character_name: str | None, require_existing_session: bool = False, resend: bool = False,
     ) -> tuple[Any, Any, Any | None, str, int | None]:
         """Atomically initializes session, records user message, and resolves voice profile & user identifiers."""
-        # The caller holds an immediate transaction, so deletion cannot race this check and insertion.
-        if require_existing_session and await crud.get_session(conn, session_id) is None:
-            raise TurnUnavailableError("对话已被删除，请重新选择对话后再发送。")
-        # Another device or tab deleted it; restarting it here would forget the whole chat.
-        if await crud.deleted_session_ids(conn, session_id):
-            raise TurnUnavailableError("这个对话已经删除了，请刷新页面后新建对话。")
-        sess_obj = await crud.get_or_create_session(conn, session_id)
-        # A turn cut off by the process exiting leaves its question with no reply.
-        # 「重新发送」 of that question answers the row instead of adding a copy; a new
-        # send with the same text (「继续」) is a new question even after a crash.
-        last = await crud.get_recent_messages(conn, session_id, limit=1) if resend else []
-        if last and last[0].role == "user" and last[0].content_chinese == prompt:
-            user_msg = last[0]
-        else:
-            user_msg = await crud.add_message(conn, MessageCreate(
-                session_id=session_id,
-                role="user",
-                content_chinese=prompt,
-                content_japanese="",
-                audio_url="",
-                latency_ms=0,
-            ))
-
-        active_prof = await self._resolve_voice_profile(
-            conn, voice_profile_id, tts_options, sess_obj, character_name
+        return await init_turn_session_and_message(
+            conn, session_id, prompt, voice_profile_id, tts_options, character_name,
+            require_existing_session=require_existing_session, resend=resend,
         )
-
-        user_id = sess_obj.user_id if sess_obj and sess_obj.user_id else "default_user"
-        profile_id = active_prof.id if active_prof else None
-        return sess_obj, user_msg, active_prof, user_id, profile_id
 
     @serialize_stream_turn
     async def stream_chat(
@@ -467,62 +308,22 @@ class ChatService:
                     )
 
             if existing_reply is not None:
-                yield {
-                    "event": "done",
-                    "data": {
-                        "truncated": False,
-                        "chinese": existing_reply.content_chinese,
-                        "japanese": existing_reply.content_japanese,
-                        "lines": existing_reply.lines,
-                        "reply_format": "lines" if existing_reply.lines is not None else "unknown",
-                        "audio_url": existing_reply.audio_url,
-                        "total_audio_url": existing_reply.audio_url,
-                        "chunks": [],
-                        "message_id": existing_reply.id,
-                    },
-                }
+                yield build_existing_reply_event(existing_reply)
                 return
 
-            pending_once_story_event = getattr(messages, "pending_once_story_event", None)
-            coordinator = StreamCoordinator(
-                adapter=adapter,
-                messages=messages,
-                model_name=model_name,
-                actual_provider_id=actual_provider_id,
-                session_id=session_id,
-                prompt=prompt,
-                user_msg=user_msg,
-                user_id=user_id,
-                profile_id=profile_id,
-                active_prof=active_prof,
-                tts_service=self.tts_service,
-                db_path=self.db_path,
-                metrics_collector=self.metrics_collector,
-                affection_service=self.affection_service,
-                concat_wav_fn=self._concat_wav_files,
-                cancel_event=cancel_event,
-                tts_options=tts_options,
-                ai_adaptive_voice=adaptive_enabled,
-                temperature=temperature,
-                top_p=top_p,
-                max_tokens=max_tokens,
-                frequency_penalty=frequency_penalty,
-                presence_penalty=presence_penalty,
-                t_start=t_start,
-                reasoning_effort=reasoning_effort if reasoning_effort is not None else configured_reasoning_effort(adapter),
-                character_name=character_name or (active_prof.name if active_prof else None),
-                acting_menu=getattr(messages, "menu", None),
-                story_event=getattr(messages, "story_event", None),
-                behavior_config=getattr(messages, "behavior_config", None),
-                # Learn from the prompt and mark once-only story events only once its reply is kept;
-                # a withdrawn prompt (empty reply, error, stop before any line) teaches nothing.
-                on_turn_kept=lambda: self._on_turn_kept(
-                    user_id=user_id,
-                    profile_id=profile_id,
-                    prompt=prompt,
-                    user_msg_id=getattr(user_msg, "id", 0),
-                    pending_once_story_event=pending_once_story_event,
-                ),
+            coordinator = build_stream_coordinator(
+                adapter=adapter, messages=messages, model_name=model_name,
+                actual_provider_id=actual_provider_id, session_id=session_id,
+                prompt=prompt, user_msg=user_msg, user_id=user_id,
+                profile_id=profile_id, active_prof=active_prof,
+                tts_service=self.tts_service, db_path=self.db_path,
+                metrics_collector=self.metrics_collector, affection_service=self.affection_service,
+                concat_wav_fn=self._concat_wav_files, cancel_event=cancel_event,
+                tts_options=tts_options, ai_adaptive_voice=adaptive_enabled,
+                temperature=temperature, top_p=top_p, max_tokens=max_tokens,
+                frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
+                t_start=t_start, reasoning_effort=reasoning_effort,
+                character_name=character_name, on_turn_kept_fn=self._on_turn_kept,
                 on_voice_tail=_on_voice_tail,
             )
 
