@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 诊断面板里的「首字」时间改为从模型真正开始写回复算起：之前分句回复要等第一句整句写完才记录，所以「首字」总是和「首句切出」一样，用量统计里的首字耗时也偏大（`#1641`）。
 
 ## [3.11.1] - 2026-12-16
 ### Changed
