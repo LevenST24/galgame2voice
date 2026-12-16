@@ -571,11 +571,13 @@ async def run_llm_producer(coordinator: Any, run: _StreamRun) -> None:
             delta_ch, completed_sentences, current_emo = text_pipe.feed_token(token)
             if run.parser.is_thinking:
                 coordinator._note_reply_progress(run, "thinking")
-            if delta_ch:
-                await coordinator._adopt_reply_generation(run, has_reply=True)
+            if delta_ch or run.parser.line_scanner.format == "lines":
+                # A line's text only arrives once the whole line is written.
                 profiler.record_llm_first_token()
                 if run.ttft_ms == 0.0:
                     run.ttft_ms = (time.perf_counter() - t_start) * 1000.0
+            if delta_ch:
+                await coordinator._adopt_reply_generation(run, has_reply=True)
                 ok = await coordinator._put_with_cancel(event_queue, {
                     "event": "text",
                     "data": {
