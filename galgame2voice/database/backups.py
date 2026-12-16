@@ -1,6 +1,6 @@
 """Consistent SQLite snapshots and explicit, offline database recovery."""
 
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import datetime
 import logging
 import os
@@ -100,10 +100,8 @@ def create_database_backup(path: Path, *, required: bool = False) -> Path | None
         logger.warning("Daily database backup failed; original database retained: %s", exc)
         return None
     finally:
-        try:
+        with suppress(OSError):
             pending.unlink(missing_ok=True)
-        except OSError:
-            pass
     # Retention must never turn a completed, valid backup into a failed upgrade.
     try:
         # Names dated after this snapshot came from a clock that was wrong at some

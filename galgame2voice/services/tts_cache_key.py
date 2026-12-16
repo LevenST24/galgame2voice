@@ -8,7 +8,8 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from galgame2voice.services.audio_identity import AudioIdentity, database_scope
 from galgame2voice.services.tts_options import resolve_default_text_split_method, resolve_tts_options

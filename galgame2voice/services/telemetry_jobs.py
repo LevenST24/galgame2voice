@@ -1,8 +1,8 @@
 """Share bounded diagnostic work without tying it to any one HTTP reader."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
-from typing import Any, Hashable
+from collections.abc import Callable, Coroutine, Hashable
+from typing import Any
 import weakref
 
 from galgame2voice.utils.async_tasks import cancel_and_drain
