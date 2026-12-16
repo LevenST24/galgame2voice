@@ -31,7 +31,7 @@ class MoonshotLLMAdapter(OpenAICompatibleLLMAdapter):
         )
 
     def _reasoning_fields(self, effort: str | None, model: str) -> dict[str, Any]:
-        if model.strip().lower().startswith("kimi-k3"):
+        if model.strip().lower().startswith("kimi-k3") and effort is not None:
             effort = _K3_EFFORT_MAP.get(effort, effort)
         return super()._reasoning_fields(effort, model)
 

@@ -139,6 +139,7 @@ def is_negated_tag(
     """True when every mention of keyword in a tag is negated: （不开心） （一点也不害羞） (not happy)."""
     if not keyword.isascii():
         return not has_affirmed_keyword(candidate, keyword)
+    pattern: re.Pattern[str] | None
     if ascii_pattern is not None:
         pattern = ascii_pattern
     else:

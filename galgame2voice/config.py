@@ -297,7 +297,9 @@ def _describe_invalid_settings(exc: Exception) -> str:
     errs = exc.errors() if hasattr(exc, "errors") else [{"loc": (next((k for k in Settings.model_fields if f'"{k}"' in str(exc)), str(exc)),), "type": "list_type" if hasattr(exc.__cause__, "doc") else "", "input": getattr(exc.__cause__, "doc", ""), "msg": str(exc)}]
     for err in errs:
         name = ".".join(str(part) for part in err.get("loc", ())) or "?"
-        reason = _SETTING_ERROR_REASONS.get(err.get("type", ""), err.get("msg", "格式不对"))
+        err_type = str(err.get("type", ""))
+        err_msg = str(err.get("msg", "格式不对"))
+        reason = _SETTING_ERROR_REASONS.get(err_type, err_msg)
         lines.append(f"- {aliases.get(name, name)} = {str(err.get('input', ''))[:80]!r}：{reason}")
     lines.append("请改正或删除这些配置项后重新启动。")
     return "\n".join(lines)

@@ -171,6 +171,7 @@ def concat_wav_files(
                 if pause_duration > 0:
                     silence_bytes = _build_silence_bytes(base_params, pause_duration)
 
+            assert w_out is not None
             if pause_duration > 0 and valid_chunks_seen > 0 and silence_bytes:
                 w_out.writeframes(silence_bytes)
             valid_chunks_seen += 1
