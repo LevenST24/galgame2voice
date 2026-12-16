@@ -14,7 +14,6 @@ exists only for the automated test suite and local development.
 
 import logging
 import os
-from typing import Optional
 
 from fastapi import HTTPException, Request, status
 
@@ -35,7 +34,7 @@ def is_local_only_host(host: object) -> bool:
     return str(host or "").strip().lower() in LOCAL_ONLY_HOSTS
 
 
-def get_env_console_token() -> Optional[str]:
+def get_env_console_token() -> str | None:
     env_value = os.getenv(ENV_TOKEN_VAR, "").strip()
     if env_value:
         return env_value

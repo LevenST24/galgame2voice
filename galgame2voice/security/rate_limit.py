@@ -7,10 +7,11 @@ layer for exposed deployments. Disabled for the test suite via
 GALGAME2VOICE_RATE_LIMIT_DISABLED=1.
 """
 
+from __future__ import annotations
+
 import os
 import time
 from collections import deque
-from typing import Deque, Dict
 
 from galgame2voice.config import get_settings
 from galgame2voice.security.auth import is_auth_disabled
@@ -36,7 +37,7 @@ _PROTECTED_LIMIT = 30            # stricter budget for LLM/TTS-spending and high
 _MAX_TRACKED_IPS = 10000
 
 
-def _evict_oldest(counters: Dict[str, "SlidingWindowCounter"]) -> None:
+def _evict_oldest(counters: dict[str, SlidingWindowCounter]) -> None:
     """Evicts the stalest per-IP counter instead of clearing the whole table.
 
     Clearing everything lets an attacker with spoofed source IPs periodically
@@ -54,7 +55,7 @@ class SlidingWindowCounter:
     def __init__(self, limit: int, window_seconds: float = _WINDOW_SECONDS):
         self.limit = limit
         self.window = window_seconds
-        self.events: Deque[float] = deque()
+        self.events: deque[float] = deque()
 
     def has_room(self, now: float) -> bool:
         """Reports whether one more request fits, without recording it."""
@@ -73,8 +74,8 @@ class RateLimitMiddleware:
     def __init__(self, app):
         self.app = app
         self.global_counter = SlidingWindowCounter(_DEFAULT_GLOBAL_LIMIT)
-        self.ip_counters: Dict[str, SlidingWindowCounter] = {}
-        self.protected_counters: Dict[str, SlidingWindowCounter] = {}
+        self.ip_counters: dict[str, SlidingWindowCounter] = {}
+        self.protected_counters: dict[str, SlidingWindowCounter] = {}
 
     def _client_ip(self, scope) -> str:
         client = scope.get("client")

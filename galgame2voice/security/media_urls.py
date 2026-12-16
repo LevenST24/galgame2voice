@@ -5,6 +5,7 @@ Provides persistent key derivation, hour-bucketed expiry calculation, URL signin
 and constant-time signature verification.
 """
 
+import contextlib
 import hashlib
 import hmac
 import logging
@@ -86,17 +87,13 @@ def _load_media_signing_key() -> bytes | None:
                 if key_path.is_file():
                     return key_path.read_bytes()
                 raise
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(key_path, 0o600)
-            except OSError:
-                pass
             return new_key
         finally:
             if os.path.exists(temp_file):
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(temp_file)
-                except OSError:
-                    pass
     except Exception as exc:
         logger.debug("Could not obtain fallback media signing key: %s", exc)
 
@@ -133,7 +130,7 @@ def generate_media_signature(
         return None
 
     v_str = str(v) if v is not None else ""
-    msg = f"{decoded_path}\n{exp}\n{v_str}".encode("utf-8")
+    msg = f"{decoded_path}\n{exp}\n{v_str}".encode()
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
