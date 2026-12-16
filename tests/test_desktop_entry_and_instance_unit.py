@@ -48,6 +48,8 @@ def test_single_instance_guard_not_acquired_delegates_to_existing(tmp_path: Path
 
 
 def test_desktop_entry_main_restore_database_when_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(Path.cwd())
+    monkeypatch.setattr(desktop_entry.os, "environ", desktop_entry.os.environ.copy())
     fake_instance = MagicMock()
     fake_instance.acquire.return_value = False
     monkeypatch.setattr(desktop_entry, "get_install_root", lambda: tmp_path)
@@ -61,6 +63,8 @@ def test_desktop_entry_main_restore_database_when_locked(tmp_path: Path, monkeyp
 
 
 def test_desktop_entry_main_frozen_missing_ffmpeg_writes_error_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(Path.cwd())
+    monkeypatch.setattr(desktop_entry.os, "environ", desktop_entry.os.environ.copy())
     monkeypatch.setattr(desktop_entry, "get_install_root", lambda: tmp_path)
     monkeypatch.setattr(desktop_entry.sys, "frozen", True, raising=False)
     monkeypatch.setattr(desktop_entry.sys, "argv", ["Galgame2Voice.exe"])
@@ -73,6 +77,8 @@ def test_desktop_entry_main_frozen_missing_ffmpeg_writes_error_log(tmp_path: Pat
 
 
 def test_desktop_entry_main_frozen_nested_inside_old_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(Path.cwd())
+    monkeypatch.setattr(desktop_entry.os, "environ", desktop_entry.os.environ.copy())
     old_root = tmp_path / "old"
     (old_root / "data").mkdir(parents=True)
     (old_root / "Galgame2Voice.exe").write_bytes(b"")
@@ -92,6 +98,8 @@ def test_desktop_entry_main_frozen_nested_inside_old_install(tmp_path: Path, mon
 
 
 def test_desktop_entry_main_portable_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(Path.cwd())
+    monkeypatch.setattr(desktop_entry.os, "environ", desktop_entry.os.environ.copy())
     called = []
     monkeypatch.setattr(desktop_entry, "get_install_root", lambda: tmp_path)
     monkeypatch.setattr(desktop_entry.sys, "frozen", False, raising=False)
