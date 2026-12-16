@@ -218,9 +218,13 @@ def upgrade_secret_encryption(value: str) -> str:
     if value.startswith(_ENC_PREFIX):
         payload = base64.b64decode(value[len(_ENC_PREFIX):], validate=True)
         if payload and payload[0] == 2:
-            return encrypt_secret(_fallback_decrypt(payload).decode("utf-8"))
+            upgraded = encrypt_secret(_fallback_decrypt(payload).decode("utf-8"))
+            return upgraded if upgraded is not None else value
         return value
-    return value if is_encrypted_secret(value) else encrypt_secret(value)
+    if is_encrypted_secret(value):
+        return value
+    encrypted = encrypt_secret(value)
+    return encrypted if encrypted is not None else value
 
 
 # ---------------------------------------------------------------------------

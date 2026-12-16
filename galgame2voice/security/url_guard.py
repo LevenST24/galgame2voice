@@ -17,6 +17,7 @@ Policy:
 - When `allow_private` is enabled the address is trusted as-is (operator
   explicitly runs a local Ollama/vLLM or a LAN relay).
 """
+from __future__ import annotations
 
 import collections
 import ipaddress
@@ -24,7 +25,7 @@ import re
 import socket
 import threading
 import time
-from typing import Dict, Optional, Tuple
+from typing import Optional, Tuple
 from urllib.parse import urlparse
 
 # Hosts operated by the seeded official provider presets. These are forced
@@ -54,7 +55,7 @@ _PROXY_FAKE_IP_NETWORKS = (
 )
 
 
-def _is_blocked_ip(addr: ipaddress._BaseAddress) -> bool:
+def _is_blocked_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(addr, ipaddress.IPv6Address):
         for embedded in (addr.ipv4_mapped, addr.sixtofour):
             if embedded is not None and _is_blocked_ip(embedded):
@@ -77,7 +78,7 @@ def _is_blocked_ip(addr: ipaddress._BaseAddress) -> bool:
 
 
 _DNS_CACHE_LOCK = threading.Lock()
-_DNS_CACHE: Dict[Tuple[str, int], Tuple[float, bool, str]] = collections.OrderedDict()
+_DNS_CACHE: collections.OrderedDict[tuple[str, int], tuple[float, bool, str]] = collections.OrderedDict()
 _DNS_CACHE_TTL_SECONDS = 60.0
 _DNS_CACHE_MAXSIZE = 256
 
