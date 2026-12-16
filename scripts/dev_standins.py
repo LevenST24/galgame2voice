@@ -14,7 +14,7 @@ import random
 import signal
 import socket
 import sys
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 import wave
 
 from fastapi import FastAPI, HTTPException, Request

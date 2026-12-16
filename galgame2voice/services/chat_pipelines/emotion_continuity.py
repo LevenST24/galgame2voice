@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 from galgame2voice.services.chat_pipelines.line_validation import EMOTIONS
 from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP

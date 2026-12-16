@@ -8,7 +8,8 @@ here, so subclass and test overrides of those methods keep working.
 
 import logging
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from galgame2voice.config import get_settings
 from galgame2voice.services.dynamic_batcher import get_batch_scheduler

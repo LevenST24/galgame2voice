@@ -6,7 +6,8 @@ empty-reply error classification, and affection settlement across all four termi
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any
+from collections.abc import Mapping, Sequence
 
 from galgame2voice.database.models import MessageCreate
 from galgame2voice.utils.error_diagnostics import (

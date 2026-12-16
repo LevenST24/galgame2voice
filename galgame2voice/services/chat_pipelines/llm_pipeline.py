@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, AsyncGenerator
+from typing import Any
+from collections.abc import AsyncGenerator
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.llm_pipeline")
 
