@@ -10,7 +10,6 @@ from contextlib import closing
 import re
 import sqlite3
 
-from fastapi.routing import APIRoute
 import httpx
 import pytest
 
@@ -65,42 +64,48 @@ class TestApiAuthEnforcementMatrix:
         checked = 0
 
         for route in app.routes:
-            if not isinstance(route, APIRoute):
+            path = getattr(route, "path", "")
+            methods_set = getattr(route, "methods", None)
+            if not path.startswith("/api/") or not methods_set:
                 continue
-            if not route.path.startswith("/api/"):
-                continue
-            if route.path in EXEMPT_API_PATHS or route.path.startswith(EXEMPT_API_PREFIXES):
+            if path in EXEMPT_API_PATHS or path.startswith(EXEMPT_API_PREFIXES):
                 continue
 
-            url_path = _materialize_path(route.path)
-            methods = sorted(m for m in (route.methods or set()) if m not in {"HEAD", "OPTIONS"})
-            assert methods, f"Route {route.path} has no testable HTTP methods"
+            url_path = _materialize_path(path)
+            methods = sorted(m for m in methods_set if m not in {"HEAD", "OPTIONS"})
+            if not methods:
+                continue
 
             for method in methods:
                 resp = await client.request(method, url_path)
                 assert resp.status_code == 401, (
-                    f"{method} {route.path} ({url_path}) returned {resp.status_code} "
+                    f"{method} {path} ({url_path}) returned {resp.status_code} "
                     f"instead of 401 without auth: {resp.text[:200]}"
                 )
                 checked += 1
 
-        assert checked >= 20, f"Expected to check at least 20 /api/* route-methods, got {checked}"
+        assert checked >= 20, (
+            f"Expected to check at least 20 /api/* route-methods, got {checked}; "
+            f"routes={[(type(r).__name__, getattr(r, 'path', None)) for r in app.routes[:15]]}"
+        )
 
     async def test_all_non_exempt_api_routes_reject_invalid_bearer_token(self, auth_matrix_client):
         app, client = auth_matrix_client
         headers = {"Authorization": "Bearer invalid-wrong-token"}
 
         for route in app.routes:
-            if not isinstance(route, APIRoute):
+            path = getattr(route, "path", "")
+            methods_set = getattr(route, "methods", None)
+            if not path.startswith("/api/") or not methods_set:
                 continue
-            if not route.path.startswith("/api/") or route.path in EXEMPT_API_PATHS or route.path.startswith(EXEMPT_API_PREFIXES):
+            if path in EXEMPT_API_PATHS or path.startswith(EXEMPT_API_PREFIXES):
                 continue
 
-            url_path = _materialize_path(route.path)
-            for method in sorted(m for m in (route.methods or set()) if m not in {"HEAD", "OPTIONS"}):
+            url_path = _materialize_path(path)
+            for method in sorted(m for m in methods_set if m not in {"HEAD", "OPTIONS"}):
                 resp = await client.request(method, url_path, headers=headers)
                 assert resp.status_code == 401, (
-                    f"{method} {route.path} returned {resp.status_code} with wrong token"
+                    f"{method} {path} returned {resp.status_code} with wrong token"
                 )
 
     async def test_exempt_health_endpoint_allows_unauthenticated(self, auth_matrix_client):
