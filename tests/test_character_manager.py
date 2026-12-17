@@ -199,7 +199,7 @@ def test_character_manager_discovers_all_eight_characters():
             assert emo in pkg.manifest.emotions, f"Emotion {emo} missing from {char_id}"
             audio_p = pkg.resolve_audio_path(pkg.manifest.emotions[emo].audio)
             assert audio_p is not None and audio_p.is_file(), f"Audio for {char_id}/{emo} does not exist"
-            h = hashlib.md5(audio_p.read_bytes()).hexdigest()
+            h = hashlib.md5(audio_p.read_bytes(), usedforsecurity=False).hexdigest()
             assert h not in seen_md5s, (
                 f"Duplicate MD5 in character '{char_id}': emotion '{emo}' shares identical MD5 ({h[:8]}) with '{seen_md5s[h]}'"
             )

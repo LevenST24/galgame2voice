@@ -189,12 +189,12 @@ class TestServerLauncherCLI:
 
     def test_parse_args_env_alias_precedence(self, monkeypatch):
         # GALGAME2VOICE_* beats the bare name, which beats GALGAME_*.
-        for key, value in zip(PORT_KEYS[::-1], ("9999", "8888", "7777")):
+        for key, value in zip(PORT_KEYS[::-1], ("9999", "8888", "7777"), strict=True):
             monkeypatch.setenv(key, value)
         assert rs.parse_args([]).port == 7777
         monkeypatch.delenv("GALGAME2VOICE_PORT")
         assert rs.parse_args([]).port == 8888
-        for key, value in zip(HOST_KEYS[::-1], ("192.168.1.1", "10.0.0.1", "172.16.0.1")):
+        for key, value in zip(HOST_KEYS[::-1], ("192.168.1.1", "10.0.0.1", "172.16.0.1"), strict=True):
             monkeypatch.setenv(key, value)
         assert rs.parse_args([]).host == "172.16.0.1"
         monkeypatch.delenv("GALGAME2VOICE_HOST")

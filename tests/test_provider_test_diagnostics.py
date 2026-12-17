@@ -44,8 +44,9 @@ def _patch_upstream(monkeypatch, handler):
     """Send external httpx get/post calls to ``handler(method, url, kwargs)``; the app itself stays real."""
     for name in ("get", "post"):
         orig = getattr(httpx.AsyncClient, name)
+        method = name.upper()
 
-        async def send(self_client, url, *args, _orig=orig, _method=name.upper(), **kwargs):
+        async def send(self_client, url, *args, _orig=orig, _method=method, **kwargs):
             url_str = str(url)
             if not url_str.startswith(("http://", "https://")) or url_str.startswith("http://127.0.0.1:8080"):
                 return await _orig(self_client, url, *args, **kwargs)

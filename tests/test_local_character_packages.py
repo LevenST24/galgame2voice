@@ -64,7 +64,7 @@ def _get_audio_duration(path: Path) -> float:
 
 
 def _md5(path: Path) -> str:
-    h = hashlib.md5()
+    h = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         while chunk := f.read(65536):
             h.update(chunk)
@@ -120,7 +120,7 @@ def test_global_audio_uniqueness_across_all_91_tracks():
             total_tracks += 1
             audio_file = char_dir / emotions[emo]["audio"]
             assert audio_file.is_file(), f"Missing audio file {audio_file}"
-            file_hash = hashlib.md5(audio_file.read_bytes()).hexdigest()
+            file_hash = hashlib.md5(audio_file.read_bytes(), usedforsecurity=False).hexdigest()
             assert file_hash not in global_hashes, (
                 f"Global audio hash collision! {char_name}:{emo} shares hash {file_hash} "
                 f"with {global_hashes[file_hash]}"

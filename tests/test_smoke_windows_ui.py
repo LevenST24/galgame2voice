@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -91,7 +92,7 @@ class TestSmokeWindowsUi(unittest.TestCase):
                     if line.lower().startswith("sec-websocket-key:")
                 )
                 accept = base64.b64encode(
-                    hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+                    hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii"), usedforsecurity=False).digest()
                 ).decode("ascii")
                 conn.sendall((
                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -148,8 +149,7 @@ class TestSmokeWindowsUi(unittest.TestCase):
 
     @staticmethod
     def _make_turn_db(db_file: Path) -> None:
-        conn = sqlite3.connect(str(db_file))
-        try:
+        with contextlib.closing(sqlite3.connect(str(db_file))) as conn:
             conn.execute("PRAGMA user_version = 7;")
             conn.execute(
                 "CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
@@ -159,8 +159,6 @@ class TestSmokeWindowsUi(unittest.TestCase):
             conn.execute("INSERT INTO messages VALUES (1, 's1', 'user', '[]', NULL);")
             conn.execute("INSERT INTO messages VALUES (2, 's1', 'assistant', ?, 1);", (audio_data,))
             conn.commit()
-        finally:
-            conn.close()
 
     @staticmethod
     def _verify_turn(db_file: Path) -> dict[str, Any]:
@@ -176,12 +174,9 @@ class TestSmokeWindowsUi(unittest.TestCase):
             res = self._verify_turn(db_file)
             self.assertEqual(res["total_messages"], 2)
             self.assertEqual(res["assistant_reply_to"], 1)
-            conn = sqlite3.connect(db_file)
-            try:
+            with contextlib.closing(sqlite3.connect(db_file)) as conn:
                 conn.execute("INSERT INTO messages VALUES (3, 's1', 'user', '[]', NULL);")
                 conn.commit()
-            finally:
-                conn.close()
             with self.assertRaises(AssertionError) as ctx:
                 self._verify_turn(db_file)
             self.assertIn("Expected exactly 2 total messages", str(ctx.exception))
@@ -509,7 +504,7 @@ class TestSmokeWindowsUi(unittest.TestCase):
                             req += line
                         key = re.search(rb"Sec-WebSocket-Key:\s*(\S+)", req, re.I).group(1)  # type: ignore[union-attr]
                         acc = base64.b64encode(
-                            hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()
+                            hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11", usedforsecurity=False).digest()
                         ).decode("ascii")
                         conn.sendall(
                             f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"

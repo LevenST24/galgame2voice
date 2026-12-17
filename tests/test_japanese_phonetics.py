@@ -11,14 +11,9 @@ Validates that:
 import pytest
 from galgame2voice.utils.japanese_phonetics import (
     normalize_japanese_furigana,
-    normalize_galgame_names_and_readings,
     normalize_japanese_for_tts,
     clean_japanese_parentheses,
     extract_stage_directions_and_emotion,
-)
-from galgame2voice.services.gpt_sovits_client import (
-    normalize_japanese_for_tts as client_normalize,
-    clean_japanese_parentheses as client_clean,
 )
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
 

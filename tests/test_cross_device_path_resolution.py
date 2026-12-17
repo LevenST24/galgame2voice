@@ -5,7 +5,6 @@ Cross-device deployment tests for reference audio path portability:
 """
 
 from types import SimpleNamespace
-from pathlib import Path
 
 import pytest
 

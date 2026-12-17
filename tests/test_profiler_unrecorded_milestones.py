@@ -64,7 +64,7 @@ def test_chat_turn_profiler_telemetry_checkpoints():
     assert data["t1_ttft_ms"] > 0
     ordered = ("t1_ttft_ms", "t2_first_sentence_ms", "t3_tts_dispatch_ms", "t4_upstream_first_byte_ms",
                "t5_app_ttfa_ms", "t6_frontend_delivered_ms", "t7_playback_ms")
-    for earlier, later in zip(ordered, ordered[1:]):
+    for earlier, later in zip(ordered, ordered[1:], strict=False):
         assert data[later] >= data[earlier], later
     assert data["chunk_count"] == 1
     assert data["cached_chunks"] == 0

@@ -5,8 +5,6 @@ After the folder moves, the stored token reads back empty, so the token in
 data/.console_token never matched again and the page asked for it forever.
 """
 
-import pytest
-
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, init_db

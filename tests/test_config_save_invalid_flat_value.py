@@ -1,7 +1,6 @@
 """POST /api/config with the flat body the settings page sends must not report
 success when one value is invalid and nothing was saved."""
 
-import pytest
 from httpx import ASGITransport, AsyncClient
 
 from galgame2voice.main import create_app
