@@ -170,7 +170,8 @@ def contact_sheet(faces: dict, gallery_dir: Path, out_path: Path, cols: int = 6)
     from PIL import Image, ImageDraw
 
     cell_w, head_h = 200, 300
-    rows = -(-len(faces) // cols)
+    cols = max(1, cols)
+    rows = max(1, -(-len(faces) // cols))
     sheet = Image.new("RGB", (cols * cell_w, rows * (head_h + 22)), "white")
     draw = ImageDraw.Draw(sheet)
 
@@ -184,7 +185,8 @@ def contact_sheet(faces: dict, gallery_dir: Path, out_path: Path, cols: int = 6)
             crop = im.crop((int(w * 0.22), int(h * 0.015), int(w * 0.86), int(h * 0.015) + head_h * 2))
             crop.thumbnail((cell_w, head_h))
             x, y = (i % cols) * cell_w, (i // cols) * (head_h + 22)
-            sheet.paste(crop, (x, y), crop)
+            mask = crop if crop.mode in ("RGBA", "LA") else None
+            sheet.paste(crop, (x, y), mask)
             draw.text((x + 2, y + head_h + 2), f"{face_id} {meta['primary']}", fill="black")
             draw.text(
                 (x + 2, y + head_h + 14),
