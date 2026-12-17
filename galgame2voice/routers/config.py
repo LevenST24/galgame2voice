@@ -37,19 +37,19 @@ router = APIRouter(prefix="/api", tags=["Configuration & Providers"])
 router.include_router(providers_router)
 
 __all__ = [
-    "router",
     "ProviderTestRequest",
     "ProviderTestResponse",
     "_allow_private_endpoints",
     "_enforce_llm_url_guard",
-    "providers_router",
-    "list_providers",
-    "get_provider",
-    "create_or_update_provider",
-    "update_provider",
-    "delete_provider",
     "activate_provider",
+    "create_or_update_provider",
+    "delete_provider",
+    "get_provider",
+    "list_providers",
+    "providers_router",
+    "router",
     "test_provider",
+    "update_provider",
 ]
 
 
@@ -233,7 +233,7 @@ async def update_config(payload: Annotated[dict[str, Any], Body()]) -> dict[str,
         # SSRF guard: the GPT-SoVITS endpoint is a legitimate LAN/local service,
         # but it must still be a plain http(s) URL (no file://, gopher://,
         # embedded credentials, ...).
-        if "gpt_sovits_url" in sanitized_updates and sanitized_updates["gpt_sovits_url"]:
+        if sanitized_updates.get("gpt_sovits_url"):
             ok, reason = validate_local_service_url(str(sanitized_updates["gpt_sovits_url"]))
             if not ok:
                 raise HTTPException(

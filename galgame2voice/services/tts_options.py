@@ -310,9 +310,9 @@ __all__ = [
     "TTS_PRESETS",
     "_TTS_NUMERIC_RANGES",
     "_TTS_STRING_MAXLEN",
-    "resolve_default_text_split_method",
-    "validate_user_tts_options",
-    "resolve_tts_options",
     "VoiceProfileWeightSpec",
     "_extract_weight_spec",
+    "resolve_default_text_split_method",
+    "resolve_tts_options",
+    "validate_user_tts_options",
 ]

@@ -58,14 +58,14 @@ class _IncrementalWavPeakScanner:
     """Incrementally scans newly arrived WAV PCM bytes for non-zero peak amplitude in O(N) total time."""
 
     __slots__ = (
-        "_header_parsed",
-        "_unsupported",
         "_audio_format",
-        "_sample_width",
-        "_data_offset",
         "_data_end_limit",
-        "_scanned_offset",
+        "_data_offset",
+        "_header_parsed",
         "_max_peak",
+        "_sample_width",
+        "_scanned_offset",
+        "_unsupported",
     )
 
     def __init__(self) -> None:
@@ -167,7 +167,7 @@ class _StreamAudioGate:
     and returns whatever is still held back when the upstream stream ends.
     """
 
-    __slots__ = ("_buffer", "_scanner", "_max_silent_bytes", "opened")
+    __slots__ = ("_buffer", "_max_silent_bytes", "_scanner", "opened")
 
     def __init__(self, max_silent_bytes: int) -> None:
         self._buffer = bytearray()

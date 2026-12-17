@@ -264,7 +264,7 @@ __all__ = [
     "SovitsEndpoint",
     "get_explicit_process_env_url",
     "parse_sovits_endpoint",
-    "resolve_sovits_url",
     "resolve_effective_sovits_endpoint",
     "resolve_effective_sovits_endpoint_sync",
+    "resolve_sovits_url",
 ]

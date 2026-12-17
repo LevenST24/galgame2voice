@@ -17,10 +17,10 @@ machine-readable identifier suitable for API payloads, logs and support tickets.
 """
 
 __all__ = [
-    "Galgame2VoiceError",
+    "AudioTranscodeFailed",
     "ExternalDependencyError",
     "FFmpegUnavailable",
-    "AudioTranscodeFailed",
+    "Galgame2VoiceError",
 ]
 
 

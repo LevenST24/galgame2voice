@@ -200,12 +200,12 @@ def validate_character_package(character_dir: Path) -> tuple[bool, list[str]]:
 
 
 __all__ = [
-    "VoiceParamsConfig",
-    "EmotionConfig",
-    "CharacterManifest",
-    "CharacterManifestV2",
     "CHARACTER_IDENTITY_MAX_LENGTH",
     "CHARACTER_WORK_RE",
+    "CharacterManifest",
+    "CharacterManifestV2",
+    "EmotionConfig",
+    "VoiceParamsConfig",
     "clean_character_work",
     "emotion_audio_duration_error",
     "emotion_audio_missing_error",

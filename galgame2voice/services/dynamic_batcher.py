@@ -22,7 +22,7 @@ _RE_SPLIT_PUNCT_PERIOD = re.compile(r'[。！？\.\!\?\n]+')
 
 class SynthesisSpeedRecord:
     """Historical snapshot of a single speech synthesis operation."""
-    __slots__ = ("timestamp", "char_count", "elapsed_s", "audio_dur_s", "rtf", "chars_per_sec")
+    __slots__ = ("audio_dur_s", "char_count", "chars_per_sec", "elapsed_s", "rtf", "timestamp")
 
     def __init__(
         self,
@@ -221,9 +221,9 @@ def get_batch_scheduler() -> DynamicBatchScheduler:
 
 
 __all__ = [
+    "DynamicBatchScheduler",
     "SynthesisSpeedRecord",
     "SynthesisSpeedTracker",
-    "DynamicBatchScheduler",
-    "get_speed_tracker",
     "get_batch_scheduler",
+    "get_speed_tracker",
 ]

@@ -187,7 +187,7 @@ class ChatTurnProfiler:
         if max_ms <= 0:
             return ""
         fraction = min(1.0, max(0.05, ms / max_ms))
-        count = int(round(fraction * bar_width))
+        count = round(fraction * bar_width)
         return "█" * count
 
     def render_ascii(self) -> str:
@@ -254,6 +254,6 @@ class ChatTurnProfiler:
 
 
 __all__ = [
-    "is_profiling_enabled",
     "ChatTurnProfiler",
+    "is_profiling_enabled",
 ]

@@ -81,31 +81,30 @@ class SessionManager:
         """Persists a new conversation turn to SQLite."""
         if role == "assistant" and lines is None:
             lines = build_lines(chinese, japanese, emotion, with_audio=True)
-        async with get_db(self.db_path) as db:
-            async with immediate_transaction(db):
-                # Check if sessions table exists to satisfy foreign keys
-                cur_sess = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sessions';")
-                if await cur_sess.fetchone():
-                    await db.execute("""
-                        INSERT OR IGNORE INTO sessions (id, channel, user_id)
-                        VALUES (?, 'web', '')
-                    """, (session_id,))
+        async with get_db(self.db_path) as db, immediate_transaction(db):
+            # Check if sessions table exists to satisfy foreign keys
+            cur_sess = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sessions';")
+            if await cur_sess.fetchone():
+                await db.execute("""
+                    INSERT OR IGNORE INTO sessions (id, channel, user_id)
+                    VALUES (?, 'web', '')
+                """, (session_id,))
 
-                if self._messages_has_lines is None:
-                    cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
-                    self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
+            if self._messages_has_lines is None:
+                cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
+                self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
 
-                if self._messages_has_lines:
-                    await db.execute("""
-                        INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, (session_id, role, chinese, japanese, audio_url, latency_ms,
-                          json.dumps(lines, ensure_ascii=False) if lines is not None else None))
-                else:
-                    await db.execute("""
-                        INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (session_id, role, chinese, japanese, audio_url, latency_ms))
+            if self._messages_has_lines:
+                await db.execute("""
+                    INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (session_id, role, chinese, japanese, audio_url, latency_ms,
+                      json.dumps(lines, ensure_ascii=False) if lines is not None else None))
+            else:
+                await db.execute("""
+                    INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (session_id, role, chinese, japanese, audio_url, latency_ms))
 
         return SessionTurn(
             role=role,
@@ -209,13 +208,12 @@ class SessionManager:
     async def clear_session(self, session_id: str) -> bool:
         """Clears all conversation turns for a given session ID."""
         cleared = False
-        async with get_db(self.db_path) as db:
-            async with immediate_transaction(db):
-                cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
-                if not await cur_msg.fetchone():
-                    return False
-                res = await db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-                cleared = res.rowcount > 0
+        async with get_db(self.db_path) as db, immediate_transaction(db):
+            cur_msg = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='messages';")
+            if not await cur_msg.fetchone():
+                return False
+            res = await db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            cleared = res.rowcount > 0
         return cleared
 
     def format_llm_messages(
@@ -307,4 +305,4 @@ class SessionManager:
         self._messages_has_lines = None
 
 
-__all__ = ["SessionTurn", "SessionManager"]
+__all__ = ["SessionManager", "SessionTurn"]
