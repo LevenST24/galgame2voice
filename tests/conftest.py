@@ -22,6 +22,7 @@ import httpx
 
 from galgame2voice.security import url_guard
 from galgame2voice.security.url_guard import OFFICIAL_LLM_HOSTS
+from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
 # 净化沙箱环境中 no_proxy/NO_PROXY 环境变量里的带方括号 IPv6 地址（如 [::1]、[fd8b:4f84:7d32:99::1]）。
 # 沙箱环境注入的代理忽略列表中常包含带括号的 IPv6 地址，但 httpx 创建 Client 时通过 urlparse 解析代理规则，
@@ -351,9 +352,8 @@ class MockGptSovitsServer:
                 if not text:
                     return httpx.Response(status_code=400, json={"code": 1, "message": "Empty text for TTS"})
                 
-                # Generate synthetic WAV header and PCM audio bytes
-                mock_wav_header = b"RIFF\x24\x08\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x08\x00\x00"
-                mock_audio_bytes = mock_wav_header + (b"\x00\x7f" * 1024)
+                # About as long as the line takes to say, as from a real engine
+                mock_audio_bytes = make_test_wav_bytes(duration_sec=0.3 + 0.2 * len(text), amplitude=32512)
                 return httpx.Response(
                     status_code=200,
                     content=mock_audio_bytes,
@@ -561,7 +561,6 @@ async def configured_voice(tmp_path):
     from galgame2voice.database import crud
     from galgame2voice.database.models import VoiceProfileCreate
     from galgame2voice.database.session import get_db, init_db
-    from tests.helpers.audio import write_test_wav
     await init_db()
     reference = write_test_wav(tmp_path / "test_reference.wav", duration_sec=4.0, sample_rate=16000)
     async with get_db() as conn:
