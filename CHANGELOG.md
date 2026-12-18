@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 新增项目介绍网页 `site/index.html` 和发布到 GitHub Pages 的工作流：页面带有声对话演示（复用内置离线体验的立绘与日语配音，可点播、自动播放、回看记录），在仓库开启 Pages 之前不会发布。
+
 ### Fixed
 - 诊断面板里的「首字」时间改为从模型真正开始写回复算起：之前分句回复要等第一句整句写完才记录，所以「首字」总是和「首句切出」一样，用量统计里的首字耗时也偏大（`#1641`）。
 

@@ -1,0 +1,79 @@
+name: Pages
+
+# Publishes the project introduction page in `site/` to GitHub Pages.
+# The demo voice clips, sprites and background are not duplicated in `site/`:
+# they are copied from the offline demo assets in `frontend/public/demo/`
+# (licensed in docs/licenses/DEMO_ASSETS_LICENSE.txt) when the page is built.
+#
+# Nothing is published until Pages is turned on for the repository
+# (Settings → Pages → Source: GitHub Actions); before that the deploy job is skipped.
+# The custom domain is also set there (Settings → Pages → Custom domain).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "frontend/public/demo/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      enabled: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check whether Pages is turned on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --silent 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not turned on for this repository; skipping deploy."
+          fi
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/demo
+          cp site/index.html _site/
+          cp -R frontend/public/demo/audio frontend/public/demo/sprites frontend/public/demo/bg.webp _site/demo/
+          cp docs/licenses/DEMO_ASSETS_LICENSE.txt _site/demo/LICENSE.txt
+          touch _site/.nojekyll
+          # every local file the page references must exist
+          grep -oE '(src|href)="demo/[^"]+"' _site/index.html | sed -E 's/^[a-z]+="//; s/"$//' | sort -u | while read -r f; do
+            test -f "_site/$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          for i in 0 1 2 3 4 5 6 7; do test -f "_site/demo/audio/0$i.mp3"; done
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outputs.enabled == 'true'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
