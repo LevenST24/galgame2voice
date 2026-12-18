@@ -138,11 +138,11 @@ def crop_to_aspect_and_resize(img_rgb, target_size: tuple[int, int]):
     src_ratio = sw / sh
     if abs(src_ratio - target_ratio) > 1e-4:
         if src_ratio > target_ratio:
-            new_w = int(round(sh * target_ratio))
+            new_w = round(sh * target_ratio)
             left = (sw - new_w) // 2
             img_rgb = img_rgb.crop((left, 0, left + new_w, sh))
         else:
-            new_h = int(round(sw / target_ratio))
+            new_h = round(sw / target_ratio)
             top = (sh - new_h) // 2
             img_rgb = img_rgb.crop((0, top, sw, top + new_h))
     if img_rgb.size != target_size:
@@ -195,7 +195,7 @@ def _render_composite_preview(bg_rgb, cutouts: dict, preview_path: Path) -> None
     for idx, name in enumerate(SPRITE_NAMES):
         sprite = cutouts[name]
         scale = target_h / sprite.height
-        new_size = (int(round(sprite.width * scale)), target_h)
+        new_size = (round(sprite.width * scale), target_h)
         resized = sprite.resize(new_size, Image.Resampling.LANCZOS)
         x = idx * slot_w + (slot_w - resized.width) // 2
         y = BG_SIZE[1] - resized.height
@@ -277,6 +277,7 @@ def synthesize_demo_audio(script_path: Path, out_dir: Path) -> list[tuple[int, f
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                timeout=120,
             )
             size = mp3_path.stat().st_size
             stats.append((idx, duration, size))
