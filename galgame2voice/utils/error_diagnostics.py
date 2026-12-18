@@ -505,6 +505,20 @@ _LOW_CREDIT_MARKERS = ("credit balance is too low", "out of credits", "payment r
 _RATE_LIMIT_MARKERS = ("rate_limit", "rate limit", "too many requests", "too_many_requests")
 
 
+def refused_by_local_service(exc: BaseException, url: str) -> bool:
+    """Whether nothing listens at the address on this machine or the LAN that ``url`` had to reach.
+
+    That address is the service itself, or the ambient proxy a remote ``url`` goes through. A model
+    server or proxy that is not running does not start during the seconds a retry waits.
+    """
+    if not any(isinstance(e, ConnectionRefusedError) for e in _unwrap_exception_chain(exc)):
+        return False
+    if is_local_or_lan_url(url):
+        return True
+    proxy = environment_proxy_for(url)
+    return bool(proxy) and is_local_or_lan_url(proxy)
+
+
 def _refusing_environment_proxy(exc_chain: tuple[BaseException, ...]) -> str | None:
     """Names the ambient/system proxy (host:port) a refused remote request went through, if any."""
     for exc in exc_chain:

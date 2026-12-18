@@ -26,6 +26,7 @@ from galgame2voice.utils.error_diagnostics import (
     StreamTruncatedError,
     WebpageEndpointError,
     is_out_of_balance,
+    refused_by_local_service,
     retry_delay_from_body,
 )
 from galgame2voice.utils.http_client import is_local_or_lan_url
@@ -70,12 +71,17 @@ def stream_request_timeout(timeout_s: float | None = None) -> httpx.Timeout:
     return httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT_S, write=30.0, pool=30.0)
 
 
-def should_retry_network_error(exc: BaseException) -> bool:
-    """A read timeout means the provider has the request and is still working on it.
+def should_retry_network_error(exc: BaseException, url: str | None = None) -> bool:
+    """Whether a request that failed on the network is worth sending again.
 
-    Sending it again only pays for the same reply again and outlasts the browser's wait.
+    A read timeout means the provider has the request and is still working on it: sending it
+    again only pays for the same reply again and outlasts the browser's wait. A refused connection
+    on this machine or the LAN means nothing is listening there: retrying only holds back the
+    "service not running" explanation by the length of the backoff, about 16 seconds.
     """
-    return not isinstance(exc, httpx.ReadTimeout)
+    if isinstance(exc, httpx.ReadTimeout):
+        return False
+    return url is None or not refused_by_local_service(exc, url)
 
 
 def parse_retry_after(headers: Any | None) -> float | None:
@@ -588,7 +594,7 @@ async def stream_llm_with_retry(
             response = await stream_ctx.__aenter__()
         except TRANSIENT_NETWORK_EXCEPTIONS as exc:
             await aclose_stream_context(stream_ctx)
-            if attempt < attempts and should_retry_network_error(exc):
+            if attempt < attempts and should_retry_network_error(exc, url):
                 delay = calculate_backoff_delay(attempt, base_delay)
                 await _sleep_before_retry(
                     log,
@@ -648,7 +654,7 @@ async def stream_llm_with_retry(
                     yield token
             return
         except TRANSIENT_NETWORK_EXCEPTIONS as exc:
-            if not yielded_any and attempt < attempts and should_retry_network_error(exc):
+            if not yielded_any and attempt < attempts and should_retry_network_error(exc, url):
                 delay = calculate_backoff_delay(attempt, base_delay)
                 await _sleep_before_retry(
                     log,
