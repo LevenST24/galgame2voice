@@ -174,7 +174,7 @@ class MockEngine:
             self.tts_calls.append(json_data or params or {})
             return httpx.Response(
                 200,
-                content=make_test_wav_bytes(duration_sec=1.0, sample_rate=8000, amplitude=1000),
+                content=make_test_wav_bytes(duration_sec=5.0, sample_rate=8000, amplitude=1000),
                 headers={"Content-Type": "audio/wav"},
             )
         return httpx.Response(404, json={"error": "not found"})
