@@ -93,7 +93,7 @@ async def test_portrait_payload_is_numbered_face_differentials():
 
         faces = portrait["faces"]
         assert faces
-        for face_id, meta in faces.items():
+        for _face_id, meta in faces.items():
             assert meta["primary"]
             assert meta["label"]
             assert isinstance(meta["parts"], list) and meta["parts"]

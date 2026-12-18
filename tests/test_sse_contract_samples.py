@@ -740,11 +740,16 @@ class TestR3SseKeepAlive:
             await asyncio.sleep(0.05)
             nonlocal time_offset
             time_offset = 6.0
-        asyncio.create_task(_shift_clock())
-        # 1. Test stream_chat yields SseKeepAlive frame
-        events = []
-        async for ev in chat_service.stream_chat(prompt="测试保活心跳", session_id="ka_sess_1"):
-            events.append(ev)
-        keep_alive_events = [ev for ev in events if isinstance(ev, SseKeepAlive) or ev == ": keep-alive\n\n"]
-        assert len(keep_alive_events) >= 1, "stream_chat must yield SseKeepAlive frame during silence"
-        assert keep_alive_events[0].get("comment") == ": keep-alive\n\n"
+        shift_task = asyncio.create_task(_shift_clock())
+        try:
+            # 1. Test stream_chat yields SseKeepAlive frame
+            events = []
+            async for ev in chat_service.stream_chat(prompt="测试保活心跳", session_id="ka_sess_1"):
+                events.append(ev)
+            keep_alive_events = [ev for ev in events if isinstance(ev, SseKeepAlive) or ev == ": keep-alive\n\n"]
+            assert len(keep_alive_events) >= 1, "stream_chat must yield SseKeepAlive frame during silence"
+            assert keep_alive_events[0].get("comment") == ": keep-alive\n\n"
+        finally:
+            if not shift_task.done():
+                shift_task.cancel()
+            await asyncio.gather(shift_task, return_exceptions=True)

@@ -8,26 +8,29 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import tempfile
 from typing import IO, Any
-from urllib.parse import quote
 import zipfile
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
-from galgame2voice.schemas.character_manifest import (
-    CHARACTER_IDENTITY_MAX_LENGTH,
-    clean_character_work,
-    read_manifest_text,
-)
 from galgame2voice.services.character_behavior import (
     BEHAVIOR_FILENAME,
     validate_behavior_file,
 )
 from galgame2voice.services.character_manager import CharacterManager, get_character_manager
+from galgame2voice.services.character_package_manifest import (
+    _build_normalized_manifest as _build_normalized_manifest,
+    _is_windows_drive_path as _is_windows_drive_path,
+    _load_existing_manifest as _load_existing_manifest,
+    _load_system_prompt_fallback as _load_system_prompt_fallback,
+    _normalize_relative_asset_ref as _normalize_relative_asset_ref,
+    _sanitize_ascii_stem as _sanitize_ascii_stem,
+    _sanitize_utf8_stem as _sanitize_utf8_stem,
+    build_content_disposition as build_content_disposition,
+    build_download_filenames as build_download_filenames,
+)
 from galgame2voice.services.chat_pipelines.context_builder import _is_lookalike_voice
-from galgame2voice.text_encoding import decode_text
 
 logger = logging.getLogger("galgame2voice.services.character_package_export")
 
@@ -91,14 +94,6 @@ _IGNORED_FILE_SUFFIXES = frozenset({
     ".pfx",
 })
 
-_UNSAFE_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_ASCII_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_WINDOWS_RESERVED_NAMES = frozenset({
-    "CON", "PRN", "AUX", "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-})
-
 
 class CharacterExportError(Exception):
     """Base domain error for character package export failures."""
@@ -124,79 +119,6 @@ class ExportedArchive:
     size_bytes: int
     download_filename: str
     ascii_filename: str
-
-
-def _sanitize_utf8_stem(raw_name: str, fallback: str) -> str:
-    cleaned = _UNSAFE_FILENAME_CHARS_RE.sub("_", (raw_name or "").strip()).strip(". ")
-    cleaned = cleaned[:80].rstrip(". ")
-    if not cleaned or cleaned in {".", ".."}:
-        return fallback
-    if cleaned.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
-        return f"_{cleaned}"
-    return cleaned
-
-
-def _sanitize_ascii_stem(raw_name: str, fallback: str) -> str:
-    cleaned = _ASCII_SAFE_RE.sub("_", (raw_name or "").strip()).strip("._-")
-    cleaned = cleaned[:80].rstrip("._-")
-    if not cleaned or cleaned in {".", ".."}:
-        return fallback
-    if cleaned.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
-        return f"_{cleaned}"
-    return cleaned
-
-
-def build_download_filenames(
-    character_name: str,
-    character_id: int,
-    *,
-    manifest_id: str | None = None,
-) -> tuple[str, str]:
-    """Returns ``(utf8_filename, ascii_fallback_filename)`` ending in ``.zip``."""
-    fallback = f"character-{character_id}"
-    utf8_stem = _sanitize_utf8_stem(character_name, fallback)
-    ascii_stem = _sanitize_ascii_stem(character_name, "")
-    if not ascii_stem and manifest_id:
-        ascii_stem = _sanitize_ascii_stem(manifest_id, "")
-    if not ascii_stem:
-        ascii_stem = fallback
-    return f"{utf8_stem}.zip", f"{ascii_stem}.zip"
-
-
-def build_content_disposition(utf8_filename: str, ascii_filename: str) -> str:
-    """Builds an RFC 6266 Content-Disposition header with ASCII fallback and UTF-8 filename*."""
-    safe_ascii = _ASCII_SAFE_RE.sub("_", ascii_filename).strip("._-") or "character.zip"
-    if not safe_ascii.lower().endswith(".zip"):
-        safe_ascii = f"{safe_ascii}.zip"
-    encoded_utf8 = quote(utf8_filename, safe="")
-    return f'attachment; filename="{safe_ascii}"; filename*=UTF-8\'\'{encoded_utf8}'
-
-
-def _is_windows_drive_path(value: str) -> bool:
-    return len(value) >= 2 and value[1] == ":" and value[0].isalpha()
-
-
-def _normalize_relative_asset_ref(value: object, pack_root: Path | None) -> str | None:
-    """Normalizes a relative manifest path to POSIX slashes; strips host-absolute leaks."""
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if not raw:
-        return None
-    posix = raw.replace("\\", "/")
-    if posix.startswith("/") or _is_windows_drive_path(posix):
-        if pack_root is not None:
-            try:
-                resolved = Path(raw).resolve()
-                if resolved.is_relative_to(pack_root):
-                    return resolved.relative_to(pack_root).as_posix()
-            except OSError:
-                return None
-        return None
-    parts = [part for part in posix.split("/") if part and part != "."]
-    if not parts or any(part == ".." for part in parts):
-        return None
-    return "/".join(parts)
 
 
 def _should_skip_dir(name: str) -> bool:
@@ -250,157 +172,6 @@ def _validate_pack_root(pack_folder: Path, characters_dir: Path) -> Path:
     if not resolved_pack.is_dir():
         raise CharacterExportUnsafePackError("角色包目录不存在或不是有效目录")
     return resolved_pack
-
-
-def _load_existing_manifest(pack_root: Path) -> dict[str, Any]:
-    """Reads and parses root ``manifest.json`` (case-insensitive) from ``pack_root`` if present and safe."""
-    manifest_path: Path | None = None
-    exact = pack_root / "manifest.json"
-    if exact.exists() or exact.is_symlink():
-        manifest_path = exact
-    else:
-        for entry in sorted(pack_root.iterdir(), key=lambda p: p.name.lower()):
-            if entry.name.lower() == "manifest.json":
-                manifest_path = entry
-                break
-    if manifest_path is None:
-        return {}
-    if manifest_path.is_symlink():
-        raise CharacterExportUnsafePackError("manifest.json 不能是符号链接")
-    try:
-        resolved = manifest_path.resolve()
-    except OSError as exc:
-        raise CharacterExportUnsafePackError(f"无法解析 manifest.json 路径：{exc}") from exc
-    if not resolved.is_relative_to(pack_root) or not resolved.is_file():
-        raise CharacterExportUnsafePackError("manifest.json 路径超出角色包目录边界")
-
-    try:
-        raw_text = read_manifest_text(resolved)
-        raw_data = json.loads(raw_text)
-    except Exception as exc:
-        logger.warning("Failed to parse existing manifest.json at %s: %s", resolved, exc)
-        return {}
-    return dict(raw_data) if isinstance(raw_data, dict) else {}
-
-
-def _load_system_prompt_fallback(pack_root: Path) -> str:
-    prompt_path = pack_root / "system_prompt.txt"
-    if prompt_path.is_symlink():
-        raise CharacterExportUnsafePackError("system_prompt.txt 不能是符号链接")
-    if not prompt_path.is_file():
-        return ""
-    try:
-        resolved = prompt_path.resolve()
-        if not resolved.is_relative_to(pack_root):
-            raise CharacterExportUnsafePackError("system_prompt.txt 路径超出角色包目录边界")
-        return decode_text(resolved.read_bytes()).strip()
-    except CharacterExportUnsafePackError:
-        raise
-    except Exception:
-        return ""
-
-
-def _build_normalized_manifest(
-    profile: Any,
-    existing: dict[str, Any],
-    pack_root: Path | None,
-    *,
-    include_assets: bool = True,
-) -> dict[str, Any]:
-    """Merges on-disk pack manifest with DB profile metadata into a clean re-importable manifest."""
-    manifest: dict[str, Any] = dict(existing)
-
-    raw_id = manifest.get("id")
-    if not isinstance(raw_id, str) or not raw_id.strip():
-        fallback_id = _sanitize_ascii_stem(getattr(profile, "name", ""), "") or f"character_{profile.id}"
-        manifest["id"] = fallback_id[:CHARACTER_IDENTITY_MAX_LENGTH]
-    else:
-        manifest["id"] = raw_id.strip()[:CHARACTER_IDENTITY_MAX_LENGTH]
-
-    prof_name = (getattr(profile, "name", "") or "").strip()
-    if prof_name:
-        manifest["name"] = prof_name[:CHARACTER_IDENTITY_MAX_LENGTH]
-    elif not isinstance(manifest.get("name"), str) or not manifest["name"].strip():
-        manifest["name"] = manifest["id"]
-
-    manifest.setdefault("manifest_version", "2.0")
-    manifest.setdefault("version", "1.0.0")
-
-    prof_desc = getattr(profile, "description", None)
-    if isinstance(prof_desc, str) and prof_desc.strip():
-        manifest["description"] = prof_desc
-    else:
-        manifest.setdefault("description", "")
-
-    prof_prompt = getattr(profile, "system_prompt", None)
-    if isinstance(prof_prompt, str) and prof_prompt.strip():
-        manifest["system_prompt"] = prof_prompt
-    elif not isinstance(manifest.get("system_prompt"), str) or not manifest["system_prompt"].strip():
-        fallback_prompt = _load_system_prompt_fallback(pack_root) if pack_root is not None else ""
-        manifest["system_prompt"] = fallback_prompt
-
-    for weight_key in ("gpt_weights", "sovits_weights"):
-        if not include_assets:
-            manifest.pop(weight_key, None)
-        elif weight_key in manifest and manifest[weight_key] is not None:
-            normalized = _normalize_relative_asset_ref(manifest[weight_key], pack_root)
-            if normalized is not None:
-                manifest[weight_key] = normalized
-            else:
-                manifest.pop(weight_key, None)
-
-    if not include_assets:
-        manifest.pop("portrait", None)
-    elif isinstance(manifest.get("portrait"), str):
-        norm_portrait = _normalize_relative_asset_ref(manifest["portrait"], pack_root)
-        if norm_portrait is not None:
-            manifest["portrait"] = norm_portrait
-        else:
-            manifest.pop("portrait", None)
-    elif isinstance(manifest.get("portrait"), dict):
-        cleaned_portrait: dict[str, Any] = {}
-        for pk, pv in manifest["portrait"].items():
-            if isinstance(pv, str) and (Path(pv).is_absolute() or "/" in pv or "\\" in pv):
-                norm_pv = _normalize_relative_asset_ref(pv, pack_root)
-                if norm_pv is not None:
-                    cleaned_portrait[pk] = norm_pv
-            else:
-                cleaned_portrait[pk] = pv
-        manifest["portrait"] = cleaned_portrait
-
-    raw_emotions = manifest.get("emotions")
-    normalized_emotions: dict[str, Any] = {}
-    if isinstance(raw_emotions, dict):
-        for emo_key, emo_val in raw_emotions.items():
-            if not isinstance(emo_key, str) or not isinstance(emo_val, dict):
-                continue
-            emo_copy = dict(emo_val)
-            if not include_assets:
-                emo_copy.pop("audio", None)
-            else:
-                audio_ref = _normalize_relative_asset_ref(emo_copy.get("audio"), pack_root)
-                if audio_ref is not None:
-                    emo_copy["audio"] = audio_ref
-                else:
-                    emo_copy.pop("audio", None)
-            normalized_emotions[emo_key] = emo_copy
-    manifest["emotions"] = normalized_emotions
-
-    if not manifest.get("default_emotion"):
-        manifest["default_emotion"] = next(iter(normalized_emotions), "gentle")
-
-    if "work" in manifest:
-        cleaned_work = clean_character_work(manifest.get("work"))
-        if cleaned_work is not None:
-            manifest["work"] = cleaned_work
-        else:
-            manifest.pop("work", None)
-
-    # Strip any accidental sensitive keys that should never be exported in a portable pack.
-    for forbidden_key in ("api_key", "api_keys", "secret", "secrets", "console_token", "memories", "history"):
-        manifest.pop(forbidden_key, None)
-
-    return manifest
 
 
 def _load_validated_behavior_bytes(pack_root: Path) -> bytes | None:

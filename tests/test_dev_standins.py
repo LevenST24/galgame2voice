@@ -61,7 +61,7 @@ async def test_stream_reassembles_every_canned_reply(fmt):
 async def test_broken_cycle(variant):
     async with client_for(create_llm_app(Options(llm_format="broken"), sleep=no_sleep)) as client:
         outputs = []
-        for index in range(len(BROKEN_VARIANTS)):
+        for _ in range(len(BROKEN_VARIANTS)):
             response = await client.post("/v1/chat/completions", json={"stream": True})
             outputs.append(read_chunks(response)[0])
         text = outputs[BROKEN_VARIANTS.index(variant)]

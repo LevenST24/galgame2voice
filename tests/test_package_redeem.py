@@ -230,7 +230,7 @@ async def test_redeem_copies_when_hardlink_unsupported(api: AsyncClient, dist_en
 def test_parse_redeem_code_strips_whitespace_and_zero_width() -> None:
     clean = encode_code("https://example.com/_g2v", secrets.token_bytes(32))
     _, addr, secret = clean.split(".")
-    dirty = f"G2​V1.\n{addr[:6]}　{addr[6:]}‌‍.\r\n {secret[:8]}⁠﻿{secret[8:]}"
+    dirty = f"G2\u200bV1.\n{addr[:6]}\u3000{addr[6:]}\u200c\u200d.\r\n {secret[:8]}\u2060\ufeff{secret[8:]}"
     assert parse_redeem_code(dirty) == parse_redeem_code(clean)
 
 
