@@ -745,6 +745,26 @@ def is_silent_audio(audio: bytes) -> bool:
 wav_is_silent = is_silent_audio
 
 
+# ============================================================================
+# Cut-off speech: now and then the engine ends a line after its first syllables
+# ============================================================================
+
+# Seconds of speech per written character at speed 1. The fastest complete line out of 400 (four
+# voices on GPT-SoVITS v2ProPlus) took 0.138; lines that ended after a syllable or two took under 0.1.
+MIN_SPEECH_SECONDS_PER_CHAR = 0.12
+
+_SPOKEN_CHAR_RE = re.compile(r"[\u3005\u3041-\u3096\u30a1-\u30fa\u30fc\u3400-\u4dbf\u4e00-\u9fff0-9\uff10-\uff19]")
+
+
+def speech_is_cut_off(audio: bytes, text: str, *, speed_factor: float = 1.0, trailing_pause: float = 0.0) -> bool:
+    """True when the audio is too short to hold every character of ``text``."""
+    duration = extract_wav_duration(audio)
+    if duration is None:
+        return False
+    spoken_chars = len(_SPOKEN_CHAR_RE.findall(text))
+    return (duration - trailing_pause) * speed_factor < spoken_chars * MIN_SPEECH_SECONDS_PER_CHAR
+
+
 __all__ = [
     "AudioSpec",
     "AudioSpecCache",
@@ -766,4 +786,5 @@ __all__ = [
     "wav_peak_amplitude",
     "is_silent_audio",
     "wav_is_silent",
+    "speech_is_cut_off",
 ]
