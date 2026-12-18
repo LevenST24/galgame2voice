@@ -58,7 +58,7 @@ jobs:
             test -f "_site/$f" || { echo "::error::missing $f"; exit 1; }
           done
           for i in 0 1 2 3 4 5 6 7; do test -f "_site/demo/audio/0$i.mp3"; done
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: steps.pages.outputs.enabled == 'true'
         with:
           path: _site
@@ -76,4 +76,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
