@@ -15,7 +15,7 @@ from galgame2voice.services.tts_service import TtsService
 from tests.helpers.audio import make_test_wav_bytes
 
 
-def _make_audible_wav_bytes(duration_sec: float = 0.2, sample_rate: int = 32000) -> bytes:
+def _make_audible_wav_bytes(duration_sec: float = 10.0, sample_rate: int = 32000) -> bytes:
     return make_test_wav_bytes(
         duration_sec=duration_sec,
         sample_rate=sample_rate,
