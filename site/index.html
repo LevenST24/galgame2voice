@@ -109,6 +109,8 @@ h1.title{font-family:var(--disp);font-weight:800;font-size:clamp(38px,11.2vw,176
 .sub{font-size:clamp(16px,1.7vw,20px);color:var(--ink-2);margin:clamp(22px,3vw,34px) auto 0;max-width:640px}
 .cta{display:flex;align-items:center;justify-content:center;gap:22px;flex-wrap:wrap;margin-top:30px}
 .meta{margin-top:22px;font-size:13.5px;color:var(--muted)}
+.tap{display:none;margin-top:14px;font-size:13.5px;font-weight:700;color:var(--sakura)}
+@media (max-width:620px){.tap{display:block}}
 
 /* hero live bits */
 .fx{position:absolute;inset:0;pointer-events:none;z-index:3}
@@ -129,6 +131,8 @@ h1.title{font-family:var(--disp);font-weight:800;font-size:clamp(38px,11.2vw,176
   box-shadow:0 5px 0 var(--ink);padding:14px 18px 15px;opacity:0;transform:translateY(10px) scale(.96);transform-origin:var(--tx,50%) 100%;
   transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .say.on{opacity:1;transform:none}
+.say.below{transform-origin:var(--tx,50%) 0}
+.say.below::after{bottom:auto;top:-11px;transform:rotate(225deg) skew(8deg,8deg)}
 .say::after{content:"";position:absolute;left:calc(var(--tx,50%) - 10px);bottom:-12px;width:18px;height:18px;background:#fff;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:rotate(45deg) skew(8deg,8deg);border-bottom-right-radius:4px}
 .say-h{display:flex;align-items:center;gap:8px}
 .say-h b{font-weight:700;font-size:14px}
@@ -442,6 +446,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
       <a class="tlink" href="#start">其他安装方式</a>
     </div>
     <p class="meta rv" style="--d:.24s"><span id="ver">v3.11.1</span> · MIT 许可证 · Windows / Linux / Docker</p>
+    <p class="tap rv" style="--d:.3s">轻点标题中间的「2」，听角色说一句日语</p>
   </div>
 </header>
 
@@ -875,7 +880,10 @@ python scripts/run_server.py</code></pre>
     const bw = sayBox.offsetWidth, bh = sayBox.offsetHeight;
     let left = orbC.x - bw / 2;
     left = Math.max(12, Math.min(hr.width - bw - 12, left));
-    const top = Math.max(76, orbC.y - orbC.r - bh - 22);
+    // on narrow screens there is no room above the title, so the bubble hangs below it
+    const below = hr.width < 620;
+    const top = below ? orbC.y + orbC.r + 20 : Math.max(76, orbC.y - orbC.r - bh - 22);
+    sayBox.classList.toggle('below', below);
     sayBox.style.left = left + 'px'; sayBox.style.top = top + 'px';
     sayBox.style.setProperty('--tx', Math.max(24, Math.min(bw - 24, orbC.x - left)) + 'px');
   }
@@ -934,7 +942,12 @@ python scripts/run_server.py</code></pre>
         live = true; ptr.x = px; ptr.y = py;
       } else if (t > 1){
         mode = 'idle'; ptr.lastMove = now;
-        if (!autoSpoke){ autoSpoke = true; setTimeout(() => { if (!talking && !sayBox.classList.contains('on')) speak(false); }, 500); }
+        if (!autoSpoke){
+          autoSpoke = true;
+          // on phones the bubble would cover the download button, so it only opens on a tap there
+          if (hr.width < 620) orb.classList.add('invite');
+          else setTimeout(() => { if (!talking && !sayBox.classList.contains('on')) speak(false); }, 500);
+        }
       }
     } else if (!fine && mode !== 'live' && now - ptr.lastMove > 9000 && !talking){
       mode = 'intro'; introT0 = now;
