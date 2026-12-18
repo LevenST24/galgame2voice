@@ -11,14 +11,12 @@ import pytest
 
 from galgame2voice.adapters.base import (
     ChatMessage,
-    StreamIncompleteError,
-    StreamTruncatedError,
     should_retry_network_error,
     stream_request_timeout,
 )
 from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
 from galgame2voice.adapters.llm.openai_adapter import OpenAILLMAdapter
-from galgame2voice.utils.error_diagnostics import RateLimitedError
+from galgame2voice.utils.error_diagnostics import RateLimitedError, StreamIncompleteError, StreamTruncatedError
 
 
 class _FakeStreamResponse:

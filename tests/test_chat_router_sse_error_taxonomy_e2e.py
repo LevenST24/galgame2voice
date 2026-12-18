@@ -8,8 +8,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from galgame2voice.adapters.base import StreamIncompleteError, StreamTruncatedError
 from galgame2voice.utils.error_diagnostics import (
+    StreamIncompleteError,
+    StreamTruncatedError,
     ConfigurationSelectionError,
     EmptyReplyError,
     STREAM_TRUNCATED_ON_LENGTH,
