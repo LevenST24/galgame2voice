@@ -23,7 +23,7 @@ from galgame2voice.services.gpt_sovits_client import (
     validate_reference_audio,
 )
 from galgame2voice.utils.audio_spec import _probe_wav_riff_header, probe_audio_spec
-from tests.helpers.audio import write_test_wav
+from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
 
 def _make_test_wav(file_path: Path, duration_sec: float = 4.0, sample_rate: int = 16000) -> Path:
@@ -209,11 +209,7 @@ async def test_inference_mutex_serialization(mock_gpt_sovits):
     assert mock_gpt_sovits.max_concurrent_seen == 1
 
 
-MOCK_WAV = (
-    b"RIFF\x24\x08\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
-    b"\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x08\x00\x00"
-    + (b"\x00\x7f" * 1024)
-)
+MOCK_WAV = make_test_wav_bytes(duration_sec=2.0, amplitude=32512)
 
 
 @pytest.mark.asyncio
@@ -289,7 +285,7 @@ def _tone_wav() -> bytes:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(16000)
-        w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(i / 8))) for i in range(8000)))
+        w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(i / 8))) for i in range(32000)))
     return buf.getvalue()
 
 
