@@ -44,6 +44,7 @@ from galgame2voice.services.tts_options import (
     TTS_PRESETS, VoiceProfileWeightSpec, _TTS_NUMERIC_RANGES, _TTS_STRING_MAXLEN, _extract_weight_spec,
     resolve_tts_options, validate_user_tts_options,
 )
+from galgame2voice.utils.error_diagnostics import refused_by_local_service
 from galgame2voice.utils.text_splitter import normalize_dialogue_prosody
 from galgame2voice.utils.prosody import (
     DYNAMIC_SPEED_MIN, DYNAMIC_SPEED_MAX, DYNAMIC_TEMP_MIN, DYNAMIC_TEMP_MAX,
@@ -491,6 +492,8 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
         Cleans Japanese stage cues before synthesis.
         Guarded by the shared inference mutex lock.
         Retries once on transient network failures, and once when the speech was cut off.
+        An engine that refuses the connection is not running, so that failure is not retried:
+        on Windows each refused attempt costs about 2 s, all of it spent before the text shows.
         """
         opts = await bind_audio_options(dict(options or {}), self)
         async with self.lock:
@@ -549,7 +552,7 @@ class GptSovitsClient(GptSovitsModelSwitchMixin):
 
                     return max(resp.content, cut_off_take or b"", key=len)
                 except Exception as exc:
-                    if attempt <= retries and self._is_transient(exc):
+                    if attempt <= retries and self._is_transient(exc) and not refused_by_local_service(exc, self.base_url):
                         logger.warning(
                             "TTS transient failure (attempt %d/%d, %d chars): %s — retrying",
                             attempt, attempt + retries, len(cleaned_text), exc,
