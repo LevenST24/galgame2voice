@@ -8,7 +8,9 @@ from galgame2voice.adapters.base import ChatMessage, should_retry_network_error
 from galgame2voice.adapters.llm import anthropic_adapter, openai_adapter
 from galgame2voice.utils.error_diagnostics import chat_error_payload
 from galgame2voice.utils.http_client import close_shared_async_clients
-from tests.test_dead_system_proxy_diagnostics import _closed_local_port, dead_proxy, no_ambient_proxy  # noqa: F401
+from tests.test_dead_system_proxy_diagnostics import _closed_local_port
+
+pytest_plugins = ["tests.test_dead_system_proxy_diagnostics"]
 
 MESSAGES = [ChatMessage(role="user", content="你好")]
 
