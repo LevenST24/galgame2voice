@@ -6,9 +6,7 @@ Enforces WAL mode, foreign keys, and async connection management via aiosqlite.
 import asyncio
 import logging
 import os
-import random
 import sqlite3
-import uuid
 import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +14,14 @@ from typing import AsyncGenerator
 
 import aiosqlite
 
-from galgame2voice.database.commit_hooks import callback_mark, discard_callbacks, notify_committed
+from galgame2voice.database.transactions import (
+    _ConnImmTxLockFinalizer as _ConnImmTxLockFinalizer,
+    _ImmediateTransactionContext as _ImmediateTransactionContext,
+    _get_conn_imm_tx_lock as _get_conn_imm_tx_lock,
+    _loop_conn_imm_tx_locks as _loop_conn_imm_tx_locks,
+    _run_uncancellable as _run_uncancellable,
+    immediate_transaction as immediate_transaction,
+)
 
 logger = logging.getLogger("galgame2voice.database.session")
 
@@ -101,50 +106,6 @@ def _get_db_write_lock(db_path: str) -> asyncio.Lock:
     return lock
 
 
-# Per-connection asyncio.Locks keyed by id(conn), weakly cleaned when the
-# connection is garbage collected. Serializes entry/exit of
-# immediate_transaction so concurrent tasks sharing one connection cannot
-# corrupt the _imm_tx_depth counter (mis-nesting savepoints vs BEGIN IMMEDIATE).
-_loop_conn_imm_tx_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Lock]]" = (
-    weakref.WeakKeyDictionary()
-)
-
-
-class _ConnImmTxLockFinalizer:
-    """Strong-ref free finalizer that drops a connection's lock entry on GC."""
-
-    __slots__ = ("loop_ref", "conn_id")
-
-    def __init__(self, loop: "asyncio.AbstractEventLoop", conn_id: int):
-        self.loop_ref = weakref.ref(loop)
-        self.conn_id = conn_id
-
-    def __call__(self) -> None:
-        # weakref.finalize invokes the callback with no arguments.
-        loop = self.loop_ref()
-        if loop is None:
-            return
-        locks = _loop_conn_imm_tx_locks.get(loop)
-        if locks is not None:
-            locks.pop(self.conn_id, None)
-
-
-def _get_conn_imm_tx_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    locks = _loop_conn_imm_tx_locks.get(loop)
-    if locks is None:
-        locks = {}
-        _loop_conn_imm_tx_locks[loop] = locks
-    key = id(conn)
-    lock = locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        locks[key] = lock
-        # Drop the lock entry when the connection dies so the dict cannot leak.
-        weakref.finalize(conn, _ConnImmTxLockFinalizer(loop, key))
-    return lock
-
-
 @asynccontextmanager
 async def get_db(db_path: str | Path | None = None) -> AsyncGenerator[aiosqlite.Connection, None]:
     """Async context manager yielding an active, configured aiosqlite connection."""
@@ -184,264 +145,6 @@ async def get_db(db_path: str | Path | None = None) -> AsyncGenerator[aiosqlite.
         yield conn
     finally:
         await conn.close()
-
-
-async def _run_uncancellable(coro):
-    """
-    Awaits an aiosqlite coroutine to completion on the worker thread even if the
-    caller task is cancelled. Returns (result, exc, cancelled).
-    """
-    task = asyncio.ensure_future(coro)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-        except BaseException:
-            break
-    if task.cancelled():
-        return None, asyncio.CancelledError(), True
-    exc = task.exception()
-    if exc is not None:
-        return None, exc, cancelled
-    return task.result(), None, cancelled
-
-
-class _ImmediateTransactionContext:
-    """
-    Async context manager implementing immediate_transaction without @asynccontextmanager
-    generator yield boundary races on task cancellation.
-    """
-
-    __slots__ = (
-        "conn",
-        "max_retries",
-        "base_delay",
-        "_conn_lock",
-        "_write_lock",
-        "_prev_depth",
-        "_nested",
-        "_sp_id",
-        "_callback_mark",
-    )
-
-    def __init__(
-        self,
-        conn: aiosqlite.Connection,
-        max_retries: int = 10,
-        base_delay: float = 0.01,
-    ) -> None:
-        self.conn = conn
-        self.max_retries = max_retries
-        self.base_delay = base_delay
-        self._conn_lock: asyncio.Lock | None = None
-        self._write_lock: asyncio.Lock | None = None
-        self._prev_depth: int = 0
-        self._nested: bool = False
-        self._sp_id: str | None = None
-        self._callback_mark = 0
-
-    async def __aenter__(self) -> aiosqlite.Connection:
-        conn = self.conn
-        current_task = asyncio.current_task()
-        if getattr(conn, "_imm_tx_lock_owner", None) is not current_task:
-            conn_lock = _get_conn_imm_tx_lock(conn)
-            await conn_lock.acquire()
-            conn._imm_tx_lock_owner = current_task
-            self._conn_lock = conn_lock
-
-        try:
-            depth = getattr(conn, "_imm_tx_depth", 0)
-            self._prev_depth = depth
-            self._callback_mark = callback_mark(conn)
-            is_in_tx = (
-                getattr(conn, "in_transaction", False)
-                or getattr(getattr(conn, "_conn", None), "in_transaction", False)
-            )
-
-            if depth > 0:
-                self._nested = True
-                conn._imm_tx_depth = depth + 1
-                sp_id = f"sp_{uuid.uuid4().hex[:8]}"
-                self._sp_id = sp_id
-                sp_started = False
-                try:
-                    _, exc, cancelled = await _run_uncancellable(conn.execute(f"SAVEPOINT {sp_id};"))
-                    if exc is not None:
-                        if cancelled:
-                            raise asyncio.CancelledError() from exc
-                        raise exc
-                    sp_started = True
-                    if cancelled:
-                        raise asyncio.CancelledError()
-                except BaseException:
-                    if sp_started:
-                        await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {sp_id};"))
-                        await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                    conn._imm_tx_depth = depth
-                    raise
-                return conn
-
-            # Outermost immediate_transaction (depth == 0)
-            self._nested = False
-            db_path = getattr(conn, "_db_path", None) or "default"
-            write_lock = _get_db_write_lock(db_path)
-            await write_lock.acquire()
-            self._write_lock = write_lock
-            conn._imm_tx_depth = 1
-            tx_started = False
-            try:
-                if is_in_tx:
-                    sp_id = f"sp_{uuid.uuid4().hex[:8]}"
-                    self._sp_id = sp_id
-                    _, exc, cancelled = await _run_uncancellable(conn.execute(f"SAVEPOINT {sp_id};"))
-                    if exc is not None:
-                        if cancelled:
-                            raise asyncio.CancelledError() from exc
-                        raise exc
-                    tx_started = True
-                    if cancelled:
-                        raise asyncio.CancelledError()
-                else:
-                    for attempt in range(self.max_retries):
-                        _, exc, cancelled = await _run_uncancellable(conn.execute("BEGIN IMMEDIATE;"))
-                        if exc is None:
-                            tx_started = True
-                            if cancelled:
-                                raise asyncio.CancelledError()
-                            break
-                        if cancelled:
-                            raise asyncio.CancelledError() from exc
-                        if isinstance(exc, (sqlite3.OperationalError, aiosqlite.OperationalError)):
-                            err_msg = str(exc).lower()
-                            if ("locked" in err_msg or "busy" in err_msg) and attempt < self.max_retries - 1:
-                                await asyncio.sleep(self.base_delay * (2 ** min(attempt, 5)) + random.uniform(0.005, 0.02))
-                                continue
-                        raise exc
-            except BaseException:
-                if tx_started:
-                    if self._sp_id:
-                        await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {self._sp_id};"))
-                        await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {self._sp_id};"))
-                    else:
-                        await _run_uncancellable(conn.rollback())
-                conn._imm_tx_depth = depth
-                write_lock.release()
-                self._write_lock = None
-                raise
-            return conn
-        except BaseException:
-            if self._conn_lock is not None:
-                conn._imm_tx_lock_owner = None
-                self._conn_lock.release()
-                self._conn_lock = None
-            raise
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> bool:
-        conn = self.conn
-        try:
-            if self._nested:
-                sp_id = self._sp_id
-                try:
-                    if exc_type is None:
-                        _, exc, cancelled = await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                        if exc is not None:
-                            await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {sp_id};"))
-                            await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                            discard_callbacks(conn, self._callback_mark)
-                            if cancelled:
-                                raise asyncio.CancelledError() from exc
-                            raise exc
-                        if cancelled:
-                            raise asyncio.CancelledError()
-                    else:
-                        discard_callbacks(conn, self._callback_mark)
-                        _, _, c1 = await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {sp_id};"))
-                        _, _, c2 = await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                        if (c1 or c2) and exc_type is not asyncio.CancelledError:
-                            raise asyncio.CancelledError()
-                finally:
-                    conn._imm_tx_depth = self._prev_depth
-                return False
-
-            # Outermost immediate_transaction exit
-            try:
-                sp_id = self._sp_id
-                if exc_type is None:
-                    tx_committed = False
-                    sp_released = False
-                    try:
-                        if sp_id:
-                            _, exc1, c1 = await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                            if exc1 is not None:
-                                if c1:
-                                    raise asyncio.CancelledError() from exc1
-                                raise exc1
-                            sp_released = True
-                            _, exc2, c2 = await _run_uncancellable(conn.commit())
-                            if exc2 is not None:
-                                if c1 or c2:
-                                    raise asyncio.CancelledError() from exc2
-                                raise exc2
-                            tx_committed = True
-                            notify_committed(conn)
-                            if c1 or c2:
-                                raise asyncio.CancelledError()
-                        else:
-                            _, exc, cancelled = await _run_uncancellable(conn.commit())
-                            if exc is not None:
-                                if cancelled:
-                                    raise asyncio.CancelledError() from exc
-                                raise exc
-                            tx_committed = True
-                            notify_committed(conn)
-                            if cancelled:
-                                raise asyncio.CancelledError()
-                    except BaseException:
-                        if not tx_committed:
-                            discard_callbacks(conn, self._callback_mark)
-                            if sp_id and not sp_released:
-                                await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {sp_id};"))
-                                await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                            else:
-                                await _run_uncancellable(conn.rollback())
-                        raise
-                else:
-                    discard_callbacks(conn, self._callback_mark)
-                    if sp_id:
-                        _, _, c1 = await _run_uncancellable(conn.execute(f"ROLLBACK TO SAVEPOINT {sp_id};"))
-                        _, _, c2 = await _run_uncancellable(conn.execute(f"RELEASE SAVEPOINT {sp_id};"))
-                        if (c1 or c2) and exc_type is not asyncio.CancelledError:
-                            raise asyncio.CancelledError()
-                    else:
-                        _, _, c_rb = await _run_uncancellable(conn.rollback())
-                        if c_rb and exc_type is not asyncio.CancelledError:
-                            raise asyncio.CancelledError()
-            finally:
-                conn._imm_tx_depth = self._prev_depth
-                if self._write_lock is not None:
-                    self._write_lock.release()
-                    self._write_lock = None
-            return False
-        finally:
-            if self._conn_lock is not None:
-                conn._imm_tx_lock_owner = None
-                self._conn_lock.release()
-                self._conn_lock = None
-
-
-def immediate_transaction(
-    conn: aiosqlite.Connection,
-    max_retries: int = 10,
-    base_delay: float = 0.01,
-) -> _ImmediateTransactionContext:
-    """
-    Begins an IMMEDIATE transaction with automatic exponential backoff retry on SQLite
-    busy/locked errors, eliminating lock upgrade deadlocks in WAL mode.
-    Supports nested calls via SQL savepoints for full transactional atomicity and rollback safety.
-    """
-    return _ImmediateTransactionContext(conn, max_retries=max_retries, base_delay=base_delay)
 
 
 async def get_schema_version(conn: aiosqlite.Connection) -> int:
@@ -528,7 +231,11 @@ async def init_db(db_path: str | Path | None = None) -> None:
                     raise
                 raise _damaged_database_error(resolved_path) from exc
         try:
-            _app_version_marker(resolved_path).write_text(__version__, encoding="utf-8")
+            await asyncio.to_thread(
+                _app_version_marker(resolved_path).write_text,
+                __version__,
+                encoding="utf-8",
+            )
         except OSError as exc:
             logger.warning("Could not record the app version next to the database: %s", exc)
 
