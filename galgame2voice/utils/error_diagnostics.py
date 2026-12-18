@@ -38,6 +38,7 @@ from galgame2voice.utils.error_types import (
     is_retryable_diagnostic_code as is_retryable_diagnostic_code,
     normalize_diagnostic_code as normalize_diagnostic_code,
 )
+from galgame2voice.utils.http_client import environment_proxy_for, is_local_or_lan_url
 from galgame2voice.utils.logger import MaskingFilter
 from galgame2voice.utils.provider_diagnostics import (
     DiagnosticMatch,
@@ -208,6 +209,20 @@ def _unwrap_exception_chain(exc: BaseException) -> list[BaseException]:
         if nxt is not None:
             stack.append(nxt)
     return chain
+
+
+def refused_by_local_service(exc: BaseException, url: str) -> bool:
+    """Whether nothing listens at the address on this machine or the LAN that ``url`` had to reach.
+
+    That address is the service itself, or the ambient proxy a remote ``url`` goes through. A model
+    server or proxy that is not running does not start during the seconds a retry waits.
+    """
+    if not any(isinstance(e, ConnectionRefusedError) for e in _unwrap_exception_chain(exc)):
+        return False
+    if is_local_or_lan_url(url):
+        return True
+    proxy = environment_proxy_for(url)
+    return bool(proxy) and is_local_or_lan_url(proxy)
 
 
 def _format_exception_chain(exc_or_msg: Exception | str | None, exc_chain: tuple[BaseException, ...]) -> str:
