@@ -50,6 +50,8 @@ jobs:
         run: |
           mkdir -p _site/demo
           cp site/index.html _site/
+          # voice clips recorded for the page itself (the demo audio below is the app's built-in fallback)
+          if [ -d site/voice ]; then cp -R site/voice _site/voice; fi
           cp -R frontend/public/demo/audio frontend/public/demo/sprites frontend/public/demo/bg.webp _site/demo/
           cp docs/licenses/DEMO_ASSETS_LICENSE.txt _site/demo/LICENSE.txt
           touch _site/.nojekyll
