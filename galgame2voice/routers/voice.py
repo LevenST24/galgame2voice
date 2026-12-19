@@ -24,6 +24,12 @@ from galgame2voice.database.models import (
 )
 from galgame2voice.routers.common import validate_positive_profile_id
 from galgame2voice.services.audio_artifacts import GENERATED_AUDIO_NAME
+from galgame2voice.services.builtin_characters import (
+    get_builtin_work,
+    is_builtin_profile,
+    is_text_only_profile,
+    resolve_active_profile_id,
+)
 from galgame2voice.services.character_manager import (
     get_character_default_tts_speed,
     get_character_manager,
@@ -93,12 +99,14 @@ async def list_voice_profiles() -> dict[str, Any]:
             "profiles": [
                 {
                     **p.model_dump(),
-                    "work": get_character_work(p.name, profiles=profiles),
-                    "default_tts_speed": get_character_default_tts_speed(p.name, profiles=profiles),
+                    "work": get_builtin_work(p) if is_builtin_profile(p) else get_character_work(p.name, profiles=profiles),
+                    "default_tts_speed": None if is_builtin_profile(p) else get_character_default_tts_speed(p.name, profiles=profiles),
+                    "is_builtin": is_builtin_profile(p),
+                    "text_only": is_text_only_profile(p),
                 }
                 for p in profiles
             ],
-            "active_profile_id": active.id if active else (profiles[0].id if profiles else None),
+            "active_profile_id": resolve_active_profile_id(active, profiles),
             "catalog_warning": get_character_manager().catalog_warning,
         }
 

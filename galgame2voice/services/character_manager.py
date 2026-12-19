@@ -642,8 +642,10 @@ class CharacterManager:
         index: CharacterIndex | None = None,
     ) -> Any | None:
         """Queries an existing voice_profile row by character name or configured aliases."""
+        from galgame2voice.services.builtin_characters import is_builtin_profile
+
         cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id;")
-        all_rows = await cursor.fetchall()
+        all_rows = [row for row in await cursor.fetchall() if not is_builtin_profile(row)]
         if index is None or package is None:
             return select_profile(all_rows, char_name, aliases or ())
         rows = [row for row in all_rows if index.resolve(row["name"]) is package]
@@ -968,17 +970,31 @@ class CharacterManager:
 
         from galgame2voice.database.migrations import _add_column_if_missing
         from galgame2voice.database.session import immediate_transaction
+        from galgame2voice.services.builtin_characters import (
+            builtin_package_ids,
+            ensure_builtin_characters,
+        )
+
+        builtin_ids = builtin_package_ids()
+        placeholders = ", ".join("?" for _ in builtin_ids)
+        non_builtin_filter = f"(package_id IS NULL OR package_id NOT IN ({placeholders}))"
 
         async with immediate_transaction(conn):
             await _add_column_if_missing(conn, "voice_profiles", "package_id", "TEXT DEFAULT NULL")
-            cur = await conn.execute("SELECT COUNT(*) FROM voice_profiles;")
+            cur = await conn.execute(
+                f"SELECT COUNT(*) FROM voice_profiles WHERE {non_builtin_filter};",
+                builtin_ids,
+            )
             count_row = await cur.fetchone()
             existing_count = count_row[0] if count_row else 0
 
             synced_count = 0
 
-            # Check if an active default already exists
-            cur_def = await conn.execute("SELECT COUNT(*) FROM voice_profiles WHERE is_default = 1;")
+            # Check if an active default already exists among user/pack profiles
+            cur_def = await conn.execute(
+                f"SELECT COUNT(*) FROM voice_profiles WHERE is_default = 1 AND {non_builtin_filter};",
+                builtin_ids,
+            )
             has_default_row = await cur_def.fetchone()
             has_default = bool(has_default_row and has_default_row[0] > 0)
 
@@ -1017,6 +1033,8 @@ class CharacterManager:
                     await self._adopt_deleted_profile_data(conn, pkg, new_id)
                     existing_count += 1
                     synced_count += 1
+
+            await ensure_builtin_characters(conn)
 
             from galgame2voice.database.crud_modules.voice_profiles import invalidate_profiles_after_commit
 

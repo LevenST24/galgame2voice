@@ -197,7 +197,8 @@ export function bindRegenerateControl({
     const generating = state.activeRegeneration?.key === lineKey;
     const isExplicitEmpty = Array.isArray(msg.lines) && msg.lines.length === 0;
     const status = getStatus();
-    const needsRepair = !isExplicitEmpty && status !== 'pending'
+    const textOnlyChar = Boolean(deps.getCharacter?.()?.textOnly);
+    const needsRepair = !textOnlyChar && !isExplicitEmpty && status !== 'pending'
       && (replayBtn.disabled || status === 'failed') && ctx.isVoiceEnabled();
     regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair);
     const voice = deps.getRecoveryVoice?.();

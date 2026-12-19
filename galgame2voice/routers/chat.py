@@ -15,6 +15,10 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
+from galgame2voice.services.builtin_characters import (
+    ensure_builtin_characters,
+    get_builtin_character_by_query,
+)
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
@@ -170,6 +174,13 @@ async def _profile_id_for_backup_character(profile_rows: list[Any], character_na
     # CharacterManager.get_character treats "default" as the default-pack sentinel, not an alias.
     if identity_key(character_name) == "default":
         return None
+    builtin_spec = get_builtin_character_by_query(character_name)
+    if builtin_spec is not None:
+        target_pkg = identity_key(builtin_spec.id)
+        for row in profile_rows:
+            pkg_id = row["package_id"] if "package_id" in row.keys() else None
+            if pkg_id and identity_key(str(pkg_id)) == target_pkg:
+                return int(row["id"])
     try:
         profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, profile_rows, character_name)
     except AmbiguousProfileName:
@@ -183,7 +194,32 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     restored_sessions: list[dict[str, Any]] = []
     message_ids: dict[str, list[int]] = {}
     async with get_db() as conn, immediate_transaction(conn):
-        profile_rows = list(await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall())
+        profile_rows = list(await (await conn.execute("SELECT * FROM voice_profiles")).fetchall())
+        existing_keys = {identity_key(str(row["name"] or "")) for row in profile_rows}
+        existing_pkgs = {
+            identity_key(str(row["package_id"]))
+            for row in profile_rows
+            if "package_id" in row.keys() and row["package_id"]
+        }
+        needs_builtin = False
+        referenced_names = [s.character_name for s in req.sessions if s.character_name]
+        if isinstance(req.companion, dict):
+            for bucket in ("memories", "affection"):
+                entries = req.companion.get(bucket)
+                if isinstance(entries, list):
+                    referenced_names.extend(
+                        e.get("character_name")
+                        for e in entries
+                        if isinstance(e, dict) and isinstance(e.get("character_name"), str)
+                    )
+        for raw_name in referenced_names:
+            spec = get_builtin_character_by_query(raw_name)
+            if spec is not None and identity_key(spec.id) not in existing_pkgs and identity_key(spec.name) not in existing_keys:
+                needs_builtin = True
+                break
+        if needs_builtin:
+            await ensure_builtin_characters(conn)
+            profile_rows = list(await (await conn.execute("SELECT * FROM voice_profiles")).fetchall())
         profiles_by_name: dict[str, int | None] = {}
         for row in profile_rows:
             key = identity_key(str(row["name"] or ""))

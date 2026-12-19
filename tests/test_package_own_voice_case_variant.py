@@ -27,7 +27,7 @@ async def test_own_voice_named_like_a_package_up_to_case_or_width_is_refused(tmp
 
         assert created.status_code == 409, created.text
         assert created.json()["detail"] == "已有名为「Alice」的音色，请换一个名称。"
-        names = [p["name"] for p in (await client.get("/api/voice/profiles")).json()["profiles"]]
+        names = [p["name"] for p in (await client.get("/api/voice/profiles")).json()["profiles"] if not p.get("is_builtin")]
         assert names == ["Alice"]
 
         resolver = get_voice_resolver()

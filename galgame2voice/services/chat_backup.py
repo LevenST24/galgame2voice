@@ -17,6 +17,7 @@ from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.models import decode_lines
 from galgame2voice.database.session import get_db
 from galgame2voice.services.background_manifest import BACKGROUND_ID_RE
+from galgame2voice.services.builtin_characters import get_builtin_character_by_query
 from galgame2voice.services.character_identity import (
     UNBOUND_CHARACTER_ID,
     AmbiguousProfileName,
@@ -381,12 +382,13 @@ async def restore_companion_backup(
 
     conn.row_factory = aiosqlite.Row
     if profile_rows is None:
-        rows = list(await (await conn.execute("SELECT id, name FROM voice_profiles")).fetchall())
+        rows = list(await (await conn.execute("SELECT * FROM voice_profiles")).fetchall())
     else:
         rows = list(profile_rows)
 
     exact_by_name: dict[str, int | None] = {}
     key_by_name: dict[str, int | None] = {}
+    by_package_id: dict[str, int] = {}
     for row in rows:
         raw_name = str(row["name"] or "").strip()
         pid = int(row["id"])
@@ -395,6 +397,9 @@ async def restore_companion_backup(
         key = identity_key(raw_name)
         if key:
             key_by_name[key] = None if key in key_by_name else pid
+        pkg_id = row["package_id"] if "package_id" in row.keys() else None
+        if pkg_id:
+            by_package_id[identity_key(str(pkg_id))] = pid
 
     async def _resolve_char_id(character_name: str) -> int | None:
         cleaned = character_name.strip()
@@ -407,6 +412,12 @@ async def restore_companion_backup(
             return None
         if key in key_by_name:
             return key_by_name[key]
+        builtin_spec = get_builtin_character_by_query(cleaned)
+        if builtin_spec is not None:
+            builtin_pid = by_package_id.get(identity_key(builtin_spec.id))
+            if builtin_pid is not None:
+                key_by_name[key] = builtin_pid
+                return builtin_pid
         try:
             profile, _, _ = await asyncio.to_thread(resolve_profile_for_query, rows, cleaned)
         except AmbiguousProfileName:

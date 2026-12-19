@@ -280,9 +280,19 @@ def plan_line_tts_jobs(
 async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
     """Publish completed lines before queueing synthesis jobs (splitting long lead lines into 2 clauses)."""
     await coordinator._adopt_reply_generation(run)
+    tts_disabled = bool(getattr(coordinator, "tts_disabled", False))
     for line in run.parser.normalized_lines(start_index=len(run.lines)):
         index = line["index"]
         generation = run.parser.reply_generation
+        if tts_disabled:
+            state = coordinator._line_audio_state(run, index)
+            state["generation"] = generation
+            state["pending"] = 0
+            state["sealed"] = True
+            await coordinator._publish_line(run, line)
+            run.profiler.record_first_sentence()
+            await coordinator._try_emit_line_audio(run)
+            continue
         planned_jobs, is_lead_line = coordinator._plan_line_tts_jobs(run, line["ja"])
         state = coordinator._line_audio_state(run, index)
         # Reserve before publishing: the worker may finish a previous line
@@ -332,6 +342,8 @@ async def queue_sentences(
     raw_chinese: str | None = None,
 ) -> None:
     """Queue fallback sentence chunks for TTS when no structured lines are scanned."""
+    if getattr(coordinator, "tts_disabled", False):
+        return
     for chunk in chunks:
         if not chunk:
             continue

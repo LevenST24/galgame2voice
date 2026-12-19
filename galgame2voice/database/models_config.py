@@ -181,6 +181,7 @@ class VoiceProfileUpdate(BaseModel):
 
 class VoiceProfileInDB(VoiceProfileBase):
     id: int
+    package_id: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
     model_config = ConfigDict(from_attributes=True)

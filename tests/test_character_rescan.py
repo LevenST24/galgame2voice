@@ -184,7 +184,7 @@ async def _rescan(client):
 async def _listed(client) -> list[tuple[int, str]]:
     body = (await client.get("/api/characters")).json()
     assert body["total"] == len(body["characters"])
-    return [(c["id"], c["name"]) for c in body["characters"]]
+    return [(c["id"], c["name"]) for c in body["characters"] if not c.get("is_builtin")]
 
 
 async def test_rescan_package_rename_with_alias_updates_profile_and_preserves_associations(project):

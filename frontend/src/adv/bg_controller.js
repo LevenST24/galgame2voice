@@ -10,6 +10,11 @@ import {
   selectionUrl,
 } from './background.js';
 import { createBgPanel } from './bg_panel.js';
+import {
+  BUILTIN_SHIORI_BACKGROUND,
+  BUILTIN_SHIORI_WORK,
+  BUILTIN_SHIORI_WORK_ENTRY,
+} from './shiori_chat.js';
 import { requestJson } from '../request.js';
 
 /**
@@ -103,20 +108,34 @@ export function createBackgroundController({
     });
   };
 
+  const effectiveLists = (work = getCharacter?.()?.work || null) => {
+    if (work !== BUILTIN_SHIORI_WORK) return { list: backgrounds, workList: works };
+    const hasBg = backgrounds.some((item) => item?.key === BUILTIN_SHIORI_BACKGROUND.key);
+    const hasWork = works.some((entry) => entry?.id === BUILTIN_SHIORI_WORK);
+    return {
+      list: hasBg ? backgrounds : [...backgrounds, BUILTIN_SHIORI_BACKGROUND],
+      workList: hasWork ? works : [...works, BUILTIN_SHIORI_WORK_ENTRY],
+    };
+  };
+
   // What the stage shows for a stored choice: auto follows the current character's work,
   // or a valid act.scene emitted during dialogue when in auto mode.
-  const backgroundKey = (stored, work = getCharacter?.()?.work || null) =>
-    effectiveBackgroundKey(stored, { list: backgrounds, works, work });
+  const backgroundKey = (stored, work = getCharacter?.()?.work || null) => {
+    const { list, workList } = effectiveLists(work);
+    return effectiveBackgroundKey(stored, { list, works: workList, work });
+  };
 
   const shownBackground = (selection) => {
+    const work = getCharacter?.()?.work || null;
+    const { list } = effectiveLists(work);
     if (!demoMode && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
       const sceneKey = resolveSceneBackgroundKey(activeSceneBackground, {
-        list: backgrounds,
-        work: getCharacter?.()?.work || null,
+        list,
+        work,
       });
       if (sceneKey) return { ...selection, id: sceneKey };
     }
-    return { ...selection, id: backgroundKey(selection.id) };
+    return { ...selection, id: backgroundKey(selection.id, work) };
   };
 
   function resetSceneState() {
@@ -153,8 +172,8 @@ export function createBackgroundController({
   }
 
   const panel = createBgPanel(overlay, {
-    getList: () => backgrounds,
-    getWorks: () => works,
+    getList: () => effectiveLists().list,
+    getWorks: () => effectiveLists().workList,
     getWork: () => getCharacter?.()?.work || null,
     getSelection: storedBackground,
     saveSettings: (patch) => {
@@ -233,7 +252,10 @@ export function createBackgroundController({
     }
     backgroundsExpireAt = earliestExpiry(list.flatMap((item) =>
       item?.variants && typeof item.variants === 'object' ? Object.values(item.variants) : []));
-    view.setList(list);
+    const viewList = list.some((item) => item?.key === BUILTIN_SHIORI_BACKGROUND.key)
+      ? list
+      : [...list, BUILTIN_SHIORI_BACKGROUND];
+    view.setList(viewList);
     // Auto resolves against the list, so re-check once it arrives.
     if (settings) syncBackground();
     if (panel?.isOpen) panel.refresh();
@@ -268,14 +290,15 @@ export function createBackgroundController({
   }
 
   function ensureWorkLoaded(work) {
-    if (work && !works.some((entry) => entry?.id === work)) {
+    if (work && work !== BUILTIN_SHIORI_WORK && !works.some((entry) => entry?.id === work)) {
       void loadBackgrounds();
     }
   }
 
   function backgroundUrl(id, time, work) {
     renewBackgroundsIfExpiring();
-    return selectionUrl(backgrounds, { id: backgroundKey(id ?? '', work || null), time });
+    const { list } = effectiveLists(work || null);
+    return selectionUrl(list, { id: backgroundKey(id ?? '', work || null), time });
   }
 
   function listBackgrounds() {

@@ -16,6 +16,7 @@ import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
 import { createTurnTelemetryTracker, formatTurnTimelineEntry } from './turn_telemetry.js';
+import { buildDemoEndActions, syncVoiceModeButton } from './shiori_chat.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
@@ -208,11 +209,7 @@ export function mountAdv(dom, deps) {
         }
         textbox.showDemoEnd({
           message: demoMode.endMessage || '这就是 Galgame2Voice 的舞台演出',
-          actions: [
-            { id: 'replay', label: '再看一遍', run: () => demoMode.onReplay?.() },
-            { id: 'import', label: '导入我的角色', run: () => demoMode.onImportCharacter?.() },
-            { id: 'home', label: '返回首页', run: () => demoMode.onExit?.() },
-          ],
+          actions: buildDemoEndActions(demoMode),
         });
         return;
       }
@@ -484,12 +481,10 @@ export function mountAdv(dom, deps) {
     const input = player.state === 'input' || player.state === 'error';
     const overlayActive = Boolean(drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
     const voiceOn = Boolean(deps.voiceEnabled?.());
-    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || voiceOn));
+    const textOnlyChar = !demoMode && Boolean(deps.getCharacter?.()?.textOnly);
+    for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || (voiceOn && !textOnlyChar)));
     quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
-    voiceModeButton.setAttribute('aria-pressed', String(voiceOn));
-    voiceModeButton.textContent = voiceOn ? '语音：开' : '语音：关';
-    voiceModeButton.setAttribute('aria-label', voiceOn ? '语音已开启，点击关闭' : '语音已关闭，点击开启');
-    voiceModeButton.title = voiceOn ? '语音已开启，点击关闭自动播放语音回复' : '语音已关闭，点击重新开启语音回复';
+    syncVoiceModeButton(voiceModeButton, { voiceOn, textOnly: textOnlyChar });
     quickMenu.setHidden(player.hidden); textbox.setHidden(player.hidden);
     tools.hidden = player.hidden;
     stage.stage.classList.toggle('is-window-hidden', player.hidden);

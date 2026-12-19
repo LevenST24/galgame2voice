@@ -28,6 +28,10 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
 )
+from galgame2voice.services.builtin_characters import (
+    get_builtin_portrait,
+    is_builtin_profile,
+)
 from galgame2voice.services.character_behavior import (
     GENERIC_DEFAULT_BEHAVIOR,
     resolve_character_behavior,
@@ -523,21 +527,27 @@ async def build_chat_context(
     char_name = character_name or (active_profile.name if active_profile else "Character")
     unbound_generic = active_profile is None and not (character_name and character_name.strip())
 
-    is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
-    if is_lookalike:
-        scenes = await asyncio.to_thread(_load_available_scenes, None)
-        menu = attach_scenes_to_menu(None, scenes)
-        behavior_config = GENERIC_DEFAULT_BEHAVIOR
-    elif unbound_generic:
-        menu = await asyncio.to_thread(_build_acting_menu, None, outfit)
+    if is_builtin_profile(active_profile):
+        menu = build_acting_menu(get_builtin_portrait(active_profile), outfit)
         scenes = await asyncio.to_thread(_load_available_scenes, None)
         menu = attach_scenes_to_menu(menu, scenes)
         behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
-        menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
-        scenes = await asyncio.to_thread(_load_available_scenes, char_name)
-        menu = attach_scenes_to_menu(menu, scenes)
-        behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
+        is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
+        if is_lookalike:
+            scenes = await asyncio.to_thread(_load_available_scenes, None)
+            menu = attach_scenes_to_menu(None, scenes)
+            behavior_config = GENERIC_DEFAULT_BEHAVIOR
+        elif unbound_generic:
+            menu = await asyncio.to_thread(_build_acting_menu, None, outfit)
+            scenes = await asyncio.to_thread(_load_available_scenes, None)
+            menu = attach_scenes_to_menu(menu, scenes)
+            behavior_config = GENERIC_DEFAULT_BEHAVIOR
+        else:
+            menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
+            scenes = await asyncio.to_thread(_load_available_scenes, char_name)
+            menu = attach_scenes_to_menu(menu, scenes)
+            behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)

@@ -7,6 +7,8 @@ All notable changes to galgame2voice are documented here. The format follows
 ## [Unreleased]
 ### Added
 - README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口。
+- 新增内置文字角色「澄川 栞」（固定标识 `builtin_shiori`，复用离线体验立绘与海边黄昏背景）：配好对话模型后即可直接和她文字聊天，不需要语音引擎或导入角色包；角色列表和舞台会标明「内置 · 文字角色」，她不会自动成为默认角色或被自动绑定，也不会发起语音合成请求、弹出语音失败提示或显示补语音按钮，且支持备份导出再导入后保留绑定；内置角色不可删除或作为角色包导出。
+- 离线演示结束栏新增「和栞继续聊天」（共四个按钮，窄屏 390 px 竖屏也可完整排布不溢出），首页示例卡标明「澄川 栞 · 内置文字角色」并新增「和栞聊天」入口：未配置对话模型时引导打开对话模型设置，已配置时新建独立会话直接进入和栞的文字聊天，与离线演示记录和收藏保持隔离。
 
 ## [3.11.2] - 2026-12-20
 ### Added

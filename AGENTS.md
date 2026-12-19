@@ -39,7 +39,7 @@ cd frontend && npm run deploy
 
 1. **游戏素材与模型仅保存在本地**：
    - 第三方游戏素材（`characters/`、`backgrounds/`、`skins/`）、模型权重文件（`.ckpt`、`.pth`）以及用户/角色音频文件绝不提交进 Git 仓库。
-   - 唯一例外：内置离线体验模式专用的原创或明确可再分发许可的演示素材，限定存放于 `frontend/public/demo/` 及其构建产物 `galgame2voice/static/demo/`，总大小不超过 2 MB，且必须在 `docs/licenses/DEMO_ASSETS_LICENSE.txt` 如实写明来源与许可证。
+   - 唯一例外：内置离线体验模式与内置文字角色「澄川 栞」共用的原创或明确可再分发许可素材，限定存放于 `frontend/public/demo/` 及其构建产物 `galgame2voice/static/demo/`，总大小不超过 2 MB，且必须在 `docs/licenses/DEMO_ASSETS_LICENSE.txt` 如实写明来源与许可证。
    - 测试环境使用 `tests/conftest.py` 与 `scripts/dev_standins.py` 提供的替身桩服务，不需要真实 GPU 或 GPT-SoVITS 实例。
 
 2. **单一职责 PR 与分支管理**：

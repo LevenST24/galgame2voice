@@ -3,19 +3,20 @@ Galgame2Voice Built-in Offline Demo Assets — License & Attribution Notice
 ===============================================================================
 
 The files under `frontend/public/demo/` (and their deployed copies under
-`galgame2voice/static/demo/`) are built-in placeholder assets created for
-Galgame2Voice's offline demo mode. They contain NO third-party game, anime,
-or commercial character assets.
+`galgame2voice/static/demo/`) are built-in assets created for Galgame2Voice's
+offline demo mode and the built-in text character "Sumikawa Shiori" (澄川 栞).
+They contain NO third-party game, anime, or commercial character assets.
 
 -------------------------------------------------------------------------------
 1. Original Placeholder Images (sprites/*.webp, bg.webp)
 -------------------------------------------------------------------------------
 - Character sprites (`sprites/gentle.webp`, `sprites/happy.webp`,
   `sprites/shy.webp`, `sprites/tsundere.webp`, `sprites/cool.webp`) depicting
-  the original demo character "Sumikawa Shiori" (澄川 栞), and the seaside
+  the original character "Sumikawa Shiori" (澄川 栞), and the seaside
   sunset background (`bg.webp`), were generated using an AI image generation
   tool specifically for this project and post-processed with Python
-  (`scripts/tools/build_demo_assets.py`).
+  (`scripts/tools/build_demo_assets.py`). They are shared between the offline
+  demo mode and the built-in text character (`builtin_shiori`).
 - They do not depict, imitate, or derive from any existing commercial game,
   anime, or third-party character.
 - Provided with Galgame2Voice under the MIT License (see `LICENSE`).

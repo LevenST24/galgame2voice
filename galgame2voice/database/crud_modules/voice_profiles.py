@@ -65,11 +65,15 @@ async def invalidate_profiles_after_commit(conn: aiosqlite.Connection) -> None:
 
 
 async def list_voice_profiles(conn: aiosqlite.Connection) -> list[VoiceProfileResponse]:
-    """Lists all voice profiles ordered by ID."""
+    """Lists all voice profiles with user/pack profiles first and built-in profiles last."""
+    from galgame2voice.services.builtin_characters import is_builtin_profile
+
     conn.row_factory = aiosqlite.Row
     cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id ASC;")
     rows = await cursor.fetchall()
-    return [p for r in rows if (p := _row_to_voice_profile(r)) is not None]
+    profiles = [p for r in rows if (p := _row_to_voice_profile(r)) is not None]
+    profiles.sort(key=lambda p: (1 if is_builtin_profile(p) else 0, p.id))
+    return profiles
 
 
 async def get_voice_profile(conn: aiosqlite.Connection, profile_id: int) -> VoiceProfileResponse | None:
@@ -89,14 +93,19 @@ async def get_voice_profile_by_name(conn: aiosqlite.Connection, name: str) -> Vo
 
 
 async def get_active_voice_profile(conn: aiosqlite.Connection) -> VoiceProfileResponse | None:
-    """Retrieves the currently active voice profile from settings with fallback to default."""
+    """Retrieves the currently active voice profile from settings with fallback to default.
+
+    Built-in characters are never returned as the global active or default voice.
+    """
+    from galgame2voice.services.builtin_characters import is_builtin_profile
+
     conn.row_factory = aiosqlite.Row
     try:
         cursor = await conn.execute("SELECT active_voice_profile_id FROM settings WHERE id = 1;")
         row = await cursor.fetchone()
         if row and row["active_voice_profile_id"]:
             profile = await get_voice_profile(conn, row["active_voice_profile_id"])
-            if profile:
+            if profile and not is_builtin_profile(profile):
                 return profile
     except (sqlite3.OperationalError, aiosqlite.OperationalError):
         try:
@@ -104,21 +113,25 @@ async def get_active_voice_profile(conn: aiosqlite.Connection) -> VoiceProfileRe
             row = await cursor.fetchone()
             if row and row[0]:
                 profile = await get_voice_profile(conn, int(row[0]))
-                if profile:
+                if profile and not is_builtin_profile(profile):
                     return profile
         except (sqlite3.OperationalError, aiosqlite.OperationalError, ValueError):
             pass
 
-    # Fallback to is_default = 1
-    cursor = await conn.execute("SELECT * FROM voice_profiles WHERE is_default = 1 LIMIT 1;")
-    row = await cursor.fetchone()
-    if row:
-        return _row_to_voice_profile(row)
+    # Fallback to is_default = 1 (excluding built-in characters)
+    cursor = await conn.execute("SELECT * FROM voice_profiles WHERE is_default = 1 ORDER BY id ASC;")
+    for row in await cursor.fetchall():
+        profile = _row_to_voice_profile(row)
+        if profile and not is_builtin_profile(profile):
+            return profile
 
-    # Fallback to first available profile
-    cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id ASC LIMIT 1;")
-    row = await cursor.fetchone()
-    return _row_to_voice_profile(row)
+    # Fallback to first available non-builtin profile
+    cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id ASC;")
+    for row in await cursor.fetchall():
+        profile = _row_to_voice_profile(row)
+        if profile and not is_builtin_profile(profile):
+            return profile
+    return None
 
 
 async def create_voice_profile(conn: aiosqlite.Connection, profile: VoiceProfileCreate) -> VoiceProfileResponse:

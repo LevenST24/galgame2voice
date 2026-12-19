@@ -20,6 +20,7 @@ import { createConversation } from './conversation.js';
 import { createLineAudioRecovery } from './controllers/line_audio_recovery.js';
 import { mountAdv } from './adv/adv_app.js';
 import { startOfflineDemo } from './adv/demo_runner.js';
+import { createAppDemoLauncher, createShioriChatStarter, isBuiltinCharacter, isTextOnlyCharacter } from './adv/shiori_chat.js';
 import { CONFIG_PANEL_FIELDS } from './adv/config_panel.js';
 import { getModelStatus } from './model_badge.js';
 import { audioStore } from './voice.js';
@@ -335,7 +336,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
           const homeOpen = advApp?.stage.stage.classList.contains('is-home');
           const id = getActive()?.settings?.voiceProfileId || (homeOpen ? null : getActiveProfileId());
           const profile = getVoiceProfiles().find(p => p.id === id);
-          return { id, name: profile?.name || '角色', work: profile?.work ?? null };
+          return { id, name: profile?.name || '角色', work: profile?.work ?? null, isBuiltin: isBuiltinCharacter(profile), textOnly: isTextOnlyCharacter(profile) };
         },
         getModelStatus: () => {
           const model = getModelStatus({ getCurrentActiveProvider, getActive, getVoiceProfiles, haveProvidersLoaded,
@@ -410,7 +411,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         loadOlderHistory: session => loadOlderSessionHistory(session),
         playUserVoice,
         regenerateLineAudio,
-        getRecoveryVoice: () => getVoiceProfiles().find(profile => profile.id === getActive()?.settings?.voiceProfileId) || null,
+        getRecoveryVoice: () => { const p = getVoiceProfiles().find(profile => profile.id === getActive()?.settings?.voiceProfileId); return p && !isTextOnlyCharacter(p) ? p : null; },
         subscribeOverlay: onModalChange,
         closeOverlay: () => /** @type {HTMLElement | null} */ (document.querySelector('.overlay.active [data-close]'))?.click(),
       });
@@ -751,43 +752,23 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       getVoiceProfiles, haveProvidersLoaded, hasProviderReadError, getActiveProviderCheck }),
     modelLoaded: haveProvidersLoaded(), hasModel: Boolean(getCurrentActiveProvider()),
   });
-  /** @param {{ trigger?: HTMLElement | null, onExit?: ((opts?: { restoreFocus?: boolean }) => void) | null }} [options] */
-  function startDemo({ trigger = null, onExit: onTitleExit = null } = {}) {
-    if (activeDemo) return activeDemo;
-    const advRoot = dom.advRoot || (!injectedDom && $('advRoot'));
-    let demoRoot = dom.demoRoot || (!injectedDom && $('demoRoot'));
-    if (!demoRoot && document?.body) {
-      demoRoot = document.createElement('div');
-      demoRoot.id = 'demoRoot';
-      demoRoot.hidden = true;
-      document.body.appendChild(demoRoot);
-    }
-    const finishDemo = ({ importCharacter = false } = {}) => {
-      activeDemo = null;
-      if (advRoot) advRoot.inert = hasOpenModal();
-      onTitleExit?.({ restoreFocus: !importCharacter });
-      if (importCharacter) openSessionSettings();
-    };
-    const handle = startOfflineDemo({
-      root: demoRoot,
-      audio: streamAudioController,
-      documentObj: document,
-      fetchImpl: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
-      triggerElement: trigger,
-      onBeforeStart: () => {
-        statusProbeAbort?.abort();
-        statusProbeAbort = null;
-        stopCurrentVoice();
-        advApp?.stageNotice?.clear();
-        if (advRoot) advRoot.inert = true;
-      },
-      onImportCharacter: () => finishDemo({ importCharacter: true }),
-      onExit: () => finishDemo({ importCharacter: false }),
-      onError: message => showToast(message, 'info'),
-    });
-    activeDemo = handle;
-    return handle;
-  }
+  const chatWithShiori = createShioriChatStarter({
+    getModelStatus: () => sampleModel().model, haveProvidersLoaded, ensureProvidersLoaded,
+    getVoiceProfiles, fetchVoiceProfiles, startNew: selection => newChat(selection, { enterFromHome: true }),
+    openModelSettings: () => openGlobalSettings('models'), showToast,
+  });
+  const startDemo = createAppDemoLauncher({
+    startOfflineDemo, getAdvRoot: () => dom.advRoot || (!injectedDom && $('advRoot')) || null,
+    getOrCreateDemoRoot: () => {
+      let el = dom.demoRoot || (!injectedDom && $('demoRoot'));
+      if (!el && document?.body) { el = document.createElement('div'); el.id = 'demoRoot'; el.hidden = true; document.body.appendChild(el); }
+      return el || null;
+    },
+    audio: streamAudioController, fetchImpl: callbacks.fetch || (/** @type {typeof fetch} */ ((...args) => globalThis.fetch(...args))),
+    hasOpenModal, openSessionSettings, chatWithShiori, showToast,
+    onBeforeStart: () => { statusProbeAbort?.abort(); statusProbeAbort = null; stopCurrentVoice(); advApp?.stageNotice?.clear(); },
+    getActiveDemo: () => activeDemo, setActiveDemo: h => { activeDemo = h; },
+  });
   const actions = createTitleActions({
     getSessions: () => state.sessions, getProfiles: getVoiceProfiles,
     getActiveId: () => state.activeId,
@@ -796,7 +777,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     loadSession: id => switchSession(id, { enterFromHome: true }),
     previewSession: id => switchSession(id, { focusInput: false, homePreview: true }),
     openCharacters: openSessionSettings, openSettings: page => openGlobalSettings(page),
-    startDemo,
+    startDemo, chatWithShiori,
     getBackgroundUrl: (id, time, work) => advApp?.backgroundUrl(id, time, work) || '',
     getBackgrounds: () => advApp?.listBackgrounds() || [],
     getAvatar: session => portraits.avatar(session),

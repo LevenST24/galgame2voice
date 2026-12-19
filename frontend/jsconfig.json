@@ -39,6 +39,7 @@
     "src/adv/replay.js",
     "src/adv/script_export.js",
     "src/adv/settings.js",
+    "src/adv/shiori_chat.js",
     "src/adv/shortcuts.js",
     "src/adv/sprite.js",
     "src/adv/sprite_fx.js",

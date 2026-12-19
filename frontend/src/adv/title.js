@@ -196,7 +196,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
         else focusPrimary();
       }
     };
-    const handle = actions.startDemo?.({ trigger, onExit: resumeFromDemo });
+    const handle = actions.startDemo?.({ trigger, onExit: resumeFromDemo, onEnterChat: () => close() });
     if (!handle) resumeFromDemo({ restoreFocus: false });
   }
   function hasBoundCharacter(session = main(), characters = actions.listCharacters?.() || []) {
@@ -217,13 +217,19 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     avatarImg.alt = '';
     avatar.appendChild(avatarImg);
     const headText = el('div', 'home-demo-head-text');
-    add(headText, el('span', 'home-demo-tag', '离线体验'), el('span', 'home-demo-name', '澄川 栞 · 示例角色'));
+    add(headText, el('span', 'home-demo-tag', '离线体验'), el('span', 'home-demo-name', '澄川 栞 · 内置文字角色'));
     add(head, avatar, headText);
     const quote = el('p', 'home-demo-quote', DEMO_SHOWCASE_QUOTE);
     const foot = el('div', 'home-demo-foot');
+    const actionsRow = el('div', 'home-demo-actions');
     const startBtn = btn('home-primary home-demo-start', '▶ 体验 30 秒演示', () => launchDemo(startBtn));
-    const note = el('p', 'home-demo-note', '无需 API Key，也不用语音引擎');
-    add(foot, startBtn, note);
+    const chatBtn = btn('home-link home-demo-chat', '和栞聊天', () => {
+      stopListen(); closePopup(); closeDropdown();
+      actions.chatWithShiori?.({ onEnterChat: () => close() });
+    });
+    add(actionsRow, startBtn, chatBtn);
+    const note = el('p', 'home-demo-note', '演示无需 API Key，也不用语音引擎');
+    add(foot, actionsRow, note);
     add(card, head, quote, foot);
     add(showcase, art, card);
   }
@@ -353,7 +359,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     }
     add(pane, heading, el('h1', 'home-first-title', keyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写' : '先做三件小事，就能开始聊天'));
     const characters = actions.listCharacters?.() || [];
-    const installed = characters.length > 0;
+    const installed = characters.some(p => !p.isBuiltin);
     // A character id the browser kept from an earlier install counts only once that character is installed here.
     const chosen = characters.some(p => p.id === main()?.settings?.voiceProfileId);
     const done = [chatOK(), status.engine?.state === 'ready' || isTextOnly(), chosen];
@@ -399,7 +405,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     pane.appendChild(el('p', 'home-label', '另开一段对话'));
     const sentence = el('div', 'home-sentence');
     const characters = actions.listCharacters?.() || [];
-    const chars = characters.map(p => [p.id, p.name]);
+    const chars = characters.map(p => [p.id, p.isBuiltin ? `${p.name}（内置 · 文字角色）` : p.name]);
     // A character deleted in settings while the draft names it would start a chat with a voice that is gone.
     if (characters.length && !characters.some(p => p.id === draft.voiceProfileId)) draft.voiceProfileId = null;
     const backgrounds = actions.getBackgrounds?.() || [];
