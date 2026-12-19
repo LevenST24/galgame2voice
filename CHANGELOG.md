@@ -6,7 +6,7 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 ### Added
-- 新增项目介绍网页 `site/index.html` 和发布到 GitHub Pages 的工作流：页面带有声对话演示（复用内置离线体验的立绘与日语配音，可点播、自动播放、回看记录），在仓库开启 Pages 之前不会发布。
+- [项目官网](https://levenst.tech/demos/g2v/)已上线。从 README 顶部即可[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)，支持逐句试听日语配音、自动播放和回看对话记录。仓库也提供了可选的 GitHub Pages 发布工作流。
 
 ### Changed
 - 每条回复第一句的语音合成平均快约 0.4 秒（RTX 4060 Laptop 实测，中位数快 15.6%）：只有一段文字的台词改用语音引擎的逐个解码，不再走为多段并行准备的批量解码，念出来的内容不变（`#1657`）。
