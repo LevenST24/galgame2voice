@@ -8,6 +8,9 @@ All notable changes to galgame2voice are documented here. The format follows
 ### Added
 - README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口。
 
+### Changed
+- 介绍网页的对话演示改为 Galgame 风格的选项式演示：不再做成像能自由输入的输入框，澄川栞说完开场白后给出 2–3 个选项，点选或按数字键 1–4 选择后播放对应的预录日语配音和表情立绘，走到结尾可以回到开头；保留静音切换、单句重播和按顺序回看记录，去掉了「自动」按钮。
+
 ## [3.11.2] - 2026-12-20
 ### Added
 - 新增项目介绍网页 `site/index.html`（已发布在 https://levenst.tech/demos/g2v/）：页面带有声对话演示，澄川栞的日语配音逐句按回车播放，可回看记录。
