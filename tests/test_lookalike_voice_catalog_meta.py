@@ -46,5 +46,5 @@ async def test_custom_voice_named_like_a_package_alias_has_no_package_work_or_sp
         assert mine["work"] is None, "the player's own 'Anna' takes 安娜's backgrounds"
         assert mine["default_tts_speed"] is None, "a new chat with the player's own 'Anna' starts at 安娜's speed"
 
-        listed = {row["name"]: row["work"] for row in (await client.get("/api/characters")).json()["characters"]}
+        listed = {row["name"]: row["work"] for row in (await client.get("/api/characters")).json()["characters"] if not row.get("is_builtin")}
         assert listed == {"安娜": "annas_game", "Anna": None}
