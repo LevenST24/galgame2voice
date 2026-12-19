@@ -762,13 +762,21 @@ python scripts/run_server.py</code></pre>
     a.addEventListener('error', () => { const c = cur; cur = null; if (c) (c.fail || c.done || (() => {}))(false); });
     return {
       play(src, h){
-        end(false); cur = h; a.src = src;
+        end(false); cur = h; a.src = src; a.muted = muted;
         const p = a.play();
         if (p) p.catch(() => { if (cur === h){ cur = null; (h.fail || h.done || (() => {}))(false); } });
       },
       stop(){ if (cur){ a.pause(); end(false); } },
       // iOS only lets a media element play from a tap; play it muted once inside the tap
-      unlock(src){ if (a.src) return; a.muted = true; a.src = src; const p = a.play(); const back = () => { a.pause(); a.muted = muted; }; if (p) p.then(back, back); else back(); },
+      // The muted play may settle after a real clip has started on the same element (slow network):
+      // then it must leave that clip alone, or the reply plays silently or stops at 0 s.
+      unlock(src){
+        if (a.src) return;
+        a.muted = true; a.src = src;
+        const p = a.play();
+        const back = () => { if (!cur) a.pause(); a.muted = muted; };
+        if (p) p.then(back, back); else back();
+      },
       setMuted(m){ muted = m; a.muted = m; },
       time(){ return a.currentTime; },
       owns(h){ return cur === h; }
@@ -1268,9 +1276,14 @@ python scripts/run_server.py</code></pre>
   });
   $('slogX').addEventListener('click', closeLog);
 
+  const warm = [];
   new IntersectionObserver(es => es.forEach(e => {
     vis = e.isIntersecting;
-    if (vis){ if (phase === 'idle') run(idx); }
+    if (vis){
+      if (phase === 'idle') run(idx);
+      // fetch the eight clips (about 0.5 MB) once the stage is on screen, so a reply starts without a wait
+      if (!warm.length) lines.forEach(l => { const x = new Audio(); x.preload = 'auto'; x.src = l.src; warm.push(x); });
+    }
     else if (phase === 'talk' || phase === 'wait' || phase === 'typing') pause();
   }), {threshold:.25}).observe(stage);
   tb.tabIndex = 0;
