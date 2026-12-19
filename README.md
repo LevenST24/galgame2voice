@@ -10,7 +10,9 @@
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-3776ab)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Windows 便携版下载](#windows-便携版下载) · [界面一览](#界面一览) · [三步快速开始](#三步快速开始) · [核心特性](#核心特性) · [角色包与开发文档](#角色包制作与开发文档) · [常见问题](#常见问题)
+**[官方网站](https://levenst.tech/demos/g2v/) · [在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec) · [下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)**
+
+[Windows 安装说明](#windows-便携版下载) · [界面一览](#界面一览) · [三步快速开始](#三步快速开始) · [核心特性](#核心特性) · [角色包与开发文档](#角色包制作与开发文档) · [常见问题](#常见问题)
 
 </div>
 

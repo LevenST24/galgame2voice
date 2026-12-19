@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口。
 
 ## [3.11.2] - 2026-12-20
 ### Added
