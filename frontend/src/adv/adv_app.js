@@ -622,7 +622,7 @@ export function mountAdv(dom, deps) {
       onClose: closeLog,
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
       onForkFromMessage: deps.onForkFromMessage,
-      onToast: (message, type) => showToast(message, type || 'info'),
+      onToast: (message, type) => showToast(message, type || 'info'), ...deps.logOptions,
     });
     backlogRenderKey = computeBacklogRenderKey();
     stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;
