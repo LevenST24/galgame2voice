@@ -172,7 +172,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 @keyframes hop{35%{transform:translateX(-50%) translateY(-2.2%)}}
 .qb{white-space:nowrap;height:28px;padding:0 11px;border-radius:999px;background:rgba(255,255,255,.82);border:1.5px solid rgba(30,26,43,.55);display:inline-flex;align-items:center;font-size:12.5px;color:var(--ink);transition:background .2s}
 .qb:hover{background:#fff}
-.qb:focus-visible,.play:focus-visible,.tb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.qb:focus-visible,.tb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .qb[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
 #qVoice[aria-pressed="true"]{background:rgba(255,255,255,.82);color:var(--ink);border-color:rgba(30,26,43,.55)}
 #qVoice::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);margin-right:6px}
@@ -180,15 +180,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .tb .adv{position:absolute;right:18px;bottom:10px;font-size:11px;opacity:0;animation:nudge 1s ease-in-out infinite}
 .tb.wait .adv{opacity:.6}
 @keyframes nudge{50%{transform:translateY(3px)}}
-.live .tb{cursor:pointer}
-.play{position:absolute;left:25%;top:42%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:14px;padding:14px 24px 14px 16px;border-radius:999px;
-  background:var(--sakura);color:#fff;border:2px solid var(--ink);box-shadow:0 5px 0 var(--ink);text-align:left;transition:transform .2s var(--ease),box-shadow .2s var(--ease),opacity .25s;z-index:3}
-.play:hover{transform:translate(-50%,calc(-50% - 2px));box-shadow:0 7px 0 var(--ink)}
-.play svg{width:40px;height:40px;padding:9px;border-radius:50%;background:#fff;color:var(--sakura);flex:none}
-.play span{white-space:nowrap}
-.play b{display:block;font-size:17px;line-height:1.3}
-.play small{display:block;font-size:12.5px;opacity:.9;line-height:1.4}
-.play[hidden]{display:none}
+.tb{cursor:pointer}
 .slog{position:absolute;inset:0;z-index:4;background:rgba(30,26,43,.9);color:#fff;padding:16px 18px;display:flex;flex-direction:column;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .slog[hidden]{display:none}
 .slog-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -240,7 +232,6 @@ figcaption{font-size:13.5px;color:rgba(255,255,255,.6);margin-top:18px;text-alig
 @media (max-width:640px){
   .stage{aspect-ratio:auto;height:470px;border-radius:22px}
   .sprites{height:118%;top:2%}
-  .play{left:50%;top:21%;padding:12px 20px 12px 12px}
   .tb{left:10px;right:10px;bottom:10px;padding:14px 16px 16px;border-radius:18px}
 }
 
@@ -464,7 +455,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
     <div class="wrap">
       <div class="head c">
         <h2 class="rv"><span class="zhh">听她说几句</span></h2>
-        <p class="rv" style="--d:.06s">点「开始对话」，按 Enter 发出一句中文，角色用日语语音回答，字幕和立绘表情同步切换。也可以打开「自动」连续播放。</p>
+        <p class="rv" style="--d:.06s">在舞台上按 Enter（或点「发送」）发出一句中文，角色用日语语音回答，字幕和立绘表情同步切换。也可以打开「自动」连续播放。</p>
       </div>
       <figure class="stage-fig rv" style="--d:.12s">
         <div class="stage" id="stage" role="region" aria-label="有声对话演示">
@@ -495,10 +486,6 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
             <div class="slog-h"><b>对话记录</b><button type="button" class="qb" id="slogX">关闭</button></div>
             <ol id="slogList"></ol>
           </div>
-          <button type="button" class="play" id="play">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
-            <span><b id="playT">开始对话</b><small>按 Enter 发送 · 共 8 轮，有声音</small></span>
-          </button>
         </div>
         <figcaption>演示角色「澄川 栞」、立绘和配音取自程序内置的离线体验模式（配音由 Open JTalk 与 HTS Voice “Mei” 合成）。实际使用时，角色与声音来自你导入的角色包，由 GPT-SoVITS 合成，音色会自然得多。</figcaption>
       </figure>
@@ -1119,11 +1106,11 @@ python scripts/run_server.py</code></pre>
     wave.appendChild(b);
   }
 
-  /* ===== stage demo: silent preview until the visitor presses play, then the real voice ===== */
+  /* ===== stage demo: the visitor sends each message with Enter and hears the reply ===== */
   const stage = $('stage'), tb = $('tb'), ja = $('ja'), zh = $('zh'), emo = $('emo'), typed = $('typed');
-  const sprites = $('sprites'), spr = [...sprites.children], play = $('play'), playT = $('playT');
+  const sprites = $('sprites'), spr = [...sprites.children];
   const qVoice = $('qVoice'), qAuto = $('qAuto'), qLog = $('qLog'), qReplay = $('qReplay'), slog = $('slog'), slogList = $('slogList');
-  let idx = 0, timer = 0, sraf = 0, vis = false, live = false, started = false, auto = true, phase = 'idle', cur = null, litAll = null;
+  let idx = 0, timer = 0, sraf = 0, vis = false, live = false, auto = true, phase = 'idle', cur = null, litAll = null;
   const later = (fn, ms) => { timer = setTimeout(fn, ms); };
   const halt = () => { clearTimeout(timer); cancelAnimationFrame(sraf); const c = cur; cur = null; litAll = null; if (c && voice.owns(c)) voice.stop(); phase = 'idle'; };
   const setAuto = on => { auto = on; qAuto.setAttribute('aria-pressed', on ? 'true' : 'false'); };
@@ -1151,6 +1138,8 @@ python scripts/run_server.py</code></pre>
     [...slogList.children].forEach(r => r.classList.toggle('cur', r === row));
   }
   function send(){
+    if (!live) goLive();                       // the first Enter or tap also unlocks audio
+    if (idx === 0) slogList.innerHTML = '';
     phase = 'wait'; tb.classList.remove('typing', 'ready', 'said');
     emo.style.opacity = '0';
     ja.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; zh.textContent = '';
@@ -1160,7 +1149,7 @@ python scripts/run_server.py</code></pre>
     halt(); idx = i;
     const s = lines[i];
     // live and not on auto: the visitor's next message waits in the input box until they press Enter
-    if (live && !auto){
+    if (!auto){
       phase = 'ready';
       tb.classList.add('typing', 'ready'); tb.classList.remove('talking', 'wait');
       tb.classList.toggle('said', ja.textContent.trim() !== '' && !ja.querySelector('.dots'));
@@ -1211,36 +1200,22 @@ python scripts/run_server.py</code></pre>
     } else timed();
   }
   function after(){
-    if (!live){
-      if (!started && !reduce) later(() => { if (vis) run((idx + 1) % lines.length); }, 2600);
+    if (idx === lines.length - 1){            // the conversation starts over, waiting for Enter
+      setAuto(false); later(() => run(0), 1200);
       return;
     }
-    if (idx === lines.length - 1){
-      live = false; stage.classList.remove('live'); setAuto(false);
-      playT.textContent = '再聊一遍'; play.dataset.from = '0'; play.hidden = false;
-      return;
-    }
-    if (auto) later(() => run(idx + 1), 900);
-    else later(() => run(idx + 1), 700);
+    later(() => run(idx + 1), auto ? 900 : 700);
   }
   function goLive(){
     voice.unlock(lines[idx].src);
-    started = true; live = true; stage.classList.add('live'); play.hidden = true; tb.tabIndex = 0;
+    live = true; stage.classList.add('live');
   }
-  function pause(){
-    halt(); live = false; stage.classList.remove('live');
-    tb.classList.remove('talking');
-    playT.textContent = '继续播放'; play.dataset.from = String(idx); play.hidden = false;
+  function pause(){                          // scrolled away mid-reply: stop and offer that message again
+    halt(); setAuto(false); tb.classList.remove('talking'); ja.innerHTML = ''; zh.textContent = ''; run(idx);
   }
   function closeLog(){ slog.hidden = true; qLog.setAttribute('aria-pressed', 'false'); }
 
-  play.addEventListener('click', () => {
-    const from = +(play.dataset.from || 0);
-    if (from === 0) slogList.innerHTML = '';
-    closeLog(); goLive(); run(from);
-  });
   const advance = () => {
-    if (!live){ play.click(); return; }
     if (phase === 'talk' && litAll){ litAll(); return; }          // first tap finishes the line on screen
     if (phase === 'ready'){ send(); return; }
     if (phase === 'typing' || phase === 'wait'){ halt(); talk(); return; }
@@ -1250,13 +1225,13 @@ python scripts/run_server.py</code></pre>
   tb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); advance(); } });
   // Enter anywhere on the page sends while the stage is on screen, like the input box in the app
   addEventListener('keydown', e => {
-    if (e.key !== 'Enter' || e.isComposing || !live || !vis || !slog.hidden) return;
+    if (e.key !== 'Enter' || e.isComposing || !vis || !slog.hidden) return;
     if (e.target.closest && e.target.closest('input,textarea,select,button,a,summary,[contenteditable]')) return;
     e.preventDefault(); advance();
   });
   qAuto.addEventListener('click', () => {
     setAuto(!auto);
-    if (auto){ if (!live){ play.click(); return; } if (phase === 'ready') send(); else if (phase === 'done') after(); }
+    if (auto){ if (phase === 'ready') send(); else if (phase === 'done') after(); }
     else clearTimeout(timer);
   });
   qReplay.addEventListener('click', () => { closeLog(); goLive(); halt(); talk(); });
@@ -1274,11 +1249,10 @@ python scripts/run_server.py</code></pre>
 
   new IntersectionObserver(es => es.forEach(e => {
     vis = e.isIntersecting;
-    if (vis){ if (!started && phase === 'idle') run(idx); }
-    else if (live) pause();
-    else if (!started){ halt(); }
+    if (vis){ if (phase === 'idle') run(idx); }
+    else if (phase === 'talk' || phase === 'wait' || phase === 'typing') pause();
   }), {threshold:.25}).observe(stage);
-  if (reduce){ tb.classList.remove('typing'); talk(); }
+  tb.tabIndex = 0;
 
   /* latest release number */
   fetch('https://api.github.com/repos/LevenST24/galgame2voice/releases/latest', {headers:{Accept:'application/vnd.github+json'}})
