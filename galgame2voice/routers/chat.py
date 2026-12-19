@@ -27,6 +27,7 @@ from galgame2voice.services.chat_backup import (
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
+from galgame2voice.database.crud_modules.session_search import InvalidSearchCursorError
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 
 from galgame2voice.routers.chat_schemas import (
@@ -475,6 +476,11 @@ async def search_chat_messages(
     role: str | None = Query(default=None, description="Filter by message role ('user' or 'assistant')"),
     limit: int = Query(default=30, ge=1, le=100, description="Max results per page"),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
+    cursor: str | None = Query(
+        default=None,
+        max_length=512,
+        description="next_cursor from the previous page; keeps its place when messages change between pages",
+    ),
 ) -> dict[str, Any]:
     """Read-only cross-session search across bilingual message history."""
     trimmed_q = (q or "").strip()
@@ -491,15 +497,19 @@ async def search_chat_messages(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="role must be 'user' or 'assistant'",
             )
-    async with get_db() as conn:
-        return await crud.search_messages(
-            conn,
-            trimmed_q,
-            character_id=character_id,
-            role=normalized_role,
-            limit=limit,
-            offset=offset,
-        )
+    try:
+        async with get_db() as conn:
+            return await crud.search_messages(
+                conn,
+                trimmed_q,
+                character_id=character_id,
+                role=normalized_role,
+                limit=limit,
+                offset=offset,
+                cursor=cursor or None,
+            )
+    except InvalidSearchCursorError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
 @router.get("/api/chat/history", summary="Get session message history")

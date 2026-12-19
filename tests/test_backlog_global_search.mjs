@@ -332,13 +332,14 @@ test('global search pagination loads more results via .adv-log-more-btn', async 
   const { log } = setupBacklog(t, {
     searchChatMessages: async (params) => {
       calls.push(params);
-      if (params.offset === 0) {
+      if (!params.cursor) {
         return {
           query: params.q,
           total: 2,
           limit: 30,
           offset: 0,
           has_more: true,
+          next_cursor: 'cursor-after-m_1',
           results: [{ message_id: 'm_1', session_id: 's1', session_title: 'S1', role: 'assistant', snippet: '第一页匹配' }],
         };
       }
@@ -364,7 +365,7 @@ test('global search pagination loads more results via .adv-log-more-btn', async 
   await flush();
 
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].offset, 1);
+  assert.equal(calls[1].cursor, 'cursor-after-m_1', 'load more must continue from next_cursor, not an offset');
   assert.equal(log.listElement.querySelectorAll('.adv-log-hit').length, 2);
   assert.equal(log.listElement.querySelector('.adv-log-more-btn'), null);
 });

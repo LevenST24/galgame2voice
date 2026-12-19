@@ -148,10 +148,12 @@ test('searchChatMessages builds query parameters and omits invalid optional filt
   }, async () => {
     await searchChatMessages({ q: 'hello', characterId: 42, role: 'user', limit: 10, offset: 20 });
     await searchChatMessages({ q: null, characterId: '', role: 'system' });
+    await searchChatMessages({ q: 'hello', limit: 30, cursor: 'abc_-1' });
   });
 
   assert.equal(urls[0], '/api/chat/search?q=hello&character_id=42&role=user&limit=10&offset=20');
   assert.equal(urls[1], '/api/chat/search?q=&limit=30&offset=0');
+  assert.equal(urls[2], '/api/chat/search?q=hello&limit=30&cursor=abc_-1');
 });
 
 test('renameSession and forkSession encode sessionId and sanitize payloads', async () => {

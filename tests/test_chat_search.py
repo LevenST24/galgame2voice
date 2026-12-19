@@ -217,6 +217,78 @@ async def test_search_pagination_limit_offset_has_more(search_env):
     assert page1["results"][0]["message_id"] != page2["results"][0]["message_id"]
 
 
+async def _add_star_message(db_path, created_at: str) -> int:
+    async with get_db(db_path) as conn:
+        msg = await crud.add_message(
+            conn,
+            MessageCreate(session_id="s_sakura", role="user", content_chinese="又看到星星了"),
+        )
+        await conn.execute("UPDATE messages SET created_at = ? WHERE id = ?;", (created_at, msg.id))
+        await conn.commit()
+    return msg.id
+
+
+@pytest.mark.asyncio
+async def test_search_cursor_page_does_not_repeat_after_new_match(search_env):
+    """A match added between pages used to shift OFFSET and repeat the last hit of page 1."""
+    client = search_env["client"]
+    page1 = (await client.get("/api/chat/search", params={"q": "星星", "limit": 2})).json()
+    assert page1["total"] == 3
+    assert page1["has_more"] is True
+    assert page1["next_cursor"]
+
+    await _add_star_message(search_env["db_path"], "2026-01-01 11:00:00")
+
+    page2 = (
+        await client.get("/api/chat/search", params={"q": "星星", "limit": 2, "cursor": page1["next_cursor"]})
+    ).json()
+    page1_ids = [hit["message_id"] for hit in page1["results"]]
+    page2_ids = [hit["message_id"] for hit in page2["results"]]
+    m1 = search_env["messages"][0]
+    assert page2_ids == [m1.id]
+    assert not set(page1_ids) & set(page2_ids)
+    assert page2["has_more"] is False
+    assert page2["next_cursor"] is None
+    assert page2["total"] is None
+
+
+@pytest.mark.asyncio
+async def test_search_cursor_page_does_not_skip_after_deleting_shown_match(search_env):
+    """Deleting a match already shown on page 1 used to shift OFFSET and skip an older hit."""
+    client = search_env["client"]
+    m1, m2, m3, _m4 = search_env["messages"]
+    page1 = (await client.get("/api/chat/search", params={"q": "星星", "limit": 2})).json()
+    assert [hit["message_id"] for hit in page1["results"]] == [m3.id, m2.id]
+
+    async with get_db(search_env["db_path"]) as conn:
+        await conn.execute("DELETE FROM messages WHERE id = ?;", (m3.id,))
+        await conn.commit()
+
+    page2 = (
+        await client.get("/api/chat/search", params={"q": "星星", "limit": 2, "cursor": page1["next_cursor"]})
+    ).json()
+    assert [hit["message_id"] for hit in page2["results"]] == [m1.id]
+
+
+@pytest.mark.asyncio
+async def test_search_cursor_breaks_ties_on_equal_timestamps(search_env):
+    client = search_env["client"]
+    extra_ids = [await _add_star_message(search_env["db_path"], "2026-01-01 12:00:00") for _ in range(3)]
+    seen: list[int] = []
+    cursor = None
+    while True:
+        params = {"q": "星星", "limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        page = (await client.get("/api/chat/search", params=params)).json()
+        seen.extend(hit["message_id"] for hit in page["results"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    m1, m2, m3, _m4 = search_env["messages"]
+    assert seen == [*sorted(extra_ids, reverse=True), m3.id, m2.id, m1.id]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "params",
@@ -229,6 +301,8 @@ async def test_search_pagination_limit_offset_has_more(search_env):
         {"q": "星星", "limit": 0},
         {"q": "星星", "limit": 101},
         {"q": "星星", "offset": -1},
+        {"q": "星星", "cursor": "not-a-cursor"},
+        {"q": "星星", "cursor": "WzEsMl0"},
     ],
 )
 async def test_search_validation_errors_return_422(search_env, params):
