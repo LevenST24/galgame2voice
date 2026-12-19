@@ -1,9 +1,10 @@
 name: Pages
 
 # Publishes the project introduction page in `site/` to GitHub Pages.
-# The demo voice clips, sprites and background are not duplicated in `site/`:
-# they are copied from the offline demo assets in `frontend/public/demo/`
-# (licensed in docs/licenses/DEMO_ASSETS_LICENSE.txt) when the page is built.
+# The page's own voice clips live in `site/voice/` (not MIT, see its LICENSE.txt).
+# The sprites and background are not duplicated in `site/`: they are copied from
+# the offline demo assets in `frontend/public/demo/` (licensed in
+# docs/licenses/DEMO_ASSETS_LICENSE.txt) when the page is built.
 #
 # Nothing is published until Pages is turned on for the repository
 # (Settings → Pages → Source: GitHub Actions); before that the deploy job is skipped.
@@ -50,16 +51,15 @@ jobs:
         run: |
           mkdir -p _site/demo
           cp site/index.html _site/
-          # voice clips recorded for the page itself (the demo audio below is the app's built-in fallback)
-          if [ -d site/voice ]; then cp -R site/voice _site/voice; fi
-          cp -R frontend/public/demo/audio frontend/public/demo/sprites frontend/public/demo/bg.webp _site/demo/
+          cp -R site/voice _site/voice
+          cp -R frontend/public/demo/sprites frontend/public/demo/bg.webp _site/demo/
           cp docs/licenses/DEMO_ASSETS_LICENSE.txt _site/demo/LICENSE.txt
           touch _site/.nojekyll
           # every local file the page references must exist
           grep -oE '(src|href)="demo/[^"]+"' _site/index.html | sed -E 's/^[a-z]+="//; s/"$//' | sort -u | while read -r f; do
             test -f "_site/$f" || { echo "::error::missing $f"; exit 1; }
           done
-          for i in 0 1 2 3 4 5 6 7; do test -f "_site/demo/audio/0$i.mp3"; done
+          for i in 0 1 2 3 4 5 6 7; do test -f "_site/voice/0$i.mp3"; done
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: steps.pages.outputs.enabled == 'true'
         with:

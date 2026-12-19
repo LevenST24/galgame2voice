@@ -487,7 +487,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
             <ol id="slogList"></ol>
           </div>
         </div>
-        <figcaption>演示角色「澄川 栞」、立绘和配音取自程序内置的离线体验模式（配音由 Open JTalk 与 HTS Voice “Mei” 合成）。实际使用时，角色与声音来自你导入的角色包，由 GPT-SoVITS 合成，音色会自然得多。</figcaption>
+        <figcaption>演示角色「澄川 栞」与立绘取自程序内置的离线体验模式，配音由 GPT-SoVITS 以「つくよみちゃんコーパス」（CV.夢前黎）的录音为参考音频合成。实际使用时，角色与声音来自你导入的角色包。</figcaption>
       </figure>
     </div>
   </section>
@@ -685,7 +685,7 @@ python scripts/run_server.py</code></pre>
   <div class="wrap foot">
     <span class="big">Galgame2Voice</span>
     <nav aria-label="页脚"><a href="https://github.com/LevenST24/galgame2voice" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/LevenST24/galgame2voice/releases/latest" target="_blank" rel="noopener">下载</a><a href="#top">回到顶部</a></nav>
-    <small>MIT 许可证。本程序不附带任何第三方游戏角色、模型权重或 API Key。<br>本页演示配音使用 HTS Voice “Mei”（© 2009–2013 名古屋工业大学，<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）合成，演示角色与立绘为本项目原创，详见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/docs/licenses/DEMO_ASSETS_LICENSE.txt" target="_blank" rel="noopener">素材许可说明</a>。</small>
+    <small>MIT 许可证。本程序不附带任何第三方游戏角色、模型权重或 API Key。<br>本页演示角色与立绘为本项目原创，见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/docs/licenses/DEMO_ASSETS_LICENSE.txt" target="_blank" rel="noopener">素材许可说明</a>；演示配音不适用 MIT 许可，不授权再利用（见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/site/voice/LICENSE.txt" target="_blank" rel="noopener">说明</a>）。<br><span lang="ja">音声合成（GPT-SoVITS によるゼロショット合成）には、フリー素材キャラクター「つくよみちゃん」が無料公開している音声データを使用しています。<br>■つくよみちゃんコーパス（CV.夢前黎） <a href="https://tyc.rei-yumesaki.net/material/corpus/" target="_blank" rel="noopener">https://tyc.rei-yumesaki.net/material/corpus/</a></span></small>
   </div>
 </footer>
 <div class="toast" id="toast" role="status"></div>
@@ -740,7 +740,7 @@ python scripts/run_server.py</code></pre>
     else say('复制失败，请手动选中');
   }));
 
-  /* ===== demo lines (built-in offline demo of the app: original character, CC BY 3.0 voice) ===== */
+  /* ===== demo lines: original character from the app's offline demo, voiced with GPT-SoVITS (see site/voice/LICENSE.txt) ===== */
   const EMO = {gentle:['温柔','--mint'], happy:['开心','--butter'], shy:['害羞','--sakura'], tsundere:['傲娇','--coral'], cool:['冷静','--sky'], sad:['感伤','--lilac'], angry:['生气','--coral']};
   const lines = [
     {you:'你好，你是谁？', e:'gentle', ja:'はじめまして！澄川栞です。Galgame2Voiceへようこそ。', zh:'初次见面！我是澄川栞，欢迎来到 Galgame2Voice。'},
@@ -751,7 +751,7 @@ python scripts/run_server.py</code></pre>
     {you:'界面怎么操作？', e:'cool', ja:'下のボタンで「自動」再生や「早送り」もできます。', zh:'点下方的按钮，就能开启「自动」播放或「快进」。'},
     {you:'想回看刚才的话呢？', e:'gentle', ja:'「記録」で台詞を見返し、「再生」で聞き直せますよ。', zh:'点「记录」可以回看台词，点「重播」就能再听一遍哦。'},
     {you:'那我从哪开始？', e:'happy', ja:'好きなキャラクターを迎えて、物語を始めましょう！', zh:'导入你喜欢的角色，开启属于你们的故事吧！'}
-  ].map((l, i) => Object.assign(l, {src:'demo/audio/0' + i + '.mp3'}));
+  ].map((l, i) => Object.assign(l, {src:'voice/0' + i + '.mp3'}));
 
   /* one shared player: starting a clip stops the previous one, whose owner is told it was stopped */
   const voice = (() => {
