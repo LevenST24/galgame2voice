@@ -5,6 +5,7 @@ import { fakeDocument, fakeClock, Element, microtasks } from './helpers/adv_dom.
 import { startOfflineDemo } from '../frontend/src/adv/demo_runner.js';
 import { clearMemAudioCache, loadAudioBuffer } from '../frontend/src/cache.js';
 import { initApp } from '../frontend/src/main.js';
+import { createTitleScreen } from '../frontend/src/adv/title.js';
 
 const DEMO_SCRIPT = JSON.parse(
   readFileSync(new URL('../frontend/public/demo/script.json', import.meta.url), 'utf8'),
@@ -528,4 +529,140 @@ test('starting demo via app actions aborts an in-flight engine-status probe so f
   handle.exit();
   assert.equal(demoRoot.hidden, true);
   assert.equal(advRoot.inert, false);
+});
+
+test('demo started from the home 「体验 30 秒演示」 button keeps its LOG away from real history and favorites', async (t) => {
+  const doc = fakeDocument();
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  const advRoot = doc.body.appendChild(doc.createElement('div'));
+  advRoot.id = 'advRoot';
+  const demoRoot = doc.body.appendChild(doc.createElement('div'));
+  demoRoot.id = 'demoRoot';
+  demoRoot.hidden = true;
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const prevStorage = globalThis.localStorage;
+  const prevLocation = globalThis.location;
+
+  // 200 saved favorites from real chats: the cap, so one more would evict the oldest.
+  const realFavorites = Array.from({ length: 200 }, (_, i) => `msg:real_session:${i + 1}:0`);
+  const storage = new Map([['g2v.lineFavorites.v1', JSON.stringify(realFavorites)]]);
+  const favoriteWrites = [];
+  globalThis.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => {
+      if (key === 'g2v.lineFavorites.v1') favoriteWrites.push(value);
+      storage.set(key, String(value));
+    },
+    removeItem: (key) => storage.delete(key),
+  };
+
+  let inDemo = false;
+  const apiDuringDemo = [];
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (inDemo && u.includes('/api/')) apiDuringDemo.push(u);
+    if (u === '/static/demo/script.json') return Response.json(structuredClone(DEMO_SCRIPT));
+    if (u.startsWith('/api/chat/search')) {
+      return Response.json({ query: '私密', total: 1, limit: 30, offset: 0, has_more: false, next_cursor: null, results: [
+        { message_id: 9, session_id: 'real_session', session_title: '私人聊天', role: 'assistant', snippet: '只属于正式记录的私密台词' },
+      ] });
+    }
+    return Response.json({ providers: [], presets: [], profiles: [], backgrounds: [], sessions: [] });
+  };
+  globalThis.document = doc;
+  globalThis.location = { origin: 'http://127.0.0.1:18765' };
+  globalThis.window = { innerWidth: 1280, location: { search: '', hash: '' }, sessionStorage: { getItem: () => '', setItem() {} }, fetch: mockFetch };
+  globalThis.fetch = mockFetch;
+
+  let home = null;
+  const app = initApp({
+    dom: { advRoot, demoRoot },
+    fetch: mockFetch,
+    haveProvidersLoaded: () => true,
+    getCurrentActiveProvider: () => null,
+    getVoiceProfiles: () => [],
+    streamAudioController: {
+      supportsStartNotification: false,
+      ensureContext: () => ({ state: 'running' }),
+      playLine: async () => 'ended',
+      stopLine: () => {},
+    },
+    showTitle: (actions) => {
+      home = createTitleScreen(doc.querySelector('.adv-layer-overlay'), { actions, documentObj: doc, clock: fakeClock() });
+      home.open();
+    },
+  });
+  t.after(() => {
+    home?.destroy();
+    app.conversation.stop();
+    app.adv?.unmount();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    globalThis.localStorage = prevStorage;
+    globalThis.location = prevLocation;
+  });
+  await app.ready;
+  await microtasks();
+  if (!home) app.returnHome();
+  await microtasks();
+
+  async function startDemoFromHome() {
+    const startBtn = home.element.querySelector('.home-demo-start');
+    assert.ok(startBtn, 'home shows the 「体验 30 秒演示」 button');
+    inDemo = true;
+    startBtn.click();
+    for (let i = 0; i < 5 && !demoRoot.querySelector('.adv-stage'); i += 1) await microtasks();
+    const stage = demoRoot.querySelector('.adv-stage');
+    assert.ok(stage, 'demo stage mounted');
+    findActionBtn(stage, 'log').click();
+    await microtasks();
+    const overlay = stage.querySelector('.adv-log-overlay');
+    assert.ok(overlay, 'LOG opens inside the demo');
+    return { stage, overlay };
+  }
+
+  const first = await startDemoFromHome();
+  assert.equal(first.overlay.querySelector('[data-log-filter="global"]'), null, 'demo LOG has no 「跨会话」 search');
+  const searchInput = first.overlay.querySelector('input');
+  if (searchInput) {
+    searchInput.value = '私密';
+    searchInput.dispatchEvent({ type: 'input' });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await microtasks();
+  }
+  assert.ok(!textTree(first.overlay).includes('只属于正式记录的私密台词'), 'real history never shows up in the demo LOG');
+
+  const favBtn = first.overlay.querySelector('.adv-log-fav');
+  assert.ok(favBtn, 'demo lines can be starred');
+  favBtn.click();
+  await microtasks();
+  assert.equal(favBtn.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(favoriteWrites, [], 'starring a demo line never writes the saved favorites');
+  assert.deepEqual(JSON.parse(storage.get('g2v.lineFavorites.v1')), realFavorites, 'the oldest real favorite is kept');
+
+  // The star survives closing and reopening the LOG within the same demo run.
+  first.stage.querySelector('.adv-log-close-btn').click();
+  await microtasks();
+  findActionBtn(first.stage, 'log').click();
+  await microtasks();
+  assert.equal(first.stage.querySelector('.adv-log-fav').getAttribute('aria-pressed'), 'true');
+  first.stage.querySelector('.adv-log-close-btn').click();
+  await microtasks();
+
+  // Leaving the demo releases its favorites: a second run starts clean.
+  demoRoot.querySelector('.adv-stage').dispatchEvent({ type: 'keydown', key: 'Escape' });
+  doc.dispatchEvent?.({ type: 'keydown', key: 'Escape' });
+  await microtasks();
+  assert.equal(demoRoot.hidden, true, 'demo exited');
+  inDemo = false;
+  home.open?.();
+  await microtasks();
+  const second = await startDemoFromHome();
+  assert.equal(second.overlay.querySelector('.adv-log-fav').getAttribute('aria-pressed'), 'false');
+
+  assert.deepEqual(apiDuringDemo, [], 'demo LOG makes no /api/ requests');
 });

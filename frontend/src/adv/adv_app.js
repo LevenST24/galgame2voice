@@ -8,7 +8,7 @@ import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
-import { migrateFavoriteMessageKeys } from './line_favorites.js';
+import { createLineFavoritesStore, migrateFavoriteMessageKeys } from './line_favorites.js';
 import { resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
@@ -40,6 +40,9 @@ function validAffectionLevel(value) {
 export function mountAdv(dom, deps) {
   const { controller, audio } = deps;
   const demoMode = deps.demoMode || null;
+  // The offline demo keeps its favorites in memory for this mount only, so starring a
+  // demo line never touches (or evicts) the user's saved favorites in localStorage.
+  const demoFavorites = demoMode ? createLineFavoritesStore(null) : null;
   let demoStarted = false;
   const doc = dom.root.ownerDocument || globalThis.document;
   const clock = deps.clock || {
@@ -623,6 +626,7 @@ export function mountAdv(dom, deps) {
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
       onForkFromMessage: deps.onForkFromMessage,
       onToast: (message, type) => showToast(message, type || 'info'),
+      ...(demoMode ? { favoritesStore: demoFavorites, globalSearch: false } : {}),
     });
     backlogRenderKey = computeBacklogRenderKey();
     stage.textbox.inert = true; stage.quickmenu.inert = true; tools.inert = true;
