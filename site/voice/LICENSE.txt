@@ -1,0 +1,40 @@
+site/voice/ 里的语音不适用本仓库的 MIT 许可
+==========================================
+
+00.mp3 到 07.mp3 是介绍页演示用的语音，用 GPT-SoVITS 合成，声音来自「つくよみちゃんコーパス」。
+它们按这份语料的利用规约发布，不属于本仓库的 MIT 许可：
+
+- 这些音频只作为本页面的一部分供人收听。我们不授权任何人把它们当作素材再利用，
+  包括剪辑、加工、转载和再分发。
+- 不得用于批评或攻击他人，也不得用于呼吁支持或反对特定的政治立场、宗教或思想。
+
+制作方式
+--------
+
+- 引擎：GPT-SoVITS v2ProPlus 的官方预训练底模（s1v3.ckpt、s2Gv2ProPlus.pth），零样本合成。
+  没有训练模型，也没有发布任何模型。
+- 参考音：つくよみちゃんコーパス Vol.1 的 VOICEACTRESS100_049（+12dB 版）。
+- 没有混入其他说话人的声音。
+- 合成后裁掉首尾静音，统一响度到 -16 LUFS，再压成 44.1 kHz、单声道、128 kbps 的 MP3。
+
+クレジット（语料规约要求的署名）
+--------------------------------
+
+音声合成には、フリー素材キャラクター「つくよみちゃん」が無料公開している音声データを使用しています。
+■つくよみちゃんコーパス（CV.夢前黎）
+https://tyc.rei-yumesaki.net/material/corpus/
+
+利用规约
+--------
+
+- 语料的利用规约（本用途属于其中的 ②）：https://tyc.rei-yumesaki.net/material/corpus/
+- つくよみちゃんキャラクターライセンス：https://tyc.rei-yumesaki.net/about/terms/
+
+English
+-------
+
+The audio files in this folder are not covered by the repository's MIT license. They were
+synthesized with GPT-SoVITS (official v2ProPlus pretrained base model, zero-shot, no model trained
+or distributed), using a recording from the Tsukuyomi-chan Corpus (CV. Rei Yumesaki) as the voice
+reference, and are published under the corpus terms (use case 2). They are provided for listening
+as part of this page only; reuse as material, modification and redistribution are not permitted.

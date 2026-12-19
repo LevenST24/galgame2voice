@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Galgame2Voice · 用中文聊天，角色用日语语音回答</title>
-<meta name="description" content="Galgame2Voice 是开源的本地 Galgame 角色对话程序：你用中文聊天，角色逐句用日语语音回答并显示中文字幕。语音由你本机的 GPT-SoVITS 合成，支持 Windows 便携版、源码运行和 Docker。">
+<meta name="description" content="Galgame2Voice 是在本机运行的 Galgame 角色对话程序：你用中文聊天，角色逐句用日语语音回答并显示中文字幕。语音由你本机的 GPT-SoVITS 合成，支持 Windows 便携版、源码运行和 Docker。">
 <meta name="theme-color" content="#fff7f2">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Galgame2Voice">
-<meta property="og:description" content="用中文聊天，角色用日语语音回答。本地运行的开源 Galgame 角色对话程序，语音由 GPT-SoVITS 逐句合成。">
+<meta property="og:description" content="用中文聊天，角色用日语语音回答。在本机运行的 Galgame 角色对话程序，语音由 GPT-SoVITS 逐句合成。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ff5c8a' stroke='%231e1a2b' stroke-width='2.5'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-weight='700' font-size='17' fill='%23fff' text-anchor='middle'%3E2%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -172,7 +172,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 @keyframes hop{35%{transform:translateX(-50%) translateY(-2.2%)}}
 .qb{white-space:nowrap;height:28px;padding:0 11px;border-radius:999px;background:rgba(255,255,255,.82);border:1.5px solid rgba(30,26,43,.55);display:inline-flex;align-items:center;font-size:12.5px;color:var(--ink);transition:background .2s}
 .qb:hover{background:#fff}
-.qb:focus-visible,.play:focus-visible,.tb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.qb:focus-visible,.tb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .qb[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
 #qVoice[aria-pressed="true"]{background:rgba(255,255,255,.82);color:var(--ink);border-color:rgba(30,26,43,.55)}
 #qVoice::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);margin-right:6px}
@@ -180,15 +180,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .tb .adv{position:absolute;right:18px;bottom:10px;font-size:11px;opacity:0;animation:nudge 1s ease-in-out infinite}
 .tb.wait .adv{opacity:.6}
 @keyframes nudge{50%{transform:translateY(3px)}}
-.live .tb{cursor:pointer}
-.play{position:absolute;left:25%;top:42%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:14px;padding:14px 24px 14px 16px;border-radius:999px;
-  background:var(--sakura);color:#fff;border:2px solid var(--ink);box-shadow:0 5px 0 var(--ink);text-align:left;transition:transform .2s var(--ease),box-shadow .2s var(--ease),opacity .25s;z-index:3}
-.play:hover{transform:translate(-50%,calc(-50% - 2px));box-shadow:0 7px 0 var(--ink)}
-.play svg{width:40px;height:40px;padding:9px;border-radius:50%;background:#fff;color:var(--sakura);flex:none}
-.play span{white-space:nowrap}
-.play b{display:block;font-size:17px;line-height:1.3}
-.play small{display:block;font-size:12.5px;opacity:.9;line-height:1.4}
-.play[hidden]{display:none}
+.tb{cursor:pointer}
 .slog{position:absolute;inset:0;z-index:4;background:rgba(30,26,43,.9);color:#fff;padding:16px 18px;display:flex;flex-direction:column;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .slog[hidden]{display:none}
 .slog-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -209,7 +201,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .tb .name{font-weight:700;font-size:14.5px;transition:opacity .3s}
 .tb .emo{transition:opacity .3s}
 .tb .ja{font-family:var(--jp);font-weight:500;font-size:clamp(16px,1.9vw,21px);line-height:1.65;margin-top:8px;min-height:1.65em}
-.tb .ja span{color:rgba(30,26,43,.18);transition:color .2s}
+.tb .ja span{color:rgba(30,26,43,.18);transition:color .08s}
 .tb .ja span.on{color:var(--ink)}
 .tb .zh{font-size:13.5px;color:var(--muted);margin-top:4px;min-height:1.6em;opacity:0;transition:opacity .5s}
 .tb .zh.on{opacity:1}
@@ -218,6 +210,15 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .caret{display:inline-block;width:1.5px;height:18px;background:var(--ink);margin-left:2px;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 .input kbd{font-family:var(--mono);font-size:11px;color:var(--muted);border:1.5px solid var(--line);border-radius:6px;padding:1px 6px}
+.input .send{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);flex:none}
+.tb.ready .input{border-color:var(--sakura);box-shadow:0 0 0 3px rgba(255,92,138,.18)}
+.tb.ready .send{height:32px;padding:0 6px 0 12px;border-radius:10px;background:var(--sakura);color:#fff;font-weight:700}
+.tb.ready .send kbd{color:#fff;border-color:rgba(255,255,255,.55)}
+.tb.ready:not(.quiet) .send{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 5px rgba(255,92,138,.22)}}
+.tb.ready.said .ja,.tb.ready.said .zh{display:block}
+.tb.ready.said .ja span{color:var(--ink)}
+.tb.ready.said .name,.tb.ready.said .emo{opacity:1}
 .dots{display:inline-flex;gap:4px;vertical-align:middle}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--ink);opacity:.25;animation:dot 1s infinite}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
@@ -231,7 +232,6 @@ figcaption{font-size:13.5px;color:rgba(255,255,255,.6);margin-top:18px;text-alig
 @media (max-width:640px){
   .stage{aspect-ratio:auto;height:470px;border-radius:22px}
   .sprites{height:118%;top:2%}
-  .play{left:50%;top:21%;padding:12px 20px 12px 12px}
   .tb{left:10px;right:10px;bottom:10px;padding:14px 16px 16px;border-radius:18px}
 }
 
@@ -412,7 +412,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
 
 <nav class="nav" id="nav" aria-label="主导航">
   <div class="wrap nav-in">
-    <a class="brand" href="#top"><b>2</b>Galgame2Voice<em>开源</em></a>
+    <a class="brand" href="#top"><b>2</b>Galgame2Voice</a>
     <div class="links">
       <a class="opt" href="#features">功能</a>
       <a class="opt" href="#how">工作原理</a>
@@ -432,21 +432,21 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
     <div class="say-h"><b>澄川 栞</b><span class="chip" id="sayEmo">温柔</span><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
     <p class="ja" id="sayJa" lang="ja"></p>
     <p class="zh" id="sayZh"></p>
-    <p class="hint" id="sayHint">点中间的「2」听她说</p>
+    <p class="hint" id="sayHint">点击标题中的「2」试听语音</p>
   </div>
   <div class="wrap">
     <h1 class="title" id="title">
       <span class="sr">Galgame2Voice</span>
       <span class="word" aria-hidden="true" data-w="Galgame"></span><button class="orb" id="orb" type="button" aria-label="播放一句日语配音示例"><span aria-hidden="true">2</span></button><span class="word" aria-hidden="true" data-w="Voice"></span>
     </h1>
-    <p class="sub rv" style="--d:.1s">开源、在你电脑上运行的 Galgame 角色对话程序。你用中文聊天，角色逐句用日语语音回答，并同步显示中文字幕。语音由本机的 GPT-SoVITS 合成。</p>
+    <p class="sub rv" style="--d:.1s">在你电脑上运行的 Galgame 角色对话程序。你用中文聊天，角色逐句用日语语音回答，并同步显示中文字幕。语音由本机的 GPT-SoVITS 合成。</p>
     <div class="cta rv" style="--d:.18s">
       <a class="btn pri" href="https://github.com/LevenST24/galgame2voice/releases/latest" target="_blank" rel="noopener">
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5 8l4 4 4-4M3.5 15.5h11"/></svg>下载 Windows 便携版</a>
       <a class="tlink" href="#start">其他安装方式</a>
     </div>
-    <p class="meta rv" style="--d:.24s"><span id="ver">v3.11.1</span> · MIT 许可证 · Windows / Linux / Docker</p>
-    <p class="tap rv" style="--d:.3s">轻点标题中间的「2」，听角色说一句日语</p>
+    <p class="meta rv" style="--d:.24s"><span id="ver">v3.11.1</span> · Windows / Linux / Docker</p>
+    <p class="tap rv" style="--d:.3s">点击标题中的「2」试听一句日语语音</p>
   </div>
 </header>
 
@@ -454,8 +454,8 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
   <section class="band night" id="stage-sec">
     <div class="wrap">
       <div class="head c">
-        <h2 class="rv"><span class="zhh">听她说几句</span></h2>
-        <p class="rv" style="--d:.06s">你用中文发消息，角色一句一句用日语语音回答，字幕、语音和立绘表情同步切换。点下面的按钮开始，全程约 40 秒。</p>
+        <h2 class="rv"><span class="zhh">对话演示</span></h2>
+        <p class="rv" style="--d:.06s">发一句中文，角色用日语语音回答，字幕与立绘表情同步。按 Enter 发送。</p>
       </div>
       <figure class="stage-fig rv" style="--d:.12s">
         <div class="stage" id="stage" role="region" aria-label="有声对话演示">
@@ -479,19 +479,15 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
             </div>
             <p class="ja" id="ja" lang="ja"></p>
             <p class="zh" id="zh"></p>
-            <div class="input" aria-hidden="true"><span class="typed"><span id="typed"></span><i class="caret"></i></span><kbd>Enter</kbd></div>
+            <div class="input"><span class="typed" aria-hidden="true"><span id="typed"></span><i class="caret"></i></span><span class="send" id="send">发送<kbd>Enter</kbd></span></div>
             <span class="adv" id="adv" aria-hidden="true">▼</span>
           </div>
           <div class="slog" id="slog" hidden>
             <div class="slog-h"><b>对话记录</b><button type="button" class="qb" id="slogX">关闭</button></div>
             <ol id="slogList"></ol>
           </div>
-          <button type="button" class="play" id="play">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
-            <span><b id="playT">播放有声演示</b><small>8 句日语配音 · 约 40 秒</small></span>
-          </button>
         </div>
-        <figcaption>演示角色「澄川 栞」、立绘和配音取自程序内置的离线体验模式（配音由 Open JTalk 与 HTS Voice “Mei” 合成）。实际使用时，角色与声音来自你导入的角色包，由 GPT-SoVITS 合成，音色会自然得多。</figcaption>
+        <figcaption>演示角色「澄川 栞」与立绘取自程序内置的离线体验模式，配音由 GPT-SoVITS 以「つくよみちゃんコーパス」（CV.夢前黎）的录音为参考音频合成。实际使用时，角色与声音来自你导入的角色包。</figcaption>
       </figure>
     </div>
   </section>
@@ -689,7 +685,7 @@ python scripts/run_server.py</code></pre>
   <div class="wrap foot">
     <span class="big">Galgame2Voice</span>
     <nav aria-label="页脚"><a href="https://github.com/LevenST24/galgame2voice" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/LevenST24/galgame2voice/releases/latest" target="_blank" rel="noopener">下载</a><a href="#top">回到顶部</a></nav>
-    <small>MIT 许可证。本程序不附带任何第三方游戏角色、模型权重或 API Key。<br>本页演示配音使用 HTS Voice “Mei”（© 2009–2013 名古屋工业大学，<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）合成，演示角色与立绘为本项目原创，详见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/docs/licenses/DEMO_ASSETS_LICENSE.txt" target="_blank" rel="noopener">素材许可说明</a>。</small>
+    <small>MIT 许可证。本程序不附带任何第三方游戏角色、模型权重或 API Key。<br>本页演示角色与立绘为本项目原创，见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/docs/licenses/DEMO_ASSETS_LICENSE.txt" target="_blank" rel="noopener">素材许可说明</a>；演示配音不适用 MIT 许可，不授权再利用（见 <a href="https://github.com/LevenST24/galgame2voice/blob/main/site/voice/LICENSE.txt" target="_blank" rel="noopener">说明</a>）。<br><span lang="ja">音声合成（GPT-SoVITS によるゼロショット合成）には、フリー素材キャラクター「つくよみちゃん」が無料公開している音声データを使用しています。<br>■つくよみちゃんコーパス（CV.夢前黎） <a href="https://tyc.rei-yumesaki.net/material/corpus/" target="_blank" rel="noopener">https://tyc.rei-yumesaki.net/material/corpus/</a></span></small>
   </div>
 </footer>
 <div class="toast" id="toast" role="status"></div>
@@ -744,7 +740,7 @@ python scripts/run_server.py</code></pre>
     else say('复制失败，请手动选中');
   }));
 
-  /* ===== demo lines (built-in offline demo of the app: original character, CC BY 3.0 voice) ===== */
+  /* ===== demo lines: original character from the app's offline demo, voiced with GPT-SoVITS (see site/voice/LICENSE.txt) ===== */
   const EMO = {gentle:['温柔','--mint'], happy:['开心','--butter'], shy:['害羞','--sakura'], tsundere:['傲娇','--coral'], cool:['冷静','--sky'], sad:['感伤','--lilac'], angry:['生气','--coral']};
   const lines = [
     {you:'你好，你是谁？', e:'gentle', ja:'はじめまして！澄川栞です。Galgame2Voiceへようこそ。', zh:'初次见面！我是澄川栞，欢迎来到 Galgame2Voice。'},
@@ -755,7 +751,7 @@ python scripts/run_server.py</code></pre>
     {you:'界面怎么操作？', e:'cool', ja:'下のボタンで「自動」再生や「早送り」もできます。', zh:'点下方的按钮，就能开启「自动」播放或「快进」。'},
     {you:'想回看刚才的话呢？', e:'gentle', ja:'「記録」で台詞を見返し、「再生」で聞き直せますよ。', zh:'点「记录」可以回看台词，点「重播」就能再听一遍哦。'},
     {you:'那我从哪开始？', e:'happy', ja:'好きなキャラクターを迎えて、物語を始めましょう！', zh:'导入你喜欢的角色，开启属于你们的故事吧！'}
-  ].map((l, i) => Object.assign(l, {src:'demo/audio/0' + i + '.mp3'}));
+  ].map((l, i) => Object.assign(l, {src:'voice/0' + i + '.mp3'}));
 
   /* one shared player: starting a clip stops the previous one, whose owner is told it was stopped */
   const voice = (() => {
@@ -766,20 +762,49 @@ python scripts/run_server.py</code></pre>
     a.addEventListener('error', () => { const c = cur; cur = null; if (c) (c.fail || c.done || (() => {}))(false); });
     return {
       play(src, h){
-        end(false); cur = h; a.src = src;
+        end(false); cur = h; a.src = src; a.muted = muted;
         const p = a.play();
         if (p) p.catch(() => { if (cur === h){ cur = null; (h.fail || h.done || (() => {}))(false); } });
       },
       stop(){ if (cur){ a.pause(); end(false); } },
       // iOS only lets a media element play from a tap; play it muted once inside the tap
-      unlock(src){ if (a.src) return; a.muted = true; a.src = src; const p = a.play(); const back = () => { a.pause(); a.muted = muted; }; if (p) p.then(back, back); else back(); },
+      // The muted play may settle after a real clip has started on the same element (slow network):
+      // then it must leave that clip alone, or the reply plays silently or stops at 0 s.
+      unlock(src){
+        if (a.src) return;
+        a.muted = true; a.src = src;
+        const p = a.play();
+        const back = () => { if (!cur) a.pause(); a.muted = muted; };
+        if (p) p.then(back, back); else back();
+      },
       setMuted(m){ muted = m; a.muted = m; },
-      progress(){ return a.duration ? a.currentTime / a.duration : 0; },
+      time(){ return a.currentTime; },
       owns(h){ return cur === h; }
     };
   })();
   let muted = false;
   const PUNCT = /[、。！？…「」\s]/;
+  // When each phrase is spoken in voice/0N.mp3: [index after the phrase, start s, end s],
+  // measured from the pauses in the recordings (silencedetect), so the subtitle keeps pace
+  // with the voice instead of advancing at a constant rate.
+  const SYNC = [[[7,0.0,0.812],[13,1.279,2.51],[32,2.908,4.754]],[[11,0.0,1.583],[23,1.929,3.762]],[[17,0.0,2.39],[20,2.833,3.11],[25,3.519,4.127]],[[10,0.0,1.113],[12,1.733,1.841],[23,2.223,3.892]],[[10,0.0,1.297],[22,1.7,3.187]],[[24,0.0,3.683]],[[12,0.0,1.523],[25,1.976,3.762]],[[14,0.0,1.591],[24,1.928,3.396]]];
+  // rough spoken length of a character: kanji are usually read with two kana, small kana are short
+  const weight = c => /[\u4e00-\u9fff]/.test(c) ? 1.7 : /[ゃゅょぁぃぅぇぉっャュョァィゥェォッ]/.test(c) ? .4 : PUNCT.test(c) ? 0 : /[A-Za-z0-9]/.test(c) ? .7 : 1;
+  function spoken(i, t){
+    const chars = [...lines[i].ja]; let from = 0;
+    t += .06;                                  // the highlight fades in, so lead by a hair
+    for (const [end, s, e] of SYNC[i]){
+      if (t < s) return from;
+      if (t < e){
+        const goal = (t - s) / (e - s) * chars.slice(from, end).reduce((a, c) => a + weight(c), 0);
+        let n = from, acc = 0;
+        while (n < end && acc + weight(chars[n]) * .5 <= goal) acc += weight(chars[n++]);
+        return n;
+      }
+      from = end;
+    }
+    return chars.length;
+  }
 
 
   const hero = $('top'), title = $('title'), fx = $('fx'), orb = $('orb');
@@ -889,7 +914,7 @@ python scripts/run_server.py</code></pre>
   }
   function speak(sound){
     clearTimeout(sayTimer); cancelAnimationFrame(sayRaf);
-    const s = lines[li];
+    const si = li, s = lines[si];
     if (sound) li = (li + 1) % lines.length;
     const me = {}; sayH = me;
     sayEmo.textContent = EMO[s.e][0]; sayEmo.style.setProperty('--c', css(EMO[s.e][1]));
@@ -920,7 +945,7 @@ python scripts/run_server.py</code></pre>
     if (sound){
       me.done = () => finish(); me.fail = () => { if (sayH === me) timed(); };
       voice.play(s.src, me);
-      const loop = () => { if (!voice.owns(me)) return; reveal(Math.ceil(voice.progress() * 1.12 * chars.length)); sayRaf = requestAnimationFrame(loop); };
+      const loop = () => { if (!voice.owns(me)) return; reveal(spoken(si, voice.time())); sayRaf = requestAnimationFrame(loop); };
       sayRaf = requestAnimationFrame(loop);
     } else timed();
   }
@@ -1110,11 +1135,11 @@ python scripts/run_server.py</code></pre>
     wave.appendChild(b);
   }
 
-  /* ===== stage demo: silent preview until the visitor presses play, then the real voice ===== */
+  /* ===== stage demo: the visitor sends each message with Enter and hears the reply ===== */
   const stage = $('stage'), tb = $('tb'), ja = $('ja'), zh = $('zh'), emo = $('emo'), typed = $('typed');
-  const sprites = $('sprites'), spr = [...sprites.children], play = $('play'), playT = $('playT');
+  const sprites = $('sprites'), spr = [...sprites.children];
   const qVoice = $('qVoice'), qAuto = $('qAuto'), qLog = $('qLog'), qReplay = $('qReplay'), slog = $('slog'), slogList = $('slogList');
-  let idx = 0, timer = 0, sraf = 0, vis = false, live = false, started = false, auto = true, phase = 'idle', cur = null, litAll = null;
+  let idx = 0, timer = 0, sraf = 0, vis = false, live = false, auto = true, phase = 'idle', cur = null, litAll = null;
   const later = (fn, ms) => { timer = setTimeout(fn, ms); };
   const halt = () => { clearTimeout(timer); cancelAnimationFrame(sraf); const c = cur; cur = null; litAll = null; if (c && voice.owns(c)) voice.stop(); phase = 'idle'; };
   const setAuto = on => { auto = on; qAuto.setAttribute('aria-pressed', on ? 'true' : 'false'); };
@@ -1141,10 +1166,27 @@ python scripts/run_server.py</code></pre>
     }
     [...slogList.children].forEach(r => r.classList.toggle('cur', r === row));
   }
+  function send(){
+    if (!live) goLive();                       // the first Enter or tap also unlocks audio
+    if (idx === 0) slogList.innerHTML = '';
+    phase = 'wait'; tb.classList.remove('typing', 'ready', 'said');
+    emo.style.opacity = '0';
+    ja.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; zh.textContent = '';
+    later(talk, live ? 450 : 900);
+  }
   function run(i){
-    halt(); idx = i; phase = 'typing';
+    halt(); idx = i;
     const s = lines[i];
-    tb.classList.add('typing'); tb.classList.remove('talking', 'wait'); zh.classList.remove('on');
+    // live and not on auto: the visitor's next message waits in the input box until they press Enter
+    if (!auto){
+      phase = 'ready';
+      tb.classList.add('typing', 'ready'); tb.classList.remove('talking', 'wait');
+      tb.classList.toggle('said', ja.textContent.trim() !== '' && !ja.querySelector('.dots'));
+      typed.textContent = s.you;
+      return;
+    }
+    phase = 'typing';
+    tb.classList.add('typing'); tb.classList.remove('talking', 'wait', 'ready', 'said'); zh.classList.remove('on');
     typed.textContent = '';
     const chars = [...s.you]; let k = 0;
     const sp = live ? 55 : 110;
@@ -1153,18 +1195,12 @@ python scripts/run_server.py</code></pre>
       if (k < chars.length) later(type, sp + Math.random() * 40);
       else later(send, live ? 300 : 650);
     };
-    const send = () => {
-      phase = 'wait'; tb.classList.remove('typing');
-      emo.style.opacity = '0';
-      ja.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; zh.textContent = '';
-      later(talk, live ? 450 : 900);
-    };
     later(type, live ? 200 : 700);
   }
   function talk(){
     clearTimeout(timer);
     const s = lines[idx], me = {}; cur = me; phase = 'talk';
-    tb.classList.remove('typing', 'wait');
+    tb.classList.remove('typing', 'wait', 'ready', 'said');
     setFace(s.e); emo.style.opacity = '1';
     ja.innerHTML = '';
     const spans = [...s.ja].map(ch => { const sp = document.createElement('span'); sp.textContent = ch; ja.appendChild(sp); return sp; });
@@ -1188,48 +1224,43 @@ python scripts/run_server.py</code></pre>
     if (live){
       me.done = ok => end(ok); me.fail = () => { if (cur === me) timed(); };
       voice.play(s.src, me);
-      const loop = () => { if (!voice.owns(me)) return; lit(Math.ceil(voice.progress() * 1.12 * spans.length)); sraf = requestAnimationFrame(loop); };
+      const loop = () => { if (!voice.owns(me)) return; lit(spoken(idx, voice.time())); sraf = requestAnimationFrame(loop); };
       sraf = requestAnimationFrame(loop);
     } else timed();
   }
   function after(){
-    if (!live){
-      if (!started && !reduce) later(() => { if (vis) run((idx + 1) % lines.length); }, 2600);
+    if (idx === lines.length - 1){            // the conversation starts over, waiting for Enter
+      setAuto(false); later(() => run(0), 1200);
       return;
     }
-    if (idx === lines.length - 1){
-      if (auto){ live = false; stage.classList.remove('live'); setAuto(false); playT.textContent = '再听一遍'; play.dataset.from = '0'; play.hidden = false; }
-      return;
-    }
-    if (auto) later(() => run(idx + 1), 900);
+    later(() => run(idx + 1), auto ? 900 : 700);
   }
   function goLive(){
     voice.unlock(lines[idx].src);
-    started = true; live = true; stage.classList.add('live'); play.hidden = true; tb.tabIndex = 0;
+    live = true; stage.classList.add('live');
   }
-  function pause(){
-    halt(); live = false; stage.classList.remove('live');
-    tb.classList.remove('talking');
-    playT.textContent = '继续播放'; play.dataset.from = String(idx); play.hidden = false;
+  function pause(){                          // scrolled away mid-reply: stop and offer that message again
+    halt(); setAuto(false); tb.classList.remove('talking'); ja.innerHTML = ''; zh.textContent = ''; run(idx);
   }
   function closeLog(){ slog.hidden = true; qLog.setAttribute('aria-pressed', 'false'); }
 
-  play.addEventListener('click', () => {
-    const from = +(play.dataset.from || 0);
-    if (from === 0) slogList.innerHTML = '';
-    closeLog(); goLive(); setAuto(true); run(from);
-  });
   const advance = () => {
-    if (!live){ play.click(); return; }
     if (phase === 'talk' && litAll){ litAll(); return; }          // first tap finishes the line on screen
+    if (phase === 'ready'){ send(); return; }
     if (phase === 'typing' || phase === 'wait'){ halt(); talk(); return; }
     if (phase === 'done' && idx < lines.length - 1) run(idx + 1);
   };
   tb.addEventListener('click', advance);
-  tb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); advance(); } });
+  tb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); advance(); } });
+  // Enter anywhere on the page sends while the stage is on screen, like the input box in the app
+  addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || !vis || !slog.hidden) return;
+    if (e.target.closest && e.target.closest('input,textarea,select,button,a,summary,[contenteditable]')) return;
+    e.preventDefault(); advance();
+  });
   qAuto.addEventListener('click', () => {
     setAuto(!auto);
-    if (auto){ if (!live){ play.click(); return; } if (phase === 'done') after(); }
+    if (auto){ if (phase === 'ready') send(); else if (phase === 'done') after(); }
     else clearTimeout(timer);
   });
   qReplay.addEventListener('click', () => { closeLog(); goLive(); halt(); talk(); });
@@ -1245,13 +1276,17 @@ python scripts/run_server.py</code></pre>
   });
   $('slogX').addEventListener('click', closeLog);
 
+  const warm = [];
   new IntersectionObserver(es => es.forEach(e => {
     vis = e.isIntersecting;
-    if (vis){ if (!started && phase === 'idle') run(idx); }
-    else if (live) pause();
-    else if (!started){ halt(); }
+    if (vis){
+      if (phase === 'idle') run(idx);
+      // fetch the eight clips (about 0.5 MB) once the stage is on screen, so a reply starts without a wait
+      if (!warm.length) lines.forEach(l => { const x = new Audio(); x.preload = 'auto'; x.src = l.src; warm.push(x); });
+    }
+    else if (phase === 'talk' || phase === 'wait' || phase === 'typing') pause();
   }), {threshold:.25}).observe(stage);
-  if (reduce){ tb.classList.remove('typing'); talk(); }
+  tb.tabIndex = 0;
 
   /* latest release number */
   fetch('https://api.github.com/repos/LevenST24/galgame2voice/releases/latest', {headers:{Accept:'application/vnd.github+json'}})
