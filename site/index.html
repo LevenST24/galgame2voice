@@ -201,7 +201,7 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .tb .name{font-weight:700;font-size:14.5px;transition:opacity .3s}
 .tb .emo{transition:opacity .3s}
 .tb .ja{font-family:var(--jp);font-weight:500;font-size:clamp(16px,1.9vw,21px);line-height:1.65;margin-top:8px;min-height:1.65em}
-.tb .ja span{color:rgba(30,26,43,.18);transition:color .2s}
+.tb .ja span{color:rgba(30,26,43,.18);transition:color .08s}
 .tb .ja span.on{color:var(--ink)}
 .tb .zh{font-size:13.5px;color:var(--muted);margin-top:4px;min-height:1.6em;opacity:0;transition:opacity .5s}
 .tb .zh.on{opacity:1}
@@ -770,12 +770,33 @@ python scripts/run_server.py</code></pre>
       // iOS only lets a media element play from a tap; play it muted once inside the tap
       unlock(src){ if (a.src) return; a.muted = true; a.src = src; const p = a.play(); const back = () => { a.pause(); a.muted = muted; }; if (p) p.then(back, back); else back(); },
       setMuted(m){ muted = m; a.muted = m; },
-      progress(){ return a.duration ? a.currentTime / a.duration : 0; },
+      time(){ return a.currentTime; },
       owns(h){ return cur === h; }
     };
   })();
   let muted = false;
   const PUNCT = /[、。！？…「」\s]/;
+  // When each phrase is spoken in voice/0N.mp3: [index after the phrase, start s, end s],
+  // measured from the pauses in the recordings (silencedetect), so the subtitle keeps pace
+  // with the voice instead of advancing at a constant rate.
+  const SYNC = [[[7,0.0,0.812],[13,1.279,2.51],[32,2.908,4.754]],[[11,0.0,1.583],[23,1.929,3.762]],[[17,0.0,2.39],[20,2.833,3.11],[25,3.519,4.127]],[[10,0.0,1.113],[12,1.733,1.841],[23,2.223,3.892]],[[10,0.0,1.297],[22,1.7,3.187]],[[24,0.0,3.683]],[[12,0.0,1.523],[25,1.976,3.762]],[[14,0.0,1.591],[24,1.928,3.396]]];
+  // rough spoken length of a character: kanji are usually read with two kana, small kana are short
+  const weight = c => /[\u4e00-\u9fff]/.test(c) ? 1.7 : /[ゃゅょぁぃぅぇぉっャュョァィゥェォッ]/.test(c) ? .4 : PUNCT.test(c) ? 0 : /[A-Za-z0-9]/.test(c) ? .7 : 1;
+  function spoken(i, t){
+    const chars = [...lines[i].ja]; let from = 0;
+    t += .06;                                  // the highlight fades in, so lead by a hair
+    for (const [end, s, e] of SYNC[i]){
+      if (t < s) return from;
+      if (t < e){
+        const goal = (t - s) / (e - s) * chars.slice(from, end).reduce((a, c) => a + weight(c), 0);
+        let n = from, acc = 0;
+        while (n < end && acc + weight(chars[n]) * .5 <= goal) acc += weight(chars[n++]);
+        return n;
+      }
+      from = end;
+    }
+    return chars.length;
+  }
 
 
   const hero = $('top'), title = $('title'), fx = $('fx'), orb = $('orb');
@@ -885,7 +906,7 @@ python scripts/run_server.py</code></pre>
   }
   function speak(sound){
     clearTimeout(sayTimer); cancelAnimationFrame(sayRaf);
-    const s = lines[li];
+    const si = li, s = lines[si];
     if (sound) li = (li + 1) % lines.length;
     const me = {}; sayH = me;
     sayEmo.textContent = EMO[s.e][0]; sayEmo.style.setProperty('--c', css(EMO[s.e][1]));
@@ -916,7 +937,7 @@ python scripts/run_server.py</code></pre>
     if (sound){
       me.done = () => finish(); me.fail = () => { if (sayH === me) timed(); };
       voice.play(s.src, me);
-      const loop = () => { if (!voice.owns(me)) return; reveal(Math.ceil(voice.progress() * 1.12 * chars.length)); sayRaf = requestAnimationFrame(loop); };
+      const loop = () => { if (!voice.owns(me)) return; reveal(spoken(si, voice.time())); sayRaf = requestAnimationFrame(loop); };
       sayRaf = requestAnimationFrame(loop);
     } else timed();
   }
@@ -1195,7 +1216,7 @@ python scripts/run_server.py</code></pre>
     if (live){
       me.done = ok => end(ok); me.fail = () => { if (cur === me) timed(); };
       voice.play(s.src, me);
-      const loop = () => { if (!voice.owns(me)) return; lit(Math.ceil(voice.progress() * 1.12 * spans.length)); sraf = requestAnimationFrame(loop); };
+      const loop = () => { if (!voice.owns(me)) return; lit(spoken(idx, voice.time())); sraf = requestAnimationFrame(loop); };
       sraf = requestAnimationFrame(loop);
     } else timed();
   }
