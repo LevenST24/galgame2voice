@@ -162,6 +162,10 @@ def build_tts_payload(
         "text_split_method": resolved["text_split_method"],
         "fragment_interval": resolved.get("fragment_interval", 0.3),
         "batch_size": final_batch_size,
+        # With one fragment per batch the engine's batched decoder only adds per-step
+        # mask and padding work; its one-by-one decoder makes the same speech faster
+        # (about 0.4 s less per lead line on an RTX 4060 Laptop, docs/development/TODO.md T07).
+        "parallel_infer": final_batch_size > 1,
         "speed_factor": resolved["speed_factor"],
         PARAM_STREAMING_MODE: resolved.get(PARAM_STREAMING_MODE, False),
         "seed": resolved["seed"],
