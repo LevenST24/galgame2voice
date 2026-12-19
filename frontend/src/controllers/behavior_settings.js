@@ -32,6 +32,7 @@ import {
   renderPositiveSection,
   renderStoryEventsSection,
 } from './behavior_sections.js';
+import { parseContentDispositionFilename, renderExportPackPrompt, safePackFilename } from './behavior_pack_export.js';
 
 export {
   BEHAVIOR_EMOTION_OPTIONS,
@@ -44,49 +45,10 @@ export {
   nextUniqueId,
   parseKeywordList,
   parseStoryEventChoices,
+  parseContentDispositionFilename,
   safeBehaviorFilename,
+  safePackFilename,
 };
-
-/**
- * Builds a filesystem-safe `<name>.zip` fallback filename for character pack exports.
- * @param {unknown} rawName
- * @returns {string}
- */
-export function safePackFilename(rawName) {
-  const cleaned = String(rawName ?? '')
-    .trim()
-    .replace(/[\\/:*?"<>|\u0000-\u001f\s]+/g, '_')
-    .replace(/^[_.-]+|[_.-]+$/g, '');
-  return `${cleaned || 'character'}.zip`;
-}
-
-/**
- * Extracts a safe download filename from a Content-Disposition header (RFC 5987 `filename*` or `filename`).
- * @param {string | null | undefined} headerValue
- * @param {string} [fallback]
- * @returns {string}
- */
-export function parseContentDispositionFilename(headerValue, fallback = 'character.zip') {
-  const raw = String(headerValue || '');
-  let candidate = '';
-  const extMatch = /filename\*\s*=\s*(?:UTF-8|utf-8)?'[^']*'([^;\r\n]+)/i.exec(raw);
-  if (extMatch && extMatch[1]) {
-    const encoded = extMatch[1].trim().replace(/^"(.*)"$/, '$1');
-    try {
-      candidate = decodeURIComponent(encoded);
-    } catch {
-      candidate = encoded;
-    }
-  } else {
-    const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(raw);
-    const bareMatch = quotedMatch || /filename\s*=\s*([^;\r\n]+)/i.exec(raw);
-    if (bareMatch && bareMatch[1]) {
-      candidate = bareMatch[1].trim();
-    }
-  }
-  const base = candidate.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f<>:"|?*]+/g, '_').trim();
-  return base || fallback;
-}
 
 /**
  * @param {{
@@ -127,6 +89,9 @@ export function createBehaviorSettings({
   let dirty = false;
   let busy = false;
   let exportingPack = false;
+  // Asks what to do when 「导出角色包」 is pressed with unsaved edits: the server
+  // packs the saved behavior.json, so the edits would silently be left out.
+  let exportPackPromptOpen = false;
   let errorText = '';
   let resetConfirmArmed = false;
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -251,7 +216,36 @@ export function createBehaviorSettings({
     }
   }
 
+  function requestExportPack() {
+    if (busy || exportingPack || loadedCharacterId === null || disposed) return;
+    if (dirty) {
+      exportPackPromptOpen = true;
+      render();
+      return;
+    }
+    void handleExportPack();
+  }
+
+  async function handleSaveAndExportPack() {
+    exportPackPromptOpen = false;
+    const targetId = loadedCharacterId;
+    await handleSave();
+    if (disposed || dirty || targetId !== loadedCharacterId) return;
+    await handleExportPack();
+  }
+
+  function handleExportSavedPack() {
+    exportPackPromptOpen = false;
+    void handleExportPack();
+  }
+
+  function cancelExportPackPrompt() {
+    exportPackPromptOpen = false;
+    render();
+  }
+
   async function handleExportPack() {
+    exportPackPromptOpen = false;
     if (busy || exportingPack || loadedCharacterId === null || disposed) return;
     const gen = loadGeneration;
     const targetId = loadedCharacterId;
@@ -570,7 +564,7 @@ export function createBehaviorSettings({
     exportPackBtn.setAttribute('data-behavior-action', 'export-pack');
     exportPackBtn.textContent = exportingPack ? '导出中…' : '导出角色包';
     exportPackBtn.disabled = busy || loadedCharacterId === null;
-    exportPackBtn.addEventListener('click', () => { void handleExportPack(); });
+    exportPackBtn.addEventListener('click', requestExportPack);
 
     const importInput = doc.createElement('input');
     importInput.type = 'file';
@@ -597,11 +591,20 @@ export function createBehaviorSettings({
 
     actions.append(saveBtn, resetBtn, exportBtn, exportPackBtn, importBtn, importInput);
     container.appendChild(actions);
+    if (exportPackPromptOpen && !busy) {
+      container.appendChild(renderExportPackPrompt(doc, {
+        writable,
+        onSaveAndExport: () => { void handleSaveAndExportPack(); },
+        onExportSaved: handleExportSavedPack,
+        onCancel: cancelExportPackPrompt,
+      }));
+    }
     bodyEl.appendChild(container);
   }
 
   async function load() {
     if (disposed || !detailsEl || !bodyEl || !isOpen()) return;
+    exportPackPromptOpen = false;
     resetInFlight({ rerender: false });
     const gen = loadGeneration;
     const charId = normalizeCharacterId(getCharacterId?.());

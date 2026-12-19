@@ -9,7 +9,7 @@ import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function setupPackExport(t, { characterId = 7, characterName = '澄川 栞', fetchImpl } = {}) {
+function setupPackExport(t, { characterId = 7, characterName = '澄川 栞', fetchImpl, requestJson, writable = true } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const doc = fakeDocument();
   const prevDoc = globalThis.document;
@@ -28,15 +28,15 @@ function setupPackExport(t, { characterId = 7, characterName = '澄川 栞', fet
     bodyEl,
     getCharacterId: () => characterId,
     getCharacterName: () => characterName,
-    requestJson: async () => ({
+    requestJson: requestJson || (async () => ({
       character_id: characterId,
       character_name: characterName,
       source: 'pack',
       has_pack_folder: true,
-      writable: true,
+      writable,
       validation_warning: null,
       config: { version: '1.0' },
-    }),
+    })),
     fetchImpl: async (url, init) => {
       fetchCalls.push({ url: String(url), init });
       return fetchImpl(url, init);
@@ -194,4 +194,101 @@ test('导出角色包 shows friendly error toast on HTTP failure and network err
   assert.equal(toasts.at(-1)?.kind, 'error');
   assert.match(toasts.at(-1)?.msg || '', /无法连接本机服务/);
   assert.equal(bodyEl.querySelector('[data-behavior-action="export-pack"]').disabled, false);
+});
+
+function stubDownloads(t) {
+  const prevCreate = URL.createObjectURL;
+  const prevRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:pack';
+  URL.revokeObjectURL = () => {};
+  t.after(() => {
+    URL.createObjectURL = prevCreate;
+    URL.revokeObjectURL = prevRevoke;
+  });
+}
+
+const zipResponse = () => ({
+  ok: true,
+  status: 200,
+  headers: { get: () => 'attachment; filename="pack.zip"' },
+  blob: async () => new Blob(['PK']),
+});
+
+async function setupDirtyPack(t, { writable = true } = {}) {
+  stubDownloads(t);
+  const requests = [];
+  const order = [];
+  const h = setupPackExport(t, {
+    characterId: 9,
+    writable,
+    requestJson: async (url, init = {}) => {
+      requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      order.push(`${init.method || 'GET'} behavior`);
+      const config = init.body ? JSON.parse(init.body) : { version: '1.0', base_turn_points: 1 };
+      return { character_id: 9, character_name: '澄川 栞', source: 'pack', has_pack_folder: true, writable, validation_warning: null, config };
+    },
+    fetchImpl: async () => {
+      order.push('GET export');
+      return zipResponse();
+    },
+  });
+  await h.ctl.load();
+  await settle();
+  // An edit that has not been saved yet.
+  const basePoints = h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]');
+  basePoints.value = '3';
+  basePoints.dispatchEvent({ type: 'input' });
+  h.bodyEl.querySelector('[data-behavior-action="export-pack"]').click();
+  await settle();
+  return { ...h, requests, order };
+}
+
+test('导出角色包 with unsaved edits asks first instead of silently exporting the saved version', async (t) => {
+  const h = await setupDirtyPack(t);
+  assert.equal(h.fetchCalls.length, 0, 'nothing is exported before the user chooses');
+  const prompt = h.bodyEl.querySelector('[data-behavior-prompt="export-pack"]');
+  assert.ok(prompt, 'the unsaved-changes prompt is shown');
+  assert.deepEqual(
+    prompt.querySelectorAll('button').map((b) => b.textContent),
+    ['保存并导出', '导出上次保存版本', '取消'],
+  );
+
+  // 取消 closes the prompt, keeps the edit and exports nothing.
+  prompt.querySelector('[data-behavior-action="export-pack-cancel"]').click();
+  await settle();
+  assert.equal(h.bodyEl.querySelector('[data-behavior-prompt="export-pack"]'), null);
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '3');
+});
+
+test('保存并导出 saves the edits before requesting the character pack', async (t) => {
+  const h = await setupDirtyPack(t);
+  h.bodyEl.querySelector('[data-behavior-action="export-pack-save"]').click();
+  await settle();
+  await settle();
+  assert.deepEqual(h.order, ['GET behavior', 'PUT behavior', 'GET export']);
+  assert.equal(h.requests.at(-1).body.base_turn_points, 3, 'the saved config carries the unsaved edit');
+  assert.equal(h.fetchCalls.length, 1);
+  assert.equal(h.fetchCalls[0].url, '/api/characters/9/export');
+  assert.equal(h.bodyEl.querySelector('[data-behavior-prompt="export-pack"]'), null);
+});
+
+test('导出上次保存版本 exports without saving and keeps the edits as a draft', async (t) => {
+  const h = await setupDirtyPack(t);
+  h.bodyEl.querySelector('[data-behavior-action="export-pack-saved"]').click();
+  await settle();
+  await settle();
+  assert.deepEqual(h.order, ['GET behavior', 'GET export']);
+  assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '3');
+  // Still unsaved: the next export asks again.
+  h.bodyEl.querySelector('[data-behavior-action="export-pack"]').click();
+  await settle();
+  assert.ok(h.bodyEl.querySelector('[data-behavior-prompt="export-pack"]'));
+});
+
+test('a read-only pack with unsaved edits only offers the saved version or cancel', async (t) => {
+  const h = await setupDirtyPack(t, { writable: false });
+  const prompt = h.bodyEl.querySelector('[data-behavior-prompt="export-pack"]');
+  assert.ok(prompt);
+  assert.deepEqual(prompt.querySelectorAll('button').map((b) => b.textContent), ['导出上次保存版本', '取消']);
 });
