@@ -2,6 +2,8 @@
 Cross-session message search operations for SQLite persistence in galgame2voice.
 """
 
+import base64
+import binascii
 import json
 import re
 import sqlite3
@@ -11,11 +13,34 @@ from typing import Any
 import aiosqlite
 
 __all__ = [
+    "InvalidSearchCursorError",
     "search_messages",
 ]
 
 _RE_WHITESPACE = re.compile(r"\s+")
 _SEARCH_SNIPPET_MAX_LEN = 140
+
+
+class InvalidSearchCursorError(ValueError):
+    """Raised when a ``cursor`` passed to :func:`search_messages` cannot be decoded."""
+
+
+def _encode_cursor(created_at: Any, message_id: int) -> str:
+    """Encodes the sort key of the last returned row as an opaque URL-safe cursor."""
+    raw = json.dumps([None if created_at is None else str(created_at), int(message_id)], ensure_ascii=False)
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, int]:
+    """Decodes a cursor made by :func:`_encode_cursor` into ``(created_at, message_id)``."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        created_at, message_id = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, TypeError, UnicodeError, binascii.Error) as exc:
+        raise InvalidSearchCursorError("invalid search cursor") from exc
+    if not isinstance(created_at, str) or not isinstance(message_id, int) or isinstance(message_id, bool):
+        raise InvalidSearchCursorError("invalid search cursor")
+    return created_at, message_id
 
 
 def _escape_like_pattern(query: str) -> str:
@@ -119,6 +144,18 @@ def _build_search_snippet(
     return ""
 
 
+def _empty_page(query: str, limit: int, offset: int, total: int | None) -> dict[str, Any]:
+    return {
+        "query": query,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": False,
+        "next_cursor": None,
+        "results": [],
+    }
+
+
 async def search_messages(
     conn: aiosqlite.Connection,
     query: str,
@@ -127,18 +164,20 @@ async def search_messages(
     role: str | None = None,
     limit: int = 30,
     offset: int = 0,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    """Read-only cross-session message search across Chinese, Japanese, and lines_json text."""
+    """Read-only cross-session message search across Chinese, Japanese, and lines_json text.
+
+    Results are ordered newest first by ``(created_at, id)``. Pass the previous page's
+    ``next_cursor`` as ``cursor`` to fetch the next page: unlike ``offset``, the cursor
+    keeps its place when matching messages are added or deleted between pages. A
+    cursor page skips the match count (``total`` is ``None``), so later pages scan
+    the history once instead of twice.
+    """
     trimmed = (query or "").strip()
+    after: tuple[str, int] | None = _decode_cursor(cursor) if cursor else None
     if not trimmed:
-        return {
-            "query": "",
-            "total": 0,
-            "limit": limit,
-            "offset": offset,
-            "has_more": False,
-            "results": [],
-        }
+        return _empty_page("", limit, offset, 0)
 
     pattern = _escape_like_pattern(trimmed)
     where_clauses = [
@@ -164,32 +203,18 @@ async def search_messages(
     if role is not None:
         where_clauses.append("m.role = ?")
         params.append(role)
+    if after is not None:
+        where_clauses.append("(m.created_at < ? OR (m.created_at = ? AND m.id < ?))")
+        params.extend([after[0], after[0], after[1]])
 
     where_sql = " AND ".join(where_clauses)
+    # The first page counts every match in the same pass that picks the page
+    # (``COUNT(*) OVER ()``), instead of a separate COUNT query that re-runs the
+    # LIKE and json_each scan over the whole history.
+    total_sql = "NULL" if after is not None else "COUNT(*) OVER ()"
+    page_offset = 0 if after is not None else offset
     conn.row_factory = aiosqlite.Row
     try:
-        count_cur = await conn.execute(
-            f"""
-            SELECT COUNT(*) AS cnt
-            FROM messages m
-            INNER JOIN sessions s ON s.id = m.session_id
-            WHERE {where_sql};
-            """,
-            params,
-        )
-        count_row = await count_cur.fetchone()
-        total = int(count_row["cnt"]) if count_row else 0
-
-        if total == 0 or offset >= total:
-            return {
-                "query": trimmed,
-                "total": total,
-                "limit": limit,
-                "offset": offset,
-                "has_more": False,
-                "results": [],
-            }
-
         rows_cur = await conn.execute(
             f"""
             SELECT
@@ -205,27 +230,43 @@ async def search_messages(
                 m.content_chinese AS content_chinese,
                 m.content_japanese AS content_japanese,
                 m.lines_json AS lines_json,
-                m.created_at AS created_at
+                m.created_at AS created_at,
+                {total_sql} AS total_matches
             FROM messages m
             INNER JOIN sessions s ON s.id = m.session_id
             WHERE {where_sql}
             ORDER BY m.created_at DESC, m.id DESC
             LIMIT ? OFFSET ?;
             """,
-            [*params, limit, offset],
+            [*params, limit + 1, page_offset],
         )
-        rows = await rows_cur.fetchall()
+        rows = list(await rows_cur.fetchall())
     except (sqlite3.OperationalError, aiosqlite.OperationalError) as exc:
         if "no such table" in str(exc).lower():
-            return {
-                "query": trimmed,
-                "total": 0,
-                "limit": limit,
-                "offset": offset,
-                "has_more": False,
-                "results": [],
-            }
+            return _empty_page(trimmed, limit, offset, None if after is not None else 0)
         raise
+
+    total: int | None = None
+    if after is None:
+        if rows:
+            total = int(rows[0]["total_matches"])
+        elif offset > 0:
+            count_cur = await conn.execute(
+                f"""
+                SELECT COUNT(*) AS cnt
+                FROM messages m
+                INNER JOIN sessions s ON s.id = m.session_id
+                WHERE {where_sql};
+                """,
+                params,
+            )
+            count_row = await count_cur.fetchone()
+            total = int(count_row["cnt"]) if count_row else 0
+        else:
+            total = 0
+
+    has_more = len(rows) > limit
+    rows = rows[:limit]
 
     results: list[dict[str, Any]] = []
     for row in rows:
@@ -251,11 +292,13 @@ async def search_messages(
             }
         )
 
+    next_cursor = _encode_cursor(rows[-1]["created_at"], rows[-1]["message_id"]) if has_more and rows else None
     return {
         "query": trimmed,
         "total": total,
         "limit": limit,
-        "offset": offset,
-        "has_more": (offset + len(results)) < total,
+        "offset": page_offset,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
         "results": results,
     }

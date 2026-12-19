@@ -173,10 +173,11 @@ test('createGlobalSearchController handles empty query, results, pagination, and
         err.name = 'AbortError';
         throw err;
       }
-      if (params.offset === 0) {
+      if (!params.cursor) {
         return {
           total: 2,
           has_more: true,
+          next_cursor: 'c1',
           results: [{ role: 'assistant', session_id: 's1', message_id: '1', snippet: 'hello 1' }],
         };
       }

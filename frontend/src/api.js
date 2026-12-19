@@ -54,10 +54,11 @@ export async function testProviderConnection(payload, { signal = null } = {}) {
  *   role?: 'user' | 'assistant' | null,
  *   limit?: number,
  *   offset?: number,
+ *   cursor?: string | null,
  *   signal?: AbortSignal | null,
  * }} params
  */
-export function searchChatMessages({ q, characterId = null, role = null, limit = 30, offset = 0, signal = null }) {
+export function searchChatMessages({ q, characterId = null, role = null, limit = 30, offset = 0, cursor = null, signal = null }) {
   const params = new URLSearchParams();
   params.set('q', String(q ?? ''));
   if (characterId !== null && characterId !== undefined && characterId !== '') {
@@ -67,7 +68,11 @@ export function searchChatMessages({ q, characterId = null, role = null, limit =
     params.set('role', role);
   }
   params.set('limit', String(limit));
-  params.set('offset', String(offset));
+  if (cursor) {
+    params.set('cursor', String(cursor));
+  } else {
+    params.set('offset', String(offset));
+  }
   /** @type {RequestInit} */
   const options = {};
   if (signal) options.signal = signal;

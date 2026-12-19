@@ -151,7 +151,8 @@ export function createGlobalSearchController({
   let active = false;
   let destroyed = false;
   let requestSeq = 0;
-  let loadedCount = 0;
+  /** @type {string | null} */
+  let nextCursor = null;
   let loadingMore = false;
   let activeQuery = '';
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -198,18 +199,18 @@ export function createGlobalSearchController({
           q: activeQuery,
           role: getRoleFilter(),
           limit: 30,
-          offset: loadedCount,
+          cursor: nextCursor,
           signal: controller.signal,
         });
         if (destroyed || !active || seq !== requestSeq || controller.signal.aborted) return;
         const results = Array.isArray(res?.results) ? res.results : [];
-        loadedCount += results.length;
+        nextCursor = typeof res?.next_cursor === 'string' ? res.next_cursor : null;
         const playerName = getPlayerName();
         for (const hit of results) {
           const node = renderGlobalSearchHit(hit, activeQuery, doc, { playerName, onSelect: onSelectHit });
           listEl.insertBefore(node, btn);
         }
-        if (res?.has_more === true && results.length > 0) {
+        if (res?.has_more === true && results.length > 0 && nextCursor) {
           btn.disabled = false;
           btn.textContent = '加载更多匹配';
         } else {
@@ -240,7 +241,7 @@ export function createGlobalSearchController({
     }
     const seq = requestSeq;
     activeQuery = query;
-    loadedCount = 0;
+    nextCursor = null;
     countEl.hidden = true;
     countEl.textContent = '';
     renderNotice('正在搜索全部会话…');
@@ -269,12 +270,12 @@ export function createGlobalSearchController({
           return;
         }
         const playerName = getPlayerName();
-        loadedCount = results.length;
+        nextCursor = typeof res?.next_cursor === 'string' ? res.next_cursor : null;
         const nodes = results.map((hit) => renderGlobalSearchHit(hit, query, doc, {
           playerName,
           onSelect: onSelectHit,
         }));
-        if (res?.has_more === true) nodes.push(createMoreButton(seq));
+        if (res?.has_more === true && nextCursor) nodes.push(createMoreButton(seq));
         listEl.replaceChildren(...nodes);
         listEl.scrollTop = 0;
       } catch (err) {
