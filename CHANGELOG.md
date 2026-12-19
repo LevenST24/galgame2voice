@@ -8,6 +8,9 @@ All notable changes to galgame2voice are documented here. The format follows
 ### Added
 - README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口。
 
+### Changed
+- 首页首次使用页现在明确说明配好一个对话模型即可开始聊天，并将「连接语音引擎」「选一个角色」标为可选（之后再配也行），不再让新用户误以为三步全部完成才能使用。
+
 ## [3.11.2] - 2026-12-20
 ### Added
 - 新增项目介绍网页 `site/index.html`（已发布在 https://levenst.tech/demos/g2v/）：页面带有声对话演示，澄川栞的日语配音逐句按回车播放，可回看记录。

@@ -351,15 +351,15 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     if (main()?.hasUserMessages) {
       heading.appendChild(btn('home-link home-existing', '查看已有对话 →', () => enter()));
     }
-    add(pane, heading, el('h1', 'home-first-title', keyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写' : '先做三件小事，就能开始聊天'));
+    add(pane, heading, el('h1', 'home-first-title', keyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写' : '配好一个对话模型，就能开始聊天'));
     const characters = actions.listCharacters?.() || [];
     const installed = characters.length > 0;
     // A character id the browser kept from an earlier install counts only once that character is installed here.
     const chosen = characters.some(p => p.id === main()?.settings?.voiceProfileId);
     const done = [chatOK(), status.engine?.state === 'ready' || isTextOnly(), chosen];
-    const labels = ['连接对话模型', '连接语音引擎', '选一个角色'];
-    const descriptions = ['让她能用文字回答你', '让她用自己的声音念出日语台词',
-      installed ? '从已安装的角色里挑一位' : '还没有角色，先导入一个角色包或新建音色'];
+    const labels = ['连接对话模型', '连接语音引擎（可选）', '选一个角色（可选）'];
+    const descriptions = ['让她能用文字回答你', '让她用声音念出日语台词，之后再配也行',
+      installed ? '从已安装的角色里挑一位，之后再选也行' : '还没有角色，之后再导入角色包或新建音色也行'];
     const stepsWrap = el('div', 'home-steps');
     labels.forEach((label, i) => {
       const row = el('div', `home-step${done[i] ? ' is-done' : ''}`);
