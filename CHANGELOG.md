@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 新增项目介绍网页 `site/index.html` 和发布到 GitHub Pages 的工作流：页面带有声对话演示（复用内置离线体验的立绘与日语配音，可点播、自动播放、回看记录），在仓库开启 Pages 之前不会发布。
+
 ### Fixed
 - 本机的模型服务（Ollama、LM Studio 等）没开，或者系统代理软件已经关掉时，发消息不再要等约 16 秒才提示：第一次连接被拒就直接说明原因。远程服务连不上时仍会自动重试（`#1654`）。
 - 语音引擎没开或者中途退出后，下一条回复的第一句不再多等约 3 秒才显示文字：引擎拒绝连接就直接只显示文字，不再重试（`#1655`）。
