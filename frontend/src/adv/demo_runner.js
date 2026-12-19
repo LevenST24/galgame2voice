@@ -10,6 +10,7 @@
 import { mountAdv } from './adv_app.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { streamAudioController } from '../audio_player.js';
+import { createLineFavoritesStore } from './line_favorites.js';
 
 export const DEMO_SCRIPT_URL = '/static/demo/script.json';
 
@@ -313,6 +314,10 @@ export function startOfflineDemo({
         saveSettings: (patch) => {
           Object.assign(demoSession.settings, patch);
         },
+        // The demo LOG never reaches real chats: no cross-session search, and favorites
+        // live in memory for this run only, so starring a demo line can't touch (or
+        // evict) the user's saved favorites in localStorage.
+        logOptions: { favoritesStore: createLineFavoritesStore(null), globalSearch: false },
         demoMode: {
           endMessage: '这就是 Galgame2Voice 的舞台演出',
           onReplay: replayDemo,

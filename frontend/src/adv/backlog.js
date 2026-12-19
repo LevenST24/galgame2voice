@@ -79,9 +79,7 @@ export function createBacklog(container, deps = {}) {
   globalBtn.setAttribute('data-log-filter', 'global');
   globalBtn.textContent = '跨会话';
   globalBtn.setAttribute('aria-pressed', 'false');
-  // The offline demo passes `globalSearch: false`: its LOG must never reach the
-  // user's real chat history through the cross-session search.
-  const globalSearchAllowed = deps.globalSearch !== false;
+  const globalSearchAllowed = deps.globalSearch !== false; // false in the offline demo: no real history
   if (globalSearchAllowed) toolsEl.appendChild(globalBtn);
 
   const exportScriptBtn = Object.assign(doc.createElement('button'), { type: 'button', className: 'log-chip', textContent: '导出剧本' });
