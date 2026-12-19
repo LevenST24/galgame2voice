@@ -493,3 +493,37 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
             assert "sovits_weights" not in manifest_meta
             assert "portrait" not in manifest_meta
             assert "audio" not in manifest_meta["emotions"]["gentle"]
+
+
+def test_export_single_asset_over_zip64_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A single asset larger than the ZIP64 limit (2 GiB in real archives) must export.
+
+    The limit is lowered so the test writes a few KiB instead of 2 GiB; ``zipfile``
+    reads the module-level constant both when opening and when closing an entry.
+    """
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 4096)
+    chars_dir = tmp_path / "characters"
+    pack_dir = _create_full_pack(chars_dir, "big_char", char_id="big_char", name="大文件角色", include_junk=False)
+    big_payload = os.urandom(3000) * 4  # 12,000 bytes, larger than the lowered limit
+    (pack_dir / "sovits.pth").write_bytes(big_payload)
+
+    profile = SimpleNamespace(
+        id=1,
+        name="大文件角色",
+        character_id="big_char",
+        gpt_weights_path=None,
+        sovits_weights_path=None,
+        ref_audio_path=None,
+        ref_text=None,
+        ref_lang="ja",
+        system_prompt=None,
+        description=None,
+        emotions=None,
+        default_emotion=None,
+    )
+    archive = cpe._build_export_zip_sync(profile, pack_dir, chars_dir, include_assets=True)
+    try:
+        with zipfile.ZipFile(archive.fileobj) as zf:
+            assert zf.read("sovits.pth") == big_payload
+    finally:
+        archive.fileobj.close()

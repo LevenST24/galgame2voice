@@ -299,9 +299,12 @@ def _build_export_zip_sync(
             f"角色包总大小超过导出上限（{total_uncompressed} 字节 > {max_bytes} 字节）"
         )
 
-    combined: list[tuple[str, bytes | Path]] = [
+    # Disk assets keep their known size: ``ZipFile.open(mode="w")`` decides up front
+    # whether an entry needs ZIP64 from ``ZipInfo.file_size``, so a single asset over
+    # 2 GiB written with ``file_size == 0`` fails with "File size too large".
+    combined: list[tuple[str, bytes | tuple[Path, int]]] = [
         *[(name, data) for name, data in virtual_entries],
-        *[(arcname, path) for arcname, path, _size in asset_entries],
+        *[(arcname, (path, size)) for arcname, path, size in asset_entries],
     ]
     combined.sort(key=lambda item: item[0])
 
@@ -317,7 +320,9 @@ def _build_export_zip_sync(
                         raise CharacterExportTooLargeError("角色包总大小超过导出上限")
                     zf.writestr(zinfo, payload)
                 else:
-                    with payload.open("rb") as src, zf.open(zinfo, mode="w") as dst:
+                    path, size = payload
+                    zinfo.file_size = size
+                    with path.open("rb") as src, zf.open(zinfo, mode="w") as dst:
                         while True:
                             chunk = src.read(EXPORT_READ_CHUNK_BYTES)
                             if not chunk:
