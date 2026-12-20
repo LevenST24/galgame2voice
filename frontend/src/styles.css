@@ -560,6 +560,16 @@ a.btn { text-decoration: none; }
 .memory-empty { padding: 12px 14px; background: var(--panel); border: 1px dashed var(--line-2); font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
 .settings-error { color: var(--danger); background: var(--danger-soft); padding: 12px 14px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 
+.pack-check-panel { gap: 10px; }
+.pack-check-ok { margin: 0; font-size: 13px; font-weight: 600; color: var(--ok, #6ee7b7); }
+.pack-check-section { display: flex; flex-direction: column; gap: 6px; }
+.pack-check-heading { font-size: 12.5px; font-weight: 700; }
+.pack-check-heading-error { color: var(--danger); }
+.pack-check-heading-warning { color: var(--warn, #fbbf24); }
+.pack-check-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.65; color: var(--text-2); }
+.pack-check-item { overflow-wrap: anywhere; }
+.pack-check-path { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 11px; color: var(--text-3); background: var(--panel-soft); border: 1px solid var(--line); }
+
 .settings-advanced { border-top: 1px solid var(--line); }
 .settings-advanced > summary { padding: 16px 0; cursor: pointer; color: var(--text-2); font-size: 13px; font-weight: 600; }
 .settings-advanced > summary:focus-visible { border-radius: 10px; }

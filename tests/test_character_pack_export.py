@@ -471,20 +471,31 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
 
-        # 1. include_assets=true: strips host paths, keeps relative ref.wav, normalizes Manifest.json -> manifest.json
+        # 1. include_assets=true: pre-export check blocks this pack with 422 because
+        #    gpt_weights and emotions.happy.audio point outside the pack directory (not in pack).
         r_full = await client.get(f"/api/characters/{cid}/export")
-        assert r_full.status_code == 200, r_full.text
-        with zipfile.ZipFile(io.BytesIO(r_full.content)) as zf:
-            names = zf.namelist()
-            assert names.count("manifest.json") == 1
-            assert "Manifest.json" not in names
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            assert "gpt_weights" not in manifest
-            assert manifest.get("portrait") == {}
-            assert "audio" not in manifest["emotions"]["happy"]
-            assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
+        assert r_full.status_code == 422, r_full.text
+        err_codes = {item["code"] for item in r_full.json()["detail"]["issues"] if item["severity"] == "error"}
+        assert {"weight_missing", "emotion_audio_missing"} <= err_codes
 
-        # 2. include_assets=false: strips all asset refs cleanly
+        # Low-level archive builder still strips host paths and normalizes Manifest.json -> manifest.json.
+        async with get_db() as conn:
+            prof = await crud.get_voice_profile(conn, cid)
+        archive = cpe._build_export_zip_sync(prof, pack_dir, root / "characters", include_assets=True)
+        try:
+            with zipfile.ZipFile(archive.fileobj) as zf:
+                names = zf.namelist()
+                assert names.count("manifest.json") == 1
+                assert "Manifest.json" not in names
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                assert "gpt_weights" not in manifest
+                assert manifest.get("portrait") == {}
+                assert "audio" not in manifest["emotions"]["happy"]
+                assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
+        finally:
+            archive.fileobj.close()
+
+        # 2. include_assets=false: skips resource existence checks and strips all asset refs cleanly
         r_meta = await client.get(f"/api/characters/{cid}/export", params={"include_assets": "false"})
         assert r_meta.status_code == 200, r_meta.text
         with zipfile.ZipFile(io.BytesIO(r_meta.content)) as zf:

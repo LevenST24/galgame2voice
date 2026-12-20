@@ -121,8 +121,9 @@ test('导出角色包 button disables during fetch, prevents double-click, sends
   assert.equal(btn.textContent, '导出角色包');
   assert.equal(btn.disabled, false);
 
-  // First click starts download and disables button
+  // First click runs pre-export check, then starts download and disables button
   btn.click();
+  await settle();
   const busyBtn = bodyEl.querySelector('[data-behavior-action="export-pack"]');
   assert.equal(busyBtn.disabled, true);
   assert.equal(busyBtn.textContent, '导出中…');
@@ -222,7 +223,12 @@ async function setupDirtyPack(t, { writable = true } = {}) {
     characterId: 9,
     writable,
     requestJson: async (url, init = {}) => {
-      requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      const urlStr = String(url);
+      if (urlStr.endsWith('/check')) {
+        order.push('GET check');
+        return { character_id: 9, ok: true, errors: 0, warnings: 0, issues: [] };
+      }
+      requests.push({ url: urlStr, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
       order.push(`${init.method || 'GET'} behavior`);
       const config = init.body ? JSON.parse(init.body) : { version: '1.0', base_turn_points: 1 };
       return { character_id: 9, character_name: '澄川 栞', source: 'pack', has_pack_folder: true, writable, validation_warning: null, config };
@@ -261,12 +267,12 @@ test('导出角色包 with unsaved edits asks first instead of silently exportin
   assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '3');
 });
 
-test('保存并导出 saves the edits before requesting the character pack', async (t) => {
+test('保存并导出 saves the edits before checking and requesting the character pack', async (t) => {
   const h = await setupDirtyPack(t);
   h.bodyEl.querySelector('[data-behavior-action="export-pack-save"]').click();
   await settle();
   await settle();
-  assert.deepEqual(h.order, ['GET behavior', 'PUT behavior', 'GET export']);
+  assert.deepEqual(h.order, ['GET behavior', 'PUT behavior', 'GET check', 'GET export']);
   assert.equal(h.requests.at(-1).body.base_turn_points, 3, 'the saved config carries the unsaved edit');
   assert.equal(h.fetchCalls.length, 1);
   assert.equal(h.fetchCalls[0].url, '/api/characters/9/export');
@@ -278,7 +284,7 @@ test('导出上次保存版本 exports without saving and keeps the edits as a d
   h.bodyEl.querySelector('[data-behavior-action="export-pack-saved"]').click();
   await settle();
   await settle();
-  assert.deepEqual(h.order, ['GET behavior', 'GET export']);
+  assert.deepEqual(h.order, ['GET behavior', 'GET check', 'GET export']);
   assert.equal(h.bodyEl.querySelector('[data-behavior-field="base_turn_points"]').value, '3');
   // Still unsaved: the next export asks again.
   h.bodyEl.querySelector('[data-behavior-action="export-pack"]').click();
