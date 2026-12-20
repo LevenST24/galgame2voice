@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from pathlib import Path
 import struct
+from typing import Any
 
 import pytest
 
@@ -14,9 +16,12 @@ from scripts.capture_visual_scenes import (
     DEFAULT_OUTPUT_DIR,
     FORBIDDEN_PORTS,
     LAYOUT_TOLERANCE_PX,
+    SCALED_SCENES,
+    SCALED_VIEWPORTS,
     SCENE_LAYOUT_RULES,
     SCENES,
     VIEWPORTS,
+    _capture_viewports,
     allocate_ephemeral_ports,
     build_capture_plan,
     create_synthetic_character,
@@ -26,6 +31,7 @@ from scripts.capture_visual_scenes import (
     resolve_output_dir,
     summarize_layout_audit,
     validate_port,
+    viewports_for_scene,
     write_capture_manifest,
     write_synthetic_png,
 )
@@ -85,18 +91,41 @@ def test_capture_plan_output_paths_and_port_guards(tmp_path: Path) -> None:
         ("narrow_900x700", 900, 700),
         ("portrait_390x844", 390, 844),
     )
+    assert SCALED_SCENES == ("title", "stage", "settings")
+    assert SCALED_VIEWPORTS == (
+        ("1920x1080@125%", 1536, 864, 1.25),
+        ("1920x1080@150%", 1280, 720, 1.5),
+        ("1366x768@125%", 1093, 614, 1.25),
+    )
     out_dir = tmp_path / "captures"
     plan = build_capture_plan(out_dir)
-    assert len(plan) == 24
-    assert {(item["viewport_id"], item["scene"]) for item in plan} == {
-        (vp[0], scene) for vp in VIEWPORTS for scene in SCENES
+    assert len(plan) == 33
+    expected_pairs = {(vp[0], scene) for vp in VIEWPORTS for scene in SCENES} | {
+        (vp[0], scene) for vp in SCALED_VIEWPORTS for scene in SCALED_SCENES
     }
+    assert {(item["viewport_id"], item["scene"]) for item in plan} == expected_pairs
+    scaled_ids = {vp[0] for vp in SCALED_VIEWPORTS}
+    for non_scaled_scene in ("log", "loading", "error"):
+        assert not any(
+            item["scene"] == non_scaled_scene and item["viewport_id"] in scaled_ids
+            for item in plan
+        )
+    expected_scales = {vp[0]: 1.0 for vp in VIEWPORTS} | {vp[0]: vp[3] for vp in SCALED_VIEWPORTS}
     for item in plan:
+        assert item["device_scale_factor"] == expected_scales[item["viewport_id"]]
         assert item["path"] == out_dir / item["viewport_id"] / f"{item['scene']}.png"
+    assert [vp[0] for vp in viewports_for_scene("title")] == [vp[0] for vp in VIEWPORTS] + [vp[0] for vp in SCALED_VIEWPORTS]
+    assert [vp[0] for vp in viewports_for_scene("log")] == [vp[0] for vp in VIEWPORTS]
     with pytest.raises(ValueError, match="scene"):
         build_capture_plan(out_dir, scenes=("stage", "nonexistent"))
     with pytest.raises(ValueError, match="viewport"):
         build_capture_plan(out_dir, viewports=(("unknown_vp", 800, 600),))
+    with pytest.raises(ValueError, match="viewport"):
+        build_capture_plan(out_dir, scaled_viewports=(("1920x1080@125%", 1536, 864, 0),))
+    with pytest.raises(ValueError, match="viewport"):
+        build_capture_plan(out_dir, scaled_viewports=(("1920x1080@125%", 1536, 864, -1.25),))
+    with pytest.raises(ValueError, match="viewport"):
+        build_capture_plan(out_dir, scaled_viewports=(("1920x1080@125%", 1536, 864, True),))  # type: ignore[arg-type]
     assert DEFAULT_OUTPUT_DIR.parts[0] == ".local"
     resolved_default = resolve_output_dir(DEFAULT_OUTPUT_DIR, project_root=tmp_path)
     assert resolved_default == (tmp_path / ".local" / "visual-captures").resolve()
@@ -195,6 +224,95 @@ def _healthy_metrics(scene: str, width: int, height: int) -> dict[str, object]:
 def test_evaluate_scene_layout_metrics_passes_healthy_layouts(vp_id: str, width: int, height: int, scene: str) -> None:
     metrics = _healthy_metrics(scene, width, height)
     assert evaluate_scene_layout_metrics(scene, (width, height), metrics) == [], f"{vp_id}/{scene}"
+
+
+@pytest.mark.parametrize(("vp_id", "width", "height", "scale"), SCALED_VIEWPORTS)
+@pytest.mark.parametrize("scene", SCALED_SCENES)
+def test_evaluate_scene_layout_metrics_passes_healthy_scaled_layouts(
+    vp_id: str, width: int, height: int, scale: float, scene: str
+) -> None:
+    metrics = _healthy_metrics(scene, width, height)
+    metrics["viewport"]["device_pixel_ratio"] = scale  # type: ignore[index]
+    assert evaluate_scene_layout_metrics(scene, (width, height), metrics) == [], f"{vp_id}/{scene}"
+
+
+def test_capture_viewports_sends_device_scale_factor_and_limits_scaled_scenes(tmp_path: Path) -> None:
+    tiny_png = tmp_path / "tiny.png"
+    write_synthetic_png(tiny_png, 2, 2, [(0, 0, 2, 2, (10, 20, 30, 255))])
+    tiny_b64 = base64.b64encode(tiny_png.read_bytes()).decode("ascii")
+
+    class FakeCdpClient:
+        def __init__(self, scene: str) -> None:
+            self.scene = scene
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+            self.current_size = (1920, 1080)
+            self.current_scale = 1.0
+
+        def send_command(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append((method, dict(params)))
+            if method == "Emulation.setDeviceMetricsOverride":
+                self.current_size = (int(params["width"]), int(params["height"]))
+                self.current_scale = float(params["deviceScaleFactor"])
+                return {}
+            if method == "Page.captureScreenshot":
+                return {"data": tiny_b64}
+            if method == "Runtime.evaluate":
+                expr = str(params.get("expression", ""))
+                if "scroll_width" in expr:
+                    m = _healthy_metrics(self.scene, self.current_size[0], self.current_size[1])
+                    m["viewport"]["device_pixel_ratio"] = self.current_scale  # type: ignore[index]
+                    return {"result": {"value": m}}
+                return {"result": {"value": None}}
+            raise AssertionError(f"Unexpected CDP method: {method}")
+
+    title_client = FakeCdpClient("title")
+    title_audits: list[dict[str, Any]] = []
+    _capture_viewports(title_client, "title", tmp_path, title_audits)
+    title_metrics_calls = [
+        (p["width"], p["height"], p["deviceScaleFactor"], p["mobile"])
+        for m, p in title_client.calls
+        if m == "Emulation.setDeviceMetricsOverride"
+    ]
+    assert title_metrics_calls == [
+        (1920, 1080, 1.0, False),
+        (1366, 768, 1.0, False),
+        (900, 700, 1.0, False),
+        (390, 844, 1.0, True),
+        (1536, 864, 1.25, False),
+        (1280, 720, 1.5, False),
+        (1093, 614, 1.25, False),
+        (1920, 1080, 1, False),
+    ]
+    assert len(title_audits) == 7
+    assert [(a["viewport_id"], a["device_scale_factor"]) for a in title_audits] == [
+        ("1920x1080", 1.0),
+        ("1366x768", 1.0),
+        ("narrow_900x700", 1.0),
+        ("portrait_390x844", 1.0),
+        ("1920x1080@125%", 1.25),
+        ("1920x1080@150%", 1.5),
+        ("1366x768@125%", 1.25),
+    ]
+    for a in title_audits:
+        assert (tmp_path / a["viewport_id"] / "title.png").is_file()
+
+    log_client = FakeCdpClient("log")
+    log_audits: list[dict[str, Any]] = []
+    _capture_viewports(log_client, "log", tmp_path, log_audits)
+    log_metrics_calls = [
+        (p["width"], p["height"], p["deviceScaleFactor"], p["mobile"])
+        for m, p in log_client.calls
+        if m == "Emulation.setDeviceMetricsOverride"
+    ]
+    assert log_metrics_calls == [
+        (1920, 1080, 1.0, False),
+        (1366, 768, 1.0, False),
+        (900, 700, 1.0, False),
+        (390, 844, 1.0, True),
+        (1920, 1080, 1, False),
+    ]
+    assert len(log_audits) == 4
+    assert all("@" not in a["viewport_id"] for a in log_audits)
 
 
 def test_evaluate_scene_layout_metrics_detects_horizontal_overflow_and_respects_tolerance() -> None:
@@ -335,5 +453,25 @@ def test_fail_on_layout_issues_cli_exit_behavior_and_manifest(
     plan = build_capture_plan(tmp_path / "standalone")
     written = write_capture_manifest(tmp_path / "standalone", plan, clean_audit)
     assert written["layout_audit"]["passed"] is True
-    assert len(written["captures"]) == 24
+    assert len(written["captures"]) == 33
+    assert len(written["viewports"]) == 7
+    vp_by_id = {v["id"]: v for v in written["viewports"]}
+    for vp_id, w, h in VIEWPORTS:
+        assert vp_by_id[vp_id] == {
+            "id": vp_id,
+            "width": w,
+            "height": h,
+            "device_scale_factor": 1.0,
+            "scenes": list(SCENES),
+        }
+    for vp_id, w, h, scale in SCALED_VIEWPORTS:
+        assert vp_by_id[vp_id] == {
+            "id": vp_id,
+            "width": w,
+            "height": h,
+            "device_scale_factor": scale,
+            "scenes": ["title", "stage", "settings"],
+        }
+    expected_scales = {vp[0]: 1.0 for vp in VIEWPORTS} | {vp[0]: vp[3] for vp in SCALED_VIEWPORTS}
+    assert all(c["device_scale_factor"] == expected_scales[c["viewport_id"]] for c in written["captures"])
 

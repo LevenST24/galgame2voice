@@ -12,6 +12,7 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ### Changed
 - 跨会话搜索更快（不改数据库结构、不新增索引表）：查询前先用可兼容 JSON 转义的文本预筛选排除不可能命中的行，将 `lines_json` 改为单次 `json_tree` 解析（正常路径省略 `json_valid`，遇到损坏 JSON 时自动回退重试），不含英文字母的查询改用 `instr`，首页通过 `WITH matched AS MATERIALIZED` 一次扫描同时完成计数与分页并消除翻过末尾页的第二次 `COUNT(*)`。本机（Windows 11 / Python 3.14.4 / SQLite 3.50.4，5 万条消息、2.5 万条带 `lines_json`、31.74 MB 数据库）7 次测量中位数：首页耗时从 239.92–298.46 ms 降至 50.09–71.72 ms（快 3.35×–5.47×），仅 `lines_json` 元数据误命中场景从 282.34 ms 降至 150.22 ms（快 1.88×），`offset` 越界场景从 536.73 ms 降至 42.86 ms（快 12.52×）。
+- 浏览器视觉采集脚本 `scripts/capture_visual_scenes.py`（T12）新增 125% / 150% 系统缩放视口（`1920x1080@125%`、`1920x1080@150%`、`1366x768@125%`），仅对首页、舞台和设置窗口采集（总计 33 张图），将 `deviceScaleFactor` 实际传给 CDP 并在采集清单与 DOM 探测中记录缩放比例，同时补充设置窗口真实页脚 `#globalModal > .modal > .modal-foot` 可见性与按钮防遮挡审计；全部 33 项审计与 9 张缩放截图人工检查通过。
 - 语音引擎刚启动后的第一句更快：程序启动和打开会话时的后台预热改用带汉字的短句「一緒にね。」，让引擎提前加载分语言用的模型和词频表。本机（RTX 4060 Laptop + GPT-SoVITS v2ProPlus 半精度）12 次冷启动对照：预热后第一句比热态多等的时间，中位数从约 0.96 秒降到约 0.53 秒；预热本身在后台多花约 0.58 秒。
 
 ### Fixed
