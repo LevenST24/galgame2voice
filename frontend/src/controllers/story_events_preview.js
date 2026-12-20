@@ -37,15 +37,16 @@ function makeStatusPill(doc, tag, text, variant = '') {
  * @returns {Array<{ id: string, label: string }>}
  */
 function listOnceEvents(config) {
-  if (!Array.isArray(config?.story_events)) return [];
+  if (!config || !Array.isArray(config.story_events)) return [];
+  const built = buildGuidedPayload(config);
   /** @type {Array<{ id: string, label: string }>} */
   const out = [];
-  config.story_events.forEach((ev, idx) => {
-    if (!ev || ev.once === false) return;
-    const id = typeof ev.id === 'string' && ev.id.trim() ? ev.id.trim() : `event_${idx + 1}`;
-    const title = typeof ev.title === 'string' && ev.title.trim() ? ev.title.trim() : id;
+  for (const ev of built.story_events) {
+    if (!ev || ev.once === false) continue;
+    const id = ev.id;
+    const title = ev.title || id;
     out.push({ id, label: title === id ? id : `${title} (${id})` });
-  });
+  }
   return out;
 }
 

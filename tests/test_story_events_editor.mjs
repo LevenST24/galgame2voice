@@ -341,6 +341,199 @@ test('story preview sends unsaved draft, shows triggered choices and reasons, su
   );
 });
 
+test('unnamed once event preview checkbox uses buildGuidedPayload id allocation, stays aligned on reorder, and avoids colliding with event_1', async (t) => {
+  const events = [
+    {
+      id: 'intro',
+      title: '开场',
+      min_level: 5,
+      keywords: [],
+      scene: null,
+      prompt_hint: '高好感开场',
+      once: true,
+    },
+    {
+      id: '',
+      title: '无名一次性事件',
+      min_level: 1,
+      keywords: [],
+      scene: null,
+      prompt_hint: '第一次触发',
+      once: true,
+    },
+  ];
+
+  const simulateBackendPreview = (body) => {
+    const seen = new Set(body.seen_event_ids || []);
+    let triggered = null;
+    const checks = [];
+    for (const ev of body.config.story_events) {
+      if (triggered) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'not_reached', message: '前面已命中' });
+        continue;
+      }
+      if (ev.once !== false && seen.has(ev.id)) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'once_seen', message: '该一次性事件已在已触发列表中' });
+        continue;
+      }
+      if (body.level < ev.min_level) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'level_low', message: '好感等级不足' });
+        continue;
+      }
+      triggered = { id: ev.id, title: ev.title, prompt_hint: ev.prompt_hint, choices: ev.choices || [] };
+      checks.push({ id: ev.id, title: ev.title, triggered: true, reason: 'triggered', message: '满足全部条件，已触发' });
+    }
+    return { triggered, checks };
+  };
+
+  const h = setup(t, {
+    events,
+    requestImpl: async (url, options = {}) => {
+      if (url.endsWith('/behavior/story-preview')) {
+        return simulateBackendPreview(JSON.parse(options.body));
+      }
+      return {
+        character_id: 10,
+        character_name: '爱丽丝',
+        is_builtin: false,
+        source: 'pack',
+        has_pack_folder: true,
+        writable: true,
+        validation_warning: null,
+        config: sampleBehavior(structuredClone(events)),
+      };
+    },
+  });
+
+  await h.ctl.load();
+  await settle();
+
+  const findCheckboxByLabel = (needle) => {
+    const labels = h.bodyEl.querySelector('[data-story-preview-seen-wrap]').querySelectorAll('label');
+    const matched = labels.find((lb) => textOf(lb).includes(needle));
+    return matched?.querySelector('input') || null;
+  };
+
+  const unnamedCb = findCheckboxByLabel('无名一次性事件');
+  assert.ok(unnamedCb, 'unnamed once event must appear in preview checklist');
+  assert.equal(unnamedCb.getAttribute('data-story-preview-seen'), 'event_1');
+
+  unnamedCb.checked = true;
+  unnamedCb.dispatchEvent({ type: 'change' });
+  h.bodyEl.querySelector('[data-story-preview-action="run"]').click();
+  await settle();
+
+  let previewCalls = h.calls.filter((c) => c.url.endsWith('/behavior/story-preview'));
+  assert.equal(previewCalls.length, 1);
+  assert.equal(previewCalls[0].body.config.story_events[1].id, 'event_1');
+  assert.deepEqual(previewCalls[0].body.seen_event_ids, [previewCalls[0].body.config.story_events[1].id]);
+  let checksLi = h.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(checksLi[1].getAttribute('data-story-preview-reason'), 'once_seen');
+
+  // Reorder: move unnamed event (card 1) up to index 0
+  const cards = h.bodyEl.querySelectorAll('[data-behavior-rule="event"]');
+  cards[1].querySelector('[data-behavior-action="move-event-up"]').click();
+
+  const unnamedCbAfterMove = findCheckboxByLabel('无名一次性事件');
+  assert.ok(unnamedCbAfterMove, 'unnamed once event must remain in preview checklist after move');
+  assert.equal(unnamedCbAfterMove.getAttribute('data-story-preview-seen'), 'event_1');
+  assert.equal(unnamedCbAfterMove.checked, true);
+
+  h.bodyEl.querySelector('[data-story-preview-action="run"]').click();
+  await settle();
+
+  previewCalls = h.calls.filter((c) => c.url.endsWith('/behavior/story-preview'));
+  assert.equal(previewCalls.length, 2);
+  assert.equal(previewCalls[1].body.config.story_events[0].id, 'event_1');
+  assert.deepEqual(previewCalls[1].body.seen_event_ids, [previewCalls[1].body.config.story_events[0].id]);
+  checksLi = h.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(checksLi[0].getAttribute('data-story-preview-reason'), 'once_seen');
+
+  // Collision check: index 0 unnamed, index 1 explicitly 'event_1' -> index 0 gets 'event_2'
+  const h2 = setup(t, {
+    events: [
+      { id: '', title: '无名在前', min_level: 1, keywords: [], scene: null, prompt_hint: '前', once: true },
+      { id: 'event_1', title: '已有编号', min_level: 2, keywords: [], scene: null, prompt_hint: '后', once: true },
+    ],
+  });
+  await h2.ctl.load();
+  await settle();
+  const labels2 = h2.bodyEl.querySelector('[data-story-preview-seen-wrap]').querySelectorAll('label');
+  const firstCb2 = labels2.find((lb) => textOf(lb).includes('无名在前'))?.querySelector('input');
+  assert.ok(firstCb2);
+  assert.equal(firstCb2.getAttribute('data-story-preview-seen'), 'event_2');
+});
+
+test('validation rejects 33 story events at section level and 129-char scene on card', async (t) => {
+  // Sub-case 1: 33 events
+  const thirtyThree = Array.from({ length: 33 }, (_, i) => ({
+    id: `ev_${i}`,
+    title: `事件${i}`,
+    min_level: 1,
+    keywords: [],
+    scene: null,
+    prompt_hint: `提示${i}`,
+    once: true,
+  }));
+  const h1 = setup(t, { events: thirtyThree });
+  await h1.ctl.load();
+  await settle();
+
+  const section = h1.bodyEl.querySelector('[data-story-events-section]');
+  const sectionErr = h1.bodyEl.querySelector('[data-story-section-errors]');
+  const badge1 = h1.bodyEl.querySelector('[data-story-validation-summary]');
+  assert.ok(section, 'story events section must expose data-story-events-section');
+  assert.ok(sectionErr, 'story events section must expose data-story-section-errors');
+  assert.equal(sectionErr.classList.contains('hidden'), false);
+  assert.match(sectionErr.textContent, /32/);
+  assert.match(sectionErr.textContent, /33/);
+  assert.equal(section.getAttribute('data-story-invalid'), 'true');
+  assert.match(textOf(badge1), /还剩 1 处要改/);
+
+  let focusedSection = null;
+  section.focus = () => { focusedSection = section; };
+  h1.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  assert.equal(h1.calls.some((c) => c.method === 'PUT'), false);
+  assert.match(h1.bodyEl.querySelector('[data-behavior-error]').textContent, /32/);
+  assert.equal(focusedSection, section);
+
+  // Removing one card drops count to 32 and clears section error
+  h1.bodyEl.querySelector('[data-behavior-action="remove-event"]').click();
+  const sectionAfter = h1.bodyEl.querySelector('[data-story-events-section]');
+  const sectionErrAfter = h1.bodyEl.querySelector('[data-story-section-errors]');
+  assert.equal(sectionErrAfter.classList.contains('hidden'), true);
+  assert.equal(sectionAfter.getAttribute('data-story-invalid'), null);
+  assert.equal(h1.bodyEl.querySelector('[data-story-validation-summary]').hidden, true);
+
+  // Sub-case 2: 129-char scene on card 0
+  const h2 = setup(t);
+  await h2.ctl.load();
+  await settle();
+  const cards = () => h2.bodyEl.querySelectorAll('[data-behavior-rule="event"]');
+  const scene0 = cards()[0].querySelector('[data-rule-field="scene"]');
+  scene0.value = 'a'.repeat(129);
+  scene0.dispatchEvent({ type: 'input' });
+
+  assert.match(cards()[0].querySelector('[data-story-card-errors]').textContent, /128/);
+  assert.match(cards()[0].querySelector('[data-story-card-errors]').textContent, /场景/);
+  assert.equal(cards()[0].getAttribute('data-story-invalid'), 'true');
+  assert.match(textOf(h2.bodyEl.querySelector('[data-story-validation-summary]')), /还剩 1 处要改/);
+
+  let focusedCard = null;
+  cards()[0].focus = () => { focusedCard = cards()[0]; };
+  h2.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  assert.equal(h2.calls.some((c) => c.method === 'PUT'), false);
+  assert.equal(focusedCard, cards()[0]);
+
+  scene0.value = 'a'.repeat(128);
+  scene0.dispatchEvent({ type: 'input' });
+  assert.equal(cards()[0].querySelector('[data-story-card-errors]').classList.contains('hidden'), true);
+  assert.equal(cards()[0].getAttribute('data-story-invalid'), null);
+  assert.equal(h2.bodyEl.querySelector('[data-story-validation-summary]').hidden, true);
+});
+
 test('story_events_editor.js and story_events_preview.js exist and stay under 600 LOC, behavior_sections.js shrinks', () => {
   const editorPath = new URL('../frontend/src/controllers/story_events_editor.js', import.meta.url);
   const previewPath = new URL('../frontend/src/controllers/story_events_preview.js', import.meta.url);

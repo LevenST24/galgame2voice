@@ -452,3 +452,44 @@ async def test_put_reordered_events_with_and_without_max_level_validates_on_disk
     assert loaded_cfg.story_events[0].max_level == 4
     assert loaded_cfg.story_events[1].max_level is None
     assert loaded_cfg.story_events[0].choices == ["看烟花", "去摊位"]
+
+
+@pytest.mark.asyncio
+async def test_story_preview_unnamed_once_event_allocated_id_matches_once_seen(api_env) -> None:
+    """Matches buildGuidedPayload output when event 0 is 'intro' and event 1 was unnamed (-> 'event_1')."""
+    draft = _sample_events_config([
+        {
+            "id": "intro",
+            "title": "开场",
+            "min_level": 5,
+            "keywords": [],
+            "scene": None,
+            "prompt_hint": "高好感开场",
+            "once": True,
+        },
+        {
+            "id": "event_1",
+            "title": "无名一次性事件",
+            "min_level": 1,
+            "keywords": [],
+            "scene": None,
+            "prompt_hint": "第一次触发",
+            "once": True,
+        },
+    ])
+    resp = await api_env.client.post(
+        PREVIEW_URL.format(cid=1),
+        json={
+            "config": draft,
+            "level": 2,
+            "message": "你好",
+            "scene": None,
+            "seen_event_ids": ["event_1"],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["triggered"] is None
+    assert data["checks"][1]["id"] == "event_1"
+    assert data["checks"][1]["reason"] == "once_seen"
+    assert data["checks"][1]["triggered"] is False
