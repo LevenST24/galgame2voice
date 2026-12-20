@@ -4,53 +4,31 @@
 // while preserving untouched config fields (negative_keywords, relationship_stages, custom_stages, milestones).
 import { requestJson as defaultRequestJson } from '../request.js';
 import {
-  BEHAVIOR_EMOTION_OPTIONS,
-  BEHAVIOR_SOURCE_META,
-  MAX_BEHAVIOR_JSON_BYTES,
-  RESET_CONFIRM_MS,
-  UNBOUND_CHARACTER_HINT,
-  UNSUPPORTED_BEHAVIOR_API_HINT,
-  buildGuidedPayload,
-  extractErrorDetail,
-  formatKeywordList,
-  formatStoryEventChoices,
-  isPlainObject,
-  nextUniqueId,
-  normalizeCharacterId,
-  normalizeDraftConfig,
-  parseBehaviorJsonDraft,
-  parseKeywordList,
-  parseStoryEventChoices,
-  safeBehaviorFilename,
-  validateBehaviorDraft,
+  BEHAVIOR_EMOTION_OPTIONS, BEHAVIOR_SOURCE_META, MAX_BEHAVIOR_JSON_BYTES,
+  RESET_CONFIRM_MS, UNBOUND_CHARACTER_HINT, UNSUPPORTED_BEHAVIOR_API_HINT,
+  buildGuidedPayload, extractErrorDetail, formatKeywordList, formatStoryEventChoices,
+  isPlainObject, nextUniqueId, normalizeCharacterId, normalizeDraftConfig,
+  parseBehaviorJsonDraft, parseKeywordList, parseStoryEventChoices,
+  safeBehaviorFilename, validateBehaviorDraft, validateStoryEvents,
 } from './behavior_schema.js';
 import {
-  createBehaviorFormHelpers,
-  renderBasicSection,
-  renderEasterEggsSection,
-  renderPositiveSection,
-  renderStoryEventsSection,
+  createBehaviorFormHelpers, renderBasicSection,
+  renderEasterEggsSection, renderPositiveSection,
 } from './behavior_sections.js';
-import { parseContentDispositionFilename, renderExportPackPrompt, renderLightPackOption, safePackFilename } from './behavior_pack_export.js';
 import {
-  createPackCheckController,
-  renderPackCheckPanel,
-} from './pack_check.js';
+  focusFirstInvalidStoryCard, renderStoryEventsSection,
+  renderStoryValidationBadge, updateStoryValidationBadge,
+} from './story_events_editor.js';
+import { createStoryPreviewController } from './story_events_preview.js';
+import { parseContentDispositionFilename, renderExportPackPrompt, renderLightPackOption, safePackFilename } from './behavior_pack_export.js';
+import { createPackCheckController, renderPackCheckPanel } from './pack_check.js';
 
 export {
-  BEHAVIOR_EMOTION_OPTIONS,
-  BEHAVIOR_SOURCE_META,
-  MAX_BEHAVIOR_JSON_BYTES,
-  UNBOUND_CHARACTER_HINT,
-  UNSUPPORTED_BEHAVIOR_API_HINT,
-  formatKeywordList,
-  formatStoryEventChoices,
-  nextUniqueId,
-  parseKeywordList,
-  parseStoryEventChoices,
-  parseContentDispositionFilename,
-  safeBehaviorFilename,
-  safePackFilename,
+  BEHAVIOR_EMOTION_OPTIONS, BEHAVIOR_SOURCE_META, MAX_BEHAVIOR_JSON_BYTES,
+  UNBOUND_CHARACTER_HINT, UNSUPPORTED_BEHAVIOR_API_HINT,
+  formatKeywordList, formatStoryEventChoices, nextUniqueId,
+  parseKeywordList, parseStoryEventChoices, parseContentDispositionFilename,
+  safeBehaviorFilename, safePackFilename,
 };
 
 /**
@@ -101,18 +79,23 @@ export function createBehaviorSettings({
   let resetConfirmTimer = null;
   /** @type {HTMLElement | null} */
   let errorEl = null;
+  /** @type {HTMLElement | null} */
+  let storyValidationBadgeEl = null;
+  /** @type {Array<{ index: number, field: string, message: string }>} */
+  let latestStoryIssues = [];
 
-  const packCheck = createPackCheckController({
+  const storyPreview = createStoryPreviewController({
     doc,
     requestJson,
-    fetchImpl,
-    showToast,
+    getContext: () => ({ characterId: loadedCharacterId, draftConfig, busy, disposed, generation: loadGeneration }),
+  });
+
+  const packCheck = createPackCheckController({
+    doc, requestJson, fetchImpl, showToast,
     getContext: () => ({
       characterId: loadedCharacterId,
       characterName: characterName || getCharacterName?.() || '',
-      busy,
-      disposed,
-      generation: loadGeneration,
+      busy, disposed, generation: loadGeneration,
     }),
     setBusy: (value) => { busy = value; },
     setController: (ctrl) => { loadController = ctrl; },
@@ -134,6 +117,7 @@ export function createBehaviorSettings({
   function resetInFlight({ rerender = true } = {}) {
     const wasBusy = busy || packCheck.isActive();
     busy = false;
+    storyPreview.abort();
     packCheck.resetFlags();
     disarmResetConfirm();
     loadGeneration += 1;
@@ -202,7 +186,7 @@ export function createBehaviorSettings({
 
   /**
    * Builds the current draft BehaviorConfig from either JSON mode or guided mode.
-   * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string }}
+   * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string, issues?: import('./behavior_schema.js').StoryEventIssue[] }}
    */
   function buildDraftConfig() {
     if (!draftConfig) return { ok: false, error: '当前没有可导出的行为配置。' };
@@ -321,6 +305,7 @@ export function createBehaviorSettings({
     const built = buildDraftConfig();
     if (!built.ok) {
       setError(built.error);
+      if (!jsonMode) focusFirstInvalidStoryCard(bodyEl, built.issues);
       return;
     }
     const payload = built.config;
@@ -478,6 +463,8 @@ export function createBehaviorSettings({
     container.appendChild(errNode);
 
     if (jsonMode) {
+      storyValidationBadgeEl = null;
+      latestStoryIssues = [];
       const jsonCard = doc.createElement('div');
       jsonCard.className = 'rel-card';
       const ta = helpers.makeTextarea(jsonDraftText, {
@@ -493,10 +480,14 @@ export function createBehaviorSettings({
       ));
       container.appendChild(jsonCard);
     } else {
+      latestStoryIssues = validateStoryEvents(draftConfig.story_events);
       container.appendChild(renderBasicSection(draftConfig, helpers));
       container.appendChild(renderPositiveSection(draftConfig, helpers));
       container.appendChild(renderEasterEggsSection(draftConfig, helpers));
-      container.appendChild(renderStoryEventsSection(draftConfig, helpers));
+      container.appendChild(renderStoryEventsSection(draftConfig, helpers, {
+        storyPreview,
+        onValidationChange: (issues) => { latestStoryIssues = issues; updateStoryValidationBadge(storyValidationBadgeEl, issues); },
+      }));
     }
 
     const actions = doc.createElement('div');
@@ -566,7 +557,12 @@ export function createBehaviorSettings({
       importInput.click();
     });
 
-    actions.append(saveBtn, resetBtn, exportBtn, checkPackBtn, exportPackBtn, importBtn, importInput);
+    storyValidationBadgeEl = jsonMode ? null : renderStoryValidationBadge(doc, latestStoryIssues, () => {
+      focusFirstInvalidStoryCard(bodyEl, latestStoryIssues);
+    });
+    actions.append(saveBtn);
+    if (storyValidationBadgeEl) actions.append(storyValidationBadgeEl);
+    actions.append(resetBtn, exportBtn, checkPackBtn, exportPackBtn, importBtn, importInput);
     container.appendChild(actions);
     if (!isBuiltin && loadedCharacterId !== null) {
       container.appendChild(renderLightPackOption(doc, {
@@ -603,6 +599,7 @@ export function createBehaviorSettings({
     dirty = false;
     busy = false;
     errorText = '';
+    storyPreview.reset();
     packCheck.resetForLoad();
     validationWarning = null;
 
@@ -690,18 +687,10 @@ export function createBehaviorSettings({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    storyPreview.abort();
     resetInFlight({ rerender: false });
     detailsEl?.removeEventListener?.('toggle', onToggle);
   }
-
   detailsEl?.addEventListener?.('toggle', onToggle);
-
-  return {
-    load,
-    refresh,
-    refreshIfOpen,
-    onTabChange,
-    cancelLoad,
-    dispose,
-  };
+  return { load, refresh, refreshIfOpen, onTabChange, cancelLoad, dispose };
 }
