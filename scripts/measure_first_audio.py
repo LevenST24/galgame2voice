@@ -55,6 +55,47 @@ LEAD_LINES: tuple[tuple[str, str, str], ...] = (
      "小时候我一直从医院窗户往外看，所以像这样能和谁一起走夜路，我有点开心。", "sad"),
 )
 LENGTH_CLASS = ("short",) * 4 + ("medium",) * 4 + ("long",) * 4
+# Plan-B "short first line" rewrites for LEAD_LINES:
+# indices 0-3 are already <= 15 Japanese chars and stay unchanged;
+# indices 4-11 split into a <= 15 char semantically complete first line + the remainder as line 2 (no content dropped).
+SHORT_LEAD_SPLITS: tuple[tuple[tuple[str, str, str], ...], ...] = (
+    (LEAD_LINES[0],),
+    (LEAD_LINES[1],),
+    (LEAD_LINES[2],),
+    (LEAD_LINES[3],),
+    (
+        ("今日のケーキ、どうかな。", "今天的蛋糕，怎么样？", "gentle"),
+        ("少しだけ甘さを控えめにしてみたんだけど。", "我试着稍微减了点甜度。", "gentle"),
+    ),
+    (
+        ("閉店後の片付け、手伝うの？", "关店后的收拾，你要帮忙吗？", "tsundere"),
+        ("やってくれるなら少しは感謝してあげる。", "肯帮忙的话，我也可以稍微感谢你一下。", "tsundere"),
+    ),
+    (
+        ("先輩、そんなにじっと見ないで。", "前辈，别那样盯着看。", "shy"),
+        ("見られると仕事に集中できないんだけど。", "被你看着我没法专心工作。", "shy"),
+    ),
+    (
+        ("もう少し話していかない？", "要不要再聊一会儿？", "happy"),
+        ("雨が止むまで、ここにいようよ。", "雨停之前，就待在这里吧。", "happy"),
+    ),
+    (
+        ("昨日のことなら忘れてよ。", "昨天的事就忘掉吧。", "shy"),
+        ("あれは少し酔ってただけで、本心とかそういうのじゃないから。", "那只是我有点醉了，才不是什么真心话。", "shy"),
+    ),
+    (
+        ("大学を辞めてもいいと思ってた。", "我曾觉得从大学退学也没关系。", "gentle"),
+        ("お店のためならって本気で思ってたけど、今はみんなと一緒に続けたいの。", "为了店我曾真心那么想，但现在我想和大家一起继续下去。", "gentle"),
+    ),
+    (
+        ("苦いのは本当に無理なの。", "苦的我是真的不行。", "angry"),
+        ("だからミルクと砂糖をたっぷり入れて、甘くしないと飲めないんだってば。", "所以要加很多牛奶和糖，不弄甜我根本喝不下去。", "angry"),
+    ),
+    (
+        ("誰かと夜道を歩けて嬉しいの。", "能和谁一起走夜路，我有点开心。", "sad"),
+        ("子どもの頃はずっと病院の窓から外を見てたから。", "因为小时候我一直从医院窗户往外看。", "sad"),
+    ),
+)
 FOLLOW_LINES: tuple[tuple[str, str, str], ...] = (
     ("ふふ、冗談だよ。", "呵呵，开玩笑的啦。", "happy"),
     ("コーヒー、もう一杯いれようか。", "再给你倒一杯咖啡吧。", "gentle"),
@@ -73,12 +114,12 @@ def pct(values: Sequence[float], q: float) -> float | None:
     return data[lo] + (data[hi] - data[lo]) * (k - lo)
 
 
-def summarize(values: Sequence[float | None]) -> dict[str, Any]:
+def summarize(values: Sequence[float | None], *, digits: int = 1) -> dict[str, Any]:
     data = [v for v in values if v is not None]
     if not data:
         return {"n": 0}
-    return {"n": len(data), "p50": round(pct(data, 0.5), 1), "p90": round(pct(data, 0.9), 1),
-            "min": round(min(data), 1), "max": round(max(data), 1)}
+    return {"n": len(data), "p50": round(pct(data, 0.5), digits), "p90": round(pct(data, 0.9), digits),
+            "min": round(min(data), digits), "max": round(max(data), digits)}
 
 
 # ---------------------------------------------------------------- audio helpers
@@ -320,8 +361,14 @@ PAGE_HOOK_JS = r"""(() => {
           const block = buf.slice(0, i); buf = buf.slice(i + 2);
           const ev = (block.match(/^event: ?(.*)$/m) || [])[1] || 'message';
           const data = (block.match(/^data: ?(.*)$/m) || [])[1] || '';
-          let line = null, status = null; try { const d = JSON.parse(data); line = d.line ?? null; status = d.status ?? null; } catch {}
-          T.sse.push({ t: performance.now(), ev, line, status });
+          let line = null, status = null, url = null;
+          try {
+            const d = JSON.parse(data);
+            line = d.line ?? null;
+            status = d.status ?? null;
+            url = d.audio_url ?? (Array.isArray(d.chunks) && d.chunks[0] ? d.chunks[0].audio_url ?? null : null);
+          } catch {}
+          T.sse.push({ t: performance.now(), ev, line, status, url });
         }
       }
     })();
@@ -343,12 +390,14 @@ COLLECT_JS = r"""(() => {
   const res = performance.getEntriesByType('resource').filter(e => /\.(wav|mp3|ogg)|\/audio\//.test(e.name))
     .map(e => ({ start: e.startTime, end: e.responseEnd }));
   const la = T.sse.find(e => e.ev === 'line_audio' && e.status === 'ready');
+  const firstChunkEv = T.sse.find(e => e.ev === 'audio_chunk' && e.url);
+  const firstAudioUrl = (la && la.url) || (firstChunkEv && firstChunkEv.url) || null;
   const firstLine = T.sse.find(e => e.ev === 'line');
   const summary = (document.querySelector('#g-dash-perf-summary') || {}).textContent || '';
   const ctxState = T.starts.length ? T.starts[0].state : null;
   const inputReady = !!document.querySelector('.adv-player-send-btn') && !document.querySelector('.adv-player-input-wrap.is-hidden');
   return { sendAt: T.sendAt, done: done ? done.t - T.sendAt : null, firstLine: firstLine ? firstLine.t - T.sendAt : null,
-           lineAudio: la ? la.t - T.sendAt : null, play: firstStart ? firstStart.at - T.sendAt : null, ctxState,
+           lineAudio: la ? la.t - T.sendAt : null, firstAudioUrl, play: firstStart ? firstStart.at - T.sendAt : null, ctxState,
            audioFetch: res.length ? { start: res[0].start - T.sendAt, end: res[0].end - T.sendAt } : null,
            starts: T.starts.length, summary: summary.split('\n')[0] || '', inputReady };
 })()"""
@@ -378,9 +427,73 @@ def parse_summary(text: str) -> dict[str, Any]:
     return out
 
 
-def make_reply(idx: int) -> str:
-    lines = [LEAD_LINES[idx]] + [FOLLOW_LINES[(idx + k) % len(FOLLOW_LINES)] for k in range(1 + idx % 2)]
+def make_reply(idx: int, *, short_first: bool = False) -> str:
+    head = list(SHORT_LEAD_SPLITS[idx]) if short_first else [LEAD_LINES[idx]]
+    lines = head + [FOLLOW_LINES[(idx + k) % len(FOLLOW_LINES)] for k in range(1 + idx % 2)]
     return json.dumps({"lines": [{"zh": zh, "ja": ja, "emotion": emo} for ja, zh, emo in lines]}, ensure_ascii=False)
+
+
+def short_first_ab_plan(rounds: int, sentences: Sequence[int] | None = None) -> list[tuple[int, int, str]]:
+    """Returns interleaved (round_idx, sentence_idx, variant) tuples with alternating off/on order per pair."""
+    idxs = list(range(len(LEAD_LINES))) if sentences is None else list(sentences)
+    plan: list[tuple[int, int, str]] = []
+    for rnd in range(rounds):
+        for idx in idxs:
+            pair = ("off", "on") if (rnd + idx) % 2 == 0 else ("on", "off")
+            for variant in pair:
+                plan.append((rnd, idx, variant))
+    return plan
+
+
+def _download_bytes_no_proxy(url: str, timeout: float = 30.0) -> bytes:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _sample_system_telemetry() -> dict[str, Any]:
+    """Best-effort snapshot of GPU utilization/VRAM and Windows RAM/commit headroom."""
+    snap: dict[str, Any] = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    try:
+        gpu = subprocess.run(
+            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if gpu.returncode == 0:
+            snap["gpu"] = gpu.stdout.strip()
+        apps = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if apps.returncode == 0:
+            snap["gpu_compute_apps"] = [line.strip() for line in apps.stdout.splitlines() if line.strip()]
+    except Exception:
+        pass
+    try:
+        ps_cmd = (
+            "(Get-Counter '\\Memory\\Available MBytes','\\Memory\\Committed Bytes','\\Memory\\Commit Limit')"
+            ".CounterSamples | ForEach-Object { \"$($_.Path)=$($_.CookedValue)\" }"
+        )
+        mem = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd],
+                             capture_output=True, text=True, timeout=15, check=False)
+        if mem.returncode == 0:
+            vals: dict[str, float] = {}
+            for line in mem.stdout.splitlines():
+                if "=" in line:
+                    k, v = line.rsplit("=", 1)
+                    k_low = k.lower()
+                    if "available mbytes" in k_low:
+                        vals["available_mb"] = round(float(v), 1)
+                    elif "committed bytes" in k_low:
+                        vals["committed_gb"] = round(float(v) / (1024 ** 3), 2)
+                    elif "commit limit" in k_low:
+                        vals["commit_limit_gb"] = round(float(v) / (1024 ** 3), 2)
+            if "commit_limit_gb" in vals and "committed_gb" in vals:
+                vals["commit_headroom_gb"] = round(vals["commit_limit_gb"] - vals["committed_gb"], 2)
+            snap["memory"] = vals
+    except Exception:
+        pass
+    return snap
 
 
 class FixedReplies:
@@ -464,6 +577,78 @@ def run_e2e(args: argparse.Namespace) -> int:
           for (let i = 0; i < 400 && !document.querySelector('[data-session="s_t07"], .home-continue'); i++) await s(50);
           document.querySelector('[data-session="s_t07"], .home-continue').click();
           for (let i = 0; i < 400 && !document.querySelector('.adv-stage:not(.is-home)'); i++) await s(50); })()""")
+        round_telemetry: list[dict[str, Any]] = []
+        if getattr(args, "short_first_ab", False):
+            sent_list = [int(x) for x in args.sentences.split(",")] if args.sentences else None
+            ab_plan = short_first_ab_plan(args.passes, sent_list)
+            audio_save_dir = work / "lead_audio"
+            if getattr(args, "save_lead_audio", False):
+                audio_save_dir.mkdir(parents=True, exist_ok=True)
+            seen_rounds: set[int] = set()
+            prev_wall: float | None = None
+            prev_mono: float | None = None
+            for rnd, idx, variant in ab_plan:
+                if rnd not in seen_rounds:
+                    seen_rounds.add(rnd)
+                    snap = {"round": rnd, **_sample_system_telemetry()}
+                    round_telemetry.append(snap)
+                    print(json.dumps({"round_telemetry": snap}, ensure_ascii=False), flush=True)
+                    prev_wall = None
+                    prev_mono = None
+                if args.clear_cache:
+                    _http_json("POST", f"{base}/api/cache/clear", {})
+                short_first = variant == "on"
+                reply_str = make_reply(idx, short_first=short_first)
+                reply_lines = json.loads(reply_str)["lines"]
+                lead_ja = reply_lines[0]["ja"]
+                total_ja_chars = sum(len(item["ja"]) for item in reply_lines)
+                wall_before, mono_before = time.time(), time.monotonic()
+                sleep_gap_s = None
+                if prev_wall is not None and prev_mono is not None:
+                    gap_wall = wall_before - prev_wall
+                    gap_mono = mono_before - prev_mono
+                    sleep_gap_s = round(gap_wall - gap_mono, 2)
+                FixedReplies.queue.append(reply_str)
+                _eval_js(client, SEND_JS % json.dumps("（T07 测量）继续说吧。"))
+                deadline, rec = time.monotonic() + 180, {}
+                while time.monotonic() < deadline:
+                    time.sleep(0.25)
+                    rec = _eval_js(client, COLLECT_JS)
+                    if rec.get("done") is not None and rec.get("play") is not None and rec.get("summary"):
+                        break
+                time.sleep(0.5)
+                rec = _eval_js(client, COLLECT_JS)
+                lead_audio_file = None
+                if getattr(args, "save_lead_audio", False) and rec.get("firstAudioUrl"):
+                    wav_path = audio_save_dir / f"{variant}_r{rnd}_s{idx:02d}.wav"
+                    wav_path.write_bytes(_download_bytes_no_proxy(f"{base}{rec['firstAudioUrl']}"))
+                    lead_audio_file = str(wav_path)
+                prev_wall, prev_mono = time.time(), time.monotonic()
+                row = {
+                    "scenario": "short_first_ab",
+                    "round": rnd,
+                    "variant": variant,
+                    "sentence": idx,
+                    "class": LENGTH_CLASS[idx],
+                    "lead_ja": lead_ja,
+                    "lead_chars": len(lead_ja),
+                    "total_ja_chars": total_ja_chars,
+                    "lead_audio_file": lead_audio_file,
+                    "wall_ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "sleep_drift_s": sleep_gap_s,
+                    **rec,
+                    **parse_summary(rec.get("summary", "")),
+                }
+                results.append(row)
+                print(json.dumps({k: row.get(k) for k in ("round", "sentence", "variant", "lead_chars", "play",
+                                                          "first_audio_play_ms", "first_tts_cached",
+                                                          "first_tts_synth_ms", "ctxState")}, ensure_ascii=False), flush=True)
+                out_file.write_text(
+                    json.dumps({"round_telemetry": round_telemetry, "rows": results}, ensure_ascii=False, indent=1),
+                    encoding="utf-8",
+                )
+                _eval_js(client, WAIT_IDLE_JS)
+            return 0
         plan = [(scen, idx) for scen in args.scenarios.split(",") for idx in scenario_plan(scen, args)]
         for scen, idx in plan:
             if scen in ("miss", "weak") and args.clear_cache:
@@ -580,6 +765,111 @@ def analyze_e2e(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def analyze_short_first(
+    rows: Sequence[dict[str, Any]],
+    *,
+    asr_scores: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Evaluates paired off vs on short-first-line e2e results against the pre-registered criteria."""
+    off_rows = [r for r in rows if r.get("variant") == "off" and r.get("play") is not None]
+    on_rows = [r for r in rows if r.get("variant") == "on" and r.get("play") is not None]
+    off_play = [float(r["play"]) for r in off_rows]
+    on_play = [float(r["play"]) for r in on_rows]
+    med_off = pct(off_play, 0.5)
+    med_on = pct(on_play, 0.5)
+    speedup_ms = (med_off - med_on) if (med_off is not None and med_on is not None) else None
+    speedup_pct = (100.0 * speedup_ms / med_off) if (speedup_ms is not None and med_off) else None
+
+    by_class: dict[str, Any] = {}
+    class_no_regression = True
+    for cls in ("short", "medium", "long"):
+        c_off = [float(r["play"]) for r in off_rows if r.get("class") == cls]
+        c_on = [float(r["play"]) for r in on_rows if r.get("class") == cls]
+        c_med_off, c_med_on = pct(c_off, 0.5), pct(c_on, 0.5)
+        delta = (c_med_off - c_med_on) if (c_med_off is not None and c_med_on is not None) else None
+        if delta is not None and delta < 0:
+            class_no_regression = False
+        by_class[cls] = {
+            "off_play_ms": summarize(c_off),
+            "on_play_ms": summarize(c_on),
+            "off_synth_ms": summarize([r.get("first_tts_synth_ms") for r in off_rows if r.get("class") == cls]),
+            "on_synth_ms": summarize([r.get("first_tts_synth_ms") for r in on_rows if r.get("class") == cls]),
+            "speedup_of_medians_ms": round(delta, 1) if delta is not None else None,
+            "speedup_pct": round(100.0 * delta / c_med_off, 1) if (delta is not None and c_med_off) else None,
+        }
+
+    # Paired diffs on (round, sentence)
+    off_map = {(r.get("round"), r.get("sentence")): r for r in off_rows}
+    on_map = {(r.get("round"), r.get("sentence")): r for r in on_rows}
+    paired_play_diffs = [
+        float(off_map[k]["play"]) - float(on_map[k]["play"])
+        for k in sorted(set(off_map) & set(on_map))
+    ]
+    paired_synth_diffs = [
+        float(off_map[k]["first_tts_synth_ms"]) - float(on_map[k]["first_tts_synth_ms"])
+        for k in sorted(set(off_map) & set(on_map))
+        if off_map[k].get("first_tts_synth_ms") is not None and on_map[k].get("first_tts_synth_ms") is not None
+    ]
+
+    criterion_1 = bool(
+        speedup_ms is not None and med_off is not None and speedup_ms >= 0.25 * med_off and speedup_ms >= 400.0
+    )
+    criterion_2 = bool(off_rows and on_rows and class_no_regression)
+
+    asr_summary: dict[str, Any] | None = None
+    criterion_3: bool | None = None
+    if asr_scores is not None:
+        off_asr = [s for s in asr_scores if s.get("variant") == "off"]
+        on_asr = [s for s in asr_scores if s.get("variant") == "on"]
+        off_low = [s for s in off_asr if float(s.get("cov", 1.0)) < 0.90]
+        on_low = [s for s in on_asr if float(s.get("cov", 1.0)) < 0.90]
+        criterion_3 = len(on_low) <= len(off_low) + 1
+        asr_summary = {
+            "off_n": len(off_asr),
+            "on_n": len(on_asr),
+            "off_low_cov_count": len(off_low),
+            "on_low_cov_count": len(on_low),
+            "off_cov": summarize([float(s["cov"]) for s in off_asr], digits=3),
+            "on_cov": summarize([float(s["cov"]) for s in on_asr], digits=3),
+            "off_low_keys": [s.get("key") for s in off_low],
+            "on_low_keys": [s.get("key") for s in on_low],
+        }
+
+    all_passed = criterion_1 and criterion_2 and (criterion_3 is not False)
+    return {
+        "off": {
+            "play_ms": summarize(off_play),
+            "app_play_ms": summarize([r.get("first_audio_play_ms") for r in off_rows]),
+            "first_sentence_parsed_ms": summarize([r.get("first_sentence_parsed_ms") for r in off_rows]),
+            "first_tts_synth_ms": summarize([r.get("first_tts_synth_ms") for r in off_rows]),
+            "lead_chars": summarize([r.get("lead_chars") for r in off_rows]),
+            "total_ja_chars": summarize([r.get("total_ja_chars") for r in off_rows]),
+            "cached_count": sum(1 for r in off_rows if r.get("first_tts_cached") is True),
+        },
+        "on": {
+            "play_ms": summarize(on_play),
+            "app_play_ms": summarize([r.get("first_audio_play_ms") for r in on_rows]),
+            "first_sentence_parsed_ms": summarize([r.get("first_sentence_parsed_ms") for r in on_rows]),
+            "first_tts_synth_ms": summarize([r.get("first_tts_synth_ms") for r in on_rows]),
+            "lead_chars": summarize([r.get("lead_chars") for r in on_rows]),
+            "total_ja_chars": summarize([r.get("total_ja_chars") for r in on_rows]),
+            "cached_count": sum(1 for r in on_rows if r.get("first_tts_cached") is True),
+        },
+        "paired_play_diff_off_minus_on_ms": summarize(paired_play_diffs),
+        "paired_synth_diff_off_minus_on_ms": summarize(paired_synth_diffs),
+        "speedup_of_medians_ms": round(speedup_ms, 1) if speedup_ms is not None else None,
+        "speedup_pct": round(speedup_pct, 1) if speedup_pct is not None else None,
+        "by_class": by_class,
+        "asr": asr_summary,
+        "criteria": {
+            "c1_median_speedup_ge_25pct_and_400ms": criterion_1,
+            "c2_no_class_slower": criterion_2,
+            "c3_asr_low_cov_not_worse": criterion_3,
+            "all_evaluated_passed": all_passed,
+        },
+    }
+
+
 def _sub(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else a - b
 
@@ -594,6 +884,13 @@ def run_analyze(args: argparse.Namespace) -> int:
         rows += json.loads(path.read_text(encoding="utf-8"))["rows"]
     if rows:
         report["e2e"] = analyze_e2e(rows)
+        ab_rows = [r for r in rows if r.get("variant") in ("off", "on")]
+        if ab_rows:
+            asr_path = args.out_dir / "asr_scores.jsonl"
+            asr_scores = None
+            if asr_path.is_file():
+                asr_scores = [json.loads(line) for line in asr_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            report["short_first"] = analyze_short_first(ab_rows, asr_scores=asr_scores)
     (args.out_dir / "summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=1))
     return 0
@@ -616,6 +913,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     e2e.add_argument("--sentences", help="comma list of lead-line indices (overrides the scenario plan)")
     e2e.add_argument("--passes", type=int, default=1)
     e2e.add_argument("--clear-cache", action="store_true")
+    e2e.add_argument("--short-first-ab", action="store_true", help="run interleaved off vs short-first-line paired e2e")
+    e2e.add_argument("--save-lead-audio", action="store_true", help="save each turn's lead-line wav under out-dir/lead_audio")
     e2e.add_argument("--tag", default="run")
     e2e.add_argument("--character", required=True, help="id or name of the character to talk to, as the app lists it")
     e2e.add_argument("--browser", type=Path)
