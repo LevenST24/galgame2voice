@@ -112,6 +112,14 @@ class CharacterExportTooLargeError(CharacterExportError):
     """Raised when a character pack exceeds file count or uncompressed byte limits."""
 
 
+class CharacterExportCheckFailedError(CharacterExportError):
+    """Raised when pre-export package checks find blocking errors."""
+
+    def __init__(self, report: Any) -> None:
+        super().__init__(report.summary)
+        self.report = report
+
+
 @dataclass(frozen=True)
 class ExportedArchive:
     """Exported temporary ZIP file handle and safe download filename metadata."""
@@ -357,9 +365,12 @@ def _build_export_zip_sync(
 def _resolve_character_pack_folder(
     character_name: str,
     character_manager: CharacterManager,
+    package_id: str | None = None,
 ) -> Path | None:
     """Locates the character's package folder via ``CharacterManager`` if present."""
     pkg = character_manager.get_character(character_name)
+    if pkg is None and package_id:
+        pkg = character_manager.get_character(package_id)
     if pkg is None:
         return None
     folder = getattr(pkg, "folder", None)
@@ -380,7 +391,10 @@ async def export_character_package(
         CharacterExportNotFoundError: when ``character_id`` does not exist.
         CharacterExportUnsafePackError: when the pack contains symlinks or escapes root.
         CharacterExportTooLargeError: when file count or uncompressed size exceeds caps.
+        CharacterExportCheckFailedError: when pre-export checks find blocking errors.
     """
+    from galgame2voice.services.character_package_check import check_character_package_sync
+
     if character_id < 1:
         raise CharacterExportNotFoundError(f"Character with ID {character_id} not found")
 
@@ -393,7 +407,34 @@ async def export_character_package(
         is_lookalike = await _is_lookalike_voice(conn, profile.name, profile)
 
     mgr = character_manager if character_manager is not None else get_character_manager()
-    pack_folder = None if is_lookalike else await asyncio.to_thread(_resolve_character_pack_folder, profile.name, mgr)
+    pack_folder = (
+        None
+        if is_lookalike
+        else await asyncio.to_thread(
+            _resolve_character_pack_folder,
+            profile.name,
+            mgr,
+            getattr(profile, "package_id", None),
+        )
+    )
+
+    report = await asyncio.to_thread(
+        check_character_package_sync,
+        character_id,
+        profile,
+        pack_folder,
+        mgr.characters_dir,
+        include_assets=include_assets,
+        max_files=max_files,
+        max_bytes=max_bytes,
+    )
+    if not report.ok:
+        error_codes = {item.code for item in report.issues if item.severity == "error"}
+        if error_codes <= {"pack_symlink", "pack_path_escape"}:
+            raise CharacterExportUnsafePackError(report.summary)
+        if error_codes <= {"export_too_many_files", "export_too_large"}:
+            raise CharacterExportTooLargeError(report.summary)
+        raise CharacterExportCheckFailedError(report)
 
     return await asyncio.to_thread(
         _build_export_zip_sync,
@@ -407,6 +448,7 @@ async def export_character_package(
 
 
 __all__ = [
+    "CharacterExportCheckFailedError",
     "CharacterExportError",
     "CharacterExportNotFoundError",
     "CharacterExportTooLargeError",
