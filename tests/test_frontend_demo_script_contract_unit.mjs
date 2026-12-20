@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizePortrait } from '../frontend/src/sprite_state.js';
+import { computeFraming, FRAMING } from '../frontend/src/adv/sprite_layers.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FRONTEND = join(ROOT, 'frontend');
@@ -50,6 +52,24 @@ test('demo script.json references match demo sprites and audio files', () => {
   }
   const actualAudio = readdirSync(join(DEMO_DIR, 'audio')).filter(f => f.endsWith('.mp3'));
   assert.deepEqual([...referencedAudio].sort(), actualAudio.sort());
+});
+
+test('Shiori’s dialogue portrait includes her head and shoulders without shrinking the stage sprite', () => {
+  const { portrait } = JSON.parse(readFileSync(join(DEMO_DIR, 'script.json'), 'utf8'));
+  const model = normalizePortrait(portrait);
+  const costume = model.costumes.find(c => c.id === model.defaultCostume);
+  const rect = costume.faceRect;
+
+  // All five expressions share one drawing. The 450u-wide window starts at
+  // y=696u, so only 384u of its 404u height are visible on the 1080u stage.
+  const bottom = rect.y + rect.width * (1080 - 696) / 450;
+  assert.ok(bottom >= 560, `crop ends at source y=${bottom}, above Shiori's shoulders`);
+  assert.ok(rect.y <= 115 && rect.x <= 240 && rect.x + rect.width >= 620, 'keep the crown and hair in frame');
+
+  const sprite = model.sprites[costume.id].gentle;
+  const { stageStyle, anchor } = computeFraming(costume, sprite.width, sprite.height);
+  assert.equal(stageStyle.width, `calc(${sprite.width} * var(--u))`);
+  assert.deepEqual(anchor, { x: FRAMING.centerX, y: FRAMING.headTopY });
 });
 
 test('frontend jsconfig.json and package.json invariants', () => {

@@ -22,14 +22,18 @@
         "name": "针织开衫",
         "icon": "🎀",
         "faceRect": {
-          "x": 236,
-          "y": 115,
-          "width": 360,
-          "height": 340
+          "x": 96,
+          "y": 88,
+          "width": 640,
+          "height": 480
         },
         "headAnchor": {
           "x": 416,
           "y": 115
+        },
+        "stage": {
+          "scale": 1,
+          "offset": { "x": 684, "y": -45 }
         }
       }
     ],
