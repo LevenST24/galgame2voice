@@ -43,8 +43,9 @@ from galgame2voice.services.voice_resources import (
 logger = logging.getLogger("galgame2voice.services.voice_manager")
 
 
-# GPT-SoVITS rejects symbol-only probe text.
-WARMUP_PROBE_TEXT = "はい。"
+# GPT-SoVITS rejects symbol-only probe text, and its LangSegmenter lazy-loads
+# fast_langdetect and wordfreq only when kanji segments are encountered.
+WARMUP_PROBE_TEXT = "一緒にね。"
 
 
 class VoiceManager:

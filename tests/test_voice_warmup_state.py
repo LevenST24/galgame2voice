@@ -277,7 +277,7 @@ async def test_r1_warmup_current_profile_success(temp_db_path, mock_gpt_sovits):
     assert {"/set_gpt_weights", "/set_sovits_weights", "/set_refer_audio", "/tts"} <= set(endpoints_called)
     # The probe is a short real word.
     tts_calls = [c for c in mock_gpt_sovits.call_history if c["endpoint"] == "/tts"]
-    assert tts_calls[-1]["payload"].get("text") == "はい。"
+    assert tts_calls[-1]["payload"].get("text") == voice_manager.WARMUP_PROBE_TEXT
 
 
 @pytest.mark.asyncio
