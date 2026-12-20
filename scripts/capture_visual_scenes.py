@@ -31,6 +31,12 @@ VIEWPORTS: tuple[tuple[str, int, int], ...] = (
     ("narrow_900x700", 900, 700),
     ("portrait_390x844", 390, 844),
 )
+SCALED_SCENES: tuple[str, ...] = ("title", "stage", "settings")
+SCALED_VIEWPORTS: tuple[tuple[str, int, int, float], ...] = (
+    ("1920x1080@125%", 1536, 864, 1.25),
+    ("1920x1080@150%", 1280, 720, 1.5),
+    ("1366x768@125%", 1093, 614, 1.25),
+)
 DEFAULT_OUTPUT_DIR = Path(".local/visual-captures")
 _PROTECTED = ("characters", "backgrounds", "skins", "galgame2voice", "frontend", "data", "audio", "scripts", "tests", "docs", ".claude", ".git", ".github")
 
@@ -58,14 +64,81 @@ def resolve_output_dir(output_dir: Path, project_root: Path = PROJECT_ROOT) -> P
     return resolved
 
 
-def build_capture_plan(output_dir: Path, *, scenes: Sequence[str] = SCENES, viewports: Sequence[tuple[str, int, int]] = VIEWPORTS) -> list[dict[str, Any]]:
+def _normalize_viewport(vp: tuple[str, int, int] | tuple[str, int, int, float], known_vp: set[str]) -> tuple[str, int, int, float]:
+    if len(vp) == 3:
+        vp_id, width, height = vp
+        scale: float = 1.0
+    elif len(vp) == 4:
+        vp_id, width, height, scale = vp
+    else:
+        raise ValueError(f"Invalid viewport tuple {vp!r}; expected (id, width, height[, scale])")
+    if (
+        vp_id not in known_vp
+        or isinstance(width, bool) or not isinstance(width, int) or width <= 0
+        or isinstance(height, bool) or not isinstance(height, int) or height <= 0
+        or isinstance(scale, bool) or not isinstance(scale, (int, float)) or float(scale) <= 0
+    ):
+        raise ValueError(f"Unknown or invalid viewport {vp!r}")
+    return (vp_id, width, height, float(scale))
+
+
+def viewports_for_scene(
+    scene: str,
+    *,
+    viewports: Sequence[tuple[str, int, int] | tuple[str, int, int, float]] = VIEWPORTS,
+    scaled_viewports: Sequence[tuple[str, int, int, float]] = SCALED_VIEWPORTS,
+    scaled_scenes: Sequence[str] = SCALED_SCENES,
+) -> list[tuple[str, int, int, float]]:
+    if scene not in SCENES:
+        raise ValueError(f"Unknown scene {scene!r}; expected one of {SCENES}")
+    known_vp = {vp[0] for vp in VIEWPORTS} | {vp[0] for vp in SCALED_VIEWPORTS}
+    if not viewports:
+        raise ValueError("viewports must be non-empty")
+    selected = [_normalize_viewport(vp, known_vp) for vp in viewports]
+    seen_ids = {vp[0] for vp in selected}
+    if scene in scaled_scenes:
+        for vp in scaled_viewports:
+            norm = _normalize_viewport(vp, known_vp)
+            if norm[0] not in seen_ids:
+                selected.append(norm)
+                seen_ids.add(norm[0])
+    return selected
+
+
+def build_capture_plan(
+    output_dir: Path,
+    *,
+    scenes: Sequence[str] = SCENES,
+    viewports: Sequence[tuple[str, int, int] | tuple[str, int, int, float]] = VIEWPORTS,
+    scaled_viewports: Sequence[tuple[str, int, int, float]] = SCALED_VIEWPORTS,
+    scaled_scenes: Sequence[str] = SCALED_SCENES,
+) -> list[dict[str, Any]]:
     if not scenes or any(s not in SCENES for s in scenes):
         raise ValueError(f"Unknown scene in {list(scenes)!r}; expected subset of {SCENES}")
-    known_vp = {vp[0] for vp in VIEWPORTS}
-    if not viewports or any(vp[0] not in known_vp or vp[1] <= 0 or vp[2] <= 0 for vp in viewports):
+    if any(s not in SCENES for s in scaled_scenes):
+        raise ValueError(f"Unknown scaled scene in {list(scaled_scenes)!r}; expected subset of {SCENES}")
+    known_vp = {vp[0] for vp in VIEWPORTS} | {vp[0] for vp in SCALED_VIEWPORTS}
+    if not viewports:
         raise ValueError(f"Unknown or invalid viewport in {list(viewports)!r}")
+    for vp in viewports:
+        _normalize_viewport(vp, known_vp)
+    for vp in scaled_viewports:
+        _normalize_viewport(vp, known_vp)
     out = Path(output_dir)
-    return [{"scene": s, "viewport_id": vp_id, "width": w, "height": h, "path": out / vp_id / f"{s}.png"} for s in scenes for vp_id, w, h in viewports]
+    return [
+        {
+            "scene": s,
+            "viewport_id": vp_id,
+            "width": w,
+            "height": h,
+            "device_scale_factor": scale,
+            "path": out / vp_id / f"{s}.png",
+        }
+        for s in scenes
+        for vp_id, w, h, scale in viewports_for_scene(
+            s, viewports=viewports, scaled_viewports=scaled_viewports, scaled_scenes=scaled_scenes
+        )
+    ]
 
 
 def validate_port(port: int) -> int:
@@ -140,8 +213,8 @@ def _capture_viewports(client: Any, scene: str, out_dir: Path, audits: list[dict
         "optional_elements": rule.get("optional_elements", {}),
         "buttons": list(rule["buttons"]),
     })
-    for vp_id, width, height in VIEWPORTS:
-        client.send_command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": height > width})
+    for vp_id, width, height, scale in viewports_for_scene(scene):
+        client.send_command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": height > width})
         _eval_js(client, settle_js)
         dest = out_dir / vp_id / f"{scene}.png"
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -149,7 +222,7 @@ def _capture_viewports(client: Any, scene: str, out_dir: Path, audits: list[dict
         if audits is not None:
             metrics = _eval_js(client, probe_js) or {}
             issues = evaluate_scene_layout_metrics(scene, (width, height), metrics)
-            audits.append({"scene": scene, "viewport_id": vp_id, "width": width, "height": height, "issues": issues, "metrics": metrics})
+            audits.append({"scene": scene, "viewport_id": vp_id, "width": width, "height": height, "device_scale_factor": scale, "issues": issues, "metrics": metrics})
     client.send_command("Emulation.setDeviceMetricsOverride", {"width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": False})
     _eval_js(client, settle_js)
 
@@ -192,7 +265,10 @@ def write_capture_manifest(out_dir: Path, plan: Sequence[Mapping[str, Any]], aud
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "note": "本清单与截图仅供人工视觉检查对比，截图成功生成不代表自动通过视觉验收。",
-        "viewports": [{"id": v[0], "width": v[1], "height": v[2]} for v in VIEWPORTS],
+        "viewports": [
+            *({"id": v[0], "width": v[1], "height": v[2], "device_scale_factor": 1.0, "scenes": list(SCENES)} for v in VIEWPORTS),
+            *({"id": v[0], "width": v[1], "height": v[2], "device_scale_factor": float(v[3]), "scenes": list(SCALED_SCENES)} for v in SCALED_VIEWPORTS),
+        ],
         "scenes": list(SCENES),
         "captures": [{**item, "path": Path(item["path"]).relative_to(out_dir).as_posix()} for item in plan],
         "layout_audit": layout_audit,
@@ -214,12 +290,12 @@ def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int
         shutil.copy2(PROJECT_ROOT / "galgame2voice" / "static" / "index.html", static_dst / "index.html")
         create_synthetic_character(tmp_root / "characters")
         py_paths = [str(PROJECT_ROOT), str(PROJECT_ROOT / ".venv" / "Lib" / "site-packages"), os.environ.get("PYTHONPATH", "")]
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in py_paths if p), "GALGAME2VOICE_PROJECT_ROOT": str(tmp_root), "GALGAME2VOICE_HOST": "127.0.0.1", "GALGAME2VOICE_PORT": str(app_port), "GALGAME2VOICE_AUTH_DISABLED": "1", "GALGAME2VOICE_RATE_LIMIT_DISABLED": "1", "GALGAME2VOICE_GPT_SOVITS_BASE_URL": f"http://127.0.0.1:{tts_port}"}
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in py_paths if p), "GALGAME2VOICE_PROJECT_ROOT": str(tmp_root), "GALGAME2VOICE_HOST": "127.0.0.1", "GALGAME2VOICE_PORT": str(app_port), "GALGAME2VOICE_AUTH_DISABLED": "1", "GALGAME2VOICE_RATE_LIMIT_DISABLED": "1", "GALGAME2VOICE_GPT_SOVITS_BASE_URL": f"http://127.0.0.1:{tts_port}", "NO_PROXY": "127.0.0.1,localhost"}
         try:
             for cmd, ready_url in (
                 ([sys.executable, str(PROJECT_ROOT / "scripts" / "dev_standins.py"), "--llm-port", str(llm_port), "--tts-port", str(tts_port), "--llm-format", "lines", "--seed", "42", "--first-token-ms", "40", "--tts-base-ms", "40"], f"http://127.0.0.1:{tts_port}/health"),
                 ([sys.executable, "-m", "galgame2voice.main"], f"http://127.0.0.1:{app_port}/api/health"),
-                ([str(browser_exe), "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-sync", "--no-proxy-server", "--disable-background-networking", "--disable-extensions", "--window-size=1920,1080", f"--remote-debugging-port={cdp_port}", "--remote-allow-origins=*", f"--user-data-dir={tmp_root / 'profile'}", "about:blank"], f"http://127.0.0.1:{cdp_port}/json/version"),
+                ([str(browser_exe), "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-sync", "--no-proxy-server", "--disable-background-networking", "--disable-extensions", "--mute-audio", "--window-size=1920,1080", f"--remote-debugging-port={cdp_port}", "--remote-allow-origins=*", f"--user-data-dir={tmp_root / 'profile'}", "about:blank"], f"http://127.0.0.1:{cdp_port}/json/version"),
             ):
                 procs.append(subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags))
                 _wait_ready(ready_url, procs[-1], timeout=30.0)
@@ -243,7 +319,7 @@ def _run_capture_session(out_dir: Path, browser_exe: Path, ports: tuple[int, int
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture 4 viewports x 6 ADV visual scenes using synthetic assets.")
+    parser = argparse.ArgumentParser(description="Capture 4 base viewports x 6 ADV visual scenes plus 3 DPI-scaled viewports x 3 scenes using synthetic assets.")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--browser", type=Path, default=None)
     for flag in ("--app-port", "--llm-port", "--tts-port", "--cdp-port"):
