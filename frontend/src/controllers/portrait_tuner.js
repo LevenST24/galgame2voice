@@ -409,6 +409,12 @@ export function createPortraitTuner({
     if (disposed || saving || !baseModel || !writable || characterId === null) return;
     const targetId = characterId;
     const payloadOffsets = normalizeOffsetsMap(draftOffsets);
+    const hadBanner = Boolean(
+      unsavedPromptOpen
+      || errorText
+      || bodyEl?.querySelector('[data-tuner-unsaved-prompt]')
+      || bodyEl?.querySelector('[data-tuner-error]'),
+    );
     saving = true;
     errorText = '';
     unsavedPromptOpen = false;
@@ -430,7 +436,8 @@ export function createPortraitTuner({
       }
       onSaved(targetId);
       showToast('已保存立绘图层偏移，游戏画面已立即更新生效', 'success');
-      updateOffsetViewsOnly();
+      if (hadBanner) render();
+      else updateOffsetViewsOnly();
     } catch (err) {
       if (disposed || characterId !== targetId) return;
       errorText = err?.message || '保存图层偏移失败，请稍后重试';

@@ -500,3 +500,67 @@ test('portrait tuner handles layer ids containing quotes and backslashes without
     .find((el) => el.getAttribute('data-tuner-layer-badge') === trickyId);
   assert.equal(badge?.textContent, 'dx +1, dy +0');
 });
+
+test('portrait tuner clears unsaved prompt and error banner after failed save -> close -> retry succeeds', async (t) => {
+  let shouldFail = true;
+  const env = setupTuner(t, {
+    requestImpl: async (_url, options = {}) => {
+      if (options.method === 'PUT') {
+        if (shouldFail) throw new Error('模拟保存失败');
+        const parsed = JSON.parse(options.body);
+        return {
+          character_id: 42,
+          character_name: '测试立绘角色',
+          writable: true,
+          layer_offsets: parsed.offsets,
+        };
+      }
+      return sampleV3Payload();
+    },
+  });
+
+  await env.tuner.open();
+  await settle();
+
+  env.doc.querySelector('[data-tuner-layer="A/eye_open"]').click();
+  env.doc.querySelector('[data-tuner-nudge="right"]').dispatchEvent({ type: 'click', button: 0, shiftKey: false });
+
+  env.doc.querySelector('[data-tuner-action="save"]').click();
+  await settle();
+  assert.ok(env.doc.querySelector('[data-tuner-error]'));
+  assert.equal(env.tuner.hasUnsavedChanges(), true);
+
+  env.doc.querySelector('[data-tuner-action="close"]').click();
+  assert.ok(env.doc.querySelector('[data-tuner-unsaved-prompt]'));
+  assert.ok(env.doc.querySelector('[data-tuner-error]'));
+
+  shouldFail = false;
+  env.doc.querySelector('[data-tuner-action="save"]').click();
+  await settle();
+
+  assert.equal(env.tuner.hasUnsavedChanges(), false);
+  assert.equal(env.doc.querySelector('[data-tuner-unsaved-prompt]') === null, true, 'unsaved prompt should be removed after save');
+  assert.equal(env.doc.querySelector('[data-tuner-error]') === null, true, 'error banner should be removed after save');
+  assert.equal(env.doc.querySelector('[data-tuner-status]').textContent, '已生效 1 个图层偏移');
+});
+
+test('portrait tuner clears unsaved prompt after direct close -> save succeeds', async (t) => {
+  const env = setupTuner(t);
+  await env.tuner.open();
+  await settle();
+
+  env.doc.querySelector('[data-tuner-layer="A/eye_open"]').click();
+  env.doc.querySelector('[data-tuner-nudge="right"]').dispatchEvent({ type: 'click', button: 0, shiftKey: false });
+
+  env.doc.querySelector('[data-tuner-action="close"]').click();
+  assert.equal(env.isOpen(), true);
+  assert.ok(env.doc.querySelector('[data-tuner-unsaved-prompt]'));
+
+  env.doc.querySelector('[data-tuner-action="save"]').click();
+  await settle();
+
+  assert.equal(env.tuner.hasUnsavedChanges(), false);
+  assert.equal(env.doc.querySelector('[data-tuner-unsaved-prompt]') === null, true, 'unsaved prompt should be removed after save');
+  assert.equal(env.doc.querySelector('[data-tuner-error]') === null, true, 'error banner should be absent after save');
+  assert.equal(env.doc.querySelector('[data-tuner-status]').textContent, '已生效 1 个图层偏移');
+});
