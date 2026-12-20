@@ -83,6 +83,7 @@
     "src/controllers/telemetry_settings.js",
     "src/controllers/turn_reply_identity.js",
     "src/controllers/update_manager.js",
+    "src/controllers/voice_audition.js",
     "src/controllers/voice_catalog.js",
     "src/controllers/voice_custom.js",
     "src/controllers/voice_settings.js",
