@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.12.1] - 2026-12-20
 ### Fixed
 - 修复从首页或演示结束页进入澄川栞的文字聊天后，左下角头像放大、嘴巴和下巴被截断的问题。头像和主立绘的取景现在与离线演示一致。
 - 修复 3.12.0 Windows 便携版发布验收失败：验收脚本仍要求全新安装的角色列表为空，现在允许并要求只含内置文字角色「澄川 栞」，用户自己的语音角色仍不得被打包进便携版。
@@ -785,7 +787,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.12.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.12.1...HEAD
+[3.12.1]: https://github.com/LevenST24/galgame2voice/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/LevenST24/galgame2voice/compare/v3.11.2...v3.12.0
 [3.11.2]: https://github.com/LevenST24/galgame2voice/compare/v3.11.1...v3.11.2
 [3.11.1]: https://github.com/LevenST24/galgame2voice/compare/v3.11.0...v3.11.1
