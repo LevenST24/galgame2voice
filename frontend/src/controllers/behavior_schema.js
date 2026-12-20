@@ -9,6 +9,9 @@ export const RESET_CONFIRM_MS = 5000;
 export const MAX_BEHAVIOR_JSON_BYTES = 512 * 1024;
 export const MAX_STORY_EVENT_CHOICES = 4;
 export const MAX_STORY_EVENT_CHOICE_LEN = 80;
+export const MAX_STORY_EVENT_KEYWORDS = 32;
+export const MAX_STORY_EVENT_KEYWORD_LEN = 64;
+export const MAX_STORY_EVENTS = 32;
 
 /** @type {Record<string, { label: string, pillClass: string }>} */
 export const BEHAVIOR_SOURCE_META = {
@@ -87,12 +90,12 @@ export function formatTagList(list) {
 export const formatKeywordList = formatTagList;
 
 /**
- * Parses StoryEventRule.choices from either a separated string or an array into
- * 0..4 unique non-empty strings capped at 80 chars each.
+ * Splits StoryEventRule.choices from a string or array without truncating items or count,
+ * so live validation and save-time checks can flag > 4 items or > 80-char choices.
  * @param {unknown} raw
  * @returns {string[]}
  */
-export function parseStoryEventChoices(raw) {
+export function parseRawStoryEventChoices(raw) {
   const parts = Array.isArray(raw)
     ? raw.filter((item) => typeof item === 'string')
     : (typeof raw === 'string' ? raw.split(/[、,，;；\r\n]+/) : []);
@@ -101,11 +104,27 @@ export function parseStoryEventChoices(raw) {
   /** @type {Set<string>} */
   const seen = new Set();
   for (const part of parts) {
-    const trimmed = part.trim().slice(0, MAX_STORY_EVENT_CHOICE_LEN).trim();
+    const trimmed = part.trim();
     if (!trimmed) continue;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * Parses StoryEventRule.choices from either a separated string or an array into
+ * 0..4 unique non-empty strings capped at 80 chars each.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+export function parseStoryEventChoices(raw) {
+  const out = [];
+  for (const part of parseRawStoryEventChoices(raw)) {
+    const trimmed = part.slice(0, MAX_STORY_EVENT_CHOICE_LEN).trim();
+    if (!trimmed) continue;
     out.push(trimmed);
     if (out.length >= MAX_STORY_EVENT_CHOICES) break;
   }
@@ -171,6 +190,22 @@ export function toInt(value, fallback) {
 }
 
 /**
+ * Parses an optional integer field: returns `null` when blank/null/undefined,
+ * an integer when valid, or the trimmed string otherwise so validation can report it.
+ * @param {unknown} value
+ * @returns {number | string | null}
+ */
+export function parseOptionalInt(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') {
+    return value === true || value === false ? String(value) : null;
+  }
+  const text = String(value).trim();
+  if (!text) return null;
+  const num = Number(text);
+  return Number.isInteger(num) ? num : text;
+}
+
+/**
  * Normalizes a character ID into a positive integer or null.
  * @param {unknown} value
  * @returns {number | null}
@@ -217,17 +252,26 @@ export function normalizeDraftConfig(raw) {
     }))
     : [];
   base.story_events = Array.isArray(base.story_events)
-    ? base.story_events.filter(isPlainObject).map((ev) => ({
-      ...ev,
-      id: typeof ev.id === 'string' ? ev.id : '',
-      title: typeof ev.title === 'string' ? ev.title : '',
-      min_level: toInt(ev.min_level, 1),
-      keywords: Array.isArray(ev.keywords) ? ev.keywords.filter((k) => typeof k === 'string') : [],
-      scene: typeof ev.scene === 'string' && ev.scene.trim() ? ev.scene.trim() : null,
-      prompt_hint: typeof ev.prompt_hint === 'string' ? ev.prompt_hint : '',
-      choices: parseStoryEventChoices(ev.choices),
-      once: ev.once !== false,
-    }))
+    ? base.story_events.filter(isPlainObject).map((ev) => {
+      const next = {
+        ...ev,
+        id: typeof ev.id === 'string' ? ev.id : '',
+        title: typeof ev.title === 'string' ? ev.title : '',
+        min_level: toInt(ev.min_level, 1),
+        keywords: Array.isArray(ev.keywords) ? ev.keywords.filter((k) => typeof k === 'string') : [],
+        scene: typeof ev.scene === 'string' && ev.scene.trim() ? ev.scene.trim() : null,
+        prompt_hint: typeof ev.prompt_hint === 'string' ? ev.prompt_hint : '',
+        choices: parseRawStoryEventChoices(ev.choices),
+        once: ev.once !== false,
+      };
+      const maxLv = parseOptionalInt(ev.max_level);
+      if (maxLv === null) {
+        delete next.max_level;
+      } else {
+        next.max_level = maxLv;
+      }
+      return next;
+    })
     : [];
   return base;
 }
@@ -284,12 +328,18 @@ export function buildGuidedPayload(draftConfig) {
     next.id = trimmedId || allocateUniqueId(usedEventIds, 'event');
     next.title = typeof next.title === 'string' ? next.title.trim() : '';
     next.min_level = toInt(next.min_level, 1);
+    const maxLv = parseOptionalInt(next.max_level);
+    if (maxLv === null) {
+      delete next.max_level;
+    } else {
+      next.max_level = maxLv;
+    }
     next.keywords = Array.isArray(next.keywords)
       ? next.keywords.map((k) => String(k).trim()).filter(Boolean)
       : parseTagList(next.keywords);
     next.scene = typeof next.scene === 'string' && next.scene.trim() ? next.scene.trim() : null;
     next.prompt_hint = typeof next.prompt_hint === 'string' ? next.prompt_hint.trim() : '';
-    const choices = parseStoryEventChoices(next.choices);
+    const choices = parseRawStoryEventChoices(next.choices);
     if (choices.length > 0) {
       next.choices = choices;
     } else {
@@ -302,28 +352,116 @@ export function buildGuidedPayload(draftConfig) {
 }
 
 /**
+ * @typedef {{ index: number, field: string, message: string }} StoryEventIssue
+ */
+
+/**
+ * Single source of truth for StoryEventRule validation matching backend StoryEventRule rules.
+ * Empty `id` is allowed here because `buildGuidedPayload` allocates unique fallback IDs on save.
+ * @param {unknown} storyEvents
+ * @returns {StoryEventIssue[]}
+ */
+export function validateStoryEvents(storyEvents) {
+  /** @type {StoryEventIssue[]} */
+  const issues = [];
+  if (!Array.isArray(storyEvents)) return issues;
+  /** @type {Map<string, number>} */
+  const seenIds = new Map();
+
+  for (let i = 0; i < storyEvents.length; i += 1) {
+    const ev = storyEvents[i];
+    if (!isPlainObject(ev)) continue;
+
+    const rawId = typeof ev.id === 'string' ? ev.id.trim() : '';
+    if (rawId) {
+      if (rawId.length > 64) {
+        issues.push({ index: i, field: 'id', message: '事件 ID 不能超过 64 个字符' });
+      }
+      const prevIdx = seenIds.get(rawId);
+      if (prevIdx !== undefined) {
+        issues.push({ index: i, field: 'id', message: `事件 ID「${rawId}」与第 ${prevIdx + 1} 张卡片重复` });
+      } else {
+        seenIds.set(rawId, i);
+      }
+    }
+
+    const title = typeof ev.title === 'string' ? ev.title.trim() : '';
+    if (!title) {
+      issues.push({ index: i, field: 'title', message: '事件标题不能为空' });
+    } else if (title.length > 100) {
+      issues.push({ index: i, field: 'title', message: '事件标题不能超过 100 个字符' });
+    }
+
+    const promptHint = typeof ev.prompt_hint === 'string' ? ev.prompt_hint.trim() : '';
+    if (!promptHint) {
+      issues.push({ index: i, field: 'prompt_hint', message: '剧情导演提示不能为空' });
+    } else if (promptHint.length > 300) {
+      issues.push({ index: i, field: 'prompt_hint', message: '剧情导演提示不能超过 300 个字符' });
+    }
+
+    const minRaw = ev.min_level === undefined || ev.min_level === null ? 1 : parseOptionalInt(ev.min_level);
+    const minValid = typeof minRaw === 'number' && minRaw >= 1 && minRaw <= 5;
+    if (!minValid) {
+      issues.push({ index: i, field: 'min_level', message: '最低好感等级须为 1～5 的整数' });
+    }
+
+    const maxRaw = parseOptionalInt(ev.max_level);
+    const maxProvided = maxRaw !== null;
+    const maxValid = !maxProvided || (typeof maxRaw === 'number' && maxRaw >= 1 && maxRaw <= 5);
+    if (!maxValid) {
+      issues.push({ index: i, field: 'max_level', message: '最高好感等级须留空或填写 1～5 的整数' });
+    }
+    if (minValid && maxProvided && maxValid && minRaw > /** @type {number} */ (maxRaw)) {
+      issues.push({ index: i, field: 'max_level', message: '最低好感等级不能高于最高好感等级' });
+    }
+
+    const keywords = Array.isArray(ev.keywords)
+      ? ev.keywords.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)
+      : parseTagList(ev.keywords);
+    if (keywords.length > MAX_STORY_EVENT_KEYWORDS) {
+      issues.push({ index: i, field: 'keywords', message: `触发关键词最多 ${MAX_STORY_EVENT_KEYWORDS} 个（当前 ${keywords.length} 个）` });
+    }
+    const longKw = keywords.find((k) => k.length > MAX_STORY_EVENT_KEYWORD_LEN);
+    if (longKw) {
+      issues.push({ index: i, field: 'keywords', message: `单个关键词不能超过 ${MAX_STORY_EVENT_KEYWORD_LEN} 个字符` });
+    }
+
+    const choices = parseRawStoryEventChoices(ev.choices);
+    if (choices.length === 1) {
+      issues.push({ index: i, field: 'choices', message: '玩家选项不能只有 1 项，请留空或填写 2～4 项' });
+    } else if (choices.length > MAX_STORY_EVENT_CHOICES) {
+      issues.push({ index: i, field: 'choices', message: `玩家选项最多 ${MAX_STORY_EVENT_CHOICES} 项（当前 ${choices.length} 项）` });
+    }
+    const longChoice = choices.find((c) => c.length > MAX_STORY_EVENT_CHOICE_LEN);
+    if (longChoice) {
+      issues.push({ index: i, field: 'choices', message: `单个选项不能超过 ${MAX_STORY_EVENT_CHOICE_LEN} 个字符` });
+    }
+  }
+
+  return issues;
+}
+
+/**
  * Validates a built BehaviorConfig draft before save or export.
  * @param {Record<string, any> | null | undefined} config
- * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string }}
+ * @returns {{ ok: true, config: Record<string, any> } | { ok: false, error: string, issues?: StoryEventIssue[] }}
  */
 export function validateBehaviorDraft(config) {
   if (!isPlainObject(config)) {
     return { ok: false, error: '行为配置必须是对象。' };
   }
-  if (Array.isArray(config.story_events)) {
-    for (let i = 0; i < config.story_events.length; i += 1) {
-      const ev = config.story_events[i];
-      if (!isPlainObject(ev)) continue;
-      if (parseStoryEventChoices(ev.choices).length === 1) {
-        const label = (typeof ev.title === 'string' && ev.title.trim())
-          || (typeof ev.id === 'string' && ev.id.trim())
-          || `第 ${i + 1} 项`;
-        return {
-          ok: false,
-          error: `剧情事件「${label}」的分支选项不能只有 1 项，请留空或填写 2～4 个选项。`,
-        };
-      }
-    }
+  const issues = validateStoryEvents(config.story_events);
+  if (issues.length > 0) {
+    const first = issues[0];
+    const ev = Array.isArray(config.story_events) ? config.story_events[first.index] : null;
+    const label = (isPlainObject(ev) && typeof ev.title === 'string' && ev.title.trim())
+      || (isPlainObject(ev) && typeof ev.id === 'string' && ev.id.trim())
+      || `第 ${first.index + 1} 项`;
+    return {
+      ok: false,
+      error: `剧情事件「${label}」：${first.message}（共 ${issues.length} 处待修改）。`,
+      issues,
+    };
   }
   return { ok: true, config };
 }

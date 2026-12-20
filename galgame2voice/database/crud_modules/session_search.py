@@ -18,7 +18,42 @@ __all__ = [
 ]
 
 _RE_WHITESPACE = re.compile(r"\s+")
+_ASCII_LETTERS_RE = re.compile(r"[A-Za-z]")
 _SEARCH_SNIPPET_MAX_LEN = 140
+
+
+def _has_json_escape_char(text: str) -> bool:
+    """Returns True if text contains characters that JSON serialization may backslash-escape."""
+    return any(ch in ('"', "\\", "/") or ord(ch) < 0x20 for ch in text)
+
+
+def _build_match_expr(column_sql: str, use_instr: bool) -> str:
+    """Builds a substring match predicate (instr for non-ASCII-letter queries, LIKE otherwise)."""
+    if use_instr:
+        return f"instr({column_sql}, ?) > 0"
+    return f"{column_sql} LIKE ? ESCAPE '\\'"
+
+
+def _build_lines_match_clause(use_instr: bool, *, guard_json_valid: bool) -> str:
+    """Builds an escape-safe prefiltered single-parse json_tree predicate over top-level zh/ja keys."""
+    prefilter = _build_match_expr("m.lines_json", use_instr)
+    value_match = _build_match_expr("jt.value", use_instr)
+    valid_guard = "AND json_valid(m.lines_json) " if guard_json_valid else ""
+    return (
+        "("
+        "m.lines_json IS NOT NULL "
+        f"AND ({prefilter} OR instr(m.lines_json, ?) > 0) "
+        f"{valid_guard}"
+        "AND EXISTS ("
+        "SELECT 1 FROM json_tree(m.lines_json) AS jt "
+        "WHERE jt.key IN ('zh', 'ja') "
+        "AND jt.path != '$' "
+        "AND instr(substr(jt.path, 3), '.') = 0 "
+        "AND instr(substr(jt.path, 3), '[') = 0 "
+        f"AND {value_match}"
+        ")"
+        ")"
+    )
 
 
 class InvalidSearchCursorError(ValueError):
@@ -179,91 +214,121 @@ async def search_messages(
     if not trimmed:
         return _empty_page("", limit, offset, 0)
 
-    pattern = _escape_like_pattern(trimmed)
-    where_clauses = [
-        "("
-        "LOWER(COALESCE(m.content_chinese, '')) LIKE LOWER(?) ESCAPE '\\' "
-        "OR LOWER(COALESCE(m.content_japanese, '')) LIKE LOWER(?) ESCAPE '\\' "
-        "OR ("
-        "m.lines_json IS NOT NULL "
-        "AND json_valid(m.lines_json) "
-        "AND EXISTS ("
-        "SELECT 1 FROM json_each(m.lines_json) AS je "
-        "WHERE LOWER(COALESCE(CASE WHEN je.type = 'object' THEN json_extract(je.value, '$.zh') END, '')) LIKE LOWER(?) ESCAPE '\\' "
-        "OR LOWER(COALESCE(CASE WHEN je.type = 'object' THEN json_extract(je.value, '$.ja') END, '')) LIKE LOWER(?) ESCAPE '\\'"
-        ")"
-        ")"
-        ")"
-    ]
-    params: list[Any] = [pattern, pattern, pattern, pattern]
+    use_instr = _ASCII_LETTERS_RE.search(trimmed) is None
+    needle = trimmed if use_instr else _escape_like_pattern(trimmed)
+    escape_sentinel = "\\" if _has_json_escape_char(trimmed) else "\\u"
 
-    if character_id is not None:
-        where_clauses.append("s.voice_profile_id = ?")
-        params.append(character_id)
-    if role is not None:
-        where_clauses.append("m.role = ?")
-        params.append(role)
-    if after is not None:
-        where_clauses.append("(m.created_at < ? OR (m.created_at = ? AND m.id < ?))")
-        params.extend([after[0], after[0], after[1]])
+    async def _run_search(guard_json_valid: bool) -> list[aiosqlite.Row]:
+        where_clauses: list[str] = []
+        params: list[Any] = []
 
-    where_sql = " AND ".join(where_clauses)
-    # The first page counts every match in the same pass that picks the page
-    # (``COUNT(*) OVER ()``), instead of a separate COUNT query that re-runs the
-    # LIKE and json_each scan over the whole history.
-    total_sql = "NULL" if after is not None else "COUNT(*) OVER ()"
-    page_offset = 0 if after is not None else offset
-    conn.row_factory = aiosqlite.Row
-    try:
-        rows_cur = await conn.execute(
-            f"""
+        # Put cheap selective filters before the text/JSON predicate.
+        if character_id is not None:
+            where_clauses.append("s.voice_profile_id = ?")
+            params.append(character_id)
+        if role is not None:
+            where_clauses.append("m.role = ?")
+            params.append(role)
+        if after is not None:
+            where_clauses.append("m.created_at <= ? AND (m.created_at < ? OR m.id < ?)")
+            params.extend([after[0], after[0], after[1]])
+
+        zh_expr = _build_match_expr("m.content_chinese", use_instr)
+        ja_expr = _build_match_expr("m.content_japanese", use_instr)
+        lines_expr = _build_lines_match_clause(use_instr, guard_json_valid=guard_json_valid)
+        where_clauses.append(f"({zh_expr} OR {ja_expr} OR {lines_expr})")
+        params.extend([needle, needle, needle, escape_sentinel, needle])
+
+        where_sql = " AND ".join(where_clauses)
+        first_user_subquery = (
+            "CASE WHEN m.id IS NOT NULL THEN ("
+            "SELECT fm.content_chinese "
+            "FROM messages fm "
+            "WHERE fm.session_id = s.id AND fm.role = 'user' "
+            "ORDER BY fm.id ASC LIMIT 1"
+            ") END AS first_user_message"
+        )
+
+        if after is not None:
+            # Cursor pages skip total counting and stream backwards along idx_messages_created_at.
+            sql = f"""
+                SELECT
+                    m.id AS message_id,
+                    m.session_id AS session_id,
+                    s.title AS session_title,
+                    {first_user_subquery},
+                    s.voice_profile_id AS character_id,
+                    m.role AS role,
+                    m.content_chinese AS content_chinese,
+                    m.content_japanese AS content_japanese,
+                    m.lines_json AS lines_json,
+                    m.created_at AS created_at,
+                    NULL AS total_matches
+                FROM messages m
+                INNER JOIN sessions s ON s.id = m.session_id
+                WHERE {where_sql}
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT ?;
+            """
+            cur = await conn.execute(sql, [*params, limit + 1])
+            return list(await cur.fetchall())
+
+        # Materialize only matching (id, created_at) keys once so total count and page slice
+        # share one scan even when offset exceeds total, and defer heavy columns/subqueries
+        # to at most limit + 1 outer rows.
+        sql = f"""
+            WITH matched AS MATERIALIZED (
+                SELECT m.id AS message_id, m.created_at AS created_at
+                FROM messages m
+                INNER JOIN sessions s ON s.id = m.session_id
+                WHERE {where_sql}
+            ),
+            page AS (
+                SELECT message_id, created_at
+                FROM matched
+                ORDER BY created_at DESC, message_id DESC
+                LIMIT ? OFFSET ?
+            )
             SELECT
                 m.id AS message_id,
                 m.session_id AS session_id,
                 s.title AS session_title,
-                (SELECT fm.content_chinese
-                 FROM messages fm
-                 WHERE fm.session_id = s.id AND fm.role = 'user'
-                 ORDER BY fm.id ASC LIMIT 1) AS first_user_message,
+                {first_user_subquery},
                 s.voice_profile_id AS character_id,
                 m.role AS role,
                 m.content_chinese AS content_chinese,
                 m.content_japanese AS content_japanese,
                 m.lines_json AS lines_json,
                 m.created_at AS created_at,
-                {total_sql} AS total_matches
-            FROM messages m
-            INNER JOIN sessions s ON s.id = m.session_id
-            WHERE {where_sql}
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT ? OFFSET ?;
-            """,
-            [*params, limit + 1, page_offset],
-        )
-        rows = list(await rows_cur.fetchall())
+                c.total_matches AS total_matches
+            FROM (SELECT COUNT(*) AS total_matches FROM matched) AS c
+            LEFT JOIN page AS p ON 1 = 1
+            LEFT JOIN messages AS m ON m.id = p.message_id
+            LEFT JOIN sessions AS s ON s.id = m.session_id
+            ORDER BY p.created_at DESC, p.message_id DESC;
+        """
+        cur = await conn.execute(sql, [*params, limit + 1, page_offset])
+        return list(await cur.fetchall())
+
+    page_offset = 0 if after is not None else offset
+    conn.row_factory = aiosqlite.Row
+    try:
+        raw_rows = await _run_search(guard_json_valid=False)
     except (sqlite3.OperationalError, aiosqlite.OperationalError) as exc:
-        if "no such table" in str(exc).lower():
+        msg_lower = str(exc).lower()
+        if "malformed json" in msg_lower:
+            raw_rows = await _run_search(guard_json_valid=True)
+        elif "no such table" in msg_lower:
             return _empty_page(trimmed, limit, offset, None if after is not None else 0)
-        raise
+        else:
+            raise
 
     total: int | None = None
     if after is None:
-        if rows:
-            total = int(rows[0]["total_matches"])
-        elif offset > 0:
-            count_cur = await conn.execute(
-                f"""
-                SELECT COUNT(*) AS cnt
-                FROM messages m
-                INNER JOIN sessions s ON s.id = m.session_id
-                WHERE {where_sql};
-                """,
-                params,
-            )
-            count_row = await count_cur.fetchone()
-            total = int(count_row["cnt"]) if count_row else 0
-        else:
-            total = 0
+        total = int(raw_rows[0]["total_matches"]) if raw_rows else 0
+        rows = [row for row in raw_rows if row["message_id"] is not None]
+    else:
+        rows = raw_rows
 
     has_more = len(rows) > limit
     rows = rows[:limit]
