@@ -84,8 +84,77 @@ def serialize_layer_offsets(offsets: dict[str, dict[str, int]]) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+def _is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction and is_junction())
+
+
+def validate_portrait_root(
+    portrait_root: Path,
+    *,
+    package_root: Path | None = None,
+    require_exists: bool = True,
+) -> Path | None:
+    """Validates ``portrait_root`` (and ancestor components under ``package_root``) against symlinks/escapes.
+
+    Returns the resolved portrait directory path, or ``None`` when absent and ``require_exists`` is False.
+    Raises ``ValueError`` with a Chinese message on any symlink, junction, invalid dir, or boundary escape.
+    """
+    portrait_path = Path(portrait_root)
+    resolved_pack: Path | None = None
+    if package_root is not None:
+        pack_path = Path(package_root)
+        if _is_link(pack_path):
+            raise ValueError("角色包目录不能是符号链接")
+        if not pack_path.exists() or not pack_path.is_dir():
+            raise ValueError("角色包目录不存在或无效")
+        try:
+            resolved_pack = pack_path.resolve()
+        except OSError as exc:
+            raise ValueError(f"无法访问角色包目录：{exc}") from exc
+
+        try:
+            rel = portrait_path.relative_to(pack_path)
+            walk_base = pack_path
+        except ValueError:
+            try:
+                rel = portrait_path.relative_to(resolved_pack)
+                walk_base = resolved_pack
+            except ValueError as exc:
+                raise ValueError("立绘目录路径超出角色包边界") from exc
+
+        if ".." in rel.parts:
+            raise ValueError("立绘目录路径超出角色包边界")
+
+        cur = walk_base
+        for part in rel.parts:
+            cur = cur / part
+            if _is_link(cur):
+                if cur == portrait_path:
+                    raise ValueError("立绘目录不能是符号链接")
+                raise ValueError("立绘目录路径中不能包含符号链接")
+
+    if _is_link(portrait_path):
+        raise ValueError("立绘目录不能是符号链接")
+    if not portrait_path.exists():
+        if require_exists:
+            raise ValueError("立绘目录不存在或无效")
+        return None
+    if not portrait_path.is_dir():
+        raise ValueError("立绘目录不存在或无效")
+    try:
+        resolved_portrait = portrait_path.resolve()
+    except OSError as exc:
+        raise ValueError(f"无法访问立绘目录：{exc}") from exc
+    if resolved_pack is not None and not resolved_portrait.is_relative_to(resolved_pack):
+        raise ValueError("立绘目录路径超出角色包边界")
+    return resolved_portrait
+
+
 def _validate_target_file(portrait_root: Path, entry: Path) -> None:
-    if entry.is_symlink():
+    if _is_link(entry):
         raise ValueError("layer_offsets.json 不能是符号链接")
     if entry.exists() and not entry.is_file():
         raise ValueError("layer_offsets.json 不是有效的普通文件")
@@ -102,6 +171,7 @@ def load_layer_offsets(
     valid_layer_ids: Collection[str],
     *,
     resolved_root: Path | None = None,
+    package_root: Path | None = None,
 ) -> dict[str, dict[str, int]]:
     """Loads and validates optional ``portrait/layer_offsets.json``.
 
@@ -109,9 +179,18 @@ def load_layer_offsets(
     without breaking portrait rendering.
     """
     try:
-        resolved_dir = resolved_root if resolved_root is not None else portrait_root.resolve()
-    except OSError as exc:
-        logger.warning("Cannot resolve portrait root for layer_offsets.json (%s): %s", portrait_root, exc)
+        resolved_dir = validate_portrait_root(
+            portrait_root,
+            package_root=package_root,
+            require_exists=True,
+        )
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring layer_offsets.json in %s: %s", portrait_root, exc)
+        return {}
+    if resolved_dir is None:
+        return {}
+    if resolved_root is not None and resolved_dir != resolved_root:
+        logger.warning("Ignoring layer_offsets.json in %s: resolved root mismatch", portrait_root)
         return {}
 
     matched, ambiguous = _match_path_ignoring_case(resolved_dir, LAYER_OFFSETS_FILENAME)
@@ -175,20 +254,20 @@ def apply_layer_offsets_to_layers(
 def save_layer_offsets(
     portrait_root: Path,
     offsets: dict[str, dict[str, int]],
+    *,
+    package_root: Path | None = None,
 ) -> tuple[Path | None, dict[str, dict[str, int]]]:
     """Atomically writes ``portrait/layer_offsets.json`` or removes it when ``offsets`` is empty."""
-    if not portrait_root.exists() or not portrait_root.is_dir():
-        raise ValueError("立绘目录不存在或无效")
-    try:
-        resolved_root = portrait_root.resolve()
-    except OSError as exc:
-        raise ValueError(f"无法访问立绘目录：{exc}") from exc
+    resolved_root = validate_portrait_root(portrait_root, package_root=package_root, require_exists=True)
+    assert resolved_root is not None
 
     raw_bytes = serialize_layer_offsets(offsets) if offsets else b""
     if len(raw_bytes) > MAX_LAYER_OFFSETS_BYTES:
         raise ValueError("图层偏移配置文件超过 512 KiB 上限")
 
     with _LAYER_OFFSETS_IO_LOCK:
+        resolved_root = validate_portrait_root(portrait_root, package_root=package_root, require_exists=True)
+        assert resolved_root is not None
         existing, ambiguous = _match_path_ignoring_case(resolved_root, LAYER_OFFSETS_FILENAME)
         if ambiguous:
             raise ValueError("目录中存在多个仅大小写不同的 layer_offsets.json 文件，请只保留一个")
@@ -254,4 +333,5 @@ __all__ = [
     "save_layer_offsets",
     "serialize_layer_offsets",
     "validate_layer_offsets_payload",
+    "validate_portrait_root",
 ]

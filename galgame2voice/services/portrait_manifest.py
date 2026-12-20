@@ -34,8 +34,10 @@ from galgame2voice.services.portrait_geometry import (
 )
 from galgame2voice.services.portrait_layer_offsets import (
     LAYER_OFFSETS_FILENAME,
+    _is_link,
     apply_layer_offsets_to_layers,
     load_layer_offsets,
+    validate_portrait_root,
 )
 
 logger = logging.getLogger(__name__)
@@ -477,7 +479,13 @@ def _build_v3_expression_sets(faces: dict[str, Any], default_face_id: str) -> di
     return pools
 
 
-def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+def _normalize_v3(
+    root: Path,
+    data: dict[str, Any],
+    *,
+    resolved_root: Path | None = None,
+    package_root: Path | None = None,
+) -> dict[str, Any] | None:
     filtered = _drop_missing_layers(root, data)
     if filtered is None:
         return None
@@ -488,7 +496,12 @@ def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
     default_look = filtered["looks"].get(f"{default_pose}/{default_outfit}")
     default_face_id = default_look.get("defaultFace") if default_look else next(iter(faces))
     pools = _build_v3_expression_sets(faces, default_face_id)
-    layer_offsets = load_layer_offsets(root, filtered["layers"].keys())
+    layer_offsets = load_layer_offsets(
+        root,
+        filtered["layers"].keys(),
+        resolved_root=resolved_root,
+        package_root=package_root,
+    )
     layers = apply_layer_offsets_to_layers(filtered["layers"], layer_offsets)
 
     return {
@@ -511,15 +524,34 @@ def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def load_v3_layer_ids(root: Path) -> set[str] | None:
-    """Returns valid v3 layer IDs for ``root/layers.json``, or None if not a valid layered portrait."""
-    raw_v3 = _read_object(root / "layers.json")
-    if raw_v3 is None:
-        return None
-    resolved = _resolve_root(root, None)
+def _validate_layers_json_path(root: Path, resolved: Path) -> Path:
+    layers_path = root / "layers.json"
+    if _is_link(layers_path):
+        raise ValueError("layers.json 不能是符号链接")
+    if layers_path.exists():
+        try:
+            resolved_layers = layers_path.resolve()
+        except OSError as exc:
+            raise ValueError(f"无法解析 layers.json 路径：{exc}") from exc
+        if not resolved_layers.is_relative_to(resolved):
+            raise ValueError("layers.json 路径超出立绘目录边界")
+    return layers_path
+
+
+def load_v3_layer_ids(root: Path, *, package_root: Path | None = None) -> set[str] | None:
+    """Returns valid v3 layer IDs for ``root/layers.json``, or None if not a valid layered portrait.
+
+    Raises ``ValueError`` with a Chinese message if ``root`` (or any ancestor under ``package_root``)
+    or ``layers.json`` is a symlink / junction or escapes its allowed directory boundary.
+    """
+    resolved = validate_portrait_root(root, package_root=package_root, require_exists=False)
     if resolved is None:
         return None
-    valid, _reason = _validate_v3(root, raw_v3, resolved_root=resolved)
+    layers_path = _validate_layers_json_path(root, resolved)
+    raw_v3 = _read_object(layers_path)
+    if raw_v3 is None:
+        return None
+    valid, _reason = _validate_v3(resolved, raw_v3, resolved_root=resolved)
     if not valid:
         return None
     layers = raw_v3.get("layers")
@@ -601,17 +633,30 @@ def _load_portrait_manifest_uncached(
     root: Path,
     *,
     resolved_root: Path | None = None,
+    package_root: Path | None = None,
 ) -> dict[str, Any] | None:
-    raw_v3 = _read_object(root / "layers.json")
+    resolved = _resolve_root(root, resolved_root)
+    layers_path: Path | None = root / "layers.json"
+    if resolved is not None:
+        try:
+            layers_path = _validate_layers_json_path(root, resolved)
+        except ValueError as exc:
+            logger.warning("Ignoring unsafe layers.json in %s: %s", root, exc)
+            layers_path = None
+    raw_v3 = _read_object(layers_path) if layers_path is not None else None
     if raw_v3 is not None:
-        resolved = _resolve_root(root, resolved_root)
         if resolved is None:
             logger.warning("Invalid layers.json in %s: portrait root path resolution failed", root)
             return None
         resolved_root = resolved
         valid, reason = _validate_v3(root, raw_v3, resolved_root=resolved_root)
         if valid:
-            payload = _normalize_v3(root, raw_v3)
+            payload = _normalize_v3(
+                root,
+                raw_v3,
+                resolved_root=resolved_root,
+                package_root=package_root,
+            )
             if payload is not None:
                 legacy = _load_whole_image_manifest(root, resolved_root=resolved_root)
                 if legacy is not None:
@@ -623,17 +668,23 @@ def _load_portrait_manifest_uncached(
     return _load_whole_image_manifest(root, resolved_root=resolved_root)
 
 
-def load_portrait_manifest(root: Path) -> dict[str, Any] | None:
+def load_portrait_manifest(root: Path, *, package_root: Path | None = None) -> dict[str, Any] | None:
     """Prefer layered portrait packs (v3), then numbered differentials (v2), then legacy packs (v1)."""
-    resolved_root = _resolve_root(root, None)
+    try:
+        resolved_root = validate_portrait_root(root, package_root=package_root, require_exists=False)
+    except ValueError as exc:
+        logger.warning("Ignoring unsafe portrait root %s: %s", root, exc)
+        return None
     if resolved_root is None:
-        if (root / "layers.json").is_file():
-            logger.warning("Invalid layers.json in %s: portrait root path resolution failed", root)
         return None
 
     signature = _portrait_manifest_signature(resolved_root)
     if signature is None:
-        return _load_portrait_manifest_uncached(root, resolved_root=resolved_root)
+        return _load_portrait_manifest_uncached(
+            root,
+            resolved_root=resolved_root,
+            package_root=package_root,
+        )
 
     root_key = os.fspath(resolved_root)
     with _PORTRAIT_MANIFEST_CACHE_LOCK:
@@ -642,7 +693,11 @@ def load_portrait_manifest(root: Path) -> dict[str, Any] | None:
             _PORTRAIT_MANIFEST_CACHE.move_to_end(root_key)
             return _clone_json_value(cached[1]) if cached[1] is not None else None
 
-    payload = _load_portrait_manifest_uncached(root, resolved_root=resolved_root)
+    payload = _load_portrait_manifest_uncached(
+        root,
+        resolved_root=resolved_root,
+        package_root=package_root,
+    )
     with _PORTRAIT_MANIFEST_CACHE_LOCK:
         _PORTRAIT_MANIFEST_CACHE[root_key] = (signature, payload)
         _PORTRAIT_MANIFEST_CACHE.move_to_end(root_key)

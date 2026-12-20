@@ -247,8 +247,13 @@ export function createPortraitTuner({
       coordEl.textContent = `原始 (${selectedLayer.rect.x}, ${selectedLayer.rect.y}) → 当前 (${selectedLayer.rect.x + curOff.dx}, ${selectedLayer.rect.y + curOff.dy})`;
     }
 
+    const badgesByLayerId = new Map();
+    for (const badge of bodyEl.querySelectorAll('[data-tuner-layer-badge]')) {
+      const lid = badge.getAttribute('data-tuner-layer-badge');
+      if (lid !== null) badgesByLayerId.set(lid, badge);
+    }
     for (const layer of preview.visibleLayers) {
-      const badge = bodyEl.querySelector(`[data-tuner-layer-badge="${layer.id}"]`);
+      const badge = badgesByLayerId.get(layer.id);
       if (badge) badge.textContent = formatOffsetBadge(layer.offset);
     }
 
@@ -418,8 +423,11 @@ export function createPortraitTuner({
         },
       );
       if (disposed || characterId !== targetId) return;
-      savedOffsets = normalizeOffsetsMap(res?.layer_offsets ?? payloadOffsets);
-      draftOffsets = normalizeOffsetsMap(savedOffsets);
+      const nextSaved = normalizeOffsetsMap(res?.layer_offsets ?? payloadOffsets);
+      savedOffsets = nextSaved;
+      if (!hasUnsavedOffsets(draftOffsets, payloadOffsets)) {
+        draftOffsets = normalizeOffsetsMap(nextSaved);
+      }
       onSaved(targetId);
       showToast('已保存立绘图层偏移，游戏画面已立即更新生效', 'success');
       updateOffsetViewsOnly();

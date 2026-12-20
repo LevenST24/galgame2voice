@@ -65,8 +65,10 @@ from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.portrait_layer_offsets import (
     LAYER_OFFSETS_FILENAME,
     MAX_LAYER_OFFSETS_BYTES,
+    _is_link,
     save_layer_offsets,
     validate_layer_offsets_payload,
+    validate_portrait_root,
 )
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
@@ -235,7 +237,15 @@ def _resolve_character_portrait(
     ):
         return None
 
-    portrait = load_portrait_manifest(pkg.folder / "portrait")
+    portrait_dir = pkg.folder / "portrait"
+    if _is_link(pkg.folder) or _is_link(portrait_dir) or portrait_dir.exists():
+        try:
+            if validate_portrait_root(portrait_dir, package_root=pkg.folder, require_exists=False) is None:
+                return None
+        except ValueError as exc:
+            logger.warning("Ignoring unsafe portrait directory for %s: %s", char_name, exc)
+            return None
+    portrait = load_portrait_manifest(portrait_dir)
     if portrait is None:
         return None
 
@@ -696,7 +706,17 @@ async def put_character_portrait_layer_offsets(character_id: int, request: Reque
         )
 
     portrait_dir = pack_folder / "portrait"
-    valid_layer_ids = await asyncio.to_thread(load_v3_layer_ids, portrait_dir)
+    try:
+        valid_layer_ids = await asyncio.to_thread(
+            load_v3_layer_ids,
+            portrait_dir,
+            package_root=pack_folder,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     if valid_layer_ids is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -719,7 +739,12 @@ async def put_character_portrait_layer_offsets(character_id: int, request: Reque
 
     try:
         normalized_offsets = validate_layer_offsets_payload(raw_payload, valid_layer_ids)
-        _saved_path, saved_offsets = await asyncio.to_thread(save_layer_offsets, portrait_dir, normalized_offsets)
+        _saved_path, saved_offsets = await asyncio.to_thread(
+            save_layer_offsets,
+            portrait_dir,
+            normalized_offsets,
+            package_root=pack_folder,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

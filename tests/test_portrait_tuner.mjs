@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { fakeDocument } from './helpers/adv_dom.mjs';
+import { Element, fakeDocument } from './helpers/adv_dom.mjs';
 import { computeLayerStyle, resolveVisibleFaceId } from '../frontend/src/adv/sprite_layers.js';
 import {
   buildBaseModel,
@@ -372,4 +372,131 @@ test('index.html exposes portrait tuner entry in 角色与会话 and main.js sta
   assert.match(indexHtml, /id="sPortraitTuner"/);
   const mainLines = mainJs.replace(/\r?\n$/, '').split(/\r?\n/).length;
   assert.ok(mainLines < 1250, `expected main.js < 1250 lines, got ${mainLines}`);
+});
+
+test('portrait tuner preserves edits made while save is in flight and keeps dirty flag', async (t) => {
+  let putCount = 0;
+  let resolveFirstPut;
+  const firstPutPromise = new Promise((resolve) => {
+    resolveFirstPut = resolve;
+  });
+
+  const env = setupTuner(t, {
+    requestImpl: async (_url, options = {}) => {
+      if (options.method === 'PUT') {
+        putCount += 1;
+        const parsed = JSON.parse(options.body);
+        if (putCount === 1) {
+          await firstPutPromise;
+        }
+        return {
+          character_id: 42,
+          character_name: '测试立绘角色',
+          writable: true,
+          layer_offsets: parsed.offsets,
+        };
+      }
+      return sampleV3Payload();
+    },
+  });
+
+  await env.tuner.open();
+  await settle();
+
+  env.doc.querySelector('[data-tuner-layer="A/eye_open"]').click();
+  const rightBtn = env.doc.querySelector('[data-tuner-nudge="right"]');
+  rightBtn.dispatchEvent({ type: 'click', button: 0, shiftKey: false });
+  assert.equal(env.doc.querySelector('[data-tuner-input="dx"]').value, '1');
+
+  // Trigger save (PUT #1 stays pending)
+  env.doc.querySelector('[data-tuner-action="save"]').click();
+  await settle();
+  assert.equal(putCount, 1);
+
+  // Edit again while PUT #1 is still in flight
+  rightBtn.dispatchEvent({ type: 'click', button: 0, shiftKey: false });
+  assert.equal(env.doc.querySelector('[data-tuner-input="dx"]').value, '2');
+
+  // Complete PUT #1 returning old dx=1
+  resolveFirstPut();
+  await settle();
+  await settle();
+
+  assert.equal(env.doc.querySelector('[data-tuner-input="dx"]').value, '2');
+  assert.equal(env.doc.querySelector('[data-tuner-preview-layer="A/eye_open"]').style.left, `${((302 - 100) / 800) * 100}%`);
+  const badge = env.doc.body
+    .querySelectorAll('[data-tuner-layer-badge]')
+    .find((el) => el.getAttribute('data-tuner-layer-badge') === 'A/eye_open');
+  assert.equal(badge?.textContent, 'dx +2, dy +0');
+  assert.equal(env.tuner.hasUnsavedChanges(), true);
+  assert.match(env.doc.querySelector('[data-tuner-status]').textContent, /未保存/);
+
+  // Save again sends dx=2 and clears dirty flag
+  env.doc.querySelector('[data-tuner-action="save"]').click();
+  await settle();
+  assert.equal(putCount, 2);
+  assert.deepEqual(JSON.parse(env.requests[2].options.body), {
+    version: 1,
+    offsets: { 'A/eye_open': { dx: 2, dy: 0 } },
+  });
+  assert.equal(env.tuner.hasUnsavedChanges(), false);
+});
+
+test('portrait tuner handles layer ids containing quotes and backslashes without invalid CSS selectors', async (t) => {
+  const trickyId = 'A/eye"open\\1';
+  const payload = sampleV3Payload();
+  payload.looks['a/uniform'].faces['01'].layers = [trickyId, 'A/mouth_closed'];
+  payload.layers[trickyId] = {
+    canvas: 'A',
+    file: '/api/layers/eye_open.png',
+    rect: { x: 300, y: 250, width: 120, height: 60 },
+    z: 10,
+    opacity: 1,
+  };
+  delete payload.layers['A/eye_open'];
+
+  // Simulate strict browser CSS selector parsing for [attr="..."]
+  const origQuerySelector = Element.prototype.querySelector;
+  Element.prototype.querySelector = function strictQuerySelector(selector) {
+    if (typeof selector === 'string') {
+      const m = selector.match(/^\[([^=]+)="(.*)"\]$/s);
+      if (m) {
+        const value = m[2];
+        // Any unescaped quote or trailing/unescaped backslash inside "..." is a SyntaxError in CSS
+        if (/(?<!\\)"/.test(value) || /\\(?![\\"])/.test(value) || value.endsWith('\\')) {
+          throw new SyntaxError(`Failed to execute 'querySelector': '${selector}' is not a valid selector.`);
+        }
+      }
+    }
+    return origQuerySelector.call(this, selector);
+  };
+  t.after(() => {
+    Element.prototype.querySelector = origQuerySelector;
+  });
+
+  const env = setupTuner(t, { payload });
+  await env.tuner.open();
+  await settle();
+
+  const layerBtn = env.doc.body
+    .querySelectorAll('[data-tuner-layer]')
+    .find((el) => el.getAttribute('data-tuner-layer') === trickyId);
+  assert.ok(layerBtn, 'expected layer button for tricky id');
+  layerBtn.click();
+
+  const rightBtn = env.doc.querySelector('[data-tuner-nudge="right"]');
+  assert.doesNotThrow(() => {
+    rightBtn.dispatchEvent({ type: 'click', button: 0, shiftKey: false });
+  });
+
+  assert.equal(env.doc.querySelector('[data-tuner-input="dx"]').value, '1');
+  const previewImg = env.doc.body
+    .querySelectorAll('[data-tuner-preview-layer]')
+    .find((el) => el.getAttribute('data-tuner-preview-layer') === trickyId);
+  assert.equal(previewImg?.style.left, `${((301 - 100) / 800) * 100}%`);
+
+  const badge = env.doc.body
+    .querySelectorAll('[data-tuner-layer-badge]')
+    .find((el) => el.getAttribute('data-tuner-layer-badge') === trickyId);
+  assert.equal(badge?.textContent, 'dx +1, dy +0');
 });

@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
+import shutil
 import struct
 import wave
 import zipfile
@@ -20,9 +22,14 @@ from galgame2voice.database.session import get_db, init_db
 from galgame2voice.main import create_app
 from galgame2voice.services.builtin_characters import ensure_builtin_characters
 from galgame2voice.services.character_manager import CharacterManager
+from galgame2voice.services.portrait_layer_offsets import (
+    load_layer_offsets,
+    save_layer_offsets,
+)
 from galgame2voice.services.portrait_manifest import (
     clear_portrait_manifest_cache,
     load_portrait_manifest,
+    load_v3_layer_ids,
 )
 
 BASE_URL = "http://127.0.0.1:8080"
@@ -564,3 +571,141 @@ class TestPortraitLayerOffsetsApi:
             )
             assert authed.status_code == 200
             assert authed.json()["layer_offsets"] == {"A/eye_open": {"dx": 2, "dy": 0}}
+
+    async def test_put_and_read_reject_symlinked_portrait_directory(
+        self, offsets_api_env, tmp_path: Path
+    ):
+        client = offsets_api_env["client"]
+        layered_id = offsets_api_env["layered_id"]
+        layered_dir: Path = offsets_api_env["layered_dir"]
+        portrait_dir = layered_dir / "portrait"
+
+        outside_parent = tmp_path / "outside_parent"
+        outside_dir = outside_parent / "portrait"
+        _write_v3_portrait(outside_dir)
+        initial_offsets = {"version": 1, "offsets": {"A/eye_open": {"dx": 9, "dy": 9}}}
+        outside_offsets = outside_dir / "layer_offsets.json"
+        outside_offsets.write_text(json.dumps(initial_offsets), encoding="utf-8")
+        initial_bytes = outside_offsets.read_bytes()
+
+        shutil.rmtree(portrait_dir)
+        try:
+            os.symlink(outside_dir, portrait_dir, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("当前环境无创建目录符号链接权限")
+
+        clear_portrait_manifest_cache()
+
+        # PUT non-empty offsets must be rejected with 422 and leave outside file untouched
+        res_write = await client.put(
+            f"/api/characters/{layered_id}/portrait/layer-offsets",
+            json={"version": 1, "offsets": {"A/eye_open": {"dx": 3, "dy": -2}}},
+        )
+        assert res_write.status_code == 422, res_write.text
+        detail = res_write.json().get("detail", "")
+        assert "符号链接" in detail or "边界" in detail, detail
+        assert outside_offsets.read_bytes() == initial_bytes
+
+        # PUT empty offsets must be rejected with 422 and NOT delete outside file
+        res_clear = await client.put(
+            f"/api/characters/{layered_id}/portrait/layer-offsets",
+            json={"version": 1, "offsets": {}},
+        )
+        assert res_clear.status_code == 422, res_clear.text
+        assert outside_offsets.exists()
+        assert outside_offsets.read_bytes() == initial_bytes
+
+        # PUT when outside file is absent must NOT create it
+        outside_offsets.unlink()
+        res_create = await client.put(
+            f"/api/characters/{layered_id}/portrait/layer-offsets",
+            json={"version": 1, "offsets": {"A/eye_open": {"dx": 3, "dy": -2}}},
+        )
+        assert res_create.status_code == 422, res_create.text
+        assert not outside_offsets.exists()
+
+        # Reading must refuse outside files
+        outside_offsets.write_bytes(initial_bytes)
+        clear_portrait_manifest_cache()
+        assert load_layer_offsets(portrait_dir, {"A/eye_open"}, package_root=layered_dir) == {}
+        assert load_layer_offsets(portrait_dir, {"A/eye_open"}) == {}
+        assert load_portrait_manifest(portrait_dir, package_root=layered_dir) is None
+        get_res = await client.get(f"/api/characters/{layered_id}/portrait")
+        assert get_res.status_code == 200
+        assert get_res.json()["enabled"] is False
+
+        # Intermediate symlink component must also be rejected
+        nested_link = layered_dir / "nested"
+        os.symlink(outside_parent, nested_link, target_is_directory=True)
+        nested_portrait = nested_link / "portrait"
+        with pytest.raises(ValueError, match="符号链接|边界"):
+            save_layer_offsets(
+                nested_portrait,
+                {"A/eye_open": {"dx": 1, "dy": 1}},
+                package_root=layered_dir,
+            )
+        with pytest.raises(ValueError, match="符号链接|边界"):
+            load_v3_layer_ids(nested_portrait, package_root=layered_dir)
+        assert load_layer_offsets(nested_portrait, {"A/eye_open"}, package_root=layered_dir) == {}
+        assert outside_offsets.read_bytes() == initial_bytes
+
+    async def test_put_and_helpers_reject_escaped_or_symlinked_portrait_root_without_os_symlink(
+        self, offsets_api_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        client = offsets_api_env["client"]
+        layered_id = offsets_api_env["layered_id"]
+        layered_dir: Path = offsets_api_env["layered_dir"]
+        portrait_dir = layered_dir / "portrait"
+
+        outside_portrait = tmp_path / "outside_portrait"
+        _write_v3_portrait(outside_portrait)
+        initial_offsets = {"version": 1, "offsets": {"A/eye_open": {"dx": 7, "dy": -5}}}
+        outside_offsets = outside_portrait / "layer_offsets.json"
+        outside_offsets.write_text(json.dumps(initial_offsets), encoding="utf-8")
+        initial_bytes = outside_offsets.read_bytes()
+
+        # Out-of-bounds portrait_root relative to package_root must be rejected
+        with pytest.raises(ValueError, match="边界"):
+            save_layer_offsets(
+                outside_portrait,
+                {"A/eye_open": {"dx": 1, "dy": 2}},
+                package_root=layered_dir,
+            )
+        assert outside_offsets.read_bytes() == initial_bytes
+
+        with pytest.raises(ValueError, match="边界"):
+            save_layer_offsets(outside_portrait, {}, package_root=layered_dir)
+        assert outside_offsets.exists()
+        assert outside_offsets.read_bytes() == initial_bytes
+
+        with pytest.raises(ValueError, match="边界"):
+            load_v3_layer_ids(outside_portrait, package_root=layered_dir)
+
+        assert load_layer_offsets(outside_portrait, {"A/eye_open"}, package_root=layered_dir) == {}
+        assert load_portrait_manifest(outside_portrait, package_root=layered_dir) is None
+
+        # Simulated symlinked portrait directory (runs on Windows without symlink privilege)
+        local_offsets = portrait_dir / "layer_offsets.json"
+        local_offsets.write_bytes(initial_bytes)
+        clear_portrait_manifest_cache()
+        orig_is_symlink = Path.is_symlink
+        target_paths = {portrait_dir, portrait_dir.resolve()}
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                Path,
+                "is_symlink",
+                lambda self: True if self in target_paths else orig_is_symlink(self),
+            )
+            res_put = await client.put(
+                f"/api/characters/{layered_id}/portrait/layer-offsets",
+                json={"version": 1, "offsets": {"A/eye_open": {"dx": 4, "dy": 4}}},
+            )
+            assert res_put.status_code == 422, res_put.text
+            assert "符号链接" in res_put.json().get("detail", "")
+            assert local_offsets.read_bytes() == initial_bytes
+
+            clear_portrait_manifest_cache()
+            res_get = await client.get(f"/api/characters/{layered_id}/portrait")
+            assert res_get.status_code == 200
+            assert res_get.json()["enabled"] is False
+        local_offsets.unlink()
