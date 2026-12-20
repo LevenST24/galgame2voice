@@ -440,6 +440,7 @@ export function createVoiceCatalog(shared) {
     if (syncCustomBox) {
       shared.syncCustomVoiceBox();
     }
+    shared.onVoiceCatalogRefreshed?.();
   }
 
   async function handleRescanCharacters() {
