@@ -20,6 +20,7 @@ from galgame2voice.services.builtin_characters import (
     BUILTIN_SHIORI_NAME,
     BUILTIN_SHIORI_WORK,
     ensure_builtin_characters,
+    get_builtin_portrait,
 )
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.chat_service import ChatService
@@ -89,6 +90,15 @@ async def shiori_env(tmp_path: Path, isolate_test_database: str, monkeypatch: py
     CharacterManager.reset_instance()
 
 
+def test_shiori_chat_keeps_the_demo_face_crop_and_stage_position():
+    demo_path = Path(__file__).resolve().parents[1] / "frontend/public/demo/script.json"
+    demo = json.loads(demo_path.read_text(encoding="utf-8"))["portrait"]
+    chat = get_builtin_portrait({"package_id": BUILTIN_SHIORI_ID})
+    assert chat is not None
+    assert chat["defaultCostume"] == demo["defaultCostume"]
+    assert chat["costumes"] == demo["costumes"]
+
+
 async def test_builtin_shiori_appears_in_lists_with_demo_portrait_and_is_never_default_or_auto_bound(shiori_env):
     client, chars_dir, db_path = shiori_env
 
@@ -113,8 +123,10 @@ async def test_builtin_shiori_appears_in_lists_with_demo_portrait_and_is_never_d
     # 2. Dedicated portrait endpoint returns enabled=True with demo sprites
     portrait_resp = await client.get(f"/api/characters/{shiori['id']}/portrait")
     assert portrait_resp.status_code == 200
-    assert portrait_resp.json()["enabled"] is True
-    assert portrait_resp.json()["sprites"]["cardigan"]["shy"]["file"] == "/static/demo/sprites/shy.webp"
+    portrait = portrait_resp.json()
+    assert portrait["enabled"] is True
+    assert portrait["sprites"]["cardigan"]["shy"]["file"] == "/static/demo/sprites/shy.webp"
+    assert portrait["costumes"] == shiori["portrait"]["costumes"]
 
     # 3. Present in /api/voice/profiles with active_profile_id=None
     voices_resp = await client.get("/api/voice/profiles")

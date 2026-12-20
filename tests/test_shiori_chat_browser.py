@@ -11,7 +11,8 @@ import threading
 
 import pytest
 
-from test_home_layout_browser import browser_path, make_layout_server, run_layout_browser
+from galgame2voice.services.builtin_characters import BUILTIN_SHIORI_ID, get_builtin_portrait
+from test_home_layout_browser import BROWSER_TIMEOUT_SECONDS, browser_path, make_layout_server, run_layout_browser
 from test_precision_dashboard_browser import PrecisionHandler
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,18 @@ _MIME_BY_SUFFIX = {
 class DemoBrowserHandler(PrecisionHandler):
     """Serves frontend/src plus /static/demo/* static assets for offline demo E2E tests."""
 
+    def __init__(self, *args, ready, **kwargs):
+        self.ready = ready
+        super().__init__(*args, **kwargs)
+
     def do_GET(self):
+        if self.path == "/hold-image":
+            # Let Chrome decode and paint the sprite before dumping layout. Virtual
+            # timers can expire before the first animation frame has run.
+            self.ready.wait(BROWSER_TIMEOUT_SECONDS - 5)
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path.startswith("/static/demo/"):
             rel = self.path.removeprefix("/static/demo/").split("?", 1)[0]
             target = (DEMO_DIR / rel).resolve()
@@ -43,6 +55,14 @@ class DemoBrowserHandler(PrecisionHandler):
             self.wfile.write(body)
             return
         super().do_GET()
+
+    def do_POST(self):
+        if self.path != "/finished":
+            self.send_error(404)
+            return
+        self.ready.set()
+        self.send_response(204)
+        self.end_headers()
 
 
 BASE_SCRIPT = """
@@ -60,21 +80,7 @@ const SHIORI = {
   is_default: false,
   system_prompt: '你是澄川 栞。',
 };
-const SHIORI_PORTRAIT = {
-  enabled: true,
-  defaultCostume: 'cardigan',
-  costumes: [{ id: 'cardigan', name: '针织开衫', icon: '🎀', faceRect: { x: 236, y: 115, width: 360, height: 340 }, headAnchor: { x: 416, y: 115 } }],
-  sprites: {
-    cardigan: {
-      gentle: { file: '/static/demo/sprites/gentle.webp', width: 832, height: 1248 },
-      happy: { file: '/static/demo/sprites/happy.webp', width: 832, height: 1248 },
-      shy: { file: '/static/demo/sprites/shy.webp', width: 832, height: 1248 },
-      tsundere: { file: '/static/demo/sprites/tsundere.webp', width: 832, height: 1248 },
-      cool: { file: '/static/demo/sprites/cool.webp', width: 832, height: 1248 },
-    },
-  },
-  faces: { gentle: { label: '温柔' }, happy: { label: '开心' }, shy: { label: '害羞' }, tsundere: { label: '傲娇' }, cool: { label: '冷静' } },
-};
+const SHIORI_PORTRAIT = __SHIORI_PORTRAIT__;
 let voiceSwitchCalls = 0;
 let chatStreamBodies = [];
 const sessions = [];
@@ -199,6 +205,19 @@ try {
     clickEl(document.querySelector('#advRoot .adv-player-send-btn'), 'send');
     for (let i = 0; i < 30 && !(document.querySelector('#advRoot .adv-primary-text')?.textContent || '').includes('今天也一起轻松聊天'); i++) await wait(100);
     state.replyText = document.querySelector('#advRoot .adv-primary-text')?.textContent || '';
+    // A reply can be readable while the stage edge cuts off Shiori's mouth and chin.
+    const replyFace = () => document.querySelector(
+      '#advRoot .adv-face-slot:not(.is-hidden) .adv-face-buffer.is-visible[src$="/happy.webp"]',
+    );
+    for (let i = 0; i < 50 && !replyFace()?.naturalHeight; i++) await wait(100);
+    const face = replyFace();
+    if (!face?.naturalHeight) throw new Error('Missing happy portrait after the reply');
+    const slot = face.closest('.adv-face-slot').getBoundingClientRect();
+    const stage = face.closest('.adv-stage').getBoundingClientRect();
+    const image = face.getBoundingClientRect();
+    if (!image.height || !slot.height) throw new Error('Hidden portrait after the reply');
+    state.visibleFaceTop = (slot.top - image.top) * face.naturalHeight / image.height;
+    state.visibleFaceBottom = (Math.min(slot.bottom, stage.bottom) - image.top) * face.naturalHeight / image.height;
     state.streamRequestProfileId = chatStreamBodies[0]?.voice_profile_id ?? null;
     state.voiceSwitchCalls = voiceSwitchCalls;
     state.toasts = [...document.querySelectorAll('#toastRoot .toast')].map((el) => el.textContent);
@@ -214,6 +233,7 @@ output.id = 'engine-result';
 output.hidden = true;
 output.textContent = JSON.stringify(state);
 parent.document.body.append(output);
+await nativeFetch('/finished', { method: 'POST' });
 """
 
 
@@ -223,14 +243,22 @@ def _run_shiori_browser_case(tmp_path: Path, width: int, height: int, *, has_mod
         pytest.skip("Browser E2E requires an installed Chromium/Chrome/Edge browser")
     page = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
     page = page.replace('src="/src/main.js"', 'src="/fixture.js"').replace('"/src/', '"/frontend/src/')
-    frame = f'<body style="margin:0"><iframe src="/case" style="border:0;display:block;width:{width}px;height:{height}px"></iframe></body>'
+    frame = (
+        f'<body style="margin:0"><iframe src="/case" style="border:0;display:block;width:{width}px;height:{height}px"></iframe>'
+        '<img src="/hold-image" hidden></body>'
+    )
+    portrait = get_builtin_portrait({"package_id": BUILTIN_SHIORI_ID})
+    assert portrait is not None
     script = (
         BASE_SCRIPT
         .replace("__HAS_MODEL__", json.dumps(has_model))
         .replace("__SCENARIO__", json.dumps(scenario))
+        .replace("__SHIORI_PORTRAIT__", json.dumps({"enabled": True, **portrait}))
     )
+    ready = threading.Event()
     server = make_layout_server(partial(
         DemoBrowserHandler,
+        ready=ready,
         page=frame.encode("utf-8"),
         case_page=page.encode("utf-8"),
         script=script.encode("utf-8"),
@@ -244,12 +272,12 @@ def _run_shiori_browser_case(tmp_path: Path, width: int, height: int, *, has_mod
             "--disable-background-networking", "--disable-extensions", "--force-device-scale-factor=1",
             f"--user-data-dir={tmp_path / 'browser'}",
             f"--window-size={max(width + 100, 600)},{height + 100}",
-            "--virtual-time-budget=12000",
             "--dump-dom",
             f"--screenshot={tmp_path / f'shiori-{scenario}-{width}x{height}.png'}",
             f"http://127.0.0.1:{server.server_port}/",
-        ])
+        ], reset=ready.clear, done=ready.is_set)
     finally:
+        ready.set()
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
@@ -257,7 +285,7 @@ def _run_shiori_browser_case(tmp_path: Path, width: int, height: int, *, has_mod
     match = re.search(r'<pre id="engine-result" hidden(?:="")?>(.*?)</pre>', markup, re.S)
     assert result.returncode == 0 and match, result.stderr.decode("utf-8", errors="replace")[-1000:]
     data = json.loads(html.unescape(match[1]))
-    assert "error" not in data, data
+    assert "error" not in data, data.get("error")
     assert data["viewport"] == width
     assert data["overflow"] <= 1, data
     return data
@@ -276,6 +304,9 @@ def test_demo_end_chat_with_shiori_creates_isolated_session_and_receives_reply(t
     assert data["voiceSwitchCalls"] == 0
     assert data["stageVoiceLabel"] == "内置 · 文字角色"
     assert "今天也一起轻松聊天" in data["replyText"]
+    # Crown and shoulders in Shiori's 832 × 1248 source image.
+    assert data["visibleFaceTop"] <= 115, data
+    assert data["visibleFaceBottom"] >= 560, data
 
 
 @pytest.mark.requires_piped_subprocess

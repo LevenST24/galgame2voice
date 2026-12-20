@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复从首页或演示结束页进入澄川栞的文字聊天后，左下角头像放大、嘴巴和下巴被截断的问题。头像和主立绘的取景现在与离线演示一致。
 
 ## [3.12.0] - 2026-12-20
 ### Added

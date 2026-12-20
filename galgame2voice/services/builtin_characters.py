@@ -49,8 +49,11 @@ BUILTIN_SHIORI_PORTRAIT: dict[str, Any] = {
             "id": "cardigan",
             "name": "针织开衫",
             "icon": "🎀",
-            "faceRect": {"x": 236, "y": 115, "width": 360, "height": 340},
+            # Match the demo's head-and-shoulders crop. Pin the stage separately
+            # so a wider face window does not shrink or move the main sprite.
+            "faceRect": {"x": 96, "y": 88, "width": 640, "height": 480},
             "headAnchor": {"x": 416, "y": 115},
+            "stage": {"scale": 1, "offset": {"x": 684, "y": -45}},
         }
     ],
     "sprites": {
