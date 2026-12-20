@@ -454,7 +454,17 @@ async def test_audition_concurrent_request_is_rejected_with_409(tmp_path, monkey
                 json={"emotion": "gentle", "text": "こんにちは"},
             )
         )
-        await asyncio.sleep(0.05)
+        # Wait until the first request actually holds the audition lock; a fixed sleep
+        # lost the race on slow Windows runners and let the second request win.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5
+        while True:
+            lock = getattr(app.state, "voice_audition_lock", None)
+            if lock is not None and lock.locked():
+                break
+            assert loop.time() < deadline, "first audition never took the lock"
+            assert not first_task.done(), first_task.result().text
+            await asyncio.sleep(0.005)
         second = await client.post(
             f"/api/characters/{profile_id}/voice-audition",
             json={"emotion": "happy", "text": "Hello there"},
