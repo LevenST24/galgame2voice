@@ -267,9 +267,19 @@ test('validateStoryEvents and validateBehaviorDraft enforce max 32 events and ma
   assert.match(countDraft.error, /32/);
   assert.match(countDraft.error, /33/);
 
-  const okScene = [makeValid(0, { scene: 'a'.repeat(128) })];
+  const okScene = [makeValid(0, { scene: 'x'.repeat(128) })];
   assert.deepEqual(validateStoryEvents(okScene), []);
   assert.equal(validateBehaviorDraft({ story_events: okScene }).ok, true);
+
+  const paddedScene = [makeValid(0, { scene: ` ${'x'.repeat(128)} ` })];
+  const paddedIssues = validateStoryEvents(paddedScene);
+  assert.equal(paddedIssues.length, 1);
+  assert.equal(paddedIssues[0].index, 0);
+  assert.equal(paddedIssues[0].field, 'scene');
+  assert.match(paddedIssues[0].message, /128/);
+  const paddedDraft = validateBehaviorDraft({ story_events: paddedScene });
+  assert.equal(paddedDraft.ok, false);
+  assert.match(paddedDraft.error, /128/);
 
   const longScene = [makeValid(0, { scene: 'a'.repeat(129) })];
   const sceneIssues = validateStoryEvents(longScene);

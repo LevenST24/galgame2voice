@@ -534,6 +534,156 @@ test('validation rejects 33 story events at section level and 129-char scene on 
   assert.equal(h2.bodyEl.querySelector('[data-story-validation-summary]').hidden, true);
 });
 
+test('unnamed once event preview check stays attached to the same card on move down and clears on delete', async (t) => {
+  const simulateBackendPreview = (body) => {
+    const seen = new Set(body.seen_event_ids || []);
+    let triggered = null;
+    const checks = [];
+    for (const ev of body.config.story_events) {
+      if (triggered) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'not_reached', message: '前面已命中' });
+        continue;
+      }
+      if (ev.once !== false && seen.has(ev.id)) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'once_seen', message: '该一次性事件已在已触发列表中' });
+        continue;
+      }
+      if (body.level < ev.min_level) {
+        checks.push({ id: ev.id, title: ev.title, triggered: false, reason: 'level_low', message: '好感等级不足' });
+        continue;
+      }
+      triggered = { id: ev.id, title: ev.title, prompt_hint: ev.prompt_hint, choices: ev.choices || [] };
+      checks.push({ id: ev.id, title: ev.title, triggered: true, reason: 'triggered', message: '满足全部条件，已触发' });
+    }
+    return { triggered, checks };
+  };
+
+  const makeMockRequest = (events) => async (url, options = {}) => {
+    if (url.endsWith('/behavior/story-preview')) {
+      return simulateBackendPreview(JSON.parse(options.body));
+    }
+    return {
+      character_id: 10,
+      character_name: '爱丽丝',
+      is_builtin: false,
+      source: 'pack',
+      has_pack_folder: true,
+      writable: true,
+      validation_warning: null,
+      config: sampleBehavior(structuredClone(events)),
+    };
+  };
+
+  const findCb = (bodyEl, needle) => {
+    const labels = bodyEl.querySelector('[data-story-preview-seen-wrap]').querySelectorAll('label');
+    return labels.find((lb) => textOf(lb).includes(needle))?.querySelector('input') || null;
+  };
+
+  // Sub-case 1: check A, move A down -> check follows A (now event_3), B (now event_2) stays unchecked
+  const moveEvents = [
+    { id: '', title: '事件A', min_level: 1, keywords: [], scene: null, prompt_hint: '提示A', once: true },
+    { id: '', title: '事件B', min_level: 5, keywords: [], scene: null, prompt_hint: '提示B', once: true },
+    { id: 'event_1', title: '事件C', min_level: 5, keywords: [], scene: null, prompt_hint: '提示C', once: true },
+  ];
+  const h1 = setup(t, { events: moveEvents, requestImpl: makeMockRequest(moveEvents) });
+  await h1.ctl.load();
+  await settle();
+
+  const cbA1 = findCb(h1.bodyEl, '事件A');
+  assert.ok(cbA1);
+  assert.equal(cbA1.getAttribute('data-story-preview-seen'), 'event_2');
+  cbA1.checked = true;
+  cbA1.dispatchEvent({ type: 'change' });
+
+  const cards1 = h1.bodyEl.querySelectorAll('[data-behavior-rule="event"]');
+  cards1[0].querySelector('[data-behavior-action="move-event-down"]').click();
+
+  const cbBAfterMove = findCb(h1.bodyEl, '事件B');
+  const cbAAfterMove = findCb(h1.bodyEl, '事件A');
+  const cbCAfterMove = findCb(h1.bodyEl, '事件C');
+  assert.equal(cbBAfterMove.getAttribute('data-story-preview-seen'), 'event_2');
+  assert.equal(cbBAfterMove.checked, false);
+  assert.equal(cbAAfterMove.getAttribute('data-story-preview-seen'), 'event_3');
+  assert.equal(cbAAfterMove.checked, true);
+  assert.equal(cbCAfterMove.getAttribute('data-story-preview-seen'), 'event_1');
+  assert.equal(cbCAfterMove.checked, false);
+
+  h1.bodyEl.querySelector('[data-story-preview-action="run"]').click();
+  await settle();
+
+  const call1 = h1.calls.find((c) => c.url.endsWith('/behavior/story-preview'));
+  assert.ok(call1);
+  assert.deepEqual(call1.body.config.story_events.map((e) => e.id), ['event_2', 'event_3', 'event_1']);
+  assert.deepEqual(call1.body.seen_event_ids, ['event_3']);
+  const checks1 = h1.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(checks1[0].getAttribute('data-story-preview-reason'), 'level_low');
+  assert.equal(checks1[1].getAttribute('data-story-preview-reason'), 'once_seen');
+
+  // Sub-case 2: check A, delete A -> no checkbox remains checked and seen_event_ids is empty
+  const delEvents = [
+    { id: '', title: '事件A', min_level: 1, keywords: [], scene: null, prompt_hint: '提示A', once: true },
+    { id: '', title: '事件B', min_level: 1, keywords: [], scene: null, prompt_hint: '提示B', once: true },
+    { id: 'event_1', title: '事件C', min_level: 5, keywords: [], scene: null, prompt_hint: '提示C', once: true },
+  ];
+  const h2 = setup(t, { events: delEvents, requestImpl: makeMockRequest(delEvents) });
+  await h2.ctl.load();
+  await settle();
+
+  const cbA2 = findCb(h2.bodyEl, '事件A');
+  assert.ok(cbA2);
+  assert.equal(cbA2.getAttribute('data-story-preview-seen'), 'event_2');
+  cbA2.checked = true;
+  cbA2.dispatchEvent({ type: 'change' });
+
+  const cards2 = h2.bodyEl.querySelectorAll('[data-behavior-rule="event"]');
+  cards2[0].querySelector('[data-behavior-action="remove-event"]').click();
+
+  const cbBAfterDel = findCb(h2.bodyEl, '事件B');
+  const cbCAfterDel = findCb(h2.bodyEl, '事件C');
+  assert.equal(cbBAfterDel.getAttribute('data-story-preview-seen'), 'event_2');
+  assert.equal(cbBAfterDel.checked, false);
+  assert.equal(cbCAfterDel.getAttribute('data-story-preview-seen'), 'event_1');
+  assert.equal(cbCAfterDel.checked, false);
+
+  h2.bodyEl.querySelector('[data-story-preview-action="run"]').click();
+  await settle();
+
+  const call2 = h2.calls.find((c) => c.url.endsWith('/behavior/story-preview'));
+  assert.ok(call2);
+  assert.deepEqual(call2.body.seen_event_ids, []);
+  const checks2 = h2.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(checks2[0].getAttribute('data-story-preview-reason'), 'triggered');
+});
+
+test('JSON mode rejects padded 130-char scene and accepts exact 128-char scene', async (t) => {
+  const h = setup(t);
+  await h.ctl.load();
+  await settle();
+
+  h.bodyEl.querySelector('[data-behavior-action="toggle-mode"]').click();
+  const rawTa = h.bodyEl.querySelector('[data-behavior-field="raw_json"]');
+  const parsed = JSON.parse(rawTa.value);
+
+  parsed.story_events[0].scene = ` ${'x'.repeat(128)} `;
+  rawTa.value = JSON.stringify(parsed, null, 2);
+  rawTa.dispatchEvent({ type: 'input' });
+
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  assert.equal(h.calls.some((c) => c.method === 'PUT'), false);
+  assert.match(h.bodyEl.querySelector('[data-behavior-error]').textContent, /128/);
+
+  parsed.story_events[0].scene = 'x'.repeat(128);
+  rawTa.value = JSON.stringify(parsed, null, 2);
+  rawTa.dispatchEvent({ type: 'input' });
+
+  h.bodyEl.querySelector('[data-behavior-action="save"]').click();
+  await settle();
+  const putCall = h.calls.find((c) => c.method === 'PUT');
+  assert.ok(putCall);
+  assert.equal(putCall.body.story_events[0].scene, 'x'.repeat(128));
+});
+
 test('story_events_editor.js and story_events_preview.js exist and stay under 600 LOC, behavior_sections.js shrinks', () => {
   const editorPath = new URL('../frontend/src/controllers/story_events_editor.js', import.meta.url);
   const previewPath = new URL('../frontend/src/controllers/story_events_preview.js', import.meta.url);

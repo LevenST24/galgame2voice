@@ -434,7 +434,7 @@ export function validateStoryEvents(storyEvents) {
       issues.push({ index: i, field: 'keywords', message: `单个关键词不能超过 ${MAX_STORY_EVENT_KEYWORD_LEN} 个字符` });
     }
 
-    const scene = typeof ev.scene === 'string' ? ev.scene.trim() : '';
+    const scene = typeof ev.scene === 'string' ? ev.scene : '';
     if (scene.length > MAX_STORY_EVENT_SCENE_LEN) {
       issues.push({
         index: i,
