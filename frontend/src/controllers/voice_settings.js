@@ -22,6 +22,7 @@ import {
   formatRedeemProgress,
   createCharacterImportUi,
 } from './character_import_ui.js';
+import { createVoiceAudition } from './voice_audition.js';
 
 export { FIRST_USE_VOICE_HINT, askOwnVoiceSameName, formatRedeemProgress };
 
@@ -43,6 +44,8 @@ let _ttsSpeedResetValue = null;
 let _ttsSpeedResetSnapped = null;
 /** @type {Array<() => void>} */
 let _disposers = [];
+/** @type {ReturnType<typeof createVoiceAudition> | null} */
+let audition = null;
 
 const shared = {
   /** @type {Record<string, any>} */
@@ -63,6 +66,7 @@ const shared = {
   populateScanOptions: () => custom.populateScanOptions(),
   syncCustomVoiceBox: () => custom.syncCustomVoiceBox(),
   syncVoiceDeleteButton: () => custom.syncVoiceDeleteButton(),
+  onVoiceCatalogRefreshed: () => { void audition?.onCharacterChange(getSelectedAuditionCharacterId(), { force: true }); },
 };
 
 const catalog = createVoiceCatalog(shared);
@@ -160,9 +164,17 @@ function syncSystemPromptToSelectedVoice() {
   applyProfilePromptToField(id, { isCustomNew });
 }
 
+function getSelectedAuditionCharacterId() {
+  const raw = shared.dom.sVoice?.value;
+  if (!raw || raw === '__custom__' || raw === VOICE_LIST_UNAVAILABLE) return null;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 function handleVoiceSelectionChange() {
   syncSystemPromptToSelectedVoice();
   custom.syncCustomVoiceBox();
+  void audition?.onCharacterChange(getSelectedAuditionCharacterId());
 }
 
 const editorSnapshot = () => JSON.stringify(EDITOR_FIELDS.map((key) => shared.dom[key]?.value));
@@ -371,6 +383,8 @@ async function saveCharacterPrompt(profileId, editor) {
 
 export function disposeVoiceSettings() {
   for (const off of _disposers.splice(0)) off();
+  audition?.dispose();
+  audition = null;
   importer.clearDropOverlay();
   importer.reset();
   custom.reset();
@@ -401,6 +415,15 @@ export function initVoiceSettings(dom, callbacks = {}) {
   shared.dom = dom;
   shared.callbacks = callbacks;
   custom.syncVoiceDeleteButton();
+  if (dom.sVoiceAudition || dom.sVoiceAuditionPanel) {
+    audition = createVoiceAudition({
+      toggleBtn: dom.sVoiceAudition,
+      panel: dom.sVoiceAuditionPanel,
+      getCharacterId: getSelectedAuditionCharacterId,
+      requestJson,
+      showToast,
+    });
+  }
 
   listen(dom.sVoice, 'change', handleVoiceSelectionChange);
   importer.bindListeners(listen);
@@ -455,6 +478,7 @@ export function initVoiceSettings(dom, callbacks = {}) {
   if (dom.sessionModal) {
     dom.sessionModal.querySelectorAll('[data-close]').forEach((btn) => {
       listen(btn, 'click', () => {
+        audition?.stop();
         if (shared.callbacks.closeModal) shared.callbacks.closeModal(dom.sessionModal);
       });
     });
@@ -473,6 +497,7 @@ export function getVoiceProfiles() {
 
 export function cancelSessionSettingsLoad() {
   shared.editorRevision += 1;
+  audition?.stop();
   importer.clearDropOverlay();
 }
 
