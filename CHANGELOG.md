@@ -9,6 +9,7 @@ All notable changes to galgame2voice are documented here. The format follows
 - 语音引擎刚启动后的第一句更快：程序启动和打开会话时的后台预热改用带汉字的短句「一緒にね。」，让引擎提前加载分语言用的模型和词频表。本机（RTX 4060 Laptop + GPT-SoVITS v2ProPlus 半精度）12 次冷启动对照：预热后第一句比热态多等的时间，中位数从约 0.96 秒降到约 0.53 秒；预热本身在后台多花约 0.58 秒。
 
 ### Fixed
+- 修复分层立绘（`portrait/layers.json`）超过 1 MiB 的角色在游戏里立绘完全不显示的问题：立绘清单之前沿用了 manifest.json 的 1 MiB 上限，现在单独放宽到 16 MiB。
 - 修复 Windows 便携版在部分较深的解压目录中无法加载 `_cffi_backend`、导致启动失败的问题。路径过长时会提示如何保留数据并移动整个文件夹。启动失败后即使无法读取键盘输入，也会保留原始错误。
 
 ## [3.12.1] - 2026-12-20
