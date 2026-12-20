@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from galgame2voice.schemas.character_manifest import read_manifest_text
+from galgame2voice.schemas.character_manifest import MAX_PORTRAIT_INDEX_BYTES, read_manifest_text
 from galgame2voice.services.character_package import _match_path_ignoring_case
 from galgame2voice.schemas.portrait_manifest import (
     CANVAS_ID_RE,
@@ -76,7 +76,7 @@ def _read_object(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        data = json.loads(read_manifest_text(path))
+        data = json.loads(read_manifest_text(path, max_bytes=MAX_PORTRAIT_INDEX_BYTES))
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         logger.warning("Cannot read portrait index: %s", path)

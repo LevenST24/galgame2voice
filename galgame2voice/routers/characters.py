@@ -42,8 +42,10 @@ from galgame2voice.services.character_behavior import (
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.memory_layers import classify_memory_layer
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
+from galgame2voice.services.character_package_check import check_character_package
 from galgame2voice.services.character_package_export import (
     EXPORT_READ_CHUNK_BYTES,
+    CharacterExportCheckFailedError,
     CharacterExportNotFoundError,
     CharacterExportTooLargeError,
     CharacterExportUnsafePackError,
@@ -1140,6 +1142,31 @@ def _stream_and_close_archive(fileobj: Any) -> Any:
 
 
 @router.get(
+    "/{character_id}/check",
+    summary="Check Character Package Before Export",
+    description="Validates a character package for blocking errors and non-blocking warnings before exporting.",
+)
+async def check_character_pack(
+    character_id: int,
+    include_assets: bool = Query(
+        default=True,
+        description="Whether to check asset files (weights, reference audio, portraits). Set false for metadata-only checks.",
+    ),
+) -> dict[str, Any]:
+    try:
+        report = await check_character_package(character_id, include_assets=include_assets)
+    except CharacterExportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        safe_err = sanitize_error_detail(exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"检查角色包失败: {safe_err}",
+        ) from exc
+    return report.to_dict()
+
+
+@router.get(
     "/{character_id}/export",
     response_class=StreamingResponse,
     summary="Export Character Package Archive",
@@ -1162,6 +1189,16 @@ async def export_character_pack(
         raise HTTPException(
             status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
             detail=str(exc),
+        ) from exc
+    except CharacterExportCheckFailedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": exc.report.summary,
+                "errors": exc.report.errors,
+                "warnings": exc.report.warnings,
+                "issues": [item.to_dict() for item in exc.report.issues],
+            },
         ) from exc
     except Exception as exc:
         safe_err = sanitize_error_detail(exc)
