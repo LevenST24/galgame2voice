@@ -43,8 +43,12 @@ from galgame2voice.services.voice_resources import (
 logger = logging.getLogger("galgame2voice.services.voice_manager")
 
 
-# GPT-SoVITS rejects symbol-only probe text, and its LangSegmenter lazy-loads
-# fast_langdetect and wordfreq only when kanji segments are encountered.
+# GPT-SoVITS rejects symbol-only probe text. Its LangSegmenter lazy-loads two
+# things on the first suitable kanji: the fast_langdetect model and the wordfreq
+# tables. Most short lines, kana-only ones included, trigger neither or only the
+# first, which leaves ~0.5 s for the first real line. This exact line was picked
+# by measurement to trigger both (docs/development/TODO.md, T07 stage six);
+# re-check that before changing it.
 WARMUP_PROBE_TEXT = "一緒にね。"
 
 
