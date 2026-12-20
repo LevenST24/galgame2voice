@@ -336,3 +336,94 @@ test('closing modal stops playback and aborts in-flight synthesis', async (t) =>
   bench.stop();
   assert.equal(audioFactory.created[0].paused, true, 'closing modal pauses active audio');
 });
+
+test('unweighted package shows package text-only notice, fallback copy by is_builtin, static emotion rows, and disables audition', async (t) => {
+  const postCalls = [];
+  const responses = {
+    '/api/system/engine-status': { state: 'ready' },
+    '/api/characters/1/voice-audition': {
+      character_id: 1,
+      character_name: '轻量角色',
+      kind: 'package',
+      is_builtin: false,
+      text_only: true,
+      default_lang: 'ja',
+      message: '这个角色包没有配置 GPT/SoVITS 语音权重，目前作为文字角色使用，无法试听。',
+      emotions: [
+        { emotion: 'gentle', description: '温柔', audio: 'refs/gentle.wav', lang: 'ja', text: 'こんにちは', duration_s: 4.5, playable: false, issues: [] },
+        { emotion: 'short', description: '太短', audio: 'refs/short.wav', lang: 'ja', text: 'うん', duration_s: 1.5, playable: false, issues: [{ code: 'too_short', severity: 'error', label: '太短', message: '短于 3 秒，引擎会拒绝' }] },
+        { emotion: 'suspect', description: '疑似不符', audio: 'refs/suspect.wav', lang: 'ja', text: 'うん', duration_s: 6.0, playable: false, issues: [{ code: 'text_mismatch_suspect', severity: 'warning', label: '可能不符', message: '文本与音频时长可能不符' }] },
+      ],
+    },
+    '/api/characters/2/voice-audition': {
+      character_id: 2,
+      character_name: '无消息轻量角色',
+      kind: 'package',
+      is_builtin: false,
+      text_only: true,
+      default_lang: 'ja',
+      message: '',
+      emotions: [],
+    },
+    '/api/characters/3/voice-audition': {
+      character_id: 3,
+      character_name: '澄川 栞',
+      kind: 'builtin',
+      is_builtin: true,
+      text_only: true,
+      default_lang: 'ja',
+      message: '',
+      emotions: [],
+    },
+  };
+
+  const { toggleBtn, panel, bench, setCharacterId } = setupBench(t, {
+    requestJson: async (url, init = {}) => {
+      if (init.method === 'POST') postCalls.push({ url, init });
+      return responses[url];
+    },
+  });
+
+  // Case 1: unweighted package with static emotion rows
+  toggleBtn.click();
+  await microtasks();
+
+  const text = collectText(panel);
+  assert.ok(text.includes('这个角色包没有配置 GPT/SoVITS 语音权重，目前作为文字角色使用，无法试听'));
+  assert.equal(text.includes('内置文字角色'), false);
+  assert.equal(panel.querySelector('.audition-controls').classList.contains('hidden'), true);
+
+  const rows = panel.querySelectorAll('.audition-row');
+  assert.equal(rows.length, 3);
+  for (const token of ['正常', '太短', '可能不符', '4.5s', '1.5s', '6.0s']) {
+    assert.ok(text.includes(token), `expected "${token}" in panel`);
+  }
+
+  const playButtons = panel.querySelectorAll('.audition-play-btn');
+  assert.equal(playButtons.length, 3);
+  for (const btn of playButtons) {
+    assert.equal(btn.disabled, true);
+    btn.click();
+  }
+  await microtasks();
+  assert.equal(postCalls.length, 0);
+
+  assert.equal(rows[0].style.borderColor || '', '');
+  assert.ok(rows[1].style.borderColor && rows[1].style.borderColor.includes('255, 107, 107'));
+  const suspectDetail = rows[2].querySelector('.audition-issue-detail');
+  assert.ok(suspectDetail);
+  assert.equal(suspectDetail.style.color, 'var(--warn)');
+
+  // Case 2: empty message fallback copy distinguished by is_builtin
+  setCharacterId(2);
+  await bench.onCharacterChange(2);
+  await microtasks();
+  const packFallback = collectText(panel);
+  assert.ok(packFallback.includes('没有配置 GPT/SoVITS 语音权重'));
+  assert.equal(packFallback.includes('内置文字角色'), false);
+
+  setCharacterId(3);
+  await bench.onCharacterChange(3);
+  await microtasks();
+  assert.ok(collectText(panel).includes('内置文字角色'));
+});

@@ -577,3 +577,83 @@ async def test_audition_unreachable_port_returns_503_without_error_logs(tmp_path
     assert _HAS_CJK_RE.search(resp.json()["detail"])
     assert [rec for rec in caplog.records if rec.levelno >= logging.ERROR] == []
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("half_weighted", [False, True], ids=["no_weights", "gpt_only"])
+async def test_unweighted_package_lists_emotions_as_text_only_and_rejects_post(
+    tmp_path, monkeypatch, half_weighted
+):
+    chars_dir = tmp_path / "characters"
+    pack_id = "unweighted_pack_half" if half_weighted else "unweighted_pack_light"
+    pack_dir, gpt_path, _ = _create_synthetic_pack(
+        chars_dir, pack_id=pack_id, name="轻量测试角色", include_issues=True
+    )
+    manifest_path = pack_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if half_weighted:
+        manifest.pop("sovits_weights", None)
+    else:
+        manifest.pop("gpt_weights", None)
+        manifest.pop("sovits_weights", None)
+        manifest["weights_included"] = False
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    monkeypatch.setattr(get_settings(), "characters_dir_name", str(chars_dir))
+    CharacterManager.reset_instance()
+    CharacterManager.get_instance(chars_dir).discover_characters()
+
+    async with get_db() as conn:
+        created = await crud.create_voice_profile(
+            conn,
+            VoiceProfileCreate(
+                name="轻量测试角色",
+                gpt_weights_path=str(gpt_path) if half_weighted else "",
+                sovits_weights_path="",
+                ref_audio_path=str(pack_dir / "refs" / "gentle.wav"),
+                prompt_text="こんにちは、今日はいい天気ですね。",
+                prompt_lang="ja",
+                text_lang="ja",
+            ),
+        )
+        await conn.execute(
+            "UPDATE voice_profiles SET package_id = ? WHERE id = ?;",
+            (pack_id, created.id),
+        )
+        await conn.commit()
+        profile_id = created.id
+
+    mock_server = MockGptSovitsServer()
+    mock_server.set_online(True)
+    _bind_mock_engine(monkeypatch, mock_server)
+
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+        listed = await client.get(f"/api/characters/{profile_id}/voice-audition")
+        assert listed.status_code == 200, listed.text
+        body = listed.json()
+        assert body["is_builtin"] is False
+        assert body["text_only"] is True
+        assert body["kind"] == "package"
+        assert "内置文字角色" not in body["message"]
+        assert "这个角色包没有配置 GPT/SoVITS 语音权重，目前作为文字角色使用，无法试听" in body["message"]
+
+        assert len(body["emotions"]) > 0
+        by_emo = {item["emotion"]: item for item in body["emotions"]}
+        assert by_emo["gentle"]["issues"] == []
+        assert by_emo["gentle"]["duration_s"] == pytest.approx(4.5, abs=0.05)
+        assert any(i["code"] == "too_short" for i in by_emo["short_emo"]["issues"])
+        assert any(
+            i["code"] == "text_mismatch_suspect" and i["severity"] == "warning"
+            for i in by_emo["mismatch_slow_emo"]["issues"]
+        )
+        assert all(item["playable"] is False for item in body["emotions"])
+
+        synth = await client.post(
+            f"/api/characters/{profile_id}/voice-audition",
+            json={"emotion": "gentle", "text": "こんにちは"},
+        )
+        assert synth.status_code == 422, synth.text
+        assert synth.json()["detail"] == body["message"]
+
+    assert mock_server.call_history == []
+
