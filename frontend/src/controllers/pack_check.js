@@ -131,6 +131,27 @@ export async function downloadCharacterPack(characterId, { doc, fetchImpl, fallb
 }
 
 /**
+ * Builds a status pill (red dot with `tag-unconfigured`, green with `tag-configured`, amber by default)
+ * from existing classes only: the built CSS bundle has almost no room left under the size budget in
+ * tests/test_css_consolidation.mjs, so the checklist adds no CSS of its own.
+ * @param {Document | any} doc
+ * @param {string} tag
+ * @param {string} text
+ * @param {string} className
+ */
+function statusPill(doc, tag, text, className) {
+  const pill = doc.createElement(tag);
+  pill.className = `${className} provider-status-tag`;
+  const dot = doc.createElement('span');
+  dot.className = 'status-indicator-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const label = doc.createElement('span');
+  label.textContent = text;
+  pill.append(dot, label);
+  return pill;
+}
+
+/**
  * Renders one grouped section (errors or warnings) inside the checklist panel.
  * @param {Document | any} doc
  * @param {{ title: string, kind: 'error' | 'warning', items: PackCheckIssue[] }} section
@@ -140,13 +161,12 @@ function renderIssueSection(doc, { title, kind, items }) {
   wrap.className = `pack-check-section pack-check-section-${kind}`;
   wrap.setAttribute('data-pack-check-group', kind);
 
-  const heading = doc.createElement('strong');
-  heading.className = `pack-check-heading pack-check-heading-${kind}`;
-  heading.textContent = title;
-  wrap.appendChild(heading);
+  const variant = kind === 'error' ? ' tag-unconfigured' : '';
+  wrap.appendChild(statusPill(doc, 'strong', title, `pack-check-heading pack-check-heading-${kind}${variant}`));
 
   const list = doc.createElement('ul');
-  list.className = 'pack-check-list';
+  list.className = 'pack-check-list memory-panel-note';
+  list.style.paddingLeft = '18px';
   for (const item of items) {
     const li = doc.createElement('li');
     li.className = 'pack-check-item';
@@ -159,7 +179,8 @@ function renderIssueSection(doc, { title, kind, items }) {
 
     if (item.path) {
       const pathEl = doc.createElement('code');
-      pathEl.className = 'pack-check-path';
+      pathEl.className = 'pack-check-path status-card-meta-tag font-mono';
+      pathEl.style.marginLeft = '6px';
       pathEl.textContent = item.path;
       li.appendChild(pathEl);
     }
@@ -182,10 +203,10 @@ export function renderPackCheckPanel(doc, report) {
   panel.setAttribute('data-pack-check-result', 'true');
 
   if (report.errorIssues.length === 0 && report.warningIssues.length === 0) {
-    const okEl = doc.createElement('p');
-    okEl.className = 'pack-check-ok';
-    okEl.textContent = '没有发现问题';
-    panel.appendChild(okEl);
+    // The wrapper keeps the pill its own width inside the flex-column card.
+    const okRow = doc.createElement('div');
+    okRow.appendChild(statusPill(doc, 'p', '没有发现问题', 'pack-check-ok tag-configured'));
+    panel.appendChild(okRow);
     return panel;
   }
 
