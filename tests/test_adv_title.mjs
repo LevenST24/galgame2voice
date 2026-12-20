@@ -358,9 +358,11 @@ test('first use sends a user with no characters to import one, and offers a choi
   const h = await fixture(t, { status, sessions: [session], actions: { listCharacters: () => characters } });
   const row = () => textTree(h.ui.element.querySelectorAll('.home-step')[2]);
   const button = () => textTree(h.ui.element.querySelectorAll('.home-step-button')[2]);
-  assert.match(row(), /还没有角色/); assert.equal(button(), '去导入');
+  assert.match(row(), /选一个角色（可选）/);
+  assert.match(row(), /还没有角色.*之后再/); assert.equal(button(), '去导入');
   characters.push({ id: 7, name: '角色甲' }); h.notify(); await microtasks();
-  assert.match(row(), /从已安装的角色里挑一位/); assert.equal(button(), '选择');
+  assert.match(row(), /选一个角色（可选）/);
+  assert.match(row(), /从已安装的角色里挑一位.*之后再/); assert.equal(button(), '选择');
 });
 test('first use does not tick the character step for a character id kept from an earlier install', async t => {
   const status = { modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } };
@@ -828,19 +830,28 @@ test('title holds 开始聊天 and checklist until /api/providers settles, then 
   assert.equal(providerReplies.length, 1);
   assert.equal(label('.home-continue'), null);
   assert.equal(label('.home-first-title'), null);
-  assert.doesNotMatch(textTree(title.element), /开始聊天|先做三件小事/);
+  assert.doesNotMatch(textTree(title.element), /开始聊天|配好一个对话模型/);
   assert.match(textTree(title.element), /正在检查设置…/);
   providerReplies.shift()(new Response('boom', { status: 500 })); await tick();
   assert.match(label('.home-pill'), /对话 状态未确认/);
   assert.equal(label('.home-continue'), '开始聊天');
   title.element.querySelector('.home-gear').click();
   providerReplies.shift()(Response.json({ providers: [], presets: [] })); await tick();
-  assert.equal(label('.home-first-title'), '先做三件小事，就能开始聊天');
+  assert.equal(label('.home-first-title'), '配好一个对话模型，就能开始聊天');
   assert.equal(label('.home-continue'), null);
+  const stepCopies = title.element.querySelectorAll('.home-step-copy');
+  const stepTitles = stepCopies.map(node => textTree(node.querySelector('b')));
+  const stepDescs = stepCopies.map(node => textTree(node.querySelector('p')));
+  assert.equal(stepTitles.length, 3);
+  assert.doesNotMatch(stepTitles[0], /可选/);
+  assert.match(stepTitles[1], /可选/);
+  assert.match(stepTitles[2], /可选/);
+  assert.match(stepDescs[1], /之后再配也行/);
+  assert.match(stepDescs[2], /之后再/);
   title.element.querySelector('.home-step-button').click();
   providerReplies.shift()(Response.json({ providers: [ACTIVE_PROVIDER], presets: [] })); await tick();
   // Step 1 is done, so 开始聊天 is offered while the checklist stays for steps 2 and 3.
-  assert.equal(label('.home-first-title'), '先做三件小事，就能开始聊天');
+  assert.equal(label('.home-first-title'), '配好一个对话模型，就能开始聊天');
   assert.equal(title.element.querySelectorAll('.home-step.is-done').length, 1);
   assert.equal(label('.home-continue'), '开始聊天');
 });

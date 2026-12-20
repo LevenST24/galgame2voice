@@ -172,15 +172,11 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 @keyframes hop{35%{transform:translateX(-50%) translateY(-2.2%)}}
 .qb{white-space:nowrap;height:28px;padding:0 11px;border-radius:999px;background:rgba(255,255,255,.82);border:1.5px solid rgba(30,26,43,.55);display:inline-flex;align-items:center;font-size:12.5px;color:var(--ink);transition:background .2s}
 .qb:hover{background:#fff}
-.qb:focus-visible,.tb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.tb:focus-visible,.qb:focus-visible,.ch-start:focus-visible,.ch-btn:focus-visible,.ch-link:focus-visible{outline:2.5px solid var(--sky);outline-offset:2px}
 .qb[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
 #qVoice[aria-pressed="true"]{background:rgba(255,255,255,.82);color:var(--ink);border-color:rgba(30,26,43,.55)}
 #qVoice::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);margin-right:6px}
 #qVoice[aria-pressed="true"]::before{background:var(--mint)}
-.tb .adv{position:absolute;right:18px;bottom:10px;font-size:11px;opacity:0;animation:nudge 1s ease-in-out infinite}
-.tb.wait .adv{opacity:.6}
-@keyframes nudge{50%{transform:translateY(3px)}}
-.tb{cursor:pointer}
 .slog{position:absolute;inset:0;z-index:4;background:rgba(30,26,43,.9);color:#fff;padding:16px 18px;display:flex;flex-direction:column;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .slog[hidden]{display:none}
 .slog-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -190,49 +186,83 @@ h2 .zhh{font-family:var(--zh);font-weight:700;letter-spacing:-.01em}
 .slog li .t{flex:1;min-width:0}
 .slog li .j{font-family:var(--jp);font-size:15px;line-height:1.5}
 .slog li .z{font-size:12.5px;opacity:.7}
-.slog li .u{font-size:12.5px;opacity:.55}
+.slog li .u{font-size:12.5px;opacity:.65;margin-bottom:2px}
 .slog li button{flex:none;width:30px;height:30px;border-radius:50%;background:#fff;color:var(--ink);font-size:12px;display:grid;place-items:center}
-.ui{position:absolute;top:14px;left:16px;right:16px;display:flex;justify-content:space-between;gap:12px;font-size:12.5px}
-.ui{z-index:2}
+.slog li button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.slog-empty{margin:auto;font-size:14px;opacity:.75;text-align:center;padding:24px 12px}
+.slog-empty[hidden]{display:none}
+.ui{position:absolute;top:14px;left:16px;right:16px;display:flex;justify-content:space-between;gap:12px;font-size:12.5px;z-index:2}
 .ui div{display:flex;gap:6px;flex-wrap:wrap}
-.tb{z-index:2;position:absolute;left:3%;right:3%;bottom:4.5%;border-radius:20px;background:rgba(255,255,255,.86);border:2px solid var(--ink);
-  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);padding:14px 22px 16px;box-shadow:0 4px 0 var(--ink);min-height:128px}
+.stage-hud{position:absolute;left:3%;right:3%;bottom:3.5%;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
+.stage-hud>*{pointer-events:auto}
+.choices{width:min(460px,100%);display:flex;flex-direction:column;align-items:center;gap:7px}
+.choices[hidden]{display:none}
+.ch-start{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:10px 24px;border-radius:999px;
+  background:var(--sakura);color:#fff;border:2px solid var(--ink);box-shadow:0 4px 0 var(--ink);font-weight:700;font-size:15.5px;
+  transition:transform .18s var(--ease),box-shadow .18s var(--ease),background .2s}
+.ch-start:hover{transform:translateY(-2px);box-shadow:0 6px 0 var(--ink)}
+.ch-start:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.ch-btn{width:100%;display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 14px;border-radius:14px;
+  background:rgba(255,247,242,.95);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-align:left;font-size:14px;font-weight:700;line-height:1.35;
+  transition:transform .18s var(--ease),box-shadow .18s var(--ease),background .18s;animation:ch-in .26s var(--spring) both}
+.ch-btn:nth-child(2){animation-delay:.04s}
+.ch-btn:nth-child(3){animation-delay:.08s}
+.ch-btn:nth-child(4){animation-delay:.12s}
+@keyframes ch-in{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+.ch-btn:hover{background:#fff;transform:translateY(-2px);box-shadow:0 5px 0 var(--sakura)}
+.ch-btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.ch-num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--butter);border:1.5px solid var(--ink);
+  font:800 11.5px var(--disp);display:grid;place-items:center;color:var(--ink);transition:background .18s,color .18s}
+.ch-btn:hover .ch-num,.ch-btn:focus-visible .ch-num{background:var(--sakura);color:#fff}
+.ch-txt{flex:1;min-width:0}
+.ch-seen{flex:none;font-size:11.5px;font-weight:500;color:var(--muted);padding:1px 7px;border-radius:999px;background:rgba(30,26,43,.08)}
+.ch-arr{flex:none;font-size:16px;line-height:1;color:var(--muted);transition:transform .18s var(--ease),color .18s}
+.ch-btn:hover .ch-arr,.ch-btn:focus-visible .ch-arr{color:var(--sakura);transform:translateX(2px)}
+.ch-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;width:100%}
+.ch-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;
+  background:rgba(255,255,255,.95);color:var(--ink);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink);
+  font-size:13.5px;font-weight:700;transition:transform .18s var(--ease),box-shadow .18s var(--ease)}
+.ch-link:hover{transform:translateY(-2px);box-shadow:0 5px 0 var(--ink)}
+.ch-link:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.ch-link.pri{background:var(--sakura);color:#fff}
+.tb{position:relative;width:100%;border-radius:20px;background:rgba(255,255,255,.88);border:2px solid var(--ink);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);padding:12px 20px 14px;box-shadow:0 4px 0 var(--ink);min-height:112px;cursor:pointer}
 .tb-head{display:flex;align-items:center;gap:10px;height:26px}
-.tb .name{font-weight:700;font-size:14.5px;transition:opacity .3s}
+.tb .name{font-weight:700;font-size:14.5px}
 .tb .emo{transition:opacity .3s}
+.tb .you-tag{display:none;background:var(--butter)}
+.tb.is-you{background:rgba(255,247,242,.95);border-color:var(--sakura)}
+.tb.is-you .emo{display:none}
+.tb.is-you .you-tag{display:inline-flex}
+.tb .prompt{font-size:14.5px;color:var(--ink-2);margin-top:10px;line-height:1.7}
+.tb .you-say{font-size:clamp(16px,1.8vw,19.5px);font-weight:700;line-height:1.65;margin-top:8px;min-height:1.65em;color:var(--ink)}
 .tb .ja{font-family:var(--jp);font-weight:500;font-size:clamp(16px,1.9vw,21px);line-height:1.65;margin-top:8px;min-height:1.65em}
 .tb .ja span{color:rgba(30,26,43,.18);transition:color .08s}
 .tb .ja span.on{color:var(--ink)}
 .tb .zh{font-size:13.5px;color:var(--muted);margin-top:4px;min-height:1.6em;opacity:0;transition:opacity .5s}
 .tb .zh.on{opacity:1}
-.input{display:none;align-items:center;gap:10px;margin-top:10px;height:44px;padding:0 14px;border-radius:14px;background:#fff;border:1.5px solid var(--ink);font-size:15px}
-.input .typed{flex:1;min-width:0;white-space:nowrap;overflow:hidden;display:flex;align-items:center}
-.caret{display:inline-block;width:1.5px;height:18px;background:var(--ink);margin-left:2px;animation:blink 1s steps(1) infinite}
-@keyframes blink{50%{opacity:0}}
-.input kbd{font-family:var(--mono);font-size:11px;color:var(--muted);border:1.5px solid var(--line);border-radius:6px;padding:1px 6px}
-.input .send{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);flex:none}
-.tb.ready .input{border-color:var(--sakura);box-shadow:0 0 0 3px rgba(255,92,138,.18)}
-.tb.ready .send{height:32px;padding:0 6px 0 12px;border-radius:10px;background:var(--sakura);color:#fff;font-weight:700}
-.tb.ready .send kbd{color:#fff;border-color:rgba(255,255,255,.55)}
-.tb.ready:not(.quiet) .send{animation:pulse 1.6s ease-in-out infinite}
-@keyframes pulse{50%{box-shadow:0 0 0 5px rgba(255,92,138,.22)}}
-.tb.ready.said .ja,.tb.ready.said .zh{display:block}
-.tb.ready.said .ja span{color:var(--ink)}
-.tb.ready.said .name,.tb.ready.said .emo{opacity:1}
+.tb .prompt[hidden],.tb .you-say[hidden],.tb .ja[hidden],.tb .zh[hidden]{display:none}
 .dots{display:inline-flex;gap:4px;vertical-align:middle}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--ink);opacity:.25;animation:dot 1s infinite}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
 @keyframes dot{50%{opacity:1}}
-.tb.typing .input{display:flex}
-.tb.typing .ja,.tb.typing .zh{display:none}
-.tb.typing .emo,.tb.typing .name{opacity:.35}
 .tb .eq{opacity:0;transition:opacity .3s}
 .tb.talking .eq{opacity:1}
 figcaption{font-size:13.5px;color:rgba(255,255,255,.6);margin-top:18px;text-align:center}
 @media (max-width:640px){
-  .stage{aspect-ratio:auto;height:470px;border-radius:22px}
-  .sprites{height:118%;top:2%}
-  .tb{left:10px;right:10px;bottom:10px;padding:14px 16px 16px;border-radius:18px}
+  .stage{aspect-ratio:auto;height:560px;border-radius:22px}
+  .sprites{height:102%;top:0}
+  .stage-hud{left:10px;right:10px;bottom:10px;gap:8px}
+  .choices{gap:6px}
+  .ch-start{min-height:44px;padding:8px 20px;font-size:14.5px}
+  .ch-btn{min-height:36px;padding:6px 11px;font-size:13.5px;border-radius:12px;gap:8px}
+  .ch-num{width:21px;height:21px;font-size:11px}
+  .ch-links{gap:6px}
+  .ch-link{height:33px;padding:0 11px;font-size:12.5px}
+  .tb{padding:10px 14px 12px;border-radius:18px;min-height:102px}
+  .tb .ja{font-size:15.5px;line-height:1.5;margin-top:6px}
+  .tb .zh{font-size:12.5px;margin-top:3px}
 }
 
 /* features */
@@ -405,6 +435,8 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
   .rv{opacity:1;transform:none;transition:none}
   *,*::before,*::after{animation:none!important}
   .ch .in{transform:none!important}
+  .ch-start,.ch-btn,.ch-link,.ch-arr{transition:none!important}
+  .ch-start:hover,.ch-btn:hover,.ch-link:hover,.ch-btn:hover .ch-arr,.ch-btn:focus-visible .ch-arr{transform:none!important}
 }
 </style>
 </head>
@@ -455,7 +487,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
     <div class="wrap">
       <div class="head c">
         <h2 class="rv"><span class="zhh">对话演示</span></h2>
-        <p class="rv" style="--d:.06s">发一句中文，角色用日语语音回答，字幕与立绘表情同步。按 Enter 发送。</p>
+        <p class="rv" style="--d:.06s">选一句想对她说的话，听澄川栞用日语语音回答，字幕与立绘表情同步。演示使用预录语音，正式使用时可自由对话。</p>
       </div>
       <figure class="stage-fig rv" style="--d:.12s">
         <div class="stage" id="stage" role="region" aria-label="有声对话演示">
@@ -469,21 +501,26 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
           </div>
           <div class="ui">
             <div><button type="button" class="qb on" id="qVoice" aria-pressed="true">语音：开</button></div>
-            <div><button type="button" class="qb" id="qAuto" aria-pressed="false">自动</button><button type="button" class="qb" id="qLog" aria-pressed="false">记录</button><button type="button" class="qb" id="qReplay">重播</button></div>
+            <div><button type="button" class="qb" id="qLog" aria-pressed="false">记录</button><button type="button" class="qb" id="qReplay">重播</button></div>
           </div>
-          <div class="tb typing" id="tb" aria-live="polite">
-            <div class="tb-head">
-              <span class="name">澄川 栞</span>
-              <span class="chip emo" id="emo">温柔</span>
-              <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <div class="stage-hud">
+            <div class="choices" id="choices" role="group" aria-label="演示入口"></div>
+            <div class="tb" id="tb" aria-live="polite" tabindex="0">
+              <div class="tb-head">
+                <span class="name" id="speaker">澄川 栞</span>
+                <span class="chip emo" id="emo">温柔</span>
+                <span class="chip you-tag">你选的话</span>
+                <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              </div>
+              <p class="prompt" id="tbPrompt">点一下上方按钮，听澄川栞用预录日语语音打招呼，然后通过选项继续对话。</p>
+              <p class="you-say" id="youSay" hidden></p>
+              <p class="ja" id="ja" lang="ja" hidden></p>
+              <p class="zh" id="zh" hidden></p>
             </div>
-            <p class="ja" id="ja" lang="ja"></p>
-            <p class="zh" id="zh"></p>
-            <div class="input"><span class="typed" aria-hidden="true"><span id="typed"></span><i class="caret"></i></span><span class="send" id="send">发送<kbd>Enter</kbd></span></div>
-            <span class="adv" id="adv" aria-hidden="true">▼</span>
           </div>
           <div class="slog" id="slog" hidden>
             <div class="slog-h"><b>对话记录</b><button type="button" class="qb" id="slogX">关闭</button></div>
+            <p class="slog-empty" id="slogEmpty">还没有对话记录，先点一下听她打招呼吧。</p>
             <ol id="slogList"></ol>
           </div>
         </div>
@@ -628,7 +665,7 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
             <ol>
               <li><span>下载文件名里带 <code>windows-x64</code> 的压缩包，右键选择“全部解压”，解压到“文档”这类有写入权限的文件夹。</span></li>
               <li><span>双击 <code>启动.bat</code>（或 <code>Galgame2Voice.exe</code>），程序就绪后浏览器会自动打开。</span></li>
-              <li><span>想先看效果，点首页的「体验 30 秒演示」，不需要 API Key 和语音引擎。正式使用时按首页三步引导依次连接对话模型、连接语音引擎、选择角色。</span></li>
+              <li><span>想先看效果，点首页的「体验 30 秒演示」，不需要 API Key 和语音引擎。正式使用时按首页引导配好对话模型就能开始聊天，语音引擎和角色之后按需再配。</span></li>
             </ol>
             <p class="tip">便携版已经自带 Python 和 FFmpeg。请不要解压到 Program Files，也不要直接在压缩软件里运行。</p>
           </div>
@@ -743,14 +780,14 @@ python scripts/run_server.py</code></pre>
   /* ===== demo lines: original character from the app's offline demo, voiced with GPT-SoVITS (see site/voice/LICENSE.txt) ===== */
   const EMO = {gentle:['温柔','--mint'], happy:['开心','--butter'], shy:['害羞','--sakura'], tsundere:['傲娇','--coral'], cool:['冷静','--sky'], sad:['感伤','--lilac'], angry:['生气','--coral']};
   const lines = [
-    {you:'你好，你是谁？', e:'gentle', ja:'はじめまして！澄川栞です。Galgame2Voiceへようこそ。', zh:'初次见面！我是澄川栞，欢迎来到 Galgame2Voice。'},
-    {you:'你会说日语吗？', e:'happy', ja:'中国語で話しかけると、日本語の声で答えますよ。', zh:'只要用中文搭话，我就会用日语的声音回答你哦。'},
-    {you:'笑一个看看？', e:'happy', ja:'気持ちに合わせて表情も変わります。ほら、にっこり！', zh:'表情也会随着心情变化。你看，笑起来啦！'},
-    {you:'（一直看着她）', e:'shy', ja:'じっと見られたら……わ、私も照れちゃいますよ。', zh:'被你这样一直盯着看……我、我也会害羞的呀。'},
-    {you:'害羞了？', e:'tsundere', ja:'今のはナシだからね！ちゃんと説明を聞いてよ！', zh:'刚才那句不算数啦！好好听我介绍嘛！'},
-    {you:'界面怎么操作？', e:'cool', ja:'下のボタンで「自動」再生や「早送り」もできます。', zh:'点下方的按钮，就能开启「自动」播放或「快进」。'},
-    {you:'想回看刚才的话呢？', e:'gentle', ja:'「記録」で台詞を見返し、「再生」で聞き直せますよ。', zh:'点「记录」可以回看台词，点「重播」就能再听一遍哦。'},
-    {you:'那我从哪开始？', e:'happy', ja:'好きなキャラクターを迎えて、物語を始めましょう！', zh:'导入你喜欢的角色，开启属于你们的故事吧！'}
+    {e:'gentle', ja:'はじめまして！澄川栞です。Galgame2Voiceへようこそ。', zh:'初次见面！我是澄川栞，欢迎来到 Galgame2Voice。'},
+    {e:'happy', ja:'中国語で話しかけると、日本語の声で答えますよ。', zh:'只要用中文搭话，我就会用日语的声音回答你哦。'},
+    {e:'happy', ja:'気持ちに合わせて表情も変わります。ほら、にっこり！', zh:'表情也会随着心情变化。你看，笑起来啦！'},
+    {e:'shy', ja:'じっと見られたら……わ、私も照れちゃいますよ。', zh:'被你这样一直盯着看……我、我也会害羞的呀。'},
+    {e:'tsundere', ja:'今のはナシだからね！ちゃんと説明を聞いてよ！', zh:'刚才那句不算数啦！好好听我介绍嘛！'},
+    {e:'cool', ja:'下のボタンで「自動」再生や「早送り」もできます。', zh:'点下方的按钮，就能开启「自动」播放或「快进」。'},
+    {e:'gentle', ja:'「記録」で台詞を見返し、「再生」で聞き直せますよ。', zh:'点「记录」可以回看台词，点「重播」就能再听一遍哦。'},
+    {e:'happy', ja:'好きなキャラクターを迎えて、物語を始めましょう！', zh:'导入你喜欢的角色，开启属于你们的故事吧！'}
   ].map((l, i) => Object.assign(l, {src:'voice/0' + i + '.mp3'}));
 
   /* one shared player: starting a clip stops the previous one, whose owner is told it was stopped */
@@ -1135,158 +1172,378 @@ python scripts/run_server.py</code></pre>
     wave.appendChild(b);
   }
 
-  /* ===== stage demo: the visitor sends each message with Enter and hears the reply ===== */
-  const stage = $('stage'), tb = $('tb'), ja = $('ja'), zh = $('zh'), emo = $('emo'), typed = $('typed');
-  const sprites = $('sprites'), spr = [...sprites.children];
-  const qVoice = $('qVoice'), qAuto = $('qAuto'), qLog = $('qLog'), qReplay = $('qReplay'), slog = $('slog'), slogList = $('slogList');
-  let idx = 0, timer = 0, sraf = 0, vis = false, live = false, auto = true, phase = 'idle', cur = null, litAll = null;
-  const later = (fn, ms) => { timer = setTimeout(fn, ms); };
-  const halt = () => { clearTimeout(timer); cancelAnimationFrame(sraf); const c = cur; cur = null; litAll = null; if (c && voice.owns(c)) voice.stop(); phase = 'idle'; };
-  const setAuto = on => { auto = on; qAuto.setAttribute('aria-pressed', on ? 'true' : 'false'); };
-  setAuto(false);
+  /* ===== stage demo: galgame-style choice demo over the 8 prerecorded clips ===== */
+  const DEMO_TREE = {
+    "start": 0,
+    "nodes": {
+      "0": {
+        "voice": "voice/00.mp3",
+        "choices": [
+          {"label": "你会说日语吗？", "next": 1},
+          {"label": "可以给我笑一个吗？", "next": 2},
+          {"label": "我该怎么开始呢？", "next": 7}
+        ]
+      },
+      "1": {
+        "voice": "voice/01.mp3",
+        "choices": [
+          {"label": "可以给我笑一个吗？", "next": 2},
+          {"label": "正式版界面怎么操作？", "next": 5},
+          {"label": "我该怎么开始呢？", "next": 7}
+        ]
+      },
+      "2": {
+        "voice": "voice/02.mp3",
+        "choices": [
+          {"label": "（一直看着她）", "next": 3},
+          {"label": "正式版界面怎么操作？", "next": 5},
+          {"label": "你会说日语吗？", "next": 1}
+        ]
+      },
+      "3": {
+        "voice": "voice/03.mp3",
+        "choices": [
+          {"label": "害羞了？", "next": 4},
+          {"label": "咳，说说正式版界面怎么操作吧", "next": 5}
+        ]
+      },
+      "4": {
+        "voice": "voice/04.mp3",
+        "choices": [
+          {"label": "好吧，正式版界面怎么操作？", "next": 5},
+          {"label": "想回看或重听台词呢？", "next": 6},
+          {"label": "那我该怎么开始呢？", "next": 7}
+        ]
+      },
+      "5": {
+        "voice": "voice/05.mp3",
+        "choices": [
+          {"label": "想回看或重听台词呢？", "next": 6},
+          {"label": "可以给我笑一个吗？", "next": 2},
+          {"label": "我该怎么开始呢？", "next": 7}
+        ]
+      },
+      "6": {
+        "voice": "voice/06.mp3",
+        "choices": [
+          {"label": "我该怎么开始呢？", "next": 7},
+          {"label": "（一直看着她）", "next": 3},
+          {"label": "你会说日语吗？", "next": 1}
+        ]
+      },
+      "7": {
+        "voice": "voice/07.mp3",
+        "end": true,
+        "choices": []
+      }
+    }
+  };
 
-  function setFace(e){
+  const stage = $('stage'), tb = $('tb'), speaker = $('speaker'), tbPrompt = $('tbPrompt'), youSay = $('youSay'), ja = $('ja'), zh = $('zh'), emo = $('emo');
+  const choicesEl = $('choices'), sprites = $('sprites'), spr = [...sprites.children];
+  const qVoice = $('qVoice'), qLog = $('qLog'), qReplay = $('qReplay'), slog = $('slog'), slogList = $('slogList'), slogEmpty = $('slogEmpty');
+  let curNode = null, timer = 0, sraf = 0, vis = false, phase = 'start', cur = null, litAll = null;
+  let pendingChoice = null, focusNext = false, activeHistIdx = -1;
+  const history = [], visited = new Set();
+
+  const later = (fn, ms) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
+  const halt = () => {
+    clearTimeout(timer); cancelAnimationFrame(sraf);
+    const c = cur; cur = null; litAll = null; pendingChoice = null;
+    if (c && voice.owns(c)) voice.stop();
+  };
+
+  function setFace(e, hop){
     spr.forEach(i => i.classList.toggle('on', i.dataset.e === e));
-    if (!reduce){ sprites.classList.remove('hop'); void sprites.offsetWidth; sprites.classList.add('hop'); }
+    if (hop && !reduce){ sprites.classList.remove('hop'); void sprites.offsetWidth; sprites.classList.add('hop'); }
     emo.textContent = EMO[e][0]; emo.style.setProperty('--c', css(EMO[e][1]));
   }
-  function logMark(i){
-    let row = slogList.querySelector(`[data-i="${i}"]`);
-    if (!row){
-      const s = lines[i];
-      row = document.createElement('li'); row.dataset.i = i;
-      row.innerHTML = '<div class="t"><div class="u"></div><div class="j" lang="ja"></div><div class="z"></div></div><button type="button">▶</button>';
-      row.querySelector('.u').textContent = '你：' + s.you;
-      row.querySelector('.j').textContent = s.ja;
-      row.querySelector('.z').textContent = s.zh;
-      row.querySelector('button').setAttribute('aria-label', '重播第 ' + (i + 1) + ' 句');
-      row.querySelector('button').addEventListener('click', () => { closeLog(); goLive(); halt(); idx = i; talk(); });
-      const after = [...slogList.children].find(r => +r.dataset.i > i);
-      slogList.insertBefore(row, after || null);
+
+  function renderLog(){
+    slogList.innerHTML = '';
+    slogEmpty.hidden = history.length > 0;
+    history.forEach((entry, idx) => {
+      const s = lines[entry.lineIdx];
+      const row = document.createElement('li');
+      row.classList.toggle('cur', idx === activeHistIdx);
+      const t = document.createElement('div'); t.className = 't';
+      if (entry.you){
+        const u = document.createElement('div'); u.className = 'u'; u.textContent = '你：' + entry.you;
+        t.appendChild(u);
+      }
+      const j = document.createElement('div'); j.className = 'j'; j.lang = 'ja'; j.textContent = s.ja;
+      const z = document.createElement('div'); z.className = 'z'; z.textContent = s.zh;
+      t.append(j, z);
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = '▶';
+      btn.setAttribute('aria-label', '重播第 ' + (idx + 1) + ' 句');
+      btn.addEventListener('click', () => {
+        closeLog(false);
+        activeHistIdx = idx;
+        curNode = entry.lineIdx;
+        halt();
+        talk(curNode, {record: false, viaKey: false});
+      });
+      row.append(t, btn);
+      slogList.appendChild(row);
+    });
+    if (history.length) slogList.scrollTop = slogList.scrollHeight;
+  }
+
+  function hideChoices(){
+    choicesEl.hidden = true;
+    choicesEl.innerHTML = '';
+  }
+
+  function renderStart(){
+    halt();
+    phase = 'start';
+    curNode = null;
+    activeHistIdx = -1;
+    tb.classList.remove('talking', 'is-you');
+    speaker.textContent = '澄川 栞';
+    setFace('gentle', false);
+    tbPrompt.hidden = false;
+    youSay.hidden = true; youSay.textContent = '';
+    ja.hidden = true; ja.textContent = '';
+    zh.hidden = true; zh.textContent = ''; zh.classList.remove('on');
+    choicesEl.setAttribute('aria-label', '演示入口');
+    choicesEl.innerHTML = '';
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'ch-start';
+    startBtn.id = 'demoStart';
+    startBtn.setAttribute('aria-keyshortcuts', '1');
+    startBtn.textContent = '▶ 点一下，听她打招呼';
+    startBtn.addEventListener('click', e => startDemo(e.detail === 0 || startBtn.dataset.key === '1'));
+    choicesEl.appendChild(startBtn);
+    choicesEl.hidden = false;
+  }
+
+  function showChoices(nodeIdx, shouldFocus){
+    const node = DEMO_TREE.nodes[String(nodeIdx)];
+    if (!node) return;
+    phase = 'choices';
+    choicesEl.innerHTML = '';
+    if (node.end){
+      choicesEl.setAttribute('aria-label', '演示结束');
+      const restart = document.createElement('button');
+      restart.type = 'button';
+      restart.className = 'ch-btn ch-restart';
+      restart.setAttribute('aria-keyshortcuts', '1');
+      restart.innerHTML = '<span class="ch-num" aria-hidden="true">1</span><span class="ch-txt">回到开头，重新对话</span><span class="ch-arr" aria-hidden="true">↺</span>';
+      restart.addEventListener('click', e => {
+        const viaKey = restart.dataset.key === '1' || e.detail === 0;
+        startDemo(viaKey);
+      });
+      const links = document.createElement('div');
+      links.className = 'ch-links';
+      links.innerHTML = '<a class="ch-link pri" href="https://github.com/LevenST24/galgame2voice/releases/latest" target="_blank" rel="noopener">下载便携版</a>'
+        + '<a class="ch-link" href="#start">其他安装方式</a>'
+        + '<a class="ch-link" href="https://github.com/LevenST24/galgame2voice" target="_blank" rel="noopener">GitHub</a>';
+      choicesEl.append(restart, links);
+    } else {
+      choicesEl.setAttribute('aria-label', '对话选项');
+      node.choices.forEach((ch, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ch-btn';
+        btn.dataset.next = String(ch.next);
+        btn.setAttribute('aria-keyshortcuts', String(idx + 1));
+        const num = document.createElement('span'); num.className = 'ch-num'; num.setAttribute('aria-hidden', 'true'); num.textContent = String(idx + 1);
+        const txt = document.createElement('span'); txt.className = 'ch-txt'; txt.textContent = ch.label;
+        btn.append(num, txt);
+        if (visited.has(ch.next)){
+          const seen = document.createElement('span'); seen.className = 'ch-seen'; seen.textContent = '已听过';
+          btn.appendChild(seen);
+        }
+        const arr = document.createElement('span'); arr.className = 'ch-arr'; arr.setAttribute('aria-hidden', 'true'); arr.textContent = '›';
+        btn.appendChild(arr);
+        btn.addEventListener('click', e => {
+          const viaKey = btn.dataset.key === '1' || e.detail === 0;
+          choose(ch, viaKey);
+        });
+        choicesEl.appendChild(btn);
+      });
     }
-    [...slogList.children].forEach(r => r.classList.toggle('cur', r === row));
-  }
-  function send(){
-    if (!live) goLive();                       // the first Enter or tap also unlocks audio
-    if (idx === 0) slogList.innerHTML = '';
-    phase = 'wait'; tb.classList.remove('typing', 'ready', 'said');
-    emo.style.opacity = '0';
-    ja.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>'; zh.textContent = '';
-    later(talk, live ? 450 : 900);
-  }
-  function run(i){
-    halt(); idx = i;
-    const s = lines[i];
-    // live and not on auto: the visitor's next message waits in the input box until they press Enter
-    if (!auto){
-      phase = 'ready';
-      tb.classList.add('typing', 'ready'); tb.classList.remove('talking', 'wait');
-      tb.classList.toggle('said', ja.textContent.trim() !== '' && !ja.querySelector('.dots'));
-      typed.textContent = s.you;
-      return;
+    choicesEl.hidden = false;
+    if (shouldFocus && vis && slog.hidden){
+      const first = choicesEl.querySelector('.ch-btn');
+      if (first) first.focus({preventScroll: true});
     }
-    phase = 'typing';
-    tb.classList.add('typing'); tb.classList.remove('talking', 'wait', 'ready', 'said'); zh.classList.remove('on');
-    typed.textContent = '';
-    const chars = [...s.you]; let k = 0;
-    const sp = live ? 55 : 110;
-    const type = () => {
-      typed.textContent = chars.slice(0, ++k).join('');
-      if (k < chars.length) later(type, sp + Math.random() * 40);
-      else later(send, live ? 300 : 650);
-    };
-    later(type, live ? 200 : 700);
   }
-  function talk(){
+
+  function startDemo(viaKey){
+    closeLog(false);
+    halt();
+    history.length = 0;
+    visited.clear();
+    activeHistIdx = -1;
+    hideChoices();
+    talk(DEMO_TREE.start, {record: true, youText: null, viaKey: !!viaKey});
+  }
+
+  function choose(choice, viaKey){
+    closeLog(false);
+    halt();
+    hideChoices();
+    phase = 'you';
+    focusNext = !!viaKey;
+    pendingChoice = choice;
+    voice.unlock(DEMO_TREE.nodes[String(choice.next)].voice);
+    tb.classList.remove('talking');
+    tb.classList.add('is-you');
+    speaker.textContent = '你';
+    tbPrompt.hidden = true;
+    ja.hidden = true; ja.textContent = '';
+    zh.hidden = true; zh.textContent = ''; zh.classList.remove('on');
+    youSay.textContent = choice.label;
+    youSay.hidden = false;
+    later(() => {
+      const c = pendingChoice;
+      pendingChoice = null;
+      if (!c) return;
+      talk(c.next, {record: true, youText: c.label, viaKey: focusNext});
+    }, reduce ? 320 : 550);
+  }
+
+  function talk(nodeIdx, opts){
     clearTimeout(timer);
-    const s = lines[idx], me = {}; cur = me; phase = 'talk';
-    tb.classList.remove('typing', 'wait', 'ready', 'said');
-    setFace(s.e); emo.style.opacity = '1';
-    ja.innerHTML = '';
+    const {record = false, youText = null, viaKey = false} = opts || {};
+    curNode = nodeIdx;
+    visited.add(nodeIdx);
+    if (record){
+      history.push({you: youText, lineIdx: nodeIdx});
+      activeHistIdx = history.length - 1;
+    }
+    const s = lines[nodeIdx], src = DEMO_TREE.nodes[String(nodeIdx)].voice;
+    const me = {}; cur = me; phase = 'talk'; focusNext = viaKey;
+    hideChoices();
+    tb.classList.remove('is-you');
+    speaker.textContent = '澄川 栞';
+    setFace(s.e, true);
+    tbPrompt.hidden = true;
+    youSay.hidden = true; youSay.textContent = '';
+    ja.hidden = false; ja.innerHTML = '';
     const spans = [...s.ja].map(ch => { const sp = document.createElement('span'); sp.textContent = ch; ja.appendChild(sp); return sp; });
-    zh.textContent = s.zh; zh.classList.add('on'); tb.classList.add('talking');
-    if (live) logMark(idx);
+    zh.hidden = false; zh.textContent = s.zh; zh.classList.add('on');
+    tb.classList.add('talking');
     let n = 0;
     const lit = m => { while (n < m && n < spans.length) spans[n++].className = 'on'; };
     litAll = () => lit(spans.length);
-    const end = ok => {
+    const finish = () => {
       if (cur !== me) return;
-      if (live && ok === false){ pause(); return; }   // stopped by another clip on the page
       cur = null; litAll = null; lit(spans.length);
-      tb.classList.remove('talking'); tb.classList.add('wait'); phase = 'done';
-      after();
+      tb.classList.remove('talking');
+      showChoices(nodeIdx, focusNext);
     };
     const timed = () => {
-      if (reduce){ lit(spans.length); later(() => end(true), live ? 2500 : 0); return; }
-      const tick = () => { if (cur !== me) return; lit(n + 1); if (n < spans.length) later(tick, 95); else later(() => end(true), 500); };
+      if (reduce){ lit(spans.length); later(finish, 600); return; }
+      const tick = () => { if (cur !== me) return; lit(n + 1); if (n < spans.length) later(tick, 95); else later(finish, 350); };
       tick();
     };
-    if (live){
-      me.done = ok => end(ok); me.fail = () => { if (cur === me) timed(); };
-      voice.play(s.src, me);
-      const loop = () => { if (!voice.owns(me)) return; lit(spoken(idx, voice.time())); sraf = requestAnimationFrame(loop); };
-      sraf = requestAnimationFrame(loop);
-    } else timed();
+    me.done = () => finish();
+    me.fail = () => { if (cur === me) timed(); };
+    voice.play(src, me);
+    const loop = () => { if (!voice.owns(me)) return; lit(spoken(nodeIdx, voice.time())); sraf = requestAnimationFrame(loop); };
+    sraf = requestAnimationFrame(loop);
   }
-  function after(){
-    if (idx === lines.length - 1){            // the conversation starts over, waiting for Enter
-      setAuto(false); later(() => run(0), 1200);
+
+  function closeLog(restoreFocus){
+    if (slog.hidden) return;
+    slog.hidden = true;
+    qLog.setAttribute('aria-pressed', 'false');
+    if (restoreFocus) qLog.focus({preventScroll: true});
+  }
+
+  const onBoxActivate = viaKey => {
+    if (phase === 'start'){ startDemo(viaKey); return; }
+    if (phase === 'you' && pendingChoice){
+      const c = pendingChoice;
+      clearTimeout(timer); pendingChoice = null;
+      talk(c.next, {record: true, youText: c.label, viaKey});
       return;
     }
-    later(() => run(idx + 1), auto ? 900 : 700);
-  }
-  function goLive(){
-    voice.unlock(lines[idx].src);
-    live = true; stage.classList.add('live');
-  }
-  function pause(){                          // scrolled away mid-reply: stop and offer that message again
-    halt(); setAuto(false); tb.classList.remove('talking'); ja.innerHTML = ''; zh.textContent = ''; run(idx);
-  }
-  function closeLog(){ slog.hidden = true; qLog.setAttribute('aria-pressed', 'false'); }
-
-  const advance = () => {
-    if (phase === 'talk' && litAll){ litAll(); return; }          // first tap finishes the line on screen
-    if (phase === 'ready'){ send(); return; }
-    if (phase === 'typing' || phase === 'wait'){ halt(); talk(); return; }
-    if (phase === 'done' && idx < lines.length - 1) run(idx + 1);
+    if (phase === 'talk' && litAll){ litAll(); }
   };
-  tb.addEventListener('click', advance);
-  tb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); advance(); } });
-  // Enter anywhere on the page sends while the stage is on screen, like the input box in the app
+  tb.addEventListener('click', e => onBoxActivate(e.detail === 0));
+  tb.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); onBoxActivate(true); }
+  });
+
   addEventListener('keydown', e => {
-    if (e.key !== 'Enter' || e.isComposing || !vis || !slog.hidden) return;
-    if (e.target.closest && e.target.closest('input,textarea,select,button,a,summary,[contenteditable]')) return;
-    e.preventDefault(); advance();
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape' && !slog.hidden){ e.preventDefault(); closeLog(true); return; }
+    if (!vis || !slog.hidden) return;
+    if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+    if (/^[1-4]$/.test(e.key)){
+      if (phase === 'start' && e.key === '1'){
+        e.preventDefault(); startDemo(true); return;
+      }
+      if (phase === 'choices'){
+        const btns = [...choicesEl.querySelectorAll('.ch-btn')];
+        const target = btns[Number(e.key) - 1];
+        if (target){ e.preventDefault(); target.dataset.key = '1'; target.click(); }
+      }
+    }
   });
-  qAuto.addEventListener('click', () => {
-    setAuto(!auto);
-    if (auto){ if (phase === 'ready') send(); else if (phase === 'done') after(); }
-    else clearTimeout(timer);
+
+  qReplay.addEventListener('click', () => {
+    closeLog(false);
+    if (curNode === null){ startDemo(false); return; }
+    if (phase === 'you' && pendingChoice){
+      const c = pendingChoice;
+      halt();
+      talk(c.next, {record: true, youText: c.label, viaKey: false});
+      return;
+    }
+    halt();
+    talk(curNode, {record: false, viaKey: false});
   });
-  qReplay.addEventListener('click', () => { closeLog(); goLive(); halt(); talk(); });
+
   qVoice.addEventListener('click', () => {
     const on = qVoice.getAttribute('aria-pressed') !== 'true';
     qVoice.setAttribute('aria-pressed', on ? 'true' : 'false'); qVoice.textContent = on ? '语音：开' : '语音：关';
     voice.setMuted(!on);
   });
+
   qLog.addEventListener('click', () => {
     const open = slog.hidden;
-    if (open && !slogList.children.length){ lines.forEach((_, i) => logMark(i)); [...slogList.children].forEach(r => r.classList.remove('cur')); }
-    slog.hidden = !open; qLog.setAttribute('aria-pressed', open ? 'true' : 'false');
+    if (open) renderLog();
+    slog.hidden = !open;
+    qLog.setAttribute('aria-pressed', open ? 'true' : 'false');
+    if (open) $('slogX').focus({preventScroll: true});
   });
-  $('slogX').addEventListener('click', closeLog);
+  $('slogX').addEventListener('click', () => closeLog(true));
 
   const warm = [];
   new IntersectionObserver(es => es.forEach(e => {
     vis = e.isIntersecting;
     if (vis){
-      if (phase === 'idle') run(idx);
       // fetch the eight clips (about 0.5 MB) once the stage is on screen, so a reply starts without a wait
       if (!warm.length) lines.forEach(l => { const x = new Audio(); x.preload = 'auto'; x.src = l.src; warm.push(x); });
+    } else if (phase === 'talk'){
+      const nodeIdx = curNode;
+      if (litAll) litAll();
+      halt();
+      tb.classList.remove('talking');
+      if (nodeIdx !== null) showChoices(nodeIdx, false);
+    } else if (phase === 'you'){
+      const nodeIdx = curNode;
+      halt();
+      if (nodeIdx !== null){
+        const s = lines[nodeIdx];
+        tb.classList.remove('is-you');
+        speaker.textContent = '澄川 栞';
+        setFace(s.e, false);
+        youSay.hidden = true; youSay.textContent = '';
+        ja.hidden = false; ja.textContent = s.ja;
+        zh.hidden = false; zh.textContent = s.zh; zh.classList.add('on');
+        showChoices(nodeIdx, false);
+      } else renderStart();
     }
-    else if (phase === 'talk' || phase === 'wait' || phase === 'typing') pause();
   }), {threshold:.25}).observe(stage);
-  tb.tabIndex = 0;
+
+  renderStart();
 
   /* latest release number */
   fetch('https://api.github.com/repos/LevenST24/galgame2voice/releases/latest', {headers:{Accept:'application/vnd.github+json'}})
