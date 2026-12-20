@@ -559,6 +559,7 @@
             <select id="sVoice"></select>
             <button type="button" class="btn primary" id="sVoiceImport" title="选择角色包 .zip 压缩包导入（也可直接拖进窗口）">导入角色包</button>
             <button type="button" class="btn ghost" id="sVoiceImportFolder" title="选择已解压的角色包文件夹导入">选择文件夹</button>
+            <button type="button" class="btn ghost" id="sVoiceCreate" aria-expanded="false" title="用立绘、参考音频和人设新建一个角色包">新建角色</button>
             <button type="button" class="btn ghost" id="sVoiceRedeem" title="粘贴兑换码，下载角色包并导入">兑换码</button>
             <button type="button" class="btn ghost" id="sVoiceAudition" aria-expanded="false" title="按情绪查看参考音频并试听合成效果">试听台</button>
             <button type="button" class="btn ghost" id="sVoiceRescan" title="扫描 characters/ 目录中新解压的角色包与模型">扫描</button>
@@ -575,6 +576,7 @@
             <p id="sVoiceRedeemStatus" class="redeem-status"></p>
           </div>
           <div id="sVoiceAuditionPanel" class="custom-provider-box audition-panel hidden" aria-label="语音试听台"></div>
+          <div id="sVoiceCreatePanel" class="custom-provider-box hidden" aria-label="新建角色向导"></div>
         </div>
         <div id="sCustomVoiceBox" class="custom-provider-box hidden">
           <div class="field">

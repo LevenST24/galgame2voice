@@ -52,6 +52,7 @@ from galgame2voice.services.character_package_export import (
     build_content_disposition,
     export_character_package,
 )
+from galgame2voice.services.character_package_create import create_character_package
 from galgame2voice.services.character_package_import import import_character_archive
 from galgame2voice.services.character_voice_catalog import get_character_voice_catalog
 from galgame2voice.services.chat_pipelines.context_builder import (
@@ -341,6 +342,25 @@ async def rescan_character_packages(request: Request) -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"扫描角色包失败: {safe_err}",
+        ) from exc
+
+
+@router.post(
+    "/create",
+    response_model=None,
+    summary="Create Character Package via Wizard",
+    description="Builds a valid v2 character package from uploaded portraits, per-emotion reference audio, and persona metadata, registers it, and runs pre-export checks.",
+)
+async def create_character_pack(request: Request) -> Any:
+    try:
+        return await create_character_package(request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        safe_err = sanitize_error_detail(exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"新建角色包失败: {safe_err}",
         ) from exc
 
 
