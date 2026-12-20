@@ -1,6 +1,7 @@
 """Build a Windows x64 ZIP containing the interpreter, dependencies and FFmpeg."""
 
 import hashlib
+import importlib.machinery
 import importlib.metadata
 import os
 from pathlib import Path, PurePosixPath
@@ -48,8 +49,22 @@ def copy_project_licenses(destination: Path) -> None:
             shutil.copy2(source, destination / source.name)
 
 
+def shorten_cffi_extension(runtime: Path) -> None:
+    """Use the short CPython extension name in the single-interpreter bundle."""
+    # Windows can reject the tagged DLL name in deep install directories.
+    # Only touch this interpreter's build output, never the installed wheel.
+    for suffix in importlib.machinery.EXTENSION_SUFFIXES:
+        if suffix == ".pyd" or not suffix.endswith(".pyd"):
+            continue
+        tagged = runtime / f"_cffi_backend{suffix}"
+        if tagged.is_file():
+            tagged.rename(runtime / "_cffi_backend.pyd")
+            return
+
+
 def assemble_portable_files(folder: Path, ffmpeg_binary: Path) -> None:
     """Only copy distributable application assets; never take user runtime data."""
+    shorten_cffi_extension(folder / "_internal")
     static_source = PROJECT_ROOT / "galgame2voice" / "static"
     static_target = folder / "galgame2voice" / "static"
     static_target.mkdir(parents=True, exist_ok=True)
@@ -72,20 +87,27 @@ def assemble_portable_files(folder: Path, ffmpeg_binary: Path) -> None:
         'if not exist "%~dp0_internal\\" goto missing\n'
     )
     # Trailing ASCII space before CRLF prevents cmd.exe DBCS/UTF-8 seek drift under CP936.
-    bat_missing = (
+    bat_errors = (
         "exit /b\n:missing\n"
         "echo 没有找到 Galgame2Voice.exe 或 _internal 文件夹，程序无法启动。 \n"
         "echo 如果你是在压缩包窗口里直接双击的：请先关掉这个窗口，右键下载的 zip 压缩包，"
         "选「全部解压」，再打开解压出来的文件夹，双击里面的「启动.bat」。 \n"
         "echo 如果解压过但文件不见了：可能被杀毒软件删除或隔离了，请把它恢复或把程序文件夹加入信任，然后重新解压一次。 \n"
         "pause\nexit /b 1\n"
+        # PyInstaller can exit with -1 before loading Python or our error handler.
+        ":runtime_failed\n"
+        "echo 程序运行环境加载失败。请确认已完整解压。若路径较长，请关闭窗口后将整个 Galgame2Voice 文件夹 \n"
+        "echo 移到较短的可写路径（例如 D:\\G2V），保留 data 和 _internal，再重试。 \n"
+        "pause\nexit /b 1\n"
     )
     (folder / "启动.bat").write_text(
-        f'{bat_header}"%~dp0Galgame2Voice.exe" %*\nif errorlevel 1 pause\n{bat_missing}',
+        f'{bat_header}"%~dp0Galgame2Voice.exe" %*\n'
+        f'if not errorlevel 0 goto runtime_failed\nif errorlevel 1 pause\n{bat_errors}',
         encoding="utf-8", newline="\r\n",
     )
     (folder / "数据恢复.bat").write_text(
-        f'{bat_header}"%~dp0Galgame2Voice.exe" --restore-database\npause\n{bat_missing}',
+        f'{bat_header}"%~dp0Galgame2Voice.exe" --restore-database\n'
+        f'if not errorlevel 0 goto runtime_failed\npause\n{bat_errors}',
         encoding="utf-8", newline="\r\n",
     )
 

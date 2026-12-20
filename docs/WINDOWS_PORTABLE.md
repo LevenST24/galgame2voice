@@ -77,6 +77,7 @@ Windows 凭据使用 DPAPI，换 Windows 用户或另一台电脑时，原加密
 ## 排查启动失败
 
 - 确认已经完整解压，且 `Galgame2Voice.exe` 与 `_internal` 位于同一目录。
+- 在多层目录里启动时，如果窗口一闪而过、提示无法加载运行组件或出现 `Failed to load Python DLL`，请先关闭程序，把**整个** `Galgame2Voice` 文件夹移到较短的可写位置（例如 `D:\G2V`），再双击 `启动.bat`。保留原有的 `data` 和 `_internal`，不用单独安装 Python，也不要只移动 `.exe`。
 - 如果安全软件拦截，先核对发布包的 SHA-256 与来源，再按本机管理要求处理。
 - 如果窗口提示语音引擎未找到，网页仍可打开；配置引擎后才能生成角色语音。
 - 若 GPT-SoVITS 缺少自己的 `runtime/python.exe`，请换用完整引擎包。便携程序不是语音引擎的 Python。
