@@ -34,6 +34,12 @@ export function isTextOnlyCharacter(profile) {
   return Boolean(profile?.text_only || profile?.textOnly || isBuiltinCharacter(profile));
 }
 
+/** @param {any} profile @returns {boolean} */
+export function isUnweightedPackCharacter(profile) {
+  if (!profile || isBuiltinCharacter(profile)) return false;
+  return Boolean(profile.text_only || profile.textOnly);
+}
+
 /** @param {any[]} [profiles] @returns {any | null} */
 export function findShioriProfile(profiles = []) {
   if (!Array.isArray(profiles)) return null;
@@ -54,6 +60,9 @@ export function formatCharacterOptionLabel(profile, activeProfileId) {
   if (!profile) return '';
   if (isBuiltinCharacter(profile)) {
     return `${profile.name}（内置 · 文字角色）`;
+  }
+  if (isUnweightedPackCharacter(profile)) {
+    return `${profile.name} · 文字角色（未配置语音权重）`;
   }
   return `${profile.name}${activeProfileId != null && Number(profile.id) === Number(activeProfileId) ? '（当前加载）' : ''}`;
 }
@@ -77,18 +86,24 @@ export function buildDemoEndActions(demoMode) {
 
 /**
  * Syncs the top-left voice mode pill on the ADV stage, showing a read-only
- * badge for built-in text characters instead of the voice toggle.
+ * badge for text-only characters instead of the voice toggle.
  * @param {HTMLButtonElement | undefined} button
- * @param {{ voiceOn: boolean, textOnly: boolean }} state
+ * @param {{ voiceOn: boolean, textOnly: boolean, isBuiltin?: boolean }} state
  */
-export function syncVoiceModeButton(button, { voiceOn, textOnly }) {
+export function syncVoiceModeButton(button, { voiceOn, textOnly, isBuiltin = true }) {
   if (!button) return;
   if (textOnly) {
     button.disabled = true;
     button.setAttribute('aria-pressed', 'false');
-    button.textContent = '内置 · 文字角色';
-    button.setAttribute('aria-label', '内置文字角色，无语音');
-    button.title = '内置文字角色不包含语音';
+    if (isBuiltin) {
+      button.textContent = '内置 · 文字角色';
+      button.setAttribute('aria-label', '内置文字角色，无语音');
+      button.title = '内置文字角色不包含语音';
+    } else {
+      button.textContent = '文字角色（未配置权重）';
+      button.setAttribute('aria-label', '文字角色，未配置语音权重');
+      button.title = '该角色包未配置 GPT/SoVITS 语音权重，目前作为文字角色使用';
+    }
     return;
   }
   button.disabled = false;

@@ -450,19 +450,31 @@ def _check_tree_and_export_limits(
     issues: list[PackCheckIssue],
     *,
     include_assets: bool,
+    include_weights: bool = True,
     max_files: int,
     max_bytes: int,
 ) -> None:
     from galgame2voice.services import character_package_export as cpe
 
-    manifest_dict = _build_normalized_manifest(profile, existing_manifest, pack_root, include_assets=include_assets)
+    manifest_dict = _build_normalized_manifest(
+        profile,
+        existing_manifest,
+        pack_root,
+        include_assets=include_assets,
+        include_weights=include_weights,
+    )
     manifest_bytes = (json.dumps(manifest_dict, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     virtual_sizes = [len(manifest_bytes), *([len(behavior_bytes)] if behavior_bytes is not None else [])]
 
     asset_entries: list[tuple[str, Path, int]] = []
     if include_assets and pack_root is not None:
         try:
-            asset_entries = cpe._collect_pack_assets(pack_root)
+            excluded_files = None if include_weights else cpe._resolve_manifest_weight_files(existing_manifest, pack_root)
+            asset_entries = cpe._collect_pack_assets(
+                pack_root,
+                include_weights=include_weights,
+                excluded_files=excluded_files,
+            )
         except cpe.CharacterExportUnsafePackError as exc:
             msg = str(exc)
             is_symlink = "符号链接" in msg
@@ -486,6 +498,7 @@ def check_character_package_sync(
     characters_dir: Path,
     *,
     include_assets: bool = True,
+    include_weights: bool = True,
     max_files: int | None = None,
     max_bytes: int | None = None,
 ) -> PackCheckReport:
@@ -518,15 +531,17 @@ def check_character_package_sync(
             _check_manifest_versions(raw_manifest, manifest_rel, issues)
             empty_text = _check_emotions(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_manifest_schema(raw_manifest, manifest_rel, issues, empty_text_emotions=empty_text)
-            _check_weights(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
+            if include_weights:
+                _check_weights(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_portrait(pack_root, raw_manifest, issues, include_assets=include_assets)
-    else:
+    elif include_weights:
         _check_weights(raw_manifest, None, manifest_rel, issues, include_assets=include_assets)
 
     behavior_bytes = _check_behavior(pack_root, issues) if pack_root is not None else None
     _check_tree_and_export_limits(
         profile, raw_manifest, pack_root, behavior_bytes, issues,
-        include_assets=include_assets, max_files=eff_max_files, max_bytes=eff_max_bytes,
+        include_assets=include_assets, include_weights=include_weights,
+        max_files=eff_max_files, max_bytes=eff_max_bytes,
     )
     return PackCheckReport(character_id=character_id, issues=tuple(issues))
 
@@ -543,6 +558,7 @@ async def check_character_package(
     character_id: int,
     *,
     include_assets: bool = True,
+    include_weights: bool = True,
     character_manager: CharacterManager | None = None,
     max_files: int | None = None,
     max_bytes: int | None = None,
@@ -561,7 +577,8 @@ async def check_character_package(
             mgr_dir = (character_manager or get_character_manager()).characters_dir
             return check_character_package_sync(
                 character_id, profile, None, mgr_dir,
-                include_assets=include_assets, max_files=max_files, max_bytes=max_bytes,
+                include_assets=include_assets, include_weights=include_weights,
+                max_files=max_files, max_bytes=max_bytes,
             )
         is_lookalike = await _is_lookalike_voice(conn, profile.name, profile)
 
@@ -570,7 +587,8 @@ async def check_character_package(
     return await asyncio.to_thread(
         check_character_package_sync,
         character_id, profile, pack_folder, mgr.characters_dir,
-        include_assets=include_assets, max_files=max_files, max_bytes=max_bytes,
+        include_assets=include_assets, include_weights=include_weights,
+        max_files=max_files, max_bytes=max_bytes,
     )
 
 

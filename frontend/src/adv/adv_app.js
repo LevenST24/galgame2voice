@@ -484,7 +484,7 @@ export function mountAdv(dom, deps) {
     const textOnlyChar = !demoMode && Boolean(deps.getCharacter?.()?.textOnly);
     for (const name of ['auto', 'skip', 'replay_voice', 'hide']) quickMenu.setEnabled(name, !input && !overlayActive && (name !== 'replay_voice' || (voiceOn && !textOnlyChar)));
     quickMenu.setToggle('auto', player.auto); quickMenu.setToggle('skip', player.skip);
-    syncVoiceModeButton(voiceModeButton, { voiceOn, textOnly: textOnlyChar });
+    syncVoiceModeButton(voiceModeButton, { voiceOn, textOnly: textOnlyChar, isBuiltin: !demoMode && Boolean(deps.getCharacter?.()?.isBuiltin) });
     quickMenu.setHidden(player.hidden); textbox.setHidden(player.hidden);
     tools.hidden = player.hidden;
     stage.stage.classList.toggle('is-window-hidden', player.hidden);

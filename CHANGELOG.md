@@ -6,6 +6,7 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 ### Added
+- 新增轻量角色包导出与未配权重文字模式：`GET /api/characters/{character_id}/check` 与 `/export` 新增 `include_weights` 参数（默认 `true`），设为 `false` 时跳过所有权重检查、排除包内 `.ckpt` / `.pth` 及权重指针文件，并在导出的 `manifest.json` 中移除权重字段并写入 `weights_included: false`（仅元数据导出 `include_assets=false` 也会写入该标记）；行为配置编辑器导出流程新增「轻量包（不含语音权重，体积小；对方需要自己配置 GPT/SoVITS 权重）」勾选框（默认仍完整导出）；未配置完整 GPT/SoVITS 权重的角色包（非自定义音色）导入后不报缺权重警告，按文字角色运行（聊天不请求语音合成、不弹语音错误），在角色/音色列表标为「文字角色（未配置语音权重）」，选中时提示手动放入权重、编辑 `manifest.json` 并点「扫描」即可恢复语音；重新导出轻量包会保留 `weights_included: false`。
 - 新增角色包发布前检查：新增 `GET /api/characters/{character_id}/check` 接口，并在导出角色包前自动执行同一套检查，发现 `manifest.json` 异常、包内的权重或参考音频缺失、音频时长超出 3–10 秒、参考文本为空、符号链接/越界或体积超限等严重问题时阻止导出（返回 HTTP 422 及中文问题清单），仅有轻微提示时照常导出（例如权重放在角色包外：导出的角色包不含该权重，对方需要自己配置）；角色行为配置编辑器在「导出角色包」旁新增「检查」按钮，按「必须先改」和「提示」分组展示问题与包内路径，未保存修改选择导出已保存版本时也会在清单中提示。
 
 ### Changed
