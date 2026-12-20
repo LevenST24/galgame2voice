@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 在「角色与会话」中新增「立绘调试」面板：支持实时预览分层立绘（姿势与服装、表情、眨眼、口型与腮红），按可见图层列表选择身体/表情/眨眼/口型/腮红图层并以 1 px（按住 Shift 10 px）或数字输入微调偏移（范围 ±200 px），支持单层或全部重置；保存后原子写入角色包的 `portrait/layer_offsets.json`（不改动原始 `layers.json`），游戏立绘缓存立即刷新生效，导出角色包时也会一并带上该偏移文件。
+
 ### Changed
 - 语音引擎刚启动后的第一句更快：程序启动和打开会话时的后台预热改用带汉字的短句「一緒にね。」，让引擎提前加载分语言用的模型和词频表。本机（RTX 4060 Laptop + GPT-SoVITS v2ProPlus 半精度）12 次冷启动对照：预热后第一句比热态多等的时间，中位数从约 0.96 秒降到约 0.53 秒；预热本身在后台多花约 0.58 秒。
 

@@ -32,6 +32,11 @@ from galgame2voice.services.portrait_geometry import (
     _validate_face_rect,
     _validate_head_anchor,
 )
+from galgame2voice.services.portrait_layer_offsets import (
+    LAYER_OFFSETS_FILENAME,
+    apply_layer_offsets_to_layers,
+    load_layer_offsets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +488,8 @@ def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
     default_look = filtered["looks"].get(f"{default_pose}/{default_outfit}")
     default_face_id = default_look.get("defaultFace") if default_look else next(iter(faces))
     pools = _build_v3_expression_sets(faces, default_face_id)
+    layer_offsets = load_layer_offsets(root, filtered["layers"].keys())
+    layers = apply_layer_offsets_to_layers(filtered["layers"], layer_offsets)
 
     return {
         "version": 3,
@@ -498,15 +505,31 @@ def _normalize_v3(root: Path, data: dict[str, Any]) -> dict[str, Any] | None:
         "faces": faces,
         "expression_sets": pools,
         "looks": filtered["looks"],
-        "layers": filtered["layers"],
+        "layers": layers,
+        "layer_offsets": layer_offsets,
         "sprites": {},
     }
+
+
+def load_v3_layer_ids(root: Path) -> set[str] | None:
+    """Returns valid v3 layer IDs for ``root/layers.json``, or None if not a valid layered portrait."""
+    raw_v3 = _read_object(root / "layers.json")
+    if raw_v3 is None:
+        return None
+    resolved = _resolve_root(root, None)
+    if resolved is None:
+        return None
+    valid, _reason = _validate_v3(root, raw_v3, resolved_root=resolved)
+    if not valid:
+        return None
+    layers = raw_v3.get("layers")
+    return set(layers.keys()) if isinstance(layers, dict) else None
 
 
 _PORTRAIT_MANIFEST_CACHE_MAX = 128
 _PORTRAIT_MANIFEST_CACHE_LOCK = threading.Lock()
 _PORTRAIT_MANIFEST_CACHE: OrderedDict[str, tuple[tuple[Any, ...], dict[str, Any] | None]] = OrderedDict()
-_MANIFEST_FILENAMES = frozenset({"layers.json", "expressions.json", "manifest.json"})
+_MANIFEST_FILENAMES = frozenset({"layers.json", "expressions.json", "manifest.json", LAYER_OFFSETS_FILENAME})
 
 
 def clear_portrait_manifest_cache() -> None:
@@ -654,4 +677,5 @@ __all__ = [
     "VALID_EMOTIONS",
     "clear_portrait_manifest_cache",
     "load_portrait_manifest",
+    "load_v3_layer_ids",
 ]

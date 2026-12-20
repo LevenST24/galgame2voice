@@ -380,6 +380,50 @@ export function collectStatePreloadUrls(plan) {
   return [...urls.values()];
 }
 
+/**
+ * Computes percentage layout styles for one layered portrait item within a look crop.
+ * Shared by the live ADV renderer and the portrait layer offset tuner.
+ * @param {{ rect: { x: number, y: number, width: number, height: number }, rank: number, opacity: number }} item
+ * @param {{ left: number, top: number, width: number, height: number }} crop
+ * @param {{ dx?: number, dy?: number } | null} [offset]
+ */
+export function computeLayerStyle(item, crop, offset = null) {
+  const dx = Number.isFinite(offset?.dx) ? /** @type {number} */ (offset?.dx) : 0;
+  const dy = Number.isFinite(offset?.dy) ? /** @type {number} */ (offset?.dy) : 0;
+  return {
+    left: percent(item.rect.x + dx - crop.left, crop.width),
+    top: percent(item.rect.y + dy - crop.top, crop.height),
+    width: percent(item.rect.width, crop.width),
+    height: percent(item.rect.height, crop.height),
+    zIndex: String(item.rank),
+    opacity: item.opacity < 1 ? String(item.opacity) : '',
+  };
+}
+
+/**
+ * Resolves the active face frame ID given a base face, optional blink phase, and optional mouth level.
+ * Shared by the live ADV animator and the portrait tuner preview.
+ * @param {any} look
+ * @param {string} baseId
+ * @param {{ blinkPhase?: 'half' | 'closed' | null, mouthLevel?: 'closed' | 'half' | 'open' | null }} [options]
+ */
+export function resolveVisibleFaceId(look, baseId, { blinkPhase = null, mouthLevel = null } = {}) {
+  const entry = look?.faces?.[baseId];
+  if (!entry) return baseId;
+  const eyes = blinkPhase === 'half' ? entry.blink?.half : (blinkPhase === 'closed' ? entry.blink?.closed : null);
+  let mouth = null;
+  let mouthFace = null;
+  if (mouthLevel && entry.mouth?.open) {
+    mouth = mouthLevel === 'half' && !entry.mouth.half ? 'open' : mouthLevel;
+    mouthFace = mouth === 'closed' ? (entry.mouth.closed || baseId) : entry.mouth[mouth];
+  }
+  let target = baseId;
+  if (eyes && mouth && mouth !== 'closed') target = entry.combinedFrames?.[`${blinkPhase}:${mouth}`] || eyes;
+  else if (eyes) target = eyes;
+  else if (mouthFace) target = mouthFace;
+  return look?.faces?.[target] ? target : baseId;
+}
+
 // Fills a back container with decoded layer images. Images of other face
 // groups and fx start hidden; showFace and showSourceFx only toggle visibility.
 export function fillLayerContainer(container, plan, images, layerImages) {
@@ -391,13 +435,7 @@ export function fillLayerContainer(container, plan, images, layerImages) {
     const image = images[index];
     image.className = 'adv-sprite-layer';
     image.alt = '';
-    Object.assign(image.style, {
-      left: percent(item.rect.x - crop.left, crop.width),
-      top: percent(item.rect.y - crop.top, crop.height),
-      width: percent(item.rect.width, crop.width),
-      height: percent(item.rect.height, crop.height),
-      zIndex: String(item.rank),
-      opacity: item.opacity < 1 ? String(item.opacity) : '',
+    Object.assign(image.style, computeLayerStyle(item, crop), {
       visibility: item.fx || (item.group !== null && item.group !== plan.base) ? 'hidden' : '',
     });
     if (item.group !== null) groups.get(item.group).push(image);
@@ -501,18 +539,8 @@ export function createSpriteAnimator({
   function visibleFace() {
     const frame = getFrame();
     const { plan } = frame;
-    const entry = plan.look.faces[plan.base];
-    const eyes = blinkPhase === 'half' ? entry.blink?.half : (blinkPhase === 'closed' ? entry.blink?.closed : null);
-    let mouth = null;
-    let mouthFace = null;
-    if (speech && entry.mouth?.open && lipSyncAllowed()) {
-      mouth = speech.level === 'half' && !entry.mouth.half ? 'open' : speech.level;
-      mouthFace = mouth === 'closed' ? (entry.mouth.closed || plan.base) : entry.mouth[mouth];
-    }
-    let target = plan.base;
-    if (eyes && mouth && mouth !== 'closed') target = entry.combinedFrames?.[`${blinkPhase}:${mouth}`] || eyes;
-    else if (eyes) target = eyes;
-    else if (mouthFace) target = mouthFace;
+    const mouthLevel = speech && lipSyncAllowed() ? speech.level : null;
+    const target = resolveVisibleFaceId(plan.look, plan.base, { blinkPhase, mouthLevel });
     return frame.stage.groups.has(target) ? target : plan.base;
   }
 
