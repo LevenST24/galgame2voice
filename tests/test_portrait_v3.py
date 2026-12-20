@@ -861,3 +861,16 @@ async def test_layer_files_load_when_disk_case_differs(setup_v3_character_db, v3
         served = await client.get(layer_url)
     assert served.status_code == 200
     assert served.content == (portrait / "Layers" / "A" / "1278.WEBP").read_bytes()
+
+
+def test_v3_layers_index_over_one_mib_still_loads(tmp_path):
+    # Real layered packs with many faces ship layers.json files of 1.2+ MB; the 1 MiB
+    # manifest.json cap must not hide their portraits.
+    root, data = make_valid_v3(tmp_path)
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    text += " " * (1_300_000 - len(text.encode("utf-8")))
+    (root / "layers.json").write_text(text, encoding="utf-8")
+    assert (root / "layers.json").stat().st_size > 1024 * 1024
+    loaded = load_portrait_manifest(root)
+    assert loaded is not None
+    assert set(loaded["looks"]) == set(data["looks"])

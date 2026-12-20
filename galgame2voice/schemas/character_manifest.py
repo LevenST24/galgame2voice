@@ -108,16 +108,20 @@ class CharacterManifestV2(CharacterManifest):
 
 
 MAX_MANIFEST_BYTES = 1024 * 1024
+# Layered portrait indexes (portrait/layers.json) list every face/layer of every look
+# and legitimately grow past 1 MiB in real packs.
+MAX_PORTRAIT_INDEX_BYTES = 16 * 1024 * 1024
 
 
 class ManifestTooLargeError(ValueError):
     """Raised when manifest.json exceeds MAX_MANIFEST_BYTES."""
 
 
-def read_manifest_text(path: Path) -> str:
+def read_manifest_text(path: Path, *, max_bytes: int = MAX_MANIFEST_BYTES) -> str:
     """Reads a pack's JSON file saved as UTF-8, UTF-16 or ANSI (GBK) by a Windows editor."""
-    if path.stat().st_size > MAX_MANIFEST_BYTES:
-        raise ManifestTooLargeError("manifest.json 太大（超过 1 MiB），不是正常的角色包清单")
+    if path.stat().st_size > max_bytes:
+        limit = f"{max_bytes // (1024 * 1024)} MiB"
+        raise ManifestTooLargeError(f"{path.name} 太大（超过 {limit}），不是正常的角色包清单")
     with path.open("rb") as fh:
         return decode_text(fh.read())
 

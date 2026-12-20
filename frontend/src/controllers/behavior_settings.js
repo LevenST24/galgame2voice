@@ -2,8 +2,7 @@
 // Visual Character Behavior Pack Editor controller (lazy-loaded inside #gp-memory).
 // Edits basic affection bounds, positive_keywords, easter_eggs, story_events, and raw JSON
 // while preserving untouched config fields (negative_keywords, relationship_stages, custom_stages, milestones).
-import { getConsoleToken, isUsableConsoleToken } from '../auth.js';
-import { connectionMessage, getErrorMessage, requestJson as defaultRequestJson } from '../request.js';
+import { requestJson as defaultRequestJson } from '../request.js';
 import {
   BEHAVIOR_EMOTION_OPTIONS,
   BEHAVIOR_SOURCE_META,
@@ -33,6 +32,10 @@ import {
   renderStoryEventsSection,
 } from './behavior_sections.js';
 import { parseContentDispositionFilename, renderExportPackPrompt, safePackFilename } from './behavior_pack_export.js';
+import {
+  createPackCheckController,
+  renderPackCheckPanel,
+} from './pack_check.js';
 
 export {
   BEHAVIOR_EMOTION_OPTIONS,
@@ -89,7 +92,6 @@ export function createBehaviorSettings({
   let jsonDraftText = '';
   let dirty = false;
   let busy = false;
-  let exportingPack = false;
   // Asks what to do when 「导出角色包」 is pressed with unsaved edits: the server
   // packs the saved behavior.json, so the edits would silently be left out.
   let exportPackPromptOpen = false;
@@ -99,6 +101,25 @@ export function createBehaviorSettings({
   let resetConfirmTimer = null;
   /** @type {HTMLElement | null} */
   let errorEl = null;
+
+  const packCheck = createPackCheckController({
+    doc,
+    requestJson,
+    fetchImpl,
+    showToast,
+    getContext: () => ({
+      characterId: loadedCharacterId,
+      characterName: characterName || getCharacterName?.() || '',
+      busy,
+      disposed,
+      generation: loadGeneration,
+    }),
+    setBusy: (value) => { busy = value; },
+    setController: (ctrl) => { loadController = ctrl; },
+    clearController: (ctrl) => { if (loadController === ctrl) loadController = null; },
+    setErrorText: (msg) => { errorText = msg; },
+    render: () => { render(); },
+  });
 
   const isOpen = () => Boolean(detailsEl && detailsEl.open);
 
@@ -111,9 +132,9 @@ export function createBehaviorSettings({
   }
 
   function resetInFlight({ rerender = true } = {}) {
-    const wasBusy = busy || exportingPack;
+    const wasBusy = busy || packCheck.isActive();
     busy = false;
-    exportingPack = false;
+    packCheck.resetFlags();
     disarmResetConfirm();
     loadGeneration += 1;
     loadController?.abort();
@@ -218,13 +239,13 @@ export function createBehaviorSettings({
   }
 
   function requestExportPack() {
-    if (busy || exportingPack || loadedCharacterId === null || disposed) return;
+    if (busy || packCheck.isActive() || loadedCharacterId === null || disposed) return;
     if (dirty) {
       exportPackPromptOpen = true;
       render();
       return;
     }
-    void handleExportPack();
+    void packCheck.runExport({ unsavedExcluded: false });
   }
 
   async function handleSaveAndExportPack() {
@@ -232,76 +253,17 @@ export function createBehaviorSettings({
     const targetId = loadedCharacterId;
     await handleSave();
     if (disposed || dirty || targetId !== loadedCharacterId) return;
-    await handleExportPack();
+    await packCheck.runExport({ unsavedExcluded: false });
   }
 
   function handleExportSavedPack() {
     exportPackPromptOpen = false;
-    void handleExportPack();
+    void packCheck.runExport({ unsavedExcluded: true });
   }
 
   function cancelExportPackPrompt() {
     exportPackPromptOpen = false;
     render();
-  }
-
-  async function handleExportPack() {
-    exportPackPromptOpen = false;
-    if (busy || exportingPack || loadedCharacterId === null || disposed) return;
-    const gen = loadGeneration;
-    const targetId = loadedCharacterId;
-    const fallbackName = safePackFilename(characterName || getCharacterName?.());
-    busy = true;
-    exportingPack = true;
-    errorText = '';
-    render();
-
-    const controller = new AbortController();
-    loadController = controller;
-    try {
-      const headers = new Headers();
-      const token = getConsoleToken();
-      if (token && isUsableConsoleToken(token)) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-      const response = await fetchImpl(
-        `/api/characters/${encodeURIComponent(String(targetId))}/export`,
-        { method: 'GET', headers, signal: controller.signal },
-      );
-      if (disposed || gen !== loadGeneration || controller.signal.aborted) return;
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        const msg = getErrorMessage(data, `HTTP ${response.status}`);
-        setError(msg);
-        showToast(msg, 'error');
-        return;
-      }
-      const blob = await response.blob();
-      if (disposed || gen !== loadGeneration || controller.signal.aborted) return;
-      const disposition = response.headers?.get?.('Content-Disposition');
-      const filename = parseContentDispositionFilename(disposition, fallbackName);
-      const url = URL.createObjectURL(blob);
-      const link = doc.createElement('a');
-      link.href = url;
-      link.download = filename;
-      doc.body?.appendChild?.(link);
-      link.click();
-      link.remove?.();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`已导出角色包：${filename}`, 'success');
-    } catch (err) {
-      if (disposed || gen !== loadGeneration || controller.signal.aborted || err?.name === 'AbortError') return;
-      const msg = connectionMessage(err);
-      setError(msg);
-      showToast(msg, 'error');
-    } finally {
-      if (loadController === controller) loadController = null;
-      if (!disposed && gen === loadGeneration) {
-        exportingPack = false;
-        busy = false;
-        render();
-      }
-    }
   }
 
   /** @param {File | { size?: number, text?: () => Promise<string> } | null | undefined} file */
@@ -386,6 +348,7 @@ export function createBehaviorSettings({
       dirty = false;
       busy = false;
       errorText = '';
+      packCheck.clearResult();
       render();
       showToast('已保存角色行为配置到角色包', 'success');
     } catch (err) {
@@ -431,6 +394,7 @@ export function createBehaviorSettings({
       dirty = false;
       busy = false;
       errorText = '';
+      packCheck.clearResult();
       render();
       showToast(res?.removed === false ? '当前已是默认行为配置' : '已恢复默认行为配置', 'success');
     } catch (err) {
@@ -561,11 +525,20 @@ export function createBehaviorSettings({
     exportBtn.disabled = busy;
     exportBtn.addEventListener('click', handleExport);
 
+    const checkPackBtn = doc.createElement('button');
+    checkPackBtn.type = 'button';
+    checkPackBtn.className = 'btn ghost';
+    checkPackBtn.setAttribute('data-behavior-action', 'check-pack');
+    checkPackBtn.textContent = packCheck.isChecking() ? '检查中…' : '检查';
+    checkPackBtn.hidden = isBuiltin;
+    checkPackBtn.disabled = busy || loadedCharacterId === null || isBuiltin;
+    checkPackBtn.addEventListener('click', () => { void packCheck.runCheck(); });
+
     const exportPackBtn = doc.createElement('button');
     exportPackBtn.type = 'button';
     exportPackBtn.className = 'btn ghost';
     exportPackBtn.setAttribute('data-behavior-action', 'export-pack');
-    exportPackBtn.textContent = exportingPack ? '导出中…' : '导出角色包';
+    exportPackBtn.textContent = packCheck.isExporting() ? '导出中…' : '导出角色包';
     exportPackBtn.hidden = isBuiltin;
     exportPackBtn.disabled = busy || loadedCharacterId === null || isBuiltin;
     exportPackBtn.addEventListener('click', requestExportPack);
@@ -593,7 +566,7 @@ export function createBehaviorSettings({
       importInput.click();
     });
 
-    actions.append(saveBtn, resetBtn, exportBtn, exportPackBtn, importBtn, importInput);
+    actions.append(saveBtn, resetBtn, exportBtn, checkPackBtn, exportPackBtn, importBtn, importInput);
     container.appendChild(actions);
     if (exportPackPromptOpen && !busy) {
       container.appendChild(renderExportPackPrompt(doc, {
@@ -602,6 +575,10 @@ export function createBehaviorSettings({
         onExportSaved: handleExportSavedPack,
         onCancel: cancelExportPackPrompt,
       }));
+    }
+    const checkReport = packCheck.getResult();
+    if (checkReport) {
+      container.appendChild(renderPackCheckPanel(doc, checkReport));
     }
     bodyEl.appendChild(container);
   }
@@ -619,6 +596,7 @@ export function createBehaviorSettings({
     dirty = false;
     busy = false;
     errorText = '';
+    packCheck.clearResult();
     validationWarning = null;
 
     if (charId === null) {

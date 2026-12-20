@@ -71,6 +71,7 @@
     "src/controllers/global_settings.js",
     "src/controllers/line_audio_recovery.js",
     "src/controllers/memory_settings.js",
+    "src/controllers/pack_check.js",
     "src/controllers/provider_recovery.js",
     "src/controllers/provider_settings.js",
     "src/controllers/session_backup.js",
