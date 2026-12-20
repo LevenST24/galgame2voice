@@ -347,3 +347,69 @@ async def test_create_character_export_and_reimport_roundtrip(
             assert len(matched) == 1
             assert matched[0]["portrait"] is not None
             assert matched[0]["portrait"]["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_create_character_duplicate_multipart_field_422_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, chars_dir = await _bootstrap_app(tmp_path, monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        # Include all valid fields and files so only the duplicate "name" field triggers 422.
+        boundary = "DUPBOUND"
+        parts = []
+        for k, v in _base_form_fields().items():
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+            )
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\n另一个名字\r\n'.encode("utf-8")
+        )
+        for field_name, (filename, data, ctype) in _base_files():
+            parts.append(
+                (
+                    f'--{boundary}\r\n'
+                    f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'
+                    f"Content-Type: {ctype}\r\n\r\n"
+                ).encode("utf-8")
+                + data
+                + b"\r\n"
+            )
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        resp = await client.post(
+            "/api/characters/create",
+            content=b"".join(parts),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "重复" in str(resp.json().get("detail", "")), resp.text
+        assert _dir_entries(chars_dir) == []
+        assert _dir_entries(tmp_path / "data" / "character_create") == []
+
+
+@pytest.mark.asyncio
+async def test_create_character_too_many_multipart_parts_422_no_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, chars_dir = await _bootstrap_app(tmp_path, monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        boundary = "MANYBOUND"
+        # 120 file parts exceeds MAX_CREATE_MULTIPART_PARTS (108).
+        parts = [
+            (
+                f'--{boundary}\r\n'
+                f'Content-Disposition: form-data; name="f{i}"; filename="f{i}.bin"\r\n'
+                f"Content-Type: application/octet-stream\r\n\r\nx\r\n"
+            ).encode("utf-8")
+            for i in range(120)
+        ]
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        resp = await client.post(
+            "/api/characters/create",
+            content=b"".join(parts),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "数量过多" in str(resp.json().get("detail", "")), resp.text
+        assert _dir_entries(chars_dir) == []
+        assert _dir_entries(tmp_path / "data" / "character_create") == []

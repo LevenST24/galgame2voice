@@ -51,6 +51,10 @@ MAX_CREATE_REQUEST_BYTES = 128 * 1024 * 1024  # 128 MiB
 MAX_PORTRAIT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_AUDIO_FILE_BYTES = 32 * 1024 * 1024  # 32 MiB
 MAX_EMOTIONS = 50
+# 7 text fields (name, character_id, work, description, system_prompt,
+# default_emotion, emotions) + 1 default portrait + up to 2 files per emotion
+# (reference audio + optional emotion portrait).
+MAX_CREATE_MULTIPART_PARTS = 7 + 1 + 2 * MAX_EMOTIONS  # 108
 MAX_SYSTEM_PROMPT_CHARS = 20_000
 MAX_DESCRIPTION_CHARS = 2_000
 
@@ -332,6 +336,7 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
             request,
             staging_dir / "uploads",
             max_total_bytes=MAX_CREATE_REQUEST_BYTES,
+            max_parts=MAX_CREATE_MULTIPART_PARTS,
         )
         name = payload.fields.get("name", "").strip()
         if not name:

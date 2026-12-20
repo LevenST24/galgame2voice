@@ -60,7 +60,7 @@ function findButtonByText(root, label) {
   return findAllByTag(root, 'button').find((b) => (b.textContent || '').trim() === label) || null;
 }
 
-function setupMaker(t, { fetchImpl, onCreated } = {}) {
+function setupMaker(t, { fetchImpl, onCreated, probeDuration } = {}) {
   const saved = {
     document: globalThis.document,
     URL: globalThis.URL,
@@ -93,6 +93,7 @@ function setupMaker(t, { fetchImpl, onCreated } = {}) {
     panel,
     doc,
     fetchImpl: fetchImpl || (async () => ({ ok: true, status: 200, json: async () => ({}) })),
+    ...(probeDuration ? { probeDuration } : {}),
     onCreated: onCreated || (async () => {}),
     showToast: (msg, type) => toasts.push({ msg, type }),
   });
@@ -383,4 +384,88 @@ test('server 422 and 409 errors display Chinese message and preserve all entered
   findButtonByText(panel, '生成角色包').click();
   await microtasks(15);
   assert.match(collectText(panel), /已有同名角色包/);
+});
+
+function makeDeferred() {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+test('step 3 per-row audio probes complete independently out of order and still supersede stale probe on same row', async (t) => {
+  const queue = [];
+  const { toggleBtn, panel } = setupMaker(t, {
+    probeDuration: (file) => {
+      const deferred = makeDeferred();
+      queue.push({ name: file.name, deferred });
+      return deferred.promise;
+    },
+  });
+
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Add a second emotion row and fill both reference texts
+  findButtonByText(panel, '添加情绪').click();
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = '第一行参考文本';
+  text0.dispatchEvent({ type: 'input' });
+  const text1 = findByAttr(panel, 'data-maker-emo-text', '1');
+  text1.value = '第二行参考文本';
+  text1.dispatchEvent({ type: 'input' });
+
+  // Pick row 0 audio first, then row 1 audio BEFORE row 0 finishes probing
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('row0.wav', makeWavBytes(4.2), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+
+  const audio1 = findByAttr(panel, 'data-maker-audio', '1');
+  audio1.files = [makeFakeFile('row1.wav', makeWavBytes(5.5), 'audio/wav')];
+  audio1.dispatchEvent({ type: 'change' });
+
+  assert.equal(queue.length, 2);
+  // Resolve row 1 first, then row 0 (out-of-order completion)
+  queue[1].deferred.resolve(5.5);
+  await microtasks(10);
+  queue[0].deferred.resolve(4.2);
+  await microtasks(10);
+
+  const row0Text = collectText(findByAttr(panel, 'data-maker-emo-row', '0'));
+  const row1Text = collectText(findByAttr(panel, 'data-maker-emo-row', '1'));
+  assert.match(row0Text, /4\.2/, `row 0 should show duration 4.2, got: ${row0Text}`);
+  assert.match(row1Text, /5\.5/, `row 1 should show duration 5.5, got: ${row1Text}`);
+  assert.doesNotMatch(row0Text, /正在读取时长/, 'row 0 must not stay stuck probing');
+  assert.doesNotMatch(row1Text, /正在读取时长/, 'row 1 must not stay stuck probing');
+
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+
+  // Return to step 3 and re-select a second file on row 0 while the first is still pending
+  findButtonByText(panel, '上一步').click();
+  const audio0Stale = findByAttr(panel, 'data-maker-audio', '0');
+  audio0Stale.files = [makeFakeFile('row0_old.wav', makeWavBytes(1.2), 'audio/wav')];
+  audio0Stale.dispatchEvent({ type: 'change' });
+
+  const audio0Fresh = findByAttr(panel, 'data-maker-audio', '0');
+  audio0Fresh.files = [makeFakeFile('row0_new.wav', makeWavBytes(4.5), 'audio/wav')];
+  audio0Fresh.dispatchEvent({ type: 'change' });
+
+  assert.equal(queue.length, 4);
+  // Fresh resolves first, stale resolves later with out-of-range 1.2s -> must be ignored
+  queue[3].deferred.resolve(4.5);
+  await microtasks(10);
+  queue[2].deferred.resolve(1.2);
+  await microtasks(10);
+
+  const row0After = collectText(findByAttr(panel, 'data-maker-emo-row', '0'));
+  assert.match(row0After, /4\.5/, `row 0 should keep newer duration 4.5, got: ${row0After}`);
+  assert.doesNotMatch(row0After, /1\.2/, 'stale probe result on same row must be ignored');
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
 });

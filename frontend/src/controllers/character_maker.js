@@ -103,10 +103,15 @@ export function createCharacterMaker(options) {
   let step = 1;
   let submitting = false;
   let errorMessage = '';
-  let probeToken = 0;
   /** @type {any} */
   let createdResult = null;
   let draft = createEmptyMakerDraft();
+
+  function invalidateAllRowProbes() {
+    for (const row of draft.emotions) {
+      row.probeToken = (row.probeToken || 0) + 1;
+    }
+  }
 
   function revokeAllPreviewUrls() {
     revokeUrl(draft.defaultPortraitUrl);
@@ -119,7 +124,7 @@ export function createCharacterMaker(options) {
 
   function resetDraft() {
     revokeAllPreviewUrls();
-    probeToken += 1;
+    invalidateAllRowProbes();
     step = 1;
     errorMessage = '';
     createdResult = null;
@@ -198,7 +203,7 @@ export function createCharacterMaker(options) {
     const file = input?.files?.[0] || null;
     if (input) input.value = '';
     if (!row || !file) return;
-    const myToken = ++probeToken;
+    const myToken = (row.probeToken = (row.probeToken || 0) + 1);
     row.audioFile = file;
     row.audioName = String(file.name || `emotion_${idx}.wav`);
     row.durationS = null;
@@ -208,7 +213,7 @@ export function createCharacterMaker(options) {
     render();
 
     const duration = await probeDuration(file);
-    if (disposed || !draft.emotions.includes(row) || myToken !== probeToken) return;
+    if (disposed || !draft.emotions.includes(row) || myToken !== row.probeToken) return;
     row.durationProbing = false;
     row.durationS = duration;
     if (duration !== null && !isDurationInRange(duration)) {
@@ -559,7 +564,7 @@ export function createCharacterMaker(options) {
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      probeToken += 1;
+      invalidateAllRowProbes();
       toggleBtn?.removeEventListener?.('click', handleToggle);
       revokeAllPreviewUrls();
     },

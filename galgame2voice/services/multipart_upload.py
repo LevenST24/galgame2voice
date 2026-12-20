@@ -18,8 +18,20 @@ from fastapi import HTTPException, Request
 
 _DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024  # 128 MiB
 _DEFAULT_MAX_TEXT_BYTES = 256 * 1024  # 256 KiB
+_DEFAULT_MAX_PARTS = 256
 _HEADER_MAX_BYTES = 64 * 1024
 _HEADER_PARSER = BytesHeaderParser(policy=HTTP_POLICY)
+
+
+def _size_limit_exceeded_detail(max_total_bytes: int) -> str:
+    """Formats a 413 message matching character_archive_extract.SIZE_LIMIT_EXCEEDED_DETAIL phrasing."""
+    if max_total_bytes >= 1024 * 1024 and max_total_bytes % (1024 * 1024) == 0:
+        limit_text = f"{max_total_bytes // (1024 * 1024)} MiB"
+    elif max_total_bytes >= 1024 and max_total_bytes % 1024 == 0:
+        limit_text = f"{max_total_bytes // 1024} KiB"
+    else:
+        limit_text = f"{max_total_bytes} 字节"
+    return f"上传内容过大（上限 {limit_text}），请精简后重试。"
 
 
 @dataclass(frozen=True)
@@ -92,6 +104,7 @@ class _PartSink:
         dest_dir: Path,
         part_index: int,
         max_text_bytes: int,
+        created_files: list[Path],
     ) -> None:
         self.field_name = field_name
         self.filename = filename
@@ -101,9 +114,10 @@ class _PartSink:
         self._buf = bytearray()
         self._fh: BinaryIO | None = None
         self.path: Path | None = None
-        if filename is not None:
+        if filename is not None and field_name:
             self.path = dest_dir / f"part_{part_index:04d}.bin"
             self._fh = self.path.open("wb")
+            created_files.append(self.path)
 
     def write(self, data: bytes) -> None:
         if not data:
@@ -111,6 +125,8 @@ class _PartSink:
         self.size_bytes += len(data)
         if self._fh is not None:
             self._fh.write(data)
+            return
+        if not self.field_name:
             return
         if self.size_bytes > self.max_text_bytes:
             raise HTTPException(422, f"文本字段「{self.field_name or 'unknown'}」内容过长")
@@ -143,6 +159,16 @@ class _PartSink:
             self._fh = None
 
 
+def _cleanup_created_files(sink: object, created_files: list[Path]) -> None:
+    if isinstance(sink, _PartSink):
+        sink.close()
+    for path in created_files:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _feed_multipart_bytes(
     state: dict[str, object],
     chunk: bytes,
@@ -151,12 +177,12 @@ def _feed_multipart_bytes(
     dest_dir: Path,
     payload: MultipartPayload,
     max_text_bytes: int,
+    max_parts: int,
 ) -> None:
     """State-machine consumer for streamed multipart/form-data bytes."""
     buf: bytearray = state["buf"]  # type: ignore[assignment]
     buf.extend(chunk)
     delim = b"--" + boundary_bytes
-    crlf_delim = b"\r\n" + delim
 
     while True:
         mode = state["mode"]
@@ -176,31 +202,43 @@ def _feed_multipart_bytes(
                 buf.clear()
                 return
             if tail == b"\r\n":
+                state["line_ending"] = b"\r\n"
                 del buf[: after + 2]
                 state["mode"] = "headers"
                 continue
             if tail[:1] == b"\n":
+                state["line_ending"] = b"\n"
                 del buf[: after + 1]
                 state["mode"] = "headers"
                 continue
             del buf[:after]
             continue
 
+        line_ending: bytes = state["line_ending"]  # type: ignore[assignment]
+
         if mode == "headers":
-            end_idx = buf.find(b"\r\n\r\n")
-            sep_len = 4
+            header_sep = line_ending + line_ending
+            sep_len = len(header_sep)
+            end_idx = buf.find(header_sep)
             if end_idx == -1:
-                end_idx = buf.find(b"\n\n")
-                sep_len = 2
-            if end_idx == -1:
-                if len(buf) > _HEADER_MAX_BYTES:
+                if len(buf) > _HEADER_MAX_BYTES + sep_len:
                     raise HTTPException(422, "请求表单头过大，无法解析")
                 return
+            if end_idx > _HEADER_MAX_BYTES:
+                raise HTTPException(422, "请求表单头过大，无法解析")
             header_bytes = bytes(buf[:end_idx])
             del buf[: end_idx + sep_len]
             field_name, filename, part_ct = _parse_part_headers(header_bytes)
             part_index = int(state["part_index"]) + 1  # type: ignore[arg-type]
+            if part_index > max_parts:
+                raise HTTPException(422, f"表单字段数量过多（超过 {max_parts} 个上限），无法解析")
+            seen_fields: set[str] = state["seen_fields"]  # type: ignore[assignment]
+            if field_name:
+                if field_name in seen_fields:
+                    raise HTTPException(422, f"表单字段「{field_name}」重复提交，无法解析")
+                seen_fields.add(field_name)
             state["part_index"] = part_index
+            created_files: list[Path] = state["created_files"]  # type: ignore[assignment]
             state["sink"] = _PartSink(
                 field_name=field_name,
                 filename=filename,
@@ -208,25 +246,22 @@ def _feed_multipart_bytes(
                 dest_dir=dest_dir,
                 part_index=part_index,
                 max_text_bytes=max_text_bytes,
+                created_files=created_files,
             )
             state["mode"] = "body"
             continue
 
         if mode == "body":
             sink: _PartSink = state["sink"]  # type: ignore[assignment]
-            idx = buf.find(crlf_delim)
-            used_delim = crlf_delim
+            body_delim = line_ending + delim
+            idx = buf.find(body_delim)
             if idx == -1:
-                lf_delim = b"\n" + delim
-                idx = buf.find(lf_delim)
-                used_delim = lf_delim
-            if idx == -1:
-                keep = len(crlf_delim) + 2
+                keep = len(body_delim) + 2
                 if len(buf) > keep:
                     sink.write(bytes(buf[:-keep]))
                     del buf[:-keep]
                 return
-            after = idx + len(used_delim)
+            after = idx + len(body_delim)
             if len(buf) < after + 2:
                 if idx > 0:
                     sink.write(bytes(buf[:idx]))
@@ -240,14 +275,14 @@ def _feed_multipart_bytes(
                 state["mode"] = "done"
                 buf.clear()
                 return
-            if tail == b"\r\n":
+            if line_ending == b"\r\n" and tail == b"\r\n":
                 sink.write(bytes(buf[:idx]))
                 sink.finish(payload)
                 state["sink"] = None
                 del buf[: after + 2]
                 state["mode"] = "headers"
                 continue
-            if tail[:1] == b"\n":
+            if line_ending == b"\n" and tail[:1] == b"\n":
                 sink.write(bytes(buf[:idx]))
                 sink.finish(payload)
                 state["sink"] = None
@@ -268,29 +303,35 @@ async def parse_multipart_upload(
     *,
     max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
     max_text_bytes: int = _DEFAULT_MAX_TEXT_BYTES,
+    max_parts: int = _DEFAULT_MAX_PARTS,
 ) -> MultipartPayload:
     """Streams a multipart/form-data request into ``dest_dir`` using Python stdlib only."""
+    if max_parts < 1:
+        raise ValueError("max_parts must be >= 1")
     boundary_bytes = _extract_boundary(request.headers.get("content-type", ""))
     raw_cl = (request.headers.get("content-length") or "").strip()
     if raw_cl.isdigit() and int(raw_cl) > max_total_bytes:
-        limit_mb = max_total_bytes // (1024 * 1024)
-        raise HTTPException(413, f"上传内容过大（超过 {limit_mb} MiB 上限）")
+        raise HTTPException(413, _size_limit_exceeded_detail(max_total_bytes))
 
     await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
     payload = MultipartPayload()
+    created_files: list[Path] = []
     state: dict[str, object] = {
         "mode": "preamble",
         "buf": bytearray(),
+        "line_ending": b"\r\n",
         "part_index": 0,
+        "seen_fields": set(),
+        "created_files": created_files,
         "sink": None,
     }
     total_bytes = 0
+    completed = False
     try:
         async for chunk in request.stream():
             total_bytes += len(chunk)
             if total_bytes > max_total_bytes:
-                limit_mb = max_total_bytes // (1024 * 1024)
-                raise HTTPException(413, f"上传内容过大（超过 {limit_mb} MiB 上限）")
+                raise HTTPException(413, _size_limit_exceeded_detail(max_total_bytes))
             if chunk:
                 await asyncio.to_thread(
                     _feed_multipart_bytes,
@@ -300,16 +341,21 @@ async def parse_multipart_upload(
                     dest_dir=dest_dir,
                     payload=payload,
                     max_text_bytes=max_text_bytes,
+                    max_parts=max_parts,
                 )
             if state["mode"] == "done":
                 break
         if state["mode"] != "done":
             raise HTTPException(422, "上传数据不完整，未能找到表单结束边界")
+        completed = True
         return payload
     finally:
-        sink = state.get("sink")
-        if isinstance(sink, _PartSink):
-            sink.close()
+        if completed:
+            sink = state.get("sink")
+            if isinstance(sink, _PartSink):
+                sink.close()
+        else:
+            await asyncio.to_thread(_cleanup_created_files, state.get("sink"), created_files)
 
 
 __all__ = ["MultipartPayload", "UploadedPart", "parse_multipart_upload"]
