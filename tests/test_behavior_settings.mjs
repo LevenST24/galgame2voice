@@ -165,9 +165,9 @@ test('helpers parse Chinese/ASCII keywords and allocate smallest unique slug IDs
   assert.equal(nextUniqueId([], 'rule'), 'rule_1');
   assert.equal(nextUniqueId([{ id: 'rule_1' }, { id: 'rule_3' }], 'rule'), 'rule_2');
   assert.equal(nextUniqueId([{ id: 'egg_1' }, { id: 'egg_2' }], 'egg'), 'egg_3');
-  assert.equal(validateBehaviorDraft({ story_events: [{ title: '单选项', choices: ['只有一项'] }] }).ok, false);
-  assert.equal(validateBehaviorDraft({ story_events: [{ title: '双选项', choices: ['A', 'B'] }] }).ok, true);
-  assert.equal(validateBehaviorDraft({ story_events: [{ title: '无选项', choices: [] }] }).ok, true);
+  assert.equal(validateBehaviorDraft({ story_events: [{ title: '单选项', prompt_hint: '提示', choices: ['只有一项'] }] }).ok, false);
+  assert.equal(validateBehaviorDraft({ story_events: [{ title: '双选项', prompt_hint: '提示', choices: ['A', 'B'] }] }).ok, true);
+  assert.equal(validateBehaviorDraft({ story_events: [{ title: '无选项', prompt_hint: '提示', choices: [] }] }).ok, true);
 });
 
 test('lazy loads only when expanded, and handles unbound character and 404 gracefully', async (t) => {

@@ -17,6 +17,7 @@ import os
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -635,6 +636,26 @@ def _scene_matches(rule_scene: str, active_scene_lower: str | None) -> bool:
     return False
 
 
+def _normalize_story_event_inputs(
+    *,
+    level: int,
+    user_message: str,
+    scene_id: str | None = None,
+    seen_event_ids: Iterable[str] = (),
+) -> tuple[int, set[str], str, str | None]:
+    """Normalizes runtime inputs identically for story-event selection and preview diagnostics."""
+    try:
+        curr_level = int(level)
+    except (TypeError, ValueError):
+        curr_level = 1
+    seen = set(seen_event_ids or ())
+    msg_lower = user_message[:4000].lower() if isinstance(user_message, str) else ""
+    active_scene_lower = (
+        scene_id.strip().lower() if isinstance(scene_id, str) and scene_id.strip() else None
+    )
+    return curr_level, seen, msg_lower, active_scene_lower
+
+
 def select_triggered_story_event(
     config: CharacterBehaviorConfig | None,
     *,
@@ -653,15 +674,11 @@ def select_triggered_story_event(
     """
     if config is None or not config.story_events:
         return None
-    try:
-        curr_level = int(level)
-    except (TypeError, ValueError):
-        curr_level = 1
-
-    seen = set(seen_event_ids or ())
-    msg_lower = user_message[:4000].lower() if isinstance(user_message, str) else ""
-    active_scene_lower = (
-        scene_id.strip().lower() if isinstance(scene_id, str) and scene_id.strip() else None
+    curr_level, seen, msg_lower, active_scene_lower = _normalize_story_event_inputs(
+        level=level,
+        user_message=user_message,
+        scene_id=scene_id,
+        seen_event_ids=seen_event_ids,
     )
 
     for rule in config.story_events:
@@ -680,6 +697,93 @@ def select_triggered_story_event(
     return None
 
 
+def evaluate_story_events(
+    config: CharacterBehaviorConfig | None,
+    *,
+    level: int,
+    user_message: str,
+    scene_id: str | None = None,
+    seen_event_ids: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """Evaluates every story event in order and explains why each triggered or did not trigger."""
+    if config is None or not config.story_events:
+        return []
+    curr_level, seen, msg_lower, active_scene_lower = _normalize_story_event_inputs(
+        level=level,
+        user_message=user_message,
+        scene_id=scene_id,
+        seen_event_ids=seen_event_ids,
+    )
+
+    checks: list[dict[str, Any]] = []
+    already_triggered = False
+    for rule in config.story_events:
+        if already_triggered:
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "not_reached",
+                "message": "前面已有事件触发，后面的不再检查",
+            })
+            continue
+        if rule.once and rule.id in seen:
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "once_seen",
+                "message": "该一次性事件已在已触发列表中，本次跳过",
+            })
+            continue
+        if curr_level < rule.min_level:
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "level_low",
+                "message": f"当前好感等级 {curr_level} 低于最低要求 {rule.min_level}",
+            })
+            continue
+        if rule.max_level is not None and curr_level > rule.max_level:
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "level_high",
+                "message": f"当前好感等级 {curr_level} 高于最高上限 {rule.max_level}",
+            })
+            continue
+        if rule.scene is not None and not _scene_matches(rule.scene, active_scene_lower):
+            scene_desc = scene_id.strip() if isinstance(scene_id, str) and scene_id.strip() else "未指定"
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "scene_mismatch",
+                "message": f"当前场景（{scene_desc}）与限定场景（{rule.scene}）不匹配",
+            })
+            continue
+        if rule.keywords and (not msg_lower or not any(kw.lower() in msg_lower for kw in rule.keywords)):
+            checks.append({
+                "id": rule.id,
+                "title": rule.title,
+                "triggered": False,
+                "reason": "keyword_missing",
+                "message": "玩家发言中未包含任意触发关键词",
+            })
+            continue
+        already_triggered = True
+        checks.append({
+            "id": rule.id,
+            "title": rule.title,
+            "triggered": True,
+            "reason": "triggered",
+            "message": "满足全部条件，已触发",
+        })
+    return checks
+
+
 __all__ = [
     "BEHAVIOR_FILENAME",
     "DEFAULT_COMPLIMENT_KEYWORDS",
@@ -687,6 +791,7 @@ __all__ = [
     "NATSUME_BUILTIN_BEHAVIOR",
     "clear_behavior_cache",
     "clear_behavior_config_cache",
+    "evaluate_story_events",
     "format_behavior_validation_error",
     "inspect_character_behavior",
     "is_legacy_natsume_character",
