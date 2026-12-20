@@ -80,6 +80,7 @@ export function createBehaviorSettings({
   let characterName = '';
   let source = 'default';
   let writable = false;
+  let isBuiltin = false;
   /** @type {string | null} */
   let validationWarning = null;
   /** @type {Record<string, any> | null} */
@@ -495,9 +496,11 @@ export function createBehaviorSettings({
       note.className = 'settings-note';
       note.setAttribute('data-behavior-readonly', 'true');
       const strong = doc.createElement('strong');
-      strong.textContent = '只读模式（自定义音色）';
+      strong.textContent = isBuiltin ? '只读模式（内置 · 文字角色）' : '只读模式（自定义音色）';
       const p = doc.createElement('p');
-      p.textContent = '该音色未关联本地角色包目录，仅可查看默认行为，无法保存或重置。';
+      p.textContent = isBuiltin
+        ? '内置角色仅可查看默认行为，不支持修改或导出为角色包。'
+        : '该音色未关联本地角色包目录，仅可查看默认行为，无法保存或重置。';
       note.append(strong, p);
       container.appendChild(note);
     }
@@ -563,7 +566,8 @@ export function createBehaviorSettings({
     exportPackBtn.className = 'btn ghost';
     exportPackBtn.setAttribute('data-behavior-action', 'export-pack');
     exportPackBtn.textContent = exportingPack ? '导出中…' : '导出角色包';
-    exportPackBtn.disabled = busy || loadedCharacterId === null;
+    exportPackBtn.hidden = isBuiltin;
+    exportPackBtn.disabled = busy || loadedCharacterId === null || isBuiltin;
     exportPackBtn.addEventListener('click', requestExportPack);
 
     const importInput = doc.createElement('input');
@@ -635,6 +639,7 @@ export function createBehaviorSettings({
       characterName = data?.character_name || getCharacterName?.() || '当前角色';
       source = typeof data?.source === 'string' ? data.source : 'default';
       writable = Boolean(data?.writable);
+      isBuiltin = Boolean(data?.is_builtin);
       validationWarning = typeof data?.validation_warning === 'string' && data.validation_warning.trim()
         ? data.validation_warning.trim()
         : null;

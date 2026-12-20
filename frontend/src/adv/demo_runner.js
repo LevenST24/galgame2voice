@@ -116,6 +116,7 @@ export function createDemoController(script, { session, now = () => Date.now() }
  * @param {boolean} [options.auto]
  * @param {HTMLElement | null} [options.triggerElement]
  * @param {() => void} [options.onBeforeStart]
+ * @param {() => void} [options.onChatWithShiori]
  * @param {() => void} [options.onImportCharacter]
  * @param {() => void} [options.onExit]
  * @param {(message: string) => void} [options.onError]
@@ -137,6 +138,7 @@ export function startOfflineDemo({
   auto = true,
   triggerElement = null,
   onBeforeStart,
+  onChatWithShiori,
   onImportCharacter,
   onExit,
   onError,
@@ -198,9 +200,9 @@ export function startOfflineDemo({
   doc?.addEventListener?.('keydown', onDocKeyDown);
 
   /**
-   * @param {{ importCharacter?: boolean, notify?: boolean }} [opts]
+   * @param {{ importCharacter?: boolean, chatWithShiori?: boolean, notify?: boolean }} [opts]
    */
-  function stop({ importCharacter = false, notify = false } = {}) {
+  function stop({ importCharacter = false, chatWithShiori = false, notify = false } = {}) {
     if (stopped) return;
     stopped = true;
     fetchAbort.abort();
@@ -220,7 +222,9 @@ export function startOfflineDemo({
       if (createdRoot) root.remove?.();
     }
     if (notify) {
-      if (importCharacter) {
+      if (chatWithShiori) {
+        onChatWithShiori?.();
+      } else if (importCharacter) {
         onImportCharacter?.();
       } else {
         onExit?.();
@@ -320,6 +324,7 @@ export function startOfflineDemo({
         logOptions: { favoritesStore: createLineFavoritesStore(null), globalSearch: false },
         demoMode: {
           endMessage: '这就是 Galgame2Voice 的舞台演出',
+          onChatWithShiori: () => stop({ chatWithShiori: true, notify: true }),
           onReplay: replayDemo,
           onImportCharacter: () => stop({ importCharacter: true, notify: true }),
           onExit: () => stop({ importCharacter: false, notify: true }),

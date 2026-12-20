@@ -5,6 +5,11 @@ import { getActive } from '../store.js';
 import { showToast, voiceErrorGuidance } from '../ui.js';
 import { requestJson } from '../api.js';
 import { getErrorMessage } from '../request.js';
+import {
+  formatCharacterOptionLabel,
+  isBuiltinCharacter,
+  isTextOnlyCharacter,
+} from '../adv/shiori_chat.js';
 
 export const FIRST_USE_VOICE_HINT =
   '首次使用：点「导入角色包」选 .zip 压缩包，或点「选择文件夹」选已解压的角色包，也可以直接拖进来；没有角色包时，可以用模型权重和参考音频新建音色。';
@@ -129,14 +134,20 @@ export function createVoiceCatalog(shared) {
   function updateVoiceActiveHint(session) {
     const dom = shared.dom;
     const active = activeProfileId != null ? voiceProfiles.find((p) => Number(p.id) === Number(activeProfileId)) : null;
+    const userProfiles = voiceProfiles.filter((p) => !isBuiltinCharacter(p));
+    const bound = session?.settings?.voiceProfileId
+      ? voiceProfiles.find((p) => Number(p.id) === Number(session.settings.voiceProfileId))
+      : null;
     if (dom.sVoiceActive) {
-      dom.sVoiceActive.textContent = active
-        ? `当前加载：${active.name}`
-        : (!voiceProfiles.length && !session?.settings?.voiceProfileId ? FIRST_USE_VOICE_HINT : '');
+      dom.sVoiceActive.textContent = isBuiltinCharacter(bound)
+        ? `当前角色：${bound.name}（内置 · 文字角色，不含语音）`
+        : active
+          ? `当前加载：${active.name}`
+          : (!userProfiles.length && !session?.settings?.voiceProfileId ? FIRST_USE_VOICE_HINT : '');
     }
     if (dom.sVoiceImport) {
-      dom.sVoiceImport.classList.toggle('primary', !voiceProfiles.length);
-      dom.sVoiceImport.classList.toggle('ghost', !!voiceProfiles.length);
+      dom.sVoiceImport.classList.toggle('primary', !userProfiles.length);
+      dom.sVoiceImport.classList.toggle('ghost', !!userProfiles.length);
     }
     return active;
   }
@@ -150,7 +161,7 @@ export function createVoiceCatalog(shared) {
       if (!optId) continue;
       const p = voiceProfiles.find((x) => Number(x.id) === optId);
       if (p) {
-        opt.textContent = `${p.name}${activeProfileId != null && Number(p.id) === Number(activeProfileId) ? '（当前加载）' : ''}`;
+        opt.textContent = formatCharacterOptionLabel(p, activeProfileId);
       }
     }
     shared.callbacks.renderHeader?.();
@@ -234,7 +245,7 @@ export function createVoiceCatalog(shared) {
   async function applySessionVoice(session, { silent = false }, want, isCurrent) {
     const dom = shared.dom;
     const callbacks = shared.callbacks;
-    if (activeProfileId === null || !want) {
+    if (activeProfileId === null || !want || !voiceProfiles.length) {
       try {
         await fetchVoiceProfiles({ silent });
         if (!isCurrent()) return;
@@ -242,6 +253,11 @@ export function createVoiceCatalog(shared) {
       } catch { /* Text and ADV art remain available without the voice service. */ }
     }
     if (!want) return;
+    const targetProfile = voiceProfiles.find((p) => Number(p.id) === Number(want));
+    if (isTextOnlyCharacter(targetProfile)) {
+      refreshActiveLoadedBadges();
+      return;
+    }
     try {
       if (!isCurrent()) return;
       activeProfileRevision += 1;
@@ -370,7 +386,7 @@ export function createVoiceCatalog(shared) {
       for (const p of sortedProfiles) {
         const opt = document.createElement('option');
         opt.value = p.id;
-        opt.textContent = `${p.name}${p.id === activeProfileId ? '（当前加载）' : ''}`;
+        opt.textContent = formatCharacterOptionLabel(p, activeProfileId);
         dom.sVoice.appendChild(opt);
       }
       const customOpt = document.createElement('option');

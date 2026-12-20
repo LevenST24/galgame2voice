@@ -6,6 +6,7 @@ import { showToast } from '../ui.js';
 import { requestJson } from '../api.js';
 import { persistSession } from '../session_api.js';
 import { openModal, closeModal } from '../settings_ui.js';
+import { isBuiltinCharacter } from '../adv/shiori_chat.js';
 import { serverMessage } from './voice_catalog.js';
 
 // The server's limits (characters.py, voice.py); code points, as Pydantic counts them.
@@ -94,8 +95,11 @@ export function createVoiceCustom(shared, catalog) {
     const dom = shared.dom;
     const id = Number(dom.sVoice?.value);
     const profiles = catalog.getVoiceProfiles();
+    const selected = profiles.find((p) => p.id === id);
+    const builtin = isBuiltinCharacter(selected);
     if (dom.sVoiceDelete) {
-      dom.sVoiceDelete.disabled = isDeletingVoice || !id || !profiles.some((p) => p.id === id);
+      dom.sVoiceDelete.hidden = builtin;
+      dom.sVoiceDelete.disabled = isDeletingVoice || !id || !selected || builtin;
     }
   }
 
@@ -294,6 +298,10 @@ export function createVoiceCustom(shared, catalog) {
       return;
     }
     const p = catalog.getVoiceProfiles().find((x) => x.id === id);
+    if (isBuiltinCharacter(p)) {
+      showToast('内置角色不能删除', 'info');
+      return;
+    }
     if (!window.confirm(`确定删除音色「${p ? p.name : id}」？自定义音色删除后不能恢复；角色包自带的音色会连同它的文件夹一起移到备份文件夹。`)) return;
     isDeletingVoice = true;
     syncVoiceDeleteButton();

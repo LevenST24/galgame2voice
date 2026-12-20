@@ -189,7 +189,7 @@ async def test_invalid_package_rolls_back_leaving_existing_intact(env):
     profiles = (await env.client.get("/api/voice/profiles")).json()["profiles"]
     assert not (env.root / "characters" / "broken").exists()
     assert (env.root / "characters" / "alice" / "manifest.json").is_file()
-    assert [p["name"] for p in profiles] == ["爱丽丝"]
+    assert [p["name"] for p in profiles if not p.get("is_builtin")] == ["爱丽丝"]
     _assert_temp_empty()
 
 
@@ -452,7 +452,7 @@ async def test_import_without_voice_weights_succeeds_and_marks_them_missing(env)
     assert not (pkg_dir / "sovits.pth").exists()
     assert ready_res.json()["imported"][0]["missing_voice_weights"] is False
     assert half_res.json()["imported"][0]["missing_voice_weights"] is True
-    assert [p["name"] for p in profiles] == ["缺权重小灯", "星野爱丽丝", "只有一半"]
+    assert [p["name"] for p in profiles if not p.get("is_builtin")] == ["缺权重小灯", "星野爱丽丝", "只有一半"]
     _assert_temp_empty()
 
 
@@ -752,7 +752,7 @@ async def test_import_rejects_escaped_or_unc_weight_paths_without_fs_probe(tmp_p
         for idx, payload in enumerate(bad_cases):
             assert (await client.post("/api/characters/import", params={"filename": f"b{idx}.zip"}, content=payload)).status_code == 422
         assert touched == []
-        assert (await client.get("/api/voice/profiles")).json()["profiles"] == []
+        assert [p for p in (await client.get("/api/voice/profiles")).json()["profiles"] if not p.get("is_builtin")] == []
         ok_cn = _pkg("cn_ok", "中文角色", gpt="权重/模型.ckpt", sovits="权重/模型.pth",
                      extra={"权重/模型.ckpt": b"x" * 1024, "权重/模型.pth": b"y" * 1024})
         ok_ptr = _pkg("ptr_ok", "指针角色", extra={"sovits.pth": str(shared_pth).encode()})

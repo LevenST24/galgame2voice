@@ -15,6 +15,7 @@ from typing import Any, AsyncGenerator, Callable, Mapping, Sequence
 
 from galgame2voice.adapters.base import configured_reasoning_effort
 from galgame2voice.services.affection_service import AffectionService
+from galgame2voice.services.builtin_characters import is_text_only_profile
 from galgame2voice.services.character_behavior import GENERIC_DEFAULT_BEHAVIOR
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.tts_service import TtsService
@@ -129,6 +130,7 @@ class StreamCoordinator:
         self.user_id = user_id
         self.profile_id = profile_id
         self.active_prof = active_prof
+        self.tts_disabled = is_text_only_profile(active_prof)
         self.tts_service = tts_service
         self.db_path = db_path
         self.metrics_collector = metrics_collector

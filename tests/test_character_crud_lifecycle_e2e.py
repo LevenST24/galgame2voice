@@ -104,10 +104,10 @@ async def test_character_crud_lifecycle_and_persistence(char_env) -> None:
     rescan_resp = await client.post("/api/characters/rescan")
     assert rescan_resp.status_code == 200
 
-    # 3. List characters
+    # 3. List characters (built-in Shiori is also present after sync)
     list_resp = await client.get("/api/characters")
     assert list_resp.status_code == 200
-    chars = list_resp.json()["characters"]
+    chars = [c for c in list_resp.json()["characters"] if not c.get("is_builtin")]
     assert len(chars) == 1
     char_id = chars[0]["id"]
     assert chars[0]["name"] == "Alice"

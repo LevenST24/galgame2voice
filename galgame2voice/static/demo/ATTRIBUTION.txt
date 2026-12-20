@@ -3,8 +3,9 @@ Galgame2Voice Built-in Offline Demo Assets — Attribution & Licenses
 
 1. Character Sprites (sprites/*.webp) & Background (bg.webp)
    - Original placeholder assets generated with an AI image generation tool
-     specifically for Galgame2Voice's built-in offline demo ("Sumikawa Shiori" /
-     澄川 栞, seaside sunset background).
+     specifically for Galgame2Voice's built-in offline demo and built-in text
+     character ("Sumikawa Shiori" / 澄川 栞, `builtin_shiori`, seaside sunset
+     background).
    - They do not depict or derive from any existing game, anime, or commercial work.
    - Provided with this project under the MIT License (see repository LICENSE).
 

@@ -18,6 +18,7 @@ from galgame2voice.database.models import (
     VoiceProfileResponse,
     VoiceProfileInDB,
 )
+from galgame2voice.services.builtin_characters import is_text_only_profile
 from galgame2voice.services.gpt_sovits_client import (
     GptSovitsClient,
     get_gpt_sovits_client,
@@ -547,8 +548,8 @@ class VoiceManager:
                 return False
 
             profile = await self._resolve_warmup_target(profile_id, _target)
-            if not profile:
-                logger.debug("Warm-up skipped: target voice profile unavailable.")
+            if not profile or is_text_only_profile(profile):
+                logger.debug("Warm-up skipped: target voice profile unavailable or text-only.")
                 return False
 
             initial_target_id = profile_id if profile_id is not None else _stored_profile_id(profile)

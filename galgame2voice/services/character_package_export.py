@@ -14,6 +14,7 @@ import zipfile
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
+from galgame2voice.services.builtin_characters import is_builtin_profile
 from galgame2voice.services.character_behavior import (
     BEHAVIOR_FILENAME,
     validate_behavior_file,
@@ -387,6 +388,8 @@ async def export_character_package(
         profile = await crud.get_voice_profile(conn, character_id)
         if profile is None:
             raise CharacterExportNotFoundError(f"Character with ID {character_id} not found")
+        if is_builtin_profile(profile):
+            raise CharacterExportUnsafePackError(f"内置角色「{profile.name}」不支持导出为角色包。")
         is_lookalike = await _is_lookalike_voice(conn, profile.name, profile)
 
     mgr = character_manager if character_manager is not None else get_character_manager()

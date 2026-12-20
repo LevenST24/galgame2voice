@@ -246,18 +246,18 @@ test('offline demo supports AUTO advance across all 8 lines, shows ending bar wi
     await microtasks();
   }
 
-  // Real player input textarea must remain hidden; ending bar must appear with 3 buttons.
+  // Real player input textarea must remain hidden; ending bar must appear with 4 buttons.
   assert.equal(stage.querySelector('.adv-player-input-wrap').classList.contains('is-hidden'), true);
   const endBar = stage.querySelector('.adv-demo-end');
   assert.ok(endBar && !endBar.classList.contains('is-hidden'), 'ending bar should be visible');
   const endButtons = endBar.querySelectorAll('button');
   assert.deepEqual(
     endButtons.map((b) => b.textContent),
-    ['再看一遍', '导入我的角色', '返回首页'],
+    ['和栞继续聊天', '再看一遍', '导入我的角色', '返回首页'],
   );
 
   // Clicking 「再看一遍」 restarts cleanly from line 0 without duplicating LOG history.
-  endButtons[0].click();
+  endButtons[1].click();
   await microtasks();
   assert.equal(endBar.classList.contains('is-hidden'), true);
   assert.equal(env.played.at(-1).index, 0);
@@ -365,7 +365,7 @@ test('offline demo supports SKIP fast-forward, LOG viewing & per-line replay, F9
   assert.ok(!endBar.classList.contains('is-hidden'), 'closing LOG keeps ending bar visible');
 
   // Clicking 「导入我的角色」 stops audio, unmounts demo, and calls onImportCharacter.
-  const importBtn = endBar.querySelectorAll('button')[1];
+  const importBtn = endBar.querySelectorAll('button')[2];
   assert.equal(importBtn.textContent, '导入我的角色');
   importBtn.click();
   assert.deepEqual(env.events, ['import']);
@@ -405,7 +405,7 @@ test('offline demo exits cleanly via top-left button, ending bar home button, an
     env3.clock.tick(5000);
     await microtasks();
   }
-  const homeBtn = env3.root.querySelector('.adv-demo-end').querySelectorAll('button')[2];
+  const homeBtn = env3.root.querySelector('.adv-demo-end').querySelectorAll('button')[3];
   assert.equal(homeBtn.textContent, '返回首页');
   homeBtn.click();
   assert.deepEqual(env3.events, ['exit']);

@@ -27,6 +27,11 @@ from galgame2voice.database.models import (
     VoiceProfileUpdate,
 )
 from galgame2voice.database.session import get_db, immediate_transaction
+from galgame2voice.services.builtin_characters import (
+    is_builtin_profile,
+    is_text_only_profile,
+    resolve_active_profile_id,
+)
 from galgame2voice.services.character_identity import (
     AmbiguousProfileName,
     DuplicateCharacterId,
@@ -333,9 +338,22 @@ class CharacterVoiceCatalog:
         open_db = self._resolve_db_factory(db_factory)
         async with open_db() as conn:
             async with immediate_transaction(conn):
+                existing_prof = await crud.get_voice_profile(conn, profile_id)
+                if existing_prof is None:
+                    return None
+                if is_builtin_profile(existing_prof):
+                    up_fields = updates.model_dump(exclude_unset=True)
+                    disallowed = {
+                        k for k in up_fields
+                        if k in {"name", "gpt_weights_path", "sovits_weights_path", "ref_audio_path"}
+                        or (k == "is_default" and up_fields[k])
+                    }
+                    if disallowed:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"内置角色「{existing_prof.name}」不支持修改该项配置。",
+                        )
                 if updates.name is not None:
-                    if await crud.get_voice_profile(conn, profile_id) is None:
-                        return None
                     await _raise_if_name_identity_taken(conn, updates.name, exclude_id=profile_id)
                 try:
                     updated = await crud.update_voice_profile(conn, profile_id, updates)
@@ -377,6 +395,11 @@ class CharacterVoiceCatalog:
                 profile = await crud.get_voice_profile(conn, profile_id)
                 if profile is None:
                     return None
+                if is_builtin_profile(profile):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"内置角色「{profile.name}」不能删除。",
+                    )
                 profiles = await crud.list_voice_profiles(conn)
             folder = await asyncio.to_thread(_package_folder, char_mgr, profile, profiles)
             moved: Path | None = None
@@ -487,7 +510,7 @@ class CharacterVoiceCatalog:
             "discovered_count": len(discovered),
             "synced_count": synced,
             "total_profiles": len(profiles),
-            "active_profile_id": active.id if active else (profiles[0].id if profiles else None),
+            "active_profile_id": resolve_active_profile_id(active, profiles),
             "characters": [p.name for p in discovered],
             "catalog_warning": char_mgr.catalog_warning,
         }
@@ -586,6 +609,8 @@ class CharacterVoiceCatalog:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"{entity_label} '{identifier}' not found",
                 )
+            if is_text_only_profile(profile):
+                return profile
 
         manager = self._resolve_voice_manager(voice_manager)
         if hasattr(manager, "cancel_scheduled_warmup"):

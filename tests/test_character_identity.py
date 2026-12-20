@@ -149,7 +149,7 @@ async def test_sync_alias_cannot_claim_another_package_name(project, isolate_tes
     async with _db(isolate_test_database) as conn:
         original = await profile(conn, "Bella")
         await manager.sync_with_db(conn)
-        rows = await crud.list_voice_profiles(conn)
+        rows = [row for row in await crud.list_voice_profiles(conn) if row.package_id != "builtin_shiori"]
         assert {row.name for row in rows} == {"Ann", "Bella"}
         assert (await crud.get_voice_profile(conn, original.id)).system_prompt == "Persona for Bella"
 
@@ -162,7 +162,7 @@ async def test_ambiguous_profiles_are_preserved_without_duplicate_inserts(projec
         await profile(conn, "ANNA", system_prompt="second")
         assert await manager.sync_with_db(conn) == 0
         assert await manager.sync_with_db(conn) == 0
-        rows = await crud.list_voice_profiles(conn)
+        rows = [row for row in await crud.list_voice_profiles(conn) if row.package_id != "builtin_shiori"]
         assert [row.system_prompt for row in rows] == ["first", "second"]
 
 
@@ -215,7 +215,7 @@ async def test_sync_adopts_a_row_from_before_package_id_that_uses_the_package_mo
         original = await profile(conn, "Ann", gpt_weights_path="characters/ann/gpt.ckpt",
                                  ref_audio_path="audio/mine.wav", prompt_text="User text")
         await manager.sync_with_db(conn)
-        rows = await crud.list_voice_profiles(conn)
+        rows = [row for row in await crud.list_voice_profiles(conn) if row.package_id != "builtin_shiori"]
         assert [(row.id, row.name) for row in rows] == [(original.id, "Ann")]
         assert rows[0].ref_audio_path == "audio/mine.wav"
 
@@ -727,7 +727,7 @@ async def test_persona_save_character_scan_does_not_block_other_requests(
 
         assert events == ["scan-start", "light-request-done", "scan-end"]
         assert released_while_scanning == [True]
-        assert [c["name"] for c in listed.json()["characters"]] == ["Ann"]
+        assert [c["name"] for c in listed.json()["characters"] if not c.get("is_builtin")] == ["Ann"]
 
         assert save_response.status_code == 200, save_response.text
         assert save_response.json() == {
@@ -768,8 +768,8 @@ async def test_rescan_reports_long_folder_with_corrupt_manifest(project, isolate
         voices = await ok_json("GET", "/api/voice/profiles")
 
         assert scan["characters"] == ["有效角色"]
-        assert [c["name"] for c in chars["characters"]] == ["有效角色"]
-        assert [p["name"] for p in voices["profiles"]] == ["有效角色"]
+        assert [c["name"] for c in chars["characters"] if not c.get("is_builtin")] == ["有效角色"]
+        assert [p["name"] for p in voices["profiles"] if not p.get("is_builtin")] == ["有效角色"]
         warning = scan["catalog_warning"]
         assert warning is not None
         assert warning.startswith(f"角色包「{long_folder}」不合格：manifest.json 不是有效的 JSON（第 1 行附近）")

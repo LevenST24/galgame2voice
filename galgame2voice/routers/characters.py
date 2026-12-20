@@ -23,6 +23,13 @@ from galgame2voice.security.media_urls import (
     verify_media_url_signature,
 )
 from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
+from galgame2voice.services.builtin_characters import (
+    get_builtin_portrait,
+    get_builtin_work,
+    is_builtin_profile,
+    is_text_only_profile,
+    resolve_active_profile_id,
+)
 from galgame2voice.services.character_behavior import (
     BEHAVIOR_FILENAME,
     GENERIC_DEFAULT_BEHAVIOR,
@@ -239,7 +246,14 @@ def _resolve_character_list_metadata(
 ) -> tuple[list[tuple[str | None, dict[str, Any] | None]], str | None]:
     """Resolves character works and portraits off the event loop in a single worker call."""
     resolved = [
-        (get_character_work(prof.name, profiles=profiles), _resolve_character_portrait(prof.name, prof.id, profiles=profiles))
+        (
+            (get_builtin_work(prof), get_builtin_portrait(prof))
+            if is_builtin_profile(prof)
+            else (
+                get_character_work(prof.name, profiles=profiles),
+                _resolve_character_portrait(prof.name, prof.id, profiles=profiles),
+            )
+        )
         for prof in profiles
     ]
     return resolved, get_character_manager().catalog_warning
@@ -259,7 +273,7 @@ async def list_characters(
         async with get_db() as conn:
             profiles = await crud.list_voice_profiles(conn)
             active_profile = await crud.get_active_voice_profile(conn)
-            active_id = active_profile.id if active_profile else (profiles[0].id if profiles else None)
+            active_id = resolve_active_profile_id(active_profile, profiles)
 
             profile_ids = [prof.id for prof in profiles]
             affections_by_id = await crud.get_user_affections_for_profiles(
@@ -276,6 +290,9 @@ async def list_characters(
                 "name": prof.name,
                 "description": prof.description,
                 "work": work,
+                "package_id": prof.package_id,
+                "is_builtin": is_builtin_profile(prof),
+                "text_only": is_text_only_profile(prof),
                 "is_active": (prof.id == active_id),
                 "is_default": prof.is_default,
                 "prompt_lang": prof.prompt_lang,
@@ -629,9 +646,16 @@ async def delete_character_memory_endpoint(
     description="Returns available standing CG sprites, outfits, emotions and coordinates.",
 )
 async def get_character_portrait(character_id: int) -> dict[str, Any]:
+    # Resolving the name through VoiceProfileResolver warms its cache for the layer and sprite fetches that follow.
     prof_name = await _get_character_name_or_404(character_id)
     async with get_db() as conn:
         profiles = await crud.list_voice_profiles(conn)
+    prof = next((p for p in profiles if p.id == character_id), None)
+    if prof is not None and is_builtin_profile(prof):
+        builtin_portrait = get_builtin_portrait(prof)
+        if not builtin_portrait:
+            return {"enabled": False, "message": "No standing CG portrait available for this character"}
+        return {"enabled": True, **builtin_portrait}
     portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id, profiles=profiles)
     if not portrait:
         return {"enabled": False, "message": "No standing CG portrait available for this character"}
@@ -898,6 +922,8 @@ async def _resolve_behavior_profile_and_folder(character_id: int) -> tuple[Any, 
         )
     async with get_db() as conn:
         prof = await _get_voice_profile_or_404(conn, character_id)
+        if is_builtin_profile(prof):
+            return prof, True, None
         is_lookalike = await _is_lookalike_voice(conn, prof.name, prof)
     if is_lookalike:
         return prof, True, None
@@ -924,6 +950,7 @@ async def get_character_behavior(character_id: int) -> dict[str, Any]:
     return {
         "character_id": prof.id,
         "character_name": prof.name,
+        "is_builtin": is_builtin_profile(prof),
         "source": source,
         "has_pack_folder": has_pack_folder,
         "writable": has_pack_folder,
@@ -942,7 +969,7 @@ async def put_character_behavior(character_id: int, req: CharacterBehaviorConfig
     if pack_folder is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该音色未关联本地角色包，无法保存行为配置",
+            detail="内置角色不支持修改行为配置" if is_builtin_profile(prof) else "该音色未关联本地角色包，无法保存行为配置",
         )
     try:
         await asyncio.to_thread(save_character_behavior, pack_folder, req)
@@ -984,7 +1011,7 @@ async def delete_character_behavior(character_id: int) -> dict[str, Any]:
     if pack_folder is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该音色未关联本地角色包，无法重置行为配置",
+            detail="内置角色不支持重置行为配置" if is_builtin_profile(prof) else "该音色未关联本地角色包，无法重置行为配置",
         )
     try:
         removed = await asyncio.to_thread(reset_character_behavior, pack_folder)

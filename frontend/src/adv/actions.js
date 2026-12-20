@@ -40,13 +40,14 @@ export function homeExcerpt(messages = []) {
  * @param {(enabled: boolean) => any} [deps.setVoiceEnabled]
  * @param {(id?: any) => boolean} [deps.isBehindServer]
  * @param {(options?: any) => any} [deps.startDemo]
+ * @param {(options?: any) => any} [deps.chatWithShiori]
  */
 export function createTitleActions({ getSessions, getProfiles, getActiveId = () => null,
   startNew, loadSession, previewSession = loadSession, openCharacters, openSettings,
   getBackgroundUrl = () => '', getStatus = () => ({}), getBackgrounds = () => [],
   getAvatar = async () => null, playExcerpt = async () => 'ended', stopExcerpt = () => {},
   subscribeSettings = () => () => {}, voiceEnabled = () => true, setVoiceEnabled = () => {},
-  isBehindServer = () => false, startDemo = () => null }) {
+  isBehindServer = () => false, startDemo = () => null, chatWithShiori = () => null }) {
   function listSessions() {
     const profiles = getProfiles();
     return [...getSessions()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(session => {
@@ -75,8 +76,13 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
     loadSession: id => loadSession(id), previewSession: id => previewSession(id),
     openCharacters: () => openCharacters(), openSettings: page => openSettings(page),
     listSessions, getActiveId, getStatus, getBackgrounds,
-    listCharacters: () => getProfiles().map(({ id, name, work }) => ({ id, name, work })),
+    listCharacters: () => getProfiles().map(({ id, name, work, is_builtin, text_only, package_id }) => {
+      const isBuiltin = Boolean(is_builtin || package_id === 'builtin_shiori');
+      const textOnly = Boolean(text_only || isBuiltin);
+      return { id, name, work, ...(isBuiltin ? { isBuiltin: true } : {}), ...(textOnly ? { textOnly: true } : {}) };
+    }),
     getAvatar, playExcerpt, stopExcerpt, subscribeSettings, voiceEnabled, setVoiceEnabled,
     startDemo: opts => startDemo(opts),
+    chatWithShiori: opts => chatWithShiori(opts),
   };
 }
