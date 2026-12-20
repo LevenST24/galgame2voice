@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 修复 Windows 便携版在部分较深的解压目录中无法加载 `_cffi_backend`、导致启动失败的问题。路径过长时会提示如何保留数据并移动整个文件夹。启动失败后即使无法读取键盘输入，也会保留原始错误。
 
 ## [3.12.1] - 2026-12-20
 ### Fixed

@@ -40,7 +40,7 @@ if not getattr(sys, "frozen", False):
     if _repo_root not in sys.path:
         sys.path.insert(0, _repo_root)
 
-from galgame2voice.runtime_paths import get_install_root, low_disk_hint  # noqa: E402
+from galgame2voice.runtime_paths import get_install_root, low_disk_hint, portable_import_hint  # noqa: E402
 
 PROJECT_ROOT = get_install_root()
 # Captured before tests monkeypatch PROJECT_ROOT. A redirected settings root
@@ -86,17 +86,20 @@ def check_python_environment() -> bool:
     if getattr(sys, "frozen", False):
         core_deps.append(("tkinter", "tkinter"))
     missing = []
+    import_hint = None
     for mod_name, pkg_name in core_deps:
         try:
             __import__(mod_name)
-        except ImportError:
+        except ImportError as exc:
             missing.append(pkg_name)
+            import_hint = import_hint or portable_import_hint(PROJECT_ROOT, exc)
 
     if missing:
-        print(f"\n[提示] 正在检查运行依赖... 发现缺少核心运行库: {', '.join(missing)}")
         if getattr(sys, "frozen", False):
-            print("[错误] 便携包缺少运行组件。请重新解压完整的 Windows 便携包，保留 _internal 目录。")
+            print(f"\n[错误] 无法加载便携版运行组件：{', '.join(missing)}。")
+            print(import_hint or "请重新解压完整的 Windows 便携包，保留 _internal 目录。")
             return False
+        print(f"\n[提示] 正在检查运行依赖... 发现缺少核心运行库: {', '.join(missing)}")
         req_file = PROJECT_ROOT / "requirements.txt"
         if req_file.exists():
             print(f"[提示] 正在尝试自动安装依赖: {req_file.name} ...")
@@ -1567,6 +1570,8 @@ def _run_main(parsed: argparse.Namespace):
             print("\n[提示] 服务已正常停止，正在释放资源...")
         except Exception as e:
             print(f"\n[错误] 服务运行异常: {e}")
+            if hint := portable_import_hint(PROJECT_ROOT, e):
+                print(hint)
             sys.exit(1)
     finally:
         if listener is not None:

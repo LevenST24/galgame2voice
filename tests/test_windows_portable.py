@@ -111,19 +111,59 @@ def test_portable_assets_copy_demo_bundle_and_project_licenses(tmp_path, monkeyp
     assert (target / "THIRD_PARTY_LICENSES" / "FFmpeg-LGPLv2.1.txt").read_text(encoding="utf-8") == "lgpl"
 
 
-def test_frozen_missing_dependencies_never_spawn_executable_as_pip(monkeypatch, capsys):
+def test_portable_shortens_only_the_bundled_cffi_extension(tmp_path, monkeypatch):
+    # At a 207-character install root Windows could not load this tagged DLL.
+    suffix = ".cp312-win_amd64.pyd"
+    monkeypatch.setattr(build_windows_portable.importlib.machinery, "EXTENSION_SUFFIXES", [suffix, ".pyd"])
+    runtime = tmp_path / "_internal"
+    runtime.mkdir()
+    tagged = runtime / f"_cffi_backend{suffix}"
+    tagged.write_bytes(b"bundled extension")
+    other = runtime / f"other{suffix}"
+    other.touch()
+    ffmpeg = tmp_path / "ffmpeg.exe"
+    ffmpeg.touch()
+    build_windows_portable.assemble_portable_files(tmp_path, ffmpeg)
+    assert (runtime / "_cffi_backend.pyd").read_bytes() == b"bundled extension"
+    assert not tagged.exists()
+    assert other.is_file()
+
+
+def test_frozen_deep_install_with_failed_native_import_suggests_moving_intact(monkeypatch, capsys):
+    original_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "psutil":
+            raise ImportError("DLL load failed while importing _psutil_windows")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(run_server.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", Path("C:/") / ("深层目录" * 51) / "Galgame2Voice")
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+    assert not run_server.check_python_environment()
+    output = capsys.readouterr().out
+    assert "psutil" in output
+    assert "路径" in output and "整个" in output and "data" in output and "_internal" in output
+    assert "缺少运行组件" not in output
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_frozen_missing_dependencies_never_spawn_executable_as_pip(monkeypatch, capsys, deep):
     original_import = builtins.__import__
     def missing(name, *args, **kwargs):
         if name == "cryptography":
-            raise ImportError("missing packaged dependency")
+            raise ModuleNotFoundError("missing packaged dependency", name=name)
         return original_import(name, *args, **kwargs)
+    monkeypatch.setattr(run_server, "PROJECT_ROOT", Path("C:/") / ("x" * (210 if deep else 3)))
     monkeypatch.setattr(builtins, "__import__", missing)
     monkeypatch.setattr(run_server.sys, "frozen", True, raising=False)
     spawn = MagicMock()
     monkeypatch.setattr(run_server.subprocess, "run", spawn)
     assert not run_server.check_python_environment()
     spawn.assert_not_called()
-    assert "_internal" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "_internal" in output and "重新解压" in output
+    assert "路径可能过长" not in output
 
 
 def test_frozen_engine_requires_its_own_python(tmp_path, monkeypatch):

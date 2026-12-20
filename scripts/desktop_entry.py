@@ -1,14 +1,14 @@
 """Frozen Windows entry point; no Python installation is required by the user."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import multiprocessing
 import os
 from pathlib import Path
 import sys
 from typing import Any
 
-from galgame2voice.runtime_paths import get_install_root, low_disk_hint
+from galgame2voice.runtime_paths import get_install_root, low_disk_hint, portable_import_hint
 
 
 @contextmanager
@@ -123,7 +123,8 @@ def main() -> int:
         return exc.code if isinstance(exc.code, int) else 1
     except Exception as exc:
         print(f"[启动失败] {exc}")
-        print(low_disk_hint(root) or "请将完整便携包解压到有写入权限的目录，并保留 _internal 文件夹。")
+        hint = low_disk_hint(root) or portable_import_hint(root, exc)
+        print(hint or "请将完整便携包解压到有写入权限的目录，并保留 _internal 文件夹。")
         try:
             from datetime import datetime, timezone
             import traceback
@@ -141,7 +142,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     result = main()
-    if (result and sys.stdin.isatty() and os.environ.get("GALGAME2VOICE_BATCH_PAUSES") != "1"
+    if (result and sys.stdin is not None and sys.stdin.isatty() and os.environ.get("GALGAME2VOICE_BATCH_PAUSES") != "1"
             and not any(arg in sys.argv for arg in ("--check-only", "--help"))):
-        input("按回车关闭窗口……")
+        # The Windows NUL device can report isatty() but cannot supply input.
+        with suppress(EOFError, OSError):
+            input("按回车关闭窗口……")
     raise SystemExit(result)

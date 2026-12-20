@@ -8,6 +8,7 @@ import builtins
 from pathlib import Path
 import re
 import runpy
+import subprocess
 import sys
 
 import pytest
@@ -60,3 +61,43 @@ def test_failed_start_from_batch_asks_only_once(tmp_path, monkeypatch):
         runpy.run_path(str(ENTRY), run_name="__main__")
     assert stopped.value.code == 2  # a startup failure: the batch file will pause
     assert prompts == []
+
+
+@pytest.mark.parametrize("error", [EOFError, OSError])
+def test_unreadable_console_preserves_original_exit_code(tmp_path, monkeypatch, error):
+    def no_input(prompt):
+        raise error()
+
+    monkeypatch.delenv("GALGAME2VOICE_BATCH_PAUSES", raising=False)
+    monkeypatch.setattr(runtime_paths, "get_install_root", lambda: tmp_path)
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["Galgame2Voice.exe", "--no-such-option"])
+    monkeypatch.setattr(sys, "stdin", _Console())
+    monkeypatch.setattr(builtins, "input", no_input)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(ENTRY), run_name="__main__")
+    assert stopped.value.code == 2
+
+
+@pytest.mark.requires_piped_subprocess
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows batch launcher")
+@pytest.mark.parametrize("name", ["启动.bat", "数据恢复.bat"])
+def test_batch_explains_bootloader_failure_before_python_starts(tmp_path, monkeypatch, name):
+    _staged_launcher(tmp_path, monkeypatch)
+    folder = tmp_path / "staged"
+    (folder / "Galgame2Voice.exe").touch()
+    (folder / "_internal").mkdir()
+    batch = folder / name
+    # PyInstaller returns -1 when it cannot load python3xx.dll. No Python
+    # code gets a chance to print an explanation or wait for a key.
+    script = re.sub(r'^"%~dp0Galgame2Voice.exe".*$', "cmd.exe /d /c exit /b -1",
+                    batch.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    batch.write_text(script, encoding="utf-8", newline="\r\n")
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", "call", str(batch)], cwd=folder, input="",
+        capture_output=True, encoding="utf-8", errors="replace", timeout=15,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert result.returncode != 0
+    assert "路径" in result.stdout and "整个" in result.stdout and "data" in result.stdout
