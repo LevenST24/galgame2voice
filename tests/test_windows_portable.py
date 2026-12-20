@@ -421,3 +421,15 @@ def test_portable_batch_launchers_explain_missing_files_when_run_alone(tmp_path,
     )
     assert result.returncode != 0
     assert "全部解压" in result.stdout
+
+
+def test_fresh_install_profile_check_allows_only_the_builtin_character() -> None:
+    """v3.12.0's release smoke failed because a fresh install now lists the built-in 澄川 栞."""
+    shiori = {"id": 1, "name": "澄川 栞", "package_id": "builtin_shiori", "is_builtin": True}
+    smoke_windows_portable.check_fresh_install_profiles([shiori])
+    with pytest.raises(RuntimeError, match="user's voice profiles"):
+        smoke_windows_portable.check_fresh_install_profiles(
+            [shiori, {"id": 2, "name": "ui_profile", "is_builtin": False}]
+        )
+    with pytest.raises(RuntimeError, match="missing the built-in character"):
+        smoke_windows_portable.check_fresh_install_profiles([])

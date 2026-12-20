@@ -42,6 +42,14 @@ class _PortableUiProbe(HTMLParser):
             self.home = True
 
 
+def check_fresh_install_profiles(profiles: list[dict]) -> None:
+    """A fresh install carries only the built-in text character 澄川 栞, never a user's voices."""
+    if [p for p in profiles if not p.get("is_builtin")]:
+        raise RuntimeError("Portable release unexpectedly includes a user's voice profiles")
+    if not any(p.get("package_id") == "builtin_shiori" for p in profiles):
+        raise RuntimeError("Portable release is missing the built-in character 澄川 栞")
+
+
 def check_browser(browser: Path, base_url: str, env: dict[str, str], root: Path, scratch: Path) -> None:
     # The host may already isolate child processes. This browser
     # only visits our temporary loopback fixture with fake data.
@@ -263,8 +271,7 @@ def smoke_test(
                     if initial_engine["ready"] or initial_engine["state"] != "unavailable":
                         raise RuntimeError("A missing engine was incorrectly reported ready")
                 with opener.open(base_url + "/api/voice/profiles", timeout=5) as response:
-                    if json.load(response)["profiles"] != []:
-                        raise RuntimeError("Portable release unexpectedly includes a user's voice profiles")
+                    check_fresh_install_profiles(json.load(response)["profiles"])
                 if 'id="gSovitsDirectory"' not in html:
                     raise RuntimeError("Portable frontend does not include the engine directory settings")
                 with opener.open(base_url + "/api/system/sovits-directory", timeout=5) as response:
