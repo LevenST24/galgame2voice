@@ -22,6 +22,8 @@ export const ISSUE_BADGE_LABELS = Object.freeze({
 });
 
 export const ENGINE_OFFLINE_HINT = '语音引擎没有连接，请先在「设置中心 → 语音服务」里启动或连接引擎。';
+const BUILTIN_TEXT_ONLY_FALLBACK = '当前角色为内置文字角色，不包含语音，无法试听。';
+const UNWEIGHTED_PACK_FALLBACK = '这个角色包没有配置 GPT/SoVITS 语音权重，目前作为文字角色使用，无法试听。';
 
 const MAX_SAMPLE_CHARS = 100;
 
@@ -252,8 +254,12 @@ export function createVoiceAudition(options) {
 
   /** @param {any} item */
   function buildEmotionRow(item) {
+    const isTextOnly = Boolean(currentData?.text_only);
+    const issues = Array.isArray(item.issues) ? item.issues : [];
+    const hasBlockingIssue = issues.some((issue) => issue?.severity !== 'warning');
+    const canPlay = !isTextOnly && Boolean(item.playable);
     const row = makeEl('div', 'rel-card audition-row');
-    if (!item.playable) row.style.borderColor = 'rgba(255, 107, 107, .28)';
+    if (hasBlockingIssue || (!isTextOnly && !item.playable)) row.style.borderColor = 'rgba(255, 107, 107, .28)';
     if (activeEmotion === item.emotion) row.style.borderColor = 'var(--brand-line)';
     if (skippedEmotions.has(item.emotion)) row.classList.add('is-skipped');
 
@@ -266,7 +272,6 @@ export function createVoiceAudition(options) {
     meta.appendChild(makeEl('span', 'memory-layer-count audition-duration', durText));
 
     const badges = makeEl('span', 'rel-meta audition-badges');
-    const issues = Array.isArray(item.issues) ? item.issues : [];
     if (issues.length === 0) {
       badges.appendChild(makeEl('span', 'badge-status-pill badge-pill-green audition-badge', '正常'));
     } else {
@@ -290,9 +295,15 @@ export function createVoiceAudition(options) {
     const playBtn = makeEl('button', 'memory-act audition-play-btn', btnLabel);
     playBtn.type = 'button';
     playBtn.style.padding = '0 10px';
-    playBtn.disabled = !item.playable;
-    if (!item.playable) playBtn.style.opacity = '0.45';
-    if (!item.playable && issues.length) playBtn.title = issues.map((i) => i.message || i.label).join('；');
+    playBtn.disabled = !canPlay;
+    if (!canPlay) playBtn.style.opacity = '0.45';
+    if (!canPlay) {
+      if (hasBlockingIssue || (!isTextOnly && issues.length)) {
+        playBtn.title = issues.map((i) => i.message || i.label).join('；');
+      } else if (isTextOnly) {
+        playBtn.title = currentData?.message || UNWEIGHTED_PACK_FALLBACK;
+      }
+    }
     playBtn.addEventListener('click', () => {
       if (activeEmotion === item.emotion && activePhase !== 'idle') stopPlayback();
       else void playSingleEmotion(item);
@@ -307,7 +318,7 @@ export function createVoiceAudition(options) {
     const rowError = rowErrors.get(item.emotion);
     const issueMessages = issues.map((i) => i.message).filter(Boolean);
     if (rowError || issueMessages.length) {
-      const isErr = Boolean(rowError || !item.playable);
+      const isErr = Boolean(rowError || hasBlockingIssue || (!isTextOnly && !item.playable));
       const detail = makeEl('div', 'memory-panel-note audition-issue-detail', rowError || issueMessages.join('；'));
       detail.style.color = isErr ? 'var(--danger)' : 'var(--warn)';
       row.appendChild(detail);
@@ -327,15 +338,19 @@ export function createVoiceAudition(options) {
     if (!charId) notice = '请先在上方选择一个已保存的角色或自定义音色，再查看试听台。';
     else if (loading) notice = '正在检查参考音频…';
     else if (loadError) notice = loadError;
-    else if (currentData?.text_only) notice = currentData.message || '当前角色为内置文字角色，不包含语音，无法试听。';
-    else if (currentData && !(Array.isArray(currentData.emotions) && currentData.emotions.length)) {
+    else if (currentData?.text_only) {
+      const isBuiltin = currentData.is_builtin === true
+        || (currentData.is_builtin == null && currentData.kind === 'builtin');
+      notice = currentData.message || (isBuiltin ? BUILTIN_TEXT_ONLY_FALLBACK : UNWEIGHTED_PACK_FALLBACK);
+    } else if (currentData && !(Array.isArray(currentData.emotions) && currentData.emotions.length)) {
       notice = currentData.message || '当前音色没有可检查的参考音频。';
     }
     noticeEl.textContent = notice;
     noticeEl.classList.toggle('hidden', !notice);
-    if (notice || !currentData) return;
+    if (!charId || loading || loadError || !currentData) return;
 
-    for (const item of currentData.emotions) listWrap.appendChild(buildEmotionRow(item));
+    const emotions = Array.isArray(currentData.emotions) ? currentData.emotions : [];
+    for (const item of emotions) listWrap.appendChild(buildEmotionRow(item));
   }
 
   async function probeEngineStatus(gen, signal) {
@@ -500,7 +515,7 @@ export function createVoiceAudition(options) {
 
   /** @param {any} item */
   async function playSingleEmotion(item) {
-    if (!item?.playable) return;
+    if (!item?.playable || currentData?.text_only) return;
     const text = validateSampleText();
     if (!text) return;
     stopPlayback();
@@ -518,6 +533,7 @@ export function createVoiceAudition(options) {
   }
 
   async function playAllEmotions() {
+    if (currentData?.text_only) return;
     const emotions = Array.isArray(currentData?.emotions) ? currentData.emotions : [];
     if (!emotions.length) return;
     const text = validateSampleText();

@@ -158,6 +158,7 @@ def _build_normalized_manifest(
     pack_root: Path | None,
     *,
     include_assets: bool = True,
+    include_weights: bool = True,
 ) -> dict[str, Any]:
     """Merges on-disk pack manifest with DB profile metadata into a clean re-importable manifest."""
     manifest: dict[str, Any] = dict(existing)
@@ -191,8 +192,9 @@ def _build_normalized_manifest(
         fallback_prompt = _load_system_prompt_fallback(pack_root) if pack_root is not None else ""
         manifest["system_prompt"] = fallback_prompt
 
+    pack_weights = include_assets and include_weights
     for weight_key in ("gpt_weights", "sovits_weights"):
-        if not include_assets:
+        if not pack_weights:
             manifest.pop(weight_key, None)
         elif weight_key in manifest and manifest[weight_key] is not None:
             normalized = _normalize_relative_asset_ref(manifest[weight_key], pack_root)
@@ -200,6 +202,16 @@ def _build_normalized_manifest(
                 manifest[weight_key] = normalized
             else:
                 manifest.pop(weight_key, None)
+
+    if not pack_weights:
+        manifest["weights_included"] = False
+    elif "weights_included" in manifest:
+        raw_wi = manifest["weights_included"]
+        if isinstance(raw_wi, bool):
+            if raw_wi is False and manifest.get("gpt_weights") and manifest.get("sovits_weights"):
+                manifest["weights_included"] = True
+        else:
+            manifest.pop("weights_included", None)
 
     if not include_assets:
         manifest.pop("portrait", None)

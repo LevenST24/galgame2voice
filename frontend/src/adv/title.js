@@ -405,7 +405,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     pane.appendChild(el('p', 'home-label', '另开一段对话'));
     const sentence = el('div', 'home-sentence');
     const characters = actions.listCharacters?.() || [];
-    const chars = characters.map(p => [p.id, p.isBuiltin ? `${p.name}（内置 · 文字角色）` : p.name]);
+    const chars = characters.map(p => [p.id, p.isBuiltin ? `${p.name}（内置 · 文字角色）` : p.textOnly ? `${p.name} · 文字角色（未配置语音权重）` : p.name]);
     // A character deleted in settings while the draft names it would start a chat with a voice that is gone.
     if (characters.length && !characters.some(p => p.id === draft.voiceProfileId)) draft.voiceProfileId = null;
     const backgrounds = actions.getBackgrounds?.() || [];

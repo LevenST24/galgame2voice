@@ -86,3 +86,30 @@ export function renderExportPackPrompt(doc, { writable, onSaveAndExport, onExpor
   row.appendChild(choice('export-pack-cancel', '取消', 'btn ghost', onCancel));
   return prompt;
 }
+
+export const LIGHT_PACK_OPTION_LABEL = '轻量包（不含语音权重，体积小；对方需要自己配置 GPT/SoVITS 权重）';
+
+/**
+ * Renders the light character pack export checkbox using existing CSS classes only.
+ * @param {Document | any} doc
+ * @param {{ checked: boolean, disabled: boolean, onChange: (next: boolean) => void }} options
+ */
+export function renderLightPackOption(doc, { checked, disabled, onChange }) {
+  const wrap = doc.createElement('div');
+  wrap.className = 'settings-note';
+  wrap.setAttribute('data-behavior-export-options', 'true');
+  const label = doc.createElement('label');
+  label.className = 'check-line';
+  label.style.margin = '0';
+  const input = doc.createElement('input');
+  input.type = 'checkbox';
+  input.checked = Boolean(checked);
+  input.disabled = Boolean(disabled);
+  input.setAttribute('data-behavior-field', 'export_light_pack');
+  input.addEventListener('change', () => onChange(Boolean(input.checked)));
+  const span = doc.createElement('span');
+  span.textContent = LIGHT_PACK_OPTION_LABEL;
+  label.append(input, span);
+  wrap.appendChild(label);
+  return wrap;
+}
