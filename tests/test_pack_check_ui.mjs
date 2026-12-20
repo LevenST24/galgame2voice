@@ -142,7 +142,7 @@ test('检查 button sits next to 导出角色包, shows 检查中… while busy,
     errors: 1,
     warnings: 2,
     issues: [
-      { severity: 'warning', code: 'manifest_version_missing', message: '未填写 manifest_version，导出时会自动补为 2.0。', path: 'manifest.json' },
+      { severity: 'warning', code: 'version_format', message: '版本号「1.0」不是 x.y.z 格式。', path: 'manifest.json' },
       { severity: 'error', code: 'weight_missing', message: '引用的 GPT 权重文件不存在，请补齐文件。', path: 'gpt.ckpt' },
       { severity: 'warning', code: 'behavior_invalid', message: 'behavior.json 无效，导出时会被略去。', path: 'behavior.json' },
     ],

@@ -450,7 +450,8 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
     async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
         cid = await _rescan_and_get_id(client, "CasePack")
 
-    # Replace manifest.json with mixed-case Manifest.json containing out-of-pack host paths
+    # Replace manifest.json with mixed-case Manifest.json whose weight and portrait paths are host paths
+    # outside the pack (weights kept in the GPT-SoVITS folder are common).
     (pack_dir / "manifest.json").unlink()
     (pack_dir / "Manifest.json").write_text(
         json.dumps(
@@ -460,7 +461,6 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
                 "gpt_weights": "C:/secret/host/gpt.ckpt",
                 "portrait": {"base": "C:/secret/host/portrait.png"},
                 "emotions": {
-                    "happy": {"audio": "C:/secret/host/happy.wav", "text": "好开心", "language": "zh"},
                     "gentle": {"audio": "refs/gentle.wav", "text": "你好", "language": "zh"},
                 },
             },
@@ -471,29 +471,24 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
 
-        # 1. include_assets=true: pre-export check blocks this pack with 422 because
-        #    gpt_weights and emotions.happy.audio point outside the pack directory (not in pack).
+        # 1. include_assets=true: weights outside the pack only warn, so this still exports; the host
+        #    paths are stripped, the relative ref is kept, and Manifest.json becomes manifest.json.
         r_full = await client.get(f"/api/characters/{cid}/export")
-        assert r_full.status_code == 422, r_full.text
-        err_codes = {item["code"] for item in r_full.json()["detail"]["issues"] if item["severity"] == "error"}
-        assert {"weight_missing", "emotion_audio_missing"} <= err_codes
+        assert r_full.status_code == 200, r_full.text
+        with zipfile.ZipFile(io.BytesIO(r_full.content)) as zf:
+            names = zf.namelist()
+            assert names.count("manifest.json") == 1
+            assert "Manifest.json" not in names
+            manifest_text = zf.read("manifest.json").decode("utf-8")
+            assert "secret" not in manifest_text
+            manifest = json.loads(manifest_text)
+            assert "gpt_weights" not in manifest
+            assert manifest.get("portrait") == {}
+            assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
 
-        # Low-level archive builder still strips host paths and normalizes Manifest.json -> manifest.json.
-        async with get_db() as conn:
-            prof = await crud.get_voice_profile(conn, cid)
-        archive = cpe._build_export_zip_sync(prof, pack_dir, root / "characters", include_assets=True)
-        try:
-            with zipfile.ZipFile(archive.fileobj) as zf:
-                names = zf.namelist()
-                assert names.count("manifest.json") == 1
-                assert "Manifest.json" not in names
-                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                assert "gpt_weights" not in manifest
-                assert manifest.get("portrait") == {}
-                assert "audio" not in manifest["emotions"]["happy"]
-                assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
-        finally:
-            archive.fileobj.close()
+        check = (await client.get(f"/api/characters/{cid}/check")).json()
+        assert check["errors"] == 0, check
+        assert "weight_outside_pack" in {i["code"] for i in check["issues"] if i["severity"] == "warning"}
 
         # 2. include_assets=false: skips resource existence checks and strips all asset refs cleanly
         r_meta = await client.get(f"/api/characters/{cid}/export", params={"include_assets": "false"})
@@ -504,6 +499,39 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
             assert "sovits_weights" not in manifest_meta
             assert "portrait" not in manifest_meta
             assert "audio" not in manifest_meta["emotions"]["gentle"]
+
+
+@pytest.mark.asyncio
+async def test_export_blocks_emotion_audio_outside_the_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An emotion whose reference audio sits outside the pack cannot synthesize after import, so export stops."""
+    root = tmp_path / "env"
+    root.mkdir()
+    app = await _bootstrap_env(root, monkeypatch)
+    pack_dir = _create_full_pack(root / "characters", "AudioPack", char_id="audio_pack", name="AudioPack")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _rescan_and_get_id(client, "AudioPack")
+
+    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest["emotions"]["happy"] = {"audio": "C:/secret/host/happy.wav", "text": "好开心", "lang": "zh"}
+    (pack_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        r_full = await client.get(f"/api/characters/{cid}/export")
+        assert r_full.status_code == 422, r_full.text
+        issues = r_full.json()["detail"]["issues"]
+        assert {i["code"] for i in issues if i["severity"] == "error"} == {"emotion_audio_missing"}
+
+    # The archive builder underneath still strips the host audio path rather than leaking it.
+    async with get_db() as conn:
+        prof = await crud.get_voice_profile(conn, cid)
+    archive = cpe._build_export_zip_sync(prof, pack_dir, root / "characters", include_assets=True)
+    try:
+        with zipfile.ZipFile(archive.fileobj) as zf:
+            built = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert "audio" not in built["emotions"]["happy"]
+            assert built["gpt_weights"] == "gpt.ckpt"
+    finally:
+        archive.fileobj.close()
 
 
 def test_export_single_asset_over_zip64_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

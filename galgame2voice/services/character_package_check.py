@@ -154,9 +154,8 @@ def _check_manifest_file(pack_root: Path, issues: list[PackCheckIssue]) -> tuple
 
 def _check_manifest_versions(raw_manifest: dict[str, Any], rel: str, issues: list[PackCheckIssue]) -> None:
     raw_mv = raw_manifest.get("manifest_version")
-    if raw_mv is None or (isinstance(raw_mv, str) and not raw_mv.strip()):
-        _add(issues, "warning", "manifest_version_missing", "manifest.json 未填写 manifest_version，导出时会自动补为 2.0，建议显式填写。", rel)
-    else:
+    # A missing manifest_version needs nothing from the author: the export writes 2.0.
+    if raw_mv is not None and not (isinstance(raw_mv, str) and not raw_mv.strip()):
         mv_text = str(raw_mv).strip() if not isinstance(raw_mv, bool) else ""
         match = _MANIFEST_VERSION_RE.fullmatch(mv_text)
         major = int(match.group(1)) if match else None
@@ -209,12 +208,20 @@ def _check_weights(raw_manifest: dict[str, Any], pack_root: Path | None, rel: st
     labels = {"gpt_weights": "GPT 权重", "sovits_weights": "SoVITS 权重"}
     for field_key, raw_val in configured.items():
         label = labels[field_key]
-        if contains_traversal_payload(raw_val):
-            _add(issues, "error", "pack_path_escape", f"{label}路径「{raw_val}」包含越界路径，请改为角色包内的相对路径。", raw_val.replace("\\", "/"))
-            continue
         rel_weight = _normalize_relative_asset_ref(raw_val, pack_root)
         if rel_weight is None:
-            _add(issues, "error", "weight_missing", f"manifest.json 引用的 {label}路径「{raw_val}」不在角色包目录内，请将权重文件放入角色包并改用相对路径，或清空 {field_key}。", raw_val.replace("\\", "/"))
+            # Weights often live in the GPT-SoVITS folder. The export drops paths that lead outside
+            # the pack (host paths, ../) and the result still imports as a pack without that model.
+            _add(
+                issues,
+                "warning",
+                "weight_outside_pack",
+                f"{label}「{raw_val}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
+                raw_val.replace("\\", "/"),
+            )
+            continue
+        if contains_traversal_payload(raw_val):
+            _add(issues, "error", "pack_path_escape", f"{label}路径「{raw_val}」包含越界路径，请改为角色包内的相对路径。", raw_val.replace("\\", "/"))
             continue
         direct = pack_root / rel_weight
         found = direct if (direct.is_file() and not direct.is_symlink()) else None

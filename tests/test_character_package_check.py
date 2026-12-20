@@ -377,7 +377,8 @@ def test_error_export_too_large_and_too_many_files(tmp_path: Path) -> None:
     assert "export_too_many_files" in _issue_codes(r_files, "error")
 
 
-def test_warning_manifest_version_missing_and_version_format(tmp_path: Path) -> None:
+def test_missing_manifest_version_is_silent_and_version_format_warns(tmp_path: Path) -> None:
+    # The export writes manifest_version 2.0 itself, so a missing one needs no notice.
     chars_dir = tmp_path / "characters"
     pack_dir = _make_clean_pack(
         chars_dir,
@@ -387,9 +388,31 @@ def test_warning_manifest_version_missing_and_version_format(tmp_path: Path) -> 
     report = check_character_package_sync(1, _dummy_profile(), pack_dir, chars_dir).to_dict()
     assert report["ok"] is True
     assert report["errors"] == 0
-    codes = _issue_codes(report, "warning")
-    assert "manifest_version_missing" in codes
-    assert "version_format" in codes
+    assert set(_issue_codes(report, "warning")) == {"version_format"}
+
+
+def test_weights_outside_the_pack_only_warn(tmp_path: Path) -> None:
+    # Weights kept in the GPT-SoVITS folder: the export drops those paths and the pack still imports.
+    chars_dir = tmp_path / "characters"
+    pack_dir = _make_clean_pack(
+        chars_dir,
+        create_weights=False,
+        manifest_overrides={"gpt_weights": "C:/GPT-SoVITS/GPT_weights/x.ckpt", "sovits_weights": "../shared/x.pth"},
+    )
+    report = check_character_package_sync(1, _dummy_profile(), pack_dir, chars_dir).to_dict()
+    assert report["ok"] is True, report
+    outside = [i for i in report["issues"] if i["code"] == "weight_outside_pack"]
+    assert [i["severity"] for i in outside] == ["warning", "warning"]
+    assert all("对方需要自己配置" in i["message"] for i in outside)
+
+
+def test_encoded_traversal_weight_path_is_still_an_error(tmp_path: Path) -> None:
+    # The export keeps this value as written (it has no literal ".." part), so it must not pass as "outside".
+    chars_dir = tmp_path / "characters"
+    pack_dir = _make_clean_pack(chars_dir, manifest_overrides={"gpt_weights": "%2e%2e/%2e%2e/gpt.ckpt"})
+    report = check_character_package_sync(1, _dummy_profile(), pack_dir, chars_dir).to_dict()
+    assert report["ok"] is False
+    assert "pack_path_escape" in _issue_codes(report, "error")
 
 
 def test_warning_default_emotion_not_in_emotions(tmp_path: Path) -> None:
@@ -529,7 +552,7 @@ async def test_export_blocks_errors_with_422_and_allows_warnings_with_200(
         create_weights=False,
         audio_duration=4.0,
     )
-    # 2. Pack with warnings only (no weights -> text-only, invalid behavior.json, missing manifest_version)
+    # 2. Pack with warnings only (no weights -> text-only, invalid behavior.json)
     warn_pack = _make_clean_pack(
         chars_dir,
         "warn_pack",
