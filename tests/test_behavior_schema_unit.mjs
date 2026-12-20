@@ -222,15 +222,15 @@ test('validateBehaviorDraft rejects non-objects and single-choice story events',
   });
 
   const singleChoice = validateBehaviorDraft({
-    story_events: [{ id: 'ev_1', title: '告白', choices: ['答应'] }],
+    story_events: [{ id: 'ev_1', title: '告白', prompt_hint: '轻声回应', choices: ['答应'] }],
   });
   assert.equal(singleChoice.ok, false);
   assert.match(singleChoice.error, /告白/);
 
   const valid = validateBehaviorDraft({
     story_events: [
-      { id: 'ev_1', choices: [] },
-      { id: 'ev_2', choices: ['A', 'B'] },
+      { id: 'ev_1', title: '无选项事件', prompt_hint: '自由发挥', choices: [] },
+      { id: 'ev_2', title: '双选项事件', prompt_hint: '给出分支', choices: ['A', 'B'] },
     ],
   });
   assert.equal(valid.ok, true);

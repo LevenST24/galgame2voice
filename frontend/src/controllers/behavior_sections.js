@@ -5,13 +5,12 @@
  */
 import {
   BEHAVIOR_EMOTION_OPTIONS,
-  formatStoryEventChoices,
   formatTagList,
   nextUniqueId,
-  parseStoryEventChoices,
   parseTagList,
   toInt,
 } from './behavior_schema.js';
+export { renderStoryEventsSection } from './story_events_editor.js';
 
 /**
  * @typedef {{
@@ -448,135 +447,6 @@ export function renderEasterEggsSection(config, h) {
       makeNumberInput(egg.bonus_delta ?? 0, {
         min: 0, max: 20, 'data-rule-field': 'bonus_delta',
       }, (raw) => { egg.bonus_delta = toInt(raw, egg.bonus_delta ?? 0); }),
-    ));
-    list.appendChild(card);
-  });
-  section.appendChild(list);
-  return section;
-}
-
-/**
- * @param {Record<string, any>} config
- * @param {ReturnType<typeof createBehaviorFormHelpers>} h
- */
-export function renderStoryEventsSection(config, h) {
-  const { doc, isDisabled, onDirty, onRerender, makeField, makeTextInput, makeNumberInput, makeTextarea, makeCheckbox, renderSectionHeader } = h;
-  const section = doc.createElement('section');
-  section.className = 'memory-layer-group';
-  section.appendChild(renderSectionHeader(
-    '剧情事件',
-    config.story_events.length,
-    'add-event',
-    '+ 添加事件',
-    () => {
-      config.story_events.push({
-        id: nextUniqueId(config.story_events, 'event'),
-        title: '',
-        min_level: 1,
-        keywords: [],
-        scene: null,
-        prompt_hint: '',
-        choices: [],
-        once: true,
-      });
-    },
-  ));
-
-  if (!config.story_events.length) {
-    const empty = doc.createElement('p');
-    empty.className = 'memory-panel-note';
-    empty.textContent = '暂无剧情事件配置。';
-    section.appendChild(empty);
-    return section;
-  }
-
-  const list = doc.createElement('div');
-  list.className = 'memory-list';
-  config.story_events.forEach((ev, idx) => {
-    const card = doc.createElement('div');
-    card.className = 'rel-card';
-    card.setAttribute('data-behavior-rule', 'event');
-    card.setAttribute('data-index', String(idx));
-
-    const head = doc.createElement('div');
-    head.className = 'rel-head';
-    const badge = doc.createElement('span');
-    badge.className = 'rel-lv';
-    badge.textContent = ev.id || `event_${idx + 1}`;
-    const delBtn = doc.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'memory-del';
-    delBtn.textContent = '删除';
-    delBtn.disabled = isDisabled();
-    delBtn.setAttribute('data-behavior-action', 'remove-event');
-    delBtn.setAttribute('data-index', String(idx));
-    delBtn.addEventListener('click', () => {
-      if (isDisabled()) return;
-      onDirty();
-      config.story_events.splice(idx, 1);
-      onRerender();
-    });
-    head.append(badge, delBtn);
-    card.appendChild(head);
-
-    const topRow = doc.createElement('div');
-    topRow.className = 'field-row-2';
-    topRow.appendChild(makeField(
-      '事件标题',
-      makeTextInput(ev.title || '', {
-        placeholder: '例如：雨夜谈心',
-        'data-rule-field': 'title',
-      }, (val) => { ev.title = val; }),
-    ));
-    topRow.appendChild(makeField(
-      '最低好感等级 (1~5)',
-      makeNumberInput(ev.min_level ?? 1, {
-        min: 1, max: 5, 'data-rule-field': 'min_level',
-      }, (raw) => { ev.min_level = toInt(raw, ev.min_level ?? 1); }),
-    ));
-    card.appendChild(topRow);
-
-    const condRow = doc.createElement('div');
-    condRow.className = 'field-row-2';
-    condRow.appendChild(makeField(
-      '触发关键词（可选，用 、 或 , 分隔）',
-      makeTextInput(formatTagList(ev.keywords), {
-        placeholder: '如：下雨、雨伞',
-        'data-rule-field': 'keywords',
-      }, (val) => { ev.keywords = parseTagList(val); }),
-    ));
-    condRow.appendChild(makeField(
-      '限定场景（可选）',
-      makeTextInput(ev.scene || '', {
-        placeholder: '如：cafe/park',
-        'data-rule-field': 'scene',
-      }, (val) => { ev.scene = val.trim() || null; }),
-    ));
-    card.appendChild(condRow);
-
-    card.appendChild(makeField(
-      '剧情导演提示 (prompt_hint)',
-      makeTextarea(ev.prompt_hint || '', {
-        rows: 2,
-        placeholder: '触发时注入给大模型的剧情引导说明…',
-        'data-rule-field': 'prompt_hint',
-      }, (val) => { ev.prompt_hint = val; }),
-    ));
-
-    card.appendChild(makeField(
-      '触发后玩家选项（逗号或顿号分隔，2~4 项）',
-      makeTextInput(formatStoryEventChoices(ev.choices), {
-        placeholder: '如：留在海边吹风、去咖啡馆躲雨',
-        'data-rule-field': 'choices',
-      }, (val) => { ev.choices = parseStoryEventChoices(val); }),
-    ));
-
-    card.appendChild(makeCheckbox(
-      ev.once !== false,
-      '仅触发一次（once）',
-      'data-rule-field',
-      'once',
-      (checked) => { ev.once = checked; },
     ));
     list.appendChild(card);
   });
