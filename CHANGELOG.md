@@ -5,17 +5,19 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.12.0] - 2026-12-20
 ### Added
-- README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口。
-- 新增内置文字角色「澄川 栞」（固定标识 `builtin_shiori`，复用离线体验立绘与海边黄昏背景）：配好对话模型后即可直接和她文字聊天，不需要语音引擎或导入角色包；角色列表和舞台会标明「内置 · 文字角色」，她不会自动成为默认角色或被自动绑定，也不会发起语音合成请求、弹出语音失败提示或显示补语音按钮，且支持备份导出再导入后保留绑定；内置角色不可删除或作为角色包导出。
-- 离线演示结束栏新增「和栞继续聊天」（共四个按钮，窄屏 390 px 竖屏也可完整排布不溢出），首页示例卡标明「澄川 栞 · 内置文字角色」并新增「和栞聊天」入口：未配置对话模型时引导打开对话模型设置，已配置时新建独立会话直接进入和栞的文字聊天，与离线演示记录和收藏保持隔离。
+- README 顶部新增[官方网站](https://levenst.tech/demos/g2v/)、[在线体验有声对话](https://levenst.tech/demos/g2v/#stage-sec)和[下载最新版](https://github.com/LevenST24/galgame2voice/releases/latest)入口（`#1664`）。
+- 新增内置文字角色「澄川 栞」（固定标识 `builtin_shiori`，复用离线体验立绘与海边黄昏背景）：配好对话模型后即可直接和她文字聊天，不需要语音引擎或导入角色包；角色列表和舞台会标明「内置 · 文字角色」，她不会自动成为默认角色或被自动绑定，也不会发起语音合成请求、弹出语音失败提示或显示补语音按钮，且支持备份导出再导入后保留绑定；内置角色不可删除或作为角色包导出（`#1669`）。
+- 离线演示结束栏新增「和栞继续聊天」（共四个按钮，窄屏 390 px 竖屏也可完整排布不溢出），首页示例卡标明「澄川 栞 · 内置文字角色」并新增「和栞聊天」入口：未配置对话模型时引导打开对话模型设置，已配置时新建独立会话直接进入和栞的文字聊天，与离线演示记录和收藏保持隔离（`#1669`）。
 
 ### Changed
-- 介绍网页的对话演示改为 Galgame 风格的选项式演示：不再做成像能自由输入的输入框，澄川栞说完开场白后给出 2–3 个选项，点选或按数字键 1–4 选择后播放对应的预录日语配音和表情立绘，走到结尾可以回到开头；保留静音切换、单句重播和按顺序回看记录，去掉了「自动」按钮。
-- 首页首次使用页现在明确说明配好一个对话模型即可开始聊天，并将「连接语音引擎」「选一个角色」标为可选（之后再配也行），不再让新用户误以为三步全部完成才能使用。
+- 介绍网页的对话演示改为 Galgame 风格的选项式演示：不再做成像能自由输入的输入框，澄川栞说完开场白后给出 2–3 个选项，点选或按数字键 1–4 选择后播放对应的预录日语配音和表情立绘，走到结尾可以回到开头；保留静音切换、单句重播和按顺序回看记录，去掉了「自动」按钮（`#1666`）。
+- 首页首次使用页现在明确说明配好一个对话模型即可开始聊天，并将「连接语音引擎」「选一个角色」标为可选（之后再配也行），不再让新用户误以为三步全部完成才能使用（`#1665`）。
 
 ### Fixed
-- 修正离线演示中澄川栞的左下角头像裁剪。现在能看到完整表情和肩膀，舞台中央的立绘位置和大小保持不变。
+- 修正离线演示中澄川栞的左下角头像裁剪。现在能看到完整表情和肩膀，舞台中央的立绘位置和大小保持不变（`#1668`）。
 
 ## [3.11.2] - 2026-12-20
 ### Added
@@ -780,7 +782,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.11.2...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.12.0...HEAD
+[3.12.0]: https://github.com/LevenST24/galgame2voice/compare/v3.11.2...v3.12.0
 [3.11.2]: https://github.com/LevenST24/galgame2voice/compare/v3.11.1...v3.11.2
 [3.11.1]: https://github.com/LevenST24/galgame2voice/compare/v3.11.0...v3.11.1
 [3.11.0]: https://github.com/LevenST24/galgame2voice/compare/v3.10.0...v3.11.0
