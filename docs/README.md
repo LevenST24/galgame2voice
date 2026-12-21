@@ -5,6 +5,7 @@
 - [简明使用说明](../使用说明.md)：启动入口与本地文件夹用途。
 - [Windows 便携版](WINDOWS_PORTABLE.md)：安装、更新、备份和故障排查。
 - [项目 README](../README.md)：功能、源码安装与角色包格式。
+- [角色创作指南](guides/character-creation.md)：带截图，从新建角色、配语音权重、试听、写剧情事件，到导出分享和导入。
 - [角色行为包创作指南](guides/character-behavior-pack.md)：`behavior.json` 字段规范、校验限制与打包示例。
 - [安全说明](../SECURITY.md)：鉴权、凭据与网络访问边界。
 - [更新记录](../CHANGELOG.md)。
