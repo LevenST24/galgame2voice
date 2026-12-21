@@ -314,7 +314,11 @@ class GptSovitsModelSwitchMixin:
                 self.active_profile = None
             raise
         except Exception as exc:
-            logger.error("Exception during voice profile switch to '%s': %s. Rolling back...", spec.name, exc, exc_info=True)
+            if isinstance(exc, httpx.ConnectError):
+                # The engine is simply not running; a traceback would only hide other log lines.
+                logger.warning("Voice profile switch to '%s' skipped: the engine is not reachable (%s)", spec.name, exc)
+            else:
+                logger.error("Exception during voice profile switch to '%s': %s. Rolling back...", spec.name, exc, exc_info=True)
             if generation != self._endpoint_generation:
                 self._model_state_uncertain = True
                 self.active_profile = None

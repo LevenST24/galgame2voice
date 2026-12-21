@@ -6,7 +6,6 @@ import { showToast } from '../ui.js';
 import { requestJson } from '../api.js';
 import { isBuiltinCharacter, isUnweightedPackCharacter } from '../adv/shiori_chat.js';
 import { serverMessage } from './voice_catalog.js';
-import { modelFileLabels } from './voice_custom.js';
 
 const SLOTS = Object.freeze([
   { column: 'gpt_weights_path', list: 'gpt_weights', label: 'GPT 权重（.ckpt）', ext: '.ckpt' },
@@ -17,6 +16,22 @@ const SLOTS = Object.freeze([
 const slashed = (path) => String(path || '').trim().replace(/\\/g, '/');
 /** @param {any} path @returns {string} */
 const fileName = (path) => slashed(path).split('/').pop() || '';
+
+/** `file（folder）`: weight folders name the model version, and epochs of both slots look alike. @param {any} path */
+const fileLabel = (path) => {
+  const parts = slashed(path).split('/').filter(Boolean);
+  return parts.length > 1 ? `${parts.at(-1)}（${parts.at(-2)}）` : parts[0] || '';
+};
+
+/**
+ * The model version in a GPT-SoVITS output folder name: `GPT_weights_v2Pro` gives `v2pro`,
+ * the unsuffixed `GPT_weights` gives `v1`, any other folder gives ''.
+ * @param {any} path
+ */
+export function weightVersion(path) {
+  const match = /^(?:gpt|sovits)_weights(?:_(v\w+))?$/i.exec(slashed(path).split('/').at(-2) || '');
+  return match ? (match[1] || 'v1').toLowerCase() : '';
+}
 
 /**
  * Stored paths are relative to the program folder, scanned ones are absolute.
@@ -99,13 +114,15 @@ export function createVoiceWeights(shared, catalog, scanModels) {
     });
     const hint = make('p', 'field-tip');
     hint.setAttribute('role', 'status');
+    const warning = make('p', 'settings-error hidden');
+    warning.setAttribute('role', 'status');
     const save = make('button', 'btn primary', '保存权重');
     save.type = 'button';
     save.addEventListener('click', saveWeights);
-    body.append(row, hint, save);
+    body.append(row, hint, warning, save);
     root.append(summary, body);
     root.addEventListener('toggle', onToggle);
-    ui = { root, summary, selects, hint, save };
+    ui = { root, summary, selects, hint, warning, save };
   }
 
   function onToggle() {
@@ -125,6 +142,11 @@ export function createVoiceWeights(shared, catalog, scanModels) {
 
   function syncSave() {
     const profile = selectedProfile();
+    // The engine loads most mixed pairs without an error and just sounds wrong.
+    const versions = ui.selects.map((/** @type {any} */ select) => weightVersion(select.value));
+    const mixed = versions.every(Boolean) && versions[0] !== versions[1];
+    ui.warning.textContent = mixed ? `这两个文件来自不同版本的训练（${versions.join(' 和 ')}），声音可能不对，请选同一个版本的。` : '';
+    ui.warning.classList.toggle('hidden', !mixed);
     const complete = ui.selects.every((/** @type {any} */ select) => select.value);
     ui.save.disabled = saving || !profile || !complete || !Object.keys(changes(profile)).length;
   }
@@ -141,7 +163,7 @@ export function createVoiceWeights(shared, catalog, scanModels) {
       revision += 1;
       return;
     }
-    const names = SLOTS.map((slot) => fileName(profile[slot.column]) || '未配置');
+    const names = SLOTS.map((slot) => fileLabel(profile[slot.column]) || '未配置');
     ui.summary.textContent = isUnweightedPackCharacter(profile) ? '语音权重：未配置' : `语音权重：${names.join(' · ')}`;
     if (shownId !== profile.id) {
       shownId = profile.id;
@@ -204,8 +226,8 @@ export function createVoiceWeights(shared, catalog, scanModels) {
     if (!value) add('', files.length ? '（请选择）' : `（没有找到 ${ext} 文件）`);
     // In use but outside the scanned folders, past the list limit, or gone from the disk.
     else if (!files.some((file) => file.path === value)) add(value, `${fileName(value)}（当前配置，未扫描到）`);
-    const labels = modelFileLabels(files);
-    files.forEach((file, i) => add(file.path, labels[i]));
+    const labels = files.map((file) => fileLabel(file.path));
+    files.forEach((file, i) => add(file.path, labels.indexOf(labels[i]) === labels.lastIndexOf(labels[i]) ? labels[i] : file.path));
     select.value = value;
   }
 

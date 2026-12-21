@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { suggestWeight } from '../frontend/src/controllers/voice_weights.js';
+import { suggestWeight, weightVersion } from '../frontend/src/controllers/voice_weights.js';
 import { modelFileLabels } from '../frontend/src/controllers/voice_custom.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
@@ -103,7 +103,7 @@ test('a text-only package gets its weights from the page', async (t) => {
     gpt_weights_path: SCAN.gpt_weights[0].path, sovits_weights_path: SCAN.sovits_weights[1].path,
   }]]);
   assert.deepEqual(h.reloaded, [[2]], 'the stage must stop treating the character as text-only');
-  assert.equal(h.summary(), '语音权重：mine.ckpt · b.pth');
+  assert.equal(h.summary(), '语音权重：mine.ckpt（star） · b.pth（SoVITS_weights）');
   assert.equal(h.save().disabled, true, 'nothing left to save');
   assert.equal(h.dom.sVoiceLightPackNote.classList.contains('hidden'), true);
 });
@@ -159,6 +159,25 @@ test('a catalog refresh keeps an unsaved choice', async (t) => {
   await h.mod.loadSessionVoiceSelect(null, { preserveDraft: true });
   await settle();
   assert.equal(h.sovits().value, SCAN.sovits_weights[1].path);
+});
+
+test('files from different model versions are flagged but still allowed', async (t) => {
+  const v4 = { name: 'k.pth', path: 'D:\\GPT-SoVITS\\SoVITS_weights_v4\\k.pth' };
+  SCAN.sovits_weights.push(v4);
+  t.after(() => { SCAN.sovits_weights.pop(); });
+  const h = await setup(t);
+  await h.pick(2);
+  const warning = () => h.root.children[1].children[2];
+  h.gpt().value = SCAN.gpt_weights[1].path;
+  h.sovits().value = v4.path;
+  h.sovits().dispatchEvent({ type: 'change' });
+  assert.match(warning().textContent, /不同版本的训练（v1 和 v4）/);
+  assert.equal(h.save().disabled, false);
+  h.sovits().value = SCAN.sovits_weights[0].path;
+  h.sovits().dispatchEvent({ type: 'change' });
+  assert.equal(warning().classList.contains('hidden'), true);
+  assert.equal(weightVersion('E:/GPT-SoVITS/GPT_weights_v2ProPlus/a.ckpt'), 'v2proplus');
+  assert.equal(weightVersion('characters/star/a.ckpt'), '', 'a character folder says nothing about the version');
 });
 
 test('the panel save also saves picked weights, but never a mere preselection', async (t) => {
