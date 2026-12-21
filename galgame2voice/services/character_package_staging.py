@@ -16,14 +16,19 @@ from typing import Any
 
 from galgame2voice.config import get_settings
 from galgame2voice.database.session import get_db
-from galgame2voice.schemas.character_manifest import read_manifest_text
+from galgame2voice.schemas.character_manifest import is_manifest_weight_undeclared, read_manifest_text
 from galgame2voice.services.character_archive_extract import _ImportValidationError, _rmtree_force
 from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_identity import (
     DuplicateCharacterId,
+    identity_key,
     owned_package_for_profile,
 )
-from galgame2voice.services.character_manager import CharacterPackage, format_invalid_package_warning
+from galgame2voice.services.character_manager import (
+    CharacterManager,
+    CharacterPackage,
+    format_invalid_package_warning,
+)
 from galgame2voice.services.character_package_clashes import (
     _OWN_VOICE_COLS as _OWN_VOICE_COLS,
     _claim_own_voices as _claim_own_voices,
@@ -36,9 +41,13 @@ from galgame2voice.services.character_package_clashes import (
     _staged_identities as _staged_identities,
 )
 from galgame2voice.services.character_voice_catalog import _move_folder, _resolved_path
-from galgame2voice.utils.path_guard import contains_traversal_payload
+from galgame2voice.utils.path_guard import contains_traversal_payload, is_missing_character_file
 
 _VOICE_FILE_COLUMNS = ("gpt_weights_path", "sovits_weights_path", "ref_audio_path")
+_WEIGHT_FIELD_COLUMNS = (
+    ("gpt_weights", "gpt_weights_path"),
+    ("sovits_weights", "sovits_weights_path"),
+)
 
 logger = logging.getLogger("galgame2voice.services.character_package_staging")
 
@@ -100,28 +109,141 @@ def _safe_relative_package_path(value: str) -> str | None:
     return path.as_posix()
 
 
-def _keep_left_out_files(target: Path, backup: Path, used_elsewhere: set[str], carried: set[Path]) -> None:
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _has_link_component(base: Path, rel: str) -> bool:
+    cur = base
+    for part in Path(rel).parts:
+        cur = cur / part
+        if _is_link_or_junction(cur):
+            return True
+    return False
+
+
+def _regular_package_relative_path(raw_value: Any, folder: Path) -> str | None:
+    """Return a clean relative POSIX path when ``raw_value`` points to a regular file inside ``folder``."""
+    if not isinstance(raw_value, str):
+        return None
+    clean = raw_value.strip().strip("\"'")
+    if not clean:
+        return None
+    candidate = Path(clean)
+    if not candidate.is_absolute():
+        candidate = Path(get_settings().project_root) / candidate
+    try:
+        if _is_link_or_junction(candidate):
+            return None
+        resolved = candidate.resolve()
+        if resolved == folder or not resolved.is_relative_to(folder) or not resolved.is_file():
+            return None
+        rel_path = resolved.relative_to(folder)
+        if _has_link_component(folder, rel_path.as_posix()):
+            return None
+        return rel_path.as_posix()
+    except OSError:
+        return None
+
+
+async def _own_voice_weights_in_folders(
+    folder_names: list[str], chars_dir: Path, char_mgr: Any
+) -> dict[str, dict[str, str]]:
+    """Package-relative regular weight files each folder's own character profile currently uses."""
+    if not folder_names:
+        return {}
+    async with get_db() as conn:
+        cursor = await conn.execute("SELECT * FROM voice_profiles ORDER BY id;")
+        rows = [dict(row) for row in await cursor.fetchall()]
+
+    def _scan() -> dict[str, dict[str, str]]:
+        found: dict[str, dict[str, str]] = {}
+        for folder_name in folder_names:
+            folder = (chars_dir / folder_name).resolve()
+            owner_row = None
+            for row in rows:
+                own = owned_package_for_profile(row, rows, char_mgr)
+                if own is not None and Path(own.folder_path).resolve() == folder:
+                    owner_row = row
+                    break
+            if owner_row is None and (folder_id := _manifest_id_key(folder)) is not None:
+                by_pkg_id = [
+                    row
+                    for row in rows
+                    if row.get("package_id")
+                    and identity_key(str(row["package_id"])) == folder_id
+                    and char_mgr.get_character(str(row.get("name") or "")) is None
+                ]
+                if len(by_pkg_id) == 1:
+                    owner_row = by_pkg_id[0]
+            if owner_row is None:
+                continue
+            weights: dict[str, str] = {}
+            for field_key, col in _WEIGHT_FIELD_COLUMNS:
+                if (rel := _regular_package_relative_path(owner_row.get(col), folder)) is not None:
+                    weights[field_key] = rel
+            if weights:
+                found[folder_name] = weights
+        return found
+
+    return await asyncio.to_thread(_scan)
+
+
+def _profile_missing_voice_weights(pkg: CharacterPackage, profile: Any) -> bool:
+    """True when GPT or SoVITS does not resolve to an existing file after applying undeclared-weight fallback."""
+    missing = CharacterManager._weight_needs_healing
+    for field_key, profile_attr in _WEIGHT_FIELD_COLUMNS:
+        if is_manifest_weight_undeclared(getattr(pkg.manifest, field_key, None)):
+            weight_path = (getattr(profile, profile_attr, "") or "").strip()
+        else:
+            weight_path = pkg.resolve_weight_path(field_key)
+        if missing(weight_path):
+            return True
+    return False
+
+
+def _keep_left_out_files(
+    target: Path,
+    backup: Path,
+    used_elsewhere: set[str],
+    carried: set[Path],
+    own_weights: dict[str, str] | None = None,
+) -> None:
     """Link back from the backup the files the update left out that are still needed.
 
-    That is the weights the new manifest names (an update may skip the large model files) and
-    files other voices use. Links, never moves: the backup must stay whole for a rollback.
-    Files kept only for other voices go into carried, so the character's own voice moves off them.
+    That is the weights the new manifest names (an update may skip the large model files),
+    the character's own configured weights when the new manifest leaves a slot undeclared
+    and both packs share the same manifest id, and files other voices use. Links, never moves:
+    the backup must stay whole for a rollback. Only files kept solely for other voices go into
+    carried, so the character's own voice moves off them.
     """
     try:
         raw = json.loads(read_manifest_text(target / "manifest.json"))
     except (OSError, ValueError):
         raw = None
-    named = set()
+    new_id = _manifest_id_key(target)
+    same_character = new_id is not None and new_id == _manifest_id_key(backup)
+    named: set[str] = set()
+    preserved_own: set[str] = set()
     if isinstance(raw, dict):
         for key in ("gpt_weights", "sovits_weights"):
-            if isinstance(value := raw.get(key), str) and (safe_rel := _safe_relative_package_path(value)):
-                named.add(safe_rel)
+            raw_val = raw.get(key)
+            if not is_manifest_weight_undeclared(raw_val):
+                if isinstance(raw_val, str) and (safe_rel := _safe_relative_package_path(raw_val)):
+                    named.add(safe_rel)
+            elif same_character and own_weights:
+                if isinstance(own_val := own_weights.get(key), str) and (
+                    safe_rel := _safe_relative_package_path(own_val)
+                ):
+                    preserved_own.add(safe_rel)
     root, old_root = target.resolve(), backup.resolve()
-    for rel in named | used_elsewhere:
+    for rel in named | preserved_own | used_elsewhere:
         if _safe_relative_package_path(rel) is None:
             continue
         dest, src = target / rel, backup / rel
         try:
+            if _has_link_component(backup, rel):
+                continue
             dest_path, src_path = dest.resolve(), src.resolve()
             if not dest_path.is_relative_to(root) or not src_path.is_relative_to(old_root):
                 continue
@@ -139,7 +261,7 @@ def _keep_left_out_files(target: Path, backup: Path, used_elsewhere: set[str], c
         except OSError as exc:
             logger.warning("更新角色包时没能保留旧文件 %s：%s", rel, exc)
             continue
-        if rel not in named:
+        if rel not in named and rel not in preserved_own:
             carried.add(dest_path)
 
 
@@ -151,6 +273,7 @@ def _place_packages(
     backups: list[tuple[Path, Path]],
     used_elsewhere: dict[str, set[str]],
     carried: set[Path],
+    own_weights: dict[str, dict[str, str]] | None = None,
 ) -> None:
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     for folder_name, src_dir in staged:
@@ -159,7 +282,13 @@ def _place_packages(
         _move_folder(src_dir, target)
         placed.append(target)
         if backup is not None:
-            _keep_left_out_files(target, backup, used_elsewhere.get(folder_name, set()), carried)
+            _keep_left_out_files(
+                target,
+                backup,
+                used_elsewhere.get(folder_name, set()),
+                carried,
+                (own_weights or {}).get(folder_name),
+            )
 
 
 def _retire_other_folders(
@@ -173,21 +302,7 @@ def _retire_other_folders(
 
 def _missing_character_audio(path: str) -> bool:
     """A reference that lived under characters/ and is no longer there."""
-    raw = path.strip().strip("\"'")
-    if not raw:
-        return False
-    settings = get_settings()
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = settings.project_root / candidate
-    try:
-        resolved = candidate.resolve()
-        root = settings.characters_dir.resolve()
-    except OSError:
-        return False
-    if resolved != root and not resolved.is_relative_to(root):
-        return False
-    return not resolved.is_file()
+    return is_missing_character_file(path, settings=get_settings())
 
 
 def _target_installed_folders(staged: list[tuple[str, Path]], chars_dir: Path) -> list[tuple[str, Path]]:

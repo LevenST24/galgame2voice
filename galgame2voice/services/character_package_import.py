@@ -82,7 +82,9 @@ from galgame2voice.services.character_package_staging import (
     _manifest_id_key as _manifest_id_key,
     _missing_character_audio as _missing_character_audio,
     _own_voice_clashes as _own_voice_clashes,
+    _own_voice_weights_in_folders as _own_voice_weights_in_folders,
     _place_packages as _place_packages,
+    _profile_missing_voice_weights as _profile_missing_voice_weights,
     _rename_own_voices as _rename_own_voices,
     _restore_own_voices as _restore_own_voices,
     _retire_other_folders as _retire_other_folders,
@@ -114,10 +116,13 @@ def _package_missing_voice_weights(pkg: CharacterPackage) -> bool:
     return missing(pkg.resolve_weight_path("gpt_weights")) or missing(pkg.resolve_weight_path("sovits_weights"))
 
 
-def _package_import_meta(pkg: CharacterPackage) -> tuple[bool, bool]:
+def _package_import_meta(pkg: CharacterPackage, profile: Any = None) -> tuple[bool, bool]:
     """Returns (missing_voice_weights, has_behavior) for an imported character package."""
+    missing_weights = _package_missing_voice_weights(pkg)
+    if missing_weights and profile is not None:
+        missing_weights = _profile_missing_voice_weights(pkg, profile)
     return (
-        _package_missing_voice_weights(pkg),
+        missing_weights,
         (pkg.folder / BEHAVIOR_FILENAME).is_file(),
     )
 
@@ -368,8 +373,17 @@ async def import_character_archive_file(
                         _retire_other_folders, [folder for _display, folder in occupants], chars_dir, backup_root, backups
                     )
                 used_elsewhere = await _files_other_voices_use(existing, chars_dir, char_mgr)
+                own_weights = await _own_voice_weights_in_folders(existing, chars_dir, char_mgr)
                 await asyncio.to_thread(
-                    _place_packages, staged, chars_dir, backup_root, placed, backups, used_elsewhere, carried
+                    _place_packages,
+                    staged,
+                    chars_dir,
+                    backup_root,
+                    placed,
+                    backups,
+                    used_elsewhere,
+                    carried,
+                    own_weights,
                 )
             except BaseException as exc:
                 await await_protected(_undo())
@@ -400,32 +414,38 @@ async def import_character_archive_file(
                             )
                         if same_name == "replace" and any(c["profile_id"] == prof.id for c in clashes):
                             d = await asyncio.to_thread(CharacterManager._resolve_package_profile_defaults, pkg)
-                            await update_voice_profile(
-                                conn,
-                                prof.id,
-                                VoiceProfileUpdate(
-                                    name=pkg.name,
-                                    description=pkg.manifest.description,
-                                    gpt_weights_path=d["gpt_weights"],
-                                    sovits_weights_path=d["sovits_weights"],
-                                    ref_audio_path=d["ref_audio_str"],
-                                    prompt_text=d["prompt_text"],
-                                    prompt_lang=d["prompt_lang"],
-                                    text_lang="ja",
-                                    system_prompt=d["system_prompt"],
-                                ),
+                            prof = (
+                                await update_voice_profile(
+                                    conn,
+                                    prof.id,
+                                    VoiceProfileUpdate(
+                                        name=pkg.name,
+                                        description=pkg.manifest.description,
+                                        gpt_weights_path=d["gpt_weights"],
+                                        sovits_weights_path=d["sovits_weights"],
+                                        ref_audio_path=d["ref_audio_str"],
+                                        prompt_text=d["prompt_text"],
+                                        prompt_lang=d["prompt_lang"],
+                                        text_lang="ja",
+                                        system_prompt=d["system_prompt"],
+                                    ),
+                                )
+                                or prof
                             )
                         elif pkg.name in retired_names and _missing_character_audio(prof.ref_audio_path or ""):
                             # 旧文件夹已经备份走了，原来的参考音还指着那边。换成新包里的。
                             d = await asyncio.to_thread(CharacterManager._resolve_package_profile_defaults, pkg)
-                            await update_voice_profile(
-                                conn,
-                                prof.id,
-                                VoiceProfileUpdate(
-                                    ref_audio_path=d["ref_audio_str"],
-                                    prompt_text=d["prompt_text"],
-                                    prompt_lang=d["prompt_lang"],
-                                ),
+                            prof = (
+                                await update_voice_profile(
+                                    conn,
+                                    prof.id,
+                                    VoiceProfileUpdate(
+                                        ref_audio_path=d["ref_audio_str"],
+                                        prompt_text=d["prompt_text"],
+                                        prompt_lang=d["prompt_lang"],
+                                    ),
+                                )
+                                or prof
                             )
                         # Old files kept only for a custom voice must not hold the character on its old model.
                         stale = [
@@ -445,8 +465,13 @@ async def import_character_archive_file(
                             }
                             if "ref_audio_path" in stale:
                                 stale += ["prompt_text", "prompt_lang"]
-                            await update_voice_profile(conn, prof.id, VoiceProfileUpdate(**{k: fresh[k] for k in stale}))
-                        missing_weights, has_behavior = await asyncio.to_thread(_package_import_meta, pkg)
+                            prof = (
+                                await update_voice_profile(
+                                    conn, prof.id, VoiceProfileUpdate(**{k: fresh[k] for k in stale})
+                                )
+                                or prof
+                            )
+                        missing_weights, has_behavior = await asyncio.to_thread(_package_import_meta, pkg, prof)
                         imported_items.append(
                             {
                                 "name": pkg.name,
@@ -529,7 +554,8 @@ _STAGING_EXPORTS = frozenset(
         "_OWN_VOICE_COLS", "_VOICE_FILE_COLUMNS", "_backup_installed_folder", "_claim_own_voices",
         "_clear_for_restore", "_display_name_occupants", "_files_other_voices_use", "_keep_left_out_files",
         "_manifest_display_name", "_manifest_id_key", "_missing_character_audio", "_own_voice_clashes",
-        "_place_packages", "_rename_own_voices", "_restore_own_voices", "_retire_other_folders",
+        "_own_voice_weights_in_folders", "_place_packages", "_profile_missing_voice_weights",
+        "_rename_own_voices", "_restore_own_voices", "_retire_other_folders",
         "_rollback_and_rescan", "_safe_relative_package_path", "_staged_identities",
         "_target_installed_folders", "_validate_placed_packages",
     }
