@@ -13,6 +13,7 @@ from urllib.parse import quote
 from galgame2voice.schemas.character_manifest import (
     CHARACTER_IDENTITY_MAX_LENGTH,
     clean_character_work,
+    is_manifest_weight_undeclared,
     read_manifest_text,
 )
 from galgame2voice.services.character_package import _match_path_ignoring_case
@@ -155,9 +156,7 @@ def resolve_pack_weight(
     """
     pack_root_resolved = pack_root.resolve() if pack_root is not None else None
     raw_manifest_val = raw_manifest.get(field_key)
-    manifest_undeclared = raw_manifest_val is None or (
-        isinstance(raw_manifest_val, str) and not raw_manifest_val.strip()
-    )
+    manifest_undeclared = is_manifest_weight_undeclared(raw_manifest_val)
 
     if not manifest_undeclared:
         if not isinstance(raw_manifest_val, str):

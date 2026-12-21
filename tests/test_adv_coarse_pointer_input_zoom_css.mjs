@@ -122,7 +122,7 @@ test('reply box and its send/mic buttons stay above the quick menu on portrait a
 });
 
 test('settings and token fields reach 16px on touch screens, check boxes and sliders untouched', () => {
-  const field = s => s.startsWith(":is(#globalModal, #sessionModal, #tokenModal) :is(input:not(");
+  const field = s => s.startsWith(":is([id$=Modal], #_) :is(input:not(");
   const touch = coarse(field);
   assert.equal(touch['font-size'], '16px');
   const rule = [...coarseCss.matchAll(/([^{}]+)\{[^{}]*font-size:\s*16px/g)].map(m => m[1]).find(s => field(s.trim()));

@@ -107,7 +107,7 @@ test('import retries with the choice and says the own voice was renamed', async 
 test('ownVoiceClashModal uses dark modal styles and a bordered replace button', () => {
   const rd = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.match(rd('../frontend/index.html'), /class="btn (?:ghost|secondary)"[^>]*id="ownVoiceClashReplace"/);
-  assert.match(rd('../frontend/src/interface.css'), /#ownVoiceClashModal[^}]*\.modal\s*\{/);
-  assert.match(rd('../frontend/src/interface.css'), /#ownVoiceClashModal[^}]*\.btn\.ghost/);
+  assert.match(rd('../frontend/src/interface.css'), /(?:#ownVoiceClashModal|\[id\$=Modal\])[^}]*\.modal\s*\{/);
+  assert.match(rd('../frontend/src/interface.css'), /(?:#ownVoiceClashModal|\[id\$=Modal\])[^}]*\.btn\.ghost/);
   assert.match(rd('../frontend/src/adv/app.css'), /#ownVoiceClashModal:not\(\[hidden\]\)/);
 });
