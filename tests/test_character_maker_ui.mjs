@@ -473,7 +473,7 @@ test('step 3 per-row audio probes complete independently out of order and still 
 });
 
 test('step 3 uses a 7-emotion dropdown, disables already-chosen options, caps at 7, and re-enables on remove', (t) => {
-  const { toggleBtn, panel } = setupMaker(t);
+  const { doc, toggleBtn, panel } = setupMaker(t);
   toggleBtn.click();
   fillStep1(panel);
   findButtonByText(panel, '下一步').click();
@@ -516,10 +516,19 @@ test('step 3 uses a 7-emotion dropdown, disables already-chosen options, caps at
   assert.equal(findAllByTag(sel1b, 'option').find((o) => o.value === 'gentle').disabled, true);
   assert.equal(findAllByTag(sel1b, 'option').find((o) => o.value === 'happy').disabled, false);
 
-  // Change row 1 from happy -> shy: happy becomes enabled in row 0, shy becomes disabled
+  // Change row 1 from happy -> shy: happy becomes enabled in row 0, shy becomes disabled,
+  // and focus is restored to the newly rendered row 1 dropdown so keyboard arrows keep working.
+  sel1b.focus();
+  assert.equal(doc.activeElement, sel1b);
   sel1b.value = 'shy';
   sel1b.dispatchEvent({ type: 'change' });
   const sel0c = findByAttr(panel, 'data-maker-emo-name', '0');
+  const sel1c = findByAttr(panel, 'data-maker-emo-name', '1');
+  assert.ok(sel1c !== sel1b, 're-render creates a new select element');
+  assert.ok(
+    doc.activeElement === sel1c,
+    `focus must move to the newly rendered row 1 emotion select (got ${doc.activeElement?.getAttribute?.('data-maker-emo-name') ?? doc.activeElement?.tagName})`,
+  );
   assert.equal(findAllByTag(sel0c, 'option').find((o) => o.value === 'happy').disabled, false);
   assert.equal(findAllByTag(sel0c, 'option').find((o) => o.value === 'shy').disabled, true);
 

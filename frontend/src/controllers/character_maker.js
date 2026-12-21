@@ -432,7 +432,7 @@ export function createCharacterMaker(options) {
       card.setAttribute('data-maker-emo-row', String(idx));
 
       const head = style(makeEl(doc, 'div'), { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' });
-      const defLabel = style(makeEl(doc, 'label'), { display: 'inline-flex', alignItems: 'center', gap: '4px' });
+      const defLabel = style(makeEl(doc, 'label'), { display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: '0', whiteSpace: 'nowrap' });
       const radio = makeEl(doc, 'input');
       radio.type = 'radio';
       radio.name = 'makerDefaultEmotion';
@@ -446,7 +446,7 @@ export function createCharacterMaker(options) {
           .filter((_, otherIdx) => otherIdx !== idx)
           .map((other) => other.name.trim()),
       );
-      const nameSel = style(makeEl(doc, 'select'), { flex: '1 1 120px' });
+      const nameSel = style(makeEl(doc, 'select'), { flex: '1 1 120px', width: 'auto', minWidth: '0' });
       nameSel.setAttribute('data-maker-emo-name', String(idx));
       for (const [code, label] of WIZARD_EMOTION_OPTIONS) {
         const opt = makeEl(doc, 'option', '', label);
@@ -464,9 +464,10 @@ export function createCharacterMaker(options) {
         }
         row.name = nextVal;
         render();
+        panel?.querySelector?.(`[data-maker-emo-name="${idx}"]`)?.focus?.();
       });
 
-      const langSel = makeEl(doc, 'select');
+      const langSel = style(makeEl(doc, 'select'), { flex: '0 1 120px', width: 'auto', minWidth: '0' });
       langSel.setAttribute('data-maker-emo-lang', String(idx));
       for (const [val, text] of LANG_OPTIONS) {
         const opt = makeEl(doc, 'option', '', text);
@@ -478,7 +479,7 @@ export function createCharacterMaker(options) {
 
       head.append(defLabel, nameSel, langSel);
       if (draft.emotions.length > 1) {
-        const delBtn = makeEl(doc, 'button', 'btn ghost danger', '删除');
+        const delBtn = style(makeEl(doc, 'button', 'btn ghost danger', '删除'), { flexShrink: '0' });
         delBtn.type = 'button';
         delBtn.setAttribute('data-maker-emo-remove', String(idx));
         delBtn.addEventListener('click', () => {
