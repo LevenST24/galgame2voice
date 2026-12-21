@@ -556,6 +556,25 @@ def resolve_weight_file_path(path: str) -> str:
     return raw
 
 
+def is_missing_character_file(path: str, *, settings: Any | None = None) -> bool:
+    """A reference that lived under characters/ and is no longer there."""
+    raw = path.strip().strip("\"'")
+    if not raw:
+        return False
+    cfg = settings if settings is not None else get_settings()
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = cfg.project_root / candidate
+    try:
+        resolved = candidate.resolve()
+        root = cfg.characters_dir.resolve()
+    except OSError:
+        return False
+    if resolved != root and not resolved.is_relative_to(root):
+        return False
+    return not resolved.is_file()
+
+
 def to_project_relative_path(path: str | Path) -> str:
     """
     Normalizes a path for storage so voice profiles stay portable across machines:
@@ -590,5 +609,6 @@ __all__ = [
     "resolve_existing_audio_path",
     "resolve_explicit_audio_path",
     "resolve_weight_file_path",
+    "is_missing_character_file",
     "to_project_relative_path",
 ]
