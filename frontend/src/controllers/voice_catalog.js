@@ -9,6 +9,7 @@ import {
   formatCharacterOptionLabel,
   isBuiltinCharacter,
   isTextOnlyCharacter,
+  isUnweightedPackCharacter,
 } from '../adv/shiori_chat.js';
 
 export const FIRST_USE_VOICE_HINT =
@@ -141,9 +142,11 @@ export function createVoiceCatalog(shared) {
     if (dom.sVoiceActive) {
       dom.sVoiceActive.textContent = isBuiltinCharacter(bound)
         ? `当前角色：${bound.name}（内置 · 文字角色，不含语音）`
-        : active
-          ? `当前加载：${active.name}`
-          : (!userProfiles.length && !session?.settings?.voiceProfileId ? FIRST_USE_VOICE_HINT : '');
+        : isUnweightedPackCharacter(bound)
+          ? `当前角色：${bound.name} · 文字角色（未配置语音权重）`
+          : active && !isUnweightedPackCharacter(active)
+            ? `当前加载：${active.name}`
+            : (!userProfiles.length && !session?.settings?.voiceProfileId ? FIRST_USE_VOICE_HINT : '');
     }
     if (dom.sVoiceImport) {
       dom.sVoiceImport.classList.toggle('primary', !userProfiles.length);

@@ -20,7 +20,7 @@ import {
   renderStoryValidationBadge, updateStoryValidationBadge,
 } from './story_events_editor.js';
 import { createStoryPreviewController } from './story_events_preview.js';
-import { parseContentDispositionFilename, renderExportPackPrompt, safePackFilename } from './behavior_pack_export.js';
+import { parseContentDispositionFilename, renderExportPackPrompt, renderLightPackOption, safePackFilename } from './behavior_pack_export.js';
 import { createPackCheckController, renderPackCheckPanel } from './pack_check.js';
 
 export {
@@ -564,6 +564,13 @@ export function createBehaviorSettings({
     if (storyValidationBadgeEl) actions.append(storyValidationBadgeEl);
     actions.append(resetBtn, exportBtn, checkPackBtn, exportPackBtn, importBtn, importInput);
     container.appendChild(actions);
+    if (!isBuiltin && loadedCharacterId !== null) {
+      container.appendChild(renderLightPackOption(doc, {
+        checked: packCheck.isLightPack(),
+        disabled: busy,
+        onChange: (next) => packCheck.setLightPack(next),
+      }));
+    }
     if (exportPackPromptOpen && !busy) {
       container.appendChild(renderExportPackPrompt(doc, {
         writable,
@@ -593,7 +600,7 @@ export function createBehaviorSettings({
     busy = false;
     errorText = '';
     storyPreview.reset();
-    packCheck.clearResult();
+    packCheck.resetForLoad();
     validationWarning = null;
 
     if (charId === null) {

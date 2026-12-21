@@ -72,12 +72,14 @@ export function normalizePackCheckReport(raw, { unsavedExcluded = false } = {}) 
  *   requestJson: (url: string, init?: RequestInit) => Promise<any>,
  *   signal?: AbortSignal,
  *   unsavedExcluded?: boolean,
+ *   includeWeights?: boolean,
  * }} options
  * @returns {Promise<PackCheckReport>}
  */
-export async function fetchPackCheck(characterId, { requestJson, signal, unsavedExcluded = false }) {
+export async function fetchPackCheck(characterId, { requestJson, signal, unsavedExcluded = false, includeWeights = true }) {
+  const qs = includeWeights ? '' : '?include_weights=false';
   const data = await requestJson(
-    `/api/characters/${encodeURIComponent(String(characterId))}/check`,
+    `/api/characters/${encodeURIComponent(String(characterId))}/check${qs}`,
     { signal },
   );
   return normalizePackCheckReport(data, { unsavedExcluded });
@@ -91,18 +93,20 @@ export async function fetchPackCheck(characterId, { requestJson, signal, unsaved
  *   fetchImpl: typeof fetch,
  *   fallbackName: string,
  *   signal?: AbortSignal,
+ *   includeWeights?: boolean,
  * }} options
  * @returns {Promise<{ ok: true, filename: string } | { ok: false, message: string, issues?: PackCheckIssue[] }>}
  */
-export async function downloadCharacterPack(characterId, { doc, fetchImpl, fallbackName, signal }) {
+export async function downloadCharacterPack(characterId, { doc, fetchImpl, fallbackName, signal, includeWeights = true }) {
   try {
     const headers = new Headers();
     const token = getConsoleToken();
     if (token && isUsableConsoleToken(token)) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+    const qs = includeWeights ? '' : '?include_weights=false';
     const response = await fetchImpl(
-      `/api/characters/${encodeURIComponent(String(characterId))}/export`,
+      `/api/characters/${encodeURIComponent(String(characterId))}/export${qs}`,
       { method: 'GET', headers, signal },
     );
     if (!response.ok) {
@@ -251,6 +255,7 @@ export function renderPackCheckPanel(doc, report) {
 export function createPackCheckController(deps) {
   let checking = false;
   let exporting = false;
+  let lightPack = false;
   /** @type {PackCheckReport | null} */
   let result = null;
 
@@ -272,7 +277,11 @@ export function createPackCheckController(deps) {
     const controller = new AbortController();
     deps.setController(controller);
     try {
-      const report = await fetchPackCheck(targetId, { requestJson: deps.requestJson, signal: controller.signal });
+      const report = await fetchPackCheck(targetId, {
+        requestJson: deps.requestJson,
+        signal: controller.signal,
+        includeWeights: !lightPack,
+      });
       if (isStale(gen, controller)) return;
       result = report;
     } catch (err) {
@@ -310,6 +319,7 @@ export function createPackCheckController(deps) {
         requestJson: deps.requestJson,
         signal: controller.signal,
         unsavedExcluded,
+        includeWeights: !lightPack,
       });
       if (isStale(gen, controller)) return;
       result = report;
@@ -325,6 +335,7 @@ export function createPackCheckController(deps) {
         fetchImpl: deps.fetchImpl,
         fallbackName,
         signal: controller.signal,
+        includeWeights: !lightPack,
       });
       if (isStale(gen, controller)) return;
       if (!dl.ok) {
@@ -356,8 +367,15 @@ export function createPackCheckController(deps) {
     isChecking: () => checking,
     isExporting: () => exporting,
     isActive: () => checking || exporting,
+    isLightPack: () => lightPack,
+    setLightPack: (value) => {
+      lightPack = Boolean(value);
+      result = null;
+      deps.render();
+    },
     getResult: () => result,
     clearResult: () => { result = null; },
+    resetForLoad: () => { result = null; lightPack = false; },
     resetFlags: () => { checking = false; exporting = false; },
     runCheck,
     runExport,
