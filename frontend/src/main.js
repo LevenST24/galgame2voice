@@ -146,6 +146,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     sVoiceRedeemStatus: $('sVoiceRedeemStatus'),
     sVoiceAudition: $('sVoiceAudition'),
     sVoiceAuditionPanel: $('sVoiceAuditionPanel'),
+    sVoiceCreate: $('sVoiceCreate'),
+    sVoiceCreatePanel: $('sVoiceCreatePanel'),
     sVoiceDropOverlay: $('sVoiceDropOverlay'),
     sVoiceDelete: $('sVoiceDelete'),
     sVoiceLightPackNote: $('sVoiceLightPackNote'),

@@ -1,0 +1,507 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
+import { createCharacterMaker } from '../frontend/src/controllers/character_maker.js';
+import { parseWavDuration } from '../frontend/src/controllers/character_maker_helpers.js';
+
+function makeWavBytes(durationSec, sampleRate = 8000) {
+  const numSamples = Math.round(durationSec * sampleRate);
+  const dataSize = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+  return buf;
+}
+
+function makeFakeFile(name, bytes, type) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const file = new Blob([arr], { type });
+  Object.defineProperty(file, 'name', { value: name, configurable: true });
+  return file;
+}
+
+function collectText(node) {
+  let out = node.textContent || '';
+  for (const child of node.children || []) out += ` ${collectText(child)}`;
+  return out;
+}
+
+function findByAttr(root, attr, value) {
+  if (root.getAttribute?.(attr) === value) return root;
+  for (const child of root.children || []) {
+    const hit = findByAttr(child, attr, value);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function findAllByTag(root, tag, out = []) {
+  if (root.tagName?.toLowerCase() === tag.toLowerCase()) out.push(root);
+  for (const child of root.children || []) findAllByTag(child, tag, out);
+  return out;
+}
+
+function findButtonByText(root, label) {
+  return findAllByTag(root, 'button').find((b) => (b.textContent || '').trim() === label) || null;
+}
+
+function setupMaker(t, { fetchImpl, onCreated, probeDuration } = {}) {
+  const saved = {
+    document: globalThis.document,
+    URL: globalThis.URL,
+  };
+  const doc = fakeDocument();
+  globalThis.document = doc;
+  const createdUrls = [];
+  const revokedUrls = [];
+  const origCreate = globalThis.URL?.createObjectURL;
+  const origRevoke = globalThis.URL?.revokeObjectURL;
+  globalThis.URL = Object.assign(Object.create(globalThis.URL || Object.prototype), {
+    createObjectURL: () => {
+      const u = `blob:mock-${createdUrls.length + 1}`;
+      createdUrls.push(u);
+      return u;
+    },
+    revokeObjectURL: (u) => {
+      revokedUrls.push(u);
+    },
+  });
+
+  const toggleBtn = doc.createElement('button');
+  const panel = doc.createElement('div');
+  panel.classList.add('hidden');
+  doc.body.append(toggleBtn, panel);
+
+  const toasts = [];
+  const maker = createCharacterMaker({
+    toggleBtn,
+    panel,
+    doc,
+    fetchImpl: fetchImpl || (async () => ({ ok: true, status: 200, json: async () => ({}) })),
+    ...(probeDuration ? { probeDuration } : {}),
+    onCreated: onCreated || (async () => {}),
+    showToast: (msg, type) => toasts.push({ msg, type }),
+  });
+
+  t.after(() => {
+    maker.dispose();
+    globalThis.document = saved.document;
+    globalThis.URL = saved.URL;
+    if (origCreate && globalThis.URL) globalThis.URL.createObjectURL = origCreate;
+    if (origRevoke && globalThis.URL) globalThis.URL.revokeObjectURL = origRevoke;
+  });
+
+  return { doc, toggleBtn, panel, maker, toasts, createdUrls, revokedUrls };
+}
+
+function fillStep1(panel, { name = '星野 凛', characterId = '', work = 'starlight_demo', description = '测试简介', systemPrompt = '你是星野 凛。' } = {}) {
+  findByAttr(panel, 'data-maker-field', 'name').value = name;
+  findByAttr(panel, 'data-maker-field', 'name').dispatchEvent({ type: 'input' });
+  findByAttr(panel, 'data-maker-field', 'characterId').value = characterId;
+  findByAttr(panel, 'data-maker-field', 'characterId').dispatchEvent({ type: 'input' });
+  findByAttr(panel, 'data-maker-field', 'work').value = work;
+  findByAttr(panel, 'data-maker-field', 'work').dispatchEvent({ type: 'input' });
+  findByAttr(panel, 'data-maker-field', 'description').value = description;
+  findByAttr(panel, 'data-maker-field', 'description').dispatchEvent({ type: 'input' });
+  findByAttr(panel, 'data-maker-field', 'systemPrompt').value = systemPrompt;
+  findByAttr(panel, 'data-maker-field', 'systemPrompt').dispatchEvent({ type: 'input' });
+}
+
+test('parseWavDuration reads standard PCM WAV duration accurately', () => {
+  const dur = parseWavDuration(makeWavBytes(4.25, 8000));
+  assert.ok(dur !== null && Math.abs(dur - 4.25) < 0.01, `expected ~4.25s, got ${dur}`);
+  assert.equal(parseWavDuration(new Uint8Array([1, 2, 3]).buffer), null);
+});
+
+test('step 1 validates required fields and invalid work id before advancing to step 2', (t) => {
+  const { toggleBtn, panel } = setupMaker(t);
+  toggleBtn.click();
+  assert.equal(panel.classList.contains('hidden'), false);
+  assert.equal(panel.getAttribute('data-maker-step'), '1');
+
+  // Empty name
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '1');
+  assert.match(collectText(panel), /角色名/);
+
+  // Name filled, missing persona
+  fillStep1(panel, { name: '星野 凛', systemPrompt: '' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '1');
+  assert.match(collectText(panel), /人设/);
+
+  // Invalid work id
+  fillStep1(panel, { name: '星野 凛', systemPrompt: '你是星野 凛。', work: 'invalid work!' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '1');
+  assert.match(collectText(panel), /作品/);
+
+  // Valid step 1 advances to step 2
+  fillStep1(panel, { name: '星野 凛', systemPrompt: '你是星野 凛。', work: 'starlight_demo' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '2');
+});
+
+test('step 2 validates default portrait, renders thumbnail, and revokes old preview URLs', (t) => {
+  const { toggleBtn, panel, createdUrls, revokedUrls, maker } = setupMaker(t);
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '2');
+
+  // Missing default portrait blocks step 3
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '2');
+  assert.match(collectText(panel), /默认立绘/);
+
+  // Invalid extension rejected
+  const fileInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  fileInput.files = [makeFakeFile('bad.gif', new Uint8Array([1, 2, 3]), 'image/gif')];
+  fileInput.dispatchEvent({ type: 'change' });
+  assert.match(collectText(panel), /PNG|JPG|WebP/);
+  assert.equal(createdUrls.length, 0);
+
+  // Valid PNG creates thumbnail preview
+  fileInput.files = [makeFakeFile('hero.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  fileInput.dispatchEvent({ type: 'change' });
+  assert.equal(createdUrls.length, 1);
+  const imgs = findAllByTag(panel, 'img');
+  assert.equal(imgs.length, 1);
+  assert.equal(imgs[0].src, createdUrls[0]);
+
+  // Replacing revokes old URL
+  const fileInput2 = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  fileInput2.files = [makeFakeFile('hero2.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  fileInput2.dispatchEvent({ type: 'change' });
+  assert.equal(createdUrls.length, 2);
+  assert.ok(revokedUrls.includes(createdUrls[0]));
+
+  // Advancing works now
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Dispose revokes remaining URL
+  maker.dispose();
+  assert.ok(revokedUrls.includes(createdUrls[1]));
+});
+
+test('step 3 supports add/remove emotion rows and warns on out-of-range WAV durations', async (t) => {
+  const { toggleBtn, panel } = setupMaker(t);
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('hero.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Upload too-short WAV (1.5s) -> warning shown, blocked
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('short.wav', makeWavBytes(1.5), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  assert.match(collectText(panel), /1\.5/);
+  assert.match(collectText(panel), /3/);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Upload too-long WAV (12.0s) -> warning shown, blocked
+  const audio0b = findByAttr(panel, 'data-maker-audio', '0');
+  audio0b.files = [makeFakeFile('long.wav', makeWavBytes(12.0), 'audio/wav')];
+  audio0b.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  assert.match(collectText(panel), /12\.0/);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Upload valid WAV (4.0s) + fill text
+  const audio0c = findByAttr(panel, 'data-maker-audio', '0');
+  audio0c.files = [makeFakeFile('ok.wav', makeWavBytes(4.0), 'audio/wav')];
+  audio0c.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  assert.match(collectText(panel), /4\.0/);
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = 'こんにちは、星野凛です。';
+  text0.dispatchEvent({ type: 'input' });
+
+  // Add second row then remove it
+  findButtonByText(panel, '添加情绪').click();
+  assert.ok(findByAttr(panel, 'data-maker-emo-row', '1'));
+  findByAttr(panel, 'data-maker-emo-remove', '1').click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '1'), null);
+
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+});
+
+test('step 4 submits multipart FormData, renders pack_check panel on success, and invokes onCreated', async (t) => {
+  let capturedUrl = '';
+  let capturedBody = null;
+  const createdCalls = [];
+  const { toggleBtn, panel } = setupMaker(t, {
+    fetchImpl: async (url, init) => {
+      capturedUrl = url;
+      capturedBody = init.body;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'ok',
+          character_id: 7,
+          package_id: 'hoshino_rin',
+          name: '星野 凛',
+          folder: 'hoshino_rin',
+          check: {
+            character_id: 7,
+            ok: true,
+            errors: 0,
+            warnings: 1,
+            issues: [
+              {
+                severity: 'warning',
+                code: 'text_only_no_weights',
+                message: '未配置 GPT / SoVITS 语音权重，导出后只能文字聊天，无法合成语音。',
+                path: 'manifest.json',
+              },
+            ],
+          },
+        }),
+      };
+    },
+    onCreated: async (data) => { createdCalls.push(data); },
+  });
+
+  toggleBtn.click();
+  fillStep1(panel, { name: '星野 凛', characterId: 'hoshino_rin', work: 'starlight_demo', description: '简介', systemPrompt: '人设内容' });
+  findButtonByText(panel, '下一步').click();
+
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('gentle.wav', makeWavBytes(4.0), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = '你好，我是星野凛。';
+  text0.dispatchEvent({ type: 'input' });
+  const lang0 = findByAttr(panel, 'data-maker-emo-lang', '0');
+  lang0.value = 'zh';
+  lang0.dispatchEvent({ type: 'change' });
+
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+
+  findButtonByText(panel, '生成角色包').click();
+  await microtasks(15);
+
+  assert.equal(capturedUrl, '/api/characters/create');
+  assert.ok(capturedBody instanceof FormData);
+  assert.equal(capturedBody.get('name'), '星野 凛');
+  assert.equal(capturedBody.get('character_id'), 'hoshino_rin');
+  assert.equal(capturedBody.get('work'), 'starlight_demo');
+  assert.equal(capturedBody.get('description'), '简介');
+  assert.equal(capturedBody.get('system_prompt'), '人设内容');
+  assert.equal(capturedBody.get('default_emotion'), 'gentle');
+  const parsedEmotions = JSON.parse(String(capturedBody.get('emotions')));
+  assert.equal(parsedEmotions.length, 1);
+  assert.equal(parsedEmotions[0].name, 'gentle');
+  assert.equal(parsedEmotions[0].lang, 'zh');
+  assert.ok(capturedBody.get('portrait_default'));
+  assert.ok(capturedBody.get('emotion_audio_0'));
+
+  assert.equal(createdCalls.length, 1);
+  assert.equal(createdCalls[0].character_id, 7);
+  assert.ok(findByAttr(panel, 'data-pack-check-result', 'true'), 'should render pack_check panel');
+  assert.match(collectText(panel), /未配置 GPT \/ SoVITS 语音权重/);
+});
+
+test('server 422 and 409 errors display Chinese message and preserve all entered content', async (t) => {
+  let mode = 422;
+  const { toggleBtn, panel, toasts } = setupMaker(t, {
+    fetchImpl: async () => ({
+      ok: false,
+      status: mode,
+      json: async () => ({
+        detail: mode === 422 ? '情绪「gentle」的参考音频时长不符合要求' : '已有同名角色包：hoshino_rin',
+      }),
+    }),
+  });
+
+  toggleBtn.click();
+  fillStep1(panel, { name: '星野 凛', characterId: 'hoshino_rin', systemPrompt: '保留的人设文字' });
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('gentle.wav', makeWavBytes(4.0), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = '保留的参考文本';
+  text0.dispatchEvent({ type: 'input' });
+  findButtonByText(panel, '下一步').click();
+
+  // 422
+  findButtonByText(panel, '生成角色包').click();
+  await microtasks(15);
+  assert.match(collectText(panel), /参考音频时长不符合要求/);
+  assert.ok(toasts.some((x) => x.type === 'error' && x.msg.includes('参考音频时长不符合要求')));
+
+  // Navigate back to step 1 and verify content preserved
+  findButtonByText(panel, '上一步').click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-text', '0').value, '保留的参考文本');
+  findButtonByText(panel, '上一步').click();
+  findButtonByText(panel, '上一步').click();
+  assert.equal(findByAttr(panel, 'data-maker-field', 'name').value, '星野 凛');
+  assert.equal(findByAttr(panel, 'data-maker-field', 'systemPrompt').value, '保留的人设文字');
+
+  // Jump forward and trigger 409
+  mode = 409;
+  findButtonByText(panel, '下一步').click();
+  findButtonByText(panel, '下一步').click();
+  findButtonByText(panel, '下一步').click();
+  findButtonByText(panel, '生成角色包').click();
+  await microtasks(15);
+  assert.match(collectText(panel), /已有同名角色包/);
+});
+
+function makeDeferred() {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+test('step 3 per-row audio probes complete independently out of order and still supersede stale probe on same row', async (t) => {
+  const queue = [];
+  const { toggleBtn, panel } = setupMaker(t, {
+    probeDuration: (file) => {
+      const deferred = makeDeferred();
+      queue.push({ name: file.name, deferred });
+      return deferred.promise;
+    },
+  });
+
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Add a second emotion row and fill both reference texts
+  findButtonByText(panel, '添加情绪').click();
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = '第一行参考文本';
+  text0.dispatchEvent({ type: 'input' });
+  const text1 = findByAttr(panel, 'data-maker-emo-text', '1');
+  text1.value = '第二行参考文本';
+  text1.dispatchEvent({ type: 'input' });
+
+  // Pick row 0 audio first, then row 1 audio BEFORE row 0 finishes probing
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('row0.wav', makeWavBytes(4.2), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+
+  const audio1 = findByAttr(panel, 'data-maker-audio', '1');
+  audio1.files = [makeFakeFile('row1.wav', makeWavBytes(5.5), 'audio/wav')];
+  audio1.dispatchEvent({ type: 'change' });
+
+  assert.equal(queue.length, 2);
+  // Resolve row 1 first, then row 0 (out-of-order completion)
+  queue[1].deferred.resolve(5.5);
+  await microtasks(10);
+  queue[0].deferred.resolve(4.2);
+  await microtasks(10);
+
+  const row0Text = collectText(findByAttr(panel, 'data-maker-emo-row', '0'));
+  const row1Text = collectText(findByAttr(panel, 'data-maker-emo-row', '1'));
+  assert.match(row0Text, /4\.2/, `row 0 should show duration 4.2, got: ${row0Text}`);
+  assert.match(row1Text, /5\.5/, `row 1 should show duration 5.5, got: ${row1Text}`);
+  assert.doesNotMatch(row0Text, /正在读取时长/, 'row 0 must not stay stuck probing');
+  assert.doesNotMatch(row1Text, /正在读取时长/, 'row 1 must not stay stuck probing');
+
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+
+  // Return to step 3 and re-select a second file on row 0 while the first is still pending
+  findButtonByText(panel, '上一步').click();
+  const audio0Stale = findByAttr(panel, 'data-maker-audio', '0');
+  audio0Stale.files = [makeFakeFile('row0_old.wav', makeWavBytes(1.2), 'audio/wav')];
+  audio0Stale.dispatchEvent({ type: 'change' });
+
+  const audio0Fresh = findByAttr(panel, 'data-maker-audio', '0');
+  audio0Fresh.files = [makeFakeFile('row0_new.wav', makeWavBytes(4.5), 'audio/wav')];
+  audio0Fresh.dispatchEvent({ type: 'change' });
+
+  assert.equal(queue.length, 4);
+  // Fresh resolves first, stale resolves later with out-of-range 1.2s -> must be ignored
+  queue[3].deferred.resolve(4.5);
+  await microtasks(10);
+  queue[2].deferred.resolve(1.2);
+  await microtasks(10);
+
+  const row0After = collectText(findByAttr(panel, 'data-maker-emo-row', '0'));
+  assert.match(row0After, /4\.5/, `row 0 should keep newer duration 4.5, got: ${row0After}`);
+  assert.doesNotMatch(row0After, /1\.2/, 'stale probe result on same row must be ignored');
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+});
+
+test('step 3 caps emotions at 50, disables add button with hint, and re-enables after removing a row', (t) => {
+  const { toggleBtn, panel } = setupMaker(t);
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Start with 1 row, add 49 more to reach 50
+  for (let i = 0; i < 49; i += 1) {
+    const addBtn = findButtonByText(panel, '添加情绪');
+    assert.equal(addBtn.disabled, false, `add button should be enabled before reaching 50 (at ${i + 1})`);
+    addBtn.click();
+  }
+  assert.ok(findByAttr(panel, 'data-maker-emo-row', '49'));
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+
+  const addBtnAtCap = findButtonByText(panel, '添加情绪');
+  assert.equal(addBtnAtCap.disabled, true, 'add button must be disabled at 50 emotions');
+  assert.match(collectText(panel), /最多 50 个情绪/);
+
+  // Even a direct click event must not add a 51st row
+  addBtnAtCap.dispatchEvent({ type: 'click', button: 0 });
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+
+  // Removing one row re-enables the button and hides the hint
+  findByAttr(panel, 'data-maker-emo-remove', '49').click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '49'), null);
+  const addBtnAfterRemove = findButtonByText(panel, '添加情绪');
+  assert.equal(addBtnAfterRemove.disabled, false, 'add button must be re-enabled below 50 emotions');
+  assert.doesNotMatch(collectText(panel), /最多 50 个情绪/);
+});
