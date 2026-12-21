@@ -64,6 +64,8 @@
     "src/controllers/behavior_sections.js",
     "src/controllers/behavior_settings.js",
     "src/controllers/character_import_ui.js",
+    "src/controllers/character_maker.js",
+    "src/controllers/character_maker_helpers.js",
     "src/controllers/config_recovery.js",
     "src/controllers/engine_directory.js",
     "src/controllers/engine_recovery.js",

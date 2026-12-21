@@ -26,10 +26,13 @@ from galgame2voice.schemas.character_manifest import (
 from galgame2voice.services.builtin_characters import is_builtin_profile
 from galgame2voice.services.character_behavior import BEHAVIOR_FILENAME, validate_behavior_file
 from galgame2voice.services.character_manager import CharacterManager, get_character_manager
-from galgame2voice.services.character_package import CharacterPackage, _match_path_ignoring_case
+from galgame2voice.services.character_package import CharacterPackage
 from galgame2voice.services.character_package_manifest import (
+    WEIGHT_FIELDS,
     _build_normalized_manifest,
+    _display_filename,
     _normalize_relative_asset_ref,
+    resolve_pack_weight,
 )
 from galgame2voice.services.chat_pipelines.context_builder import _is_lookalike_voice
 from galgame2voice.services.portrait_manifest import (
@@ -194,44 +197,77 @@ def _check_manifest_schema(raw_manifest: dict[str, Any], rel: str, issues: list[
         _add(issues, "error", "manifest_invalid_schema", f"{manifest_schema_error(exc)}，请修正 manifest.json 中的对应字段。", rel)
 
 
-def _check_weights(raw_manifest: dict[str, Any], pack_root: Path | None, rel: str, issues: list[PackCheckIssue], *, include_assets: bool) -> None:
-    configured = {k: v.strip() for k in ("gpt_weights", "sovits_weights") if isinstance(v := raw_manifest.get(k), str) and v.strip()}
+def _check_weights(
+    profile: Any,
+    raw_manifest: dict[str, Any],
+    pack_root: Path | None,
+    rel: str,
+    issues: list[PackCheckIssue],
+    *,
+    include_assets: bool,
+) -> None:
+    resolved_weights = {
+        field_key: resolve_pack_weight(field_key, raw_manifest, profile, pack_root)
+        for field_key, _profile_attr in WEIGHT_FIELDS
+    }
+    configured = {k: item for k, item in resolved_weights.items() if item.status != "unconfigured"}
     if not configured:
         _add(issues, "warning", "text_only_no_weights", "未配置 GPT / SoVITS 语音权重，导出后只能文字聊天，无法合成语音。", rel if pack_root is not None else None)
         return
     if len(configured) == 1:
-        missing_key = "sovits_weights" if "gpt_weights" in configured else "gpt_weights"
-        _add(issues, "warning", "text_only_no_weights", f"manifest.json 仅配置了单侧语音权重（缺少 {missing_key}），导出后可能无法合成语音，请补齐两项权重或均留空作为纯文字角色。", rel if pack_root is not None else None)
-    if not include_assets or pack_root is None:
+        present_key, present_item = next(iter(configured.items()))
+        missing_key = "sovits_weights" if present_key == "gpt_weights" else "gpt_weights"
+        prefix = "manifest.json " if present_item.source == "manifest" else ""
+        _add(issues, "warning", "text_only_no_weights", f"{prefix}仅配置了单侧语音权重（缺少 {missing_key}），导出后可能无法合成语音，请补齐两项权重或均留空作为纯文字角色。", rel if pack_root is not None else None)
+    if not include_assets:
         return
 
     labels = {"gpt_weights": "GPT 权重", "sovits_weights": "SoVITS 权重"}
-    for field_key, raw_val in configured.items():
+    for field_key, item in configured.items():
         label = labels[field_key]
-        rel_weight = _normalize_relative_asset_ref(raw_val, pack_root)
-        if rel_weight is None:
-            # Weights often live in the GPT-SoVITS folder. The export drops paths that lead outside
-            # the pack (host paths, ../) and the result still imports as a pack without that model.
+        if item.source == "manifest":
+            if pack_root is None:
+                continue
+            raw_val = item.raw_value or ""
+            if item.status == "outside_pack":
+                # Weights often live in the GPT-SoVITS folder. The export drops paths that lead outside
+                # the pack (host paths, ../) and the result still imports as a pack without that model.
+                _add(
+                    issues,
+                    "warning",
+                    "weight_outside_pack",
+                    f"{label}「{raw_val}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
+                    raw_val.replace("\\", "/"),
+                )
+            elif item.status == "path_escape":
+                _add(issues, "error", "pack_path_escape", f"{label}路径「{raw_val}」包含越界路径，请改为角色包内的相对路径。", raw_val.replace("\\", "/"))
+            elif item.status == "missing":
+                rel_weight = item.manifest_ref or raw_val
+                _add(issues, "error", "weight_missing", f"manifest.json 引用的 {label}文件不存在（{rel_weight}），请补齐该文件或清空 {field_key} 字段。", rel_weight)
+            elif item.status == "in_pack" and item.resolved_file is not None and CharacterManager._is_empty_file(str(item.resolved_file)):
+                rel_weight = item.manifest_ref or raw_val
+                _add(issues, "error", "weight_empty", f"{label}文件「{rel_weight}」是空文件（0 字节），请重新放入完整的模型文件。", rel_weight)
+            continue
+
+        filename = item.display_name or _display_filename(item.raw_value or "")
+        if item.status == "outside_pack":
             _add(
                 issues,
                 "warning",
                 "weight_outside_pack",
-                f"{label}「{raw_val}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
-                raw_val.replace("\\", "/"),
+                f"角色音色中配置的 {label}「{filename}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
+                filename,
             )
-            continue
-        if contains_traversal_payload(raw_val):
-            _add(issues, "error", "pack_path_escape", f"{label}路径「{raw_val}」包含越界路径，请改为角色包内的相对路径。", raw_val.replace("\\", "/"))
-            continue
-        direct = pack_root / rel_weight
-        found = direct if (direct.is_file() and not direct.is_symlink()) else None
-        if found is None:
-            matched, _amb = _match_path_ignoring_case(pack_root, rel_weight)
-            if matched is not None and matched.is_file() and not matched.is_symlink():
-                found = matched
-        if found is None or not found.resolve().is_relative_to(pack_root):
-            _add(issues, "error", "weight_missing", f"manifest.json 引用的 {label}文件不存在（{rel_weight}），请补齐该文件或清空 {field_key} 字段。", rel_weight)
-        elif CharacterManager._is_empty_file(str(found)):
+        elif item.status == "missing":
+            _add(
+                issues,
+                "warning",
+                "profile_weight_missing",
+                f"角色音色中配置的 {label}文件「{filename}」找不到，导出的角色包不含该权重。",
+                filename,
+            )
+        elif item.status == "in_pack" and item.resolved_file is not None and CharacterManager._is_empty_file(str(item.resolved_file)):
+            rel_weight = item.manifest_ref or filename
             _add(issues, "error", "weight_empty", f"{label}文件「{rel_weight}」是空文件（0 字节），请重新放入完整的模型文件。", rel_weight)
 
 
@@ -532,10 +568,10 @@ def check_character_package_sync(
             empty_text = _check_emotions(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_manifest_schema(raw_manifest, manifest_rel, issues, empty_text_emotions=empty_text)
             if include_weights:
-                _check_weights(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
+                _check_weights(profile, raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_portrait(pack_root, raw_manifest, issues, include_assets=include_assets)
     elif include_weights:
-        _check_weights(raw_manifest, None, manifest_rel, issues, include_assets=include_assets)
+        _check_weights(profile, raw_manifest, None, manifest_rel, issues, include_assets=include_assets)
 
     behavior_bytes = _check_behavior(pack_root, issues) if pack_root is not None else None
     _check_tree_and_export_limits(

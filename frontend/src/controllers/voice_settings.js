@@ -23,6 +23,7 @@ import {
   createCharacterImportUi,
 } from './character_import_ui.js';
 import { createVoiceAudition } from './voice_audition.js';
+import { createCharacterMaker } from './character_maker.js';
 
 export { FIRST_USE_VOICE_HINT, askOwnVoiceSameName, formatRedeemProgress };
 
@@ -46,6 +47,8 @@ let _ttsSpeedResetSnapped = null;
 let _disposers = [];
 /** @type {ReturnType<typeof createVoiceAudition> | null} */
 let audition = null;
+/** @type {ReturnType<typeof createCharacterMaker> | null} */
+let maker = null;
 
 const shared = {
   /** @type {Record<string, any>} */
@@ -385,6 +388,8 @@ export function disposeVoiceSettings() {
   for (const off of _disposers.splice(0)) off();
   audition?.dispose();
   audition = null;
+  maker?.dispose();
+  maker = null;
   importer.clearDropOverlay();
   importer.reset();
   custom.reset();
@@ -409,6 +414,48 @@ export function invalidateEngineDirectoryScan() {
   catalog.invalidateVoiceSelect();
 }
 
+async function handleCharacterCreated(data) {
+  const dom = shared.dom;
+  const callbacks = shared.callbacks;
+  const newId = data?.character_id;
+  if (newId == null) return;
+  shared.invalidateScannedModels();
+  try {
+    await catalog.loadSessionVoiceSelect(getActive(), { preserveDraft: true, syncCustomBox: false });
+  } finally {
+    callbacks.onCharactersChanged?.([newId]);
+  }
+  if (dom.sVoice) dom.sVoice.value = String(newId);
+  applyProfilePromptToField(Number(newId));
+  custom.syncCustomVoiceBox();
+  void audition?.onCharacterChange(Number(newId), { force: true });
+  const active = getActive();
+  if (active && state.sessions.includes(active)) {
+    callbacks.invalidateSessionSync?.();
+    active.settings.voiceProfileId = Number(newId);
+    delete active.characterName;
+    active.settings.advOutfit = '';
+    active.updatedAt = Math.max(Date.now(), (active.updatedAt || 0) + 1);
+    const version = (active.unconfirmedSettingsVersion || 0) + 1;
+    active.unconfirmedSettingsVersion = version;
+    saveState();
+    if (!storageChangedByAnotherPage()) {
+      try {
+        await persistSession(active);
+        if (active.unconfirmedSettingsVersion === version) {
+          delete active.unconfirmedSettingsVersion;
+          saveState();
+        }
+      } catch {
+        // Keep local binding; sync retries later.
+      }
+    }
+    callbacks.renderSidebar?.();
+    callbacks.renderHeader?.();
+    catalog.ensureSessionVoice(active, { silent: true });
+  }
+}
+
 export function initVoiceSettings(dom, callbacks = {}) {
   disposeVoiceSettings();
 
@@ -421,6 +468,14 @@ export function initVoiceSettings(dom, callbacks = {}) {
       panel: dom.sVoiceAuditionPanel,
       getCharacterId: getSelectedAuditionCharacterId,
       requestJson,
+      showToast,
+    });
+  }
+  if (dom.sVoiceCreate || dom.sVoiceCreatePanel) {
+    maker = createCharacterMaker({
+      toggleBtn: dom.sVoiceCreate,
+      panel: dom.sVoiceCreatePanel,
+      onCreated: handleCharacterCreated,
       showToast,
     });
   }
