@@ -153,15 +153,15 @@ export function mountAdv(dom, deps) {
     /**
      * @param {number} index
      * @param {any} chunks
-     * @param {{ onStart?: () => void }} [opts]
+     * @param {{ onStart?: () => void, replay?: boolean }} [opts] A replay the player asked for is not the reply's first audio.
      */
-    async play(index, chunks, { onStart } = {}) {
+    async play(index, chunks, { onStart, replay = false } = {}) {
       deps.stopOtherVoice?.();
       const key = turnId;
       const sequence = ++voiceSequence;
-      const turnForLine = turnTelemetry.activeTurnTimeline;
+      const turnForLine = replay ? null : turnTelemetry.activeTurnTimeline;
       const handleStart = (info) => {
-        turnTelemetry.recordAudioStart(turnForLine, clock.now(), info);
+        if (turnForLine) turnTelemetry.recordAudioStart(turnForLine, clock.now(), info);
         onStart?.();
       };
       textbox.setVoice({ active: true });
@@ -762,7 +762,7 @@ export function mountAdv(dom, deps) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
-          voice.play(line.index, line.audio.chunks).then(result => {
+          voice.play(line.index, line.audio.chunks, { replay: true }).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
               // Only an ended or interrupted line has played any of its sound.
