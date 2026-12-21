@@ -40,6 +40,7 @@ from galgame2voice.services.character_behavior import (
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.character_manager import get_character_manager
 from galgame2voice.services.session_manager import render_system_template
+from galgame2voice.services.portrait_layer_offsets import _is_link, validate_portrait_root
 from galgame2voice.services.portrait_manifest import load_portrait_manifest
 
 logger = logging.getLogger(__name__)
@@ -324,6 +325,9 @@ def _build_acting_menu(character_name: str | None, outfit: str | None = None) ->
         if package is None:
             return None
         portrait_dir = package.folder / "portrait"
+        if _is_link(package.folder) or _is_link(portrait_dir) or portrait_dir.exists():
+            if validate_portrait_root(portrait_dir, package_root=package.folder, require_exists=False) is None:
+                return None
         cache_key = _portrait_menu_cache_key(portrait_dir, outfit)
         if cache_key is not None:
             with _ACTING_MENU_CACHE_LOCK:
