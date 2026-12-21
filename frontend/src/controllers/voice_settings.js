@@ -22,6 +22,7 @@ import {
   formatRedeemProgress,
   createCharacterImportUi,
 } from './character_import_ui.js';
+import { createVoiceWeights } from './voice_weights.js';
 import { createVoiceAudition } from './voice_audition.js';
 import { createCharacterMaker } from './character_maker.js';
 
@@ -69,11 +70,13 @@ const shared = {
   populateScanOptions: () => custom.populateScanOptions(),
   syncCustomVoiceBox: () => custom.syncCustomVoiceBox(),
   syncVoiceDeleteButton: () => custom.syncVoiceDeleteButton(),
+  syncVoiceWeights: () => weights.sync(),
   onVoiceCatalogRefreshed: () => { void audition?.onCharacterChange(getSelectedAuditionCharacterId(), { force: true }); },
 };
 
 const catalog = createVoiceCatalog(shared);
 const custom = createVoiceCustom(shared, catalog);
+const weights = createVoiceWeights(shared, catalog, custom.scanModels);
 const importer = createCharacterImportUi(shared, catalog);
 
 /**
@@ -216,6 +219,9 @@ async function handleSaveSessionSettings() {
       showToast('「最大生成长度」请填 16 到 32768 之间的整数，设置未保存。', 'error');
       return;
     }
+    // Closing the panel would drop weight files that were picked but not saved with their own button.
+    if (weights.hasPending() && !(await weights.saveWeights())) return;
+    if (!state.sessions.includes(s)) return;
     callbacks.invalidateSessionSync?.();
     const voiceListUnavailable = dom.sVoice.value === VOICE_LIST_UNAVAILABLE;
     let profileId = dom.sVoice.value && dom.sVoice.value !== '__custom__'
@@ -393,6 +399,7 @@ export function disposeVoiceSettings() {
   importer.clearDropOverlay();
   importer.reset();
   custom.reset();
+  weights.reset();
   catalog.reset();
   shared.promptBaseline = '';
   shared.promptOwnerId = null;

@@ -238,8 +238,8 @@ test('角色音色 notice shows only when an unweighted character pack is select
   assert.equal(dom.sVoiceLightPackNote.classList.contains('hidden'), false, 'should show notice for unweighted pack');
   const noteText = allText(dom.sVoiceLightPackNote);
   assert.match(noteText, /这个角色包不含语音权重，需要自己配置 GPT\/SoVITS 权重/);
-  assert.match(noteText, /manifest\.json/);
-  assert.match(noteText, /扫描/);
+  assert.match(noteText, /保存权重/);
+  assert.doesNotMatch(noteText, /manifest\.json/);
 
   for (const other of [1, 3, 4, '', '__custom__']) {
     selectValue(other);

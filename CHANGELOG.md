@@ -5,6 +5,11 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 在网页里给角色选语音权重：「角色音色」下新增「语音权重」，选好 GPT 和 SoVITS 权重点「保存权重」就能出声，不用再改 `manifest.json`。已经有声音的角色也可以在这里换一套权重（`#1700`）。
+
+### Changed
+- 查找权重文件时，角色目录里的文件排在语音引擎目录前面，不会再因为引擎里训练存档太多而列不出来（`#1700`）。
 
 ## [3.13.0] - 2026-12-22
 ### Added
