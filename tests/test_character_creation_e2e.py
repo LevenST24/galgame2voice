@@ -81,6 +81,7 @@ _WEIGHT_ISSUE_CODES = frozenset({
     "weight_missing",
     "weight_empty",
     "text_only_no_weights",
+    "profile_weight_missing",
     "pack_path_escape",
 })
 
