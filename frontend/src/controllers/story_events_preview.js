@@ -4,7 +4,7 @@
  * for the Story Events section of the Character Behavior Pack Editor.
  * Reuses existing CSS classes only (CSS bundle budget has minimal headroom).
  */
-import { buildGuidedPayload, extractErrorDetail, toInt } from './behavior_schema.js';
+import { buildGuidedPayload, extractErrorDetail, isPlainObject, toInt } from './behavior_schema.js';
 
 /**
  * @typedef {{ id: string, title: string, triggered: boolean, reason: string, message: string }} StoryPreviewCheck
@@ -33,19 +33,29 @@ function makeStatusPill(doc, tag, text, variant = '') {
 }
 
 /**
- * @param {Record<string, any> | null | undefined} config
- * @returns {Array<{ id: string, label: string }>}
+ * @typedef {{ id: string, rawId: string, ref: Record<string, any>, label: string }} OnceEventItem
  */
-function listOnceEvents(config) {
-  if (!Array.isArray(config?.story_events)) return [];
-  /** @type {Array<{ id: string, label: string }>} */
+
+/**
+ * @param {Record<string, any> | null | undefined} config
+ * @param {Record<string, any> | null} [builtConfig]
+ * @returns {OnceEventItem[]}
+ */
+function listOnceEvents(config, builtConfig = null) {
+  if (!config || !Array.isArray(config.story_events)) return [];
+  const rawEvents = config.story_events.filter(isPlainObject);
+  const built = builtConfig || buildGuidedPayload(config);
+  /** @type {OnceEventItem[]} */
   const out = [];
-  config.story_events.forEach((ev, idx) => {
-    if (!ev || ev.once === false) return;
-    const id = typeof ev.id === 'string' && ev.id.trim() ? ev.id.trim() : `event_${idx + 1}`;
-    const title = typeof ev.title === 'string' && ev.title.trim() ? ev.title.trim() : id;
-    out.push({ id, label: title === id ? id : `${title} (${id})` });
-  });
+  for (let i = 0; i < built.story_events.length; i += 1) {
+    const ev = built.story_events[i];
+    const rawEv = rawEvents[i];
+    if (!ev || !rawEv || ev.once === false) continue;
+    const id = ev.id;
+    const rawId = typeof rawEv.id === 'string' ? rawEv.id.trim() : '';
+    const title = ev.title || id;
+    out.push({ id, rawId, ref: rawEv, label: title === id ? id : `${title} (${id})` });
+  }
   return out;
 }
 
@@ -68,6 +78,8 @@ export function createStoryPreviewController(deps) {
   let scene = '';
   /** @type {Set<string>} */
   const seenEventIds = new Set();
+  /** @type {Set<Record<string, any>>} */
+  const seenUnnamedEvents = new Set();
   let running = false;
   /** @type {StoryPreviewResult | null} */
   let result = null;
@@ -94,6 +106,41 @@ export function createStoryPreviewController(deps) {
     result = null;
     errorText = '';
     seenEventIds.clear();
+    seenUnnamedEvents.clear();
+  }
+
+  /** @param {OnceEventItem} item */
+  function isItemSeen(item) {
+    return item.rawId ? seenEventIds.has(item.rawId) : seenUnnamedEvents.has(item.ref);
+  }
+
+  /**
+   * @param {OnceEventItem} item
+   * @param {boolean} checked
+   */
+  function setItemSeen(item, checked) {
+    if (item.rawId) {
+      if (checked) seenEventIds.add(item.rawId);
+      else seenEventIds.delete(item.rawId);
+    } else if (checked) {
+      seenUnnamedEvents.add(item.ref);
+    } else {
+      seenUnnamedEvents.delete(item.ref);
+    }
+  }
+
+  /**
+   * @param {Record<string, any> | null | undefined} config
+   * @param {Record<string, any> | null} [builtConfig]
+   * @returns {string[]}
+   */
+  function resolveSeenEventIds(config, builtConfig = null) {
+    /** @type {Set<string>} */
+    const resolved = new Set();
+    for (const item of listOnceEvents(config, builtConfig)) {
+      if (isItemSeen(item)) resolved.add(item.id);
+    }
+    return [...resolved];
   }
 
   function syncError() {
@@ -113,9 +160,13 @@ export function createStoryPreviewController(deps) {
   function syncOnceOptions(config) {
     if (!seenContainerEl) return;
     const items = listOnceEvents(config);
-    const validIds = new Set(items.map((it) => it.id));
+    const validExplicitIds = new Set(items.filter((it) => it.rawId).map((it) => it.rawId));
     for (const id of [...seenEventIds]) {
-      if (!validIds.has(id)) seenEventIds.delete(id);
+      if (!validExplicitIds.has(id)) seenEventIds.delete(id);
+    }
+    const validUnnamedRefs = new Set(items.filter((it) => !it.rawId).map((it) => it.ref));
+    for (const ref of [...seenUnnamedEvents]) {
+      if (!validUnnamedRefs.has(ref)) seenUnnamedEvents.delete(ref);
     }
     seenContainerEl.innerHTML = '';
     if (!items.length) {
@@ -140,11 +191,10 @@ export function createStoryPreviewController(deps) {
       label.className = 'check-line';
       const cb = deps.doc.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = seenEventIds.has(item.id);
+      cb.checked = isItemSeen(item);
       cb.setAttribute('data-story-preview-seen', item.id);
       cb.addEventListener('change', () => {
-        if (cb.checked) seenEventIds.add(item.id);
-        else seenEventIds.delete(item.id);
+        setItemSeen(item, cb.checked);
       });
       const span = deps.doc.createElement('span');
       span.textContent = item.label;
@@ -219,12 +269,13 @@ export function createStoryPreviewController(deps) {
     if (running || ctx.busy || ctx.disposed || ctx.characterId === null || !ctx.draftConfig) return;
     const gen = ctx.generation;
     const targetId = ctx.characterId;
+    const builtConfig = buildGuidedPayload(ctx.draftConfig);
     const payload = {
-      config: buildGuidedPayload(ctx.draftConfig),
+      config: builtConfig,
       level,
       message,
       scene: scene.trim() || null,
-      seen_event_ids: [...seenEventIds],
+      seen_event_ids: resolveSeenEventIds(ctx.draftConfig, builtConfig),
     };
 
     abort();
