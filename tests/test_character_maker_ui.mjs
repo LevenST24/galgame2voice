@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { createCharacterMaker } from '../frontend/src/controllers/character_maker.js';
@@ -28,10 +29,11 @@ function makeWavBytes(durationSec, sampleRate = 8000) {
   return buf;
 }
 
-function makeFakeFile(name, bytes, type) {
+function makeFakeFile(name, bytes, type, { lastModified = 1700000000000 } = {}) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const file = new Blob([arr], { type });
   Object.defineProperty(file, 'name', { value: name, configurable: true });
+  Object.defineProperty(file, 'lastModified', { value: lastModified, configurable: true });
   return file;
 }
 
@@ -504,4 +506,74 @@ test('step 3 caps emotions at 50, disables add button with hint, and re-enables 
   const addBtnAfterRemove = findButtonByText(panel, '添加情绪');
   assert.equal(addBtnAfterRemove.disabled, false, 'add button must be re-enabled below 50 emotions');
   assert.doesNotMatch(collectText(panel), /最多 50 个情绪/);
+});
+
+test('index.html CSP allows blob: images for new-character wizard portrait previews', () => {
+  const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  assert.match(html, /img-src 'self' data: blob:/);
+});
+
+test('step 3 rejects two emotions selecting the same audio file by name, size, and lastModified', async (t) => {
+  const { toggleBtn, panel } = setupMaker(t);
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  findButtonByText(panel, '添加情绪').click();
+  const wav = makeWavBytes(4.0);
+  const sameTime = 1700000001234;
+
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('emo_gentle.wav', wav, 'audio/wav', { lastModified: sameTime })];
+  audio0.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = '第一段台词。';
+  text0.dispatchEvent({ type: 'input' });
+
+  const audio1 = findByAttr(panel, 'data-maker-audio', '1');
+  audio1.files = [makeFakeFile('emo_gentle.wav', wav, 'audio/wav', { lastModified: sameTime })];
+  audio1.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  const text1 = findByAttr(panel, 'data-maker-emo-text', '1');
+  text1.value = '第二段台词。';
+  text1.dispatchEvent({ type: 'input' });
+
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+  assert.match(
+    collectText(panel),
+    /情绪「happy」和「gentle」选了同一个音频文件，每个情绪需要不同的参考音频/,
+  );
+
+  // Same bytes but different lastModified should pass client-side check (server checks content hash)
+  const audio1DiffTime = findByAttr(panel, 'data-maker-audio', '1');
+  audio1DiffTime.files = [makeFakeFile('emo_gentle.wav', wav, 'audio/wav', { lastModified: sameTime + 5000 })];
+  audio1DiffTime.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+
+  // Same bytes & lastModified but different name passes
+  findButtonByText(panel, '上一步').click();
+  const audio1DiffName = findByAttr(panel, 'data-maker-audio', '1');
+  audio1DiffName.files = [makeFakeFile('emo_happy.wav', wav, 'audio/wav', { lastModified: sameTime })];
+  audio1DiffName.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+
+  // Same name & lastModified but different size passes
+  findButtonByText(panel, '上一步').click();
+  const audio1DiffSize = findByAttr(panel, 'data-maker-audio', '1');
+  audio1DiffSize.files = [makeFakeFile('emo_gentle.wav', makeWavBytes(4.5), 'audio/wav', { lastModified: sameTime })];
+  audio1DiffSize.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
 });

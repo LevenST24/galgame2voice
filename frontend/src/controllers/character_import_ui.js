@@ -275,6 +275,7 @@ export function createCharacterImportUi(shared, catalog) {
               note = `；会话绑定尚未同步到本机服务：${e.message}`;
             }
           }
+          catalog.updateVoiceActiveHint?.(getActive());
           callbacks.renderSidebar?.();
           callbacks.renderHeader?.();
           if (!firstImported?.missing_voice_weights && getActive() === active && state.sessions.includes(active)) {

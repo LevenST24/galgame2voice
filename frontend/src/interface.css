@@ -1,6 +1,6 @@
 /* Shared dialog surfaces, outlined pill actions, and touch-safe field sizing. */
 
-:is(#globalModal, #sessionModal, #tokenModal, #ownVoiceClashModal) .modal {
+:is([id$=Modal], #_) .modal {
   background: linear-gradient(180deg, #131626 0%, #0d0f1a 100%);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, .12);
@@ -8,23 +8,23 @@
   box-shadow: 0 30px 90px rgba(0, 0, 0, .55);
 }
 
-:is(#globalModal, #sessionModal, #tokenModal, #ownVoiceClashModal) :is(.btn.ghost, .btn.secondary, .btn-input-action, .btn-card-action, .btn-diag-refresh) {
+:is([id$=Modal], #_) :is(.btn.ghost, .btn.secondary, .btn-input-action, .btn-card-action, .btn-diag-refresh) {
   background: transparent;
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 999px;
   color: rgba(255, 255, 255, .88);
   box-shadow: none;
 }
-:is(#globalModal, #sessionModal, #tokenModal, #ownVoiceClashModal) :is(.btn.ghost, .btn.secondary, .btn-input-action, .btn-card-action, .btn-diag-refresh):hover:not(:disabled) {
+:is([id$=Modal], #_) :is(.btn.ghost, .btn.secondary, .btn-input-action, .btn-card-action, .btn-diag-refresh):hover:not(:disabled) {
   background: rgba(255, 255, 255, .08);
   border-color: rgba(255, 255, 255, .38);
   color: #fff;
 }
 
-:is(#globalModal, #sessionModal, #tokenModal) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) {
+:is([id$=Modal], #_) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) {
   font-size: 14px;
 }
 /* iOS zooms in on a field under 16px when it gets focus. */
 @media (pointer: coarse) {
-  :is(#globalModal, #sessionModal, #tokenModal) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) { font-size: 16px; }
+  :is([id$=Modal], #_) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) { font-size: 16px; }
 }

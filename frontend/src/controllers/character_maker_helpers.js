@@ -265,6 +265,21 @@ export function validateStep2(draft) {
 }
 
 /**
+ * Synchronous duplicate-file signature from name, size, and lastModified metadata.
+ * Never reads file bytes or computes content hashes.
+ * @param {File | Blob} file
+ * @param {string} fallbackName
+ * @returns {string | null}
+ */
+function audioFileSignature(file, fallbackName) {
+  const name = String(/** @type {any} */ (file)?.name || fallbackName || '').trim();
+  const size = file?.size;
+  const lastModified = /** @type {any} */ (file)?.lastModified;
+  if (!name || typeof size !== 'number' || !Number.isFinite(lastModified)) return null;
+  return `${name}\0${size}\0${lastModified}`;
+}
+
+/**
  * @param {MakerDraft} draft
  * @returns {string}
  */
@@ -272,6 +287,7 @@ export function validateStep3(draft) {
   if (!draft.emotions.length) return '请至少添加一个情绪及其参考音频';
   if (draft.emotions.length > MAX_EMOTIONS) return `最多 ${MAX_EMOTIONS} 个情绪`;
   const seen = new Set();
+  const seenAudio = new Map();
   for (let i = 0; i < draft.emotions.length; i += 1) {
     const row = draft.emotions[i];
     const label = row.name.trim() || `第 ${i + 1} 行`;
@@ -281,6 +297,13 @@ export function validateStep3(draft) {
     if (seen.has(key)) return `情绪名「${label}」重复，请修改为不同名称`;
     seen.add(key);
     if (!row.audioFile) return `请为情绪「${label}」选择参考音频文件`;
+    const audioSig = audioFileSignature(row.audioFile, row.audioName);
+    if (audioSig !== null) {
+      if (seenAudio.has(audioSig)) {
+        return `情绪「${label}」和「${seenAudio.get(audioSig)}」选了同一个音频文件，每个情绪需要不同的参考音频`;
+      }
+      seenAudio.set(audioSig, label);
+    }
     if (row.audioFile.size > MAX_AUDIO_BYTES) return `情绪「${label}」的参考音频不能超过 32 MiB`;
     if (row.durationProbing) return `正在读取情绪「${label}」的音频时长，请稍候`;
     if (row.durationS !== null && !isDurationInRange(row.durationS)) {
