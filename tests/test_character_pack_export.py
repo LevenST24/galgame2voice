@@ -566,3 +566,257 @@ def test_export_single_asset_over_zip64_limit(tmp_path: Path, monkeypatch: pytes
             assert zf.read("sovits.pth") == big_payload
     finally:
         archive.fileobj.close()
+
+
+def _create_manifest_unweighted_pack(
+    chars_dir: Path,
+    folder_name: str = "amane_pack",
+    *,
+    char_id: str = "amane_pack",
+    name: str = "雨音栞",
+    with_weights_files: bool = True,
+    weights_included: bool | None = None,
+) -> Path:
+    pack_dir = chars_dir / folder_name
+    pack_dir.mkdir(parents=True, exist_ok=True)
+    write_test_wav(pack_dir / "refs" / "gentle.wav", duration_sec=4.0, sample_rate=8000)
+
+    if with_weights_files:
+        (pack_dir / "models").mkdir(parents=True, exist_ok=True)
+        (pack_dir / "models" / "amane.ckpt").write_bytes(b"G" * 512)
+        (pack_dir / "amane.pth").write_bytes(b"S" * 512)
+
+    portrait_dir = pack_dir / "portrait"
+    (portrait_dir / "default").mkdir(parents=True, exist_ok=True)
+    (portrait_dir / "default" / "gentle.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNGDATA")
+    (portrait_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "default_costume": "default",
+                "costumes": [{"id": "default", "name": "默认服装"}],
+                "sprites": {"default": {"gentle": {"file": "default/gentle.png"}}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    manifest: dict = {
+        "manifest_version": "2.0",
+        "id": char_id,
+        "name": name,
+        "version": "1.0.0",
+        "description": "测试音色权重回填角色包",
+        "system_prompt": f"你是{name}。",
+        "default_emotion": "gentle",
+        "emotions": {
+            "gentle": {
+                "audio": "refs/gentle.wav",
+                "text": "こんにちは、今日はいい天気ですね。",
+                "lang": "ja",
+            }
+        },
+        "portrait": {"default_costume": "default"},
+    }
+    if weights_included is not None:
+        manifest["weights_included"] = weights_included
+    (pack_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (pack_dir / "behavior.json").write_text(
+        json.dumps(_sample_behavior(), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return pack_dir
+
+
+@pytest.mark.asyncio
+async def test_export_import_roundtrip_with_profile_only_in_pack_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-pack weights configured only in voice profile are written to zip manifest and survive import."""
+    src_root = tmp_path / "src_env"
+    src_root.mkdir()
+    src_app = await _bootstrap_env(src_root, monkeypatch)
+    src_pack = _create_manifest_unweighted_pack(
+        src_root / "characters",
+        "amane_pack",
+        char_id="amane_pack",
+        name="雨音栞",
+        with_weights_files=True,
+        weights_included=False,
+    )
+    disk_manifest_before = (src_pack / "manifest.json").read_text(encoding="utf-8")
+
+    async with AsyncClient(transport=ASGITransport(app=src_app), base_url=BASE_URL) as src_client:
+        src_id = await _rescan_and_get_id(src_client, "雨音栞")
+        put_resp = await src_client.put(
+            f"/api/voice/profiles/{src_id}",
+            json={
+                "gpt_weights_path": str(src_pack / "models" / "amane.ckpt"),
+                "sovits_weights_path": str(src_pack / "amane.pth"),
+            },
+        )
+        assert put_resp.status_code == 200, put_resp.text
+        assert (src_pack / "manifest.json").read_text(encoding="utf-8") == disk_manifest_before
+
+        chk = await src_client.get(f"/api/characters/{src_id}/check")
+        assert chk.status_code == 200, chk.text
+        assert chk.json() == {"character_id": src_id, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+
+        exp_resp = await src_client.get(f"/api/characters/{src_id}/export")
+        assert exp_resp.status_code == 200, exp_resp.text
+        zip_bytes = exp_resp.content
+
+        # Source on-disk manifest.json remains untouched.
+        assert (src_pack / "manifest.json").read_text(encoding="utf-8") == disk_manifest_before
+
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            exported_manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert exported_manifest["gpt_weights"] == "models/amane.ckpt"
+            assert exported_manifest["sovits_weights"] == "amane.pth"
+            assert exported_manifest["weights_included"] is True
+            assert "models/amane.ckpt" in zf.namelist()
+            assert "amane.pth" in zf.namelist()
+
+    dst_root = tmp_path / "dst_env"
+    dst_root.mkdir()
+    dst_app = await _bootstrap_env(dst_root, monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=dst_app), base_url=BASE_URL) as dst_client:
+        imp_resp = await dst_client.post(
+            "/api/characters/import",
+            params={"filename": "雨音栞.zip"},
+            content=zip_bytes,
+        )
+        assert imp_resp.status_code == 200, imp_resp.text
+        new_id = int(imp_resp.json()["imported"][0]["profile_id"])
+
+        chars = (await dst_client.get("/api/characters")).json()["characters"]
+        char_entry = next(c for c in chars if c["id"] == new_id)
+        assert char_entry["text_only"] is False
+
+        voices = (await dst_client.get("/api/voice/profiles")).json()["profiles"]
+        voice_entry = next(p for p in voices if p["id"] == new_id)
+        assert voice_entry["text_only"] is False
+
+        dst_pack_dir = (dst_root / "characters" / "雨音栞").resolve()
+        gpt_target = (dst_root / voice_entry["gpt_weights_path"]).resolve()
+        sovits_target = (dst_root / voice_entry["sovits_weights_path"]).resolve()
+        assert gpt_target.is_relative_to(dst_pack_dir) and gpt_target.is_file()
+        assert sovits_target.is_relative_to(dst_pack_dir) and sovits_target.is_file()
+
+
+@pytest.mark.asyncio
+async def test_export_with_outside_and_missing_profile_weights_never_leaks_host_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outside-pack and missing in-pack profile weights are omitted from exported zip manifest."""
+    root = tmp_path / "env"
+    root.mkdir()
+    app = await _bootstrap_env(root, monkeypatch)
+    pack_dir = _create_manifest_unweighted_pack(
+        root / "characters",
+        "ext_pack",
+        char_id="ext_pack",
+        name="外置权重角色",
+        with_weights_files=False,
+    )
+    ext_dir = root / "host_secret_weights"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ext_gpt = ext_dir / "amane.ckpt"
+    ext_sovits = ext_dir / "amane.pth"
+    ext_gpt.write_bytes(b"G" * 256)
+    ext_sovits.write_bytes(b"S" * 256)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _rescan_and_get_id(client, "外置权重角色")
+        put_ext = await client.put(
+            f"/api/voice/profiles/{cid}",
+            json={
+                "gpt_weights_path": str(ext_gpt),
+                "sovits_weights_path": str(ext_sovits),
+            },
+        )
+        assert put_ext.status_code == 200, put_ext.text
+
+        chk = (await client.get(f"/api/characters/{cid}/check")).json()
+        assert chk["ok"] is True
+        assert chk["errors"] == 0
+        assert "weight_outside_pack" in {i["code"] for i in chk["issues"] if i["severity"] == "warning"}
+        assert "host_secret_weights" not in json.dumps(chk, ensure_ascii=False)
+
+        exp_resp = await client.get(f"/api/characters/{cid}/export")
+        assert exp_resp.status_code == 200, exp_resp.text
+        with zipfile.ZipFile(io.BytesIO(exp_resp.content), "r") as zf:
+            manifest_text = zf.read("manifest.json").decode("utf-8")
+            behavior_text = zf.read("behavior.json").decode("utf-8")
+            manifest = json.loads(manifest_text)
+            assert "gpt_weights" not in manifest
+            assert "sovits_weights" not in manifest
+            for content_text in (manifest_text, behavior_text):
+                assert "host_secret_weights" not in content_text
+                assert str(tmp_path) not in content_text
+                assert str(tmp_path).replace("\\", "/") not in content_text
+
+        # Missing in-pack profile weight is also omitted from exported manifest.json.
+        put_missing = await client.put(
+            f"/api/voice/profiles/{cid}",
+            json={
+                "gpt_weights_path": str(pack_dir / "gone.ckpt"),
+                "sovits_weights_path": str(pack_dir / "gone.pth"),
+            },
+        )
+        assert put_missing.status_code == 200, put_missing.text
+        exp_missing = await client.get(f"/api/characters/{cid}/export")
+        assert exp_missing.status_code == 200, exp_missing.text
+        with zipfile.ZipFile(io.BytesIO(exp_missing.content), "r") as zf:
+            manifest_missing = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert "gpt_weights" not in manifest_missing
+            assert "sovits_weights" not in manifest_missing
+
+
+@pytest.mark.asyncio
+async def test_light_export_is_byte_identical_regardless_of_profile_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """include_weights=false produces byte-identical zip before and after configuring profile weights."""
+    root = tmp_path / "env"
+    root.mkdir()
+    app = await _bootstrap_env(root, monkeypatch)
+    pack_dir = _create_manifest_unweighted_pack(
+        root / "characters",
+        "light_same",
+        char_id="light_same",
+        name="轻量一致角色",
+        with_weights_files=True,
+    )
+    ext_dir = root / "ext_weights"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ext_gpt = ext_dir / "ext.ckpt"
+    ext_sovits = ext_dir / "ext.pth"
+    ext_gpt.write_bytes(b"G" * 128)
+    ext_sovits.write_bytes(b"S" * 128)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _rescan_and_get_id(client, "轻量一致角色")
+        zip_before = (await client.get(f"/api/characters/{cid}/export", params={"include_weights": "false"})).content
+
+        put_in = await client.put(
+            f"/api/voice/profiles/{cid}",
+            json={
+                "gpt_weights_path": str(pack_dir / "models" / "amane.ckpt"),
+                "sovits_weights_path": str(pack_dir / "amane.pth"),
+            },
+        )
+        assert put_in.status_code == 200, put_in.text
+        zip_after_in = (await client.get(f"/api/characters/{cid}/export", params={"include_weights": "false"})).content
+
+        put_out = await client.put(
+            f"/api/voice/profiles/{cid}",
+            json={
+                "gpt_weights_path": str(ext_gpt),
+                "sovits_weights_path": str(ext_sovits),
+            },
+        )
+        assert put_out.status_code == 200, put_out.text
+        zip_after_out = (await client.get(f"/api/characters/{cid}/export", params={"include_weights": "false"})).content
+
+        assert zip_before == zip_after_in == zip_after_out
