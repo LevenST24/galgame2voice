@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from galgame2voice.schemas.character_manifest import (
@@ -14,9 +15,34 @@ from galgame2voice.schemas.character_manifest import (
     clean_character_work,
     read_manifest_text,
 )
+from galgame2voice.services.character_package import _match_path_ignoring_case
+from galgame2voice.services.character_voice_helpers import _resolved_path
 from galgame2voice.text_encoding import decode_text
+from galgame2voice.utils.path_guard import contains_traversal_payload, resolve_weight_file_path
 
 logger = logging.getLogger("galgame2voice.services.character_package_export")
+
+WEIGHT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("gpt_weights", "gpt_weights_path"),
+    ("sovits_weights", "sovits_weights_path"),
+)
+_WEIGHT_PROFILE_ATTR: dict[str, str] = dict(WEIGHT_FIELDS)
+
+WeightSource = Literal["manifest", "profile"]
+WeightStatus = Literal["unconfigured", "in_pack", "outside_pack", "missing", "path_escape"]
+
+
+@dataclass(frozen=True)
+class ResolvedPackWeight:
+    """Normalized weight resolution shared between pack check and export."""
+
+    field_key: str
+    source: WeightSource | None
+    status: WeightStatus
+    raw_value: str | None = None
+    manifest_ref: str | None = None
+    resolved_file: Path | None = None
+    display_name: str | None = None
 
 _UNSAFE_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _ASCII_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -98,6 +124,152 @@ def _normalize_relative_asset_ref(value: object, pack_root: Path | None) -> str 
     if not parts or any(part == ".." for part in parts):
         return None
     return "/".join(parts)
+
+
+def _display_filename(raw_path: str) -> str:
+    """Extracts only the basename for user-facing messages without leaking host directories."""
+    normalized = str(raw_path or "").strip().strip("\"'").replace("\\", "/").rstrip("/")
+    return normalized.rsplit("/", 1)[-1]
+
+
+def _resolve_profile_weight_path(raw_val: str) -> Path | None:
+    """Resolves a DB voice-profile weight path (project-relative or absolute) to a real Path."""
+    try:
+        resolved_str = resolve_weight_file_path(raw_val)
+        return _resolved_path(resolved_str)
+    except (OSError, ValueError):
+        return None
+
+
+def resolve_pack_weight(
+    field_key: str,
+    raw_manifest: dict[str, Any],
+    profile: Any,
+    pack_root: Path | None,
+) -> ResolvedPackWeight:
+    """Resolves one weight slot (gpt_weights/sovits_weights) from manifest or DB profile fallback.
+
+    Only falls back to ``profile`` when ``manifest.json`` does not declare the field
+    (missing, ``None``, or blank string). Existing manifest declarations keep their
+    exact previous semantics.
+    """
+    pack_root_resolved = pack_root.resolve() if pack_root is not None else None
+    raw_manifest_val = raw_manifest.get(field_key)
+    manifest_undeclared = raw_manifest_val is None or (
+        isinstance(raw_manifest_val, str) and not raw_manifest_val.strip()
+    )
+
+    if not manifest_undeclared:
+        if not isinstance(raw_manifest_val, str):
+            return ResolvedPackWeight(field_key=field_key, source=None, status="unconfigured")
+        raw_val = raw_manifest_val.strip()
+        rel_weight = _normalize_relative_asset_ref(raw_val, pack_root_resolved)
+        if rel_weight is None:
+            return ResolvedPackWeight(
+                field_key=field_key,
+                source="manifest",
+                status="outside_pack",
+                raw_value=raw_val,
+                manifest_ref=None,
+            )
+        if contains_traversal_payload(raw_val):
+            return ResolvedPackWeight(
+                field_key=field_key,
+                source="manifest",
+                status="path_escape",
+                raw_value=raw_val,
+                manifest_ref=rel_weight,
+            )
+        if pack_root_resolved is None:
+            return ResolvedPackWeight(
+                field_key=field_key,
+                source="manifest",
+                status="outside_pack",
+                raw_value=raw_val,
+                manifest_ref=rel_weight,
+            )
+        direct = pack_root_resolved / rel_weight
+        found = direct if (direct.is_file() and not direct.is_symlink()) else None
+        if found is None:
+            matched, _amb = _match_path_ignoring_case(pack_root_resolved, rel_weight)
+            if matched is not None and matched.is_file() and not matched.is_symlink():
+                found = matched
+        if found is None:
+            return ResolvedPackWeight(
+                field_key=field_key,
+                source="manifest",
+                status="missing",
+                raw_value=raw_val,
+                manifest_ref=rel_weight,
+            )
+        try:
+            resolved_file = found.resolve()
+        except OSError:
+            resolved_file = None
+        if resolved_file is None or not resolved_file.is_relative_to(pack_root_resolved) or not resolved_file.is_file():
+            return ResolvedPackWeight(
+                field_key=field_key,
+                source="manifest",
+                status="missing",
+                raw_value=raw_val,
+                manifest_ref=rel_weight,
+            )
+        return ResolvedPackWeight(
+            field_key=field_key,
+            source="manifest",
+            status="in_pack",
+            raw_value=raw_val,
+            manifest_ref=rel_weight,
+            resolved_file=resolved_file,
+        )
+
+    profile_attr = _WEIGHT_PROFILE_ATTR[field_key]
+    raw_profile_val = getattr(profile, profile_attr, None) if profile is not None else None
+    if not isinstance(raw_profile_val, str) or not raw_profile_val.strip():
+        return ResolvedPackWeight(field_key=field_key, source=None, status="unconfigured")
+
+    raw_val = raw_profile_val.strip()
+    display_name = _display_filename(raw_val)
+    if pack_root_resolved is None:
+        return ResolvedPackWeight(
+            field_key=field_key,
+            source="profile",
+            status="outside_pack",
+            raw_value=raw_val,
+            manifest_ref=None,
+            display_name=display_name,
+        )
+
+    resolved = _resolve_profile_weight_path(raw_val)
+    if resolved is None or not resolved.is_relative_to(pack_root_resolved):
+        return ResolvedPackWeight(
+            field_key=field_key,
+            source="profile",
+            status="outside_pack",
+            raw_value=raw_val,
+            manifest_ref=None,
+            display_name=display_name,
+        )
+    if not resolved.is_file():
+        return ResolvedPackWeight(
+            field_key=field_key,
+            source="profile",
+            status="missing",
+            raw_value=raw_val,
+            manifest_ref=None,
+            display_name=display_name,
+        )
+
+    rel_weight = resolved.relative_to(pack_root_resolved).as_posix()
+    return ResolvedPackWeight(
+        field_key=field_key,
+        source="profile",
+        status="in_pack",
+        raw_value=raw_val,
+        manifest_ref=rel_weight,
+        resolved_file=resolved,
+        display_name=display_name,
+    )
 
 
 def _load_existing_manifest(pack_root: Path) -> dict[str, Any]:
@@ -193,15 +365,15 @@ def _build_normalized_manifest(
         manifest["system_prompt"] = fallback_prompt
 
     pack_weights = include_assets and include_weights
-    for weight_key in ("gpt_weights", "sovits_weights"):
+    for weight_key, _profile_attr in WEIGHT_FIELDS:
         if not pack_weights:
             manifest.pop(weight_key, None)
-        elif weight_key in manifest and manifest[weight_key] is not None:
-            normalized = _normalize_relative_asset_ref(manifest[weight_key], pack_root)
-            if normalized is not None:
-                manifest[weight_key] = normalized
-            else:
-                manifest.pop(weight_key, None)
+            continue
+        resolved_weight = resolve_pack_weight(weight_key, existing, profile, pack_root)
+        if resolved_weight.manifest_ref is not None:
+            manifest[weight_key] = resolved_weight.manifest_ref
+        else:
+            manifest.pop(weight_key, None)
 
     if not pack_weights:
         manifest["weights_included"] = False

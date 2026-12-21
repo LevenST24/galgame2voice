@@ -604,3 +604,303 @@ async def test_export_blocks_errors_with_422_and_allows_warnings_with_200(
         with zipfile.ZipFile(io.BytesIO(exp_warn.content), "r") as zf:
             assert "manifest.json" in zf.namelist()
             assert "behavior.json" not in zf.namelist()
+
+
+# ---------------------------------------------------------------------------
+# Voice-profile-configured weights fallback tests
+# ---------------------------------------------------------------------------
+
+
+def _profile_with_weights(
+    name: str = "晴空",
+    char_id: int = 1,
+    package_id: str | None = "clean_char",
+    gpt: str = "",
+    sovits: str = "",
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=char_id,
+        name=name,
+        description="测试描述",
+        system_prompt=f"你是{name}。",
+        gpt_weights_path=gpt,
+        sovits_weights_path=sovits,
+        ref_audio_path="",
+        prompt_text="",
+        package_id=package_id,
+    )
+
+
+def _create_link_or_junction(link_path: Path, target_dir: Path) -> bool:
+    import subprocess
+
+    try:
+        os.symlink(target_dir, link_path, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
+    if os.name == "nt":
+        proc = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_path), str(target_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode == 0 and link_path.exists()
+    return False
+
+
+def test_profile_weights_inside_pack_relative_and_absolute_and_empty_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from galgame2voice.utils.path_guard import to_project_relative_path
+
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        chars_dir = tmp_path / "characters"
+        # 1. Manifest omits weights; profile uses project-relative path and absolute path.
+        p_omit = _make_clean_pack(
+            chars_dir,
+            "prof_in_omit",
+            create_weights=True,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        gpt_rel = to_project_relative_path(p_omit / "gpt.ckpt")
+        assert not Path(gpt_rel).is_absolute()
+        prof_omit = _profile_with_weights(gpt=gpt_rel, sovits=str((p_omit / "sovits.pth").resolve()))
+        r_omit = check_character_package_sync(1, prof_omit, p_omit, chars_dir, include_assets=True).to_dict()
+        assert r_omit == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+
+        # 2. Manifest has empty string and null.
+        p_blank = _make_clean_pack(
+            chars_dir,
+            "prof_in_blank",
+            create_weights=True,
+            manifest_overrides={"gpt_weights": "   ", "sovits_weights": None},
+        )
+        prof_blank = _profile_with_weights(
+            gpt=to_project_relative_path(p_blank / "gpt.ckpt"),
+            sovits=to_project_relative_path(p_blank / "sovits.pth"),
+        )
+        r_blank = check_character_package_sync(1, prof_blank, p_blank, chars_dir, include_assets=True).to_dict()
+        assert r_blank == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+
+        # 3. Empty (0-byte) weight file inside pack configured via profile -> error weight_empty.
+        p_empty = _make_clean_pack(
+            chars_dir,
+            "prof_in_empty",
+            create_weights=False,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        (p_empty / "gpt.ckpt").write_bytes(b"")
+        (p_empty / "sovits.pth").write_bytes(b"S" * 128)
+        prof_empty = _profile_with_weights(
+            gpt=to_project_relative_path(p_empty / "gpt.ckpt"),
+            sovits=to_project_relative_path(p_empty / "sovits.pth"),
+        )
+        r_empty = check_character_package_sync(1, prof_empty, p_empty, chars_dir, include_assets=True).to_dict()
+        assert r_empty["ok"] is False
+        empty_issues = [i for i in r_empty["issues"] if i["code"] == "weight_empty"]
+        assert len(empty_issues) == 1
+        assert empty_issues[0]["severity"] == "error"
+        assert empty_issues[0]["path"] == "gpt.ckpt"
+
+        # include_weights=False skips it.
+        r_light = check_character_package_sync(
+            1, prof_empty, p_empty, chars_dir, include_assets=True, include_weights=False
+        ).to_dict()
+        assert r_light["ok"] is True
+        assert "weight_empty" not in _issue_codes(r_light)
+    finally:
+        get_settings.cache_clear()
+
+
+def test_profile_weights_outside_pack_and_symlink_junction_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        chars_dir = tmp_path / "characters"
+        secret_dir = tmp_path / "secret_host_weights"
+        secret_dir.mkdir(parents=True, exist_ok=True)
+        ext_gpt = secret_dir / "amane.ckpt"
+        ext_sovits = secret_dir / "amane.pth"
+        ext_gpt.write_bytes(b"G" * 128)
+        ext_sovits.write_bytes(b"S" * 128)
+
+        pack_dir = _make_clean_pack(
+            chars_dir,
+            "prof_out",
+            create_weights=False,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        prof = _profile_with_weights(gpt=str(ext_gpt), sovits=str(ext_sovits))
+        report = check_character_package_sync(1, prof, pack_dir, chars_dir, include_assets=True).to_dict()
+        assert report["ok"] is True
+        assert report["errors"] == 0
+        assert "text_only_no_weights" not in _issue_codes(report)
+        outside = [i for i in report["issues"] if i["code"] == "weight_outside_pack"]
+        assert len(outside) == 2
+        assert all(i["severity"] == "warning" for i in outside)
+        assert all("对方需要自己配置" in i["message"] for i in outside)
+        assert {i["path"] for i in outside} == {"amane.ckpt", "amane.pth"}
+        for item in outside:
+            assert "secret_host_weights" not in item["message"]
+            assert "secret_host_weights" not in (item["path"] or "")
+            assert str(tmp_path) not in item["message"]
+            assert str(tmp_path) not in (item["path"] or "")
+            assert ":" not in (item["path"] or "")
+
+        # Symlink or directory junction pointing outside the pack is treated as outside_pack.
+        link_dir = pack_dir / "linked_models"
+        created = _create_link_or_junction(link_dir, secret_dir)
+        assert created, "Expected symlink or directory junction creation to succeed"
+        try:
+            prof_link = _profile_with_weights(
+                gpt=str(link_dir / "amane.ckpt"),
+                sovits=str(link_dir / "amane.pth"),
+            )
+            r_link = check_character_package_sync(1, prof_link, pack_dir, chars_dir, include_assets=True).to_dict()
+            assert "text_only_no_weights" not in _issue_codes(r_link)
+            link_outside = [i for i in r_link["issues"] if i["code"] == "weight_outside_pack"]
+            assert len(link_outside) == 2
+            assert all(i["severity"] == "warning" for i in link_outside)
+            assert {i["path"] for i in link_outside} == {"amane.ckpt", "amane.pth"}
+            # Tree walker still rejects symlinks/junctions present inside the pack folder.
+            assert _issue_codes(r_link, "error") in (["pack_symlink"], ["pack_path_escape"])
+            # Normalized manifest must not write the linked target either.
+            from galgame2voice.services.character_package_manifest import _build_normalized_manifest
+
+            built = _build_normalized_manifest(prof_link, {}, pack_dir, include_assets=True, include_weights=True)
+            assert "gpt_weights" not in built
+            assert "sovits_weights" not in built
+        finally:
+            if link_dir.is_symlink():
+                link_dir.unlink()
+            elif link_dir.exists():
+                os.rmdir(link_dir)
+    finally:
+        get_settings.cache_clear()
+
+
+def test_profile_weight_inside_pack_missing_warns_without_host_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        chars_dir = tmp_path / "characters"
+        pack_dir = _make_clean_pack(
+            chars_dir,
+            "prof_missing",
+            create_weights=False,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        prof = _profile_with_weights(
+            gpt="characters/prof_missing/missing_gpt.ckpt",
+            sovits=str(pack_dir / "missing_sovits.pth"),
+        )
+        report = check_character_package_sync(1, prof, pack_dir, chars_dir, include_assets=True).to_dict()
+        assert report["ok"] is True
+        assert report["errors"] == 0
+        assert "text_only_no_weights" not in _issue_codes(report)
+        missing = [i for i in report["issues"] if i["code"] == "profile_weight_missing"]
+        assert len(missing) == 2
+        assert all(i["severity"] == "warning" for i in missing)
+        assert {i["path"] for i in missing} == {"missing_gpt.ckpt", "missing_sovits.pth"}
+        for item in missing:
+            assert "找不到" in item["message"]
+            assert "不含" in item["message"]
+            assert "characters/" not in item["message"]
+            assert str(tmp_path) not in item["message"]
+            assert "/" not in (item["path"] or "")
+            assert "\\" not in (item["path"] or "")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_profile_and_manifest_mixed_single_side_and_override_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from galgame2voice.utils.path_guard import to_project_relative_path
+
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        chars_dir = tmp_path / "characters"
+
+        # 1. One side in manifest, other side in profile -> complete, zero warnings.
+        p_mixed = _make_clean_pack(
+            chars_dir,
+            "prof_mixed",
+            create_weights=True,
+            manifest_removals=("sovits_weights",),
+        )
+        prof_mixed = _profile_with_weights(sovits=to_project_relative_path(p_mixed / "sovits.pth"))
+        r_mixed = check_character_package_sync(1, prof_mixed, p_mixed, chars_dir, include_assets=True).to_dict()
+        assert r_mixed == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+
+        # 2. Only GPT in profile, nothing in manifest -> single-side warning naming sovits_weights.
+        p_one = _make_clean_pack(
+            chars_dir,
+            "prof_one",
+            create_weights=True,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        prof_one = _profile_with_weights(gpt=to_project_relative_path(p_one / "gpt.ckpt"))
+        r_one = check_character_package_sync(1, prof_one, p_one, chars_dir, include_assets=True).to_dict()
+        assert r_one["ok"] is True
+        text_only = [i for i in r_one["issues"] if i["code"] == "text_only_no_weights"]
+        assert len(text_only) == 1
+        assert "sovits_weights" in text_only[0]["message"]
+
+        # 3. Neither source has weights -> still reports text_only_no_weights.
+        p_none = _make_clean_pack(
+            chars_dir,
+            "prof_none",
+            create_weights=False,
+            manifest_removals=("gpt_weights", "sovits_weights"),
+        )
+        r_none = check_character_package_sync(1, _profile_with_weights(), p_none, chars_dir, include_assets=True).to_dict()
+        assert "text_only_no_weights" in _issue_codes(r_none, "warning")
+
+        # 4. Manifest already declares both -> profile pointing elsewhere does NOT change result.
+        p_decl = _make_clean_pack(chars_dir, "prof_decl", create_weights=True)
+        prof_other = _profile_with_weights(
+            gpt=str(tmp_path / "elsewhere" / "other.ckpt"),
+            sovits=str(tmp_path / "elsewhere" / "other.pth"),
+        )
+        r_decl = check_character_package_sync(1, prof_other, p_decl, chars_dir, include_assets=True).to_dict()
+        assert r_decl == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+    finally:
+        get_settings.cache_clear()
+
+
+def test_no_pack_folder_with_and_without_profile_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        chars_dir = tmp_path / "characters"
+        chars_dir.mkdir(parents=True, exist_ok=True)
+
+        prof_with = _profile_with_weights(
+            package_id=None,
+            gpt=str(tmp_path / "secret_dir" / "voice.ckpt"),
+            sovits=str(tmp_path / "secret_dir" / "voice.pth"),
+        )
+        r_with = check_character_package_sync(1, prof_with, None, chars_dir, include_assets=True).to_dict()
+        assert r_with["ok"] is True
+        assert "text_only_no_weights" not in _issue_codes(r_with)
+        outside = [i for i in r_with["issues"] if i["code"] == "weight_outside_pack"]
+        assert len(outside) == 2
+        assert {i["path"] for i in outside} == {"voice.ckpt", "voice.pth"}
+        assert all("secret_dir" not in i["message"] for i in outside)
+
+        prof_without = _profile_with_weights(package_id=None)
+        r_without = check_character_package_sync(1, prof_without, None, chars_dir, include_assets=True).to_dict()
+        assert r_without["ok"] is True
+        assert "text_only_no_weights" in _issue_codes(r_without, "warning")
+    finally:
+        get_settings.cache_clear()
