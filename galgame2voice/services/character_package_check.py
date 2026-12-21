@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import ValidationError
@@ -35,6 +36,8 @@ from galgame2voice.services.character_package_manifest import (
     resolve_pack_weight,
 )
 from galgame2voice.services.chat_pipelines.context_builder import _is_lookalike_voice
+from galgame2voice.services.chat_pipelines.line_validation import EMOTIONS as CHAT_EMOTIONS
+from galgame2voice.services.emotion_classifier import EMOTION_NAME_MAP
 from galgame2voice.services.portrait_manifest import (
     _extract_raw_costumes,
     _find_missing_layers,
@@ -51,6 +54,8 @@ _SUPPORTED_MANIFEST_MAJORS = frozenset({1, 2})
 _MANIFEST_VERSION_RE = re.compile(r"^(\d+)(?:\.\d+)*$")
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _MAX_LISTED_MISSING_PORTRAIT_FILES = 3
+_CHAT_EMOTION_SET = frozenset(CHAT_EMOTIONS)
+_CHAT_EMOTION_LIST_TEXT = "、".join(CHAT_EMOTIONS)
 
 
 @dataclass(frozen=True)
@@ -293,9 +298,34 @@ def _check_emotions(raw_manifest: dict[str, Any], pack_root: Path | None, rel: s
 
     seen_paths: dict[Path, str] = {}
     seen_hashes: dict[str, str] = {}
+    valid_emo_map = {k: v for k, v in raw_emotions.items() if isinstance(k, str) and isinstance(v, dict)}
+    default_candidates = CharacterManager.iter_default_emotion_candidates(
+        SimpleNamespace(default_emotion=raw_default_emo), valid_emo_map
+    )
+    effective_default_emo = default_candidates[0][0] if default_candidates else None
     for emo_name, emo_val in raw_emotions.items():
         if not isinstance(emo_name, str) or not isinstance(emo_val, dict):
             continue
+        emo_stripped = emo_name.strip()
+        emo_lower = emo_stripped.lower()
+        if emo_lower not in _CHAT_EMOTION_SET and emo_name != effective_default_emo:
+            suggested = EMOTION_NAME_MAP.get(emo_stripped) or EMOTION_NAME_MAP.get(emo_lower)
+            if suggested in _CHAT_EMOTION_SET:
+                _add(
+                    issues,
+                    "warning",
+                    "emotion_name_unused",
+                    f"情绪「{emo_name}」不是聊天使用的情绪名，聊天里不会用到这段音频；把名字改成 {suggested} 即可。",
+                    rel,
+                )
+            else:
+                _add(
+                    issues,
+                    "warning",
+                    "emotion_name_unused",
+                    f"情绪「{emo_name}」不是聊天使用的情绪名，聊天里不会用到这段音频；聊天仅使用这 7 种情绪名：{_CHAT_EMOTION_LIST_TEXT}。",
+                    rel,
+                )
         raw_text = emo_val.get("text")
         if not isinstance(raw_text, str) or not raw_text.strip():
             empty_text_emotions.add(emo_name)

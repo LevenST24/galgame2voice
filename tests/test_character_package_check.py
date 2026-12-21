@@ -904,3 +904,123 @@ def test_no_pack_folder_with_and_without_profile_weights(tmp_path: Path, monkeyp
         assert "text_only_no_weights" in _issue_codes(r_without, "warning")
     finally:
         get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# Unused emotion name warnings (emotion_name_unused)
+# ---------------------------------------------------------------------------
+
+
+def _make_pack_with_emotions(
+    chars_dir: Path,
+    folder_name: str,
+    emotion_names: list[str],
+    *,
+    default_emotion: str,
+    name: str | None = None,
+) -> Path:
+    pack_dir = _make_clean_pack(chars_dir, folder_name, char_id=folder_name, name=name or folder_name)
+    emotions: dict = {}
+    for idx, emo_name in enumerate(emotion_names):
+        rel_wav = f"refs/e_{idx}.wav"
+        # Use distinct sample rates/durations so duplicate-hash check does not trigger.
+        write_test_wav(pack_dir / rel_wav, duration_sec=4.0 + idx * 0.25, sample_rate=8000)
+        emotions[emo_name] = {"audio": rel_wav, "text": f"台词 {idx}", "lang": "zh"}
+    manifest_path = pack_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["default_emotion"] = default_emotion
+    manifest["emotions"] = emotions
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return pack_dir
+
+
+def test_warning_emotion_name_unused_for_alias_and_unknown_names(tmp_path: Path) -> None:
+    chars_dir = tmp_path / "characters"
+    pack_dir = _make_pack_with_emotions(
+        chars_dir,
+        "unused_emos",
+        ["gentle", "开心", "surprised"],
+        default_emotion="gentle",
+    )
+    report = check_character_package_sync(1, _dummy_profile(), pack_dir, chars_dir).to_dict()
+    assert report["ok"] is True
+    assert report["errors"] == 0
+
+    unused = [i for i in report["issues"] if i["code"] == "emotion_name_unused"]
+    assert len(unused) == 2
+    assert all(i["severity"] == "warning" for i in unused)
+
+    happy_issue = next(i for i in unused if "开心" in i["message"])
+    assert "不会用到" in happy_issue["message"]
+    assert "happy" in happy_issue["message"]
+
+    surprised_issue = next(i for i in unused if "surprised" in i["message"])
+    assert "不会用到" in surprised_issue["message"]
+    for code in ("gentle", "happy", "shy", "tsundere", "cool", "sad", "angry"):
+        assert code in surprised_issue["message"]
+
+
+def test_emotion_name_unused_case_insensitive_and_all_seven_clean(tmp_path: Path) -> None:
+    chars_dir = tmp_path / "characters"
+
+    # Case-insensitive standard name "Happy" does not warn
+    p_case = _make_pack_with_emotions(chars_dir, "case_emo", ["gentle", "Happy"], default_emotion="gentle")
+    r_case = check_character_package_sync(1, _dummy_profile(), p_case, chars_dir).to_dict()
+    assert "emotion_name_unused" not in _issue_codes(r_case)
+
+    # All 7 canonical names produce zero warnings
+    p_all = _make_pack_with_emotions(
+        chars_dir,
+        "all_seven",
+        ["gentle", "happy", "shy", "tsundere", "cool", "sad", "angry"],
+        default_emotion="gentle",
+    )
+    r_all = check_character_package_sync(1, _dummy_profile(), p_all, chars_dir).to_dict()
+    assert r_all["ok"] is True
+    assert r_all["warnings"] == 0
+    assert "emotion_name_unused" not in _issue_codes(r_all)
+
+
+def test_emotion_name_unused_skips_effective_default_emotion(tmp_path: Path) -> None:
+    chars_dir = tmp_path / "characters"
+
+    # Single emotion named "normal" and set as default_emotion
+    p_only = _make_pack_with_emotions(chars_dir, "normal_only", ["normal"], default_emotion="normal")
+    r_only = check_character_package_sync(1, _dummy_profile(), p_only, chars_dir).to_dict()
+    assert "emotion_name_unused" not in _issue_codes(r_only)
+
+    # "normal" is default_emotion alongside "gentle" -> first candidate is "normal", so still no warning
+    p_with_gentle = _make_pack_with_emotions(
+        chars_dir, "normal_default", ["normal", "gentle"], default_emotion="normal"
+    )
+    r_with_gentle = check_character_package_sync(1, _dummy_profile(), p_with_gentle, chars_dir).to_dict()
+    assert "emotion_name_unused" not in _issue_codes(r_with_gentle)
+
+
+@pytest.mark.asyncio
+async def test_export_succeeds_with_only_emotion_name_unused_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = await _bootstrap_env(tmp_path, monkeypatch)
+    _make_pack_with_emotions(
+        tmp_path / "characters",
+        "unused_export",
+        ["gentle", "开心", "surprised"],
+        default_emotion="gentle",
+        name="情绪提示角色",
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _register_profile_for_pack(client, "情绪提示角色", "unused_export")
+        chk = await client.get(f"/api/characters/{cid}/check")
+        assert chk.status_code == 200
+        chk_data = chk.json()
+        assert chk_data["ok"] is True
+        assert chk_data["errors"] == 0
+        assert _issue_codes(chk_data) == ["emotion_name_unused", "emotion_name_unused"]
+
+        exp = await client.get(f"/api/characters/{cid}/export")
+        assert exp.status_code == 200, exp.text
+        assert exp.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(exp.content), "r") as zf:
+            assert "manifest.json" in zf.namelist()
