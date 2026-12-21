@@ -469,3 +469,39 @@ test('step 3 per-row audio probes complete independently out of order and still 
   findButtonByText(panel, '下一步').click();
   assert.equal(panel.getAttribute('data-maker-step'), '4');
 });
+
+test('step 3 caps emotions at 50, disables add button with hint, and re-enables after removing a row', (t) => {
+  const { toggleBtn, panel } = setupMaker(t);
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '3');
+
+  // Start with 1 row, add 49 more to reach 50
+  for (let i = 0; i < 49; i += 1) {
+    const addBtn = findButtonByText(panel, '添加情绪');
+    assert.equal(addBtn.disabled, false, `add button should be enabled before reaching 50 (at ${i + 1})`);
+    addBtn.click();
+  }
+  assert.ok(findByAttr(panel, 'data-maker-emo-row', '49'));
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+
+  const addBtnAtCap = findButtonByText(panel, '添加情绪');
+  assert.equal(addBtnAtCap.disabled, true, 'add button must be disabled at 50 emotions');
+  assert.match(collectText(panel), /最多 50 个情绪/);
+
+  // Even a direct click event must not add a 51st row
+  addBtnAtCap.dispatchEvent({ type: 'click', button: 0 });
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+
+  // Removing one row re-enables the button and hides the hint
+  findByAttr(panel, 'data-maker-emo-remove', '49').click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '49'), null);
+  const addBtnAfterRemove = findButtonByText(panel, '添加情绪');
+  assert.equal(addBtnAfterRemove.disabled, false, 'add button must be re-enabled below 50 emotions');
+  assert.doesNotMatch(collectText(panel), /最多 50 个情绪/);
+});

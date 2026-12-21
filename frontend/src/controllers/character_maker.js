@@ -8,6 +8,7 @@ import { normalizePackCheckReport, renderPackCheckPanel } from './pack_check.js'
 import {
   EMOTION_PRESETS,
   LANG_OPTIONS,
+  MAX_EMOTIONS,
   MAX_REF_AUDIO_S,
   MIN_REF_AUDIO_S,
   buildCreateCharacterFormData,
@@ -459,13 +460,19 @@ export function createCharacterMaker(options) {
       body.appendChild(card);
     });
 
+    const addRow = style(makeEl(doc, 'div'), { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' });
+    const atEmotionCap = draft.emotions.length >= MAX_EMOTIONS;
     const addBtn = makeEl(doc, 'button', 'btn ghost', '添加情绪');
     addBtn.type = 'button';
+    addBtn.disabled = atEmotionCap;
     addBtn.addEventListener('click', () => {
+      if (draft.emotions.length >= MAX_EMOTIONS) return;
       draft.emotions.push(createEmptyEmotionRow(nextPresetEmotionName()));
       render();
     });
-    body.appendChild(addBtn);
+    addRow.appendChild(addBtn);
+    if (atEmotionCap) addRow.appendChild(makeEl(doc, 'span', 'memory-panel-note', `最多 ${MAX_EMOTIONS} 个情绪`));
+    body.appendChild(addRow);
     return body;
   }
 

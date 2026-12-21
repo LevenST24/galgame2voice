@@ -9,6 +9,8 @@ export const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
 export const MAX_IDENTITY_LEN = 100;
 export const MAX_DESCRIPTION_LEN = 2000;
 export const MAX_SYSTEM_PROMPT_LEN = 20000;
+// 与后端 galgame2voice/services/character_package_create.py 中的 MAX_EMOTIONS 对应
+export const MAX_EMOTIONS = 50;
 
 export const ALLOWED_IMAGE_EXTS = Object.freeze(['.png', '.jpg', '.jpeg', '.webp']);
 export const ALLOWED_AUDIO_EXTS = Object.freeze(['.wav', '.ogg', '.mp3', '.flac', '.m4a', '.aac']);
@@ -268,6 +270,7 @@ export function validateStep2(draft) {
  */
 export function validateStep3(draft) {
   if (!draft.emotions.length) return '请至少添加一个情绪及其参考音频';
+  if (draft.emotions.length > MAX_EMOTIONS) return `最多 ${MAX_EMOTIONS} 个情绪`;
   const seen = new Set();
   for (let i = 0; i < draft.emotions.length; i += 1) {
     const row = draft.emotions[i];

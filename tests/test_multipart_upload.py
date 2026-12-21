@@ -293,3 +293,125 @@ async def test_duplicate_field_names_422_cleans_temp_dir(tmp_path: Path) -> None
         await parse_multipart_upload(_FakeRequest([body_mixed]), dest_mixed)
     assert exc_mixed.value.status_code == 422
     assert _dir_entries(dest_mixed) == []
+
+
+@pytest.mark.asyncio
+async def test_boundary_trailing_lwsp_first_part(tmp_path: Path) -> None:
+    """Fix 1: RFC 2046 transport-padding (spaces/tabs) on the first boundary must not drop the part."""
+    raw = (
+        b'--TESTBOUND \t\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n'
+        b"--TESTBOUND--\r\n"
+    )
+    payload = await parse_multipart_upload(_FakeRequest([raw]), tmp_path / "up")
+    assert payload.fields == {"a": "1"}
+
+
+@pytest.mark.asyncio
+async def test_boundary_trailing_lwsp_middle_part(tmp_path: Path) -> None:
+    """Fix 1: RFC 2046 transport-padding on a middle boundary must not merge the next part into the previous body."""
+    raw = (
+        b'--TESTBOUND\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n'
+        b'--TESTBOUND   \r\nContent-Disposition: form-data; name="b"\r\n\r\n2\r\n'
+        b"--TESTBOUND--\r\n"
+    )
+    payload = await parse_multipart_upload(_FakeRequest([raw]), tmp_path / "up")
+    assert payload.fields == {"a": "1", "b": "2"}
+
+
+@pytest.mark.asyncio
+async def test_boundary_trailing_lwsp_split_across_chunks(tmp_path: Path) -> None:
+    """Fix 1: LWSP padding split across chunk boundaries and false-positive non-EOL suffix."""
+    # First boundary padding split across chunks, middle boundary after file part split across chunks,
+    # and embedded \r\n--TESTBOUND  abc staying inside the file body.
+    file_bytes = b"before\r\n--TESTBOUND  abc\r\nafter"
+    chunks_first = [
+        b"--TESTBOUND ",
+        b"\t ",
+        b'\r\nContent-Disposition: form-data; name="f"; filename="p.bin"\r\n\r\n',
+        b"before\r\n--TESTBOUND ",
+        b" abc\r\nafter",
+        b"\r\n--TESTBOUND \t",
+        b" \r\n",
+        b'Content-Disposition: form-data; name="b"\r\n\r\n2\r\n',
+        b"--TESTBOUND  --",
+    ]
+    payload = await parse_multipart_upload(_FakeRequest(chunks_first), tmp_path / "split")
+    assert payload.fields == {"b": "2"}
+    assert payload.files["f"].path.read_bytes() == file_bytes
+
+    # Also test 1-byte chunks for full split coverage
+    raw_all = b"".join(chunks_first)
+    payload_1b = await parse_multipart_upload(_FakeRequest(_split_chunks(raw_all, 1)), tmp_path / "split1b")
+    assert payload_1b.fields == {"b": "2"}
+    assert payload_1b.files["f"].path.read_bytes() == file_bytes
+
+
+@pytest.mark.asyncio
+async def test_boundary_trailing_lwsp_lf_request(tmp_path: Path) -> None:
+    """Fix 1: LF-delimited request with trailing spaces/tabs after first and middle boundaries."""
+    raw = (
+        b'--TESTBOUND \t \nContent-Disposition: form-data; name="a"\n\n1\n'
+        b'--TESTBOUND\t  \nContent-Disposition: form-data; name="b"\n\n2\n'
+        b"--TESTBOUND--\n"
+    )
+    payload = await parse_multipart_upload(_FakeRequest([raw]), tmp_path / "lf")
+    assert payload.fields == {"a": "1", "b": "2"}
+
+
+@pytest.mark.asyncio
+async def test_headerless_part_422_and_cleanup(tmp_path: Path) -> None:
+    """Fix 2: a boundary followed immediately by an empty line (no headers) returns 422 and clears temp files."""
+    expected_detail = "请求表单缺少字段说明，无法解析"
+
+    # Headerless part followed by a normal part
+    dest1 = tmp_path / "hl1"
+    raw1 = (
+        b"--TESTBOUND\r\n\r\nxxx\r\n"
+        b'--TESTBOUND\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n'
+        b"--TESTBOUND--\r\n"
+    )
+    with pytest.raises(HTTPException) as exc1:
+        await parse_multipart_upload(_FakeRequest([raw1]), dest1)
+    assert exc1.value.status_code == 422
+    assert expected_detail in str(exc1.value.detail)
+    assert _dir_entries(dest1) == []
+
+    # File part written before headerless part -> temp file must be cleaned up
+    dest2 = tmp_path / "hl2"
+    raw2 = (
+        _build_file_part("f", "a.bin", b"payload-data")
+        + b"--TESTBOUND\r\n\r\nxxx\r\n"
+        + _build_field_part("a", b"1")
+        + _build_end()
+    )
+    with pytest.raises(HTTPException) as exc2:
+        await parse_multipart_upload(_FakeRequest([raw2]), dest2)
+    assert exc2.value.status_code == 422
+    assert expected_detail in str(exc2.value.detail)
+    assert _dir_entries(dest2) == []
+
+    # Empty line CRLF split across chunks
+    dest3 = tmp_path / "hl3"
+    chunks3 = [
+        _build_file_part("f", "a.bin", b"payload-data"),
+        b"--TESTBOUND\r\n\r",
+        b'\nxxx\r\n--TESTBOUND\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--TESTBOUND--\r\n',
+    ]
+    with pytest.raises(HTTPException) as exc3:
+        await parse_multipart_upload(_FakeRequest(chunks3), dest3)
+    assert exc3.value.status_code == 422
+    assert expected_detail in str(exc3.value.detail)
+    assert _dir_entries(dest3) == []
+
+    # LF variant
+    dest4 = tmp_path / "hl4"
+    raw4 = (
+        b"--TESTBOUND\n\nxxx\n"
+        b'--TESTBOUND\nContent-Disposition: form-data; name="a"\n\n1\n'
+        b"--TESTBOUND--\n"
+    )
+    with pytest.raises(HTTPException) as exc4:
+        await parse_multipart_upload(_FakeRequest([raw4]), dest4)
+    assert exc4.value.status_code == 422
+    assert expected_detail in str(exc4.value.detail)
+    assert _dir_entries(dest4) == []

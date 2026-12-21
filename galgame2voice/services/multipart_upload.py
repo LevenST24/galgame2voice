@@ -169,6 +169,54 @@ def _cleanup_created_files(sink: object, created_files: list[Path]) -> None:
             pass
 
 
+def _scan_boundary_suffix(
+    buf: bytearray,
+    after: int,
+    *,
+    expected_eol: bytes | None,
+) -> tuple[str, int, bytes]:
+    """Scans optional RFC 2046 transport-padding (SP/HTAB) after a boundary token.
+
+    Returns ``(status, consume_end, detected_eol)`` where ``status`` is one of
+    ``"need_more"``, ``"end"``, ``"next"``, or ``"mismatch"``.
+    """
+    pos = after
+    buf_len = len(buf)
+    while pos < buf_len and buf[pos] in (0x20, 0x09):
+        pos += 1
+    if pos >= buf_len:
+        return ("need_more", pos, b"")
+    first = buf[pos]
+    if first == 0x2D:  # b"-"
+        if buf_len < pos + 2:
+            return ("need_more", pos, b"")
+        if buf[pos : pos + 2] == b"--":
+            return ("end", pos + 2, b"")
+        return ("mismatch", pos, b"")
+    if expected_eol is None:
+        if first == 0x0D:  # b"\r"
+            if buf_len < pos + 2:
+                return ("need_more", pos, b"")
+            if buf[pos : pos + 2] == b"\r\n":
+                return ("next", pos + 2, b"\r\n")
+            return ("mismatch", pos, b"")
+        if first == 0x0A:  # b"\n"
+            return ("next", pos + 1, b"\n")
+        return ("mismatch", pos, b"")
+    if expected_eol == b"\r\n":
+        if first == 0x0D:
+            if buf_len < pos + 2:
+                return ("need_more", pos, b"")
+            if buf[pos : pos + 2] == b"\r\n":
+                return ("next", pos + 2, b"\r\n")
+        return ("mismatch", pos, b"")
+    if expected_eol == b"\n":
+        if first == 0x0A:
+            return ("next", pos + 1, b"\n")
+        return ("mismatch", pos, b"")
+    return ("mismatch", pos, b"")
+
+
 def _feed_multipart_bytes(
     state: dict[str, object],
     chunk: bytes,
@@ -194,29 +242,30 @@ def _feed_multipart_bytes(
                     del buf[:-keep]
                 return
             after = idx + len(delim)
-            if len(buf) < after + 2:
+            status, consume_end, detected_eol = _scan_boundary_suffix(buf, after, expected_eol=None)
+            if status == "need_more":
+                if idx > 0:
+                    del buf[:idx]
                 return
-            tail = bytes(buf[after : after + 2])
-            if tail == b"--":
+            if status == "end":
                 state["mode"] = "done"
                 buf.clear()
                 return
-            if tail == b"\r\n":
-                state["line_ending"] = b"\r\n"
-                del buf[: after + 2]
+            if status == "next":
+                state["line_ending"] = detected_eol
+                del buf[:consume_end]
                 state["mode"] = "headers"
                 continue
-            if tail[:1] == b"\n":
-                state["line_ending"] = b"\n"
-                del buf[: after + 1]
-                state["mode"] = "headers"
-                continue
-            del buf[:after]
+            del buf[:consume_end]
             continue
 
         line_ending: bytes = state["line_ending"]  # type: ignore[assignment]
 
         if mode == "headers":
+            if len(buf) < len(line_ending):
+                return
+            if buf.startswith(line_ending):
+                raise HTTPException(422, "请求表单缺少字段说明，无法解析")
             header_sep = line_ending + line_ending
             sep_len = len(header_sep)
             end_idx = buf.find(header_sep)
@@ -262,36 +311,29 @@ def _feed_multipart_bytes(
                     del buf[:-keep]
                 return
             after = idx + len(body_delim)
-            if len(buf) < after + 2:
+            status, consume_end, _ = _scan_boundary_suffix(buf, after, expected_eol=line_ending)
+            if status == "need_more":
                 if idx > 0:
                     sink.write(bytes(buf[:idx]))
                     del buf[:idx]
                 return
-            tail = bytes(buf[after : after + 2])
-            if tail == b"--":
+            if status == "end":
                 sink.write(bytes(buf[:idx]))
                 sink.finish(payload)
                 state["sink"] = None
                 state["mode"] = "done"
                 buf.clear()
                 return
-            if line_ending == b"\r\n" and tail == b"\r\n":
+            if status == "next":
                 sink.write(bytes(buf[:idx]))
                 sink.finish(payload)
                 state["sink"] = None
-                del buf[: after + 2]
-                state["mode"] = "headers"
-                continue
-            if line_ending == b"\n" and tail[:1] == b"\n":
-                sink.write(bytes(buf[:idx]))
-                sink.finish(payload)
-                state["sink"] = None
-                del buf[: after + 1]
+                del buf[:consume_end]
                 state["mode"] = "headers"
                 continue
             # False positive boundary prefix inside binary payload.
-            sink.write(bytes(buf[:after]))
-            del buf[:after]
+            sink.write(bytes(buf[:consume_end]))
+            del buf[:consume_end]
             continue
 
         return
