@@ -10,6 +10,7 @@ from galgame2voice.routers import voice
 def _use_dirs(monkeypatch, project, engine_roots, data_dir=None, audio_dir=None):
     settings = SimpleNamespace(
         project_root=project, data_dir=data_dir or project / "data", audio_dir=audio_dir or project / "audio",
+        characters_dir=project / "characters",
     )
     monkeypatch.setattr(voice, "get_settings", lambda: settings)
     monkeypatch.setattr(voice, "_discover_gpt_sovits_roots", lambda: engine_roots)
@@ -101,3 +102,21 @@ def test_data_files_come_before_a_big_engine_folder_and_the_cut_is_reported(tmp_
     assert len(result["audio_files"]) == 50
     assert result["audio_files"][0]["name"] == "my_ref.wav"
     assert result["hidden"] == {"audio_files": 31}
+
+
+def test_weights_in_a_character_folder_come_before_a_big_engine_folder(tmp_path, monkeypatch):
+    """Weights the user put next to a character were cut from the list by an engine with 50+ epochs."""
+    project = tmp_path / "project"
+    pack = project / "characters" / "mine"
+    engine = tmp_path / "GPT-SoVITS"
+    pack.mkdir(parents=True)
+    (engine / "GPT_weights").mkdir(parents=True)
+    for i in range(60):
+        (engine / "GPT_weights" / f"epoch_{i:03}.ckpt").write_bytes(b"x")
+    (pack / "voice.ckpt").write_bytes(b"x")
+    _use_dirs(monkeypatch, project, [str(engine)])
+
+    result = voice._scan_models_sync()
+
+    assert result["gpt_weights"][0]["name"] == "voice.ckpt"
+    assert result["hidden"] == {"gpt_weights": 11}

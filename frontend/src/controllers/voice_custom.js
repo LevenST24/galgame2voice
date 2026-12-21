@@ -70,12 +70,31 @@ export function askOwnVoiceSameName(data) {
 }
 
 /**
+ * File names, with the folder added where two files share a name.
+ * @param {{ name: string, path: string }[]} files
+ * @returns {string[]}
+ */
+export function modelFileLabels(files) {
+  const tally = (/** @type {string[]} */ keys) => keys.reduce((m, k) => m.set(k, (m.get(k) || 0) + 1), new Map());
+  const nameCounts = tally(files.map((file) => file.name));
+  const labels = files.map((file) => {
+    if (nameCounts.get(file.name) <= 1) return file.name;
+    const dir = file.path.split(/[\\/]+/).at(-2);
+    return dir ? `${dir} / ${file.name}` : file.path;
+  });
+  const labelCounts = tally(labels);
+  return labels.map((label, i) => (labelCounts.get(label) > 1 ? files[i].path : label));
+}
+
+/**
  * @param {any} shared
  * @param {any} catalog
  */
 export function createVoiceCustom(shared, catalog) {
   /** @type {any} */
   let scannedModels = null;
+  /** @type {Promise<any> | null} */
+  let scanRequest = null;
   /** @type {Promise<void> | null} */
   let pendingScan = null;
   let scanRevision = 0;
@@ -87,8 +106,24 @@ export function createVoiceCustom(shared, catalog) {
 
   function invalidateScannedModels() {
     scannedModels = null;
+    scanRequest = null;
     pendingScan = null;
     scanRevision += 1;
+  }
+
+  /** The scan result, read once until invalidateScannedModels(). @returns {Promise<any>} */
+  async function scanModels() {
+    if (scannedModels) return scannedModels;
+    if (scanRequest) return scanRequest;
+    const request = requestJson('/api/voice/scan-models', {}, { timeoutMs: 60000 });
+    scanRequest = request;
+    try {
+      const models = await request;
+      if (scanRequest === request) scannedModels = models;
+      return models;
+    } finally {
+      if (scanRequest === request) scanRequest = null;
+    }
   }
 
   function syncVoiceDeleteButton() {
@@ -119,13 +154,14 @@ export function createVoiceCustom(shared, catalog) {
     const title = doc.createElement('strong');
     title.textContent = '这个角色包不含语音权重，需要自己配置 GPT/SoVITS 权重';
     const body = doc.createElement('p');
-    body.textContent = '目前将按文字角色使用（聊天照常出文字，不请求语音合成）。现有界面暂不支持为角色包直接填写权重；如需开启语音，请把 .ckpt（GPT）和 .pth（SoVITS）权重文件放进该角色包目录，在 manifest.json 中填写 gpt_weights 和 sovits_weights 的相对路径，再点上方「扫描」。';
+    body.textContent = '现在是文字角色，聊天只出文字。有训练好的权重时，在下面选好 .ckpt（GPT）和 .pth（SoVITS）再点「保存权重」，角色就能开口说话。';
     note.append(title, body);
   }
 
   function syncCustomVoiceBox() {
     syncVoiceDeleteButton();
     syncLightPackNotice();
+    shared.syncVoiceWeights?.();
     const dom = shared.dom;
     if (!dom.sVoice || !dom.sCustomVoiceBox) return;
     const show = dom.sVoice.value === '__custom__';
@@ -162,19 +198,12 @@ export function createVoiceCustom(shared, catalog) {
           : list.length ? '（请选择模型或参考音频文件）' : emptyHint;
         sel.appendChild(opt);
       }
-      const tally = (keys) => keys.reduce((m, k) => m.set(k, (m.get(k) || 0) + 1), new Map());
-      const nameCounts = tally(list.map((file) => file.name));
-      const labels = list.map((file) => {
-        if (nameCounts.get(file.name) <= 1) return file.name;
-        const dir = file.path.split(/[\\/]+/).at(-2);
-        return dir ? `${dir} / ${file.name}` : file.path;
-      });
-      const labelCounts = tally(labels);
+      const labels = modelFileLabels(list);
       list.forEach((file, i) => {
         const opt = document.createElement('option');
         opt.value = file.path;
         opt.title = file.path;
-        opt.textContent = labelCounts.get(labels[i]) > 1 ? file.path : labels[i];
+        opt.textContent = labels[i];
         sel.appendChild(opt);
       });
       if (hidden > 0) {
@@ -187,15 +216,12 @@ export function createVoiceCustom(shared, catalog) {
       sel.value = stillAvailable ? previous : needsChoice ? '' : list[0]?.path || '';
     };
     try {
-      if (!scannedModels) {
-        const models = await requestJson('/api/voice/scan-models', {}, { timeoutMs: 60000 });
-        if (!isCurrent()) return;
-        scannedModels = models;
-      }
-      const hidden = scannedModels.hidden || {};
-      fill(dom.sCvGpt, scannedModels.gpt_weights || [], '（未扫描到 .ckpt 文件；请先在「设置中心 → 语音服务」选择引擎目录）', hidden.gpt_weights);
-      fill(dom.sCvSovits, scannedModels.sovits_weights || [], '（未扫描到 .pth 文件；请先在「设置中心 → 语音服务」选择引擎目录）', hidden.sovits_weights);
-      fill(dom.sCvRef, scannedModels.audio_files || [], '（未扫描到音频文件；参考音频为必选项，无法创建自定义音色）', hidden.audio_files);
+      const models = await scanModels();
+      if (!isCurrent()) return;
+      const hidden = models.hidden || {};
+      fill(dom.sCvGpt, models.gpt_weights || [], '（未扫描到 .ckpt 文件；请先在「设置中心 → 语音服务」选择引擎目录）', hidden.gpt_weights);
+      fill(dom.sCvSovits, models.sovits_weights || [], '（未扫描到 .pth 文件；请先在「设置中心 → 语音服务」选择引擎目录）', hidden.sovits_weights);
+      fill(dom.sCvRef, models.audio_files || [], '（未扫描到音频文件；参考音频为必选项，无法创建自定义音色）', hidden.audio_files);
     } catch (e) {
       if (!isCurrent()) return;
       [dom.sCvGpt, dom.sCvSovits, dom.sCvRef].forEach((sel) => {
@@ -373,6 +399,7 @@ export function createVoiceCustom(shared, catalog) {
     syncVoiceDeleteButton,
     syncCustomVoiceBox,
     populateScanOptions,
+    scanModels,
     createCustomVoice,
     deleteVoiceProfile,
   };

@@ -404,12 +404,13 @@ _SCAN_LIST_LIMIT = 50
 def _scan_models_sync() -> dict[str, Any]:
     """Blocking filesystem scan for weights & reference audio (worker thread)."""
     settings = get_settings()
-    # The user's own data/ and audio/ come first: only the first 50 of each
+    # The user's own data/, audio/ and character packs come first: only the first 50 of each
     # kind are listed, and an engine's training folders can hold hundreds.
     candidate_roots: list[str] = []
     for root in (
         str(settings.data_dir),
         str(settings.audio_dir),
+        str(settings.characters_dir),
         *_discover_gpt_sovits_roots(),
         str(settings.project_root),
     ):
