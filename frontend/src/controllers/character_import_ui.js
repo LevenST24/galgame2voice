@@ -70,8 +70,9 @@ function confirmPackageOverwrite(data, filename) {
  * @param {any[]} imported
  * @param {boolean} [modalOpen]
  * @param {boolean} [autoBound]
+ * @param {boolean} [inUse] the open session already uses the only imported character
  */
-function characterImportSuccessMessage(label, imported, modalOpen = true, autoBound = false) {
+function characterImportSuccessMessage(label, imported, modalOpen = true, autoBound = false, inUse = false) {
   const missing = imported.filter((item) => item.missing_voice_weights);
   if (!missing.length) {
     if (autoBound) {
@@ -80,13 +81,14 @@ function characterImportSuccessMessage(label, imported, modalOpen = true, autoBo
       }
       return `已导入并选用${label}，现在可以直接开始聊天`;
     }
+    if (inUse) return `已更新${label}，当前会话正在使用这个角色`;
     return modalOpen ? `已导入${label}，点「保存」即可使用` : `已导入${label}，可在「角色与会话」中选用`;
   }
   if (missing.length === imported.length) {
-    return `已导入${label}，但还不能出声，需要补上模型权重`;
+    return `已导入${label}，但还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件`;
   }
   const who = missing.map((item) => `「${item.name}」`).join('、');
-  return `已导入${label}，其中${who}还不能出声，需要补上模型权重`;
+  return `已导入${label}，其中${who}还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件`;
 }
 
 /** @param {any} data @returns {string} */
@@ -287,10 +289,12 @@ export function createCharacterImportUi(shared, catalog) {
       }
     }
     const modalOpen = shared.isSessionModalOpen();
-    const toastOpts = !modalOpen && !autoBound && callbacks.onOpenSessionSettings
+    const inUse = imported.length === 1 && imported[0].profile_id != null
+      && Number(getActive()?.settings?.voiceProfileId) === Number(imported[0].profile_id);
+    const toastOpts = !modalOpen && !autoBound && !inUse && callbacks.onOpenSessionSettings
       ? { actionLabel: '去选用', onAction: () => callbacks.onOpenSessionSettings() }
       : null;
-    const message = `${characterImportSuccessMessage(label, imported, modalOpen, autoBound)}${keptNote}`;
+    const message = `${characterImportSuccessMessage(label, imported, modalOpen, autoBound, inUse)}${keptNote}`;
     showToast(note ? `${message}${note}` : message, note ? 'info' : 'success', toastOpts);
   }
 
