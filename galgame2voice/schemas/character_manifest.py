@@ -76,6 +76,11 @@ class EmotionConfig(BaseModel):
         return lang
 
 
+def is_manifest_weight_undeclared(value: Any) -> bool:
+    """True when a manifest weight field is omitted, null, or blank."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 class CharacterManifest(BaseModel):
     """Validated schema for character package manifest.json."""
     id: str = Field(..., min_length=1, max_length=CHARACTER_IDENTITY_MAX_LENGTH, description="Unique machine-readable character identifier")
@@ -212,6 +217,7 @@ __all__ = [
     "CHARACTER_IDENTITY_MAX_LENGTH",
     "CHARACTER_WORK_RE",
     "clean_character_work",
+    "is_manifest_weight_undeclared",
     "emotion_audio_duration_error",
     "emotion_audio_missing_error",
     "emotion_audio_unreadable_error",

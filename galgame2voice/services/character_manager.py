@@ -27,6 +27,7 @@ from galgame2voice.schemas.character_manifest import (
     emotion_audio_duration_error,
     emotion_audio_missing_error,
     emotion_audio_unreadable_error,
+    is_manifest_weight_undeclared,
     manifest_json_error,
     manifest_schema_error,
     no_emotions_error,
@@ -37,7 +38,7 @@ from galgame2voice.utils.audio_spec import (
     REFERENCE_AUDIO_MIN_SECONDS,
     REFERENCE_AUDIO_MAX_SECONDS,
 )
-from galgame2voice.utils.path_guard import to_project_relative_path
+from galgame2voice.utils.path_guard import is_missing_character_file, to_project_relative_path
 from galgame2voice.text_encoding import decode_text
 from galgame2voice.services.character_behavior import clear_behavior_config_cache
 from galgame2voice.services.character_package import (
@@ -309,7 +310,7 @@ class CharacterManager:
 
             for wf in ("gpt_weights", "sovits_weights"):
                 wval = getattr(manifest, wf, None)
-                if wval:
+                if not is_manifest_weight_undeclared(wval):
                     if contains_traversal_payload(str(wval)):
                         errors.append(f"安全错误：「{wf}」包含路径穿越：{wval}")
                     elif not (weight_path := pkg_container.resolve_weight_path(wf)):
@@ -761,8 +762,6 @@ class CharacterManager:
         system_prompt = defaults["system_prompt"]
 
         current_ref = existing_row["ref_audio_path"] or ""
-        current_gpt = existing_row["gpt_weights_path"] or ""
-        current_sovits = existing_row["sovits_weights_path"] or ""
         current_prompt = existing_row["prompt_text"] or ""
         current_sys = existing_row["system_prompt"] or ""
 
@@ -803,11 +802,16 @@ class CharacterManager:
             if prompt_lang:
                 updates["prompt_lang"] = prompt_lang
 
-        if gpt_weights and cls._weight_needs_healing(current_gpt):
-            updates["gpt_weights_path"] = gpt_weights
-
-        if sovits_weights and cls._weight_needs_healing(current_sovits):
-            updates["sovits_weights_path"] = sovits_weights
+        for manifest_field, profile_col, resolved_default in (
+            ("gpt_weights", "gpt_weights_path", gpt_weights),
+            ("sovits_weights", "sovits_weights_path", sovits_weights),
+        ):
+            current_val = existing_row[profile_col] or ""
+            if not is_manifest_weight_undeclared(getattr(manifest, manifest_field, None)):
+                if resolved_default and cls._weight_needs_healing(current_val):
+                    updates[profile_col] = resolved_default
+            elif current_val and is_missing_character_file(current_val):
+                updates[profile_col] = ""
 
         # 角色包是人设提示词的唯一权威源，DB 只是运行时读的镜像：
         # 不一致就覆盖，否则包里的更新永远进不了聊天链路。
