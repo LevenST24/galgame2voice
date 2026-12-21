@@ -5,6 +5,7 @@
 import { requestJson as defaultRequestJson } from '../api.js';
 import { getErrorMessage } from '../request.js';
 import { showToast as defaultShowToast } from '../ui.js';
+import { formatEmotionLabel } from './behavior_schema.js';
 
 export const DEFAULT_AUDITION_SAMPLES = Object.freeze({
   ja: 'こんにちは、今日もいい天気ですね。一緒に少しお話しませんか？',
@@ -264,7 +265,7 @@ export function createVoiceAudition(options) {
     if (skippedEmotions.has(item.emotion)) row.classList.add('is-skipped');
 
     const titleWrap = makeEl('div', 'rel-stage audition-emo-title');
-    titleWrap.appendChild(makeEl('strong', '', item.emotion));
+    titleWrap.appendChild(makeEl('strong', '', formatEmotionLabel(item.emotion)));
     if (item.description) titleWrap.appendChild(makeEl('span', 'memory-layer-count audition-emo-desc', item.description));
 
     const meta = makeEl('div', 'rel-meta audition-row-meta');
@@ -549,7 +550,7 @@ export function createVoiceAudition(options) {
     for (let idx = 0; idx < emotions.length; idx += 1) {
       if (disposed || controller.signal.aborted || gen !== playGeneration) break;
       const item = emotions[idx];
-      batchProgress = `${idx + 1}/${emotions.length} · ${item.emotion}`;
+      batchProgress = `${idx + 1}/${emotions.length} · ${formatEmotionLabel(item.emotion)}`;
       if (!item.playable) {
         skippedEmotions.add(item.emotion);
         render();

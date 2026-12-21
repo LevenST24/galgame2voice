@@ -4,13 +4,14 @@
 // renders the pre-export check report reusing pack_check.js.
 import { getConsoleToken, isUsableConsoleToken, promptConsoleToken } from '../auth.js';
 import { getErrorMessage } from '../request.js';
+import { formatEmotionLabel } from './behavior_schema.js';
 import { normalizePackCheckReport, renderPackCheckPanel } from './pack_check.js';
 import {
-  EMOTION_PRESETS,
   LANG_OPTIONS,
-  MAX_EMOTIONS,
   MAX_REF_AUDIO_S,
   MIN_REF_AUDIO_S,
+  WIZARD_EMOTION_OPTIONS,
+  audioFileSignature,
   buildCreateCharacterFormData,
   createEmptyEmotionRow,
   createEmptyMakerDraft,
@@ -78,6 +79,23 @@ function makeObjectUrl(file) {
 }
 
 /**
+ * Restores a previously chosen file onto a freshly created `<input type="file">` via
+ * DataTransfer so the browser keeps showing the filename after re-renders without firing `change`.
+ * @param {any} input
+ * @param {File | Blob | null} file
+ */
+function restoreFileInput(input, file) {
+  if (!input || !file || typeof globalThis.DataTransfer !== 'function') return;
+  try {
+    const dt = new globalThis.DataTransfer();
+    dt.items.add(/** @type {File} */ (file));
+    input.files = dt.files;
+  } catch {
+    // Skip gracefully when DataTransfer is unavailable or rejects non-File blobs.
+  }
+}
+
+/**
  * @param {{
  *   toggleBtn?: any,
  *   panel?: any,
@@ -132,10 +150,10 @@ export function createCharacterMaker(options) {
     draft = createEmptyMakerDraft();
   }
 
-  function nextPresetEmotionName() {
-    const used = new Set(draft.emotions.map((r) => r.name.trim().toLowerCase()));
-    const hit = EMOTION_PRESETS.find((name) => !used.has(name));
-    return hit || `emotion_${draft.emotions.length + 1}`;
+  function nextUnusedEmotionCode() {
+    const used = new Set(draft.emotions.map((r) => r.name.trim()));
+    const hit = WIZARD_EMOTION_OPTIONS.find(([code]) => !used.has(code));
+    return hit ? hit[0] : '';
   }
 
   function syncToggleState() {
@@ -172,8 +190,11 @@ export function createCharacterMaker(options) {
   /** @param {any} input @param {() => void} onDone */
   function readImageChoice(input, target, label, onDone) {
     const file = input?.files?.[0] || null;
+    const currentFile = target === 'default'
+      ? draft.defaultPortraitFile
+      : draft.emotions[target]?.portraitFile;
+    if (!file || file === currentFile) return;
     if (input) input.value = '';
-    if (!file) return;
     const filename = String(file.name || 'image.png');
     const err = validateImageFile(file, filename, label);
     if (err) {
@@ -202,11 +223,16 @@ export function createCharacterMaker(options) {
   async function handleEmotionAudioChange(idx, input) {
     const row = draft.emotions[idx];
     const file = input?.files?.[0] || null;
-    if (input) input.value = '';
     if (!row || !file) return;
+    const nextName = String(file.name || `emotion_${idx}.wav`);
+    const prevSig = audioFileSignature(row.audioFile, row.audioName);
+    const nextSig = audioFileSignature(file, nextName);
+    const isSameFile = file === row.audioFile || (prevSig !== null && prevSig === nextSig);
+    if (isSameFile && (row.durationProbing || row.durationS !== null || row.durationError)) return;
+    if (input) input.value = '';
     const myToken = (row.probeToken = (row.probeToken || 0) + 1);
     row.audioFile = file;
-    row.audioName = String(file.name || `emotion_${idx}.wav`);
+    row.audioName = nextName;
     row.durationS = null;
     row.durationError = '';
     row.durationProbing = true;
@@ -362,6 +388,7 @@ export function createCharacterMaker(options) {
     defInput.type = 'file';
     defInput.accept = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
     defInput.setAttribute('data-maker-field', 'portraitDefault');
+    restoreFileInput(defInput, draft.defaultPortraitFile);
     defInput.addEventListener('change', () => readImageChoice(defInput, 'default', '默认立绘', render));
     card.appendChild(renderField('默认立绘（必选，PNG / JPG / WebP，≤10 MiB）', defInput));
     if (draft.defaultPortraitUrl) card.appendChild(renderPreviewRow(draft.defaultPortraitUrl, draft.defaultPortraitName || '默认立绘', null));
@@ -371,11 +398,12 @@ export function createCharacterMaker(options) {
 
     draft.emotions.forEach((row, idx) => {
       const emoCard = style(makeEl(doc, 'div', 'rel-card'), { marginTop: '8px' });
-      const label = row.name.trim() || `情绪 ${idx + 1}`;
+      const label = formatEmotionLabel(row.name.trim()) || `情绪 ${idx + 1}`;
       const pInput = makeEl(doc, 'input');
       pInput.type = 'file';
       pInput.accept = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
       pInput.setAttribute('data-maker-portrait-emo', String(idx));
+      restoreFileInput(pInput, row.portraitFile);
       pInput.addEventListener('change', () => readImageChoice(pInput, idx, `情绪「${label}」的立绘`, render));
       emoCard.appendChild(renderField(`情绪「${label}」立绘（可选）`, pInput));
       if (row.portraitUrl) {
@@ -395,7 +423,7 @@ export function createCharacterMaker(options) {
   function renderStep3() {
     const body = makeEl(doc, 'div');
     body.appendChild(style(
-      makeEl(doc, 'p', 'memory-panel-note', `每个情绪需要独立的参考音频（${MIN_REF_AUDIO_S}–${MAX_REF_AUDIO_S} 秒）和逐字对应的参考文本。`),
+      makeEl(doc, 'p', 'memory-panel-note', `每个情绪需要独立的参考音频（${MIN_REF_AUDIO_S}–${MAX_REF_AUDIO_S} 秒）和逐字对应的参考文本。聊天里每句台词的情绪只有这 7 种，没有添加的情绪会用默认情绪的音频。`),
       { marginBottom: '8px' },
     ));
 
@@ -404,7 +432,7 @@ export function createCharacterMaker(options) {
       card.setAttribute('data-maker-emo-row', String(idx));
 
       const head = style(makeEl(doc, 'div'), { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' });
-      const defLabel = style(makeEl(doc, 'label'), { display: 'inline-flex', alignItems: 'center', gap: '4px' });
+      const defLabel = style(makeEl(doc, 'label'), { display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: '0', whiteSpace: 'nowrap' });
       const radio = makeEl(doc, 'input');
       radio.type = 'radio';
       radio.name = 'makerDefaultEmotion';
@@ -413,8 +441,33 @@ export function createCharacterMaker(options) {
       radio.addEventListener('change', () => { draft.defaultEmotionIndex = idx; });
       defLabel.append(radio, makeEl(doc, 'span', '', '默认情绪'));
 
-      const nameInput = style(makeInput('text', row.name, '情绪名，如 gentle', 'data-maker-emo-name', String(idx), (v) => { row.name = v; }), { flex: '1 1 120px' });
-      const langSel = makeEl(doc, 'select');
+      const usedInOtherRows = new Set(
+        draft.emotions
+          .filter((_, otherIdx) => otherIdx !== idx)
+          .map((other) => other.name.trim()),
+      );
+      const nameSel = style(makeEl(doc, 'select'), { flex: '1 1 120px', width: 'auto', minWidth: '0' });
+      nameSel.setAttribute('data-maker-emo-name', String(idx));
+      for (const [code, label] of WIZARD_EMOTION_OPTIONS) {
+        const opt = makeEl(doc, 'option', '', label);
+        opt.value = code;
+        opt.disabled = usedInOtherRows.has(code);
+        if (row.name === code) opt.selected = true;
+        nameSel.appendChild(opt);
+      }
+      nameSel.value = row.name;
+      nameSel.addEventListener('change', () => {
+        const nextVal = String(nameSel.value || '').trim();
+        if (!nextVal || usedInOtherRows.has(nextVal)) {
+          nameSel.value = row.name;
+          return;
+        }
+        row.name = nextVal;
+        render();
+        panel?.querySelector?.(`[data-maker-emo-name="${idx}"]`)?.focus?.();
+      });
+
+      const langSel = style(makeEl(doc, 'select'), { flex: '0 1 120px', width: 'auto', minWidth: '0' });
       langSel.setAttribute('data-maker-emo-lang', String(idx));
       for (const [val, text] of LANG_OPTIONS) {
         const opt = makeEl(doc, 'option', '', text);
@@ -424,9 +477,9 @@ export function createCharacterMaker(options) {
       }
       langSel.addEventListener('change', () => { row.lang = langSel.value; });
 
-      head.append(defLabel, nameInput, langSel);
+      head.append(defLabel, nameSel, langSel);
       if (draft.emotions.length > 1) {
-        const delBtn = makeEl(doc, 'button', 'btn ghost danger', '删除');
+        const delBtn = style(makeEl(doc, 'button', 'btn ghost danger', '删除'), { flexShrink: '0' });
         delBtn.type = 'button';
         delBtn.setAttribute('data-maker-emo-remove', String(idx));
         delBtn.addEventListener('click', () => {
@@ -444,6 +497,7 @@ export function createCharacterMaker(options) {
       audioInput.type = 'file';
       audioInput.accept = '.wav,.ogg,.mp3,.flac,.m4a,.aac,audio/*';
       audioInput.setAttribute('data-maker-audio', String(idx));
+      restoreFileInput(audioInput, row.audioFile);
       audioInput.addEventListener('change', () => { void handleEmotionAudioChange(idx, audioInput); });
       card.appendChild(renderField('参考音频（3–10 秒）', audioInput));
 
@@ -461,17 +515,18 @@ export function createCharacterMaker(options) {
     });
 
     const addRow = style(makeEl(doc, 'div'), { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' });
-    const atEmotionCap = draft.emotions.length >= MAX_EMOTIONS;
+    const atEmotionCap = draft.emotions.length >= WIZARD_EMOTION_OPTIONS.length;
     const addBtn = makeEl(doc, 'button', 'btn ghost', '添加情绪');
     addBtn.type = 'button';
     addBtn.disabled = atEmotionCap;
     addBtn.addEventListener('click', () => {
-      if (draft.emotions.length >= MAX_EMOTIONS) return;
-      draft.emotions.push(createEmptyEmotionRow(nextPresetEmotionName()));
+      const nextCode = nextUnusedEmotionCode();
+      if (!nextCode) return;
+      draft.emotions.push(createEmptyEmotionRow(nextCode));
       render();
     });
     addRow.appendChild(addBtn);
-    if (atEmotionCap) addRow.appendChild(makeEl(doc, 'span', 'memory-panel-note', `最多 ${MAX_EMOTIONS} 个情绪`));
+    if (atEmotionCap) addRow.appendChild(makeEl(doc, 'span', 'memory-panel-note', `${WIZARD_EMOTION_OPTIONS.length} 种情绪都已添加`));
     body.appendChild(addRow);
     return body;
   }
@@ -485,12 +540,12 @@ export function createCharacterMaker(options) {
     );
     if (draft.work.trim()) card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `作品 ID：${draft.work.trim()}`));
     if (draft.defaultPortraitUrl) card.appendChild(renderThumb(draft.defaultPortraitUrl, draft.defaultPortraitName || '默认立绘'));
-    const defName = draft.emotions[draft.defaultEmotionIndex]?.name.trim() || '';
+    const defName = formatEmotionLabel(draft.emotions[draft.defaultEmotionIndex]?.name.trim() || '');
     card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `情绪数量：${draft.emotions.length}（默认：${defName}）`));
     const emoSummary = style(makeEl(doc, 'ul', 'memory-panel-note'), { paddingLeft: '18px' });
     draft.emotions.forEach((row) => {
       const dur = row.durationS !== null ? ` · ${row.durationS.toFixed(1)}s` : '';
-      emoSummary.appendChild(makeEl(doc, 'li', '', `${row.name.trim()} [${row.lang}]${dur}${row.portraitFile ? ' · 含独立立绘' : ''}`));
+      emoSummary.appendChild(makeEl(doc, 'li', '', `${formatEmotionLabel(row.name.trim())} [${row.lang}]${dur}${row.portraitFile ? ' · 含独立立绘' : ''}`));
     });
     card.append(emoSummary, makeEl(doc, 'p', 'memory-panel-note', '向导生成的角色包不包含 GPT / SoVITS 权重；生成后检查报告出现「未配置语音权重」提示属于正常现象。'));
     body.appendChild(card);

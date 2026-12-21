@@ -472,8 +472,8 @@ test('step 3 per-row audio probes complete independently out of order and still 
   assert.equal(panel.getAttribute('data-maker-step'), '4');
 });
 
-test('step 3 caps emotions at 50, disables add button with hint, and re-enables after removing a row', (t) => {
-  const { toggleBtn, panel } = setupMaker(t);
+test('step 3 uses a 7-emotion dropdown, disables already-chosen options, caps at 7, and re-enables on remove', (t) => {
+  const { doc, toggleBtn, panel } = setupMaker(t);
   toggleBtn.click();
   fillStep1(panel);
   findButtonByText(panel, '下一步').click();
@@ -483,29 +483,191 @@ test('step 3 caps emotions at 50, disables add button with hint, and re-enables 
   findButtonByText(panel, '下一步').click();
   assert.equal(panel.getAttribute('data-maker-step'), '3');
 
-  // Start with 1 row, add 49 more to reach 50
-  for (let i = 0; i < 49; i += 1) {
+  // Top note explains the 7 chat emotions
+  assert.match(collectText(panel), /聊天里每句台词的情绪只有这 7 种，没有添加的情绪会用默认情绪的音频/);
+
+  const expectedOptions = [
+    ['gentle', '温柔 (gentle)'],
+    ['happy', '开心 (happy)'],
+    ['shy', '害羞 (shy)'],
+    ['tsundere', '傲娇 (tsundere)'],
+    ['cool', '高冷 (cool)'],
+    ['sad', '难过 (sad)'],
+    ['angry', '生气 (angry)'],
+  ];
+
+  // Row 0 emotion control is a <select> with exactly the 7 chat emotions
+  const sel0 = findByAttr(panel, 'data-maker-emo-name', '0');
+  assert.equal(sel0.tagName, 'SELECT', 'emotion name control must be a <select>');
+  const opts0 = findAllByTag(sel0, 'option');
+  assert.deepEqual(
+    opts0.map((o) => [o.value, o.textContent]),
+    expectedOptions,
+  );
+  assert.equal(sel0.value, 'gentle');
+
+  // Add second row -> happy; sibling options disabled accordingly
+  findButtonByText(panel, '添加情绪').click();
+  const sel0b = findByAttr(panel, 'data-maker-emo-name', '0');
+  const sel1b = findByAttr(panel, 'data-maker-emo-name', '1');
+  assert.equal(sel1b.value, 'happy');
+  assert.equal(findAllByTag(sel0b, 'option').find((o) => o.value === 'happy').disabled, true);
+  assert.equal(findAllByTag(sel0b, 'option').find((o) => o.value === 'gentle').disabled, false);
+  assert.equal(findAllByTag(sel1b, 'option').find((o) => o.value === 'gentle').disabled, true);
+  assert.equal(findAllByTag(sel1b, 'option').find((o) => o.value === 'happy').disabled, false);
+
+  // Change row 1 from happy -> shy: happy becomes enabled in row 0, shy becomes disabled,
+  // and focus is restored to the newly rendered row 1 dropdown so keyboard arrows keep working.
+  sel1b.focus();
+  assert.equal(doc.activeElement, sel1b);
+  sel1b.value = 'shy';
+  sel1b.dispatchEvent({ type: 'change' });
+  const sel0c = findByAttr(panel, 'data-maker-emo-name', '0');
+  const sel1c = findByAttr(panel, 'data-maker-emo-name', '1');
+  assert.ok(sel1c !== sel1b, 're-render creates a new select element');
+  assert.ok(
+    doc.activeElement === sel1c,
+    `focus must move to the newly rendered row 1 emotion select (got ${doc.activeElement?.getAttribute?.('data-maker-emo-name') ?? doc.activeElement?.tagName})`,
+  );
+  assert.equal(findAllByTag(sel0c, 'option').find((o) => o.value === 'happy').disabled, false);
+  assert.equal(findAllByTag(sel0c, 'option').find((o) => o.value === 'shy').disabled, true);
+
+  // Add remaining 5 emotions (total 7)
+  for (let i = 2; i < 7; i += 1) {
     const addBtn = findButtonByText(panel, '添加情绪');
-    assert.equal(addBtn.disabled, false, `add button should be enabled before reaching 50 (at ${i + 1})`);
+    assert.equal(addBtn.disabled, false, `add button should be enabled before reaching 7 (at ${i})`);
     addBtn.click();
   }
-  assert.ok(findByAttr(panel, 'data-maker-emo-row', '49'));
-  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+  assert.ok(findByAttr(panel, 'data-maker-emo-row', '6'));
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '7'), null);
 
   const addBtnAtCap = findButtonByText(panel, '添加情绪');
-  assert.equal(addBtnAtCap.disabled, true, 'add button must be disabled at 50 emotions');
-  assert.match(collectText(panel), /最多 50 个情绪/);
+  assert.equal(addBtnAtCap.disabled, true, 'add button must be disabled at 7 emotions');
+  assert.match(collectText(panel), /7 种情绪都已添加/);
 
-  // Even a direct click event must not add a 51st row
+  // Even a direct click event must not add an 8th row
   addBtnAtCap.dispatchEvent({ type: 'click', button: 0 });
-  assert.equal(findByAttr(panel, 'data-maker-emo-row', '50'), null);
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '7'), null);
 
-  // Removing one row re-enables the button and hides the hint
-  findByAttr(panel, 'data-maker-emo-remove', '49').click();
-  assert.equal(findByAttr(panel, 'data-maker-emo-row', '49'), null);
+  // Removing row 6 re-enables the button, hides hint, and frees that emotion
+  const removedEmo = findByAttr(panel, 'data-maker-emo-name', '6').value;
+  findByAttr(panel, 'data-maker-emo-remove', '6').click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-row', '6'), null);
   const addBtnAfterRemove = findButtonByText(panel, '添加情绪');
-  assert.equal(addBtnAfterRemove.disabled, false, 'add button must be re-enabled below 50 emotions');
-  assert.doesNotMatch(collectText(panel), /最多 50 个情绪/);
+  assert.equal(addBtnAfterRemove.disabled, false, 'add button must be re-enabled below 7 emotions');
+  assert.doesNotMatch(collectText(panel), /7 种情绪都已添加/);
+  assert.equal(
+    findAllByTag(findByAttr(panel, 'data-maker-emo-name', '0'), 'option')
+      .find((o) => o.value === removedEmo).disabled,
+    false,
+  );
+
+  // Clicking add again picks the freed emotion
+  addBtnAfterRemove.click();
+  assert.equal(findByAttr(panel, 'data-maker-emo-name', '6').value, removedEmo);
+});
+
+test('step 4 summary shows Chinese+code labels while FormData still sends raw codes', async (t) => {
+  let capturedBody = null;
+  const { toggleBtn, panel } = setupMaker(t, {
+    fetchImpl: async (_url, init) => {
+      capturedBody = init.body;
+      return { ok: true, status: 200, json: async () => ({ status: 'ok', character_id: 9, name: '星野 凛', check: { ok: true, errors: 0, warnings: 0, issues: [] } }) };
+    },
+  });
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  defInput.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  const audio0 = findByAttr(panel, 'data-maker-audio', '0');
+  audio0.files = [makeFakeFile('gentle.wav', makeWavBytes(4.0), 'audio/wav')];
+  audio0.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  const text0 = findByAttr(panel, 'data-maker-emo-text', '0');
+  text0.value = 'こんにちは。';
+  text0.dispatchEvent({ type: 'input' });
+  findButtonByText(panel, '下一步').click();
+
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+  assert.match(collectText(panel), /默认：温柔 \(gentle\)/);
+  assert.match(collectText(panel), /温柔 \(gentle\) \[ja\]/);
+
+  findButtonByText(panel, '生成角色包').click();
+  await microtasks(15);
+  assert.equal(capturedBody.get('default_emotion'), 'gentle');
+  assert.equal(JSON.parse(String(capturedBody.get('emotions')))[0].name, 'gentle');
+});
+
+test('file inputs restore selected files via DataTransfer on re-render without re-reading, and degrade safely without DataTransfer', async (t) => {
+  const savedDT = globalThis.DataTransfer;
+  t.after(() => { globalThis.DataTransfer = savedDT; });
+
+  class FakeDataTransfer {
+    constructor() {
+      this._files = [];
+      this.items = { add: (f) => { this._files.push(f); } };
+    }
+    get files() { return this._files; }
+  }
+  globalThis.DataTransfer = FakeDataTransfer;
+
+  let probeCalls = 0;
+  const { toggleBtn, panel, createdUrls } = setupMaker(t, {
+    probeDuration: async () => {
+      probeCalls += 1;
+      return 4.2;
+    },
+  });
+
+  toggleBtn.click();
+  fillStep1(panel);
+  findButtonByText(panel, '下一步').click();
+
+  // Select default portrait, then trigger re-render by navigating Next -> Prev
+  const defFile = makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png');
+  const defInput = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  defInput.files = [defFile];
+  defInput.dispatchEvent({ type: 'change' });
+  assert.equal(createdUrls.length, 1);
+
+  const defInputAfter = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  assert.notEqual(defInputAfter, defInput, 're-render creates a new file input element');
+  assert.equal(defInputAfter.files?.[0], defFile, 'restored default portrait file must be the exact same File');
+  assert.equal(createdUrls.length, 1, 'restoring must not create another object URL');
+
+  // Step 3 audio input restored across re-render without re-probing
+  findButtonByText(panel, '下一步').click();
+  const wavFile = makeFakeFile('gentle.wav', makeWavBytes(4.2), 'audio/wav');
+  const audioInput = findByAttr(panel, 'data-maker-audio', '0');
+  audioInput.files = [wavFile];
+  audioInput.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  assert.equal(probeCalls, 1);
+
+  // Trigger re-render by adding a second row
+  findButtonByText(panel, '添加情绪').click();
+  await microtasks(5);
+  const audioInputAfter = findByAttr(panel, 'data-maker-audio', '0');
+  assert.notEqual(audioInputAfter, audioInput);
+  assert.equal(audioInputAfter.files?.[0], wavFile, 'restored audio file must be the exact same File');
+  assert.equal(probeCalls, 1, 're-render must not trigger duplicate duration read');
+
+  // Re-dispatching change with the exact same file must not re-probe either
+  audioInputAfter.dispatchEvent({ type: 'change' });
+  await microtasks(10);
+  assert.equal(probeCalls, 1, 'duplicate change event for the same file must not re-probe');
+
+  // Without DataTransfer, selection & re-render still work without throwing
+  globalThis.DataTransfer = undefined;
+  findButtonByText(panel, '上一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '2');
+  const emoPortrait = findByAttr(panel, 'data-maker-portrait-emo', '0');
+  emoPortrait.files = [makeFakeFile('emo0.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  emoPortrait.dispatchEvent({ type: 'change' });
+  assert.match(collectText(panel), /emo0\.png/);
 });
 
 test('index.html CSP allows blob: images for new-character wizard portrait previews', () => {
@@ -548,7 +710,7 @@ test('step 3 rejects two emotions selecting the same audio file by name, size, a
   assert.equal(panel.getAttribute('data-maker-step'), '3');
   assert.match(
     collectText(panel),
-    /情绪「happy」和「gentle」选了同一个音频文件，每个情绪需要不同的参考音频/,
+    /情绪「开心 \(happy\)」和「温柔 \(gentle\)」选了同一个音频文件，每个情绪需要不同的参考音频/,
   );
 
   // Same bytes but different lastModified should pass client-side check (server checks content hash)

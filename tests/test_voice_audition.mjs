@@ -427,3 +427,46 @@ test('unweighted package shows package text-only notice, fallback copy by is_bui
   await microtasks();
   assert.ok(collectText(panel).includes('内置文字角色'));
 });
+
+test('voice audition displays Chinese+code labels for chat emotions, keeps custom names verbatim, and posts raw names', async (t) => {
+  const postedEmotions = [];
+  const { toggleBtn, panel } = setupBench(t, {
+    requestJson: async (url, init = {}) => {
+      if (url === '/api/system/engine-status') return { state: 'ready' };
+      if (url === '/api/characters/1/voice-audition' && (!init.method || init.method === 'GET')) {
+        return {
+          character_id: 1,
+          character_name: '测试角色',
+          kind: 'package',
+          text_only: false,
+          default_lang: 'ja',
+          emotions: [
+            { emotion: 'gentle', description: '', audio: 'refs/gentle.wav', lang: 'ja', text: 'こんにちは', duration_s: 4.2, playable: true, issues: [] },
+            { emotion: 'surprised', description: '', audio: 'refs/surprised.wav', lang: 'ja', text: 'えっ！', duration_s: 4.0, playable: true, issues: [] },
+            { emotion: 'my_custom', description: '', audio: 'refs/custom.wav', lang: 'ja', text: 'ふふ', duration_s: 4.1, playable: true, issues: [] },
+          ],
+        };
+      }
+      if (url === '/api/characters/1/voice-audition' && init.method === 'POST') {
+        postedEmotions.push(JSON.parse(init.body).emotion);
+        return { audio_url: '/audio/test.wav' };
+      }
+      throw new Error(`unexpected ${url}`);
+    },
+  });
+
+  toggleBtn.click();
+  await microtasks();
+
+  const titles = panel.querySelectorAll('.audition-emo-title').map((el) => el.querySelector('strong')?.textContent);
+  assert.deepEqual(titles, ['温柔 (gentle)', 'surprised', 'my_custom']);
+
+  const playButtons = panel.querySelectorAll('.audition-play-btn');
+  playButtons[0].click();
+  await microtasks();
+  assert.deepEqual(postedEmotions, ['gentle']);
+
+  playButtons[1].click();
+  await microtasks();
+  assert.deepEqual(postedEmotions, ['gentle', 'surprised']);
+});

@@ -33,6 +33,22 @@ export const BEHAVIOR_EMOTION_OPTIONS = [
   ['angry', '生气 (angry)'],
 ];
 
+const BEHAVIOR_EMOTION_LABEL_MAP = new Map(
+  BEHAVIOR_EMOTION_OPTIONS.filter(([code]) => Boolean(code)),
+);
+
+/**
+ * Formats a canonical emotion code as its Chinese + code label (e.g. "温柔 (gentle)").
+ * Unknown / custom emotion names are returned unchanged.
+ * @param {unknown} code
+ * @returns {string}
+ */
+export function formatEmotionLabel(code) {
+  const raw = String(code ?? '').trim();
+  if (!raw) return '';
+  return BEHAVIOR_EMOTION_LABEL_MAP.get(raw.toLowerCase()) || raw;
+}
+
 export const UNBOUND_CHARACTER_HINT = '当前会话未绑定角色，请先在「角色与会话」中选择角色。';
 export const UNSUPPORTED_BEHAVIOR_API_HINT = '当前服务暂不支持角色行为配置接口，或未找到该角色。';
 

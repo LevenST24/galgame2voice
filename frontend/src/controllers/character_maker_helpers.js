@@ -1,6 +1,7 @@
 // @ts-check
 // Pure helpers for the New-Character Wizard: WAV duration parsing, step validation,
 // and multipart FormData assembly.
+import { BEHAVIOR_EMOTION_OPTIONS, formatEmotionLabel } from './behavior_schema.js';
 
 export const MIN_REF_AUDIO_S = 3;
 export const MAX_REF_AUDIO_S = 10;
@@ -9,23 +10,16 @@ export const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
 export const MAX_IDENTITY_LEN = 100;
 export const MAX_DESCRIPTION_LEN = 2000;
 export const MAX_SYSTEM_PROMPT_LEN = 20000;
-// 与后端 galgame2voice/services/character_package_create.py 中的 MAX_EMOTIONS 对应
-export const MAX_EMOTIONS = 50;
 
 export const ALLOWED_IMAGE_EXTS = Object.freeze(['.png', '.jpg', '.jpeg', '.webp']);
 export const ALLOWED_AUDIO_EXTS = Object.freeze(['.wav', '.ogg', '.mp3', '.flac', '.m4a', '.aac']);
 export const WORK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-export const EMOTION_PRESETS = Object.freeze([
-  'gentle',
-  'happy',
-  'shy',
-  'tsundere',
-  'cool',
-  'sad',
-  'angry',
-  'surprised',
-]);
+/** @type {ReadonlyArray<[string, string]>} */
+export const WIZARD_EMOTION_OPTIONS = Object.freeze(
+  BEHAVIOR_EMOTION_OPTIONS.filter(([code]) => Boolean(code)),
+);
+const VALID_WIZARD_EMOTIONS = new Set(WIZARD_EMOTION_OPTIONS.map(([code]) => code));
 
 export const LANG_OPTIONS = Object.freeze([
   ['ja', '日语 (ja)'],
@@ -65,7 +59,7 @@ export const LANG_OPTIONS = Object.freeze([
  */
 
 /** @returns {MakerEmotionRow} */
-export function createEmptyEmotionRow(presetName = 'gentle') {
+export function createEmptyEmotionRow(presetName = WIZARD_EMOTION_OPTIONS[0][0]) {
   return {
     name: presetName,
     text: '',
@@ -95,7 +89,7 @@ export function createEmptyMakerDraft() {
     defaultPortraitName: '',
     defaultPortraitUrl: '',
     defaultEmotionIndex: 0,
-    emotions: [createEmptyEmotionRow('gentle')],
+    emotions: [createEmptyEmotionRow(WIZARD_EMOTION_OPTIONS[0][0])],
   };
 }
 
@@ -267,11 +261,12 @@ export function validateStep2(draft) {
 /**
  * Synchronous duplicate-file signature from name, size, and lastModified metadata.
  * Never reads file bytes or computes content hashes.
- * @param {File | Blob} file
+ * @param {File | Blob | null | undefined} file
  * @param {string} fallbackName
  * @returns {string | null}
  */
-function audioFileSignature(file, fallbackName) {
+export function audioFileSignature(file, fallbackName) {
+  if (!file) return null;
   const name = String(/** @type {any} */ (file)?.name || fallbackName || '').trim();
   const size = file?.size;
   const lastModified = /** @type {any} */ (file)?.lastModified;
@@ -285,17 +280,15 @@ function audioFileSignature(file, fallbackName) {
  */
 export function validateStep3(draft) {
   if (!draft.emotions.length) return '请至少添加一个情绪及其参考音频';
-  if (draft.emotions.length > MAX_EMOTIONS) return `最多 ${MAX_EMOTIONS} 个情绪`;
   const seen = new Set();
   const seenAudio = new Map();
   for (let i = 0; i < draft.emotions.length; i += 1) {
     const row = draft.emotions[i];
-    const label = row.name.trim() || `第 ${i + 1} 行`;
-    if (!row.name.trim()) return `第 ${i + 1} 行的情绪名不能为空`;
-    if (/[\\/]|\.\./.test(row.name.trim())) return `情绪「${label}」名称不能包含路径分隔符`;
-    const key = row.name.trim().toLowerCase();
-    if (seen.has(key)) return `情绪名「${label}」重复，请修改为不同名称`;
-    seen.add(key);
+    const code = row.name.trim();
+    const label = formatEmotionLabel(code) || `第 ${i + 1} 行`;
+    if (!code || !VALID_WIZARD_EMOTIONS.has(code)) return `请为第 ${i + 1} 行选择一个有效情绪`;
+    if (seen.has(code)) return `情绪「${label}」重复，请选择不同情绪`;
+    seen.add(code);
     if (!row.audioFile) return `请为情绪「${label}」选择参考音频文件`;
     const audioSig = audioFileSignature(row.audioFile, row.audioName);
     if (audioSig !== null) {
