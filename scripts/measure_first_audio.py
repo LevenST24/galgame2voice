@@ -1,6 +1,6 @@
 """Measure time-to-first-audio on a real GPT-SoVITS engine (T07).
 
-Two subcommands, every path and port on the command line:
+Pass paths and ports on the command line. Two commands collect measurements.
 
 * ``engine``: drives the engine's HTTP API directly and compares three lead-line
   strategies, interleaved per sentence (A whole line, B two clauses via
@@ -10,6 +10,13 @@ Two subcommands, every path and port on the command line:
 * ``e2e``: starts the stand-in LLM (fixed replies), the app and headless Chrome
   against an already running engine and records when the browser really starts
   playing the first line (AudioContext clock), next to the app's own timeline.
+
+``analyze`` reads the saved results. A turn without observed playback (e.g. after the
+180 s timeout) counts toward ``turns`` and ``not_played`` but has no playback latency.
+The short-first-line A/B comparison requires one played turn per variant for each
+(round, sentence) pair, with matching length classes. An incomplete, duplicate or
+invalid pair yields ``insufficient_evidence``. Passing also requires at least one
+pair in each of the short, medium and long classes.
 """
 
 from __future__ import annotations
@@ -746,7 +753,8 @@ def analyze_engine(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def analyze_e2e(rows: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for scen in sorted({r["scenario"] for r in rows}):
-        sel = [r for r in rows if r["scenario"] == scen and r.get("play") is not None]
+        turns = [r for r in rows if r["scenario"] == scen]
+        sel = [r for r in turns if r.get("play") is not None]
         seg = {
             "llm_first_token": [r["llm_first_token_ms"] for r in sel],
             "first_token_to_first_line": [_sub(r["first_sentence_parsed_ms"], r["llm_first_token_ms"]) for r in sel],
@@ -756,7 +764,10 @@ def analyze_e2e(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "fetch_decode": [r["first_audio_fetch_decode_ms"] for r in sel],
             "decode_to_play": [_sub(_sub(r["play"], r["lineAudio"]), r["first_audio_fetch_decode_ms"]) for r in sel],
         }
-        out[scen] = {"first_audio_play_ms_hook": summarize([r["play"] for r in sel]),
+        out[scen] = {"turns": len(turns), "played": len(sel), "not_played": len(turns) - len(sel),
+                     "not_played_by_class": {c: sum(1 for r in turns if r.get("class") == c and r.get("play") is None)
+                                             for c in ("short", "medium", "long")},
+                     "first_audio_play_ms_hook": summarize([r["play"] for r in sel]),
                      "first_audio_play_ms_app": summarize([r["first_audio_play_ms"] for r in sel]),
                      "first_tts_ready_ms": summarize([r["first_tts_ready_ms"] for r in sel]),
                      "cached": [r["first_tts_cached"] for r in sel], "ctx_states": sorted({str(r["ctxState"]) for r in sel}),
@@ -770,26 +781,60 @@ def analyze_short_first(
     *,
     asr_scores: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluates paired off vs on short-first-line e2e results against the pre-registered criteria."""
-    off_rows = [r for r in rows if r.get("variant") == "off" and r.get("play") is not None]
-    on_rows = [r for r in rows if r.get("variant") == "on" and r.get("play") is not None]
+    """Evaluates paired off vs on short-first-line e2e results against the pre-registered criteria.
+
+    Latency summaries cover every turn that played. The verdict compares only (round, sentence) keys with exactly
+    one off and one on turn of the same known class that both played; any other key makes the result
+    ``insufficient_evidence``.
+    """
+    classes = ("short", "medium", "long")
+    off_all = [r for r in rows if r.get("variant") == "off"]
+    on_all = [r for r in rows if r.get("variant") == "on"]
+    off_rows = [r for r in off_all if r.get("play") is not None]
+    on_rows = [r for r in on_all if r.get("play") is not None]
     off_play = [float(r["play"]) for r in off_rows]
     on_play = [float(r["play"]) for r in on_rows]
-    med_off = pct(off_play, 0.5)
-    med_on = pct(on_play, 0.5)
+
+    sides: dict[tuple[Any, Any], dict[str, list[dict[str, Any]]]] = {}
+    for r in rows:
+        if r.get("variant") in ("off", "on"):
+            sides.setdefault((r.get("round"), r.get("sentence")), {"off": [], "on": []})[r["variant"]].append(r)
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    half_keys, duplicate_keys, invalid_keys, unplayed_keys = [], [], [], []
+    for key, side in sides.items():
+        if len(side["off"]) > 1 or len(side["on"]) > 1:
+            duplicate_keys.append(list(key))
+        elif not side["off"] or not side["on"]:
+            half_keys.append(list(key))
+        elif None in key or (kc := side["off"][0].get("class")) not in classes or side["on"][0].get("class") != kc:
+            invalid_keys.append(list(key))
+        elif side["off"][0].get("play") is None or side["on"][0].get("play") is None:
+            unplayed_keys.append(list(key))
+        else:
+            pairs.append((side["off"][0], side["on"][0]))
+    complete = bool(pairs) and not (half_keys or duplicate_keys or invalid_keys or unplayed_keys)
+
+    med_off = pct([float(o["play"]) for o, _ in pairs], 0.5)
+    med_on = pct([float(n["play"]) for _, n in pairs], 0.5)
     speedup_ms = (med_off - med_on) if (med_off is not None and med_on is not None) else None
     speedup_pct = (100.0 * speedup_ms / med_off) if (speedup_ms is not None and med_off) else None
 
     by_class: dict[str, Any] = {}
-    class_no_regression = True
-    for cls in ("short", "medium", "long"):
+    class_slower = False
+    every_class_paired = True
+    for cls in classes:
         c_off = [float(r["play"]) for r in off_rows if r.get("class") == cls]
         c_on = [float(r["play"]) for r in on_rows if r.get("class") == cls]
-        c_med_off, c_med_on = pct(c_off, 0.5), pct(c_on, 0.5)
+        c_pairs = [(o, n) for o, n in pairs if o.get("class") == cls]
+        c_med_off = pct([float(o["play"]) for o, _ in c_pairs], 0.5)
+        c_med_on = pct([float(n["play"]) for _, n in c_pairs], 0.5)
         delta = (c_med_off - c_med_on) if (c_med_off is not None and c_med_on is not None) else None
         if delta is not None and delta < 0:
-            class_no_regression = False
+            class_slower = True
+        if not c_pairs:
+            every_class_paired = False
         by_class[cls] = {
+            "pairs": len(c_pairs),
             "off_play_ms": summarize(c_off),
             "on_play_ms": summarize(c_on),
             "off_synth_ms": summarize([r.get("first_tts_synth_ms") for r in off_rows if r.get("class") == cls]),
@@ -798,23 +843,18 @@ def analyze_short_first(
             "speedup_pct": round(100.0 * delta / c_med_off, 1) if (delta is not None and c_med_off) else None,
         }
 
-    # Paired diffs on (round, sentence)
-    off_map = {(r.get("round"), r.get("sentence")): r for r in off_rows}
-    on_map = {(r.get("round"), r.get("sentence")): r for r in on_rows}
-    paired_play_diffs = [
-        float(off_map[k]["play"]) - float(on_map[k]["play"])
-        for k in sorted(set(off_map) & set(on_map))
-    ]
+    paired_play_diffs = [float(o["play"]) - float(n["play"]) for o, n in pairs]
     paired_synth_diffs = [
-        float(off_map[k]["first_tts_synth_ms"]) - float(on_map[k]["first_tts_synth_ms"])
-        for k in sorted(set(off_map) & set(on_map))
-        if off_map[k].get("first_tts_synth_ms") is not None and on_map[k].get("first_tts_synth_ms") is not None
+        float(o["first_tts_synth_ms"]) - float(n["first_tts_synth_ms"])
+        for o, n in pairs
+        if o.get("first_tts_synth_ms") is not None and n.get("first_tts_synth_ms") is not None
     ]
 
-    criterion_1 = bool(
-        speedup_ms is not None and med_off is not None and speedup_ms >= 0.25 * med_off and speedup_ms >= 400.0
-    )
-    criterion_2 = bool(off_rows and on_rows and class_no_regression)
+    # None means "no evidence", False means "measured and missed".
+    criterion_1 = None
+    if speedup_ms is not None and med_off is not None:
+        criterion_1 = speedup_ms >= 0.25 * med_off and speedup_ms >= 400.0
+    criterion_2 = False if class_slower else (True if every_class_paired else None)
 
     asr_summary: dict[str, Any] | None = None
     criterion_3: bool | None = None
@@ -835,9 +875,18 @@ def analyze_short_first(
             "on_low_keys": [s.get("key") for s in on_low],
         }
 
-    all_passed = criterion_1 and criterion_2 and (criterion_3 is not False)
+    all_passed = complete and criterion_1 is True and criterion_2 is True and criterion_3 is not False
+    if all_passed:
+        status = "pass"
+    elif complete and False in (criterion_1, criterion_2, criterion_3):
+        status = "fail"
+    else:
+        status = "insufficient_evidence"
     return {
         "off": {
+            "turns": len(off_all),
+            "played": len(off_rows),
+            "not_played": len(off_all) - len(off_rows),
             "play_ms": summarize(off_play),
             "app_play_ms": summarize([r.get("first_audio_play_ms") for r in off_rows]),
             "first_sentence_parsed_ms": summarize([r.get("first_sentence_parsed_ms") for r in off_rows]),
@@ -847,6 +896,9 @@ def analyze_short_first(
             "cached_count": sum(1 for r in off_rows if r.get("first_tts_cached") is True),
         },
         "on": {
+            "turns": len(on_all),
+            "played": len(on_rows),
+            "not_played": len(on_all) - len(on_rows),
             "play_ms": summarize(on_play),
             "app_play_ms": summarize([r.get("first_audio_play_ms") for r in on_rows]),
             "first_sentence_parsed_ms": summarize([r.get("first_sentence_parsed_ms") for r in on_rows]),
@@ -855,13 +907,23 @@ def analyze_short_first(
             "total_ja_chars": summarize([r.get("total_ja_chars") for r in on_rows]),
             "cached_count": sum(1 for r in on_rows if r.get("first_tts_cached") is True),
         },
+        "pairing": {
+            "keys": len(sides),
+            "complete_pairs": len(pairs),
+            "half_pairs": half_keys,
+            "duplicate_keys": duplicate_keys,
+            "invalid_keys": invalid_keys,
+            "unplayed_pairs": unplayed_keys,
+        },
         "paired_play_diff_off_minus_on_ms": summarize(paired_play_diffs),
         "paired_synth_diff_off_minus_on_ms": summarize(paired_synth_diffs),
         "speedup_of_medians_ms": round(speedup_ms, 1) if speedup_ms is not None else None,
         "speedup_pct": round(speedup_pct, 1) if speedup_pct is not None else None,
         "by_class": by_class,
         "asr": asr_summary,
+        "status": status,
         "criteria": {
+            "c0_every_pair_played_once": complete,
             "c1_median_speedup_ge_25pct_and_400ms": criterion_1,
             "c2_no_class_slower": criterion_2,
             "c3_asr_low_cov_not_worse": criterion_3,
