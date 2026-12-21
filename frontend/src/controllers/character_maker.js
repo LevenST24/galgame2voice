@@ -558,6 +558,7 @@ export function createCharacterMaker(options) {
     banner.append(
       makeEl(doc, 'strong', '', `角色包「${createdResult?.name || draft.name.trim()}」已生成`),
       makeEl(doc, 'p', 'memory-panel-note', `已注册到角色列表（目录：${createdResult?.folder || createdResult?.package_id || ''}），并切换到该角色。`),
+      makeEl(doc, 'p', 'memory-panel-note', '想让角色开口说话，在上方「语音权重」里选好 GPT 和 SoVITS 模型文件，再点「保存权重」。'),
     );
     const actions = style(makeEl(doc, 'div'), { display: 'flex', gap: '8px', marginTop: '10px' });
     const againBtn = makeEl(doc, 'button', 'btn ghost', '再建一个');

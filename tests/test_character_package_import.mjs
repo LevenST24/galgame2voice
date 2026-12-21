@@ -214,7 +214,7 @@ try {
   profiles = [{ id: 9, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
   await importZip(200, imported({ name: '缺权重小灯', folder: 'walk_noweight', character_id: 'walk_noweight', profile_id: 9, missing_voice_weights: true }));
   assert.equal(dom.sVoice.value, '9');
-  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
+  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
   assert.match(lastToast()?.className || '', /toast-success/);
 
   profiles = [{ id: 10, name: '爱丽丝', system_prompt: '你是爱丽丝' }];
@@ -224,10 +224,16 @@ try {
   assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」，点「保存」即可使用');
   assert.match(lastToast()?.className || '', /toast-success/);
 
+  // Updating the character this session already uses leaves nothing to press「保存」for.
+  dom.sVoice.value = '8';
+  profiles = [{ id: 8, name: '爱丽丝', system_prompt: '你是爱丽丝' }];
+  await importZip(200, imported({ name: '爱丽丝', profile_id: 8, missing_voice_weights: false }));
+  assert.equal(lastToast()?.dataset.msg, '已更新「爱丽丝」，当前会话正在使用这个角色');
+
   profiles = [{ id: 11, name: '爱丽丝', system_prompt: '你是爱丽丝' }, { id: 12, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
   await importZip(200, imported({ name: '爱丽丝', profile_id: 11, missing_voice_weights: false },
     { name: '缺权重小灯', profile_id: 12, missing_voice_weights: true }));
-  assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声，需要补上模型权重');
+  assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
 
   // Closing Settings Center mid-import must not mutate hidden form fields, prompt confirm(),
   // or tell the user to click a hidden「保存」button.
@@ -268,7 +274,7 @@ try {
   assert.equal(getRenderCounts().sidebar, countsBeforeMissing.sidebar + 1);
   assert.equal(getRenderCounts().header, countsBeforeMissing.header + 1);
   assert.equal(dom.sVoiceActive.textContent, '当前角色：缺权重小灯 · 文字角色（未配置语音权重）');
-  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
+  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
 
   // An unbound import whose /api/voice/switch fails must still call renderSidebar & renderHeader.
   session.settings.voiceProfileId = null;

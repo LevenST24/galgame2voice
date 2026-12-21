@@ -241,7 +241,7 @@ def _check_weights(
                     issues,
                     "warning",
                     "weight_outside_pack",
-                    f"{label}「{raw_val}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
+                    f"{label}「{raw_val}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。想一起带上，就把文件放进角色包目录，再到「角色与会话」的「语音权重」里重新选一次。",
                     raw_val.replace("\\", "/"),
                 )
             elif item.status == "path_escape":
@@ -260,7 +260,7 @@ def _check_weights(
                 issues,
                 "warning",
                 "weight_outside_pack",
-                f"角色音色中配置的 {label}「{filename}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。",
+                f"角色音色中配置的 {label}「{filename}」不在角色包目录内，导出的角色包不含该权重，对方需要自己配置。想一起带上，就把文件放进角色包目录，再到「角色与会话」的「语音权重」里重新选一次。",
                 filename,
             )
         elif item.status == "missing":
