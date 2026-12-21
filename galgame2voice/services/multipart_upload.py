@@ -20,6 +20,7 @@ _DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024  # 128 MiB
 _DEFAULT_MAX_TEXT_BYTES = 256 * 1024  # 256 KiB
 _DEFAULT_MAX_PARTS = 256
 _HEADER_MAX_BYTES = 64 * 1024
+_MAX_BOUNDARY_PADDING = 1024
 _HEADER_PARSER = BytesHeaderParser(policy=HTTP_POLICY)
 
 
@@ -184,6 +185,10 @@ def _scan_boundary_suffix(
     buf_len = len(buf)
     while pos < buf_len and buf[pos] in (0x20, 0x09):
         pos += 1
+        if pos - after > _MAX_BOUNDARY_PADDING:
+            # Too long for a delimiter line. Waiting for its end would keep the whole run in memory
+            # and rescan it for every chunk, so treat it as ordinary part content.
+            return ("mismatch", pos, b"")
     if pos >= buf_len:
         return ("need_more", pos, b"")
     first = buf[pos]

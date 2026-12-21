@@ -9,6 +9,7 @@ from fastapi import HTTPException
 import pytest
 from starlette.datastructures import Headers
 
+from galgame2voice.services import multipart_upload
 from galgame2voice.services.multipart_upload import parse_multipart_upload
 
 _BOUNDARY = "TESTBOUND"
@@ -356,6 +357,30 @@ async def test_boundary_trailing_lwsp_lf_request(tmp_path: Path) -> None:
     )
     payload = await parse_multipart_upload(_FakeRequest([raw]), tmp_path / "lf")
     assert payload.fields == {"a": "1", "b": "2"}
+
+
+@pytest.mark.asyncio
+async def test_long_blank_run_after_boundary_is_part_content(tmp_path: Path) -> None:
+    """A long run of blanks after a boundary look-alike stays in the file and is never buffered whole."""
+    blanks = b" " * (256 * 1024)
+    file_bytes = b"head\r\n--TESTBOUND" + blanks + b"\r\ntail"
+    body = _build_file_part("f", "a.bin", file_bytes) + _build_field_part("b", b"2") + _build_end()
+
+    longest_buffer = 0
+    original = multipart_upload._scan_boundary_suffix
+
+    def spy(buf: bytearray, after: int, *, expected_eol: bytes | None) -> tuple[str, int, bytes]:
+        nonlocal longest_buffer
+        longest_buffer = max(longest_buffer, len(buf))
+        return original(buf, after, expected_eol=expected_eol)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(multipart_upload, "_scan_boundary_suffix", spy)
+        payload = await parse_multipart_upload(_FakeRequest(_split_chunks(body, 4096)), tmp_path / "up")
+
+    assert payload.files["f"].path.read_bytes() == file_bytes
+    assert payload.fields == {"b": "2"}
+    assert longest_buffer < 16 * 1024
 
 
 @pytest.mark.asyncio
