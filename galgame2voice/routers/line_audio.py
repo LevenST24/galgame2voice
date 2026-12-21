@@ -22,7 +22,7 @@ from galgame2voice.services.voice_resolver import VoiceContextUnavailableError
 from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.services.voice_resources import InsufficientMemoryError
 from galgame2voice.services.audio_artifacts import REPAIR_AUDIO_PREFIX, discard_repair_audio
-from galgame2voice.services.builtin_characters import is_text_only_profile
+from galgame2voice.services.builtin_characters import is_builtin_profile, is_text_only_profile
 from galgame2voice.utils.async_tasks import cancel_and_drain
 from galgame2voice.services.engine_supervisor import get_engine_supervisor
 from galgame2voice.utils.audio_spec import describe_silent_audio_error
@@ -136,7 +136,9 @@ async def regenerate_line(req: LineAudioRequest, request: Request, manager: Anno
         if not profile:
             raise HTTPException(404, "所选音色已不存在，请在角色与会话中重新选择。")
         if is_text_only_profile(profile):
-            raise HTTPException(422, f"「{profile.name}」是内置文字角色，不包含语音，无法生成配音。")
+            if is_builtin_profile(profile):
+                raise HTTPException(422, f"「{profile.name}」是内置文字角色，不包含语音，无法生成配音。")
+            raise HTTPException(422, f"「{profile.name}」未配置语音权重，目前作为文字角色使用，无法生成配音。")
         previous_audio = None
         legacy_snapshot = None
         stored_lines = None

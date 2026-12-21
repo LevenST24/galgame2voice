@@ -1,7 +1,7 @@
 // @ts-check
 import { requestJson } from '../api.js';
 import { normalizeLines } from '../session_data.js';
-import { isTextOnlyCharacter } from '../adv/shiori_chat.js';
+import { isBuiltinCharacter, isTextOnlyCharacter } from '../adv/shiori_chat.js';
 import { resolveTurnReplyIdentity } from './turn_reply_identity.js';
 
 // Match the chat TTS job budget: model preparation, inference and queue/IO allowance.
@@ -58,7 +58,13 @@ export function createLineAudioRecovery({
     const profileId = session?.settings?.voiceProfileId;
     const profile = getVoiceProfiles().find(item => item.id === profileId);
     if (!profile) throw new Error('请先在角色与会话中选择当前音色，再重新生成这句语音。');
-    if (isTextOnlyCharacter(profile)) throw new Error('内置文字角色不包含语音，无法生成配音。');
+    if (isTextOnlyCharacter(profile)) {
+      throw new Error(
+        isBuiltinCharacter(profile)
+          ? '内置文字角色不包含语音，无法生成配音。'
+          : '该角色包未配置语音权重，目前作为文字角色使用，无法生成配音。',
+      );
+    }
     if (!text?.trim()) throw new Error('这句缺少日文台词，原记录未修改。');
     if (text.length > 2000) throw new Error('这句台词过长，暂时无法单句重新生成，原记录未修改。');
     const settings = { ...session.settings };

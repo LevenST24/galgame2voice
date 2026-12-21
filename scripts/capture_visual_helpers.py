@@ -22,8 +22,8 @@ SCENE_LAYOUT_RULES: dict[str, dict[str, Any]] = {
     },
     "stage": {"elements": {"textbox": ".adv-textbox-root", "quick_menu": ".adv-quick-menu", "input_entry": '[data-action="input"]'},
               "buttons": (".adv-qm-btn", '[data-action="input"]')},
-    "settings": {"elements": {"modal_body": "#globalModal .modal-body", "modal_close": "#globalModal [data-close]"},
-                 "scrollable": ("modal_body",), "buttons": ("#globalModal .settings-header-actions button",)},
+    "settings": {"elements": {"modal_body": "#globalModal .modal-body", "modal_foot": "#globalModal > .modal > .modal-foot", "modal_close": "#globalModal [data-close]"},
+                 "scrollable": ("modal_body",), "buttons": ("#globalModal .settings-header-actions button", "#globalModal > .modal > .modal-foot button")},
     "log": {"elements": {"log_overlay": ".adv-log-overlay", "log_close": ".adv-log-close-btn"}, "buttons": (".adv-log-close-btn",)},
     "loading": {"elements": {"textbox": ".adv-textbox-root", "thinking_indicator": ".adv-thinking-dots:not(.is-hidden)"},
                 "buttons": (".adv-qm-btn",)},
@@ -50,7 +50,7 @@ LAYOUT_PROBE_JS = """((rules) => {
     const b = box(el);
     if (b.visible) buttons.push({ selector: sel, label: (el.getAttribute('aria-label') || el.title || el.textContent || '').trim().slice(0, 40), ...b });
   }
-  return { viewport: { width: window.innerWidth, height: window.innerHeight },
+  return { viewport: { width: window.innerWidth, height: window.innerHeight, device_pixel_ratio: window.devicePixelRatio },
     document: { scroll_width: Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0), client_width: de.clientWidth },
     elements, buttons };
 })(%s)"""
