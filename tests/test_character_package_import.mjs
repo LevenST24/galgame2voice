@@ -252,11 +252,13 @@ try {
   assert.equal(getOpenedSettings(), 1);
 
   // Reopened on an unbound session, a missing-weights import auto-binds and renders,
-  // but does not call /api/voice/switch or overwrite the missing-weights toast.
+  // updates #sVoiceActive to show text-only mode, and does not call /api/voice/switch
+  // or overwrite the missing-weights toast.
   dom.sessionModal.hidden = false;
   dom.sessionModal.classList.remove('hidden');
   session.settings.voiceProfileId = null;
-  profiles = [{ id: 19, name: '缺权重小灯', system_prompt: '你是缺权重小灯。' }];
+  dom.sVoiceActive.textContent = '';
+  profiles = [{ id: 19, name: '缺权重小灯', system_prompt: '你是缺权重小灯。', text_only: true, is_builtin: false }];
   const switchBeforeMissing = switchCount();
   const countsBeforeMissing = getRenderCounts();
   await importZip(200, imported({ name: '缺权重小灯', profile_id: 19, missing_voice_weights: true }));
@@ -265,6 +267,7 @@ try {
   assert.equal(switchCount(), switchBeforeMissing);
   assert.equal(getRenderCounts().sidebar, countsBeforeMissing.sidebar + 1);
   assert.equal(getRenderCounts().header, countsBeforeMissing.header + 1);
+  assert.equal(dom.sVoiceActive.textContent, '当前角色：缺权重小灯 · 文字角色（未配置语音权重）');
   assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声，需要补上模型权重');
 
   // An unbound import whose /api/voice/switch fails must still call renderSidebar & renderHeader.

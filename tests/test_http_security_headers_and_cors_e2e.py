@@ -21,6 +21,14 @@ def test_index_html_includes_csp_meta_tag() -> None:
         assert "script-src 'self'" in resp.text
 
 
+def test_index_html_csp_allows_blob_images_for_wizard_preview() -> None:
+    """New-character wizard uses URL.createObjectURL() for portrait previews."""
+    with _make_client() as client:
+        resp = client.get("/")
+        assert resp.status_code == 200
+        assert "img-src 'self' data: blob:" in resp.text
+
+
 def test_cors_allows_configured_loopback_origins() -> None:
     port = get_settings().port
     allowed_origins = [

@@ -125,3 +125,16 @@ test('consolidated CSS source and built static CSS bundle stay significantly lig
   // Legacy dual-theme bundle was 107,865 bytes; consolidated bundle should stay well under 85,000 bytes.
   assert.ok(builtBytes < 85_000, `expected built CSS bundle < 85000 bytes, got ${builtBytes}`);
 });
+
+test('interface.css covers #portraitTunerModal across all shared dialog rules while keeping ID specificity', () => {
+  const raw = stripComments(readFileSync(join(SRC, 'interface.css'), 'utf8'));
+  const ruleHeads = [...raw.matchAll(/^\s*(:is\([^{]+)\{/gm)]
+    .map(m => m[1].trim());
+  assert.equal(ruleHeads.length, 5, `expected 5 dialog rule blocks in interface.css, got ${ruleHeads.length}`);
+  const expectedIds = ['#globalModal', '#sessionModal', '#tokenModal', '#ownVoiceClashModal', '#portraitTunerModal'];
+  for (const sel of ruleHeads) {
+    assert.ok(sel.includes('#'), `expected ID-level specificity in selector: ${sel}`);
+    const coversAll = sel.includes('[id$=Modal]') || expectedIds.every(id => sel.includes(id));
+    assert.ok(coversAll, `expected selector to cover all 5 *Modal dialogs including #portraitTunerModal: ${sel}`);
+  }
+});

@@ -326,10 +326,15 @@ test('story preview sends unsaved draft, shows triggered choices and reasons, su
   assert.ok(resultBox);
   assert.match(textOf(resultBox), /夜空观星/);
   assert.match(textOf(resultBox), /指认北极星/);
-  const checksText = h.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li').map(textOf).join('\n');
-  assert.match(checksText, /once_seen/);
+  const checksLi = h.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(checksLi[0].getAttribute('data-story-preview-reason'), 'once_seen');
+  assert.equal(checksLi[1].getAttribute('data-story-preview-reason'), 'triggered');
+  const checksText = checksLi.map(textOf).join('\n');
+  assert.match(checksText, /已触发过/);
+  assert.match(checksText, /已触发/);
   assert.match(checksText, /已触发列表中/);
-  assert.match(checksText, /triggered/);
+  assert.doesNotMatch(checksText, /once_seen/);
+  assert.doesNotMatch(checksText, /triggered/);
 
   // 422 Chinese detail is rendered inside the preview panel
   mode = '422';
@@ -339,6 +344,122 @@ test('story preview sends unsaved draft, shows triggered choices and reasons, su
     h.bodyEl.querySelector('[data-story-preview-error]').textContent,
     /story_events\.0\.title/,
   );
+});
+
+test('story preview validates draft locally before posting and clears stale results', async (t) => {
+  const h = setup(t, {
+    events: twoEvents(),
+    requestImpl: async (url) => {
+      if (url.endsWith('/behavior/story-preview')) {
+        return {
+          triggered: { id: 'ev_scene', title: '雨夜咖啡馆', prompt_hint: '递上热饮', choices: [] },
+          checks: [{ id: 'ev_scene', title: '雨夜咖啡馆', triggered: true, reason: 'triggered', message: '满足全部条件，已触发' }],
+        };
+      }
+      return {
+        character_id: 10,
+        character_name: '爱丽丝',
+        is_builtin: false,
+        source: 'pack',
+        has_pack_folder: true,
+        writable: true,
+        validation_warning: null,
+        config: sampleBehavior(twoEvents()),
+      };
+    },
+  });
+
+  await h.ctl.load();
+  await settle();
+
+  const previewBtn = h.bodyEl.querySelector('[data-story-preview-action="run"]');
+  previewBtn.click();
+  await settle();
+  assert.equal(h.calls.filter((c) => c.url.endsWith('/behavior/story-preview')).length, 1);
+  assert.match(textOf(h.bodyEl.querySelector('[data-story-preview-result]')), /雨夜咖啡馆/);
+
+  // Add an invalid event with blank title and blank prompt_hint
+  h.bodyEl.querySelector('[data-behavior-action="add-event"]').click();
+  previewBtn.click();
+  await settle();
+
+  // Must NOT send another request
+  assert.equal(h.calls.filter((c) => c.url.endsWith('/behavior/story-preview')).length, 1);
+  const errEl = h.bodyEl.querySelector('[data-story-preview-error]');
+  assert.equal(errEl.classList.contains('hidden'), false);
+  assert.match(errEl.textContent, /事件标题不能为空/);
+  assert.doesNotMatch(errEl.textContent, /story_events\./);
+  // Stale preview result must be cleared
+  assert.equal(textOf(h.bodyEl.querySelector('[data-story-preview-result]')).trim(), '');
+});
+
+test('story preview renders Chinese reason tags, preserves raw data attribute, and omits tag for unknown codes', async (t) => {
+  const cases = [
+    ['triggered', '已触发'],
+    ['not_reached', '未检查'],
+    ['once_seen', '已触发过'],
+    ['level_low', '好感不足'],
+    ['level_high', '好感过高'],
+    ['scene_mismatch', '场景不符'],
+    ['keyword_missing', '缺少关键词'],
+  ];
+  const h = setup(t, {
+    events: twoEvents(),
+    requestImpl: async (url) => {
+      if (url.endsWith('/behavior/story-preview')) {
+        return {
+          triggered: null,
+          checks: [
+            ...cases.map(([code, label], i) => ({
+              id: `e_${i}`,
+              title: `事件${i}`,
+              triggered: code === 'triggered',
+              reason: code,
+              message: `说明-${label}`,
+            })),
+            {
+              id: 'e_unknown',
+              title: '未知事件',
+              triggered: false,
+              reason: 'custom_unknown_code',
+              message: '后端新原因说明',
+            },
+          ],
+        };
+      }
+      return {
+        character_id: 10,
+        character_name: '爱丽丝',
+        is_builtin: false,
+        source: 'pack',
+        has_pack_folder: true,
+        writable: true,
+        validation_warning: null,
+        config: sampleBehavior(twoEvents()),
+      };
+    },
+  });
+
+  await h.ctl.load();
+  await settle();
+  h.bodyEl.querySelector('[data-story-preview-action="run"]').click();
+  await settle();
+
+  const lis = h.bodyEl.querySelector('[data-story-preview-checks]').querySelectorAll('li');
+  assert.equal(lis.length, cases.length + 1);
+  cases.forEach(([code, label], i) => {
+    const li = lis[i];
+    assert.equal(li.getAttribute('data-story-preview-reason'), code);
+    const tag = li.querySelector('.status-card-meta-tag');
+    assert.ok(tag, `expected Chinese tag element for ${code}`);
+    assert.equal(tag.textContent, label);
+    assert.match(textOf(li), new RegExp(`说明-${label}`));
+  });
+  const unknownLi = lis[cases.length];
+  assert.equal(unknownLi.getAttribute('data-story-preview-reason'), 'custom_unknown_code');
+  assert.equal(unknownLi.querySelector('.status-card-meta-tag'), null);
+  assert.doesNotMatch(textOf(unknownLi), /custom_unknown_code/);
+  assert.match(textOf(unknownLi), /后端新原因说明/);
 });
 
 test('unnamed once event preview checkbox uses buildGuidedPayload id allocation, stays aligned on reorder, and avoids colliding with event_1', async (t) => {

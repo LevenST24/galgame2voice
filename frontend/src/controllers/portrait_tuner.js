@@ -110,8 +110,10 @@ export function createPortraitTuner({
 
   function setLayerOffset(layerId, dx, dy) {
     if (!layerId) return;
+    const cur = getLayerOffset(layerId);
     const nextDx = clampOffset(dx);
     const nextDy = clampOffset(dy);
+    if (nextDx === cur.dx && nextDy === cur.dy) return;
     if (nextDx === 0 && nextDy === 0) delete draftOffsets[layerId];
     else draftOffsets[layerId] = { dx: nextDx, dy: nextDy };
     unsavedPromptOpen = false;
@@ -463,6 +465,11 @@ export function createPortraitTuner({
     if (isDirty()) {
       unsavedPromptOpen = true;
       render();
+      if (bodyEl) bodyEl.scrollTop = 0;
+      const promptEl = bodyEl?.querySelector('[data-tuner-unsaved-prompt]');
+      promptEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      const keepBtn = bodyEl?.querySelector('[data-tuner-action="cancel-close"]');
+      keepBtn?.focus?.();
       return;
     }
     forceClose();

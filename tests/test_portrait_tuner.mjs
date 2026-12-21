@@ -564,3 +564,68 @@ test('portrait tuner clears unsaved prompt after direct close -> save succeeds',
   assert.equal(env.doc.querySelector('[data-tuner-error]') === null, true, 'error banner should be absent after save');
   assert.equal(env.doc.querySelector('[data-tuner-status]').textContent, '已生效 1 个图层偏移');
 });
+
+test('portrait tuner shows unsaved prompt on first Esc/close even if detached dx input fires change, and focuses keep-editing button', async (t) => {
+  const env = setupTuner(t);
+  await env.tuner.open();
+  await settle();
+
+  env.doc.querySelector('[data-tuner-layer="A/eye_open"]').click();
+  const bodyEl = env.doc.querySelector('.modal-body');
+  const dxInput = env.doc.querySelector('[data-tuner-input="dx"]');
+  dxInput.focus();
+  dxInput.value = '5';
+  dxInput.dispatchEvent({ type: 'input' });
+  assert.equal(env.tuner.hasUnsavedChanges(), true);
+  bodyEl.scrollTop = 240;
+
+  let scrolledIntoView = false;
+  const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  Object.defineProperty(bodyEl, 'innerHTML', {
+    configurable: true,
+    get() { return origInnerHtmlDesc.get.call(this); },
+    set(val) {
+      // Simulate Chromium firing a synthetic `change` event when the focused dx input is detached during re-render.
+      const detachedInput = bodyEl.querySelector('[data-tuner-input="dx"]');
+      if (detachedInput && env.doc.activeElement === detachedInput) {
+        detachedInput.dispatchEvent({ type: 'change' });
+      }
+      origInnerHtmlDesc.set.call(this, val);
+    },
+  });
+
+  const origCreateElement = env.doc.createElement.bind(env.doc);
+  env.doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    el.scrollIntoView = () => {
+      if (el.getAttribute('data-tuner-unsaved-prompt') !== null) scrolledIntoView = true;
+    };
+    return el;
+  };
+
+  // First close (same handler triggered by Esc -> [data-close].click())
+  env.doc.querySelector('[data-close]').click();
+
+  const promptEl = env.doc.querySelector('[data-tuner-unsaved-prompt]');
+  assert.ok(promptEl, 'unsaved prompt must appear on first close/Esc');
+  assert.equal(env.isOpen(), true);
+  assert.equal(env.doc.activeElement?.getAttribute?.('data-tuner-action'), 'cancel-close');
+  assert.equal(bodyEl.scrollTop, 0);
+  assert.equal(scrolledIntoView, true);
+
+  // Clicking 继续编辑 dismisses prompt and keeps edits
+  env.doc.querySelector('[data-tuner-action="cancel-close"]').click();
+  assert.equal(env.doc.querySelector('[data-tuner-unsaved-prompt]'), null);
+  assert.equal(env.tuner.hasUnsavedChanges(), true);
+
+  // Clicking footer 关闭 and header ✕ still prompt when dirty
+  env.doc.querySelector('[data-tuner-action="close"]').click();
+  assert.ok(env.doc.querySelector('[data-tuner-unsaved-prompt]'));
+  env.doc.querySelector('[data-tuner-action="cancel-close"]').click();
+  env.doc.querySelector('[data-tuner-action="close-icon"]').click();
+  assert.ok(env.doc.querySelector('[data-tuner-unsaved-prompt]'));
+
+  // Discarding closes the dialog
+  env.doc.querySelector('[data-tuner-action="confirm-close"]').click();
+  assert.equal(env.isOpen(), false);
+});

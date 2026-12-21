@@ -4,7 +4,18 @@
  * for the Story Events section of the Character Behavior Pack Editor.
  * Reuses existing CSS classes only (CSS bundle budget has minimal headroom).
  */
-import { buildGuidedPayload, extractErrorDetail, isPlainObject, toInt } from './behavior_schema.js';
+import { buildGuidedPayload, extractErrorDetail, isPlainObject, toInt, validateBehaviorDraft } from './behavior_schema.js';
+
+/** @type {Readonly<Record<string, string>>} */
+const STORY_PREVIEW_REASON_LABELS = Object.freeze({
+  triggered: '已触发',
+  not_reached: '未检查',
+  once_seen: '已触发过',
+  level_low: '好感不足',
+  level_high: '好感过高',
+  scene_mismatch: '场景不符',
+  keyword_missing: '缺少关键词',
+});
 
 /**
  * @typedef {{ id: string, title: string, triggered: boolean, reason: string, message: string }} StoryPreviewCheck
@@ -248,14 +259,22 @@ export function createStoryPreviewController(deps) {
         li.style.marginBottom = '3px';
         const titleEl = doc.createElement('strong');
         titleEl.textContent = item.title || item.id;
-        const codeEl = doc.createElement('code');
-        codeEl.className = 'status-card-meta-tag font-mono';
-        codeEl.style.marginLeft = '6px';
-        codeEl.style.marginRight = '6px';
-        codeEl.textContent = item.reason;
         const msgEl = doc.createElement('span');
         msgEl.textContent = item.message;
-        li.append(titleEl, codeEl, msgEl);
+        const reasonLabel = Object.hasOwn(STORY_PREVIEW_REASON_LABELS, item.reason)
+          ? STORY_PREVIEW_REASON_LABELS[item.reason]
+          : '';
+        if (reasonLabel) {
+          const tagEl = doc.createElement('span');
+          tagEl.className = 'status-card-meta-tag';
+          tagEl.style.marginLeft = '6px';
+          tagEl.style.marginRight = '6px';
+          tagEl.textContent = reasonLabel;
+          li.append(titleEl, tagEl, msgEl);
+        } else {
+          msgEl.style.marginLeft = '6px';
+          li.append(titleEl, msgEl);
+        }
         list.appendChild(li);
       }
       summaryWrap.appendChild(list);
@@ -270,6 +289,16 @@ export function createStoryPreviewController(deps) {
     const gen = ctx.generation;
     const targetId = ctx.characterId;
     const builtConfig = buildGuidedPayload(ctx.draftConfig);
+    const checked = validateBehaviorDraft(builtConfig);
+    if (!checked.ok) {
+      abort();
+      result = null;
+      errorText = checked.error;
+      syncButton();
+      syncError();
+      syncResult();
+      return;
+    }
     const payload = {
       config: builtConfig,
       level,
