@@ -6,7 +6,7 @@ import { showToast } from '../ui.js';
 import { requestJson } from '../api.js';
 import { persistSession } from '../session_api.js';
 import { openModal, closeModal } from '../settings_ui.js';
-import { isBuiltinCharacter } from '../adv/shiori_chat.js';
+import { isBuiltinCharacter, isUnweightedPackCharacter } from '../adv/shiori_chat.js';
 import { serverMessage } from './voice_catalog.js';
 
 // The server's limits (characters.py, voice.py); code points, as Pydantic counts them.
@@ -103,8 +103,29 @@ export function createVoiceCustom(shared, catalog) {
     }
   }
 
+  function syncLightPackNotice() {
+    const dom = shared.dom;
+    const note = dom.sVoiceLightPackNote;
+    if (!note) return;
+    const raw = dom.sVoice?.value;
+    const id = raw && raw !== '__custom__' ? Number(raw) : 0;
+    const selected = id ? catalog.getVoiceProfiles().find((p) => p.id === id) : null;
+    const show = isUnweightedPackCharacter(selected);
+    note.classList.toggle('hidden', !show);
+    if (!show) return;
+    note.style.marginTop = '8px';
+    const doc = note.ownerDocument || globalThis.document;
+    note.innerHTML = '';
+    const title = doc.createElement('strong');
+    title.textContent = '这个角色包不含语音权重，需要自己配置 GPT/SoVITS 权重';
+    const body = doc.createElement('p');
+    body.textContent = '目前将按文字角色使用（聊天照常出文字，不请求语音合成）。现有界面暂不支持为角色包直接填写权重；如需开启语音，请把 .ckpt（GPT）和 .pth（SoVITS）权重文件放进该角色包目录，在 manifest.json 中填写 gpt_weights 和 sovits_weights 的相对路径，再点上方「扫描」。';
+    note.append(title, body);
+  }
+
   function syncCustomVoiceBox() {
     syncVoiceDeleteButton();
+    syncLightPackNotice();
     const dom = shared.dom;
     if (!dom.sVoice || !dom.sCustomVoiceBox) return;
     const show = dom.sVoice.value === '__custom__';

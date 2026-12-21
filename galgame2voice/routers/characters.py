@@ -1097,9 +1097,17 @@ async def check_character_pack(
         default=True,
         description="Whether to check asset files (weights, reference audio, portraits). Set false for metadata-only checks.",
     ),
+    include_weights: bool = Query(
+        default=True,
+        description="Whether to validate GPT/SoVITS voice weight fields and files. Set false for light-pack checks.",
+    ),
 ) -> dict[str, Any]:
     try:
-        report = await check_character_package(character_id, include_assets=include_assets)
+        report = await check_character_package(
+            character_id,
+            include_assets=include_assets,
+            include_weights=include_weights,
+        )
     except CharacterExportNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:
@@ -1123,9 +1131,16 @@ async def export_character_pack(
         default=True,
         description="Include character assets (portraits, voice refs, weights). Set false for metadata-only export.",
     ),
+    include_weights: bool = Query(
+        default=True,
+        description="Include GPT/SoVITS voice weights (.ckpt/.pth). Set false to export a light character pack.",
+    ),
 ) -> StreamingResponse:
     try:
-        exported = await export_character_package(character_id, include_assets=include_assets)
+        export_kwargs: dict[str, Any] = {"include_assets": include_assets}
+        if not include_weights:
+            export_kwargs["include_weights"] = False
+        exported = await export_character_package(character_id, **export_kwargs)
     except CharacterExportNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except CharacterExportUnsafePackError as exc:

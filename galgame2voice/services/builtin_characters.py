@@ -160,10 +160,26 @@ def is_builtin_profile(profile: Any) -> bool:
     return get_builtin_spec(profile) is not None
 
 
+def is_unweighted_package_profile(profile: Any) -> bool:
+    """True for a non-builtin character-package profile missing GPT or SoVITS weights."""
+    if profile is None or is_builtin_profile(profile):
+        return False
+    pkg_id = _extract_field(profile, "package_id")
+    if not isinstance(pkg_id, str) or not pkg_id.strip():
+        return False
+    gpt = _extract_field(profile, "gpt_weights_path")
+    sovits = _extract_field(profile, "sovits_weights_path")
+    has_gpt = isinstance(gpt, str) and bool(gpt.strip())
+    has_sovits = isinstance(sovits, str) and bool(sovits.strip())
+    return not (has_gpt and has_sovits)
+
+
 def is_text_only_profile(profile: Any) -> bool:
-    """True when ``profile`` is a text-only character that must never invoke TTS."""
+    """True when ``profile`` is a text-only character (built-in or unweighted package) that must never invoke TTS."""
     spec = get_builtin_spec(profile)
-    return bool(spec and spec.text_only)
+    if spec is not None:
+        return bool(spec.text_only)
+    return is_unweighted_package_profile(profile)
 
 
 def get_builtin_portrait(profile: Any) -> dict[str, Any] | None:
@@ -303,5 +319,6 @@ __all__ = [
     "get_builtin_work",
     "is_builtin_profile",
     "is_text_only_profile",
+    "is_unweighted_package_profile",
     "resolve_active_profile_id",
 ]

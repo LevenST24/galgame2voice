@@ -20,6 +20,7 @@ from galgame2voice.services.character_behavior import (
     validate_behavior_file,
 )
 from galgame2voice.services.character_manager import CharacterManager, get_character_manager
+from galgame2voice.services.character_package import _match_path_ignoring_case
 from galgame2voice.services.character_package_manifest import (
     _build_normalized_manifest as _build_normalized_manifest,
     _is_windows_drive_path as _is_windows_drive_path,
@@ -200,12 +201,50 @@ def _load_validated_behavior_bytes(pack_root: Path) -> bytes | None:
     return payload.encode("utf-8")
 
 
-def _collect_pack_assets(pack_root: Path) -> list[tuple[str, Path, int]]:
+_WEIGHT_FILE_SUFFIXES = frozenset({".ckpt", ".pth"})
+
+
+def _is_weight_file_name(name: str) -> bool:
+    lower = name.lower()
+    return any(lower.endswith(suffix) for suffix in _WEIGHT_FILE_SUFFIXES)
+
+
+def _resolve_manifest_weight_files(existing_manifest: dict[str, Any], pack_root: Path) -> set[Path]:
+    """Resolves in-pack regular files referenced by gpt_weights/sovits_weights (including pointer files)."""
+    excluded: set[Path] = set()
+    for field_key in ("gpt_weights", "sovits_weights"):
+        rel = _normalize_relative_asset_ref(existing_manifest.get(field_key), pack_root)
+        if rel is None:
+            continue
+        direct = pack_root / rel
+        found = direct if (direct.is_file() and not direct.is_symlink()) else None
+        if found is None:
+            matched, _amb = _match_path_ignoring_case(pack_root, rel)
+            if matched is not None and matched.is_file() and not matched.is_symlink():
+                found = matched
+        if found is not None:
+            try:
+                resolved = found.resolve()
+                if resolved.is_relative_to(pack_root):
+                    excluded.add(resolved)
+            except OSError:
+                continue
+    return excluded
+
+
+def _collect_pack_assets(
+    pack_root: Path,
+    *,
+    include_weights: bool = True,
+    excluded_files: set[Path] | None = None,
+) -> list[tuple[str, Path, int]]:
     """Collects ``(posix_arcname, resolved_path, size_bytes)`` under ``pack_root`` safely.
 
     Strictly rejects any symlink or path escaping ``pack_root`` anywhere in the tree.
     Skips OS/build junk, hidden dot-directories/files, sensitive DB/secret files,
     and root ``manifest.json`` / ``behavior.json`` (which are emitted normalized).
+    When ``include_weights`` is False, also skips ``.ckpt`` / ``.pth`` files and any
+    resolved file in ``excluded_files``.
     """
     collected: list[tuple[str, Path, int]] = []
 
@@ -243,6 +282,8 @@ def _collect_pack_assets(pack_root: Path) -> list[tuple[str, Path, int]]:
                 continue
             if _should_skip_file(entry.name):
                 continue
+            if not include_weights and (_is_weight_file_name(entry.name) or (excluded_files and resolved in excluded_files)):
+                continue
 
             try:
                 size_bytes = entry.stat(follow_symlinks=False).st_size
@@ -269,6 +310,7 @@ def _build_export_zip_sync(
     characters_dir: Path,
     *,
     include_assets: bool,
+    include_weights: bool = True,
     max_files: int = MAX_EXPORT_FILES,
     max_bytes: int = MAX_EXPORT_UNCOMPRESSED_BYTES,
 ) -> ExportedArchive:
@@ -279,7 +321,11 @@ def _build_export_zip_sync(
 
     existing_manifest = _load_existing_manifest(pack_root) if pack_root is not None else {}
     manifest_dict = _build_normalized_manifest(
-        profile, existing_manifest, pack_root, include_assets=include_assets
+        profile,
+        existing_manifest,
+        pack_root,
+        include_assets=include_assets,
+        include_weights=include_weights,
     )
     manifest_bytes = (json.dumps(manifest_dict, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -287,7 +333,12 @@ def _build_export_zip_sync(
 
     asset_entries: list[tuple[str, Path, int]] = []
     if include_assets and pack_root is not None:
-        asset_entries = _collect_pack_assets(pack_root)
+        excluded_files = None if include_weights else _resolve_manifest_weight_files(existing_manifest, pack_root)
+        asset_entries = _collect_pack_assets(
+            pack_root,
+            include_weights=include_weights,
+            excluded_files=excluded_files,
+        )
 
     # Combine virtual entries and disk assets in deterministic sorted POSIX order.
     virtual_entries: list[tuple[str, bytes]] = [("manifest.json", manifest_bytes)]
@@ -381,6 +432,7 @@ async def export_character_package(
     character_id: int,
     *,
     include_assets: bool = True,
+    include_weights: bool = True,
     character_manager: CharacterManager | None = None,
     max_files: int = MAX_EXPORT_FILES,
     max_bytes: int = MAX_EXPORT_UNCOMPRESSED_BYTES,
@@ -425,6 +477,7 @@ async def export_character_package(
         pack_folder,
         mgr.characters_dir,
         include_assets=include_assets,
+        include_weights=include_weights,
         max_files=max_files,
         max_bytes=max_bytes,
     )
@@ -442,6 +495,7 @@ async def export_character_package(
         pack_folder,
         mgr.characters_dir,
         include_assets=include_assets,
+        include_weights=include_weights,
         max_files=max_files,
         max_bytes=max_bytes,
     )

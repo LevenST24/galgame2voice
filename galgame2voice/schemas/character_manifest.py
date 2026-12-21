@@ -87,6 +87,7 @@ class CharacterManifest(BaseModel):
     default_voice_params: VoiceParamsConfig = Field(default_factory=VoiceParamsConfig)
     gpt_weights: str | None = Field(default=None, description="Path or pointer to GPT model weights")
     sovits_weights: str | None = Field(default=None, description="Path or pointer to SoVITS model weights")
+    weights_included: bool | None = Field(default=None, description="Whether voice model weights are bundled in this package")
     emotions: dict[str, EmotionConfig] = Field(default_factory=dict, description="Emotion to reference audio mapping")
     is_default: bool = Field(default=False, description="Whether this character is the default character")
     aliases: list[str] = Field(default_factory=list, description="Optional alternate names or aliases for matching")
