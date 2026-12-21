@@ -63,10 +63,19 @@ function setupStage(t, { clockMs = 1000 } = {}) {
     session.messages.push(userMessage);
     emit('turnstart', { originId: session.id, assistantMessage: { id: currentTurnId, lines: [] }, userMessage });
   };
-  const pushLine = (index, { zh = `台词${index}`, ja = `セリフ${index}` } = {}) =>
-    emit('line', { messageId: currentTurnId, line: { index, zh, ja, emotion: 'gentle', act: {} } });
-  const pushLineAudio = (index, status = 'ready') => emit('line_audio', { messageId: currentTurnId, line: index, status,
-    chunks: status === 'ready' ? [{ index: 0, line: index, audio_url: `/audio/${currentTurnId}_${index}.wav` }] : [] });
+  // Like conversation.js, a line_audio event also stores the audio on the line record shown on stage.
+  const lineRecords = new Map();
+  const pushLine = (index, { zh = `台词${index}`, ja = `セリフ${index}` } = {}) => {
+    const line = { index, zh, ja, emotion: 'gentle', act: {} };
+    lineRecords.set(`${currentTurnId}:${index}`, line);
+    emit('line', { messageId: currentTurnId, line });
+  };
+  const pushLineAudio = (index, status = 'ready') => {
+    const chunks = status === 'ready' ? [{ index: 0, line: index, audio_url: `/audio/${currentTurnId}_${index}.wav` }] : [];
+    const record = lineRecords.get(`${currentTurnId}:${index}`);
+    if (record) record.audio = { status, chunks };
+    emit('line_audio', { messageId: currentTurnId, line: index, status, chunks });
+  };
   const finishTurn = telemetry => {
     controller.busy = false;
     emit('done', { originId: session.id, message: { id: `m_${turnCounter}`, role: 'assistant', content: '回复', lines: [] },
@@ -209,6 +218,33 @@ test('skipped line 0 still records first_audio_play_ms when line 1 starts playin
   assert.equal(timelines.length, 1);
   assert.equal(timelines[0].first_audio_play_ms, 480);
   assert.equal(h.summary(), '#1 首字: 150ms | 首句切出: 260ms | 首音就绪: 410ms | 首音播放: 480ms');
+});
+
+test('a manual 语音 replay never counts as the turn first audio when the first line played no sound', async t => {
+  const h = setupStage(t, { clockMs: 1000 });
+  // The browser refuses to start audio (no gesture yet): line 0 settles without any onStart.
+  const first = h.readyTurn(1000);
+  first.resolve('blocked');
+  await tick();
+  h.finishTurn({ total_ms: 850, marks: marks(210, 341, 580) });
+  assert.equal(h.app.player.state, 'waiting_advance');
+
+  // Thirty seconds later the player taps 语音 on the same line and it is heard.
+  h.app.action('replay_voice');
+  assert.equal(h.audio.played.length, 2, 'the replay reaches the audio player');
+  h.startAt(h.audio.played[1], 31000);
+  h.audio.played[1].resolve('ended');
+  await tick();
+  let timelines = h.app.getRecentTurnTimelines();
+  assert.equal(timelines[0].first_audio_play_ms, null, 'the replay is not the reply reaching the ear');
+  assert.equal(h.summary(), '#1 首字: 210ms | 首句切出: 341ms | 首音就绪: 580ms | 首音播放: --');
+
+  // The next turn's own first line is still measured.
+  const second = h.readyTurn(40000);
+  h.startAt(second, 40450);
+  timelines = h.app.getRecentTurnTimelines();
+  assert.equal(timelines.at(-1).turn_seq, 2);
+  assert.equal(timelines.at(-1).first_audio_play_ms, 450);
 });
 
 test('ring buffer retains at most 5 recent turns and sends zero extra telemetry network requests', t => {
