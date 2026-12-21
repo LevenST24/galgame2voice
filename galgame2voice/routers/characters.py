@@ -4,6 +4,7 @@ Provides unified character profile query, active character switching, and affect
 """
 
 import asyncio
+import json
 import logging
 import time
 from pathlib import Path
@@ -61,11 +62,21 @@ from galgame2voice.services.chat_pipelines.context_builder import (
 )
 from galgame2voice.services.package_redeem import get_redeem_progress, redeem_download, redeem_list
 from galgame2voice.schemas.character_manifest import clean_character_work
+from galgame2voice.services.portrait_layer_offsets import (
+    LAYER_OFFSETS_FILENAME,
+    MAX_LAYER_OFFSETS_BYTES,
+    _is_link,
+    save_layer_offsets,
+    validate_layer_offsets_payload,
+    validate_portrait_root,
+)
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
     LAYER_FILE_NAME_RE,
+    clear_portrait_manifest_cache,
     find_portrait_file,
     load_portrait_manifest,
+    load_v3_layer_ids,
 )
 from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.services.voice_resolver import (
@@ -226,7 +237,15 @@ def _resolve_character_portrait(
     ):
         return None
 
-    portrait = load_portrait_manifest(pkg.folder / "portrait")
+    portrait_dir = pkg.folder / "portrait"
+    if _is_link(pkg.folder) or _is_link(portrait_dir) or portrait_dir.exists():
+        try:
+            if validate_portrait_root(portrait_dir, package_root=pkg.folder, require_exists=False) is None:
+                return None
+        except ValueError as exc:
+            logger.warning("Ignoring unsafe portrait directory for %s: %s", char_name, exc)
+            return None
+    portrait = load_portrait_manifest(portrait_dir)
     if portrait is None:
         return None
 
@@ -660,12 +679,97 @@ async def get_character_portrait(character_id: int) -> dict[str, Any]:
     if prof is not None and is_builtin_profile(prof):
         builtin_portrait = get_builtin_portrait(prof)
         if not builtin_portrait:
-            return {"enabled": False, "message": "No standing CG portrait available for this character"}
-        return {"enabled": True, **builtin_portrait}
+            return {"enabled": False, "writable": False, "message": "No standing CG portrait available for this character"}
+        return {"enabled": True, "writable": False, "is_builtin": True, **builtin_portrait}
     portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id, profiles=profiles)
     if not portrait:
-        return {"enabled": False, "message": "No standing CG portrait available for this character"}
-    return {"enabled": True, **portrait}
+        return {"enabled": False, "writable": False, "message": "No standing CG portrait available for this character"}
+    return {"enabled": True, "writable": True, **portrait}
+
+
+@router.put(
+    "/{character_id}/portrait/layer-offsets",
+    summary="Save Layered Portrait Layer Offsets",
+    description="Validates and atomically writes portrait/layer_offsets.json in the character's local package without modifying layers.json.",
+)
+async def put_character_portrait_layer_offsets(character_id: int, request: Request) -> dict[str, Any]:
+    prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+    if is_builtin_profile(prof):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="内置角色不支持保存立绘图层偏移",
+        )
+    if pack_folder is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该音色未关联本地角色包，无法保存立绘图层偏移",
+        )
+
+    portrait_dir = pack_folder / "portrait"
+    try:
+        valid_layer_ids = await asyncio.to_thread(
+            load_v3_layer_ids,
+            portrait_dir,
+            package_root=pack_folder,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    if valid_layer_ids is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="该角色没有分层立绘，不支持图层偏移调整",
+        )
+
+    raw_body = await request.body()
+    if len(raw_body) > MAX_LAYER_OFFSETS_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="图层偏移配置文件超过 512 KiB 上限",
+        )
+    try:
+        raw_payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="请求体不是有效的 JSON",
+        ) from None
+
+    try:
+        normalized_offsets = validate_layer_offsets_payload(raw_payload, valid_layer_ids)
+        _saved_path, saved_offsets = await asyncio.to_thread(
+            save_layer_offsets,
+            portrait_dir,
+            normalized_offsets,
+            package_root=pack_folder,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        logger.warning(
+            "Failed to save portrait/layer_offsets.json for character %s (%s): %s",
+            prof.id,
+            prof.name,
+            sanitize_error_detail(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="保存立绘图层偏移失败，请检查角色包目录写入权限",
+        ) from exc
+
+    clear_portrait_manifest_cache()
+    return {
+        "character_id": prof.id,
+        "character_name": prof.name,
+        "path": f"portrait/{LAYER_OFFSETS_FILENAME}",
+        "writable": True,
+        "layer_offsets": saved_offsets,
+    }
 
 
 _PORTRAIT_IMAGE_MEDIA_TYPES = {

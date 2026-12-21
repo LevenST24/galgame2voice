@@ -34,6 +34,7 @@ import { createPortraitCache } from './adv/portrait_cache.js';
 import { initAuthInterceptor, promptConsoleToken } from './auth.js';
 import { createSettingsCenter } from './controllers/settings_center.js';
 import { createBehaviorSettings } from './controllers/behavior_settings.js';
+import { createPortraitTuner } from './controllers/portrait_tuner.js';
 import { initSessionBackup } from './controllers/session_backup.js';
 import { requestJson } from './api.js';
 import { persistSession, createSessionRenamer, createSessionForker, deletePersistedSession, isSessionDeleting, isSessionImporting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId,
@@ -308,9 +309,11 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   /** @type {ReturnType<typeof createBehaviorSettings> | null} */
   let behaviorSettings = null;
+  /** @type {ReturnType<typeof createPortraitTuner> | null} */
+  let portraitTuner = null;
   // Leaving or reloading the page cuts the reply's connection. Stop the turn first, so the
   // question is kept as stopped instead of blaming a lost connection to the local service.
-  window.addEventListener?.('pagehide', () => { activeDemo?.stop?.(); conversation.stop(); behaviorSettings?.dispose(); });
+  window.addEventListener?.('pagehide', () => { activeDemo?.stop?.(); conversation.stop(); behaviorSettings?.dispose(); portraitTuner?.dispose(); });
 
   const closeDrawer = () => advApp?.closeDrawer();
   const regenerateLineAudio = createLineAudioRecovery({
@@ -873,6 +876,17 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       showToast,
     })
     : null;
+  const tunerBtn = dom.sPortraitTuner || $('sPortraitTuner');
+  const resolveTunerCharacterId = () => {
+    const picked = Number(dom.sVoice?.value);
+    return Number.isInteger(picked) && picked > 0 ? picked : (getActive()?.settings?.voiceProfileId ?? null);
+  };
+  portraitTuner = tunerBtn ? createPortraitTuner({
+    getCharacterId: resolveTunerCharacterId,
+    getCharacterName: () => getVoiceProfiles().find((p) => Number(p.id) === Number(resolveTunerCharacterId()))?.name || '',
+    requestJson, showToast, onSaved: id => { portraits.forget([id]); advApp?.reloadCharacters([id]); },
+  }) : null;
+  tunerBtn?.addEventListener('click', () => { void portraitTuner?.open(); });
   settingsCenter = createSettingsCenter({ dom, openCenter: openGlobalSettings,
     getExperience: () => advApp?.configPanel, getSession: getActive, loadSession: openSessionSettings,
     ensureSessionVoiceSelect, cancelSession: cancelSessionSettingsLoad });
