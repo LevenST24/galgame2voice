@@ -6,6 +6,8 @@ import {
   MAX_BEHAVIOR_JSON_BYTES,
   MAX_STORY_EVENT_CHOICES,
   MAX_STORY_EVENT_CHOICE_LEN,
+  MAX_STORY_EVENTS,
+  MAX_STORY_EVENT_SCENE_LEN,
   BEHAVIOR_SOURCE_META,
   BEHAVIOR_EMOTION_OPTIONS,
   UNBOUND_CHARACTER_HINT,
@@ -25,6 +27,7 @@ import {
   normalizeCharacterId,
   normalizeDraftConfig,
   buildGuidedPayload,
+  validateStoryEvents,
   validateBehaviorDraft,
   parseBehaviorJsonDraft,
   extractErrorDetail,
@@ -234,6 +237,59 @@ test('validateBehaviorDraft rejects non-objects and single-choice story events',
     ],
   });
   assert.equal(valid.ok, true);
+});
+
+test('validateStoryEvents and validateBehaviorDraft enforce max 32 events and max 128-char scene', () => {
+  assert.equal(MAX_STORY_EVENTS, 32);
+  assert.equal(MAX_STORY_EVENT_SCENE_LEN, 128);
+
+  const makeValid = (i, overrides = {}) => ({
+    id: `ev_${i}`,
+    title: `事件${i}`,
+    min_level: 1,
+    prompt_hint: '提示',
+    ...overrides,
+  });
+
+  const thirtyTwo = Array.from({ length: 32 }, (_, i) => makeValid(i));
+  assert.deepEqual(validateStoryEvents(thirtyTwo), []);
+  assert.equal(validateBehaviorDraft({ story_events: thirtyTwo }).ok, true);
+
+  const thirtyThree = Array.from({ length: 33 }, (_, i) => makeValid(i));
+  const countIssues = validateStoryEvents(thirtyThree);
+  assert.equal(countIssues.length, 1);
+  assert.equal(countIssues[0].index, -1);
+  assert.equal(countIssues[0].field, 'story_events');
+  assert.match(countIssues[0].message, /32/);
+  assert.match(countIssues[0].message, /33/);
+  const countDraft = validateBehaviorDraft({ story_events: thirtyThree });
+  assert.equal(countDraft.ok, false);
+  assert.match(countDraft.error, /32/);
+  assert.match(countDraft.error, /33/);
+
+  const okScene = [makeValid(0, { scene: 'x'.repeat(128) })];
+  assert.deepEqual(validateStoryEvents(okScene), []);
+  assert.equal(validateBehaviorDraft({ story_events: okScene }).ok, true);
+
+  const paddedScene = [makeValid(0, { scene: ` ${'x'.repeat(128)} ` })];
+  const paddedIssues = validateStoryEvents(paddedScene);
+  assert.equal(paddedIssues.length, 1);
+  assert.equal(paddedIssues[0].index, 0);
+  assert.equal(paddedIssues[0].field, 'scene');
+  assert.match(paddedIssues[0].message, /128/);
+  const paddedDraft = validateBehaviorDraft({ story_events: paddedScene });
+  assert.equal(paddedDraft.ok, false);
+  assert.match(paddedDraft.error, /128/);
+
+  const longScene = [makeValid(0, { scene: 'a'.repeat(129) })];
+  const sceneIssues = validateStoryEvents(longScene);
+  assert.equal(sceneIssues.length, 1);
+  assert.equal(sceneIssues[0].index, 0);
+  assert.equal(sceneIssues[0].field, 'scene');
+  assert.match(sceneIssues[0].message, /128/);
+  const sceneDraft = validateBehaviorDraft({ story_events: longScene });
+  assert.equal(sceneDraft.ok, false);
+  assert.match(sceneDraft.error, /128/);
 });
 
 test('parseBehaviorJsonDraft validates JSON syntax and plain object root', () => {

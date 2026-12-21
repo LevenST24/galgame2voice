@@ -11,6 +11,7 @@ export const MAX_STORY_EVENT_CHOICES = 4;
 export const MAX_STORY_EVENT_CHOICE_LEN = 80;
 export const MAX_STORY_EVENT_KEYWORDS = 32;
 export const MAX_STORY_EVENT_KEYWORD_LEN = 64;
+export const MAX_STORY_EVENT_SCENE_LEN = 128;
 export const MAX_STORY_EVENTS = 32;
 
 /** @type {Record<string, { label: string, pillClass: string }>} */
@@ -365,6 +366,13 @@ export function validateStoryEvents(storyEvents) {
   /** @type {StoryEventIssue[]} */
   const issues = [];
   if (!Array.isArray(storyEvents)) return issues;
+  if (storyEvents.length > MAX_STORY_EVENTS) {
+    issues.push({
+      index: -1,
+      field: 'story_events',
+      message: `剧情事件最多 ${MAX_STORY_EVENTS} 条（当前 ${storyEvents.length} 条）`,
+    });
+  }
   /** @type {Map<string, number>} */
   const seenIds = new Map();
 
@@ -426,6 +434,15 @@ export function validateStoryEvents(storyEvents) {
       issues.push({ index: i, field: 'keywords', message: `单个关键词不能超过 ${MAX_STORY_EVENT_KEYWORD_LEN} 个字符` });
     }
 
+    const scene = typeof ev.scene === 'string' ? ev.scene : '';
+    if (scene.length > MAX_STORY_EVENT_SCENE_LEN) {
+      issues.push({
+        index: i,
+        field: 'scene',
+        message: `限定场景不能超过 ${MAX_STORY_EVENT_SCENE_LEN} 个字符`,
+      });
+    }
+
     const choices = parseRawStoryEventChoices(ev.choices);
     if (choices.length === 1) {
       issues.push({ index: i, field: 'choices', message: '玩家选项不能只有 1 项，请留空或填写 2～4 项' });
@@ -453,6 +470,13 @@ export function validateBehaviorDraft(config) {
   const issues = validateStoryEvents(config.story_events);
   if (issues.length > 0) {
     const first = issues[0];
+    if (first.index < 0) {
+      return {
+        ok: false,
+        error: `${first.message}（共 ${issues.length} 处待修改）。`,
+        issues,
+      };
+    }
     const ev = Array.isArray(config.story_events) ? config.story_events[first.index] : null;
     const label = (isPlainObject(ev) && typeof ev.title === 'string' && ev.title.trim())
       || (isPlainObject(ev) && typeof ev.id === 'string' && ev.id.trim())

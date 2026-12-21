@@ -63,8 +63,11 @@ export function renderStoryValidationBadge(doc, issues, onClick) {
 export function focusFirstInvalidStoryCard(rootEl, issues) {
   if (!rootEl || !Array.isArray(issues) || issues.length === 0) return null;
   const firstIdx = issues[0].index;
-  const card = rootEl.querySelector?.(`[data-behavior-rule="event"][data-index="${firstIdx}"]`)
-    || rootEl.querySelector?.('[data-behavior-rule="event"]');
+  const card = firstIdx < 0
+    ? (rootEl.querySelector?.('[data-story-events-section]')
+      || rootEl.querySelector?.('[data-behavior-rule="event"]'))
+    : (rootEl.querySelector?.(`[data-behavior-rule="event"][data-index="${firstIdx}"]`)
+      || rootEl.querySelector?.('[data-behavior-rule="event"]'));
   if (!card) return null;
   card.setAttribute?.('tabindex', '-1');
   card.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
@@ -116,6 +119,7 @@ export function renderStoryEventsSection(config, h, options = {}) {
 
   const section = doc.createElement('section');
   section.className = 'memory-layer-group';
+  section.setAttribute('data-story-events-section', 'true');
   section.appendChild(renderSectionHeader(
     '剧情事件',
     config.story_events.length,
@@ -141,6 +145,12 @@ export function renderStoryEventsSection(config, h, options = {}) {
   orderHint.textContent = '按从上到下的顺序检查，第一个满足条件的事件触发。';
   section.appendChild(orderHint);
 
+  const sectionErrBox = doc.createElement('p');
+  sectionErrBox.className = 'settings-error hidden';
+  sectionErrBox.setAttribute('role', 'status');
+  sectionErrBox.setAttribute('data-story-section-errors', 'true');
+  section.appendChild(sectionErrBox);
+
   /** @type {Array<{ card: any, errBox: any }>} */
   const cardRefs = [];
 
@@ -151,6 +161,13 @@ export function renderStoryEventsSection(config, h, options = {}) {
     for (const issue of issues) {
       if (!byIdx.has(issue.index)) byIdx.set(issue.index, []);
       byIdx.get(issue.index)?.push(issue);
+    }
+    const sectionIssues = byIdx.get(-1) || [];
+    renderCardErrors(sectionErrBox, sectionIssues);
+    if (sectionIssues.length > 0) {
+      section.setAttribute('data-story-invalid', 'true');
+    } else {
+      section.removeAttribute?.('data-story-invalid');
     }
     cardRefs.forEach(({ card, errBox }, idx) => {
       const cardIssues = byIdx.get(idx) || [];
@@ -330,11 +347,14 @@ export function renderStoryEventsSection(config, h, options = {}) {
         }),
       ));
       condRow.appendChild(makeField(
-        '限定场景（可选）',
+        '限定场景（可选，最多 128 字）',
         makeTextInput(ev.scene || '', {
           placeholder: '如：cafe/park',
           'data-rule-field': 'scene',
-        }, (val) => { ev.scene = val.trim() || null; }),
+        }, (val) => {
+          ev.scene = val.trim() || null;
+          syncValidation();
+        }),
       ));
       card.appendChild(condRow);
 
