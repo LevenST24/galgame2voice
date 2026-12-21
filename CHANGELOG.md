@@ -6,7 +6,7 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 ### Added
-- 新增《角色创作指南》（`docs/guides/character-creation.md`）：按操作顺序说明新建角色向导、试听台、分层立绘调试器、剧情事件编辑与试触发、发布前检查与轻量包导出、导入及常见问题，并在 `docs/README.md` 与《角色行为包创作指南》中建立导航链接。
+- 新增[《角色创作指南》](docs/guides/character-creation.md)：带截图，按步骤讲解新建角色、配语音权重、试听、立绘调试、剧情事件、检查与导出，以及导入别人的角色包。
 - 新增「新建角色」向导：新增 `POST /api/characters/create` 接口（纯标准库流式 multipart 解析，无需额外依赖），接收角色名、可选角色 ID 与作品 ID、简介、人设文字、默认/分情绪立绘（PNG / JPG / WebP）及各情绪参考音频与文本，组装为 v2 角色包后复用现有导入校验流程注册，并返回导出前检查报告（冲突返回 409，校验失败返回 422 中文说明且不留半成品目录）；「设置中心 → 角色与会话 → 角色音色」新增「新建角色」四步向导（基本信息 → 立绘缩略图预览 → 情绪与参考音频前端 3–10 秒时长实时提示 → 确认生成），生成后复用 `pack_check.js` 展示检查结果并自动切换到新角色，失败时保留已填内容；零新增 CSS 规则。
 - 新增轻量角色包导出与未配权重文字模式：`GET /api/characters/{character_id}/check` 与 `/export` 新增 `include_weights` 参数（默认 `true`），设为 `false` 时跳过所有权重检查、排除包内 `.ckpt` / `.pth` 及权重指针文件，并在导出的 `manifest.json` 中移除权重字段并写入 `weights_included: false`（仅元数据导出 `include_assets=false` 也会写入该标记）；行为配置编辑器导出流程新增「轻量包（不含语音权重，体积小；对方需要自己配置 GPT/SoVITS 权重）」勾选框（默认仍完整导出）；未配置完整 GPT/SoVITS 权重的角色包（非自定义音色）导入后不报缺权重警告，按文字角色运行（聊天不请求语音合成、不弹语音错误），在角色/音色列表标为「文字角色（未配置语音权重）」，选中时提示手动放入权重、编辑 `manifest.json` 并点「扫描」即可恢复语音；试听台打开未配权重角色包时会明确说明未配置 GPT/SoVITS 语音权重、无法试听，并照常列出各情绪的参考音频静态检查结果（不再误标为内置文字角色）；重新导出轻量包会保留 `weights_included: false`。
 - 在「角色与会话」中新增「立绘调试」面板：支持实时预览分层立绘（姿势与服装、表情、眨眼、口型与腮红），按可见图层列表选择身体/表情/眨眼/口型/腮红图层并以 1 px（按住 Shift 10 px）或数字输入微调偏移（范围 ±200 px），支持单层或全部重置；保存后原子写入角色包的 `portrait/layer_offsets.json`（不改动原始 `layers.json`），游戏立绘缓存立即刷新生效，导出角色包时也会一并带上该偏移文件。

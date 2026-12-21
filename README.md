@@ -131,6 +131,8 @@ flowchart LR
 
 ### 角色包、立绘与背景包
 
+第一次做角色包，建议照着[《角色创作指南》](docs/guides/character-creation.md)在网页里一步步完成；下面是文件格式的参考。
+
 一个角色包就是 `characters/` 下的一个目录：
 
 ```text
