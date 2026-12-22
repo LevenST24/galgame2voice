@@ -12,8 +12,9 @@ from typing import Any, AsyncIterator, List, Optional
 from unittest.mock import AsyncMock
 
 from httpx import ASGITransport, AsyncClient
+import pytest
 
-from galgame2voice.adapters.base import BaseLLMAdapter, ChatMessage, LLMResponse, TestResult
+from galgame2voice.adapters.base import BaseLLMAdapter, ChatMessage, LLMResponse, TestResult, _notify_stream_progress
 from galgame2voice.database import crud
 from galgame2voice.database.models import MessageResponse, ReplyLineRecord, decode_lines
 from galgame2voice.database.session import get_db, init_db
@@ -753,3 +754,42 @@ class TestR3SseKeepAlive:
             if not shift_task.done():
                 shift_task.cancel()
             await asyncio.gather(shift_task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("style", ["think_tag", "reasoning_field", "no_thinking"])
+async def test_done_telemetry_says_how_long_the_model_thought_first(tmp_path, style):
+    """The page offers to turn thinking down when it is what the player waited for."""
+    reply = json.dumps({"lines": [{"zh": "（挥手）", "ja": "", "emotion": "gentle"}]}, ensure_ascii=False)
+
+    async def tokens(*args: Any, **kwargs: Any):
+        if style == "think_tag":
+            yield "<think>让我想想"
+            await asyncio.sleep(0.1)
+            yield "</think>"
+        elif style == "reasoning_field":
+            _notify_stream_progress({"choices": [{"delta": {"reasoning_content": "让我想想"}}]})
+            await asyncio.sleep(0.1)
+        yield reply
+
+    db = tmp_path / "thinking.db"
+    coordinator = StreamCoordinator(
+        adapter=SimpleNamespace(stream_chat=tokens, api_key="synthetic", reasoning_effort="low"),
+        messages=[],
+        model_name="contract-test-model",
+        actual_provider_id="custom",
+        session_id="sess_contract_1",
+        prompt="打个招呼",
+        user_msg=await _init_contract_user_turn(db),
+        tts_service=SimpleNamespace(audio_dir=tmp_path, synthesize_to_file=AsyncMock()),
+        db_path=str(db),
+        metrics_collector=SimpleNamespace(record_chat_turn=AsyncMock(return_value={})),
+        affection_service=SimpleNamespace(handle_turn_affection=AsyncMock(return_value={"emotion": "gentle"})),
+        concat_wav_fn=lambda *args: True,
+        reply_format="lines",
+    )
+    telemetry = [e async for e in coordinator][-1]["data"]["telemetry"]
+    assert telemetry["reasoning_effort"] == "low"
+    if style == "no_thinking":
+        assert telemetry["llm_thinking_ms"] is None
+    else:
+        assert 90 <= telemetry["llm_thinking_ms"] <= telemetry["t1_ttft_ms"]

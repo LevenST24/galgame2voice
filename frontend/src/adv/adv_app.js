@@ -72,7 +72,7 @@ export function mountAdv(dom, deps) {
   /** @type {string | null} */
   let backlogRenderKey = null;
   let voiceSequence = 0;
-  const turnTelemetry = createTurnTelemetryTracker({ summaryEl: dom.gDashPerfSummary });
+  const turnTelemetry = createTurnTelemetryTracker({ summaryEl: dom.gDashPerfSummary, onModelSettings: deps.onModelSettings });
   const moved = new Map();
   const drafts = new Map();
   let replayToken = 0, stageReplaying = false;

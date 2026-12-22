@@ -1,6 +1,8 @@
 // @ts-check
 // Per-turn latency telemetry tracker for ADV stage playback & dashboard performance summary.
 
+import { createThinkingTip } from './thinking_tip.js';
+
 export const MAX_TIMELINE_TURNS = 5;
 
 /**
@@ -39,9 +41,10 @@ function roundNonNegativeMs(value) {
  * Tracks a bounded ring buffer of recent dialogue turns' latency milestones and
  * keeps the optional `#g-dash-perf-summary` element synchronized.
  *
- * @param {{ summaryEl?: HTMLElement | null, maxEntries?: number }} [options]
+ * @param {{ summaryEl?: HTMLElement | null, maxEntries?: number, onModelSettings?: (() => void) | null }} [options]
  */
-export function createTurnTelemetryTracker({ summaryEl = null, maxEntries = MAX_TIMELINE_TURNS } = {}) {
+export function createTurnTelemetryTracker({ summaryEl = null, maxEntries = MAX_TIMELINE_TURNS, onModelSettings = null } = {}) {
+  const noteThinking = createThinkingTip(onModelSettings);
   const limit = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : MAX_TIMELINE_TURNS;
   let turnSeq = 0;
   /** @type {{ turn_seq: number, startedAtMs: number, first_audio_play_ms: number | null, entry: Record<string, any> | null } | null} */
@@ -134,6 +137,7 @@ export function createTurnTelemetryTracker({ summaryEl = null, maxEntries = MAX_
    */
   function recordTurnDone(telemetry, latencyMs = null, turnToken = activeTurnTimeline) {
     if (!turnToken || !telemetry) return null;
+    noteThinking(telemetry);
     const marks = telemetry.marks || telemetry;
     const entry = ensureActiveTurnEntry(turnToken);
     if (!entry) return null;
