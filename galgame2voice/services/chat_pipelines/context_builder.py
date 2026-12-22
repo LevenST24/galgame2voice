@@ -26,6 +26,7 @@ from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_m
 from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
+from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
@@ -694,7 +695,7 @@ async def build_chat_context(
                 content=f"{raw_messages[0].content.rstrip()}\n\n{hint}",
             )
     return BuiltContext(
-        raw_messages,
+        without_repeats(raw_messages),
         menu=menu,
         story_event=turn_meta.get("story_event"),
         behavior_config=behavior_config,
