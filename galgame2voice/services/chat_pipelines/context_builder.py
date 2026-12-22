@@ -23,6 +23,7 @@ from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig, St
 from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.background_manifest import load_background_pack, load_background_packs
 from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_menu, build_acting_menu, other_work_scenes
+from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
@@ -670,11 +671,12 @@ async def build_chat_context(
     if place_name is None and active_scene_id and isinstance(menu, dict):
         place_name = {**(menu.get("other_scenes") or {}), **(menu.get("scene_names") or {})}.get(active_scene_id)
     current = recent_place or active_scene_id
-    proposal = find_move_proposal(
-        user_prompt, [m for m in raw_messages[:-1] if m.role != "system"], menu, current=current
-    )
+    history = [m for m in raw_messages[:-1] if m.role != "system"]
+    proposal = find_move_proposal(user_prompt, history, menu, current=current)
     if proposal and menu is not None:
         menu = {**menu, "move_proposal": proposal, "current_scene": current}
+    if menu is not None and len(menu.get("poses") or ()) >= 2:
+        menu = {**menu, "pose_rest": pose_rest(history)}
     hints = [
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
         build_emotion_continuity_hint(raw_messages),

@@ -149,8 +149,8 @@ def _face_rule(menu: dict | None, faces: list[str], poses: list[str]) -> str:
             if labels:
                 groups.setdefault(labels, []).append(pose)
     if len(groups) > 1:
-        listed = "；".join(f"姿势 {'、'.join(ids)}：{'、'.join(labels)}" for labels, ids in groups.items())
-        return f"face 通常每行都给出，只能从当时姿势的表情里取：{listed}。"
+        listed = "；".join(f"{'、'.join(labels)}（pose 是 {'、'.join(ids)} 时）" for labels, ids in groups.items())
+        return f"face 通常每行都给出，写表情名，不写姿势代号，只能取：{listed}。"
     return "face 通常每行都给出，只能取：" + "、".join(faces) + "。" if faces else ""
 
 

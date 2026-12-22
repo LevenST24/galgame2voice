@@ -21,6 +21,7 @@ from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
 from .acting_menu import sanitize_act
+from .pose_changes import due_pose
 from .scene_moves import follow_move
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
@@ -122,6 +123,20 @@ async def emit_line_audio_locked(coordinator: Any, run: _StreamRun) -> None:
         run.next_line_audio_index += 1
 
 
+def _change_resting_pose(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
+    """Takes another pose, once per reply at most, when the model has kept the same one for too long."""
+    menu, act = coordinator.acting_menu, line["act"]
+    current = run.current_pose or (menu.get("default_pose") if isinstance(menu, dict) else None)
+    if act.get("pose", current) != current:
+        run.pose_changed = True
+    if run.pose_changed:
+        return
+    pose = due_pose(menu, current, emotion=line.get("emotion"), face=act.get("face"))
+    if pose:
+        act["pose"] = pose
+        run.pose_changed = True
+
+
 def _follow_player_move(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
     """Moves the background on the line that agrees to the player's proposal, if the model wrote no scene."""
     menu = coordinator.acting_menu
@@ -153,6 +168,7 @@ async def publish_line(
             character=coordinator.character_name,
             current_pose=run.current_pose,
         )
+        _change_resting_pose(coordinator, run, line)
         if "pose" in line["act"]:
             run.current_pose = line["act"]["pose"]
         _follow_player_move(coordinator, run, line)
@@ -235,6 +251,7 @@ async def adopt_reply_generation(run: _StreamRun, *, has_reply: bool = False) ->
         run.current_pose = run.initial_pose
         run.current_scene = None
         run.move_agreed = False
+        run.pose_changed = False
         run.line_generation = generation
         run.lead_voice_queued = False
         run.tts_pipe.reset_lead_line()

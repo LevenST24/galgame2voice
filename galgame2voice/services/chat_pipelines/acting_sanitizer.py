@@ -21,6 +21,30 @@ def match_scene_name(text: str, names: dict[str, str]) -> str | None:
     return max(inside, key=lambda item: item[0])[1] if inside else None
 
 
+def _repair_face(act: dict, menu: dict, current_pose: str | None) -> dict:
+    """Saves an expression that small models write slightly wrong.
+
+    A pose id in ``face`` is meant as the pose. A label only another pose is drawn with brings that
+    pose along, unless the line chose one. Otherwise the closest label of the pose is used.
+    """
+    face, poses, look_faces = act.get("face"), menu.get("poses") or [], menu.get("look_faces") or {}
+    if not isinstance(face, str) or not face:
+        return act
+    if face in poses:
+        rest = {key: value for key, value in act.items() if key != "face"}
+        return {**rest, "pose": act["pose"] if act.get("pose") in poses else face}
+    pose = act["pose"] if act.get("pose") in poses else None
+    labels = look_faces.get(pose or current_pose or menu.get("default_pose")) or menu.get("faces") or []
+    if face in labels:
+        return act
+    if pose is None:
+        other = next((pid for pid in poses if face in look_faces.get(pid, ())), None)
+        if other:
+            return {**act, "pose": other}
+    close = [label for label in labels if len(face) >= 2 and len(label) >= 2 and (face in label or label in face)]
+    return {**act, "face": min(close, key=lambda label: abs(len(label) - len(face)))} if close else act
+
+
 def _log_drop(character: str, line_index: int, field: str, value: Any, reason: str) -> None:
     logger.info(
         "Dropped act field %s for %s at line %d: %s (%s)",
@@ -50,6 +74,8 @@ def sanitize_act(
         )
         return {}
 
+    if isinstance(menu, dict):
+        act = _repair_face(act, menu, current_pose)
     faces = menu.get("faces") if isinstance(menu, dict) else None
     poses = menu.get("poses") if isinstance(menu, dict) else None
     scenes = menu.get("scenes") if isinstance(menu, dict) else None

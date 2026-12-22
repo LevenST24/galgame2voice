@@ -101,11 +101,11 @@ def test_poses_drawn_with_different_faces_list_their_own():
     menu = {**MENU, "faces": ["微笑"], "poses": ["a", "a2", "b"],
             "look_faces": {"a": ["微笑", "生气"], "a2": ["微笑", "生气"], "b": ["微笑", "惊讶"]}}
     text = render_lines_contract(menu)
-    assert "只能从当时姿势的表情里取：姿势 a、a2：微笑、生气；姿势 b：微笑、惊讶。" in text
+    assert "写表情名，不写姿势代号，只能取：微笑、生气（pose 是 a、a2 时）；微笑、惊讶（pose 是 b 时）。" in text
     assert "只能取：微笑。" not in text
     # No expression in common is still a full list for each pose.
     apart = render_lines_contract({**menu, "faces": [], "look_faces": {"a": ["生气"], "a2": ["生气"], "b": ["惊讶"]}})
-    assert "姿势 a、a2：生气；姿势 b：惊讶。" in apart
+    assert "生气（pose 是 a、a2 时）；惊讶（pose 是 b 时）。" in apart
     assert json.loads(apart.splitlines()[1])["lines"][0]["act"] == {"face": "表情标签", "pose": "a"}
     # Poses that share every expression need one list only.
     same = render_lines_contract({**menu, "look_faces": {pose: ["微笑"] for pose in ("a", "a2", "b")}})

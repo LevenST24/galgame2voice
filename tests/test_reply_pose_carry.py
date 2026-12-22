@@ -48,8 +48,9 @@ async def test_reply_carries_pose(tmp_path, monkeypatch, mode, case):
     acts = ([{"pose": "b"}, {"face": "b-only"}] if case == "within_reply"
             else [{"face": "b-only"}, {"face": "a-only"}])
     expected = ([{"pose": "b"}, {"face": "b-only"}] if case == "within_reply"
-                else [{"face": "b-only"}, {}] if case == "across_turns"
-                else [{}, {"face": "a-only"}])
+                # A face only the other pose is drawn with brings that pose along.
+                else [{"face": "b-only"}, {"face": "a-only", "pose": "a"}] if case == "across_turns"
+                else [{"face": "b-only", "pose": "b"}, {"face": "a-only", "pose": "a"}])
     raw = json.dumps({"lines": [line(act) for act in acts]}, ensure_ascii=False)
     module = importlib.import_module({
         "stream": "galgame2voice.services.chat_pipelines.stream_coordinator",
@@ -92,7 +93,7 @@ async def test_reply_carries_pose(tmp_path, monkeypatch, mode, case):
         lookup.assert_awaited_once()
         # Also check the explicit None contract: fallback alone already worked before R11.
         assert [call.kwargs["current_pose"] for call in sanitize.call_args_list] == [
-            stored_pose, "b" if case == "within_reply" else stored_pose,
+            stored_pose, "b",
         ]
         async with get_db(database) as conn:
             saved = (await crud.get_recent_messages(conn, session_id))[-1]
