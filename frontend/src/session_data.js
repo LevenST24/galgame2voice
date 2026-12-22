@@ -62,6 +62,7 @@
  * @property {number} advAutoPerCharMs
  * @property {'normal' | 'voice-priority' | string} advAutoMode
  * @property {'auto' | 'short' | 'medium' | 'long' | string} advReplyLength
+ * @property {'off' | '2' | '5' | '10' | string} advIdleOpening
  * @property {string} advOutfit
  * @property {string} advBackground
  * @property {'auto' | 'day' | 'evening' | 'night' | string} advBgTime
@@ -164,6 +165,7 @@ const advEnums = {
   advPrimaryLanguage: ['zh', 'ja'], advSubtitleLanguage: ['zh', 'ja', 'none'],
   advAutoMode: ['normal', 'voice-priority'],
   advReplyLength: ['auto', 'short', 'medium', 'long'],
+  advIdleOpening: ['off', '2', '5', '10'],
   advBgTime: ['auto', 'day', 'evening', 'night'],
 };
 /** @type {Record<string, number>} */

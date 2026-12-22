@@ -13,7 +13,8 @@ P3_SETTINGS = {
     "advPlayerName": "旅行者", "advPrimaryLanguage": "ja",
     "advSubtitleLanguage": "zh", "advWindowOpacity": 0, "advTextIntervalMs": 100,
     "advInterruptVoice": False, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200,
-    "advAutoMode": "normal", "advReplyLength": "medium", "advOutfit": "uniform_2", "advBlink": True, "advLipSync": True,
+    "advAutoMode": "normal", "advReplyLength": "medium", "advIdleOpening": "5",
+    "advOutfit": "uniform_2", "advBlink": True, "advLipSync": True,
     "advBackground": "cafe/stella", "advBgTime": "evening",
 }
 

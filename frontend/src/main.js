@@ -81,7 +81,7 @@ import {
   takePendingVoice,
   deferMicSend,
   toggleMic,
-  cancelMic,
+  cancelMic, isMicActive,
 } from './controllers/audio_player_ui.js';
 
 // Stable integration point for the separately implemented title screen.
@@ -405,7 +405,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         stopOtherVoice: stopCurrentVoice,
         onMic: () => toggleMic(),
         disarmMicAutoSend,
-        cancelMic,
+        cancelMic, isMicActive,
         onSettings: openSessionSettings,
         ...(document.getElementById('gp-experience') ? {
           readingSettingsContainer: document.getElementById('gp-experience'),

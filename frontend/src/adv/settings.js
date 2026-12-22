@@ -13,6 +13,7 @@ const ADV_FIELDS = {
   advAutoPerCharMs: ['自动播放每字等待（毫秒）', 0, 200],
   advAutoMode: ['自动播放模式', ['voice-priority', 'normal']],
   advReplyLength: ['每次说多少', ['auto', 'short', 'medium', 'long']],
+  advIdleOpening: ['安静久了主动开口', ['off', '2', '5', '10']],
   advOutfit: ['服装 ID（留空使用角色默认）'],
   advBlink: ['眨眼动画', ['true', 'false']],
   advLipSync: ['口型同步', ['true', 'false']],

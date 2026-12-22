@@ -12,6 +12,7 @@ import { migrateFavoriteMessageKeys } from './line_favorites.js';
 import { resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
+import { createIdleOpening } from './idle_opening.js';
 import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
@@ -46,8 +47,7 @@ export function mountAdv(dom, deps) {
   const clock = deps.clock || {
     now: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id),
   };
-  const raf = deps.raf || (fn => requestAnimationFrame(fn));
-  const cancelRaf = deps.cancelRaf || (id => cancelAnimationFrame(id));
+  const { raf = fn => requestAnimationFrame(fn), cancelRaf = id => cancelAnimationFrame(id) } = deps;
   const stage = createStage(dom.root);
   const disposers = [];
   let destroyed = false, sessionId, characterKey, boundProfileId, outfit, turnId = null;
@@ -107,12 +107,11 @@ export function mountAdv(dom, deps) {
   const isVoiceTailNow = () => (typeof controller.inVoiceTail === 'boolean'
     ? (controller.inVoiceTail && (controller.originId == null || controller.originId === (deps.getSession?.()?.id ?? sessionId)))
     : Boolean(player?.inVoiceTail));
-  const canSendNow = () => (typeof controller.canSend === 'boolean'
-    ? controller.canSend
-    : (!controller.busy || Boolean(player?.inVoiceTail)));
+  const canSendNow = () => controller.canSend ?? (!controller.busy || Boolean(player?.inVoiceTail));
+  const isOverlayOpen = () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
   const textbox = createTextbox(stage.textbox, {
     clock, matchMedia, getSettings: playerSettings,
-    isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
+    isOverlayOpen,
     onAdvance: () => action('advance'),
     onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
     onNotice: message => showToast(message, 'info'),
@@ -790,7 +789,7 @@ export function mountAdv(dom, deps) {
   const shortcuts = createShortcuts(stage.stage, {
     clock,
     getContext: () => ({ stage: stage.stage, hidden: player.hidden,
-      overlayOpen: Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
+      overlayOpen: isOverlayOpen(),
       subtitleNone: settings.advSubtitleLanguage === 'none',
       playerInput: player.state === 'input',
       composing: textbox.composing }),
@@ -803,12 +802,13 @@ export function mountAdv(dom, deps) {
       if (ctx && ctx.state !== 'running') ctx.resume?.()?.catch?.(() => {});
     } catch (_) {}
   };
-  listen(stage.stage, 'pointerdown', unlockAudio);
-  listen(stage.stage, 'keydown', unlockAudio);
-  listen(stage.stage, 'touchend', unlockAudio, { capture: true, passive: true });
-  listen(stage.stage, 'click', unlockAudio, { capture: true, passive: true });
-  const onChoiceKey = e => !player.hidden && !stage.stage.classList.contains('is-home') && !drawer && !backlog
-    && !externalOverlay && !configPanel?.isOpen && !bgController?.isOpen && choiceOverlay.handleKey(e);
+  for (const type of ['pointerdown', 'keydown']) listen(stage.stage, type, unlockAudio);
+  for (const type of ['touchend', 'click']) listen(stage.stage, type, unlockAudio, { capture: true, passive: true });
+  const onChoiceKey = e => !player.hidden && !isOverlayOpen() && choiceOverlay.handleKey(e);
+  const idleOpening = createIdleOpening({ doc, clock, getMessages: () => deps.getSession()?.messages,
+    isReady: () => !demoMode && player.state === 'input' && !player.hidden && !isOverlayOpen() && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.(),
+    speak: text => { choiceOverlay.clear(); controller.send(text, null); } });
+  disposers.push(idleOpening.destroy, player.on('state', idleOpening.restart));
   listen(stage.stage, 'keydown', onChoiceKey);
   listen(doc, 'keydown', e => { if (!e?.defaultPrevented && !stage.stage.contains?.(e?.target)) onChoiceKey(e); });
   // Trap focus in the temporary drawer, including its existing playback controls.
@@ -932,6 +932,7 @@ export function mountAdv(dom, deps) {
     const session = deps.getSession();
     const nextSettings = pickSettings(session?.settings, DEFAULT_SESSION_SETTINGS);
     const switched = sessionId !== session?.id;
+    idleOpening.configure(nextSettings.advIdleOpening);
     const mounted = sessionId !== undefined;
     const character = deps.getCharacter?.();
     const changedCharacter = switched || characterKey !== character?.id;
@@ -1265,8 +1266,7 @@ export function mountAdv(dom, deps) {
       }
     });
   }
-  disposers.push(cancelResizeThrottle);
-  disposers.push(player.on('state', syncControls));
+  disposers.push(cancelResizeThrottle, player.on('state', syncControls));
   disposers.push(player.on('state', state => {
     if (state === 'suspended') return;
     if (state === 'input') idleErrorShown = false;

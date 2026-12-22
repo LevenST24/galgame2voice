@@ -7,7 +7,7 @@ import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
 
 /** What the player "says" to let the character speak instead, as a silent galgame hero does. */
-const SILENCE = '……';
+export const SILENCE = '……';
 
 const QUOTE_PAIRS = /** @type {Record<string, string>} */ ({ '「': '」', '『': '』', '“': '”', '"': '"' });
 const CLOSING_TO_OPEN = /** @type {Record<string, string>} */ ({ '」': '「', '』': '『', '”': '“', '"': '"' });
