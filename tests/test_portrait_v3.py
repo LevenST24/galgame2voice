@@ -632,7 +632,7 @@ def test_acting_menu_poses_and_faces_for_outfit(tmp_path):
     ({"pose": "b", "face": "惊讶"}, None, {"pose": "b", "face": "惊讶"}),
     ({"pose": "a", "face": "惊讶"}, None, {"pose": "a"}),
     ({"pose": "c", "face": "平常"}, "a", {"face": "平常"}),
-    ({"pose": "c", "face": "惊讶"}, "a", {}),
+    ({"pose": "c", "face": "惊讶"}, "a", {"pose": "b", "face": "惊讶"}),  # Only b is drawn with it.
 ])
 def test_sanitize_act_validates_pose_first_then_face_against_look(tmp_path, act, current_pose, expected):
     menu = build_acting_menu(_normalize_v3(*make_valid_v3(tmp_path)), "uniform")

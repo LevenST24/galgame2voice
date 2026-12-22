@@ -85,7 +85,7 @@ def test_hint_shows_the_exact_field():
 
 async def _acts(lines, proposal={"scene": "cafe/amusement_park", "name": "游乐园", "certain": False}):  # noqa: B006
     run = SimpleNamespace(
-        current_pose=None, current_scene=None, move_agreed=False, lines=[], event_queue=None, cancel_event=None,
+        current_pose=None, current_scene=None, move_agreed=False, pose_changed=False, lines=[], event_queue=None, cancel_event=None,
         shutdown_event=None, parser=SimpleNamespace(reply_generation=0, line_scanner=SimpleNamespace(format="lines")),
     )
     menu = {**MENU, "scenes": list(MENU["scene_names"]), "move_proposal": proposal, "current_scene": "cafe/hall"}
