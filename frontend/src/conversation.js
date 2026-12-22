@@ -15,6 +15,7 @@
 import { streamChat } from './ai.js';
 import { normalizeLines } from './session_data.js';
 import { fetchSessionHistoryPage } from './session_api.js';
+import { extractServerId } from './session_sync.js';
 import { storageChangedByAnotherPage } from './store.js';
 
 // A whole-reply response has no server-side line identity. Expose one line to
@@ -151,9 +152,9 @@ export function createConversation({
   /**
    * @param {string} [rawText]
    * @param {any} [voiceMeta]
-   * @param {{ retryOf?: Record<string, any> | null }} [options]
+   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null }} [options]
    */
-  function send(rawText = '', voiceMeta, { retryOf = null } = {}) {
+  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null } = {}) {
     const text = rawText.trim();
     const interruptingTail = isVoiceTailInterruptible();
     // An empty or busy send must not drop a recording already claimed by the previous message.
@@ -212,6 +213,7 @@ export function createConversation({
     if (userMessage) {
       // 重试保留消息的位置和录音，只清除失败说明。
       delete userMessage.failed;
+      if (redoOf) session.messages.splice(session.messages.indexOf(redoOf), 1);
       saveState();
     } else {
       const prevTitle = session.title;
@@ -244,10 +246,11 @@ export function createConversation({
     emit('turnstart', { userMessage, assistantMessage, originId, retryOf });
     // A listener may stop the turn before the request starts.
     if (!busy || turn !== current) return true;
-    const askedId = retryOf?.serverQuestionId;
+    const askedId = redoOf ? null : retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', resend: canReuseServerQuestion(session.messages, retryOf, text),
+      preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf),
+      resend: !redoOf && canReuseServerQuestion(session.messages, retryOf, text),
       interruptVoiceTail: interruptVoiceTailForSession, fetch: fetchRequest,
       ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
       onChunk: (full, delta) => {
@@ -423,6 +426,12 @@ export function createConversation({
         errorCode = 'empty_reply';
       }
       const origin = getSession(originId);
+      // No new reply: the server puts the old one back too.
+      const restored = Boolean(redoOf && !stored && origin?.messages.at(-1) === userMessage);
+      if (restored) {
+        /** @type {any} */ (origin).messages.push(redoOf);
+        if (error) error = `没有拿到新的回答，原来那条还在。${error.replace('「重新发送」', '「记录」里的「换个回答」')}`;
+      }
       if (origin && stored) {
         origin.messages.push(message);
         origin.updatedAt = Date.now();
@@ -430,16 +439,16 @@ export function createConversation({
       // Deleted on another device or tab: this question can never be answered here, so take it back.
       /** @type {string | null} The player's question, to put back in the input box. */
       let withdrawnText = null;
-      if (errorCode === 'session_deleted' && !stored && origin?.messages.includes(userMessage)) {
+      if (errorCode === 'session_deleted' && !stored && !restored && origin?.messages.includes(userMessage)) {
         origin.messages.splice(origin.messages.indexOf(userMessage), 1);
         withdrawnText = text;
       }
-      let failedInline = Boolean(error && !stored && origin?.messages.includes(userMessage));
+      let failedInline = Boolean(error && !stored && !restored && origin?.messages.includes(userMessage));
       if (failedInline) {
         /** @type {Record<string, any>} */ (userMessage).failed = { error, code: errorCode };
         // The server's id for this question. Retry checks it for a saved reply before asking again.
         if (current.serverUserMessageId) /** @type {Record<string, any>} */ (userMessage).serverQuestionId = current.serverUserMessageId;
-      } else if (cancelled && !stored && origin?.messages.includes(userMessage)) {
+      } else if (cancelled && !stored && !restored && origin?.messages.includes(userMessage)) {
         delete /** @type {Record<string, any>} */ (userMessage).serverMessageId;
         /** @type {Record<string, any>} */ (userMessage).failed = { error: '对话已中断，未收到回复', code: 'cancelled' };
         failedInline = true;
@@ -506,8 +515,25 @@ export function createConversation({
     return send(message.content, null, { retryOf: message });
   }
 
+  /** The last reply, saved on the server and answering a question, can be asked for again. */
+  function canRedo(message) {
+    const messages = getActive()?.messages;
+    return Boolean(message?.role === 'assistant' && messages?.at(-1) === message
+      && messages.at(-2)?.role === 'user' && extractServerId(message) !== null);
+  }
+
+  function redo(message) {
+    if (!canRedo(message)) return false;
+    if (isBusy()) {
+      onBlocked?.('当前回复完成后即可换个回答。');
+      return false;
+    }
+    const question = getActive().messages.at(-2);
+    return send(question.content, null, { retryOf: question, redoOf: message });
+  }
+
   return {
-    on, send, stop, retry, canRetry, prepare,
+    on, send, stop, retry, canRetry, redo, canRedo, prepare,
     get busy() { return isBusy(); },
     get busyReason() { return busyReason(); },
     get inVoiceTail() { return isVoiceTailInterruptible(); },

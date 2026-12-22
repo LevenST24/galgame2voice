@@ -53,6 +53,7 @@ class ChatRequest(BaseModel):
     outfit: str | None = Field(default=None, description="Active character outfit override")
     retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
     resend: bool = Field(default=False, description="「重新发送」 of the last question, which may answer its unanswered row")
+    redo_reply_id: int | None = Field(default=None, ge=1, description="「换个回答」: the last reply's ID, replaced once a new one is kept")
     interrupt_voice_tail: bool = Field(default=False, description="Interrupt a preceding turn on this session when only its tail voice remains")
     utc_offset_minutes: int | None = Field(default=None, ge=-900, le=900, description="Player's local time minus UTC, in minutes")
 
