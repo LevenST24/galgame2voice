@@ -84,7 +84,7 @@ output.textContent=JSON.stringify(state);parent.document.body.append(output);
 @pytest.mark.parametrize("width,height", [(1280, 900)])
 def test_one_settings_entry_and_return_home_preserves_history(tmp_path, width, height):
     data = render_engine_case(tmp_path, width, height, SCRIPT, 6000)
-    assert "error" not in data, data
+    assert "error" not in data, (data["error"], data)
     assert all(data[key] for key in ("startedHome", "center", "reading", "centerShared", "homeButtonVisible",
                                     "readingClosed", "centerAgain", "character", "returnedHome",
                                     "historyPreserved", "enteredChat", "chatUsesCenter", "finalHome")), data
@@ -118,7 +118,7 @@ if(!state.error) {
 const output=document.createElement('pre');
 """)
     data = render_engine_case(tmp_path, width, height, script, 8000)
-    assert "error" not in data, data
+    assert "error" not in data, (data["error"], data)
     assert data["cancelledBeforeUnlock"] is True
     assert data["noOldDownloads"] is True
     assert data["finalHome"] is True

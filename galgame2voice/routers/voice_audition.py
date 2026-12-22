@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from galgame2voice.services.character_emotion_edit import save_character_emotion
 from galgame2voice.services.voice_audition import (
     inspect_character_audition,
     synthesize_character_audition,
@@ -49,3 +50,12 @@ async def post_character_voice_audition(
         request=request,
         manager=manager,
     )
+
+
+@router.put(
+    "/{character_id}/emotions",
+    summary="Add Or Update One Emotion's Reference Audio",
+    description="Multipart form: emotion, text, lang and an optional audio file. Writes the clip and manifest.json of the character's package.",
+)
+async def put_character_emotion(character_id: int, request: Request) -> dict[str, Any]:
+    return await save_character_emotion(character_id, request)
