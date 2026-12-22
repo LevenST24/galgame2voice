@@ -204,6 +204,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
     isConnectionPreferencePending: connectionPreferencePending,
     settingsVisible,
     showToast,
+    onModelReady: () => _callbacks.onModelReady?.(),
   });
 
   telemetryController = createTelemetrySettingsController(_dom, {

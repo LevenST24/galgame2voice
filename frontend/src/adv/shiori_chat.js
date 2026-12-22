@@ -124,6 +124,7 @@ export function syncVoiceModeButton(button, { voiceOn, textOnly, isBuiltin = tru
  *   fetchVoiceProfiles?: (opts?: { silent?: boolean }) => Promise<any>,
  *   startNew: (selection: { voiceProfileId: number, advBackground: string, advBgTime: string }) => any,
  *   openModelSettings: () => any,
+ *   closeSettings?: () => any,
  *   showToast: (message: string, type?: string) => any,
  * }} deps
  */
@@ -135,13 +136,18 @@ export function createShioriChatStarter({
   fetchVoiceProfiles,
   startNew,
   openModelSettings,
+  closeSettings,
   showToast,
 }) {
+  /** The request that sent the user to model settings; it goes ahead once the model works.
+   * @type {{ onEnterChat?: (() => void) | null } | null} */
+  let waiting = null;
   /**
    * @param {{ onEnterChat?: (() => void) | null }} [options]
    * @returns {Promise<{ outcome: 'needs_model' | 'missing_profile' | 'started', session?: any, profile?: any }>}
    */
-  return async function chatWithShiori({ onEnterChat = null } = {}) {
+  async function chatWithShiori({ onEnterChat = null } = {}) {
+    waiting = null;
     if (!haveProvidersLoaded()) {
       try { await ensureProvidersLoaded?.(); } catch (_) {}
     }
@@ -149,7 +155,8 @@ export function createShioriChatStarter({
     const modelReady = Boolean(haveProvidersLoaded() && model?.state === 'ok');
     if (!modelReady) {
       openModelSettings();
-      showToast('配好对话模型后，就能和澄川 栞文字聊天了。', 'info');
+      waiting = { onEnterChat };
+      showToast('先选对话模型并填好密钥，保存后就会直接开始和澄川 栞聊天。', 'info');
       return { outcome: 'needs_model' };
     }
     let shiori = findShioriProfile(getVoiceProfiles());
@@ -168,7 +175,18 @@ export function createShioriChatStarter({
       advBgTime: 'auto',
     });
     return { outcome: 'started', session, profile: shiori };
-  };
+  }
+  return Object.assign(chatWithShiori, {
+    /** The user left settings without a working model: a later save must not open a chat. */
+    cancel() { waiting = null; },
+    /** The saved model just answered its test. */
+    async resume() {
+      const request = waiting;
+      if (!request) return null;
+      closeSettings?.();
+      return chatWithShiori(request);
+    },
+  });
 }
 
 /**

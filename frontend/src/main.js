@@ -200,7 +200,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gBtnToggleKeyText: $('gBtnToggleKeyText'),
     gBtnClearKey: $('gBtnClearKey'),
     gApiKeyTip: $('gApiKeyTip'),
-    gBaseUrl: $('gBaseUrl'),
+    gBaseUrl: $('gBaseUrl'), gProviderAdvanced: $('gProviderAdvanced'),
     gBtnResetBaseUrl: $('gBtnResetBaseUrl'),
     gChatModelSelect: $('gChatModelSelect'),
     gChatModel: $('gChatModel'),
@@ -764,7 +764,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const chatWithShiori = createShioriChatStarter({
     getModelStatus: () => sampleModel().model, haveProvidersLoaded, ensureProvidersLoaded,
     getVoiceProfiles, fetchVoiceProfiles, startNew: selection => newChat(selection, { enterFromHome: true }),
-    openModelSettings: () => openGlobalSettings('models'), showToast,
+    openModelSettings: () => openGlobalSettings('models'), closeSettings: () => settingsClose(dom.globalModal), showToast,
   });
   const startDemo = createAppDemoLauncher({
     startOfflineDemo, getAdvRoot: () => dom.advRoot || (!injectedDom && $('advRoot')) || null,
@@ -912,7 +912,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   initGlobalSettings(dom, {
     ...(settingsCenter ? { onSettingsTabChange: name => settingsCenter.select(name) } : {}),
     onBehaviorTabChange: name => behaviorSettings?.onTabChange(name),
-    onSettingsClosed: () => behaviorSettings?.cancelLoad(),
+    onSettingsClosed: () => { behaviorSettings?.cancelLoad(); chatWithShiori.cancel(); },
+    onModelReady: () => chatWithShiori.resume(),
     onOpenSessionSettings: openSessionSettings,
     onOpenReadingSettings: () => advApp?.action('reading_settings'),
     onSovitsDirectorySaved: invalidateEngineDirectoryScan,
