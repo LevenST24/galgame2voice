@@ -17,6 +17,7 @@ from galgame2voice.services.chat_pipelines.acting_menu import (
     SCENE_LIMIT,
     attach_scenes_to_menu,
     build_acting_menu,
+    other_work_scenes,
     sanitize_act,
 )
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
@@ -26,7 +27,7 @@ from galgame2voice.services.chat_pipelines.emotion_continuity import (
     format_emotion_continuity_hint,
 )
 from galgame2voice.services.chat_pipelines.line_scanner import LineScanner, validate_line
-from galgame2voice.services.chat_pipelines.reply_contract import render_lines_contract
+from galgame2voice.services.chat_pipelines.reply_contract import format_lines_turn, render_lines_contract
 from galgame2voice.services.chat_pipelines.stream_coordinator import StreamCoordinator
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.session_manager import SessionManager, SessionTurn
@@ -136,7 +137,7 @@ def test_line_validation_and_scanner_accept_valid_scene_and_reject_invalid():
     assert len(scanned) == 1
     assert scanned[0].act == {"scene": "cafe/beach"}
 
-    for bad_scene in ("", "   ", None, 123, "../secret", "cafe/../park", "a/b/c", "cafe\\park", "咖啡店", "a" * 65):
+    for bad_scene in ("", "   ", None, 123, "../secret", "cafe/../park", "a/b/c", "cafe\\park", "咖啡店/二楼", "去" * 21, "moon base", "a" * 65):
         line, issues = validate_line({
             "zh": "测试",
             "ja": "テスト",
@@ -238,6 +239,34 @@ async def test_build_chat_context_exposes_work_scenes_or_library_fallback(tmp_pa
         assert "school/classroom（教室）" in library_ctx[0].content
 
 
+def test_scene_named_in_words_finds_a_picture_or_is_kept_as_a_place():
+    menu = build_acting_menu(None, scenes=[("school/gate", "校门"), ("school/sea", "海边")])
+    menu["other_scenes"] = other_work_scenes([
+        Background("school", "gate", "校门", {}),
+        Background("cafe", "park", "游乐园", {}),
+        Background("cafe", "sea", "海边", {}),
+        Background("cafe", "room", "枣的房间", {}),
+    ], menu["scenes"])
+    assert menu["other_scenes"] == {"cafe/park": "游乐园", "cafe/sea": "海边"}
+
+    def act(scene):
+        line, _ = validate_line({"zh": "走。", "ja": "行こう。", "emotion": "happy", "act": {"scene": scene}})
+        return sanitize_act(line.act, menu, line_index=0, character="夏目")
+
+    assert act("校门") == {"scene": "school/gate"}
+    assert act("海边") == {"scene": "school/sea"}  # the character's own work wins
+    assert act("游乐园") == act("游乐园门口") == act("cafe/park") == {"scene": "cafe/park"}
+    assert act("水族馆") == {"place": "水族馆"}
+    assert act("枣的房间") == {"place": "枣的房间"}
+    assert act("cafe/mars") == {}
+    # The model reads its own reply back in the format it is asked to write.
+    replay = json.loads(format_lines_turn(
+        [{"zh": "走。", "ja": "行こう。", "emotion": "happy", "act": {"place": "水族馆"}}],
+        chinese="走。", japanese="行こう。", emotion="happy",
+    ))
+    assert replay["lines"][0]["act"] == {"scene": "水族馆"}
+
+
 async def test_context_offers_every_scene_and_says_where_the_story_is(tmp_path, monkeypatch):
     """A work's 17th and later scenes were cut, and the model was never told the current place."""
     db_path = tmp_path / "place.db"
@@ -288,6 +317,13 @@ async def test_context_offers_every_scene_and_says_where_the_story_is(tmp_path, 
     later = await context()
     assert "【当前地点】你和玩家现在在「场景37」" in later[0].content
 
+    # A place no work has a picture for is remembered all the same.
+    await sm.add_turn("s-place", "assistant", "到了。", "着いた。", emotion="happy", lines=[{
+        "index": 0, "zh": "到了。", "ja": "着いた。", "emotion": "happy",
+        "act": {"place": "水族馆"}, "audio": {"status": "skipped", "chunks": []},
+    }])
+    assert "【当前地点】你和玩家现在在「水族馆」" in (await context())[0].content
+
     # A background chosen by hand stays, so no other place is offered.
     pinned = await context(advBackground="cafe/bg_05")
     assert "【当前地点】你和玩家现在在「场景05」" in pinned[0].content
@@ -295,7 +331,7 @@ async def test_context_offers_every_scene_and_says_where_the_story_is(tmp_path, 
     plain = await context(advBackground="none")
     assert "【当前地点】" not in plain[0].content and "scenes" not in plain.menu
     # A chosen background that is no longer installed falls back to auto, as on stage.
-    assert "「场景37」" in (await context(advBackground="cafe/deleted"))[0].content
+    assert "现在在「水族馆」" in (await context(advBackground="cafe/deleted"))[0].content
 
 
 async def test_character_without_a_work_is_not_placed_in_the_first_library_scene(tmp_path, monkeypatch):

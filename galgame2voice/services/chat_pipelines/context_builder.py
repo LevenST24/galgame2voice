@@ -22,7 +22,7 @@ from galgame2voice.database import crud
 from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig, StoryEventRule
 from galgame2voice.schemas.character_manifest import clean_character_work
 from galgame2voice.services.background_manifest import load_background_pack, load_background_packs
-from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_menu, build_acting_menu
+from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_menu, build_acting_menu, other_work_scenes
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
@@ -252,21 +252,23 @@ async def _resolve_recent_session_scene(
     conn: aiosqlite.Connection,
     session_id: str,
     valid_scenes: set[str],
-) -> str | None:
-    """Finds the session's latest valid ``act.scene``, however long ago the story moved there."""
+) -> tuple[str | None, str | None]:
+    """The session's latest ``act.scene`` or pictureless ``act.place``, however long ago: ``(scene, place)``."""
     if not valid_scenes:
-        return None
+        return None, None
     try:
         recent = await crud.list_recent_scene_lines(conn, session_id)
     except Exception as exc:
         logger.warning("Failed to read the last scene of session %s: %s", session_id, exc)
-        return None
+        return None, None
     for lines in recent:
         for line in reversed(lines):
-            scene = line["act"].get("scene")
+            scene, place = line["act"].get("scene"), line["act"].get("place")
             if isinstance(scene, str) and scene in valid_scenes:
-                return scene
-    return None
+                return scene, None
+            if isinstance(place, str) and place:
+                return None, place
+    return None, None
 
 
 def _format_current_place(name: str, *, can_move: bool) -> str:
@@ -372,6 +374,17 @@ def _own_default_scene(character_name: str, scenes: list[Any]) -> str | None:
     work = clean_character_work(getattr(getattr(package, "manifest", None), "work", None))
     first = scenes[0] if scenes else None
     return first.key if work and getattr(first, "work", None) == work else None
+
+
+def _load_other_scenes(menu: dict[str, Any]) -> dict[str, str]:
+    """Places of every installed work beyond the ones on the menu, by key."""
+    try:
+        settings = get_settings()
+        packs = load_background_packs(settings.backgrounds_dir, settings.characters_dir)
+    except Exception as exc:
+        logger.warning("Failed to load other works' scenes: %s", exc)
+        return {}
+    return other_work_scenes((bg for pack in packs for bg in pack.backgrounds), menu["scenes"])
 
 
 def _pinned_scene_name(key: str) -> str | None:
@@ -578,6 +591,8 @@ async def build_chat_context(
         pinned_name = await asyncio.to_thread(_pinned_scene_name, pinned_scene)
     if menu is not None and (pinned_name or pinned_scene == "none"):
         menu = {key: value for key, value in menu.items() if key not in ("scenes", "scene_names", "default_scene")}
+    if menu is not None and menu.get("scenes"):
+        menu = {**menu, "other_scenes": await asyncio.to_thread(_load_other_scenes, menu)}
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
@@ -593,16 +608,18 @@ async def build_chat_context(
 
     user_id = session.user_id if session and session.user_id else "default_user"
     profile_id = memory_owner_id(active_profile.id if active_profile else None)
-    menu_scenes = set(menu.get("scenes") or ()) if isinstance(menu, dict) else set()
-    recent_scene_id = None
+    menu_scenes = {*(menu.get("scenes") or ()), *(menu.get("other_scenes") or ())} if isinstance(menu, dict) else set()
+    recent_scene_id = recent_place = None
     if not scene_id and menu_scenes:
-        recent_scene_id = await _resolve_recent_session_scene(conn, session_id, menu_scenes)
+        recent_scene_id, recent_place = await _resolve_recent_session_scene(conn, session_id, menu_scenes)
     active_scene_id = _resolve_session_scene_id(
         session,
         menu,
         explicit_scene_id=scene_id,
         recent_scene_id=recent_scene_id,
     )
+    if recent_place:
+        active_scene_id = None
 
     turn_meta: dict[str, Any] = {}
     memory_block = await _build_memory_prompt_block(
@@ -648,9 +665,9 @@ async def build_chat_context(
         memory_prompt_block=memory_block,
         conn=conn,
     )
-    place_name = pinned_name
+    place_name = pinned_name or recent_place
     if place_name is None and active_scene_id and isinstance(menu, dict):
-        place_name = (menu.get("scene_names") or {}).get(active_scene_id)
+        place_name = {**(menu.get("other_scenes") or {}), **(menu.get("scene_names") or {})}.get(active_scene_id)
     hints = [
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
         build_emotion_continuity_hint(raw_messages),

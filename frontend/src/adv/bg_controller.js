@@ -48,6 +48,7 @@ export function earliestExpiry(urls) {
  *   saveSettings?: (patch: Record<string, any>) => any,
  *   onSettingsSaved?: () => void,
  *   onListLoaded?: () => void,
+ *   onMissingPlace?: (place: string) => void,
  *   onBeforeOpenPanel?: () => void,
  *   canOpenPanel?: () => boolean,
  *   onPanelOpen?: () => void,
@@ -69,6 +70,7 @@ export function createBackgroundController({
   saveSettings,
   onSettingsSaved,
   onListLoaded,
+  onMissingPlace,
   onBeforeOpenPanel,
   canOpenPanel,
   onPanelOpen,
@@ -177,9 +179,14 @@ export function createBackgroundController({
   function applyLineScene(line) {
     if (demoMode) return;
     const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
-    if (!scene) return;
+    const place = typeof line?.act?.place === 'string' ? line.act.place.trim() : '';
+    if (!scene && !place) return;
     const stored = storedBackground();
     if (!isAutoBackgroundSelection(stored.id)) return;
+    if (!scene) {
+      onMissingPlace?.(place);
+      return;
+    }
     if (!backgroundsLoaded) {
       pendingSceneBackground = scene;
       return;

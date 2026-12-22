@@ -26,6 +26,8 @@ _ACT_WORD_SPECS: dict[str, tuple[tuple[str, ...], bool]] = {
 }
 _RE_ACT_SEP = re.compile(r"[\s_]+")
 _RE_ACT_SCENE = re.compile(r"^[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64})?$")
+# A place the model names in words because it is not on its list, such as 水族馆.
+_RE_ACT_PLACE_NAME = re.compile(r"""^(?=.*[^\x00-\x7f])[^\\/<>{}\[\]"'\x00-\x1f]{1,20}$""")
 
 
 @dataclass
@@ -167,7 +169,7 @@ def _validate_act_blush(value: Any, act: dict[str, Any], issues: list[str]) -> N
 def _validate_act_scene(value: Any, act: dict[str, Any], issues: list[str]) -> None:
     if isinstance(value, str):
         cleaned = value.strip()
-        if _RE_ACT_SCENE.fullmatch(cleaned):
+        if _RE_ACT_SCENE.fullmatch(cleaned) or _RE_ACT_PLACE_NAME.fullmatch(cleaned):
             act["scene"] = cleaned
             return
     issues.append(f"invalid act scene: {value!r}")
