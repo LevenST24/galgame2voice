@@ -7,8 +7,8 @@
   <title>Gal2Voice · AI 多会话聊天</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%236c7ce0'/%3E%3Cpath d='M16 5l6 8.2c.9 1.2.7 2.6-.3 3.6L16 27l-5.7-10.2c-1-1-1.2-2.4-.3-3.6L16 5z' fill='%23ffffff'/%3E%3C/svg%3E" />
 
-  <script type="module" crossorigin src="/static/assets/index-Ch0AI70i.js"></script>
-  <link rel="stylesheet" crossorigin href="/static/assets/index-BPLPeW15.css">
+  <script type="module" crossorigin src="/static/assets/index-BZzryHiB.js"></script>
+  <link rel="stylesheet" crossorigin href="/static/assets/index-CmtBpAwl.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -30,6 +30,16 @@
     <symbol id="i-gear" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="3"/>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+      <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5z"/>
+      <path d="M9 10h7M9 13.5h4.5"/>
+    </symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24">
+      <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>
+    </symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24">
+      <path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/>
     </symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24">
       <path d="M4 8h7.2M17.8 8H20M4 16h3.2M13.8 16H20"/>
@@ -116,14 +126,14 @@
           <svg class="icon"><use href="#i-portrait"></use></svg><span>角色与会话</span>
         </button>
         <button type="button" class="modal-tab-btn" data-gtab="experience" id="gOpenChatExperience">
-          <svg class="icon"><use href="#i-sliders"></use></svg><span>聊天体验</span>
+          <svg class="icon"><use href="#i-chat"></use></svg><span>聊天体验</span>
         </button>
         <button type="button" class="modal-tab-btn active" data-gtab="dashboard">
           <svg class="icon"><use href="#i-activity"></use></svg>
           <span>运行状态</span>
         </button>
         <button type="button" class="modal-tab-btn" data-gtab="inference">
-          <svg class="icon"><use href="#i-sliders"></use></svg>
+          <svg class="icon"><use href="#i-voice"></use></svg>
           <span>语音服务</span>
         </button>
         <button type="button" class="modal-tab-btn" data-gtab="models">
@@ -135,123 +145,20 @@
           <span>长期记忆</span>
         </button>
         <button type="button" class="modal-tab-btn" data-gtab="update">
-          <svg class="icon"><use href="#i-refresh"></use></svg>
+          <svg class="icon"><use href="#i-archive"></use></svg>
           <span>备份与更新</span>
         </button>
       </div>
       <div class="modal-body">
-        <div class="gtab-panel hidden" id="gp-session"></div>
-        <div class="gtab-panel hidden" id="gp-experience"></div>
+        <div class="gtab-panel hidden" id="gp-session">
+          <div class="settings-intro"><h3>角色与会话</h3><p>选谁来聊、改人设，都在这里。改完点右下角「保存」。</p></div>
+        </div>
+        <div class="gtab-panel hidden" id="gp-experience">
+          <div class="settings-intro"><h3>聊天体验</h3><p>画面、字幕和播放节奏。改完点右下角「保存聊天体验」。</p></div>
+        </div>
         <!-- 选项卡 1: 系统状态看板 -->
         <div class="gtab-panel" id="gp-dashboard">
           <div class="settings-intro"><h3>运行状态</h3><p>查看服务是否就绪。语音引擎离线时，可先检查语音服务中的引擎目录和地址。</p></div>
-          <div class="status-cards-grid">
-            <div class="status-card-box">
-              <div class="status-card-head">
-                <span class="status-card-title">
-                  <span class="card-icon-dot">🎙️</span>
-                  <span>GPT-SoVITS 语音引擎</span>
-                </span>
-                <span id="gDashSovitsBadge" class="badge-status-pill badge-pill-yellow">检测中</span>
-              </div>
-              <div class="status-card-body">
-                <div class="status-card-main" id="gDashSovitsStatus">正在连接...</div>
-                <div class="status-card-sub" id="gDashSovitsUrl">http://127.0.0.1:9880</div>
-              </div>
-              <div class="status-card-act" style="display: flex; gap: 6px;">
-                <button type="button" class="btn-card-action" id="gBtnRestartSovits">
-                  <svg class="icon"><use href="#i-play"></use></svg>
-                  <span>启动 SoVITS 引擎</span>
-                </button>
-                <button type="button" class="btn-card-action" id="gBtnGoSovitsSetup" title="配置引擎文件夹或地址">
-                  <svg class="icon"><use href="#i-sliders"></use></svg>
-                  <span>配置引擎</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="status-card-box">
-              <div class="status-card-head">
-                <span class="status-card-title">
-                  <span class="card-icon-dot">⚡</span>
-                  <span>启动计算方式</span>
-                </span>
-                <span id="gDashPrecisionBadge" class="badge-status-pill badge-pill-yellow">待确认</span>
-              </div>
-              <div class="status-card-body">
-                <div class="status-card-main" id="gDashPrecisionVal">计算方式待确认</div>
-                <div class="status-card-sub" id="gDashDeviceVal">正在读取引擎状态…</div>
-              </div>
-              <div class="status-card-act" style="display: flex; gap: 6px;">
-                <button type="button" class="btn-card-action" id="gBtnTogglePrecision" title="按 FP16 → FP32 → CPU 循环切换精度并重启">
-                  <svg class="icon"><use href="#i-refresh"></use></svg>
-                  <span id="gBtnTogglePrecisionText">按已保存设置启动</span>
-                </button>
-                <button type="button" class="btn-card-action" id="gBtnGoPrecision" title="调整详细参数">
-                  <svg class="icon"><use href="#i-sliders"></use></svg>
-                  <span>详细设置</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="status-card-box">
-              <div class="status-card-head">
-                <span class="status-card-title">
-                  <span class="card-icon-dot">💻</span>
-                  <span>服务与硬件资源</span>
-                </span>
-                <span class="badge-status-pill badge-pill-green">正常</span>
-              </div>
-              <div class="status-card-body">
-                <div class="status-card-main" id="gDashHardwareVal">服务内存: 统计中...</div>
-                <div class="status-card-sub" id="gDashUptimeVal">进程号：- · 运行：-</div>
-              </div>
-              <div class="status-card-act">
-                <span class="status-card-meta-tag" id="gDashHostRam">系统可用: -</span>
-              </div>
-            </div>
-
-            <div class="status-card-box">
-              <div class="status-card-head">
-                <span class="status-card-title">
-                  <span class="card-icon-dot">📦</span>
-                  <span>TTS 离线音频缓存</span>
-                </span>
-                <span class="badge-status-pill badge-pill-gray">缓存</span>
-              </div>
-              <div class="status-card-body">
-                <div class="status-card-main" id="gDashCacheVal">0 文件 · 0.0 MB</div>
-                <div class="status-card-sub" id="gDashRetentionVal">保留 7 天，供「对话记录」重播</div>
-              </div>
-              <div class="status-card-act">
-                <button type="button" class="btn-card-action btn-card-action-danger" id="gBtnClearCache">
-                  <svg class="icon"><use href="#i-trash"></use></svg>
-                  <span>立即清空缓存</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="status-card-box">
-              <div class="status-card-head">
-                <span class="status-card-title">
-                  <span class="card-icon-dot">🚀</span>
-                  <span>系统版本与更新</span>
-                </span>
-                <span id="gDashVersionBadge" class="badge-status-pill badge-pill-green">加载中</span>
-              </div>
-              <div class="status-card-body">
-                <div class="status-card-main font-mono" id="gDashVersionCommit">版本: -</div>
-                <div class="status-card-sub" id="gDashVersionBranch">运行方式: -</div>
-              </div>
-              <div class="status-card-act">
-                <button type="button" class="btn-card-action" id="gBtnGoUpdateTab" title="查看版本与检查新版本">
-                  <svg class="icon"><use href="#i-refresh"></use></svg>
-                  <span>查看更新</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
           <div class="diag-banner">
             <div class="diag-banner-left">
               <div class="diag-chip">
@@ -275,6 +182,108 @@
               <span>刷新状态</span>
             </button>
           </div>
+          <div class="status-cards-grid">
+            <div class="status-card-box">
+              <div class="status-card-head">
+                <span class="status-card-title">
+                  <span>GPT-SoVITS 语音引擎</span>
+                </span>
+                <span id="gDashSovitsBadge" class="badge-status-pill badge-pill-yellow">检测中</span>
+              </div>
+              <div class="status-card-body">
+                <div class="status-card-main" id="gDashSovitsStatus">正在连接...</div>
+                <div class="status-card-sub" id="gDashSovitsUrl">http://127.0.0.1:9880</div>
+              </div>
+              <div class="status-card-act">
+                <button type="button" class="btn-card-action" id="gBtnRestartSovits">
+                  <svg class="icon"><use href="#i-play"></use></svg>
+                  <span>启动 SoVITS 引擎</span>
+                </button>
+                <button type="button" class="btn-card-action" id="gBtnGoSovitsSetup" title="配置引擎文件夹或地址">
+                  <svg class="icon"><use href="#i-sliders"></use></svg>
+                  <span>配置引擎</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="status-card-box">
+              <div class="status-card-head">
+                <span class="status-card-title">
+                  <span>启动计算方式</span>
+                </span>
+                <span id="gDashPrecisionBadge" class="badge-status-pill badge-pill-yellow">待确认</span>
+              </div>
+              <div class="status-card-body">
+                <div class="status-card-main" id="gDashPrecisionVal">计算方式待确认</div>
+                <div class="status-card-sub" id="gDashDeviceVal">正在读取引擎状态…</div>
+              </div>
+              <div class="status-card-act">
+                <button type="button" class="btn-card-action" id="gBtnTogglePrecision" title="按 FP16 → FP32 → CPU 循环切换精度并重启">
+                  <svg class="icon"><use href="#i-refresh"></use></svg>
+                  <span id="gBtnTogglePrecisionText">按已保存设置启动</span>
+                </button>
+                <button type="button" class="btn-card-action" id="gBtnGoPrecision" title="调整详细参数">
+                  <svg class="icon"><use href="#i-sliders"></use></svg>
+                  <span>详细设置</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="status-card-box">
+              <div class="status-card-head">
+                <span class="status-card-title">
+                  <span>服务与硬件资源</span>
+                </span>
+                <span class="badge-status-pill badge-pill-green">正常</span>
+              </div>
+              <div class="status-card-body">
+                <div class="status-card-main" id="gDashHardwareVal">服务内存: 统计中...</div>
+                <div class="status-card-sub" id="gDashUptimeVal">进程号：- · 运行：-</div>
+              </div>
+              <div class="status-card-act">
+                <span class="status-card-meta-tag" id="gDashHostRam">系统可用: -</span>
+              </div>
+            </div>
+
+            <div class="status-card-box">
+              <div class="status-card-head">
+                <span class="status-card-title">
+                  <span>TTS 离线音频缓存</span>
+                </span>
+                <span class="badge-status-pill badge-pill-gray">缓存</span>
+              </div>
+              <div class="status-card-body">
+                <div class="status-card-main" id="gDashCacheVal">0 文件 · 0.0 MB</div>
+                <div class="status-card-sub" id="gDashRetentionVal">保留 7 天，供「对话记录」重播</div>
+              </div>
+              <div class="status-card-act">
+                <button type="button" class="btn-card-action btn-card-action-danger" id="gBtnClearCache">
+                  <svg class="icon"><use href="#i-trash"></use></svg>
+                  <span>立即清空缓存</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="status-card-box">
+              <div class="status-card-head">
+                <span class="status-card-title">
+                  <span>系统版本与更新</span>
+                </span>
+                <span id="gDashVersionBadge" class="badge-status-pill badge-pill-green">加载中</span>
+              </div>
+              <div class="status-card-body">
+                <div class="status-card-main font-mono" id="gDashVersionCommit">版本: -</div>
+                <div class="status-card-sub" id="gDashVersionBranch">运行方式: -</div>
+              </div>
+              <div class="status-card-act">
+                <button type="button" class="btn-card-action" id="gBtnGoUpdateTab" title="查看版本与检查新版本">
+                  <svg class="icon"><use href="#i-refresh"></use></svg>
+                  <span>查看更新</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div class="diag-perf-box">
             <span class="diag-title">最近对话阶段耗时 (首字 / 首句切出 / 首音就绪 / 首音播放)</span>
             <pre class="diag-perf-summary font-mono" id="g-dash-perf-summary">等待对话数据...</pre>
@@ -285,6 +294,8 @@
         <!-- 选项卡 2: 语音与推理参数 -->
         <div class="gtab-panel hidden" id="gp-inference">
           <div class="settings-intro"><h3>语音服务</h3><p>连接 GPT-SoVITS，设置运行方式和音频保留时间。改完自动保存。</p></div>
+          <section class="set-card">
+          <h4>语音引擎</h4>
           <div class="field">
             <label>语音服务地址</label>
             <input id="gParamSovitsUrl" placeholder="http://127.0.0.1:9880" autocomplete="off" />
@@ -309,16 +320,19 @@
             </select>
             <small>选择后自动保存。在「运行状态」启动或重启 SoVITS 引擎后生效。</small>
           </div>
+          </section>
           <div class="settings-note">
             <strong>语速与语气跟随当前会话</strong>
             <p>在「角色与会话」中选择自动调节或固定参数。角色和音色也在那里绑定，每段聊天可以使用不同的角色。</p>
           </div>
 
+          <section class="set-card">
           <div class="field">
             <label>临时语音保留时间（分钟）</label>
             <input id="gAudioRetention" type="number" min="1" max="10080" step="1" value="30" />
             <small>语音缓存和重新生成的台词固定保留 7 天，供「对话记录」重播，不受此项影响。</small>
           </div>
+          </section>
         </div>
 
         <!-- 选项卡 3: 模型与识别配置 -->
@@ -460,9 +474,9 @@
         <!-- 选项卡 6: 系统版本与更新 -->
         <div class="gtab-panel hidden" id="gp-update">
           <div class="settings-intro"><h3>备份与更新</h3><p>聊天备份会保留文字与会话设置。更新前建议先导出一份。</p></div>
-          <div class="field">
-            <label>聊天记录备份与恢复</label>
-            <p id="gChatStorageStatus" role="status">正在检查聊天记录保存状态…</p>
+          <section class="set-card">
+            <h4>聊天记录备份与恢复</h4>
+            <p class="hint" id="gChatStorageStatus" role="status">正在检查聊天记录保存状态…</p>
             <div class="btn-row">
               <button type="button" class="btn ghost" id="gExportChats">导出完整聊天备份</button>
               <button type="button" class="btn ghost" id="gImportChats">导入聊天备份</button>
@@ -472,7 +486,7 @@
               <input type="file" id="gImportChatFile" accept=".json,application/json" hidden>
             </div>
             <small>完整备份包含全部会话的文字与会话设置，以及当前浏览器尚未同步的文字。服务无法连接时可单独导出浏览器记录。导入会新增会话并保留现有记录；「记住的事」、对话模型与语音服务设置、音频、角色包和服务密钥不在备份里，请随程序数据目录另行备份。</small>
-          </div>
+          </section>
           <div class="update-panel-container">
             <div class="update-header-card">
               <div class="update-card-title-row">
@@ -514,7 +528,6 @@
             <!-- 版本状态提示框 -->
             <div id="gUpdateNoticeBox" class="update-notice-box">
               <div class="update-notice-header">
-                <span class="notice-icon" id="gUpdateNoticeIcon">ℹ️</span>
                 <div class="notice-main">
                   <div class="notice-title" id="gUpdateNoticeTitle">尚未检查新版本</div>
                   <div class="notice-desc" id="gUpdateNoticeDesc">点击「检查新版本」查询 GitHub Releases 最新正式版。</div>
@@ -545,27 +558,26 @@
         <button class="icon-btn" data-close aria-label="关闭"><svg class="icon"><use href="#i-x"></use></svg></button>
       </header>
       <div class="modal-body">
-        <div class="field">
-          <label for="sTitle">会话名称</label>
-          <input id="sTitle" maxlength="200" placeholder="给当前会话起个名字，留空保持原名称" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label>角色人设（最多 20000 字）</label>
-          <textarea id="sSystem" rows="5" placeholder="编辑当前角色的人设与指令，保存后写回角色包并对该角色所有会话生效…"></textarea>
-        </div>
+        <section class="set-card">
         <div class="field">
           <label>角色音色<b id="sVoiceActive"></b></label>
           <div class="voice-select-row">
             <select id="sVoice"></select>
-            <button type="button" class="btn primary" id="sVoiceImport" title="选择角色包 .zip 压缩包导入（也可直接拖进窗口）">导入角色包</button>
-            <button type="button" class="btn ghost" id="sVoiceImportFolder" title="选择已解压的角色包文件夹导入">选择文件夹</button>
-            <button type="button" class="btn ghost" id="sVoiceCreate" aria-expanded="false" title="用立绘、参考音频和人设新建一个角色包">新建角色</button>
-            <button type="button" class="btn ghost" id="sVoiceExport" aria-expanded="false" title="检查并打包当前角色，发给别人导入" hidden>导出角色包</button>
-            <button type="button" class="btn ghost" id="sVoiceRedeem" title="粘贴兑换码，下载角色包并导入">兑换码</button>
-            <button type="button" class="btn ghost" id="sVoiceAudition" aria-expanded="false" title="按情绪查看参考音频并试听合成效果">试听台</button>
-            <button type="button" class="btn ghost" id="sVoiceRescan" title="扫描 characters/ 目录中新解压的角色包与模型">扫描</button>
-            <button type="button" class="btn ghost" id="sPortraitTuner" title="更换立绘图片、给情绪配立绘，或微调分层立绘的图层位置">编辑立绘</button>
-            <button type="button" class="btn ghost danger" id="sVoiceDelete">删除</button>
+            <div class="voice-actions" role="group" aria-label="添加角色">
+              <span class="voice-actions-label">添加角色</span>
+              <button type="button" class="btn primary" id="sVoiceImport" title="选择角色包 .zip 压缩包导入（也可直接拖进窗口）">导入角色包</button>
+              <button type="button" class="btn ghost" id="sVoiceImportFolder" title="选择已解压的角色包文件夹导入">选择文件夹</button>
+              <button type="button" class="btn ghost" id="sVoiceRedeem" title="粘贴兑换码，下载角色包并导入">兑换码</button>
+              <button type="button" class="btn ghost" id="sVoiceRescan" title="扫描 characters/ 目录中新解压的角色包与模型">扫描</button>
+              <button type="button" class="btn ghost" id="sVoiceCreate" aria-expanded="false" title="用立绘、参考音频和人设新建一个角色包">新建角色</button>
+            </div>
+            <div class="voice-actions" role="group" aria-label="当前角色">
+              <span class="voice-actions-label">当前角色</span>
+              <button type="button" class="btn ghost" id="sVoiceAudition" aria-expanded="false" title="按情绪查看参考音频并试听合成效果">试听台</button>
+              <button type="button" class="btn ghost" id="sPortraitTuner" title="更换立绘图片、给情绪配立绘，或微调分层立绘的图层位置">编辑立绘</button>
+              <button type="button" class="btn ghost" id="sVoiceExport" aria-expanded="false" title="检查并打包当前角色，发给别人导入" hidden>导出角色包</button>
+              <button type="button" class="btn ghost danger" id="sVoiceDelete">删除</button>
+            </div>
           </div>
           <div id="sVoiceLightPackNote" class="settings-note hidden" role="status" data-light-pack-notice="true"></div>
           <details id="sVoiceWeights" class="settings-advanced hidden"></details>
@@ -620,6 +632,17 @@
           </div>
         </div>
         <p class="modal-note">每个会话可以绑定不同的角色。切换音色时需要加载模型，请稍等几秒。人设修改会保存到角色包，对该角色的所有会话生效。</p>
+        </section>
+        <section class="set-card">
+        <div class="field">
+          <label for="sTitle">会话名称</label>
+          <input id="sTitle" maxlength="200" placeholder="给当前会话起个名字，留空保持原名称" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label>角色人设（最多 20000 字）</label>
+          <textarea id="sSystem" rows="5" placeholder="编辑当前角色的人设与指令，保存后写回角色包并对该角色所有会话生效…"></textarea>
+        </div>
+        </section>
         <details class="settings-advanced"><summary>对话高级参数</summary><div class="settings-fields">
         <div class="field-group-title">采样参数</div>
         <div class="field field-row">

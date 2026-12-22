@@ -218,8 +218,8 @@ export function buildLayerListCard(doc, { preview, selectedLayerId, onSelectLaye
         width: '100%',
         padding: '6px 10px',
         textAlign: 'left',
-        borderColor: selected ? 'rgba(124, 165, 255, 0.9)' : '',
-        background: selected ? 'rgba(124, 165, 255, 0.14)' : '',
+        borderColor: selected ? 'rgba(255, 157, 135, 0.9)' : '',
+        background: selected ? 'rgba(255, 157, 135, 0.14)' : '',
       },
     });
     const left = makeEl(doc, 'span', {

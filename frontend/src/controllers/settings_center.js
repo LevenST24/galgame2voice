@@ -75,6 +75,8 @@ export function createSettingsCenter({
       experienceSave.hidden = name !== 'experience';
       dom.gResetBtn.hidden = name !== 'inference';
       dom.gTgSave.hidden = name !== 'inference';
+      // Pages that save on their own have nothing to put in the footer.
+      footer.hidden = !['session', 'experience', 'inference'].includes(name);
       if (name === 'experience') getExperience()?.open();
       if (name === 'session' && !loadedSession) {
         if (sessionLoadedFor !== getSession()?.id) loadSession();

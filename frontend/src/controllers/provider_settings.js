@@ -481,7 +481,7 @@ export class ProviderSettingsController {
   _fillModelSelect(models, placeholder) {
     const select = this.dom.gChatModelSelect;
     select.innerHTML = '';
-    for (const [value, text] of [['', placeholder], ...models.map((m) => [m, m]), ['__custom_model__', '✏️ 手动输入任意模型 ID...']]) {
+    for (const [value, text] of [['', placeholder], ...models.map((m) => [m, m]), ['__custom_model__', '手动输入模型名称…']]) {
       const opt = document.createElement('option');
       opt.value = value;
       opt.textContent = text;

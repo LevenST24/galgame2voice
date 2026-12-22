@@ -223,7 +223,7 @@ export function createPortraitTuner({
         });
         img.src = layer.file;
         Object.assign(img.style, layer.style);
-        img.style.outline = layer.id === selectedLayerId ? '1px dashed rgba(124, 165, 255, 0.9)' : '';
+        img.style.outline = layer.id === selectedLayerId ? '1px dashed rgba(255, 157, 135, 0.9)' : '';
         previewImgMap.set(layer.id, img);
         return img;
       });
@@ -235,7 +235,7 @@ export function createPortraitTuner({
       const img = previewImgMap.get(layer.id);
       if (!img) continue;
       Object.assign(img.style, layer.style);
-      img.style.outline = layer.id === selectedLayerId ? '1px dashed rgba(124, 165, 255, 0.9)' : '';
+      img.style.outline = layer.id === selectedLayerId ? '1px dashed rgba(255, 157, 135, 0.9)' : '';
     }
   }
 
@@ -361,38 +361,13 @@ export function createPortraitTuner({
       }));
     }
 
-    const grid = makeEl(doc, 'div', {
-      style: {
-        display: 'grid',
-        gridTemplateColumns: 'minmax(240px, 1fr) minmax(300px, 1.15fr)',
-        gap: '16px',
-        alignItems: 'start',
-      },
-    });
+    const grid = makeEl(doc, 'div', { className: 'tuner-layout' });
 
-    const previewFrame = makeEl(doc, 'div', {
-      style: {
-        position: 'sticky',
-        top: '0',
-        background: 'rgba(12, 14, 22, 0.72)',
-        border: '1px solid rgba(255, 255, 255, 0.12)',
-        borderRadius: '10px',
-        padding: '12px',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        minHeight: '360px',
-      },
-    });
+    const previewFrame = makeEl(doc, 'div', { className: 'tuner-preview' });
     previewStageEl = makeEl(doc, 'div', {
       className: 'adv-layer-buffer',
       attrs: { 'data-tuner-preview': '' },
-      style: {
-        position: 'relative',
-        height: 'min(520px, 60vh)',
-        maxWidth: '100%',
-        aspectRatio: `${preview.crop.width} / ${preview.crop.height}`,
-      },
+      style: { aspectRatio: `${preview.crop.width} / ${preview.crop.height}` },
     });
     previewFrame.appendChild(previewStageEl);
     syncPreviewImages(preview);

@@ -691,3 +691,12 @@ test('portrait tuner shows unsaved prompt on first Esc/close even if detached dx
   env.doc.querySelector('[data-tuner-action="confirm-close"]').click();
   assert.equal(env.isOpen(), false);
 });
+
+// On a 390 px wide phone the two inline grid columns needed 540 px, so the controls were cut off.
+test('portrait tuner stacks its preview and controls on a phone', () => {
+  const css = fs.readFileSync(new URL('../frontend/src/styles.css', import.meta.url), 'utf8');
+  const js = fs.readFileSync(new URL('../frontend/src/controllers/portrait_tuner.js', import.meta.url), 'utf8');
+  assert.match(js, /className: 'tuner-layout'/);
+  const phone = css.slice(css.lastIndexOf('@media (max-width: 720px)'));
+  assert.match(phone, /\.tuner-layout \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+});
