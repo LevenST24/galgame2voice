@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
-from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, shorten_line
+from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.story_clock import describe_break, parse_said_at
 
 _SCANNED_ROWS = 4000
@@ -93,10 +93,15 @@ async def build_old_chat_block(
     profile_id: int,
     character_name: str,
     user_prompt: str,
+    *,
     shown_rows: int,
+    shown_text: str = "",
     utc_offset_minutes: int | None = None,
 ) -> str:
-    """``shown_rows``: how many of this chat's newest messages the model gets in full."""
+    """``shown_rows``: how many of this chat's newest messages the model gets in full.
+
+    ``shown_text``: the prompt so far. Lines already in it, such as the shortened transcript, are left out here.
+    """
     if not topic_words(user_prompt[:_MAX_QUERY_CHARS]):
         return ""
     # Only the same player, on the same channel, with the same character.
@@ -111,16 +116,18 @@ async def build_old_chat_block(
             (SELECT id FROM messages WHERE session_id = mine.id ORDER BY id DESC LIMIT 1 OFFSET ?), 0))
         ORDER BY m.id DESC LIMIT ?
         """,
-        (session_id, profile_id, shown_rows + EARLIER_ROWS - 1, _SCANNED_ROWS),
+        (session_id, profile_id, max(0, shown_rows - 1), _SCANNED_ROWS),
     ) as cursor:
         found = [tuple(row) for row in await cursor.fetchall()]
+    names = {"user": "玩家", "assistant": shorten_line(character_name)}
+    shown_lines = set(shown_text.splitlines())
+    found = [row for row in found if f"{names[row[1]]}：{shorten_line(row[2] or '')}" not in shown_lines]
     # Chats can overlap in time; keep each one's messages together so a reply stays next to its question.
     found.reverse()
     found.sort(key=lambda row: row[0])
     exchanges = find_exchanges(user_prompt, [(row[0], row[1], row[2] or "") for row in found])
     if not exchanges:
         return ""
-    names = {"user": "玩家", "assistant": shorten_line(character_name)}
     now = None if utc_offset_minutes is None else datetime.now(timezone(timedelta(minutes=utc_offset_minutes)))
     said: list[tuple[str, str]] = []
     for members in exchanges:

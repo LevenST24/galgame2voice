@@ -57,6 +57,17 @@ async def test_the_start_of_a_very_long_chat_is_found_but_not_what_the_model_alr
         assert "【以前聊过的相关内容】" not in await _system(temp_db_path, conn, "还记得图书馆的小猫吗")
 
 
+async def test_what_does_not_fit_into_the_transcript_is_still_found(temp_db_path):
+    """Long lines fill the shortened transcript early, so it can reach back less far than its row limit."""
+    async with get_db(temp_db_path) as conn:
+        natsume = await _profile(conn, "夏目")
+        long_lines = [f"第{i}句" + "今天真的很忙很累" * 11 for i in range(70)]
+        await _chat(conn, "now", natsume, *RAMEN, *long_lines)
+        system = await _system(temp_db_path, conn, "还记得那家拉面店吗")
+        assert "第69句" not in system.split("【以前聊过的相关内容】")[0] and "第2句" not in system
+        assert RAMEN[0] in system
+
+
 @pytest.mark.parametrize("other", ["character", "user", "channel"])
 async def test_only_chats_of_the_same_two_are_searched(temp_db_path, other):
     async with get_db(temp_db_path) as conn:
