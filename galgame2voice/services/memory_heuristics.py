@@ -46,7 +46,7 @@ _RE_DELIMITERS_TAGS = re.compile(r"[\r\n\t\[\]【】`'\"<>{}]")
 _RE_WHITESPACE_COLLAPSE = re.compile(r"\s+")
 _RE_KEY_SUFFIX_CHARS = re.compile(r"[^\w\u4e00-\u9fff]")
 _RE_KEY_PREFIX = re.compile(
-    r"^(?:dislike_|like_|promise_|shared_event_|event_|emotional_|emotion_|relationship_|relation_)"
+    r"^(?:note_|dislike_|like_|promise_|shared_event_|event_|emotional_|emotion_|relationship_|relation_)"
 )
 
 

@@ -145,6 +145,7 @@ def _story_event_meta(event: StoryEventRule) -> dict[str, Any]:
 
 
 STORY_EVENT_UNLOCK_PREFIX = "story_event:"
+_RECALLED_MEMORIES = 12
 
 
 def extract_seen_story_event_ids(unlocked_dialogues: Sequence[str] | None) -> set[str]:
@@ -448,7 +449,7 @@ async def _build_memory_prompt_block(
             user_id=user_id,
             character_id=profile_id,
             prompt=user_prompt,
-            top_k=5,
+            top_k=_RECALLED_MEMORIES,
             conn=conn,
         )
         affection = await crud.get_or_create_character_affection(conn, user_id=user_id, character_id=profile_id)

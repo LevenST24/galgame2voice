@@ -514,7 +514,7 @@ class StreamCoordinator:
             logger.info("Stream chat cancelled before starting for session %s", self.session_id)
             return
 
-        run = self._init_stream_run()
+        run = self.run = self._init_stream_run()
 
         try:
             user_msg_id = getattr(self.user_msg, "id", None)
