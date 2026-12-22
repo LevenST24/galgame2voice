@@ -357,7 +357,8 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     if (main()?.hasUserMessages) {
       heading.appendChild(btn('home-link home-existing', '查看已有对话 →', () => enter()));
     }
-    add(pane, heading, el('h1', 'home-first-title', keyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写' : '配好一个对话模型，就能开始聊天'));
+    add(pane, heading, el('h1', 'home-first-title', keyUnreadable ? '换了电脑或账户，之前保存的 API 密钥需要重新填写'
+      : chatOK() ? '对话模型已配好，可以开始聊天了' : '配好一个对话模型，就能开始聊天'));
     const characters = actions.listCharacters?.() || [];
     const installed = characters.some(p => !p.isBuiltin);
     // A character id the browser kept from an earlier install counts only once that character is installed here.

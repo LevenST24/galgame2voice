@@ -13,7 +13,7 @@ import {
 } from '../adv/shiori_chat.js';
 
 export const FIRST_USE_VOICE_HINT =
-  '首次使用：点「导入角色包」选 .zip 压缩包，或点「选择文件夹」选已解压的角色包，也可以直接拖进来；没有角色包时，可以用模型权重和参考音频新建音色。';
+  '首次使用：点「导入角色包」选 .zip 压缩包，或点「选择文件夹」选已解压的角色包，也可以直接拖进来；没有角色包时，点「新建角色」跟着向导做一个。';
 
 // Value of the only option left when the voice list fails to load. It is not a choice:
 // saving keeps the session's binding instead of treating it as "no character".

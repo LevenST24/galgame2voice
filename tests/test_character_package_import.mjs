@@ -274,7 +274,7 @@ try {
   assert.equal(getRenderCounts().sidebar, countsBeforeMissing.sidebar + 1);
   assert.equal(getRenderCounts().header, countsBeforeMissing.header + 1);
   assert.equal(dom.sVoiceActive.textContent, '当前角色：缺权重小灯 · 文字角色（未配置语音权重）');
-  assert.equal(lastToast()?.dataset.msg, '已导入「缺权重小灯」，但还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
+  assert.equal(lastToast()?.dataset.msg, '已导入并选用「缺权重小灯」，可以先用文字聊天；想让角色出声，在「语音权重」里选好模型文件');
 
   // An unbound import whose /api/voice/switch fails must still call renderSidebar & renderHeader.
   session.settings.voiceProfileId = null;
