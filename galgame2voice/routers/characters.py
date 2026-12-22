@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from galgame2voice.database import crud
+from galgame2voice.database.models import CharacterAffectionUpdate
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.routers.common import validate_user_id
 from galgame2voice.routers.story_preview import router as story_preview_router
@@ -489,9 +490,7 @@ def _count_promises(memories: list[Any]) -> dict[str, int]:
 def _build_affection_summary(affection: Any, behavior_config: Any) -> dict[str, Any]:
     """Computes clamped affection summary with level progress and custom/default stage name."""
     score = max(0, min(100, int(affection.affection_score)))
-    level, default_level_name = crud.calculate_affection_level(score)
-    custom_stage = behavior_config.resolve_stage(score) if behavior_config is not None else None
-    stage_name = custom_stage.display_name if custom_stage is not None else default_level_name
+    level, _ = crud.calculate_affection_level(score)
 
     if level >= 5:
         next_level_score: int | None = None
@@ -505,11 +504,20 @@ def _build_affection_summary(affection: Any, behavior_config: Any) -> dict[str, 
     return {
         "score": score,
         "level": level,
-        "stage_name": stage_name,
+        "stage_name": _stage_name(score, behavior_config),
         "next_level_score": next_level_score,
         "progress_percent": progress_percent,
         "interaction_count": int(affection.interaction_count),
     }
+
+
+def _stage_name(score: int, behavior_config: Any) -> str:
+    custom_stage = behavior_config.resolve_stage(score) if behavior_config is not None else None
+    return custom_stage.display_name if custom_stage is not None else crud.calculate_affection_level(score)[1]
+
+
+class CharacterRelationshipRequest(BaseModel):
+    level: int = Field(ge=1, le=5, strict=True)
 
 
 class CharacterMemoryPatchRequest(BaseModel):
@@ -605,9 +613,29 @@ async def get_character_relationship_endpoint(
         "character_name": profile.name,
         "has_behavior_pack": has_behavior_pack,
         "affection": affection_summary,
+        "levels": [_stage_name(floor, behavior_config) for floor in range(0, 100, 20)],
         "milestones": milestones,
         "promises": promises,
     }
+
+
+@router.put(
+    "/{character_id}/relationship",
+    summary="Set Character Relationship Level",
+    description="Moves the relationship to the start of the given level, for a character the player already knows well.",
+)
+async def put_character_relationship_endpoint(
+    character_id: int,
+    req: CharacterRelationshipRequest,
+    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
+) -> dict[str, Any]:
+    await _get_character_name_or_404(character_id)
+    async with get_db() as conn:
+        _, user_id = await _get_memory_session(conn, session_id)
+        await crud.update_character_affection(
+            conn, user_id, character_id, CharacterAffectionUpdate(affection_score=(req.level - 1) * 20)
+        )
+    return await get_character_relationship_endpoint(session_id=session_id, character_id=character_id)
 
 
 @router.patch(

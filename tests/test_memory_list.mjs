@@ -532,3 +532,34 @@ test('promise toggle refreshes cleanly on 404 and restores button on server erro
   assert.equal(rows().length, 0);
   assert.equal(toasts.at(-1), '这条记忆已经不在了，已刷新列表');
 });
+
+test('the player can pick how close they already are, and a failed save puts the old level back', async t => {
+  const levels = ['初识', '熟络', '亲近', '信赖', '挚爱'];
+  const sent = [];
+  let fail = false;
+  const { dom, ctl, relCard, rows, toasts } = setup(t, async (url, options) => {
+    if (options?.method === 'PUT') {
+      sent.push([url, JSON.parse(options.body)]);
+      if (fail) return okJson({ detail: '数据库正忙' }, 503);
+      return okJson(sampleRelationship({ levels, affection: { ...sampleRelationship().affection, level: 5, stage_name: '挚爱' } }));
+    }
+    if (url.startsWith('/api/characters/relationship')) return okJson(sampleRelationship({ levels }));
+    return okJson(memories({ id: 1, category: 'nickname', fact_value: '小路', layer: 'profile' }));
+  });
+  const picker = () => relCard().querySelector('.rel-level');
+  const pick = async value => { picker().value = value; picker().dispatchEvent({ type: 'change' }); await settle(); await settle(); };
+  ctl.onTabChange('memory');
+  await settle();
+  assert.equal(picker().value, '3');
+  await pick('5');
+  assert.deepEqual(sent, [['/api/characters/2/relationship?session_id=s1', { level: 5 }]]);
+  assert.equal(relCard().querySelector('.rel-lv').textContent, 'Lv.5');
+  assert.equal(picker().value, '5');
+  assert.equal(rows().length, 1);
+  assert.match(toasts.at(-1), /挚爱/);
+  fail = true;
+  await pick('1');
+  assert.equal(picker().value, '5');
+  assert.equal(picker().disabled, false);
+  assert.notEqual(dom.gMemoryError.textContent, '');
+});
