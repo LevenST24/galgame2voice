@@ -1,14 +1,15 @@
 // @ts-check
 import { requestJson } from '../api.js';
 
-// Saving the installation directory is separate from starting the engine.
 /**
  * @param {Record<string, any>} dom
  * @param {(message: string, type?: string, options?: any) => any} notify
  * @param {() => any} [onSaved]
  * @param {(() => any) | null} [onOpenDashboard]
+ * @param {((saved: any) => Promise<boolean>) | null} [startIfStopped] starts the engine from the saved folder
+ *   when none is running; resolves true once a start is under way, without waiting for the engine to load.
  */
-export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashboard = null) {
+export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashboard = null, startIfStopped = null) {
   const input = dom.gSovitsDirectory;
   const status = dom.gSovitsDirectoryStatus;
   let edited = false;
@@ -134,6 +135,8 @@ export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashb
           setStatus('之前选择的目录已保存；当前修改尚未保存。');
         }
         onSaved();
+        if (!edited && await startIfStopped?.(data)) return true;
+        if (disposed) return true;
         notify(
           '引擎目录已保存。可在「运行状态」中启动或重启引擎。',
           'success',

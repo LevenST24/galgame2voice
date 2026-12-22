@@ -170,11 +170,11 @@ def save_sovits_directory(project_root: Path, value: str) -> dict:
                 folder = directory if directory.is_dir() else directory.parent
                 where = "它的上一级文件夹" if engine == folder.parent else "引擎文件夹"
                 raise ValueError(f"你选的是引擎里面的“{folder.name}”，请改选{where}“{engine}”。")
-            detail = "所选文件夹需包含 api_v2.py。请先完整解压 GPT-SoVITS，再选择引擎目录。"
             nested = _single_nested_engine_name(directory)
-            if nested:
-                detail += f"请再进入“{nested}”。"
-            raise ValueError(detail)
+            if not nested:
+                raise ValueError("所选文件夹需包含 api_v2.py。请先完整解压 GPT-SoVITS，再选择引擎目录。")
+            # Extracting the package into a folder of its own leaves the engine one level down.
+            directory = directory / nested
         if getattr(sys, "frozen", False) and find_engine_python(directory) is None:
             raise ValueError("所选引擎缺少 runtime/python.exe，请选择包含运行环境的完整集成包。")
         missing = missing_engine_parts(directory)

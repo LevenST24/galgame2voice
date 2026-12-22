@@ -7,6 +7,7 @@ from pathlib import Path
 import socket  # noqa: F401 - read as _host().socket by is_port_in_use when no launcher is registered
 import subprocess
 import sys
+import time  # noqa: F401 - read as _host().time when no launcher is registered
 from typing import Any, Literal, Protocol
 
 from fastapi import Request

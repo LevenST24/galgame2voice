@@ -188,9 +188,8 @@ def test_save_sovits_directory_validation_and_success(tmp_path: Path) -> None:
     engine = wrapper / "GPT-SoVITS-inner"
     _build_valid_engine(engine, with_runtime=False)
 
-    # Selecting parent wrapper suggests entering nested folder
-    with pytest.raises(ValueError, match="GPT-SoVITS-inner"):
-        save_sovits_directory(root, str(wrapper))
+    # Selecting the folder the package was extracted into uses the engine inside it
+    assert save_sovits_directory(root, str(wrapper))["directory"] == str(engine.resolve())
 
     # Selecting inner subfolder suggests parent engine folder
     with pytest.raises(ValueError, match="GPT_SoVITS"):

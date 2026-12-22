@@ -151,6 +151,19 @@ function goToInferenceTab() {
   if (tabBtn) tabBtn.click();
 }
 
+/** Choosing the folder is the last thing a first-time user has to do, so go on to the start itself. */
+async function startEngineIfStopped(saved) {
+  if (!saved?.valid || !saved.runtime_available) return false;
+  const coordinatorRevision = settingsCoordinatorRevision;
+  const status = await requestJson('/api/system/engine-status', { cache: 'no-store' }, { timeoutMs: 5000 }).catch(() => null);
+  // An engine that is running, loading or cannot be read stays as it is; so does one whose page the user left.
+  if (!['unavailable', 'failed'].includes(status?.state) || coordinatorRevision !== settingsCoordinatorRevision
+    || !settingsVisible() || !engineController || engineController.isRestarting()) return false;
+  goToDashboardTab();
+  void engineController.handleRestartSovits();
+  return true;
+}
+
 function goToDashboardTab({ focusRestart = false } = {}) {
   // The toast that offers this outlives the settings window: reopen it instead of switching a hidden tab.
   if (!settingsVisible()) openGlobalSettings('dashboard');
@@ -274,6 +287,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
       _callbacks.onSovitsDirectorySaved?.();
     },
     () => goToDashboardTab({ focusRestart: true }),
+    startEngineIfStopped,
   );
 
   // Tabs
