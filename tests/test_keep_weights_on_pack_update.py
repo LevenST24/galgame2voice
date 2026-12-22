@@ -379,8 +379,11 @@ async def test_different_character_id_in_same_folder_does_not_inherit_old_weight
         assert item["missing_voice_weights"] is True
         bob_id = int(item["profile_id"])
 
-        assert not (pack_dir / "gpt.ckpt").exists()
-        assert not (pack_dir / "sovits.pth").exists()
+        # A character of another name goes to a folder of its own; one of the same name replaces the old one.
+        landed = pack_dir.parent / item["folder"]
+        assert (landed == pack_dir) is (new_name == "爱丽丝")
+        assert not (landed / "gpt.ckpt").exists()
+        assert not (landed / "sovits.pth").exists()
 
         row = await _get_db_row(bob_id)
         assert row["gpt_weights_path"] == ""

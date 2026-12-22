@@ -1210,3 +1210,18 @@ async def test_import_succeeds_when_upload_is_briefly_or_stubbornly_held(tmp_pat
     assert res.status_code == 200, res.text
     assert (root / "characters" / "alice" / "manifest.json").is_file()
     assert "爱丽丝" in [p["name"] for p in profiles]
+
+
+async def test_a_different_character_in_a_same_named_archive_gets_its_own_folder(env):
+    """Two authors both send 「角色包.zip」: the second character must not ask to replace the first."""
+    assert (await env.post(_make_package_bytes("zip", "alice", "爱丽丝"), "角色包.zip")).status_code == 200
+    second = await env.post(_make_package_bytes("zip", "natsume", "夏目"), "角色包.zip")
+    assert second.status_code == 200, second.text
+    assert second.json()["imported"][0]["folder"] == "角色包 (2)"
+    third = await env.post(_make_package_bytes("zip", "yoshino", "芳乃"), "角色包.zip")
+    assert third.json()["imported"][0]["folder"] == "角色包 (3)"
+    names = {p["name"] for p in (await env.client.get("/api/voice/profiles")).json()["profiles"]}
+    assert {"爱丽丝", "夏目", "芳乃"} <= names
+    # The same character again is still an update of its own folder.
+    again = await env.post(_make_package_bytes("zip", "natsume", "夏目"), "角色包.zip")
+    assert again.status_code == 409 and again.json()["names"] == ["角色包 (2)"]
