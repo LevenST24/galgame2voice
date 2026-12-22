@@ -188,10 +188,13 @@ def _sanitize_staged_behavior_files(staged: list[tuple[str, Path]]) -> list[str]
     return warnings
 
 
-def _missing_package_detail(filename: str) -> str:
+def _missing_package_detail(filename: str, extract_dir: Path) -> str:
+    inner = next((p for p in sorted(extract_dir.rglob("*")) if p.suffix.lower() in (".zip", ".7z", ".rar") and p.is_file()), None)
+    if inner is not None:
+        return f"里面还套着一个压缩包「{inner.name}」。请先把外层解压，再导入里面的「{inner.name}」。"
     name = filename.strip().lower()
     if name.endswith((".zip", ".tar", ".tgz", ".tar.gz")):
-        return "这个压缩包里没有 manifest.json"
+        return "这个压缩包里没有角色包（找不到 manifest.json）。请确认下载的是角色包，不是单独的语音模型或立绘。"
     return NO_PACKAGE_FOUND_DETAIL
 
 
@@ -263,7 +266,7 @@ def discover_extracted_packages(extract_dir: Path, *, filename: str = "") -> lis
             "这是背景包，不是角色包；请把背景包文件夹放进程序目录下的 backgrounds 文件夹，无需重启程序，刷新网页即可。",
         )
     if not found:
-        raise HTTPException(422, _missing_package_detail(filename))
+        raise HTTPException(422, _missing_package_detail(filename, extract_dir))
     seen: set[str] = set()
     for folder_name, _ in found:
         if folder_name in seen:
@@ -292,7 +295,7 @@ async def _stream_request_to_file(request: Request, archive_path: Path, max_byte
     finally:
         await asyncio.to_thread(fh.close)
     if total == 0:
-        raise HTTPException(400, "未收到角色包数据，请选择 .zip 压缩包或角色包文件夹。")
+        raise HTTPException(400, "这个文件是空的，多半是没下载完，请重新下载后再导入。")
 
 
 async def import_character_archive_file(
@@ -345,6 +348,9 @@ async def import_character_archive_file(
                     content={
                         "code": "package_exists",
                         "names": blocked,
+                        "display_names": await asyncio.to_thread(
+                            lambda: [_manifest_display_name(chars_dir / name) or name for name in blocked]
+                        ),
                         "detail": f"已有同名角色包：{'、'.join(blocked)}",
                     },
                 )

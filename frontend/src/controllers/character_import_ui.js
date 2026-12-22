@@ -61,7 +61,9 @@ function formatRedeemSize(n) {
  * @returns {boolean}
  */
 function confirmPackageOverwrite(data, filename) {
-  const names = Array.isArray(data?.names) && data.names.length ? data.names.join('、') : (filename || '该角色');
+  // Folder names mean nothing to the player: they come from the archive's file name.
+  const list = data?.display_names?.length ? data.display_names : data?.names;
+  const names = Array.isArray(list) && list.length ? list.join('、') : (filename || '该角色');
   return window.confirm(`已有同名角色包「${names}」，覆盖它吗？旧的会先备份。`);
 }
 
