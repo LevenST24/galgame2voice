@@ -351,7 +351,7 @@ for (const mode of ['normal', 'voice-priority']) test(`AUTO ${mode} honors text 
   h.clock.tick(1200);
   assert.equal(h.app.player.currentIndex, mode === 'normal' ? 1 : 0);
   if (mode === 'voice-priority') {
-    h.endVoice('ended'); await microtasks(); h.clock.tick(1199); assert.equal(h.app.player.currentIndex, 0);
+    h.endVoice('ended'); await microtasks(); h.clock.tick(699); assert.equal(h.app.player.currentIndex, 0);
     h.clock.tick(1); assert.equal(h.app.player.currentIndex, 1);
   }
 });

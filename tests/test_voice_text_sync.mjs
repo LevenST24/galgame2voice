@@ -78,6 +78,16 @@ test('late audio still owns the sentence until playback ends in voice-priority A
   assert.equal(h.player.currentIndex, 1);
 });
 
+for (const [spoken, rest] of [[5000, 700], [200, 1000]]) test(`AUTO counts ${spoken} ms of listening as reading time`, async () => {
+  const h = setup({ startNotification: true });
+  h.player.setAuto(true);
+  h.player.setLineAudio('turn', 0, { status: 'ready', chunks: ['/synthetic.wav'] });
+  h.started(); h.clock.tick(spoken);
+  h.ended('ended'); await microtasks();
+  h.clock.tick(rest - 1); assert.equal(h.player.currentIndex, 0);
+  h.clock.tick(1); assert.equal(h.player.currentIndex, 1);
+});
+
 test('playback failure before sound starts still releases the text', async () => {
   const h = setup({ startNotification: true });
   h.player.setLineAudio('turn', 0, { status: 'ready', chunks: ['/synthetic.wav'] });
