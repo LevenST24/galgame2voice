@@ -9,6 +9,7 @@
  * group is visible.
  */
 
+import { createListener } from './listening.js';
 import { stagingTransform } from './staging.js';
 import { createFxElement, FX_TYPES } from './sprite_fx.js';
 import { createActingGate } from '../sprite_state.js';
@@ -62,6 +63,7 @@ export function createSpriteView({
   const preloads = createPreloadQueue(ImageClass);
   let lastCommitted = null;
   let motionEndHandler = null;
+  const chooseListening = createListener();
   // Layered state. `frame` is the frame set of the active slot. Blink and mouth
   // frames are transient: they change which group is visible, never the base.
   let layerBuffers = null;
@@ -365,6 +367,21 @@ export function createSpriteView({
     return Boolean(options.skipping || options.reducedMotion || documentObj.hidden);
   }
 
+  function playMotion(motion) {
+    // Establish the base even when restarting the same CSS animation.
+    void motionWrapper.offsetWidth;
+    motionWrapper.classList.add(`adv-motion-${motion}`);
+    motionEndHandler = clearMotion;
+    motionWrapper.addEventListener('animationend', motionEndHandler);
+  }
+
+  // The player just said something: react at once, not counted against the reply's own motions.
+  function listen(text, options = {}) {
+    if (destroyed || !onStage || suppressed(options)) return;
+    clearMotion(); const motion = chooseListening(text);
+    if (motion) playMotion(motion);
+  }
+
   // Motion and fx for a committed frame. Source fx layers replace the SVG mark,
   // never both, and need no head anchor.
   function startActing(state, options, anchor, sourceFx) {
@@ -377,14 +394,7 @@ export function createSpriteView({
     const layered = fx !== null && sourceFx === fx;
     const startMotion = actingGate.allowMotion(motion, time, enabled);
     const startFx = actingGate.allowFx(fx, time, enabled && (layered || Boolean(anchor)));
-    if (startMotion) {
-      const motionClass = `adv-motion-${motion}`;
-      // Establish the base even when restarting the same CSS animation.
-      void motionWrapper.offsetWidth;
-      motionWrapper.classList.add(motionClass);
-      motionEndHandler = clearMotion;
-      motionWrapper.addEventListener('animationend', motionEndHandler);
-    }
+    if (startMotion) playMotion(motion);
     if (startFx && layered) {
       showSourceFx(true);
     } else if (startFx) {
@@ -568,7 +578,7 @@ export function createSpriteView({
   }
 
   return {
-    setModel, apply, clear, suspend, destroy, setStaging,
+    setModel, apply, listen, clear, suspend, destroy, setStaging,
     startLipSync: animator.startLipSync,
     stopLipSync: animator.stopLipSync,
     setAnimationOptions,

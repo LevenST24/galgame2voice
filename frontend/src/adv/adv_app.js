@@ -1102,6 +1102,7 @@ export function mountAdv(dom, deps) {
     turnStartPose = resolved?.state.pose;
     bgController?.captureTurnStartScene();
     idleTurn = null; idleErrorShown = false;
+    if (!demoMode && !event.retryOf) sprite.listen(event.userMessage?.content, { reducedMotion });
     turnTelemetry.startTurn(clock.now());
     textbox.releaseInput();
     if (!event.retryOf) textbox.setDraft('');
@@ -1121,7 +1122,6 @@ export function mountAdv(dom, deps) {
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
     if (bgController?.isOpen) player.suspend('background');
   }));
-  disposers.push(controller.on('text', () => { /* Legacy streaming text remains in controller/history. */ }));
   disposers.push(controller.on('line', event => {
     if (event.messageId === turnId && deps.getSession()?.id === sessionId) {
       let replacedDraft = false;
