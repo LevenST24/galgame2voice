@@ -32,7 +32,7 @@ from galgame2voice.services.chat_pipelines.reply_length import build_reply_lengt
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
-from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint
+from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -707,7 +707,11 @@ async def build_chat_context(
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
         build_emotion_continuity_hint(raw_messages),
         format_move_hint(proposal) if proposal else None,
-        build_silent_turn_hint(user_prompt, opening=not any(m.role == "assistant" for m in history)),
+        build_silent_turn_hint(
+            user_prompt,
+            opening=not any(m.role == "assistant" for m in history),
+            returning="…" in user_prompt and await is_back_after_break(conn, session_id, user_prompt),
+        ),
         build_reply_length_hint(session),
     ]
     for hint in filter(None, hints):

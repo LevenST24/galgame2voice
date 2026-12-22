@@ -30,3 +30,6 @@ async def test_the_character_opens_a_new_chat_and_continues_a_running_one(temp_d
                 "INSERT INTO messages(session_id, role, content_chinese) VALUES('s', ?, ?)", (role, text))
         assert "由你接着说" in await system("……")
         assert "【玩家没有说话】" not in await system("早")
+        await conn.execute("UPDATE messages SET created_at = datetime('now', '-5 hours')")
+        back = await system("……")
+        assert "玩家隔了一阵刚回来" in back and "由你接着说" not in back
