@@ -557,13 +557,13 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="语音引擎服务地址无效。请在「语音服务」检查并保存服务地址。") from exc
     if supervisor.is_restarting(endpoint):
-        return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
+        return _engine_state(endpoint, "starting", "引擎正在启动，请等待当前操作完成。")
     before_launch = supervisor.get_managed_launch(endpoint)
     probe = await supervisor.probe_endpoint(endpoint.base_url)
     busy = probe == "busy"
     reachable = bool(probe) and not busy
     if supervisor.is_restarting(endpoint):
-        return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
+        return _engine_state(endpoint, "starting", "引擎正在启动，请等待当前操作完成。")
     launch = supervisor.get_managed_launch(endpoint)
     if launch is not before_launch:
         return _engine_state(endpoint, "checking", "引擎进程已变更，正在重新核对服务状态。请稍候，无需再次重启。")
@@ -573,7 +573,7 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
     if launch is not None and launch.process.poll() is not None:
         message = await asyncio.to_thread(engine_failure_message, supervisor.engine_log_path())
         if supervisor.is_restarting(endpoint):
-            return _engine_state(endpoint, "starting", "引擎正在重启，请等待当前操作完成。")
+            return _engine_state(endpoint, "starting", "引擎正在启动，请等待当前操作完成。")
         if launch is not supervisor.get_managed_launch(endpoint):
             return _engine_state(endpoint, "checking", "引擎进程已变更，正在重新核对服务状态。请稍候，无需再次重启。")
         if is_engine_launch_ready(launch) and message == ENGINE_GENERIC_FAILURE_MESSAGE:
@@ -582,7 +582,7 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
     # A busy engine (app-launched or run by the player) took the connection; it is not gone.
     if busy or is_engine_launch_ready(launch):
         return {**_engine_state(endpoint, "checking",
-                "语音引擎此前已就绪，现在暂时没有响应，可能正在合成较长的语音。请稍后点击「刷新状态」；若一直没有响应，可重启引擎。文字聊天可继续使用。"),
+                "语音引擎此前已就绪，现在暂时没有响应，可能正在合成较长的语音，或在切换角色的声音。请稍后点击「刷新状态」；若一直没有响应，可重启引擎。文字聊天可继续使用。"),
                 "was_ready": True}
     if launch is not None:
         started_at = launch.started_at
@@ -591,7 +591,7 @@ async def engine_status_endpoint(request: Request = None) -> dict[str, Any]:  # 
                                  "引擎加载时间较长，尚未确认就绪。无需反复重启；请点击「刷新状态」稍后检查，若持续没有进展，可提供 logs/gpt_sovits.log 排查。文字聊天可继续使用。")
         return _engine_state(endpoint, "starting", "引擎正在加载模型，请稍候；文字聊天可继续使用。")
     return _engine_state(endpoint, "unavailable",
-                         "语音引擎尚未就绪。请在「语音服务」选择引擎目录后启动，或检查已配置的远端引擎地址。文字聊天可继续使用。")
+                         "语音引擎尚未就绪。在「语音服务」选好引擎目录就会自动启动；已经选过的，到「运行状态」启动。用远端引擎请检查服务地址。文字聊天可继续使用。")
 
 
 @router.post(

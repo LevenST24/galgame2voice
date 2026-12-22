@@ -145,7 +145,7 @@ export function createVoiceCatalog(shared) {
         : isUnweightedPackCharacter(bound)
           ? `当前角色：${bound.name} · 文字角色（未配置语音权重）`
           : active && !isUnweightedPackCharacter(active)
-            ? `当前加载：${active.name}`
+            ? `语音已加载：${active.name}`
             : (!userProfiles.length && !session?.settings?.voiceProfileId ? FIRST_USE_VOICE_HINT : '');
     }
     if (dom.sVoiceImport) {

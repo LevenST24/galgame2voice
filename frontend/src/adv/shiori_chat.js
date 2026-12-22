@@ -64,7 +64,7 @@ export function formatCharacterOptionLabel(profile, activeProfileId) {
   if (isUnweightedPackCharacter(profile)) {
     return `${profile.name} · 文字角色（未配置语音权重）`;
   }
-  return `${profile.name}${activeProfileId != null && Number(profile.id) === Number(activeProfileId) ? '（当前加载）' : ''}`;
+  return `${profile.name}${activeProfileId != null && Number(profile.id) === Number(activeProfileId) ? '（语音已加载）' : ''}`;
 }
 
 /**

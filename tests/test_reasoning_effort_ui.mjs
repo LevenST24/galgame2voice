@@ -225,7 +225,7 @@ test('save-and-activate saves an edited API key and activates the model', async 
   assert.equal(h.writes()[0].body.api_key, 'synthetic-footer-key');
   assert.equal(h.calls.filter(c => c.url === '/api/providers/openai/activate').length, 0);
   assert.equal(h.calls.filter(c => c.url === '/api/config' && c.method === 'POST').length, 0);
-  assert.ok(h.messages().some(msg => /已成功保存并启用/.test(msg)));
+  assert.ok(h.messages().some(msg => /已保存/.test(msg)));
   assert.equal(h.dom.gApiKey.value, '', 'successful save must clear pending API key input');
 });
 
@@ -249,7 +249,7 @@ test('provider confirmation verifies a lost non-secret save without resending it
   h.edit('gChatModel', 'saved-before-disconnect');
   await h.settings.handleActivateProvider();
   assert.equal(h.writes().length, 1);
-  assert.ok(h.messages().some(message => /已成功保存并启用/.test(message)));
+  assert.ok(h.messages().some(message => /已保存/.test(message)));
   assert.equal(h.messages().some(message => /当前修改尚未保存/.test(message)), false);
   assert.equal(h.settings.getCurrentActiveProvider().chat_model, 'saved-before-disconnect');
 });
@@ -487,7 +487,7 @@ test('provider activation reports save or unconfirmed activation failures and al
     h.fail('');
     await h.settings.handleActivateProvider();
     assert.equal(h.writes().length, 2, 'failed request must retain pending edits for retry');
-    assert.ok(h.messages().some(msg => /已成功保存并启用/.test(msg)));
+    assert.ok(h.messages().some(msg => /已保存/.test(msg)));
   });
 });
 
@@ -503,7 +503,7 @@ test('save-and-activate button keeps its busy label and clears edits', async t =
   assert.equal(h.dom.gProviderActivate.innerHTML, originalHtml);
   assert.equal(h.dom.gProviderActivate.disabled, false);
   assert.equal(h.dom.gApiKey.value, '');
-  assert.ok(h.messages().some(msg => msg.startsWith('已成功保存并启用')));
+  assert.ok(h.messages().some(msg => msg.startsWith('已保存')));
   await h.save();
   assert.equal(h.writes().length, 1);
 });

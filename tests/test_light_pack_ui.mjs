@@ -156,7 +156,7 @@ test('formatCharacterOptionLabel and syncVoiceModeButton distinguish unweighted 
   assert.equal(formatCharacterOptionLabel(shiori, null), '澄川 栞（内置 · 文字角色）');
   assert.equal(formatCharacterOptionLabel(lightPack, null), '星见轻音 · 文字角色（未配置语音权重）');
   assert.equal(formatCharacterOptionLabel(lightPack, 2), '星见轻音 · 文字角色（未配置语音权重）');
-  assert.equal(formatCharacterOptionLabel(voiced, 3), '爱丽丝（当前加载）');
+  assert.equal(formatCharacterOptionLabel(voiced, 3), '爱丽丝（语音已加载）');
   assert.equal(formatCharacterOptionLabel(voiced, 99), '爱丽丝');
 
   const doc = fakeDocument();

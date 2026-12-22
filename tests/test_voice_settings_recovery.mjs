@@ -816,9 +816,9 @@ await withToastEnv(async ({ first, dom, toastRoot }) => {
   await openSessionSettings(); await tick();
   assert.equal(dom.sVoiceActive.textContent, '', 'switch failure must not mark fallback profile as currently loaded');
   assert.equal(
-    dom.sVoice.children.some(opt => String(opt.textContent).includes('当前加载')),
+    dom.sVoice.children.some(opt => String(opt.textContent).includes('语音已加载')),
     false,
-    'dropdown options must not show (当前加载) after switch failure',
+    'dropdown options must not show (语音已加载) after switch failure',
   );
   dom.sVoice.value = '1';
   await dom.sVoiceDelete.click();
@@ -1056,11 +1056,11 @@ for (const deleteHere of [true, false]) {
   }
   assert.equal(getActiveProfileId(), 1, 'activeProfileId must restore to 1 once the failed switch target is gone');
   assert.ok(headerRendered > 0, 'renderHeader must be invoked to update the stage character on recovery');
-  assert.equal(dom.sVoiceActive.textContent, '当前加载：音色A', 'sVoiceActive shows loaded voice A');
+  assert.equal(dom.sVoiceActive.textContent, '语音已加载：音色A', 'sVoiceActive shows loaded voice A');
   if (deleteHere) {
     const optionA = dom.sVoice.children.find(opt => opt.value === 1);
     assert.ok(optionA, 'option for voice A exists in dropdown');
-    assert.equal(optionA.textContent, '音色A（当前加载）', 'voice A displays （当前加载） in dropdown');
+    assert.equal(optionA.textContent, '音色A（语音已加载）', 'voice A displays （语音已加载） in dropdown');
     await fetchVoiceProfiles();
     assert.equal(getActiveProfileId(), 1, 'subsequent fetchVoiceProfiles retains recovered activeProfileId 1');
   }
