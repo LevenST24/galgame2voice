@@ -115,18 +115,24 @@ def test_failed_atomic_write_preserves_previous_hint_and_cleans_temp(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_nested_engine_directory_names_the_only_child(tmp_path, monkeypatch):
+async def test_outer_extracted_folder_uses_the_only_engine_inside_it(tmp_path, monkeypatch):
     root = tmp_path / "app"
     root.mkdir()
     monkeypatch.setattr(get_settings(), "project_root", root)
-    inner = tmp_path / "GPT-SoVITS" / "GPT-SoVITS"
-    inner.mkdir(parents=True)
-    (inner / "api_v2.py").write_text("# marker\n", encoding="utf-8")
+    inner = make_engine(tmp_path / "GPT-SoVITS" / "GPT-SoVITS")
     async with _app_client() as client:
         result = await client.put("/api/system/sovits-directory", json={"directory": str(inner.parent)})
-    detail = result.json()["detail"]
-    assert result.status_code == 400 and "请再进入“GPT-SoVITS”" in detail
-    assert installation.read_sovits_directory(root) is None
+    assert result.status_code == 200
+    assert result.json()["directory"] == str(inner.resolve()) and result.json()["valid"] is True
+    assert installation.read_sovits_directory(root) == inner.resolve()
+
+
+def test_folder_holding_several_engines_still_asks_which_one(tmp_path):
+    make_engine(tmp_path / "engines" / "v2")
+    make_engine(tmp_path / "engines" / "v4")
+    with pytest.raises(ValueError, match="api_v2.py"):
+        installation.save_sovits_directory(tmp_path, "engines")
+    assert installation.read_sovits_directory(tmp_path) is None
 
 
 def test_half_extracted_engine_is_refused_and_not_called_valid(tmp_path):
@@ -246,7 +252,7 @@ async def test_directory_api_feeds_model_scan_and_authorized_roots(tmp_path, mon
         scan = await client.get("/api/voice/scan-models")
         assert str(engine / "GPT_weights" / "user.ckpt") in [item["path"] for item in scan.json()["gpt_weights"]]
         assert str(engine / "SoVITS_weights" / "user.pth") in [item["path"] for item in scan.json()["sovits_weights"]]
-        invalid = await client.put("/api/system/sovits-directory", json={"directory": str(tmp_path)})
+        invalid = await client.put("/api/system/sovits-directory", json={"directory": str(root)})
         assert invalid.status_code == 400
         assert installation.read_sovits_directory(root) == engine
 

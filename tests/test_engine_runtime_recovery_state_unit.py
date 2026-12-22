@@ -297,12 +297,12 @@ def test_save_sovits_directory_validation_errors(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="有效的引擎文件夹"):
         sovits_installation.save_sovits_directory(project_root, "bad\x00path")
 
-    # Nested folder detection
+    # The folder a package was extracted into stands for the engine inside it
     outer = tmp_path / "outer"
     inner = outer / "GPT-SoVITS-v2"
     _make_valid_engine(inner)
-    with pytest.raises(ValueError, match="GPT-SoVITS-v2"):
-        sovits_installation.save_sovits_directory(project_root, str(outer))
+    saved = sovits_installation.save_sovits_directory(project_root, str(outer))
+    assert os.path.samefile(saved["directory"], inner)
 
     # Subfolder inside engine
     sub = inner / "GPT_SoVITS"

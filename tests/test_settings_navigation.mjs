@@ -435,6 +435,31 @@ test('engine folder toast opens 运行状态 even after the settings window was 
   assert.equal(requests.some(r => r.url.includes('restart')), false, 'opening 运行状态 must not restart the engine');
 });
 
+for (const [state, valid, starts] of [
+  ['unavailable', true, true], ['failed', true, true], ['ready', true, false], ['starting', true, false], ['unavailable', false, false],
+]) {
+  test(`choosing an engine folder ${starts ? 'starts the engine and shows its progress' : 'starts nothing'} (engine ${state}, runtime ${valid})`, async t => {
+    const { dom, toastRoot, requests } = await setupVoiceFooterSaveFixture(t, { secondProvider: secondOpenAiProvider('') });
+    const inner = globalThis.fetch;
+    let started = false;
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).includes('/api/system/sovits-directory')) {
+        return okJson({ directory: 'D:/GPT-SoVITS', valid: true, runtime_available: valid, message: '' });
+      }
+      if (url === '/api/system/restart_sovits') started = true;
+      if (String(url).includes('/api/system/engine-status') && !started) return okJson({ state, ready: state === 'ready', message: state });
+      return inner(url, options);
+    };
+    dom.gTabs.querySelector('[data-gtab="inference"]').click();
+    dom.gSovitsDirectory.value = 'D:/GPT-SoVITS';
+    dom.gSaveSovitsDirectory.click();
+    for (let i = 0; i < 20; i += 1) await tickImmediate();
+    assert.equal(requests.filter(r => r.url === '/api/system/restart_sovits').length, starts ? 1 : 0);
+    assert.equal(dom.gTabs.querySelector('.active')?.dataset.gtab, starts ? 'dashboard' : 'inference');
+    assert.equal([...toastRoot.children].some(el => String(el.dataset.msg || '').startsWith('引擎目录已保存')), !starts);
+  });
+}
+
 for (const [label, apiKey] of [['unconfigured OpenAI', ''], ['another configured provider', 'sk-****5678']]) {
   test(`footer saveGlobalConfig saves only voice service page when user inspected ${label} in models tab`, async t => {
     const { dom, toastRoot, requests } = await setupVoiceFooterSaveFixture(t, { secondProvider: secondOpenAiProvider(apiKey) });

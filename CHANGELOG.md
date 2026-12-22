@@ -5,6 +5,13 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- 选好本机语音引擎文件夹后会自动启动引擎，并切到「运行状态」显示进度，不用再自己找启动按钮。引擎已经在运行时不会重启（`#1705`）。
+- 选引擎文件夹时，选中解压出来的外层文件夹也可以，会自动用里面那一层；里面有多个引擎时仍会请你选具体的一个（`#1705`）。
+- 「语音服务」和文档里的引擎下载说明换成官方中文页面，里面有国内下载地址（`#1705`）。
+
+### Fixed
+- 开发：用 `python -m galgame2voice.main` 启动时，选好引擎文件夹后点启动仍会提示「启动未完成」，现在能正常启动（`#1705`）。
 
 ## [3.14.0] - 2026-12-22
 ### Added

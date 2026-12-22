@@ -24,15 +24,21 @@ test('saving the engine folder clears the stale "no folder chosen" start failure
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const NO_DIR = '尚未选择语音引擎目录。请在「设置中心 → 语音服务」点击「选择文件夹」，选择完整解压的引擎包并保存。';
   let directory = '';
+  let started = false;
   globalThis.fetch = async (url, options = {}) => {
     const method = options.method || 'GET';
-    if (url === '/api/system/restart_sovits') return response({ detail: NO_DIR }, 400);
+    if (url === '/api/system/restart_sovits') {
+      if (!directory) return response({ detail: NO_DIR }, 400);
+      started = true;
+      return response({ message: '引擎开始加载，请稍候。' });
+    }
     if (url === '/api/system/sovits-directory' && method === 'PUT') {
       directory = JSON.parse(options.body).directory;
       return response({ directory, valid: true, runtime_available: true, message: '引擎目录有效，可在「运行状态」中启动或重启引擎。' });
     }
     if (url === '/api/system/sovits-directory') return response({ directory, valid: Boolean(directory), message: '' });
     if (url.endsWith('/engine-status')) {
+      if (started) return response({ state: 'ready', ready: true, message: '语音引擎已就绪。' });
       return response({ state: 'unavailable', ready: false, base_url: 'http://127.0.0.1:9880',
         message: '语音引擎尚未就绪。请在「语音服务」选择引擎目录后启动，或检查已配置的远端引擎地址。文字聊天可继续使用。' });
     }
