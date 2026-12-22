@@ -175,6 +175,9 @@ def render_lines_contract(menu: dict | None) -> str:
         f'{{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
         f'"emotion": "gentle", {act_example}}}]}}',
         f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {emotions}。",
+        # The player waits until the first line is written and voiced; both take as long as it is.
+        "第一行要短：先用一句完整的话回应玩家，ja 不超过 15 个字，其余内容从第二行接着说；"
+        "每次换不同的开头，整条回复该多长还是多长。",
         "tts 可省略：省略时每句按自己的情绪自动调节语速和语气；只有整段需要统一语气时才写在 lines 前，"
         '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。',
         ("act 可省略；不要输出 index、audio 或 outfit。" if allow_pose else
