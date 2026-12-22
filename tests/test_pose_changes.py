@@ -42,11 +42,13 @@ def test_rest_counts_turns_since_the_pose_changed():
 def test_pose_changes_with_the_emotion_or_after_a_while():
     assert _due(0, None, "angry") is None  # A new chat starts in its own pose.
     assert _due(1, "happy", "happy") is None
-    assert _due(1, "happy", "angry") == "a2"
-    assert _due(1, "happy", "shy") == "b"
+    assert _due(1, "happy", "angry") is None  # Changing on every reply looks like hopping.
+    assert _due(2, "happy", "happy") is None
+    assert _due(2, "happy", "angry") == "a2"
+    assert _due(2, "happy", "shy") == "b"
     assert _due(3, "happy", "happy") == "a2"
-    assert _due(1, "happy", "angry", face="惊讶轻语") == "b"  # Never at the cost of the expression.
-    assert _due(1, "happy", "shy", current="b") != "bh"  # Loose hair must not come and go.
+    assert _due(2, "happy", "angry", face="惊讶轻语") == "b"  # Never at the cost of the expression.
+    assert _due(2, "happy", "shy", current="b") != "bh"  # Loose hair must not come and go.
     assert due_pose(None, None, emotion="shy", face=None) is None
     assert due_pose(MENU, "a", emotion="shy", face=None) is None
 
@@ -80,7 +82,7 @@ async def _staged(lines, rest, field="pose"):
 
 
 async def test_a_reply_changes_pose_once_and_the_models_choice_wins():
-    rest = {"turns": 1, "emotion": "happy"}
+    rest = {"turns": 2, "emotion": "happy"}
     assert await _staged([("happy", {}), ("angry", {}), ("shy", {})], rest) == [None, "a2", None]
     assert await _staged([("happy", {"pose": "b"}), ("angry", {})], rest) == ["b", None]
     # A model that repeats the current pose on every line is standing still too.
