@@ -187,6 +187,7 @@ class ChatService:
         active_prof: Any | None = None,
         session: Any | None = None,
         outfit: str | None = None,
+        utc_offset_minutes: int | None = None,
     ) -> tuple[BaseLLMAdapter, str, str, list[ChatMessage]]:
         """Resolves active LLM adapter, model name, provider ID, and prepared chat messages."""
         db_settings: Any | None = None
@@ -213,6 +214,7 @@ class ChatService:
             db_settings=db_settings,
             # A longer prompt is cheap for a cloud model, but keeps a local one thinking before each reply.
             recall_earlier=not is_local_or_lan_url(str(getattr(adapter, "base_url", "") or "")),
+            utc_offset_minutes=utc_offset_minutes,
         )
         return adapter, model_name, actual_provider_id, messages
 
@@ -274,6 +276,7 @@ class ChatService:
         outfit: str | None = None,
         db_settings: Any | None = None,
         recall_earlier: bool = False,
+        utc_offset_minutes: int | None = None,
     ) -> list[ChatMessage]:
         """
         Constructs system prompt and conversation history messages for LLM using SessionManager.
@@ -293,6 +296,7 @@ class ChatService:
             outfit=outfit,
             db_settings=db_settings,
             recall_earlier=recall_earlier,
+            utc_offset_minutes=utc_offset_minutes,
         )
 
     def _concat_wav_files(
@@ -408,6 +412,7 @@ class ChatService:
         retry_of_message_id: int | None = None,
         resend: bool = False,
         interrupt_voice_tail: bool = False,
+        utc_offset_minutes: int | None = None,
         _require_existing_session: bool = False,
         _on_voice_tail: Callable[[], None] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
@@ -469,6 +474,7 @@ class ChatService:
                         active_prof=active_prof,
                         session=sess_obj,
                         outfit=outfit,
+                        utc_offset_minutes=utc_offset_minutes,
                     )
 
             if existing_reply is not None:

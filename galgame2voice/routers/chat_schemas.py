@@ -54,6 +54,7 @@ class ChatRequest(BaseModel):
     retry_of_message_id: int | None = Field(default=None, ge=1, description="Original user message ID when resending a failed turn")
     resend: bool = Field(default=False, description="「重新发送」 of the last question, which may answer its unanswered row")
     interrupt_voice_tail: bool = Field(default=False, description="Interrupt a preceding turn on this session when only its tail voice remains")
+    utc_offset_minutes: int | None = Field(default=None, ge=-900, le=900, description="Player's local time minus UTC, in minutes")
 
     @field_validator("outfit", mode="before")
     @classmethod

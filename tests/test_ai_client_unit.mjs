@@ -86,7 +86,7 @@ test('streamChat builds request payload with settings, tts_options, and flags', 
   assert.deepEqual(body, {
     prompt: 'hello',
     session_id: 'sess-42',
-    stream: true,
+    stream: true, utc_offset_minutes: 0 - new Date().getTimezoneOffset(),
     retry_of_message_id: 7,
     voice_profile_id: 'vp-1',
     temperature: 0.7,

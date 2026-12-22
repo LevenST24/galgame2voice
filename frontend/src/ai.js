@@ -194,7 +194,8 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
     });
   };
 
-  const body = { prompt, session_id: sessionId, stream: true };
+  // 服务可能跑在 Docker 里，时区和玩家不一样；角色说「早上好」「晚安」要看玩家这边的时间。
+  const body = { prompt, session_id: sessionId, stream: true, utc_offset_minutes: 0 - new Date().getTimezoneOffset() };
   if (typeof retryOfMessageId === 'number' && Number.isSafeInteger(retryOfMessageId) && retryOfMessageId > 0) {
     body.retry_of_message_id = retryOfMessageId;
   }
