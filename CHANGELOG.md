@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 角色知道今天是什么日子：你说过的生日和纪念日，以及元旦、除夕、春节、情人节、中秋、平安夜、圣诞等节日，当天聊天时会自然地提到。只在当天刚开始聊的几句里提醒角色，不会一直祝贺；农历生日暂时不支持（`#1757`）。
 
 ## [3.18.0] - 2026-12-22
 ### Added
