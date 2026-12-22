@@ -9,7 +9,7 @@
 
 export const MAX_NOTICES_PER_TURN = 6;
 
-/** @typedef {{ kind: 'level_up' | 'milestone' | 'easter_egg' | 'story_event', badge: string, title: string }} StageNotice */
+/** @typedef {{ kind: 'level_up' | 'milestone' | 'easter_egg' | 'story_event' | 'place', badge: string, title: string }} StageNotice */
 
 /** @param {unknown} value */
 const text = (value) => (typeof value === 'string' ? value.trim() : '');

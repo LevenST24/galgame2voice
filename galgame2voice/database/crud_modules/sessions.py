@@ -541,11 +541,11 @@ async def get_recent_messages(
 async def list_recent_scene_lines(
     conn: aiosqlite.Connection, session_id: str, limit: int = 50
 ) -> list[list[dict[str, Any]]]:
-    """Lines of the latest assistant messages that mention a scene, newest message first."""
+    """Lines of the latest assistant messages that mention a scene or a place, newest message first."""
     cursor = await conn.execute(
         """
         SELECT lines_json FROM messages
-        WHERE session_id = ? AND role = 'assistant' AND lines_json LIKE '%"scene"%'
+        WHERE session_id = ? AND role = 'assistant' AND (lines_json LIKE '%"scene"%' OR lines_json LIKE '%"place"%')
         ORDER BY id DESC LIMIT ?;
         """,
         (session_id, limit),

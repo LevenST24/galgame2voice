@@ -12,6 +12,15 @@ logger = logging.getLogger("galgame2voice.services.chat_pipelines.acting_menu")
 ACT_FIELDS = ("face", "pose", "motion", "blush", "fx", "move", "scene")
 
 
+def match_scene_name(text: str, names: dict[str, str]) -> str | None:
+    """The scene key whose name is ``text``, or whose name it extends (游乐园门口 is 游乐园)."""
+    for key, name in names.items():
+        if name == text:
+            return key
+    inside = [(len(name), key) for key, name in names.items() if len(name) >= 2 and name in text]
+    return max(inside, key=lambda item: item[0])[1] if inside else None
+
+
 def _log_drop(character: str, line_index: int, field: str, value: Any, reason: str) -> None:
     logger.info(
         "Dropped act field %s for %s at line %d: %s (%s)",
@@ -129,7 +138,14 @@ def sanitize_act(
             _log_drop(character, line_index, "scene", val, "scene must be a string")
         else:
             candidate = val.strip()
-            if candidate in allowed_scenes:
+            other_scenes = menu.get("other_scenes") or {}
+            if allowed_scenes and not candidate.isascii():
+                # The work's own scene first, then another work's, else a place with no picture.
+                key = match_scene_name(candidate, menu.get("scene_names") or {}) or match_scene_name(
+                    candidate, other_scenes
+                )
+                clean["scene" if key else "place"] = key or candidate
+            elif candidate in allowed_scenes or candidate in other_scenes:
                 clean["scene"] = candidate
             elif "/" not in candidate:
                 suffix = f"/{candidate}"

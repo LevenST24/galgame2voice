@@ -179,7 +179,8 @@ def render_lines_contract(menu: dict | None) -> str:
         )
         parts.append(
             "scene 用来切换背景地点：你和玩家真的动身去别处时（例如玩家说去某个地方而你答应了），在出发或到达的那一句写一次；"
-            f"只是提到某处、你没答应或地点没变时不写。只能取：{scene_choices}。"
+            f"只是提到某处、你没答应或地点没变时不写。从这里选：{scene_choices}。"
+            "要去的地方不在上面时，scene 直接写中文地名，如 \"水族馆\"。"
         )
     parts.append(
         'choices 可省略，仅在剧情面临明显分支选择时附在 lines 外层，给 2~3 条简短玩家选项（如 ["答应一起去", "先问问原因"]），普通对话不要输出。'
@@ -239,6 +240,9 @@ def format_lines_turn(
         if not isinstance(line, dict):
             continue
         act = line.get("act")
+        if isinstance(act, dict) and act.get("place"):
+            # The model wrote the place name as its scene; show it its own format again.
+            act = {**{k: v for k, v in act.items() if k != "place"}, "scene": act["place"]}
         replayed.append({
             "zh": line.get("zh") or "",
             "ja": line.get("ja") or "",

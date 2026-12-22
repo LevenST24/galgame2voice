@@ -3185,6 +3185,22 @@ test('reopening a chat shows the place its story last went to, not the default',
   assert.equal(visibleBgUrl(h.app), '/bg/park_day.webp');
 });
 
+test('a place without a picture keeps the background and says so', async t => {
+  const h = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: '', advBgTime: 'day' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  await microtasks();
+  for (const load of h.loads.splice(0)) load.resolve();
+  h.start('turn_place');
+  h.line(0, { zh: '到水族馆了。', act: { place: '水族馆' } });
+  await microtasks();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp');
+  assert.deepEqual(h.app.stageNotice.current, { kind: 'place', badge: '水族馆', title: '还没有这里的背景图，画面先不变' });
+});
+
 test('manually pinned background and none mode always ignore act.scene', async t => {
   // 1. Manually pinned background
   const pinned = setup(t, {

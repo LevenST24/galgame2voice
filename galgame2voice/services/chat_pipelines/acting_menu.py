@@ -121,6 +121,15 @@ def attach_scenes_to_menu(
     return {**menu, "scenes": scene_ids, "scene_names": scene_names}
 
 
+def other_work_scenes(scenes: Iterable[Any], own: Iterable[str]) -> dict[str, str]:
+    """Other works' places a character may be shown at. Someone's private room is not borrowed."""
+    own_keys = set(own)
+    return {
+        scene.key: scene.name for scene in scenes
+        if scene.key not in own_keys and not scene.name.endswith(("房间", "的家"))
+    }
+
+
 def build_acting_menu(
     portrait: dict | None,
     outfit: str | None = None,
@@ -272,4 +281,4 @@ def build_acting_menu(
     return attach_scenes_to_menu(menu, scenes)
 
 
-__all__ = ["ACT_FIELDS", "SCENE_LIMIT", "_log_drop", "attach_scenes_to_menu", "build_acting_menu", "get_recent_pose", "sanitize_act"]
+__all__ = ["ACT_FIELDS", "SCENE_LIMIT", "_log_drop", "attach_scenes_to_menu", "build_acting_menu", "other_work_scenes", "get_recent_pose", "sanitize_act"]

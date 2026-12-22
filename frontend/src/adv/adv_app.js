@@ -364,8 +364,7 @@ export function mountAdv(dom, deps) {
     documentObj: doc,
   });
 
-  // Never during a turn: its later lines may already be stored but not spoken yet.
-  const restoreStoryScene = () => { if (!turnId && !currentLine) bgController?.restoreStoryScene(); };
+  const restoreStoryScene = () => { if (!turnId && !currentLine) bgController?.restoreStoryScene(); }; // a turn's stored lines may be unspoken
   bgController = createBackgroundController({
     layer: stage.background,
     overlay: stage.overlay,
@@ -380,6 +379,7 @@ export function mountAdv(dom, deps) {
     getMessages: () => deps.getSession()?.messages,
     onSettingsSaved: () => update(),
     onListLoaded: () => restoreStoryScene(),
+    onMissingPlace: place => stageNotice.enqueue([{ kind: 'place', badge: place, title: '还没有这里的背景图，画面先不变' }]),
     onBeforeOpenPanel: () => {
       closeDrawer();
       closeLog();

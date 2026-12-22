@@ -136,10 +136,11 @@ async def publish_line(
         )
         if "pose" in line["act"]:
             run.current_pose = line["act"]["pose"]
-        scene = line["act"].get("scene")
+        scene = line["act"].get("scene") or line["act"].get("place")
         if isinstance(scene, str) and scene:
             if scene == run.current_scene:
                 line["act"].pop("scene", None)
+                line["act"].pop("place", None)
             else:
                 run.current_scene = scene
     run.lines.append(line)
