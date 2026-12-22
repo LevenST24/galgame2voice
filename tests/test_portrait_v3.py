@@ -284,6 +284,17 @@ def test_v3_menu_intersects_labels_and_preserves_per_look_choices(tmp_path):
     assert sanitize_act({"face": "微笑"}, menu, line_index=0, character="测试", current_pose="a") == {"face": "微笑"}
 
 
+def test_v3_menu_offers_poses_that_look_the_same_only_once(tmp_path):
+    root, data = make_valid_v3(tmp_path)
+    data["poses"]["a9"] = {**data["poses"]["a"], "name": "站姿9"}
+    data["looks"]["a9/uniform"] = {**data["looks"]["a/uniform"], "pose": "a9"}
+    normalized = _normalize_v3(root, data)
+    assert build_acting_menu(normalized, "uniform")["poses"] == ["a", "b"]
+    normalized["default_pose"] = "a9"
+    menu = build_acting_menu(normalized, "uniform")
+    assert menu["poses"] == ["b", "a9"] and menu["default_pose"] == "a9"
+
+
 @pytest.fixture
 def v3_character_pack(tmp_path, monkeypatch):
     root, data = make_valid_v3(tmp_path)
