@@ -94,6 +94,7 @@ export class ProviderSettingsController {
     this.activeCheck = null;
     this.providerTestInitialHtml = dom.gProviderTest?.innerHTML || '<svg class="icon" style="width:14px;height:14px;vertical-align:-2px;"><use href="#i-activity"></use></svg><span>测试连通性</span>';
     this.disposed = false;
+    this.advancedFor = null;
     this.cleanups = [];
 
     this._bindEvents();
@@ -217,7 +218,13 @@ export class ProviderSettingsController {
     }
   }
 
+  /** The address, model name and reasoning fields sit in a folded section: open it when one of them needs attention. */
+  _revealAdvanced() {
+    if (this.dom.gProviderAdvanced) this.dom.gProviderAdvanced.open = true;
+  }
+
   _promptEnablePrivateEndpoints() {
+    this._revealAdvanced();
     if (this.dom.gProviderTestResult) this.dom.gProviderTestResult.className = 'test-result-box test-result-error';
     if (this.dom.gTestResultTitle) this.dom.gTestResultTitle.textContent = '尚未开启本机 / 局域网连接权限';
     if (this.dom.gTestResultLatency) this.dom.gTestResultLatency.textContent = '未发送';
@@ -382,6 +389,11 @@ export class ProviderSettingsController {
     // 4. Base URL 填充与一键恢复默认
     const defaultUrl = capabilities.default_base_url || (isCustom ? 'http://127.0.0.1:11434/v1' : 'https://api.openai.com/v1');
     const currentUrl = stored?.api_base_url || defaultUrl;
+    // A listed service only needs its key; the rest stays folded unless it was changed or is a custom endpoint.
+    if (this.dom.gProviderAdvanced && this.advancedFor !== realId) {
+      this.advancedFor = realId;
+      this.dom.gProviderAdvanced.open = isCustom || currentUrl !== defaultUrl;
+    }
     fill('gBaseUrl', el => { el.value = currentUrl; el.placeholder = defaultUrl; });
     if (this.dom.gBtnResetBaseUrl) {
       this.dom.gBtnResetBaseUrl.textContent = '重置为默认';
@@ -628,9 +640,14 @@ export class ProviderSettingsController {
     }
   }
 
-  async handleProviderTest() {
-    if (this.disposed || !this.dom.gProviderTest || !this.dom.gProvider) return;
-    if (this.coordinator.isConnectionPreferencePending && this.coordinator.isConnectionPreferencePending()) return;
+  /**
+   * @param {{ afterSave?: boolean }} [options] afterSave: a model name the service does not list stays usable,
+   *   because many relays return an incomplete list or none.
+   * @returns {Promise<boolean>} whether the service answered and nothing contradicts the settings.
+   */
+  async handleProviderTest({ afterSave = false } = {}) {
+    if (this.disposed || !this.dom.gProviderTest || !this.dom.gProvider) return false;
+    if (this.coordinator.isConnectionPreferencePending && this.coordinator.isConnectionPreferencePending()) return false;
 
     this.invalidateActiveProviderTest();
     const rawPid = this.dom.gProvider.value;
@@ -644,10 +661,11 @@ export class ProviderSettingsController {
       if (this.dom.gTestResultTitle) this.dom.gTestResultTitle.textContent = '请先填写接口地址';
       if (this.dom.gTestResultLatency) this.dom.gTestResultLatency.textContent = '未发送';
       if (this.dom.gTestResultBody) this.dom.gTestResultBody.textContent = guidance;
+      this._revealAdvanced();
       this.dom.gBaseUrl.scrollIntoView?.({ block: 'nearest' });
       this.dom.gBaseUrl.focus?.();
       showToast(guidance, 'warning');
-      return;
+      return false;
     }
     if (
       pid === 'custom' &&
@@ -657,7 +675,7 @@ export class ProviderSettingsController {
     ) {
       this._promptEnablePrivateEndpoints();
       showToast('请先勾选「允许连接本机或局域网的模型服务」后再测试连接', 'warning');
-      return;
+      return false;
     }
 
     const revision = ++this.providerTestRevision;
@@ -702,20 +720,24 @@ export class ProviderSettingsController {
     try {
       const data = await testProviderConnection(payload, { signal: controller.signal });
       if (!controller.signal.aborted) {
-        this._settleActiveCheck(revision,
-          data.success && describeProviderModelCheck(chatModel, data.models).ok ? 'ok' : 'failed');
+        const named = data.success && describeProviderModelCheck(chatModel, data.models).ok;
+        this._settleActiveCheck(revision, named ? 'ok' : data.success && afterSave ? null : 'failed');
       }
 
-      if (!this.isProviderTestCurrent(revision, snapshot)) return;
+      if (!this.isProviderTestCurrent(revision, snapshot)) return false;
 
       if (this.dom.gProviderTestResult) this.dom.gProviderTestResult.classList.remove('hidden');
 
       if (data.success) {
         const lat = Math.round(data.latency_ms || 0);
         const checked = describeProviderModelCheck(chatModel, data.models);
+        const unlisted = afterSave && !data.models?.length;
+        if (!checked.ok) this._revealAdvanced();
         showToast(
-          checked.ok ? `连通性测试成功（耗时 ${lat} ms）` : `连通性测试未通过: ${checked.title}`,
-          checked.ok ? 'success' : 'error',
+          checked.ok ? `连通性测试成功（耗时 ${lat} ms）`
+            : unlisted ? `已连上模型服务，但它没有提供模型列表，发一句话就能确认「${chatModel}」能不能用。`
+              : `连通性测试未通过: ${checked.title}`,
+          checked.ok ? 'success' : unlisted ? 'info' : 'error',
         );
         if (this.dom.gProviderTestResult) {
           this.dom.gProviderTestResult.className = checked.ok
@@ -727,7 +749,10 @@ export class ProviderSettingsController {
           this.dom.gTestResultLatency.textContent = checked.ok ? `耗时 ${lat}ms` : '失败';
         }
         if (this.dom.gTestResultBody) this.dom.gTestResultBody.textContent = checked.body;
+        return checked.ok || unlisted;
       } else {
+        if ([400, 404, 405].includes(data.status_code)
+          || /BASE_URL|PRIVATE_ENDPOINT|MODEL|NOT_FOUND/.test(data.diagnostic_code || '')) this._revealAdvanced();
         const diag = formatProviderDiagnostic(data);
         showToast(`连通性测试未通过: ${diag.title}`, 'error');
         if (this.dom.gProviderTestResult) {
@@ -739,10 +764,10 @@ export class ProviderSettingsController {
       }
     } catch (e) {
       if (e.name === 'AbortError' || controller.signal.aborted) {
-        return;
+        return false;
       }
       this._settleActiveCheck(revision, 'failed');
-      if (!this.isProviderTestCurrent(revision, snapshot)) return;
+      if (!this.isProviderTestCurrent(revision, snapshot)) return false;
       showToast(`测试请求异常: ${e.message || e}`, 'error');
       if (this.dom.gProviderTestResult) {
         this.dom.gProviderTestResult.className = 'test-result-box test-result-error';
@@ -753,6 +778,7 @@ export class ProviderSettingsController {
       }
     } finally {
       if (revision === this.providerTestRevision && !this.disposed) {
+        if (this.dom.gProviderTestResult?.classList?.contains('hidden') === false) this.dom.gProviderTestResult.scrollIntoView?.({ block: 'nearest' });
         if (this.providerTestController === controller) this.providerTestController = null;
         if (this.dom.gProviderTest) {
           this.dom.gProviderTest.disabled = false;
@@ -760,10 +786,15 @@ export class ProviderSettingsController {
         }
       }
     }
+    return false;
   }
 
+  /** Saves, then tests what was saved, so a wrong key shows here instead of in the first chat message. */
   async handleActivateProvider() {
-    return this.saveAndActivateProvider();
+    const saved = await this.saveAndActivateProvider();
+    if (!saved || this.disposed || this.providerDirty) return saved;
+    if (await this.handleProviderTest({ afterSave: true })) this.coordinator.onModelReady?.();
+    return saved;
   }
 
   async saveAndActivateProvider() {
@@ -789,6 +820,7 @@ export class ProviderSettingsController {
       const reasoningEffort = this.dom.gReasoningEffort ? this.dom.gReasoningEffort.value : null;
       const customName = this.dom.gCustomName ? this.dom.gCustomName.value.trim() : '';
 
+      if (!baseUrl || !chatModel) this._revealAdvanced();
       if (!baseUrl) {
         throw new Error('请填写接口地址');
       }
