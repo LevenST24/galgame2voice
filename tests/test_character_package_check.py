@@ -719,10 +719,10 @@ def test_profile_weights_inside_pack_relative_and_absolute_and_empty_file(
 def test_profile_weights_outside_pack_and_symlink_junction_escape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path / "app"))
     get_settings.cache_clear()
     try:
-        chars_dir = tmp_path / "characters"
+        chars_dir = tmp_path / "app" / "characters"
         secret_dir = tmp_path / "secret_host_weights"
         secret_dir.mkdir(parents=True, exist_ok=True)
         ext_gpt = secret_dir / "amane.ckpt"

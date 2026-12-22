@@ -482,13 +482,13 @@ async def test_export_strips_host_paths_normalizes_case_and_include_assets_false
             manifest_text = zf.read("manifest.json").decode("utf-8")
             assert "secret" not in manifest_text
             manifest = json.loads(manifest_text)
-            assert "gpt_weights" not in manifest
+            # The character still speaks with the file in the pack, so that one is shipped.
+            assert manifest["gpt_weights"] == "gpt.ckpt" and "gpt.ckpt" in names
             assert manifest.get("portrait") == {}
             assert manifest["emotions"]["gentle"]["audio"] == "refs/gentle.wav"
 
         check = (await client.get(f"/api/characters/{cid}/check")).json()
         assert check["errors"] == 0, check
-        assert "weight_outside_pack" in {i["code"] for i in check["issues"] if i["severity"] == "warning"}
 
         # 2. include_assets=false: skips resource existence checks and strips all asset refs cleanly
         r_meta = await client.get(f"/api/characters/{cid}/export", params={"include_assets": "false"})
@@ -705,10 +705,76 @@ async def test_export_import_roundtrip_with_profile_only_in_pack_weights(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("manifest_weights", [False, True])
+async def test_full_export_carries_the_weights_the_character_speaks_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_weights: bool
+) -> None:
+    """Weights chosen in the settings page stay in the engine folder; a full pack still has to speak after import."""
+    root = tmp_path / "env"
+    root.mkdir()
+    app = await _bootstrap_env(root, monkeypatch)
+    pack_dir = _create_manifest_unweighted_pack(
+        root / "characters", "own_voice", char_id="own_voice", name="自选权重角色", with_weights_files=manifest_weights,
+    )
+    if manifest_weights:
+        manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+        old = {key: next(pack_dir.rglob(f"*{suffix}")).relative_to(pack_dir).as_posix()
+               for key, suffix in (("gpt_weights", ".ckpt"), ("sovits_weights", ".pth"))}
+        (pack_dir / "manifest.json").write_text(json.dumps({**manifest, **old}, ensure_ascii=False), encoding="utf-8")
+    models = root / "data" / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    (models / "mine.ckpt").write_bytes(b"G" * 256)
+    (models / "mine.pth").write_bytes(b"S" * 256)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        cid = await _rescan_and_get_id(client, "自选权重角色")
+        put = await client.put(f"/api/voice/profiles/{cid}", json={
+            "gpt_weights_path": str(models / "mine.ckpt"), "sovits_weights_path": str(models / "mine.pth"),
+        })
+        assert put.status_code == 200, put.text
+        check = (await client.get(f"/api/characters/{cid}/check")).json()
+        assert check["ok"] is True
+        assert [i["path"] for i in check["issues"] if i["code"] == "weight_bundled"] == ["mine.ckpt", "mine.pth"]
+        full = await client.get(f"/api/characters/{cid}/export")
+        light = await client.get(f"/api/characters/{cid}/export", params={"include_weights": "false"})
+
+    with zipfile.ZipFile(io.BytesIO(full.content)) as zf:
+        exported = json.loads(zf.read("manifest.json"))
+        assert (exported["gpt_weights"], exported["sovits_weights"]) == ("weights/mine.ckpt", "weights/mine.pth")
+        assert zf.read("weights/mine.ckpt") == b"G" * 256
+        weights = [n for n in zf.namelist() if n.endswith((".ckpt", ".pth"))]
+        assert sorted(weights) == ["weights/mine.ckpt", "weights/mine.pth"], "replaced weights only add size"
+        assert exported.get("weights_included") is not False
+    with zipfile.ZipFile(io.BytesIO(light.content)) as zf:
+        assert not [n for n in zf.namelist() if n.endswith((".ckpt", ".pth"))]
+
+
+def test_full_export_never_copies_other_files_named_as_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pack from someone else can name any path on this computer; only model files in model folders are shared."""
+    from types import SimpleNamespace
+
+    from galgame2voice.config import get_settings
+    from galgame2voice.services.character_package_manifest import resolve_pack_weight
+
+    app_root = tmp_path / "app"
+    pack = app_root / "characters" / "p"
+    pack.mkdir(parents=True)
+    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(app_root))
+    get_settings.cache_clear()
+    try:
+        for target in (app_root / "data.db", app_root / "empty.ckpt", tmp_path / "private.ckpt", app_root / "voice.pth"):
+            target.write_bytes(b"" if target.name.startswith("empty") else b"x")
+            profile = SimpleNamespace(gpt_weights_path=str(target), sovits_weights_path="")
+            assert resolve_pack_weight("gpt_weights", {}, profile, pack).status == "outside_pack", target
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_export_with_outside_and_missing_profile_weights_never_leaks_host_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Outside-pack and missing in-pack profile weights are omitted from exported zip manifest."""
+    """Copied-in weights are named without their folder; missing in-pack ones are omitted from the manifest."""
     root = tmp_path / "env"
     root.mkdir()
     app = await _bootstrap_env(root, monkeypatch)
@@ -740,7 +806,7 @@ async def test_export_with_outside_and_missing_profile_weights_never_leaks_host_
         chk = (await client.get(f"/api/characters/{cid}/check")).json()
         assert chk["ok"] is True
         assert chk["errors"] == 0
-        assert "weight_outside_pack" in {i["code"] for i in chk["issues"] if i["severity"] == "warning"}
+        assert "weight_bundled" in {i["code"] for i in chk["issues"] if i["severity"] == "warning"}
         assert "host_secret_weights" not in json.dumps(chk, ensure_ascii=False)
 
         exp_resp = await client.get(f"/api/characters/{cid}/export")
@@ -749,8 +815,7 @@ async def test_export_with_outside_and_missing_profile_weights_never_leaks_host_
             manifest_text = zf.read("manifest.json").decode("utf-8")
             behavior_text = zf.read("behavior.json").decode("utf-8")
             manifest = json.loads(manifest_text)
-            assert "gpt_weights" not in manifest
-            assert "sovits_weights" not in manifest
+            assert (manifest["gpt_weights"], manifest["sovits_weights"]) == ("weights/amane.ckpt", "weights/amane.pth")
             for content_text in (manifest_text, behavior_text):
                 assert "host_secret_weights" not in content_text
                 assert str(tmp_path) not in content_text

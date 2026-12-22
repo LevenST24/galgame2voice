@@ -255,7 +255,16 @@ def _check_weights(
             continue
 
         filename = item.display_name or _display_filename(item.raw_value or "")
-        if item.status == "outside_pack":
+        if item.status == "bundled":
+            size_mb = max(1, round(item.resolved_file.stat().st_size / (1024 * 1024))) if item.resolved_file else 1
+            _add(
+                issues,
+                "warning",
+                "weight_bundled",
+                f"导出时会带上正在使用的 {label}「{filename}」（约 {size_mb} MB），对方导入后就能出声。不想分享声音，请勾选「轻量包」。",
+                filename,
+            )
+        elif item.status == "outside_pack":
             _add(
                 issues,
                 "warning",
@@ -535,11 +544,8 @@ def _check_tree_and_export_limits(
     asset_entries: list[tuple[str, Path, int]] = []
     if include_assets and pack_root is not None:
         try:
-            excluded_files = None if include_weights else cpe._resolve_manifest_weight_files(existing_manifest, pack_root)
-            asset_entries = cpe._collect_pack_assets(
-                pack_root,
-                include_weights=include_weights,
-                excluded_files=excluded_files,
+            asset_entries = cpe._collect_export_assets(
+                pack_root, existing_manifest, profile, include_weights=include_weights
             )
         except cpe.CharacterExportUnsafePackError as exc:
             msg = str(exc)
