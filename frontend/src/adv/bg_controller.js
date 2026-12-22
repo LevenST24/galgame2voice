@@ -15,6 +15,7 @@ import {
   BUILTIN_SHIORI_WORK,
   BUILTIN_SHIORI_WORK_ENTRY,
 } from './shiori_chat.js';
+import { createTravelCurtain } from './transitions.js';
 import { requestJson } from '../request.js';
 
 /**
@@ -98,8 +99,10 @@ export function createBackgroundController({
 
   // The day part is wall-clock time, so the view keeps its own 60 s re-check
   // outside the player's timer set instead of the injected clock.
+  const curtain = createTravelCurtain(layer?.parentNode, doc);
   const view = createBackgroundView({
     layer,
+    curtain,
     matchMedia,
     ImageClass,
     // An image that will not load may only have an expired signed URL.
@@ -176,7 +179,7 @@ export function createBackgroundController({
     view.setSelection(next, options);
   }
 
-  function applyLineScene(line) {
+  function applyLineScene(line, { skipping = false } = {}) {
     if (demoMode) return;
     const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
     const place = typeof line?.act?.place === 'string' ? line.act.place.trim() : '';
@@ -196,7 +199,7 @@ export function createBackgroundController({
     if (!sceneKey) return;
     pendingSceneBackground = null;
     activeSceneBackground = sceneKey;
-    syncBackground();
+    syncBackground({ travel: !skipping });
   }
 
   const panel = createBgPanel(overlay, {
@@ -340,6 +343,7 @@ export function createBackgroundController({
     doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
     panel.destroy();
     view.destroy();
+    curtain.destroy();
   }
 
   return {

@@ -123,8 +123,9 @@ export function normalizeBackgroundSelection(value) {
  * @param {(query: string) => any} [options.matchMedia]
  * @param {any} [options.ImageClass]
  * @param {Document} [options.documentObj]
+ * @param {{ usable: boolean, travel: (swap: () => void) => any }} [options.curtain] covers the stage while the story moves elsewhere
  * @param {() => void} [options.onLoadFailed] called when an artwork image fails to load
- * @returns {{ setList: (list: any[]) => void, setSelection: (s: { id?: string, time?: string }, options?: { keepOnError?: boolean }) => void, destroy: () => void }}
+ * @returns {{ setList: (list: any[]) => void, setSelection: (s: { id?: string, time?: string }, options?: { keepOnError?: boolean, travel?: boolean }) => void, destroy: () => void }}
  */
 export function createBackgroundView({
   layer,
@@ -134,6 +135,7 @@ export function createBackgroundView({
   matchMedia = query => globalThis.matchMedia?.(query),
   ImageClass = globalThis.Image,
   documentObj,
+  curtain,
   onLoadFailed,
 } = {}) {
   const doc = documentObj || layer?.ownerDocument || globalThis.document;
@@ -225,7 +227,7 @@ export function createBackgroundView({
     shownUrl = null;
   }
 
-  function show(url) {
+  function show(url, travel) {
     const token = ++request;
     pendingUrl = url;
     const backIndex = front === 0 ? 1 : 0;
@@ -236,14 +238,19 @@ export function createBackgroundView({
     const settle = ok => {
       // A newer selection owns the buffers; an aborted decode must not touch them.
       if (destroyed || token !== request) return;
-      pendingUrl = null;
       if (!ok) {
+        pendingUrl = null;
         release(incoming);
         if (!keepOnError) showSky();
         onLoadFailed?.();
         return;
       }
-      const instant = reducedMotion();
+      if (travel && curtain?.usable && !reducedMotion()) curtain.travel(() => commit(true));
+      else commit(reducedMotion());
+    };
+    const commit = instant => {
+      if (destroyed || token !== request) return;
+      pendingUrl = null;
       incoming.classList.toggle('is-instant', instant);
       layer?.appendChild(incoming);
       incoming.classList.remove('is-hidden');
@@ -265,7 +272,7 @@ export function createBackgroundView({
     }
   }
 
-  function render() {
+  function render(travel = false) {
     if (destroyed) return;
     preloadVariants();
     sky.dataset.time = part();
@@ -282,7 +289,7 @@ export function createBackgroundView({
       }
       return;
     }
-    if (found.url !== pendingUrl) show(found.url);
+    if (found.url !== pendingUrl) show(found.url, travel);
   }
 
   function schedule() {
@@ -307,11 +314,11 @@ export function createBackgroundView({
       backgrounds = next;
       render();
     },
-    setSelection(value, { keepOnError: keep = true } = {}) {
+    setSelection(value, { keepOnError: keep = true, travel = false } = {}) {
       selection = normalizeBackgroundSelection(value);
       if (!keep) keepOnError = false;
       schedule();
-      render();
+      render(travel);
     },
     destroy() {
       if (destroyed) return;
