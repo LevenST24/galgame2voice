@@ -154,9 +154,10 @@ def run_layout_browser(command, reset=None, done=None):
         else:
             # Under load the virtual-time budget can run out while Chrome is still on about:blank:
             # CI's blank screenshots are about 6 KB, the size of an about:blank capture, and the
-            # dump has no result node. Retry such a dump once with a fresh profile.
+            # dump has no result node. A page whose script had not finished has an empty one.
+            # Retry such a dump once with a fresh profile.
             blank = (result.returncode == 0 and any(item.startswith("--virtual-time-budget=") for item in command)
-                     and not re.search(rb'<pre id="[^"]*result"', result.stdout))
+                     and not re.search(rb'<pre id="[^"]*result"[^>]*>[^<]', result.stdout))
             unposted = done is not None and not done()
             if retried or not (blank or unposted):
                 return result
@@ -294,12 +295,14 @@ def test_make_layout_server_retries_exclusive_port_permission_error(monkeypatch)
 
 
 BLANK_DUMP = b"<html><head></head><body></body></html>"
+UNFINISHED_DUMP = b'<pre id="engine-result" hidden=""></pre>'
 RESULT_DUMP = b'<pre id="engine-result">{}</pre>'
 
 
 @pytest.mark.parametrize("dumps,launches", [
     ([RESULT_DUMP], 1),
     ([BLANK_DUMP, RESULT_DUMP], 2),
+    ([UNFINISHED_DUMP, RESULT_DUMP], 2),
     ([BLANK_DUMP, BLANK_DUMP, RESULT_DUMP], 2),
 ])
 def test_run_layout_browser_retries_a_blank_virtual_time_dump_once(monkeypatch, dumps, launches):
