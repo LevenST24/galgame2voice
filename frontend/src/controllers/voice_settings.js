@@ -24,6 +24,7 @@ import {
 } from './character_import_ui.js';
 import { createVoiceWeights } from './voice_weights.js';
 import { createVoiceAudition } from './voice_audition.js';
+import { createVoiceExport } from './voice_export.js';
 import { createCharacterMaker } from './character_maker.js';
 
 export { FIRST_USE_VOICE_HINT, askOwnVoiceSameName, formatRedeemProgress };
@@ -48,6 +49,8 @@ let _ttsSpeedResetSnapped = null;
 let _disposers = [];
 /** @type {ReturnType<typeof createVoiceAudition> | null} */
 let audition = null;
+/** @type {ReturnType<typeof createVoiceExport> | null} */
+let packExport = null;
 /** @type {ReturnType<typeof createCharacterMaker> | null} */
 let maker = null;
 
@@ -70,7 +73,7 @@ const shared = {
   populateScanOptions: () => custom.populateScanOptions(),
   syncCustomVoiceBox: () => custom.syncCustomVoiceBox(),
   syncVoiceDeleteButton: () => custom.syncVoiceDeleteButton(),
-  syncVoiceWeights: () => weights.sync(),
+  syncVoiceWeights: () => { weights.sync(); packExport?.sync(); },
   onVoiceCatalogRefreshed: () => { void audition?.onCharacterChange(getSelectedAuditionCharacterId(), { force: true }); },
 };
 
@@ -394,6 +397,8 @@ export function disposeVoiceSettings() {
   for (const off of _disposers.splice(0)) off();
   audition?.dispose();
   audition = null;
+  packExport?.dispose();
+  packExport = null;
   maker?.dispose();
   maker = null;
   importer.clearDropOverlay();
@@ -474,6 +479,16 @@ export function initVoiceSettings(dom, callbacks = {}) {
       toggleBtn: dom.sVoiceAudition,
       panel: dom.sVoiceAuditionPanel,
       getCharacterId: getSelectedAuditionCharacterId,
+      requestJson,
+      showToast,
+    });
+  }
+  const exportPanel = dom.sVoiceExport?.ownerDocument?.getElementById?.('sVoiceExportPanel');
+  if (exportPanel) {
+    packExport = createVoiceExport({
+      toggleBtn: dom.sVoiceExport,
+      panel: exportPanel,
+      getProfile: () => catalog.getVoiceProfiles().find((p) => Number(p.id) === getSelectedAuditionCharacterId()),
       requestJson,
       showToast,
     });
