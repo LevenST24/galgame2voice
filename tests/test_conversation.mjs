@@ -203,7 +203,7 @@ test('normal turn emits in order, sends the same payload, and saves before unloc
   assert.equal(request.options.method, 'POST');
   assert.deepEqual(request.options.headers, { 'Content-Type': 'application/json' });
   assert.deepEqual(JSON.parse(request.options.body), {
-    prompt: '你好', session_id: 's', stream: true, voice_profile_id: 3,
+    prompt: '你好', session_id: 's', stream: true, utc_offset_minutes: 0 - new Date().getTimezoneOffset(), voice_profile_id: 3,
     temperature: 0.7, reply_format: 'lines', preset: 'balanced',
   });
   await request.event('text', { delta_chinese: '你好' });

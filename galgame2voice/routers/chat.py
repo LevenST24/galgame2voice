@@ -159,6 +159,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         retry_of_message_id=req.retry_of_message_id,
         resend=req.resend,
         interrupt_voice_tail=req.interrupt_voice_tail,
+        utc_offset_minutes=req.utc_offset_minutes,
     )
 
     return ChatStreamingResponse(

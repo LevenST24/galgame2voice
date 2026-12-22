@@ -26,6 +26,7 @@ from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_m
 from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
+from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -531,6 +532,7 @@ async def build_chat_context(
     db_settings: Any | None = None,
     scene_id: str | None = None,
     recall_earlier: bool = False,
+    utc_offset_minutes: int | None = None,
 ) -> BuiltContext:
     """
     Builds the complete message history and prompt context for LLM execution:
@@ -680,6 +682,7 @@ async def build_chat_context(
     if menu is not None and len(menu.get("poses") or ()) >= 2:
         menu = {**menu, "pose_rest": pose_rest(history)}
     hints = [
+        await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
         build_emotion_continuity_hint(raw_messages),
         format_move_hint(proposal) if proposal else None,

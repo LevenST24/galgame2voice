@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 角色现在知道你那边几点、星期几，也知道你隔了多久才来：半夜不会再说早安，隔几天再聊会自然地提到好久不见。间隔不到 4 小时不会提。你把背景固定成白天、傍晚或夜晚时，按画面里的时间来；剧情里说好了别的时间，也以剧情为准（`#1742`）。
 
 ## [3.16.0] - 2026-12-22
 ### Fixed
