@@ -26,6 +26,7 @@ from galgame2voice.services.chat_pipelines.acting_menu import attach_scenes_to_m
 from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
+from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_block
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
@@ -662,6 +663,12 @@ async def build_chat_context(
                         turn_meta["pending_once_story_event"] = (user_id, profile_id, triggered_story.id)
         except Exception as exc:
             logger.warning("Failed to evaluate story events without memory service: %s", exc)
+
+    if recall_earlier and active_profile is not None:
+        last_chat = await build_last_chat_block(
+            conn, session_id, active_profile.id, char_name, session_manager.estimate_tokens, utc_offset_minutes
+        )
+        memory_block = "\n\n".join(filter(None, [memory_block, last_chat]))
 
     raw_messages = await session_manager.build_chat_messages(
         session_id=session_id,

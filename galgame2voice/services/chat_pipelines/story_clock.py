@@ -24,15 +24,15 @@ def _pinned_part(session: Any | None) -> str | None:
     return _PINNED_PARTS.get(chosen) if isinstance(chosen, str) else None
 
 
-def _describe_break(last: datetime, now: datetime) -> str:
+def describe_break(last: datetime, now: datetime) -> str:
+    """How long ago ``last`` was, in words; empty for a break too short to mention."""
+    last = last.astimezone(now.tzinfo)
     days = (now.date() - last.date()).days
     if now - last < _SHORT_BREAK:
         return ""
     if days <= 0:
-        ago = f"{int((now - last).total_seconds() // 3600)}个小时前"
-    else:
-        ago = {1: "昨天", 2: "前天"}.get(days, f"{days}天前")
-    return f"你们上一次说话是{ago}，这是玩家隔了一阵再来找你。"
+        return f"{int((now - last).total_seconds() // 3600)}个小时前"
+    return {1: "昨天", 2: "前天"}.get(days, f"{days}天前")
 
 
 def format_story_clock(now: datetime, last_said_at: datetime | None = None, pinned_part: str | None = None) -> str:
@@ -42,11 +42,21 @@ def format_story_clock(now: datetime, last_said_at: datetime | None = None, pinn
     else:
         part = next(name for end, name in _DAY_PARTS if now.hour < end)
         moment = f"{now.month}月{now.day}日，星期{_WEEKDAYS[now.weekday()]}，{part}{now.hour}点多。"
-    since = _describe_break(last_said_at.astimezone(now.tzinfo), now) if last_said_at else ""
+    ago = describe_break(last_said_at, now) if last_said_at else ""
+    since = f"你们上一次说话是{ago}，这是玩家隔了一阵再来找你。" if ago else ""
     return (
         f"【现在的时间】{moment}{since}"
         "问候和提到时间的话要对得上，不用特意报时；剧情里说好了别的时间时，以剧情为准。"
     )
+
+
+def parse_said_at(stored: Any) -> datetime | None:
+    """A message's saved time; the database keeps UTC without saying so."""
+    try:
+        said = datetime.fromisoformat(str(stored).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return said if said.tzinfo else said.replace(tzinfo=timezone.utc)
 
 
 async def _last_said_at(conn: aiosqlite.Connection, session_id: str, user_prompt: str) -> datetime | None:
@@ -58,11 +68,7 @@ async def _last_said_at(conn: aiosqlite.Connection, session_id: str, user_prompt
     # The question being answered is usually saved already; it is not the previous time they spoke.
     if rows and rows[0][0] == "user" and rows[0][1] == user_prompt:
         rows.pop(0)
-    try:
-        said = datetime.fromisoformat(str(rows[0][2]).replace("Z", "+00:00"))
-    except (IndexError, ValueError):
-        return None
-    return said if said.tzinfo else said.replace(tzinfo=timezone.utc)
+    return parse_said_at(rows[0][2]) if rows else None
 
 
 async def build_story_clock_hint(
