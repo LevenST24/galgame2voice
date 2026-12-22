@@ -21,8 +21,8 @@ from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
 from .acting_menu import sanitize_act
-from .pose_changes import due_pose
-from .scene_moves import follow_move
+from .pose_changes import cue_motion, due_pose
+from .scene_moves import reads_as
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .stream_finalizer import _StreamRun
@@ -123,34 +123,57 @@ async def emit_line_audio_locked(coordinator: Any, run: _StreamRun) -> None:
         run.next_line_audio_index += 1
 
 
-def _change_resting_pose(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
-    """Takes another pose, once per reply at most, when the model has kept the same one for too long."""
+def _settle_pose(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
+    """Changes a pose the model has kept for too long, and calms one it changes too often in a reply."""
     menu, act = coordinator.acting_menu, line["act"]
-    current = run.current_pose or (menu.get("default_pose") if isinstance(menu, dict) else None)
-    if act.get("pose", current) != current:
-        run.pose_changed = True
-    if run.pose_changed:
+    if not isinstance(menu, dict):
         return
-    pose = due_pose(menu, current, emotion=line.get("emotion"), face=act.get("face"))
-    if pose:
-        act["pose"] = pose
-        run.pose_changed = True
+    current = run.current_pose or menu.get("default_pose")
+    wanted, face = act.get("pose", current), act.get("face")
+    if wanted != current:
+        # Going straight back to the pose that was just left looks like a twitch.
+        restless = run.pose_changes >= MAX_POSE_CHANGES or wanted == run.pose_left
+        if restless and (not face or face in (menu.get("look_faces") or {}).get(current, ())):
+            del act["pose"]
+            return
+    elif not run.pose_changes:
+        wanted = due_pose(menu, current, emotion=line.get("emotion"), face=face) or current
+        if wanted != current:
+            act["pose"] = wanted
+    if wanted != current:
+        run.pose_changes += 1
+        run.pose_left = current
+
+
+def _add_motion(run: _StreamRun, line: dict[str, Any]) -> None:
+    """One small motion per reply that the words themselves ask for, if the model wrote none."""
+    if not run.motion_used and not line["act"].get("motion"):
+        motion = cue_motion(line.get("zh") or "", line.get("emotion"))
+        if motion:
+            line["act"]["motion"] = motion
+    run.motion_used = run.motion_used or bool(line["act"].get("motion"))
 
 
 def _follow_player_move(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
     """Moves the background on the line that agrees to the player's proposal, if the model wrote no scene."""
     menu = coordinator.acting_menu
     proposal = menu.get("move_proposal") if isinstance(menu, dict) else None
-    if not proposal or run.current_scene is not None:
+    if not proposal or (run.current_scene is not None and not run.move_added):
         return
-    act = line["act"]
-    if (act.get("scene") or act.get("place") or menu["current_scene"]) != menu["current_scene"]:
+    act, before = line["act"], menu["current_scene"]
+    if (act.get("scene") or act.get("place") or before) != before:
         return  # The model is already going somewhere.
-    moves, run.move_agreed = follow_move(proposal, line.get("zh") or "", agreed=run.move_agreed)
-    if moves:
+    reading = reads_as(proposal, line.get("zh") or "")
+    if run.move_added:
+        # 「好啊。」 moved the stage, but 「不过今天不行」 follows: go back.
+        if reading == "stay" and before:
+            act["scene" if before in (*menu["scenes"], *(menu.get("other_scenes") or ())) else "place"] = before
+            run.move_added = False
+    elif reading == "go":
         act.pop("scene", None)
         act.pop("place", None)
         act.update({key: proposal[key] for key in ("scene", "place") if key in proposal})
+        run.move_added = True
 
 
 async def publish_line(
@@ -168,7 +191,9 @@ async def publish_line(
             character=coordinator.character_name,
             current_pose=run.current_pose,
         )
-        _change_resting_pose(coordinator, run, line)
+        _settle_pose(coordinator, run, line)
+        if coordinator.acting_menu is not None:
+            _add_motion(run, line)
         if "pose" in line["act"]:
             run.current_pose = line["act"]["pose"]
         _follow_player_move(coordinator, run, line)
@@ -250,12 +275,17 @@ async def adopt_reply_generation(run: _StreamRun, *, has_reply: bool = False) ->
         run.next_line_audio_index = 0
         run.current_pose = run.initial_pose
         run.current_scene = None
-        run.move_agreed = False
-        run.pose_changed = False
+        run.move_added = False
+        run.pose_changes = 0
+        run.pose_left = None
+        run.motion_used = False
         run.line_generation = generation
         run.lead_voice_queued = False
         run.tts_pipe.reset_lead_line()
 
+
+# A reply that keeps changing pose looks restless.
+MAX_POSE_CHANGES: int = 2
 
 # ADV frontend (`line_player.js` / `StreamAudioController.playLine`) begins line
 # playback only on final `line_audio` (once all chunks for the line finish) rather

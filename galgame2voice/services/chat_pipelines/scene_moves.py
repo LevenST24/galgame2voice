@@ -17,7 +17,7 @@ _RE_ASKING_FORMS = re.compile(r"要不要|去不去|好不好|能不能|可不�
 # Another time, a wish that is not a plan, or a refusal: nobody is leaving now.
 _RE_NOT_NOW = re.compile(
     r"不|别|没|未|上次|上回|以前|之前|从前|曾经|昨|去过|刚才|时候|如果|要是|"
-    r"下次|下回|下周|下个?月|明天|明年|后天|周末|改天|以后|哪天|放学后|暑假|寒假|喜欢|为什么|怎么去"
+    r"你自己|你一个人|你先|自己去|^[他她它]|下次|下回|下周|下个?月|明天|明年|后天|周末|改天|以后|哪天|放学后|暑假|寒假|喜欢|为什么|怎么去"
 )
 _RE_PROPOSAL = re.compile(r"我们|咱|一起|一块|吧|走走|逛逛|看看|玩玩|想去|带你|带我|陪我|陪你|好不好|怎么样|要不要|^走|快去|现在|出发|这就")
 _RE_ARRIVED = re.compile(r"(?:到|来到|回到)(?P<place>\w{2,12}?)(?:了|啦|咯)$|(?P<reached>\w{2,12})到(?:了|啦|咯)$")
@@ -30,13 +30,19 @@ _RE_INSIDE = re.compile(r"(?:里面|里|内|那边|那里)?(?:去|走走|逛逛|
 
 _RE_AGREES_NOW = re.compile(
     r"出发|走吧|走啦|走咯|走嘛|快走|到了|到啦|到咯|这就去|这就走|现在就去|马上去|一起去|我们去|咱们去|那就去|去吧|"
-    r"陪你去|跟你去|和你去|带你去|带我去|我们走|回去吧"
+    r"陪你去|跟你去|和你去|带你去|带我去|陪陪你|我们走|回去吧|怎么(?:能|可能|会)不去"
 )
-_RE_AGREES = re.compile(r"^(?:嗯|好|行|可以|当然|没问题|太好了|走|乐意|求之不得|真拿你没办法)")
+_RE_AGREES = re.compile(
+    r"^(?:嗯|好(?=[啊呀的哦耶吧嘛呢]|$)|行(?=[啊吧呀]|$)|可以|当然|没问题|走|乐意)|太好了|太棒了|好期待|求之不得|没办法|最喜欢"
+)
 _RE_REFUSES = re.compile(
-    r"不|别|没空|没有空|没时间|改天|下次|下回|以后|明天|周末|放学后|算了|抱歉|对不起|可惜|等会|等一下|再说|还要|还得|才怪|[？?]"
+    r"不去|不想|不太想|不行|太晚了|来不及|不要|不可以|不方便|不能去|不能走|不能陪|去不了|没空|没有空|没时间|没兴趣|改天|下次|下回|以后再|"
+    r"明天|后天|周末|放学后|算了|抱歉|对不起|可惜|等会|等一下|再说|你自己|你一个人"
 )
-_RE_HARMLESS_NO = re.compile(r"不错|不过分|不愧|不介意|不许反悔|不客气|不见不散|迫不及待|差不多|不会迷路|没问题|别走散|别迟到|别忘")
+_RE_HARMLESS_NO = re.compile(
+    r"怎么(?:能|可能|会)不去|不要(?=忘|迟到|走散|乱跑|走丢)|不能再等|不错|不介意|不客气|没问题|别走散|别迟到|别忘"
+)
+_RE_SENTENCE = re.compile(r"[^。！？!?…\n]+[。！？!?…]*")
 
 _MAX_ZH_LINES = 6
 
@@ -126,17 +132,20 @@ def format_move_hint(proposal: dict[str, Any]) -> str:
     )
 
 
-def follow_move(proposal: dict[str, Any], zh: str, *, agreed: bool) -> tuple[bool, bool]:
-    """Reads one spoken line: ``(moves now, agreed so far)``.
+def reads_as(proposal: dict[str, Any], zh: str) -> str | None:
+    """Whether a spoken line goes along (``"go"``), stays (``"stay"``) or says neither (``None``)."""
+    if _RE_REFUSES.search(_RE_HARMLESS_NO.sub("", _RE_ASKING_FORMS.sub("", zh))):
+        return "stay"
+    for sentence in _RE_SENTENCE.findall(zh):
+        rhetorical = re.search(r"怎么(?:能|可能|会)不去", sentence)
+        # 「要不要一起去？」 only asks back; 「准备好了吗？出发！」 agrees in its second sentence.
+        if sentence.rstrip().endswith(("？", "?")) and not rhetorical:
+            continue
+        clauses = [clause.strip() for clause in _RE_CLAUSE.split(sentence)]
+        arrived = "到" in sentence and proposal["name"] in sentence
+        if proposal.get("certain") or arrived or _RE_AGREES_NOW.search(sentence) or any(map(_RE_AGREES.search, clauses)):
+            return "go"
+    return None
 
-    「好啊」 alone waits for the next line, because 「不过今天不行」 may follow it.
-    """
-    text = _RE_HARMLESS_NO.sub("", zh)
-    if _RE_REFUSES.search(text):
-        return False, False
-    if agreed or proposal.get("certain") or _RE_AGREES_NOW.search(text):
-        return True, True
-    return False, bool(_RE_AGREES.search(text.strip()))
 
-
-__all__ = ["find_move_proposal", "follow_move", "format_move_hint"]
+__all__ = ["find_move_proposal", "format_move_hint", "reads_as"]
