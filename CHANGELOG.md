@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- 用 gemma3 这类本机小模型聊天时，模型偶尔用中文引号「“ ”」包住台词，整次回复或其中几句会丢失，现在能正常读出。模型把「scene: …」这种换场景的指令单独写成一句时，不再当成台词显示。回复格式乱到读不出来时，会直接说明并建议重新发送或换更大的模型，不再误说「生成长度用完了」（`#1732`）。
 
 ## [3.15.0] - 2026-12-22
 ### Added

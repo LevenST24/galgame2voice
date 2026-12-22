@@ -111,6 +111,12 @@ def _act_word(value: Any, allowed: tuple[str, ...]) -> Any:
     return "closeup" if word == "close-up" else word
 
 
+# "scene: cafe_stella/amusement_park" written as a line: a stage instruction, not something to say.
+_RE_STAGE_INSTRUCTION = re.compile(
+    r"^(?:act\.)?(?:scene|face|pose|motion|move|fx|emotion)\s*[:：]\s*[\w·/-]{1,129}$", re.IGNORECASE
+)
+
+
 def _normalize_line_text(raw: Any, field_name: str, issues: list[str]) -> str:
     if raw is None:
         return ""
@@ -118,6 +124,9 @@ def _normalize_line_text(raw: Any, field_name: str, issues: list[str]) -> str:
         issues.append(f"{field_name} must be a string, got {type(raw).__name__}")
         return ""
     text = show_asterisk_actions(_strip_markdown_bold(raw)).strip()
+    if _RE_STAGE_INSTRUCTION.fullmatch(text):
+        issues.append(f"{field_name} is a stage instruction and was dropped: {text!r}")
+        return ""
     if len(text) > _MAX_LINE_TEXT_LEN:
         text = text[:_MAX_LINE_TEXT_LEN]
         issues.append(f"{field_name} exceeds {_MAX_LINE_TEXT_LEN} characters and was capped")

@@ -353,6 +353,10 @@ class LineScanner:
         # String / escape tracking
         self._in_string: bool = False
         self._escape: bool = False
+        # How many “ are open in a string that a curly quote started; 0 for one started with ".
+        self._curly_depth: int = 0
+        # Whether the last character outside a string was the : before a value.
+        self._after_colon: bool = False
 
         # Root object key/value state
         self._reading_key: bool = False
@@ -708,7 +712,29 @@ class LineScanner:
         elif c == "<":
             self._tag_pending = "<"
 
+    def _straighten_quote(self, c: str) -> str:
+        """Reads the curly quotes some models put around a value ("zh": “早上好”，) as plain ones.
+
+        A quote inside such a string (“他说“好”就走了”) is kept: only the ” that pairs with the
+        first “ ends it. A string that a plain " started is left alone.
+        """
+        if not self._in_string:
+            self._curly_depth = 1 if self._after_colon and c in "“”" else 0
+            if not c.isspace():
+                self._after_colon = c == ":"
+            return '"' if self._curly_depth else c
+        if self._curly_depth and not self._escape:
+            if c == "“":
+                self._curly_depth += 1
+            elif c == "”":
+                self._curly_depth -= 1
+                if not self._curly_depth:
+                    return '"'
+        return c
+
     def _feed_in_root(self, c: str, emitted_lines: list[ScannedLine]) -> None:
+        if c in "“”" or not self._in_string:
+            c = self._straighten_quote(c)
         if self._in_string:
             self._orphan_close_pending = ""
         else:
