@@ -31,6 +31,8 @@ from galgame2voice.services.character_package_manifest import (
     _sanitize_utf8_stem as _sanitize_utf8_stem,
     build_content_disposition as build_content_disposition,
     build_download_filenames as build_download_filenames,
+    WEIGHT_FIELDS,
+    resolve_pack_weight,
 )
 from galgame2voice.services.chat_pipelines.context_builder import _is_lookalike_voice
 
@@ -232,6 +234,38 @@ def _resolve_manifest_weight_files(existing_manifest: dict[str, Any], pack_root:
     return excluded
 
 
+def _collect_export_assets(
+    pack_root: Path,
+    existing_manifest: dict[str, Any],
+    profile: Any,
+    *,
+    include_weights: bool,
+) -> list[tuple[str, Path, int]]:
+    """Everything an export ships besides manifest.json and behavior.json.
+
+    A full export also carries the weights the character speaks with when they are kept outside
+    the pack, in place of the ones the manifest named before.
+    """
+    if not include_weights:
+        return _collect_pack_assets(
+            pack_root,
+            include_weights=False,
+            excluded_files=_resolve_manifest_weight_files(existing_manifest, pack_root),
+        )
+    bundled = [
+        item for item in (resolve_pack_weight(key, existing_manifest, profile, pack_root) for key, _attr in WEIGHT_FIELDS)
+        if item.status == "bundled"
+    ]
+    replaced: set[Path] = set()
+    for item in bundled:
+        replaced |= _resolve_manifest_weight_files({item.field_key: existing_manifest.get(item.field_key)}, pack_root)
+    assets = [asset for asset in _collect_pack_assets(pack_root) if asset[1] not in replaced]
+    for item in bundled:
+        assert item.manifest_ref is not None and item.resolved_file is not None
+        assets.append((item.manifest_ref, item.resolved_file, item.resolved_file.stat().st_size))
+    return sorted(assets, key=lambda asset: asset[0])
+
+
 def _collect_pack_assets(
     pack_root: Path,
     *,
@@ -333,11 +367,8 @@ def _build_export_zip_sync(
 
     asset_entries: list[tuple[str, Path, int]] = []
     if include_assets and pack_root is not None:
-        excluded_files = None if include_weights else _resolve_manifest_weight_files(existing_manifest, pack_root)
-        asset_entries = _collect_pack_assets(
-            pack_root,
-            include_weights=include_weights,
-            excluded_files=excluded_files,
+        asset_entries = _collect_export_assets(
+            pack_root, existing_manifest, profile, include_weights=include_weights
         )
 
     # Combine virtual entries and disk assets in deterministic sorted POSIX order.

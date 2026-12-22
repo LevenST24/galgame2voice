@@ -438,8 +438,8 @@ async def test_character_creation_end_to_end(tmp_path: Path, monkeypatch: pytest
                 f"[Step 5] expected no errors in /check: {chk_full_body}"
             )
             full_codes = {i["code"] for i in chk_full_body["issues"]}
-            assert "weight_outside_pack" in full_codes, (
-                f"[Step 5] expected weight_outside_pack hint for external weights, got: {chk_full_body}"
+            assert "weight_bundled" in full_codes, (
+                f"[Step 5] expected weight_bundled hint for external weights, got: {chk_full_body}"
             )
 
             chk_light = await client_a.get(

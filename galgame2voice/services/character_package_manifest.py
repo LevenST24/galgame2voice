@@ -19,7 +19,7 @@ from galgame2voice.schemas.character_manifest import (
 from galgame2voice.services.character_package import _match_path_ignoring_case
 from galgame2voice.services.character_voice_helpers import _resolved_path
 from galgame2voice.text_encoding import decode_text
-from galgame2voice.utils.path_guard import contains_traversal_payload, resolve_weight_file_path
+from galgame2voice.utils.path_guard import contains_traversal_payload, get_authorized_roots, resolve_weight_file_path
 
 logger = logging.getLogger("galgame2voice.services.character_package_export")
 
@@ -30,7 +30,9 @@ WEIGHT_FIELDS: tuple[tuple[str, str], ...] = (
 _WEIGHT_PROFILE_ATTR: dict[str, str] = dict(WEIGHT_FIELDS)
 
 WeightSource = Literal["manifest", "profile"]
-WeightStatus = Literal["unconfigured", "in_pack", "outside_pack", "missing", "path_escape"]
+# "bundled": the character speaks with a file kept elsewhere (usually the engine folder); a full export copies it in.
+WeightStatus = Literal["unconfigured", "in_pack", "bundled", "outside_pack", "missing", "path_escape"]
+_WEIGHT_SUFFIX: dict[str, str] = {"gpt_weights": ".ckpt", "sovits_weights": ".pth"}
 
 
 @dataclass(frozen=True)
@@ -142,18 +144,76 @@ def _resolve_profile_weight_path(raw_val: str) -> Path | None:
         return None
 
 
+def _bundled_weight_ref(pack_root: Path, file_name: str) -> str:
+    """Archive path for a copied-in weight that no file already in the pack uses."""
+    try:
+        taken = {entry.name.lower() for entry in (pack_root / "weights").iterdir()}
+    except OSError:
+        taken = set()
+    name, number = file_name, 2
+    while name.lower() in taken:
+        name = f"{Path(file_name).stem}_{number}{Path(file_name).suffix}"
+        number += 1
+    return f"weights/{name}"
+
+
+def _weight_in_use(field_key: str, profile: Any, pack_root: Path) -> ResolvedPackWeight | None:
+    """The weight file the character speaks with now, when it is one an export may copy.
+
+    Only a complete .ckpt/.pth under a folder the app already reads models from counts: a pack
+    from someone else could name any path on this computer, and that file must not be shared.
+    """
+    raw = getattr(profile, _WEIGHT_PROFILE_ATTR[field_key], None)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    resolved = _resolve_profile_weight_path(raw.strip())
+    try:
+        if (resolved is None or resolved.suffix.lower() != _WEIGHT_SUFFIX[field_key]
+                or not resolved.is_file() or resolved.stat().st_size == 0):
+            return None
+        inside = resolved.is_relative_to(pack_root)
+        if not inside and not any(resolved.is_relative_to(root) for root in get_authorized_roots()):
+            return None
+    except OSError:
+        return None
+    return ResolvedPackWeight(
+        field_key=field_key,
+        source="profile",
+        status="in_pack" if inside else "bundled",
+        raw_value=raw.strip(),
+        manifest_ref=resolved.relative_to(pack_root).as_posix() if inside else _bundled_weight_ref(pack_root, resolved.name),
+        resolved_file=resolved,
+        display_name=resolved.name,
+    )
+
+
 def resolve_pack_weight(
     field_key: str,
     raw_manifest: dict[str, Any],
     profile: Any,
     pack_root: Path | None,
 ) -> ResolvedPackWeight:
-    """Resolves one weight slot (gpt_weights/sovits_weights) from manifest or DB profile fallback.
+    """Resolves one weight slot (gpt_weights/sovits_weights) to what a full export ships.
 
-    Only falls back to ``profile`` when ``manifest.json`` does not declare the field
-    (missing, ``None``, or blank string). Existing manifest declarations keep their
-    exact previous semantics.
+    The file the character speaks with now wins, so the shared pack sounds the same. Without a
+    usable one, ``manifest.json`` decides, then the profile value when the manifest is silent.
     """
+    declared = _resolve_declared_weight(field_key, raw_manifest, profile, pack_root)
+    if pack_root is None or declared.status == "path_escape":
+        return declared
+    in_use = _weight_in_use(field_key, profile, pack_root.resolve())
+    if in_use is None or in_use.resolved_file == declared.resolved_file:
+        return declared
+    return in_use
+
+
+def _resolve_declared_weight(
+    field_key: str,
+    raw_manifest: dict[str, Any],
+    profile: Any,
+    pack_root: Path | None,
+) -> ResolvedPackWeight:
+    """Resolves one weight slot from the manifest, or from the profile when the manifest does not declare it."""
     pack_root_resolved = pack_root.resolve() if pack_root is not None else None
     raw_manifest_val = raw_manifest.get(field_key)
     manifest_undeclared = is_manifest_weight_undeclared(raw_manifest_val)
