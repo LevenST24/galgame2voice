@@ -105,7 +105,7 @@ def test_scene_only_menu_without_portrait_and_reply_contract_wording():
     assert menu["scene_names"] == {"cafe/stella": "星光咖啡馆", "cafe/park": "海边公园"}
 
     contract = render_lines_contract(menu)
-    assert "scene 可省略，只在对话真正切换到新场景时使用，不要每句都写" in contract
+    assert "scene 用来切换背景地点" in contract
     assert "cafe/stella（星光咖啡馆）、cafe/park（海边公园）" in contract
     assert "face 通常每行都给出" not in contract
 
@@ -236,6 +236,93 @@ async def test_build_chat_context_exposes_work_scenes_or_library_fallback(tmp_pa
         assert library_ctx.menu is not None
         assert library_ctx.menu["scenes"] == ["cafe/stella", "cafe/park", "school/classroom"]
         assert "school/classroom（教室）" in library_ctx[0].content
+
+
+async def test_context_offers_every_scene_and_says_where_the_story_is(tmp_path, monkeypatch):
+    """A work's 17th and later scenes were cut, and the model was never told the current place."""
+    db_path = tmp_path / "place.db"
+    await init_db(db_path)
+    bg_root = tmp_path / "backgrounds"
+    char_root = tmp_path / "characters"
+    char_root.mkdir()
+    folder = _write_bg_pack(bg_root, "cafe", [(f"bg_{i:02d}", f"场景{i:02d}") for i in range(38)])
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest["default"] = "bg_20"
+    (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(
+        context_builder, "get_settings", lambda: SimpleNamespace(backgrounds_dir=bg_root, characters_dir=char_root)
+    )
+    package = SimpleNamespace(folder=char_root / "natsume", manifest=SimpleNamespace(name="夏目", work="cafe"))
+    monkeypatch.setattr(
+        context_builder, "get_character_manager", lambda: SimpleNamespace(get_character={"夏目": package}.get)
+    )
+    monkeypatch.setattr(context_builder, "load_portrait_manifest", lambda folder: None)
+    sm = SessionManager(db_path)
+
+    async def context(profile=None, **settings):
+        async with get_db(db_path) as conn:
+            return await build_chat_context(
+                conn=conn,
+                session_id="s-place",
+                user_prompt="接下来呢",
+                session_manager=sm,
+                memory_service=None,
+                active_profile=profile or SimpleNamespace(id=1, name="夏目", system_prompt="你是夏目。"),
+                session=SimpleNamespace(user_id="u1", voice_profile_id=1, settings_json=json.dumps(settings)),
+                max_history_override=4,
+            )
+
+    opening = await context()
+    assert len(opening.menu["scenes"]) == 38
+    assert "cafe/bg_37（场景37）" in opening[0].content
+    assert "【当前地点】你和玩家现在在「场景20」" in opening[0].content  # the pack's default, as on stage
+
+    await sm.add_turn("s-place", "user", "我们去那边吧")
+    await sm.add_turn("s-place", "assistant", "走吧。", "行こう。", emotion="happy", lines=[{
+        "index": 0, "zh": "走吧。", "ja": "行こう。", "emotion": "happy",
+        "act": {"scene": "cafe/bg_37"}, "audio": {"status": "skipped", "chunks": []},
+    }])
+    for i in range(10):
+        await sm.add_turn("s-place", "user", f"聊天{i}")
+        await sm.add_turn("s-place", "assistant", f"回答{i}。", "うん。", emotion="gentle")
+    later = await context()
+    assert "【当前地点】你和玩家现在在「场景37」" in later[0].content
+
+    # A background chosen by hand stays, so no other place is offered.
+    pinned = await context(advBackground="cafe/bg_05")
+    assert "【当前地点】你和玩家现在在「场景05」" in pinned[0].content
+    assert "scenes" not in pinned.menu and "scene 用来切换背景地点" not in pinned[0].content
+    plain = await context(advBackground="none")
+    assert "【当前地点】" not in plain[0].content and "scenes" not in plain.menu
+    # A chosen background that is no longer installed falls back to auto, as on stage.
+    assert "「场景37」" in (await context(advBackground="cafe/deleted"))[0].content
+
+
+async def test_character_without_a_work_is_not_placed_in_the_first_library_scene(tmp_path, monkeypatch):
+    db_path = tmp_path / "guest.db"
+    await init_db(db_path)
+    bg_root = tmp_path / "backgrounds"
+    _write_bg_pack(bg_root, "cafe", [("amusement_park", "游乐园")])
+    monkeypatch.setattr(
+        context_builder, "get_settings", lambda: SimpleNamespace(backgrounds_dir=bg_root, characters_dir=tmp_path / "c")
+    )
+    monkeypatch.setattr(context_builder, "get_character_manager", lambda: SimpleNamespace(get_character=lambda name: None))
+
+    async def content(profile):
+        async with get_db(db_path) as conn:
+            ctx = await build_chat_context(
+                conn=conn, session_id="s-guest", user_prompt="你好", session_manager=SessionManager(db_path),
+                memory_service=None, active_profile=profile,
+                session=SimpleNamespace(user_id="u1", voice_profile_id=2), max_history_override=4,
+            )
+        return ctx[0].content
+
+    guest = await content(SimpleNamespace(id=2, name="旅人", system_prompt="你是旅人。"))
+    assert "cafe/amusement_park（游乐园）" in guest and "【当前地点】" not in guest
+    # The built-in character starts at her own seaside and can come back to it.
+    shiori = await content(SimpleNamespace(id=3, name="澄川 栞", system_prompt="你是栞。", package_id="builtin_shiori"))
+    assert "【当前地点】你和玩家现在在「海边黄昏」" in shiori
+    assert "builtin_shiori/seaside_sunset（海边黄昏）、cafe/amusement_park（游乐园）" in shiori
 
 
 async def test_stream_coordinator_sanitizes_and_deduplicates_line_scenes(tmp_path):

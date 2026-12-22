@@ -161,10 +161,8 @@ export function createBackgroundController({
       pendingSceneBackground = scene;
       return;
     }
-    const sceneKey = resolveSceneBackgroundKey(scene, {
-      list: backgrounds,
-      work: getCharacter?.()?.work || null,
-    });
+    const work = getCharacter?.()?.work || null;
+    const sceneKey = resolveSceneBackgroundKey(scene, { list: effectiveLists(work).list, work });
     if (!sceneKey) return;
     pendingSceneBackground = null;
     activeSceneBackground = sceneKey;
@@ -243,10 +241,8 @@ export function createBackgroundController({
     works = workList;
     const settings = getSettings();
     if (!demoMode && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
-      const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, {
-        list: backgrounds,
-        work: getCharacter?.()?.work || null,
-      });
+      const work = getCharacter?.()?.work || null;
+      const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, { list: effectiveLists(work).list, work });
       if (pendingKey) activeSceneBackground = pendingKey;
       pendingSceneBackground = null;
     }

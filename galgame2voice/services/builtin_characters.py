@@ -20,6 +20,8 @@ from galgame2voice.services.character_identity import identity_key
 BUILTIN_SHIORI_ID = "builtin_shiori"
 BUILTIN_SHIORI_NAME = "澄川 栞"
 BUILTIN_SHIORI_WORK = "builtin_shiori"
+# Same key and name as BUILTIN_SHIORI_BACKGROUND in frontend/src/adv/shiori_chat.js.
+BUILTIN_SHIORI_SCENE = (f"{BUILTIN_SHIORI_WORK}/seaside_sunset", "海边黄昏")
 BUILTIN_SHIORI_DESCRIPTION = "内置 · 文字角色（无语音），Galgame2Voice 看板娘"
 BUILTIN_SHIORI_ALIASES: tuple[str, ...] = (
     "澄川栞",

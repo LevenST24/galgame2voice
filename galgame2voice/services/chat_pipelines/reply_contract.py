@@ -178,7 +178,8 @@ def render_lines_contract(menu: dict | None) -> str:
             for sid in valid_scenes
         )
         parts.append(
-            f"scene 可省略，只在对话真正切换到新场景时使用，不要每句都写；只能取：{scene_choices}。"
+            "scene 用来切换背景地点：你和玩家真的动身去别处时（例如玩家说去某个地方而你答应了），在出发或到达的那一句写一次；"
+            f"只是提到某处、你没答应或地点没变时不写。只能取：{scene_choices}。"
         )
     parts.append(
         'choices 可省略，仅在剧情面临明显分支选择时附在 lines 外层，给 2~3 条简短玩家选项（如 ["答应一起去", "先问问原因"]），普通对话不要输出。'
