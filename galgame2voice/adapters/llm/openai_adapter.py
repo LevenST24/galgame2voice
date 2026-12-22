@@ -7,7 +7,7 @@ import contextlib
 import asyncio
 import logging
 import time
-from typing import AsyncIterator, Any
+from typing import Any, AsyncIterator, Callable
 import httpx
 
 from galgame2voice.adapters.base import (
@@ -286,6 +286,16 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
                 yield token
             return
 
+    @staticmethod
+    def _http_client_for(url: str) -> Any:
+        return get_llm_http_client(url, get_shared=get_shared_async_client, factory=create_async_client)
+
+    async def _route_stream_request(
+        self, url: str, payload: dict[str, Any], headers: dict[str, str],
+    ) -> tuple[str, dict[str, Any], Callable[[AsyncIterator[str]], AsyncIterator[str]]]:
+        """Where a streaming reply is asked for, with what body, and how it is read."""
+        return url, payload, self._consume_sse_stream
+
     async def stream_chat(
         self,
         messages: list[ChatMessage],
@@ -341,6 +351,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         timeout = stream_request_timeout(None if timeout_s is None else float(timeout_s))
         headers = self._get_headers()
         headers["Accept"] = "text/event-stream"
+        url, payload, consume_sse = await self._route_stream_request(url, payload, headers)
 
         token_stream = stream_llm_with_retry(
             url=url,
@@ -350,11 +361,9 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             allow_private=self._allow_private,
             max_retries=max_retries,
             base_delay=base_delay,
-            get_client=lambda: get_llm_http_client(
-                url, get_shared=get_shared_async_client, factory=create_async_client
-            ),
+            get_client=lambda: self._http_client_for(url),
             parse_json_reply=self._parse_non_stream_json_reply,
-            consume_sse=self._consume_sse_stream,
+            consume_sse=consume_sse,
             policy=_OPENAI_STREAM_RETRY_POLICY,
             log=logger,
         )

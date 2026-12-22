@@ -443,6 +443,8 @@ async def test_saved_private_permission_reaches_real_chat_adapter_and_can_be_rev
     outbound = []
 
     def upstream(request):
+        if request.url.path == "/api/version":  # The chat path asks whether this is Ollama.
+            return httpx.Response(404)
         outbound.append(request)
         if mode == "models":
             return httpx.Response(200, json={"data": [{"id": "local reply"}]})
