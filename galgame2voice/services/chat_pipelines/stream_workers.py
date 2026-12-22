@@ -576,14 +576,21 @@ async def run_llm_producer(coordinator: Any, run: _StreamRun) -> None:
     event_queue = run.event_queue
     tts_queue = run.tts_queue
     t_start = run.t_start
-    hook_token = bind_stream_progress_hook(lambda stage: coordinator._note_reply_progress(run, stage))
+    profiler.reasoning_effort = coordinator.reasoning_effort
+
+    def note_progress(stage: str) -> None:
+        if stage == "thinking":
+            profiler.record_thinking()
+        coordinator._note_reply_progress(run, stage)
+
+    hook_token = bind_stream_progress_hook(note_progress)
     try:
         async for token in llm_pipe.stream_tokens():
             if cancel_event and cancel_event.is_set():
                 break
             delta_ch, completed_sentences, current_emo = text_pipe.feed_token(token)
             if run.parser.is_thinking:
-                coordinator._note_reply_progress(run, "thinking")
+                note_progress("thinking")
             if delta_ch or run.parser.line_scanner.format == "lines":
                 # A line's text only arrives once the whole line is written.
                 profiler.record_llm_first_token()

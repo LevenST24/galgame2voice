@@ -35,6 +35,8 @@ class ChatTurnProfiler:
         self.enabled = is_profiling_enabled() if enabled is None else enabled
         self.t_start = time.perf_counter()
 
+        self.t_thinking: float | None = None
+        self.reasoning_effort: str | None = None
         self.t_llm_first_token: float | None = None
         self.t_first_sentence: float | None = None
         self.t_tts_dispatch: float | None = None
@@ -50,6 +52,16 @@ class ChatTurnProfiler:
         self.first_tts_queue_wait_ms: float | None = None
         self.first_tts_synth_ms: float | None = None
         self.first_tts_cached: bool | None = None
+
+    def record_thinking(self) -> None:
+        if self.t_thinking is None:
+            self.t_thinking = time.perf_counter()
+
+    def _thinking_ms(self) -> float | None:
+        """How long the model thought before the first reply text; None when it did not think first."""
+        if self.t_thinking is None or self.t_llm_first_token is None or self.t_thinking > self.t_llm_first_token:
+            return None
+        return (self.t_llm_first_token - self.t_thinking) * 1000.0
 
     def record_llm_first_token(self) -> None:
         if self.t_llm_first_token is None:
@@ -164,6 +176,8 @@ class ChatTurnProfiler:
             "turn_id": self.turn_id,
             "t0_start_s": self.t_start,
             "t1_ttft_ms": self._round(ttft_ms),
+            "llm_thinking_ms": self._round(self._thinking_ms()),
+            "reasoning_effort": self.reasoning_effort,
             "t2_first_sentence_ms": self._round(sent_ms),
             "t3_tts_dispatch_ms": self._round(disp_ms),
             "t4_upstream_first_byte_ms": self._round(upstream_ms),
