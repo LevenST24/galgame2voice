@@ -104,6 +104,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-log-entry.is-user .adv-log-speaker { color: var(--text-3); }
 .adv-log-entry-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; align-items: center; gap: calc(8*var(--u)); }
 .adv-log-text-wrap { grid-column: 2; min-width: 0; }
+.adv-log-edit textarea { width: 100%; height: auto; font-size: max(16px, calc(24*var(--u))); line-height: 1.5; }
 .adv-log-primary { color: #fff; font-family: var(--night-serif); font-size: max(16px, calc(31*var(--u))); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .adv-log-entry.is-user .adv-log-primary { color: rgba(255, 255, 255, .72); font-family: var(--night-sans); font-size: max(15px, calc(26*var(--u))); }
 .adv-log-subtitle { margin-top: calc(6*var(--u)); color: rgba(255, 255, 255, .58); font-family: var(--night-mincho); font-size: max(13px, calc(22*var(--u))); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }

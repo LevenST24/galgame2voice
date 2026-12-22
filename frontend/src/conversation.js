@@ -72,6 +72,8 @@ export function createConversation({
   fetchHistory = fetchSessionHistoryPage,
 }) {
   const listeners = new Map();
+  /** Edits that got no reply, by the message they were for, so the words are not lost. */
+  const unsentEdits = new WeakMap();
   let busy = false;
   /** @type {(() => void) | null} */
   let cancelStream = null;
@@ -152,9 +154,9 @@ export function createConversation({
   /**
    * @param {string} [rawText]
    * @param {any} [voiceMeta]
-   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null }} [options]
+   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null, editOf?: Record<string, any> | null }} [options]
    */
-  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null } = {}) {
+  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null, editOf = null } = {}) {
     const text = rawText.trim();
     const interruptingTail = isVoiceTailInterruptible();
     // An empty or busy send must not drop a recording already claimed by the previous message.
@@ -214,6 +216,7 @@ export function createConversation({
       // 重试保留消息的位置和录音，只清除失败说明。
       delete userMessage.failed;
       if (redoOf) session.messages.splice(session.messages.indexOf(redoOf), 1);
+      if (editOf) session.messages.splice(session.messages.indexOf(editOf), 1, userMessage);
       saveState();
     } else {
       const prevTitle = session.title;
@@ -249,7 +252,7 @@ export function createConversation({
     const askedId = redoOf ? null : retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf),
+      preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf), redoEdited: Boolean(editOf),
       resend: !redoOf && canReuseServerQuestion(session.messages, retryOf, text),
       interruptVoiceTail: interruptVoiceTailForSession, fetch: fetchRequest,
       ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
@@ -429,8 +432,13 @@ export function createConversation({
       // No new reply: the server puts the old one back too.
       const restored = Boolean(redoOf && !stored && origin?.messages.at(-1) === userMessage);
       if (restored) {
-        /** @type {any} */ (origin).messages.push(redoOf);
-        if (error) error = `没有拿到新的回答，原来那条还在。${error.replace('「重新发送」', '「记录」里的「换个回答」')}`;
+        const messages = /** @type {any} */ (origin).messages;
+        if (editOf) {
+          messages[messages.length - 1] = editOf;
+          unsentEdits.set(editOf, text);
+        }
+        messages.push(redoOf);
+        if (error) error = `没有拿到新的回答，原来那条还在。${error.replace('「重新发送」', editOf ? '「记录」里的「改这句」' : '「记录」里的「换个回答」')}`;
       }
       if (origin && stored) {
         origin.messages.push(message);
@@ -532,8 +540,30 @@ export function createConversation({
     return send(question.content, null, { retryOf: question, redoOf: message });
   }
 
+  /** The player's last message: answered by a reply that can be redone, or left without one. */
+  function canEdit(message) {
+    if (message?.role !== 'user') return false;
+    return canRetry(message) || (getActive()?.messages.at(-2) === message && canRedo(getActive().messages.at(-1)));
+  }
+
+  /** Sends the player's last message again with other words; its reply is replaced. */
+  function edit(message, text) {
+    if (!canEdit(message)) return false;
+    if (isBusy()) {
+      onBlocked?.('当前回复完成后即可修改。');
+      return false;
+    }
+    // A recording, a failure and the server's id for the question all belong to the old words.
+    const { id, role, ts, serverMessageId } = message;
+    const reply = getActive().messages.at(-1);
+    const changed = { id, role, ts, content: text.trim(), ...(serverMessageId && reply !== message ? { serverMessageId } : {}) };
+    return send(text, null, { retryOf: changed, redoOf: reply === message ? null : reply, editOf: message });
+  }
+
   return {
-    on, send, stop, retry, canRetry, redo, canRedo, prepare,
+    on, send, stop, retry, canRetry, redo, canRedo, edit, canEdit, prepare,
+    /** What to start an edit from: the last try that got no reply, or the message itself. */
+    editText: message => unsentEdits.get(message) ?? message.content,
     get busy() { return isBusy(); },
     get busyReason() { return busyReason(); },
     get inVoiceTail() { return isVoiceTailInterruptible(); },

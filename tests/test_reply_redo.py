@@ -97,3 +97,58 @@ async def test_a_chat_cleared_meanwhile_stays_cleared(chat):
         await conn.commit()
     await put_back_reply(chat.db, "s", taken)
     assert await chat.rows() == []
+
+
+async def _memories(chat):
+    async with get_db(chat.db) as conn:
+        return [tuple(row) for row in await conn.execute_fetchall(
+            "SELECT fact_key, fact_value, source_message_id FROM user_memories ORDER BY id")]
+
+
+async def _remember(chat, key: str, message_id: int, corrected: bool = False) -> None:
+    async with get_db(chat.db) as conn:
+        await conn.execute(
+            "INSERT INTO user_memories (character_id, fact_key, fact_value, source_message_id, created_at, updated_at)"
+            " VALUES (1, ?, '旧', ?, '2026-01-01 00:00:00', ?)",
+            (key, message_id, "2026-01-02 00:00:00" if corrected else "2026-01-01 00:00:00"))
+        await conn.commit()
+
+
+async def test_an_edited_question_replaces_its_words_its_reply_and_what_was_learned_from_it(chat):
+    await chat("早", _reply("早安。"))
+    await chat("明天面式", _reply("什么？"))
+    before = await chat.rows()
+    question = before[2][0]
+    await _remember(chat, "learned", question)
+    await _remember(chat, "corrected", question, corrected=True)
+    await _remember(chat, "older", before[0][0])
+    await chat("后天面试", _reply("加油！"), redo_reply_id=before[-1][0], redo_edited=True)
+    after = await chat.rows()
+    assert [row[1:3] for row in after] == [
+        ("user", "早"), ("assistant", "早安。"), ("user", "后天面试"), ("assistant", "加油！")]
+    assert after[2][0] == question
+    asked = "".join(message.content for message in chat.model.asked)
+    assert "后天面试" in asked and "明天面式" not in asked and "什么？" not in asked
+    assert {"corrected", "older"} <= {row[0] for row in await _memories(chat)}
+    assert "learned" not in {row[0] for row in await _memories(chat)}
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("网络断了"), "", _reply("")])
+async def test_an_edit_without_a_reply_changes_nothing(chat, failure):
+    await chat("早", _reply("早安。"))
+    before = await chat.rows()
+    await _remember(chat, "learned", before[0][0])
+    remembered = await _memories(chat)
+    await chat("晚上好", failure, redo_reply_id=before[-1][0], redo_edited=True)
+    assert await chat.rows() == before
+    assert await _memories(chat) == remembered
+
+
+async def test_an_edit_of_an_older_question_is_refused(chat):
+    await chat("早", _reply("早安。"))
+    first = (await chat.rows())[-1][0]
+    await chat("吃什么", _reply("吃面吧。"))
+    before = await chat.rows()
+    events = await chat("晚", _reply("新的"), redo_reply_id=first, redo_edited=True)
+    assert events[-1]["data"]["error_code"] == "REDO_UNAVAILABLE"
+    assert await chat.rows() == before
