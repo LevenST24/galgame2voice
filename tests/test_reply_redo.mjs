@@ -77,3 +77,74 @@ test('the log offers 换个回答 once, on the last reply', () => {
   assert.deepEqual(asked, [messages[3], messages[3]]);
   log.destroy?.();
 });
+
+test('改这句 sends the new words in place of the old question and its reply', async () => {
+  const app = answered();
+  Object.assign(app.question, { voiceKey: 'user_m_1', dur: 2 });
+  assert.equal(app.conversation.canEdit(app.question), true);
+  assert.equal(app.conversation.canEdit(app.reply), false);
+  assert.equal(app.conversation.edit(app.question, '   '), false);
+  assert.deepEqual(app.session.messages, [app.question, app.reply]);
+  assert.equal(app.conversation.edit(app.question, ' 喝什么 '), true);
+  assert.deepEqual(app.session.messages, [{ id: 'm_1', role: 'user', content: '喝什么', ts: 1 }], 'the old recording goes too');
+  const body = JSON.parse(app.stream.requests[0].options.body);
+  assert.deepEqual([body.prompt, body.redo_reply_id, body.redo_edited, body.resend], ['喝什么', 2, true, undefined]);
+  await app.stream.requests[0].onEnd('喝茶', { message_id: 3 });
+  assert.deepEqual(app.session.messages.map(m => m.content), ['喝什么', '喝茶']);
+});
+
+test('an edit without a new reply puts everything back and keeps the new words for another try', async () => {
+  const app = answered();
+  app.conversation.edit(app.question, '喝什么');
+  await app.stream.requests[0].onEnd('');
+  assert.deepEqual(app.session.messages, [app.question, app.reply]);
+  assert.equal(app.question.content, '吃什么');
+  assert.match(app.ends[0][1].error, /「记录」里的「改这句」/);
+  assert.equal(app.conversation.editText(app.question), '喝什么');
+});
+
+test('a message left without a reply can be edited too, as a new question', () => {
+  const app = conversationHarness();
+  const failed = { id: 'local', role: 'user', content: '打错', ts: 1, failed: { error: '中断', code: 'cancelled' }, serverQuestionId: 9 };
+  app.session.messages.push(failed);
+  assert.equal(app.conversation.edit(failed, '打对'), true);
+  assert.deepEqual(app.session.messages, [{ id: 'local', role: 'user', content: '打对', ts: 1 }]);
+  const body = JSON.parse(app.stream.requests[0].options.body);
+  assert.deepEqual([body.prompt, body.redo_reply_id, body.redo_edited, body.retry_of_message_id], ['打对', undefined, undefined, undefined]);
+  app.conversation.stop();
+});
+
+test('the log opens the last question for editing in place', () => {
+  const doc = fakeDocument(), root = doc.createElement('div');
+  doc.body.appendChild(root);
+  const messages = [
+    { id: 'm_1', role: 'user', content: '一' }, { id: 'm_2', role: 'assistant', content: '甲' },
+    { id: 'm_3', role: 'user', content: '二' }, { id: 'm_4', role: 'assistant', content: '乙' },
+  ];
+  const sent = []; let closed = 0;
+  const log = createBacklog(root, {
+    getSession: () => ({ id: 's', messages }), getSettings: () => ({}), getCharacter: () => ({ name: '角色' }),
+    onClose: () => { closed += 1; },
+    controller: { canEdit: msg => msg === messages[2], edit: (msg, text) => { sent.push([msg, text]); return true; } },
+  });
+  const buttons = log.element.querySelectorAll('.adv-log-edit-btn');
+  assert.equal(buttons.length, 1);
+  const editor = () => log.element.querySelector('.adv-log-edit');
+  assert.equal(editor(), null);
+  buttons[0].click();
+  const input = editor().querySelector('textarea');
+  assert.equal(input.value, '二');
+  const key = (props) => input.onkeydown({ preventDefault() {}, stopPropagation() {}, ...props });
+  key({ key: 'Escape' });
+  assert.equal(editor(), null);
+  assert.equal(closed, 0, 'Esc closes the editor, not the log');
+  buttons[0].click();
+  input.value = '三';
+  key({ key: 'Enter', isComposing: true });
+  key({ key: 'Enter', shiftKey: true });
+  assert.equal(sent.length, 0);
+  key({ key: 'Enter' });
+  assert.deepEqual(sent, [[messages[2], '三']]);
+  assert.equal(closed, 1);
+  log.destroy?.();
+});

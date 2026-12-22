@@ -64,7 +64,7 @@ from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAliv
 from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.reply_contract import extract_reply_notes
-from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, take_back_reply
+from galgame2voice.services.chat_pipelines.reply_redo import TakenBack, put_back_reply, take_back_reply
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
 from galgame2voice.utils.audio_concat import concat_wav_files
@@ -436,6 +436,7 @@ class ChatService:
         retry_of_message_id: int | None = None,
         resend: bool = False,
         redo_reply_id: int | None = None,
+        redo_edited: bool = False,
         interrupt_voice_tail: bool = False,
         utc_offset_minutes: int | None = None,
         _require_existing_session: bool = False,
@@ -462,7 +463,7 @@ class ChatService:
 
         coordinator: StreamCoordinator | None = None
         user_msg: Any | None = None
-        replaced: list[dict[str, Any]] = []
+        replaced: TakenBack | None = None
 
         try:
             existing_reply = None
@@ -474,7 +475,9 @@ class ChatService:
                 if existing_reply is None:
                     async with immediate_transaction(conn):
                         if redo_reply_id is not None:
-                            replaced = await take_back_reply(conn, session_id, redo_reply_id, prompt)
+                            replaced = await take_back_reply(
+                                conn, session_id, redo_reply_id, prompt, edited=redo_edited
+                            )
                         (
                             sess_obj,
                             user_msg,
@@ -483,7 +486,7 @@ class ChatService:
                             profile_id,
                         ) = await self._init_turn_session_and_message(
                             conn, session_id, prompt, voice_profile_id, tts_options, character_name,
-                            _require_existing_session, resend or bool(replaced),
+                            _require_existing_session, resend or replaced is not None,
                         )
 
                     (

@@ -328,6 +328,61 @@ function createRedoButton(msg, { doc, deps, state }) {
 }
 
 /**
+ * 「改这句」 on the player's last message: opens it for editing in place, then sends it again.
+ * @param {any} msg
+ * @param {HTMLElement} contentEl
+ * @param {any} ctx
+ */
+function createEditButton(msg, contentEl, { doc, deps, state }) {
+  const { controller } = deps;
+  if (!controller?.canEdit?.(msg)) return null;
+  const makeButton = (/** @type {string} */ label, /** @type {string} */ className, /** @type {() => void} */ run) => {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); if (!state.destroyed) run(); };
+    return button;
+  };
+  const editor = doc.createElement('div');
+  editor.className = 'adv-log-edit';
+  const input = doc.createElement('textarea');
+  input.className = 'adv-player-textarea';
+  input.rows = 3;
+  input.maxLength = 4000;
+  input.setAttribute('aria-label', '修改这句话');
+  const close = () => {
+    editor.remove();
+    contentEl.hidden = false;
+    editBtn.hidden = false;
+    editBtn.focus?.();
+  };
+  const submit = () => { if (controller.edit(msg, input.value)) deps.onClose?.(); };
+  input.onkeydown = (/** @type {KeyboardEvent} */ event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      submit();
+    }
+  };
+  editor.append(input, makeButton('重新发出', 'adv-error-btn', submit), makeButton('取消', 'adv-error-btn', close));
+  const editBtn = makeButton('改这句', 'adv-log-edit-btn', () => {
+    input.value = controller.editText?.(msg) ?? msg.content;
+    contentEl.hidden = true;
+    contentEl.parentNode?.insertBefore(editor, contentEl);
+    editBtn.hidden = true;
+    input.focus?.();
+  });
+  editBtn.title = '改掉这句话重新发出，角色会重新回答';
+  return editBtn;
+}
+
+/**
  * Creates a compact "branch from here" button for a persisted LOG entry.
  * @param {any} msg
  * @param {any} ctx
@@ -825,6 +880,13 @@ export function renderUserEntry(msg, settings, ctx) {
   contentEl.className = 'adv-log-primary';
   contentEl.textContent = msg.content || '';
   textWrap.appendChild(contentEl);
+  const editBtn = createEditButton(msg, contentEl, ctx);
+  if (editBtn) {
+    const controls = doc.createElement('div');
+    controls.className = 'adv-log-entry-controls';
+    controls.appendChild(editBtn);
+    header.appendChild(controls);
+  }
 
   if (msg.failed) {
     const failEl = doc.createElement('div');
