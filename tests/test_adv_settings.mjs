@@ -7,10 +7,10 @@ import { ADV_LABELS, validateAdvField, validateAdvLanguages } from '../frontend/
 
 const expected = { advPlayerName: '我', advPrimaryLanguage: 'zh', advSubtitleLanguage: 'ja',
   advWindowOpacity: 75, advTextIntervalMs: 30, advInterruptVoice: true, advAutoBaseMs: 1500,
-  advAutoPerCharMs: 45, advAutoMode: 'voice-priority', advReplyLength: 'auto', advOutfit: '', advBlink: true, advLipSync: true };
+  advAutoPerCharMs: 45, advAutoMode: 'voice-priority', advReplyLength: 'auto', advIdleOpening: 'off', advOutfit: '', advBlink: true, advLipSync: true };
 const custom = { advPlayerName: '旅行者', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh',
   advWindowOpacity: 50, advTextIntervalMs: 0, advInterruptVoice: false, advAutoBaseMs: 6000,
-  advAutoPerCharMs: 200, advAutoMode: 'normal', advReplyLength: 'short', advOutfit: '制服_2', advBlink: true, advLipSync: true };
+  advAutoPerCharMs: 200, advAutoMode: 'normal', advReplyLength: 'short', advIdleOpening: '5', advOutfit: '制服_2', advBlink: true, advLipSync: true };
 const backgroundSettings = { advBackground: 'cafe/stella', advBgTime: 'evening' };
 
 test('background defaults and global key/time validation', () => {
@@ -38,7 +38,7 @@ const invalid = {
   advPrimaryLanguage: ['en', 'none', null, 1], advSubtitleLanguage: ['en', null, false],
   advWindowOpacity: [-1, 101, 1.5, Infinity, '75'], advTextIntervalMs: [-1, 101, 0.5, NaN, '30'],
   advAutoBaseMs: [-1, 6001, 1.1, Infinity, null], advAutoPerCharMs: [-1, 201, 0.5, NaN],
-  advAutoMode: ['fast', '', null, 2], advReplyLength: ['3', '', null, 3], advOutfit: ['.', '   ', '../private', '/absolute', 'a/b', 'a\\b', 'a\nb', 'x'.repeat(201), {}, null],
+  advAutoMode: ['fast', '', null, 2], advReplyLength: ['3', '', null, 3], advIdleOpening: ['3', '', null, 5, 'on'], advOutfit: ['.', '   ', '../private', '/absolute', 'a/b', 'a\\b', 'a\nb', 'x'.repeat(201), {}, null],
   advBackground: ['../cafe', 'cafe', 'cafe/stella/day', 'cafe//stella', '/stella', 'cafe/', 'cafe\\day',
     '咖啡店', 'a'.repeat(65), 'cafe\n', 'cafe/' + 'a'.repeat(65), {}, null, 1],
   advBgTime: ['dawn', '', 'DAY', null, 1],

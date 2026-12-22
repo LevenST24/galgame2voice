@@ -27,6 +27,7 @@ export const CONFIG_PANEL_FIELDS = [
   'advAutoPerCharMs',
   'advAutoMode',
   'advReplyLength',
+  'advIdleOpening',
   'advInterruptVoice',
   'advOutfit',
   'advBlink',
@@ -384,6 +385,18 @@ export function createConfigPanel(container, {
   }
   controls.advReplyLength = replyLengthSelect;
   groupText.appendChild(makeRow('advReplyLength', '每次说多少', '角色每次回复大约几句，从下一条回复开始；说得越少，说完越快、用量越少', replyLengthSelect, { valSuffix: undefined }));
+
+  // advIdleOpening
+  const idleOpeningSelect = doc.createElement('select');
+  idleOpeningSelect.id = 'cfg-advIdleOpening';
+  idleOpeningSelect.className = 'adv-config-select';
+  for (const [v, text] of [['off', '关闭'], ['2', '安静 2 分钟后'], ['5', '安静 5 分钟后'], ['10', '安静 10 分钟后']]) {
+    const opt = doc.createElement('option');
+    opt.value = v; opt.textContent = text;
+    idleOpeningSelect.appendChild(opt);
+  }
+  controls.advIdleOpening = idleOpeningSelect;
+  groupText.appendChild(makeRow('advIdleOpening', '安静久了主动开口', '停在输入框没说话时，角色会先找你说一次话，等你开口后才会有下一次；每次用量和发一条消息一样', idleOpeningSelect, { valSuffix: undefined }));
   body.appendChild(groupText);
 
   // --- Group 3: 自动播放与语音 ---
@@ -779,6 +792,7 @@ export function createConfigPanel(container, {
     controls.advAutoPerCharMs.value = String(values.advAutoPerCharMs);
     controls.advAutoMode.value = String(values.advAutoMode);
     controls.advReplyLength.value = String(values.advReplyLength);
+    controls.advIdleOpening.value = String(values.advIdleOpening);
     controls.advInterruptVoice.value = String(values.advInterruptVoice);
     controls.advBlink.value = String(values.advBlink);
     controls.advLipSync.value = String(values.advLipSync);

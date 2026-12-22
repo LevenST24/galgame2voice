@@ -97,6 +97,7 @@ export const DEFAULT_SESSION_SETTINGS = {
   advAutoPerCharMs: 45,
   advAutoMode: 'voice-priority',
   advReplyLength: 'auto',
+  advIdleOpening: 'off',
   advOutfit: '',
   advBackground: '',
   advBgTime: 'auto',

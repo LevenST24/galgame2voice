@@ -3335,3 +3335,22 @@ test('mid-turn user reset or pin via bgPanel is never undone by draft replacemen
   await resolveAll();
   assert.equal(visibleBgUrl(h.app), '/bg/beach_day.webp', 'manual pin mid-turn must survive draft replacement');
 });
+
+test('安静久了主动开口 waits at an empty input box, not while typing, recording, reading the log or at home', t => {
+  let recording = false;
+  const h = setup(t, { settings: { advIdleOpening: '2' }, messages: [[{ id: 'm_1', role: 'assistant', content: '早安' }]],
+    deps: () => ({ isMicActive: () => recording }) });
+  const quiet = () => h.clock.tick(120000);
+  const root = h.app.stage.stage;
+  h.app.textbox.setDraft('写到一半'); quiet(); h.app.textbox.setDraft('');
+  recording = true; quiet(); recording = false;
+  root.classList.add('is-home'); quiet(); root.classList.remove('is-home');
+  h.app.action('log'); assert.ok(h.app.backlog); quiet();
+  assert.deepEqual(h.controller.sent, []);
+});
+
+test('安静久了主动开口 lets the character speak from the input box', t => {
+  const h = setup(t, { settings: { advIdleOpening: '2' }, messages: [[{ id: 'm_1', role: 'assistant', content: '早安' }]] });
+  h.clock.tick(120000);
+  assert.deepEqual(h.controller.sent, ['……']);
+});

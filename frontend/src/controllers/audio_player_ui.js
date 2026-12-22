@@ -53,6 +53,9 @@ let micSawInterim = false;
 /** @type {{ revision: number, onLate: (meta: { url: string, dur: number, blob: Blob }) => void, timer: ReturnType<typeof setTimeout> } | null} */
 let lateVoice = null;
 
+/** True while the player is recording, or the words are still on their way. */
+export const isMicActive = () => isListening() || micTimer !== null || micAwaitingRecording;
+
 export function cancelMic() {
   const wasListening = isListening() || micTimer !== null;
   ++micRevision;
