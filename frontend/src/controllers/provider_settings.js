@@ -5,7 +5,7 @@ import {
   fetchProviders,
   testProviderConnection,
 } from '../api.js';
-import { describeProviderModelCheck, formatProviderDiagnostic, BUILTIN_PRESETS, resolvePresetCapabilities } from '../settings.js';
+import { chatModelsIn, describeProviderModelCheck, formatProviderDiagnostic, BUILTIN_PRESETS, resolvePresetCapabilities } from '../settings.js';
 import { showToast } from '../ui.js';
 import { saveConfirmedProvider, activateConfirmedProvider } from './provider_recovery.js';
 
@@ -411,36 +411,12 @@ export class ProviderSettingsController {
     // 5. 对话模型选择
     const presetModels = capabilities.preset_models || (stored?.chat_model ? [stored.chat_model] : []);
     const keepModelSelect = keepDraft && this.dirtyProviderFields.has('gChatModelSelect');
-    if (this.dom.gChatModelSelect && !keepModelSelect) {
-      this.dom.gChatModelSelect.innerHTML = '';
-      const placeholderOpt = document.createElement('option');
-      placeholderOpt.value = '';
-      placeholderOpt.textContent = '-- 选择预设推荐模型 --';
-      this.dom.gChatModelSelect.appendChild(placeholderOpt);
-      presetModels.forEach((m) => {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        this.dom.gChatModelSelect.appendChild(opt);
-      });
-      const customModelOpt = document.createElement('option');
-      customModelOpt.value = '__custom_model__';
-      customModelOpt.textContent = '✏️ 手动输入任意模型 ID...';
-      this.dom.gChatModelSelect.appendChild(customModelOpt);
-    }
+    if (this.dom.gChatModelSelect && !keepModelSelect) this._fillModelSelect(presetModels, '-- 选择预设推荐模型 --');
 
     const currentModel = keepDraft && this.dirtyProviderFields.has('gChatModel') ? this.dom.gChatModel.value
       : stored?.chat_model || capabilities.default_chat_model || presetModels[0] || '';
     fill('gChatModel', el => { el.value = currentModel; });
-    if (this.dom.gChatModelSelect && !keepModelSelect) {
-      if (presetModels.includes(currentModel)) {
-        this.dom.gChatModelSelect.value = currentModel;
-      } else if (currentModel) {
-        this.dom.gChatModelSelect.value = '__custom_model__';
-      } else {
-        this.dom.gChatModelSelect.value = '';
-      }
-    }
+    if (this.dom.gChatModelSelect && !keepModelSelect) this._showModelInSelect(presetModels, currentModel);
 
     // 6. 思考强度设置
     fill('gReasoningEffort', el => { el.value = stored ? (stored.reasoning_effort || '') : (capabilities.default_reasoning_effort || ''); });
@@ -505,6 +481,30 @@ export class ProviderSettingsController {
       const use = this.dom.gIconKeyEye.querySelector('use');
       if (use) use.setAttribute('href', isPass ? '#i-eye-off' : '#i-eye');
     }
+  }
+
+  _fillModelSelect(models, placeholder) {
+    const select = this.dom.gChatModelSelect;
+    select.innerHTML = '';
+    for (const [value, text] of [['', placeholder], ...models.map((m) => [m, m]), ['__custom_model__', '✏️ 手动输入任意模型 ID...']]) {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = text;
+      select.appendChild(opt);
+    }
+  }
+
+  _showModelInSelect(models, name) {
+    this.dom.gChatModelSelect.value = models.includes(name) ? name : name ? '__custom_model__' : '';
+  }
+
+  /** The user's own server says which models it has, so the list offers those instead of our suggestions. */
+  _offerServedModels(pid, models, chatModel) {
+    const served = pid === 'custom' && this.dom.gChatModelSelect ? chatModelsIn(models) : [];
+    if (!served.length) return false;
+    this._fillModelSelect(served, '-- 选择这个服务里已有的模型 --');
+    this.dom.gChatModelSelect.value = served.find((m) => m === chatModel || m === `${chatModel}:latest`) || '';
+    return true;
   }
 
   onChatModelSelectChange() {
@@ -732,6 +732,7 @@ export class ProviderSettingsController {
         const lat = Math.round(data.latency_ms || 0);
         const checked = describeProviderModelCheck(chatModel, data.models);
         const unlisted = afterSave && !data.models?.length;
+        const offered = this._offerServedModels(pid, data.models, chatModel);
         if (!checked.ok) this._revealAdvanced();
         showToast(
           checked.ok ? `连通性测试成功（耗时 ${lat} ms）`
@@ -748,7 +749,10 @@ export class ProviderSettingsController {
         if (this.dom.gTestResultLatency) {
           this.dom.gTestResultLatency.textContent = checked.ok ? `耗时 ${lat}ms` : '失败';
         }
-        if (this.dom.gTestResultBody) this.dom.gTestResultBody.textContent = checked.body;
+        if (this.dom.gTestResultBody) {
+          this.dom.gTestResultBody.textContent = offered && !checked.ok
+            ? checked.body.replace(/。?$/, '。请在「模型名称」的下拉框里选一个已有的模型，再点「保存并启用此模型」。') : checked.body;
+        }
         return checked.ok || unlisted;
       } else {
         if ([400, 404, 405].includes(data.status_code)

@@ -67,6 +67,17 @@ export function describeProviderModelCheck(chatModel, models) {
   };
 }
 
+// Served next to chat models by local tools, but unable to chat.
+const NOT_A_CHAT_MODEL = /embed|rerank|whisper|(^|[/_-])(bge|tts|asr)([-_:.]|$)/i;
+
+/** @param {string[] | null | undefined} models @returns {string[]} the listed models that can hold a chat */
+export function chatModelsIn(models) {
+  const names = (Array.isArray(models) ? models : [])
+    .filter((item) => typeof item === 'string' && item.trim())
+    .map((item) => item.trim());
+  return [...new Set(names)].filter((name) => !NOT_A_CHAT_MODEL.test(name));
+}
+
 function firstText(...values) {
   for (const value of values) {
     if (typeof value === 'string' && value !== '') return value;
@@ -220,9 +231,9 @@ export const BUILTIN_PRESETS = [
     id: 'custom',
     name: '自定义 / 本地模型 (Ollama / vLLM)',
     default_base_url: 'http://127.0.0.1:11434/v1',
-    default_chat_model: 'deepseek-r1:latest',
+    default_chat_model: 'gemma3:latest',
     default_stt_model: '',
-    preset_models: ['deepseek-r1:latest', 'qwen3:latest', 'llama3.1:latest', 'gemma3:latest'],
+    preset_models: ['gemma3:latest', 'qwen3:latest', 'llama3.1:latest', 'deepseek-r1:latest'],
     description: '本地或私有部署的 OpenAI 兼容推理服务 (Ollama, vLLM, LMStudio)',
   },
 ];

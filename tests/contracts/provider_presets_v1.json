@@ -100,13 +100,13 @@
       "id": "custom",
       "name": "自定义 / 本地模型 (Ollama / vLLM)",
       "default_base_url": "http://127.0.0.1:11434/v1",
-      "default_chat_model": "deepseek-r1:latest",
+      "default_chat_model": "gemma3:latest",
       "default_stt_model": "",
       "preset_models": [
-        "deepseek-r1:latest",
+        "gemma3:latest",
         "qwen3:latest",
         "llama3.1:latest",
-        "gemma3:latest"
+        "deepseek-r1:latest"
       ],
       "description": "本地或私有部署的 OpenAI 兼容推理服务 (Ollama, vLLM, LMStudio)"
     },
