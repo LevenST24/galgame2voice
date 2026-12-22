@@ -324,6 +324,16 @@ async def test_context_offers_every_scene_and_says_where_the_story_is(tmp_path, 
     }])
     assert "【当前地点】你和玩家现在在「水族馆」" in (await context())[0].content
 
+    # The player's proposal is told to the model right in the turn.
+    async with get_db(db_path) as conn:
+        moving = await build_chat_context(
+            conn=conn, session_id="s-place", user_prompt="我们去场景03吧", session_manager=sm, memory_service=None,
+            active_profile=SimpleNamespace(id=1, name="夏目", system_prompt="你是夏目。"), max_history_override=4,
+        )
+    assert '"scene": "cafe/bg_03"' in moving[0].content
+    assert moving.menu["move_proposal"]["scene"] == "cafe/bg_03" and moving.menu["current_scene"] == "水族馆"
+    assert "move_proposal" not in later.menu
+
     # A background chosen by hand stays, so no other place is offered.
     pinned = await context(advBackground="cafe/bg_05")
     assert "【当前地点】你和玩家现在在「场景05」" in pinned[0].content

@@ -80,6 +80,7 @@ class _StreamRun:
         self.initial_pose: str | None = None
         self.current_pose: str | None = None
         self.current_scene: str | None = None
+        self.move_agreed: bool = False
         self.announced_lines: list[dict[str, Any]] = []
         # reply_generation of the lines in self.lines. An unmatched </think> bumps the parser
         # ahead of this; a later real reply then replaces these lines.

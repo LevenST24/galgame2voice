@@ -21,6 +21,7 @@ from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
 from .acting_menu import sanitize_act
+from .scene_moves import follow_move
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
 from .stream_finalizer import _StreamRun
@@ -121,6 +122,22 @@ async def emit_line_audio_locked(coordinator: Any, run: _StreamRun) -> None:
         run.next_line_audio_index += 1
 
 
+def _follow_player_move(coordinator: Any, run: _StreamRun, line: dict[str, Any]) -> None:
+    """Moves the background on the line that agrees to the player's proposal, if the model wrote no scene."""
+    menu = coordinator.acting_menu
+    proposal = menu.get("move_proposal") if isinstance(menu, dict) else None
+    if not proposal or run.current_scene is not None:
+        return
+    act = line["act"]
+    if (act.get("scene") or act.get("place") or menu["current_scene"]) != menu["current_scene"]:
+        return  # The model is already going somewhere.
+    moves, run.move_agreed = follow_move(proposal, line.get("zh") or "", agreed=run.move_agreed)
+    if moves:
+        act.pop("scene", None)
+        act.pop("place", None)
+        act.update({key: proposal[key] for key in ("scene", "place") if key in proposal})
+
+
 async def publish_line(
     coordinator: Any,
     run: _StreamRun,
@@ -138,6 +155,7 @@ async def publish_line(
         )
         if "pose" in line["act"]:
             run.current_pose = line["act"]["pose"]
+        _follow_player_move(coordinator, run, line)
         scene = line["act"].get("scene") or line["act"].get("place")
         if isinstance(scene, str) and scene:
             if scene == run.current_scene:
@@ -216,6 +234,7 @@ async def adopt_reply_generation(run: _StreamRun, *, has_reply: bool = False) ->
         run.next_line_audio_index = 0
         run.current_pose = run.initial_pose
         run.current_scene = None
+        run.move_agreed = False
         run.line_generation = generation
         run.lead_voice_queued = False
         run.tts_pipe.reset_lead_line()
