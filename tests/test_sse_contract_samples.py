@@ -792,4 +792,5 @@ async def test_done_telemetry_says_how_long_the_model_thought_first(tmp_path, st
     if style == "no_thinking":
         assert telemetry["llm_thinking_ms"] is None
     else:
-        assert 90 <= telemetry["llm_thinking_ms"] <= telemetry["t1_ttft_ms"]
+        # asyncio's clock ticks every ~15.6 ms on Windows, so a 100 ms sleep may end a tick or two early.
+        assert 60 <= telemetry["llm_thinking_ms"] <= telemetry["t1_ttft_ms"]
