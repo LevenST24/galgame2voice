@@ -7,7 +7,7 @@ import re
 from typing import Any, Iterable
 
 # Turns a pose is held before it changes with a new emotion, and before it changes anyway.
-HOLD_TURNS = 1
+HOLD_TURNS = 2
 MAX_HOLD_TURNS = 3
 
 # What a pose's name says about the emotions it suits. Poses without a match are still used.

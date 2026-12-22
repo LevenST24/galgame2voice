@@ -233,6 +233,10 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
 
     emotion = _resolve_emotion(obj.get("emotion"), tag_emotion_zh or tag_emotion_ja, issues)
     act = _validate_act(obj.get("act"), issues)
+    # Small models also write these next to ``act``. A scene there is often a mere wish, so it stays out.
+    for key in ("face", "pose", "motion"):
+        if key not in act and obj.get(key) is not None:
+            _validate_act_entry(key, obj[key], act, issues)
     line = ScannedLine(
         ordinal=ordinal,
         zh=zh,

@@ -125,3 +125,10 @@ class TestAggregateAndSpeakerLabel:
         self, zh: str, ja: str, name: str, expected: tuple[str, str]
     ) -> None:
         assert strip_speaker_label(zh, ja, name) == expected
+
+
+def test_acting_written_next_to_act_is_read():
+    line, _ = validate_line({"zh": "嗯", "emotion": "happy", "face": "微笑", "pose": "a", "motion": "Nod", "scene": "公园"})
+    assert line.act == {"face": "微笑", "pose": "a", "motion": "nod"}
+    line, _ = validate_line({"zh": "嗯", "emotion": "happy", "act": {"face": "生气"}, "face": "微笑"})
+    assert line.act == {"face": "生气"}
