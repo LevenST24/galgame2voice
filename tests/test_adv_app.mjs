@@ -2136,6 +2136,7 @@ for (const failure of ['idle_timeout', 'dropped_stream']) {
       voiceEnabled: false,
       settings: { advTextIntervalMs: 0 },
       fetch: async (url, opts) => {
+        if (url === '/api/chat/prepare') return new Response('{}');
         chatRequests.push({ url, body: opts?.body });
         const first = chatRequests.length === 1;
         return new Response(new ReadableStream({
