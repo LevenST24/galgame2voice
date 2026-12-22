@@ -192,7 +192,7 @@ export function mountAdv(dom, deps) {
     ...textbox,
     activate(line, options) {
       currentLine = line;
-      bgController?.applyLineScene(line);
+      bgController?.applyLineScene(line, options);
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);

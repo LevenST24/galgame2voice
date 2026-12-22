@@ -12,15 +12,13 @@
 import { createListener } from './listening.js';
 import { stagingTransform } from './staging.js';
 import { createFxElement, FX_TYPES } from './sprite_fx.js';
+import { fadeOut } from './transitions.js';
 import { createActingGate } from '../sprite_state.js';
 import {
-  FRAMING,
-  LIP_SYNC,
-  MOTIONS,
+  FRAMING, LIP_SYNC, MOTIONS,
   releaseImage,
   loadImage,
-  createPreloadQueue,
-  preload,
+  createPreloadQueue, preload,
   planLayers,
   hasMouthFrames,
   computeFraming,
@@ -31,8 +29,7 @@ import {
   fillLayerContainer,
   clearLayerContainer,
   createLayerBuffers,
-  prepareBackBuffer,
-  showBackBuffer,
+  prepareBackBuffer, showBackBuffer,
   createSpriteRequest,
   createSpriteAnimator,
 } from './sprite_layers.js';
@@ -173,7 +170,7 @@ export function createSpriteView({
   }
 
   function hideAllBuffers() {
-    leaving = null;
+    leaving?.fade?.cancel(); leaving = null;
     hideSlot('A');
     hideSlot('B');
   }
@@ -201,7 +198,8 @@ export function createSpriteView({
   // because its old buffer is about to be reused.
   function settleSwap(interrupted) {
     if (!leaving) return;
-    const { slot } = leaving;
+    const { slot, fade } = leaving;
+    fade?.cancel();
     leaving = null;
     if (interrupted) for (const element of [...stageElements(activeSlot), ...faceElements(activeSlot)]) element.style.transition = 'none';
     hideSlot(slot);
@@ -234,9 +232,11 @@ export function createSpriteView({
       element.classList.add('is-leaving');
     }
     const token = ++swapToken;
-    leaving = { slot: front, token };
+    leaving = { slot: front, token, fade: null };
     // A cancelled fade (the face window closing) must not end the stage's fade early.
-    Promise.allSettled(fades.map(animation => animation.finished)).then(() => {
+    Promise.allSettled(fades.map(animation => animation.finished)).then(async () => {
+      if (leaving?.token !== token) return;
+      await (leaving.fade = fadeOut(shown)).done;
       if (leaving?.token === token) settleSwap(false);
     });
   }
