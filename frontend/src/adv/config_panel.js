@@ -26,6 +26,7 @@ export const CONFIG_PANEL_FIELDS = [
   'advAutoBaseMs',
   'advAutoPerCharMs',
   'advAutoMode',
+  'advReplyLength',
   'advInterruptVoice',
   'advOutfit',
   'advBlink',
@@ -371,6 +372,18 @@ export function createConfigPanel(container, {
   });
 
   groupText.appendChild(rowTextSpeed);
+
+  // advReplyLength
+  const replyLengthSelect = doc.createElement('select');
+  replyLengthSelect.id = 'cfg-advReplyLength';
+  replyLengthSelect.className = 'adv-config-select';
+  for (const [v, text] of [['auto', '由角色决定'], ['short', '简短（1–2 句）'], ['medium', '适中（3–4 句）'], ['long', '多说一点（5–8 句）']]) {
+    const opt = doc.createElement('option');
+    opt.value = v; opt.textContent = text;
+    replyLengthSelect.appendChild(opt);
+  }
+  controls.advReplyLength = replyLengthSelect;
+  groupText.appendChild(makeRow('advReplyLength', '每次说多少', '角色每次回复大约几句，从下一条回复开始；说得越少，说完越快、用量越少', replyLengthSelect, { valSuffix: undefined }));
   body.appendChild(groupText);
 
   // --- Group 3: 自动播放与语音 ---
@@ -765,6 +778,7 @@ export function createConfigPanel(container, {
     controls.advAutoBaseMs.value = String(values.advAutoBaseMs);
     controls.advAutoPerCharMs.value = String(values.advAutoPerCharMs);
     controls.advAutoMode.value = String(values.advAutoMode);
+    controls.advReplyLength.value = String(values.advReplyLength);
     controls.advInterruptVoice.value = String(values.advInterruptVoice);
     controls.advBlink.value = String(values.advBlink);
     controls.advLipSync.value = String(values.advLipSync);

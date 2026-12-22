@@ -51,13 +51,14 @@ SESSION_SETTINGS = frozenset({
     "ttsTopK", "ttsTopP", "ttsTemperature",
     "advPlayerName", "advPrimaryLanguage", "advSubtitleLanguage",
     "advWindowOpacity", "advTextIntervalMs", "advInterruptVoice", "advAutoBaseMs",
-    "advAutoPerCharMs", "advAutoMode", "advOutfit", "advBlink", "advLipSync",
+    "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advOutfit", "advBlink", "advLipSync",
     "advBackground", "advBgTime",
 })
 
 _ADV_ENUMS = {
     "advPrimaryLanguage": {"zh", "ja"}, "advSubtitleLanguage": {"zh", "ja", "none"},
     "advAutoMode": {"normal", "voice-priority"},
+    "advReplyLength": {"auto", "short", "medium", "long"},
     "advBgTime": {"auto", "day", "evening", "night"},
 }
 _ADV_RANGES = {"advWindowOpacity": 100, "advTextIntervalMs": 100, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200}
