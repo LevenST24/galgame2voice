@@ -65,7 +65,9 @@ async def reap_pipeline_tasks(run: Any) -> None:
             pass
 
     request_pipeline_stop(run)
-    for task in (run.producer_task, run.worker_task):
+    voice_pipe = getattr(run, "tts_pipe", None)
+    early_voice = voice_pipe.drop_early_voice() if voice_pipe is not None else None
+    for task in (run.producer_task, run.worker_task, early_voice):
         if task is None:
             continue
         try:

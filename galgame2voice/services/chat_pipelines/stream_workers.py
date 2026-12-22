@@ -40,6 +40,7 @@ __all__ = [
     "bind_fallback_chunks",
     "emit_line_audio_locked",
     "line_audio_state",
+    "line_chunk_options",
     "note_reply_progress",
     "note_voice_tail",
     "plan_line_tts_jobs",
@@ -50,6 +51,7 @@ __all__ = [
     "run_llm_producer",
     "run_tts_worker",
     "settle_chunk",
+    "start_lead_voice_early",
     "try_emit_line_audio",
 ]
 
@@ -278,6 +280,62 @@ def plan_line_tts_jobs(
     return [(raw_ja, True, None)], False
 
 
+def line_chunk_options(
+    coordinator: Any,
+    run: _StreamRun,
+    chunk_index: int,
+    sentence: str,
+    normalized_text: str,
+    *,
+    emotion: str | None,
+    text_lang: str | None,
+    is_lead_line: bool | None,
+) -> dict[str, Any]:
+    """Synthesis options for one sentence; ``emotion`` is the line's own, or None in a plain reply."""
+    options = run.text_pipe.get_dynamic_tts_options(
+        base_options=coordinator.tts_options,
+        adaptive_enabled=bool(coordinator.ai_adaptive_voice),
+        sentence_text=sentence,
+        # Prosody follows the line being voiced, not the reply's lead emotion.
+        emotion_override=emotion,
+    )
+    if emotion is not None:
+        options["emotion"] = emotion
+    if text_lang:
+        options["text_lang"] = text_lang
+    return run.tts_pipe.prepare_chunk_options(
+        options,
+        coordinator.active_prof,
+        chunk_index,
+        sentence,
+        normalized_text=normalized_text,
+        is_lead_line=is_lead_line,
+    )
+
+
+def start_lead_voice_early(coordinator: Any, run: _StreamRun) -> None:
+    """Voice the lead line as soon as its text and emotion are written.
+
+    The model still has the line's act (face, pose, motion) to write, which the voice does
+    not need. The line is published and queued as usual once it closes.
+    """
+    if run.lead_voice_queued or ENABLE_LEAD_CLAUSE_SPLIT or getattr(coordinator, "tts_disabled", False):
+        return
+    line = run.parser.line_scanner.take_open_line()
+    if line is None:
+        return
+    normalized = run.tts_pipe.normalize_vocal_sentence(line.ja)
+    if normalized is None:
+        return
+    options = line_chunk_options(
+        coordinator, run, run.chunk_counter, line.ja, normalized,
+        emotion=line.emotion,
+        text_lang="zh" if is_chinese_voice_text(line.ja) else None,
+        is_lead_line=True,
+    )
+    run.tts_pipe.start_early_voice(line.ja, run.chunk_counter, options)
+
+
 async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
     """Publish completed lines before queueing synthesis jobs (splitting long lead lines into 2 clauses)."""
     await coordinator._adopt_reply_generation(run)
@@ -467,23 +525,10 @@ async def run_tts_worker(coordinator: Any, run: _StreamRun) -> None:
                 if cancel_event and cancel_event.is_set():
                     break
 
-                chunk_opts = text_pipe.get_dynamic_tts_options(
-                    base_options=coordinator.tts_options,
-                    adaptive_enabled=bool(coordinator.ai_adaptive_voice),
-                    sentence_text=sentence,
-                    # Prosody follows the line being voiced, not the reply's lead emotion.
-                    emotion_override=line_item["emotion"] if line_item is not None else None,
-                )
-                if line_item is not None:
-                    chunk_opts["emotion"] = line_item["emotion"]
-                if text_lang:
-                    chunk_opts["text_lang"] = text_lang
-                chunk_opts = tts_pipe.prepare_chunk_options(
-                    chunk_opts,
-                    coordinator.active_prof,
-                    chunk_index,
-                    sentence,
-                    normalized_text=cleaned_sentence,
+                chunk_opts = line_chunk_options(
+                    coordinator, run, chunk_index, sentence, cleaned_sentence,
+                    emotion=line_item["emotion"] if line_item is not None else None,
+                    text_lang=text_lang,
                     is_lead_line=line_item.get("is_lead_line") if line_item is not None else None,
                 )
                 if not await coordinator._put_with_cancel(event_queue, {
@@ -610,6 +655,7 @@ async def run_llm_producer(coordinator: Any, run: _StreamRun) -> None:
                     break
             if run.parser.line_scanner.format == "lines":
                 await coordinator._queue_lines(run)
+                start_lead_voice_early(coordinator, run)
             elif completed_sentences:
                 await coordinator._adopt_reply_generation(run, has_reply=True)
                 await coordinator._queue_sentences(run, completed_sentences)

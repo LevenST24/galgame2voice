@@ -11,6 +11,7 @@ import logging
 import time
 from typing import Any
 
+from galgame2voice.config import get_settings
 from galgame2voice.services.tts_options import resolve_default_text_split_method
 from galgame2voice.services.tts_service import TtsService
 from galgame2voice.utils.audio_spec import describe_silent_audio_error
@@ -36,6 +37,24 @@ def _get_profile_attr(profile: Any, key: str, default: Any = None) -> Any:
     return getattr(profile, key, default)
 
 
+class _EarlyVoice:
+    """The lead line's synthesis, started while the model is still writing the rest of that line."""
+
+    def __init__(self, sentence: str, options: dict[str, Any], task: asyncio.Task, outcome: dict[str, Any]) -> None:
+        self.sentence = sentence
+        self.options = options
+        self.task = task
+        self.outcome = outcome
+        self.started_at = time.perf_counter()
+        self.finished_at: float | None = None
+        task.add_done_callback(self._on_done)
+
+    def _on_done(self, task: asyncio.Task) -> None:
+        self.finished_at = time.perf_counter()
+        if not task.cancelled():
+            task.exception()  # The line may be dropped without anyone awaiting this task.
+
+
 class TtsStreamPipeline:
     """
     Manages audio synthesis for sentence chunks produced by the chat parser.
@@ -47,6 +66,7 @@ class TtsStreamPipeline:
         # Silent lines (“……”, stage cues) never reach the engine, so the
         # reply's first voiced line may not be chunk 0; it is still on stage.
         self._lead_line_prepared = False
+        self._early: _EarlyVoice | None = None
 
     @staticmethod
     def normalize_vocal_sentence(sentence: str | None) -> str | None:
@@ -64,6 +84,38 @@ class TtsStreamPipeline:
     def reset_lead_line(self) -> None:
         """Resets lead-line priority tracking when an obsolete draft generation is replaced."""
         self._lead_line_prepared = False
+        self.drop_early_voice()
+
+    def start_early_voice(self, sentence: str, chunk_index: int, options: dict[str, Any]) -> None:
+        """Starts one line's synthesis now; synthesize_chunk takes it over if the line stays the same."""
+        if self._early is not None or get_settings().privacy_mode:
+            # In privacy mode a file nobody takes over would have no owner to delete it.
+            return
+        outcome: dict[str, Any] = {}
+        task = asyncio.create_task(self.tts_service.synthesize_to_file(
+            sentence,
+            options={**options, "_cache_outcome": outcome},
+            filename_prefix=f"chunk_{chunk_index}",
+        ))
+        self._early = _EarlyVoice(sentence, options, task, outcome)
+
+    def _take_early_voice(self, sentence: str, options: dict[str, Any]) -> _EarlyVoice | None:
+        early = self._early
+        if early is None:
+            return None
+        if early.sentence != sentence or early.options != options:
+            self.drop_early_voice()
+            return None
+        self._early = None
+        return early
+
+    def drop_early_voice(self) -> asyncio.Task | None:
+        """Cancels an early synthesis that no line will use; returns its task so a caller can wait for it."""
+        early, self._early = self._early, None
+        if early is None:
+            return None
+        early.task.cancel()
+        return early.task
 
     def prepare_chunk_options(
         self,
@@ -138,13 +190,14 @@ class TtsStreamPipeline:
             (None, error_str) on failure
         """
         t_dispatch = time.perf_counter()
+        early = self._take_early_voice(sentence, options)
         if profiler:
             profiler.record_tts_dispatch(chunk_index)
             options["profiler"] = profiler
 
-        cache_outcome: dict[str, Any] = {}
+        cache_outcome: dict[str, Any] = early.outcome if early else {}
         try:
-            synthesis = asyncio.create_task(self.tts_service.synthesize_to_file(
+            synthesis = early.task if early else asyncio.create_task(self.tts_service.synthesize_to_file(
                 sentence,
                 options={**options, "_cache_outcome": cache_outcome},
                 filename_prefix=f"chunk_{chunk_index}",
@@ -156,13 +209,14 @@ class TtsStreamPipeline:
                 audio_url, local_path, _ = synthesis.result()
             finally:
                 await cancel_and_drain((synthesis,))
-            t_done = time.perf_counter()
+            t_done = (early.finished_at if early else None) or time.perf_counter()
             is_cached = cache_outcome.get("cached") is True
             raw_synth_start = cache_outcome.get("synth_started_at")
+            t_requested = early.started_at if early else t_dispatch
             t_synth_start = (
                 float(raw_synth_start)
-                if isinstance(raw_synth_start, (int, float)) and raw_synth_start >= t_dispatch
-                else t_dispatch
+                if isinstance(raw_synth_start, (int, float)) and raw_synth_start >= t_requested
+                else t_requested
             )
             queue_wait_ms = (
                 max(0.0, (t_synth_start - enqueued_at) * 1000.0)
