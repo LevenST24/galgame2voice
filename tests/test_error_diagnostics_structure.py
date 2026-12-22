@@ -140,6 +140,7 @@ def test_error_diagnostics_preserves_all_public_symbols_and_removes_dead_telegra
         "STREAM_TRUNCATED_CONTENT_FILTERED",
         "STREAM_TRUNCATED_ON_LENGTH",
         "EMPTY_REPLY_STOPPED_ON_LENGTH",
+        "EMPTY_REPLY_UNREADABLE",
         "EMPTY_REPLY_DEFAULT",
         "WEBPAGE_ENDPOINT_SUMMARY_ZH",
         "WEBPAGE_ENDPOINT_ACTION_ZH",

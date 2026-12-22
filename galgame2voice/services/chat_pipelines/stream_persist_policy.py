@@ -14,6 +14,7 @@ from galgame2voice.utils.error_diagnostics import (
     EMPTY_REPLY_CONTENT_FILTERED,
     EMPTY_REPLY_DEFAULT,
     EMPTY_REPLY_STOPPED_ON_LENGTH,
+    EMPTY_REPLY_UNREADABLE,
 )
 
 from .stream_snapshot import (
@@ -54,6 +55,9 @@ def classify_empty_completion_error(
     """Classifies an empty LLM completion into diagnostic Chinese text and stopped_on_length flag."""
     if last_finish_reason in CONTENT_FILTER_FINISH_REASONS:
         return EMPTY_REPLY_CONTENT_FILTERED, False
+    if lines_truncated and last_finish_reason in ("stop", "end_turn", "STOP"):
+        # The model finished on its own, so the text it wrote broke the format rather than ran out of room.
+        return EMPTY_REPLY_UNREADABLE, False
     stopped_on_length = bool(lines_truncated or last_finish_reason in ("length", "MAX_TOKENS", "max_tokens"))
     return (EMPTY_REPLY_STOPPED_ON_LENGTH if stopped_on_length else EMPTY_REPLY_DEFAULT, stopped_on_length)
 

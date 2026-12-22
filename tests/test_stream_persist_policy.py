@@ -27,6 +27,7 @@ from galgame2voice.utils.error_diagnostics import (
     EMPTY_REPLY_CONTENT_FILTERED,
     EMPTY_REPLY_DEFAULT,
     EMPTY_REPLY_STOPPED_ON_LENGTH,
+    EMPTY_REPLY_UNREADABLE,
 )
 
 _UNSET = object()
@@ -114,7 +115,7 @@ def test_normal_completion_persists_once_and_settles_affection_once():
     ("sensitive", False, EMPTY_REPLY_CONTENT_FILTERED, False),
     ("length", False, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
     ("MAX_TOKENS", False, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
-    ("stop", True, EMPTY_REPLY_STOPPED_ON_LENGTH, True),
+    ("stop", True, EMPTY_REPLY_UNREADABLE, False),
     ("stop", False, EMPTY_REPLY_DEFAULT, False),
     (None, False, EMPTY_REPLY_DEFAULT, False),
 ])
