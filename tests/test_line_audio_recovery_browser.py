@@ -352,9 +352,9 @@ __CLICK__
 
   click('.adv-log-regenerate-btn');
 
-  // The server holds each repair until the other page has posted its own (up to 15 s), and on a busy
+  // The server holds each repair until the other page has posted its own, and on a busy
   // runner that page can start seconds later, so this wait must outlast the hold, not 200 short polls.
-  await until(() => line.audio.status === 'ready', 20000);
+  await until(() => line.audio.status === 'ready', __HOLD_WAIT_MS__);
   await wait();
 
   result.audioStatus = line.audio.status;
@@ -560,6 +560,7 @@ def test_two_tab_repair_sync_via_409(tmp_path, warm_cache):
     b64_wav = base64.b64encode(wav_bytes).decode("ascii")
 
     script = (TWO_TAB_SCRIPT
+              .replace("__HOLD_WAIT_MS__", str((TWO_TAB_BARRIER_TIMEOUT_SECONDS + 5) * 1000))
               .replace("__WARM_CACHE__", "true" if warm_cache else "false")
               .replace("__WAV_B64__", b64_wav))
 

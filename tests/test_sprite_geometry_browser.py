@@ -37,6 +37,8 @@ try {
   const style=document.createElement('link');style.rel='stylesheet';
   style.href='/frontend/src/adv/sprite.css';
   await new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=reject;document.head.append(style);});
+  const still=document.createElement('style');  // Breathing would shift the measured pixels.
+  still.textContent='.adv-sprite-motion{animation:none}';document.head.append(still);
   const host=document.createElement('div');host.style.cssText='position:relative;width:800px;height:600px';
   const sprite=document.createElement('div'),fx=document.createElement('div'),face=document.createElement('div');
   sprite.style.cssText='position:absolute;inset:0';
