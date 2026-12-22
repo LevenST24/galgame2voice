@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 「角色与会话」里新增「导出角色包」，就在导入按钮旁边：可以先检查，也可以直接导出 `.zip`，并能选「轻量包」。以前这个功能只在「长期记忆」页的「角色行为配置」最底部（`#1708`）。
+
 ### Changed
 - 选好本机语音引擎文件夹后会自动启动引擎，并切到「运行状态」显示进度，不用再自己找启动按钮。引擎已经在运行时不会重启（`#1705`）。
 - 选引擎文件夹时，选中解压出来的外层文件夹也可以，会自动用里面那一层；里面有多个引擎时仍会请你选具体的一个（`#1705`）。
