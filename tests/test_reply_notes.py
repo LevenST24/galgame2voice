@@ -136,3 +136,14 @@ async def test_more_than_five_things_are_recalled(temp_db_path):
         assert len(await crud.list_memories(conn, character_id=0)) == 9
     _, model = await _chat(temp_db_path, {"lines": [LINE]}, prompt="你好呀")
     assert model.asked[0].content.count("玩家的事：") == 9
+
+
+async def test_the_model_is_told_when_an_older_note_was_said(temp_db_path):
+    await _chat(temp_db_path, {"lines": [LINE], "remember": {"近期安排": "明天面试"}}, prompt="我明天面试")
+    _, model = await _chat(temp_db_path, {"lines": [LINE]}, prompt="你好呀")
+    assert "- 玩家的事：近期安排：明天面试\n" in model.asked[0].content
+    async with get_db(temp_db_path) as conn:
+        await conn.execute("UPDATE user_memories SET updated_at = datetime('now', '-9 days')")
+        await conn.commit()
+    _, model = await _chat(temp_db_path, {"lines": [LINE]}, prompt="你好呀")
+    assert "近期安排：明天面试（9天前说的）" in model.asked[0].content

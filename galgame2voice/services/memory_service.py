@@ -80,10 +80,10 @@ def _opposite_preference_keys(fact_key: str) -> list[str]:
     return [prefix + stem, *(prefix + verb + stem for verb in _LOVE_TO_VERBS)]
 
 
-def _promise_said_label(
-    updated_at: str | None, now: datetime | None = None, tz: tzinfo | None = None
+def _said_ago_label(
+    updated_at: str | None, now: datetime | None = None, tz: tzinfo | None = None, verb: str = "约"
 ) -> str | None:
-    """How long ago, in the player's own calendar days, a promise was last said; None for today."""
+    """How long ago, in the player's own calendar days, a memory was last said; None for today."""
     if not updated_at:
         return None
     try:
@@ -98,7 +98,7 @@ def _promise_said_label(
     days = (today - said.astimezone(tz).date()).days
     if days <= 0:
         return None
-    return "昨天约的" if days == 1 else f"{days}天前约的"
+    return f"昨天{verb}的" if days == 1 else f"{days}天前{verb}的"
 
 
 class MemoryService:
@@ -488,13 +488,17 @@ class MemoryService:
             elif m_cat == "promise":
                 label = "重要约定"
                 # "明天见" said last week is no longer tomorrow; tell the model when it was said.
-                said = _promise_said_label(getattr(m, "updated_at", None))
+                said = _said_ago_label(getattr(m, "updated_at", None))
                 if said:
                     val = f"{val}（{said}）"
             elif m_cat in ("emotional", "emotion"):
                 label = "情绪记忆"
             elif m_cat == "fact":
                 label = "玩家的事"
+                # Likewise for "明天面试", or a cat that had just turned two.
+                said = _said_ago_label(getattr(m, "updated_at", None), verb="说")
+                if said:
+                    val = f"{val}（{said}）"
             else:
                 label = f"记忆记录（{cat}）"
             layered_entries[layer].append(f"- {label}：{val}")
