@@ -114,7 +114,7 @@ test('saving persists through pickSettings and survives session switch, reload, 
   loadState();
   const h = setup(t), saved = h.active;
   const custom = { advPlayerName: '爱丽丝', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 45,
-    advTextIntervalMs: 15, advAutoBaseMs: 3500, advAutoPerCharMs: 85, advAutoMode: 'normal', advInterruptVoice: false, advOutfit: 'summer_uniform' };
+    advTextIntervalMs: 15, advAutoBaseMs: 3500, advAutoPerCharMs: 85, advAutoMode: 'normal', advReplyLength: 'long', advInterruptVoice: false, advOutfit: 'summer_uniform' };
   const expectCustom = settings => { for (const [k, v] of Object.entries(custom)) assert.equal(settings[k], v, k); };
   h.app.action('settings');
   for (const [k, v] of Object.entries(custom)) h.panel().controls[k].value = String(v);

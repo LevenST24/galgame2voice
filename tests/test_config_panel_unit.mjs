@@ -39,9 +39,10 @@ function setupPanel(t, opts = {}) {
   return { doc, clock, container, panel, calls };
 }
 
-test('CONFIG_PANEL_FIELDS exposes the 12 expected ADV fields', () => {
-  assert.equal(CONFIG_PANEL_FIELDS.length, 12);
+test('CONFIG_PANEL_FIELDS exposes the 13 expected ADV fields', () => {
+  assert.equal(CONFIG_PANEL_FIELDS.length, 13);
   assert.ok(CONFIG_PANEL_FIELDS.includes('advWindowOpacity'));
+  assert.ok(CONFIG_PANEL_FIELDS.includes('advReplyLength'));
   assert.ok(CONFIG_PANEL_FIELDS.includes('advBlink'));
   assert.ok(CONFIG_PANEL_FIELDS.includes('advLipSync'));
 });

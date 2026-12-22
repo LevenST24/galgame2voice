@@ -27,6 +27,7 @@ from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_block
+from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint
@@ -697,6 +698,7 @@ async def build_chat_context(
         build_emotion_continuity_hint(raw_messages),
         format_move_hint(proposal) if proposal else None,
         build_silent_turn_hint(user_prompt, opening=not any(m.role == "assistant" for m in history)),
+        build_reply_length_hint(session),
     ]
     for hint in filter(None, hints):
         if raw_messages and raw_messages[0].role == "system":
