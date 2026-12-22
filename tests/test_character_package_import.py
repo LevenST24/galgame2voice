@@ -423,7 +423,7 @@ async def test_package_update_refreshes_the_reference_transcript(env):
 async def test_missing_manifest_names_zip_and_folder(env):
     zipped = await env.post(_archive("zip", {"readme.txt": b"no manifest"}), "bad.zip")
     folder = await env.post(_archive("tar", {"角色文件夹/readme.txt": b"no"}), "角色文件夹")
-    assert zipped.status_code == 422 and zipped.json()["detail"] == "这个压缩包里没有 manifest.json"
+    assert zipped.status_code == 422 and zipped.json()["detail"].startswith("这个压缩包里没有角色包（找不到 manifest.json）")
     folder_detail = folder.json()["detail"]
     assert folder.status_code == 422 and "文件夹" in folder_detail and "压缩包" not in folder_detail
 
@@ -1225,3 +1225,23 @@ async def test_a_different_character_in_a_same_named_archive_gets_its_own_folder
     # The same character again is still an update of its own folder.
     again = await env.post(_make_package_bytes("zip", "natsume", "夏目"), "角色包.zip")
     assert again.status_code == 409 and again.json()["names"] == ["角色包 (2)"]
+
+
+async def test_import_errors_say_what_to_do_next(env):
+    """What people really end up with: a cut-off download, a login page, an empty file, an archive in an archive."""
+    good = _make_package_bytes("zip", "alice", "爱丽丝")
+    for content, expected in (
+        (good[: len(good) // 2], "重新下载"),
+        (b"\n<!DOCTYPE html><html>login</html>", "其实是一个网页"),
+        (b"", "重新下载"),
+        (_archive("zip", {"readme.txt": b"hi", "in/爱丽丝.zip": good}), "再导入里面的「爱丽丝.zip」"),
+    ):
+        res = await env.post(content, "包.zip")
+        assert res.status_code in (400, 422) and expected in res.json()["detail"], res.text
+
+
+async def test_overwrite_question_carries_the_characters_name(env):
+    pack = _make_package_bytes("zip", "alice", "爱丽丝")
+    assert (await env.post(pack, "下载 (3).zip")).status_code == 200
+    body = (await env.post(pack, "下载 (3).zip")).json()
+    assert body["names"] == ["下载 (3)"] and body["display_names"] == ["爱丽丝"]

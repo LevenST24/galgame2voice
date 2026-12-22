@@ -126,8 +126,8 @@ globalThis.XMLHttpRequest = class {
 
 const { dom, session, toastRoot, getOpenedSettings, getRenderCounts, cleanup } = setupEnv();
 let profiles = [], confirmResult = false;
-let confirmCalls = 0;
-globalThis.window = { confirm: () => { confirmCalls += 1; return confirmResult; } };
+let confirmCalls = 0, confirmMessage = '';
+globalThis.window = { confirm: (message) => { confirmCalls += 1; confirmMessage = message; return confirmResult; } };
 const fetchCalls = [];
 let switchShouldFail = false;
 globalThis.fetch = async (url, init = {}) => {
@@ -234,6 +234,12 @@ try {
   await importZip(200, imported({ name: '爱丽丝', profile_id: 11, missing_voice_weights: false },
     { name: '缺权重小灯', profile_id: 12, missing_voice_weights: true }));
   assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
+
+  // The overwrite question names the character, not the folder the archive was unpacked into.
+  confirmResult = false;
+  await importZip(409, { code: 'package_exists', names: ['下载 (3)'], display_names: ['爱丽丝'] });
+  assert.match(confirmMessage, /「爱丽丝」/);
+  confirmResult = true;
 
   // Emotions the server left out of the package are named, with where to add them back.
   await importZip(200, imported({ name: '爱丽丝', profile_id: 11, missing_voice_weights: false, skipped_emotions: ['happy', '生气'] }));
