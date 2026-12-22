@@ -26,6 +26,9 @@ export const DEFAULT_SETTINGS = {
   primary: 'zh', // 'zh' | 'ja'
 };
 
+/** Pause between a line's voice and the next line in AUTO. */
+const AFTER_VOICE_MS = 700;
+
 /** States where the stage is showing or about to show a line of the current turn. */
 const PRESENTING_STATES = new Set(['waiting_line', 'waiting_audio', 'revealing', 'waiting_advance']);
 
@@ -77,6 +80,9 @@ export function createLinePlayer({
   let replayFromPage = 0;
   // The current line's first voice arrived while an overlay held its shown text.
   let heldVoice = false;
+  // When the page on screen was fully shown, and whether the current line was heard to its end.
+  let pageShownAt = 0;
+  let heardLine = false;
 
   let auto = false;
   let skip = false;
@@ -117,6 +123,7 @@ export function createLinePlayer({
       // Download/decode or AudioContext activation can fail before playback starts.
       // Text must remain accessible even when there was no start notification.
       const wasWaitingAudio = state === 'waiting_audio';
+      heardLine = result === 'ended';
       if (wasWaitingAudio) revealPage(page);
 
       if (pendingAdvance) {
@@ -206,6 +213,7 @@ export function createLinePlayer({
     currentIndex = index;
     page = 0;
     heldVoice = false;
+    heardLine = false;
     pendingAdvance = false;
     audioChannel.resetVoiceEnded();
     const line = lines[index];
@@ -295,6 +303,7 @@ export function createLinePlayer({
 
   function onRevealComplete() {
     revealTimerId = clearTimer(revealTimerId);
+    pageShownAt = clock.now();
     if (!skip) render?.glyph?.(true);
     if (auto && !hidden && state !== 'suspended') startAutoTimer();
   }
@@ -317,7 +326,10 @@ export function createLinePlayer({
       return;
     }
 
-    const delayMs = computeAutoDelayMs(pages[page] ?? '', settings);
+    let delayMs = computeAutoDelayMs(pages[page] ?? '', settings);
+    // The player read along while the line was spoken: only the rest of the reading time is
+    // left, and the next sentence follows at a speaking pace.
+    if (heardLine) delayMs = Math.max(AFTER_VOICE_MS, delayMs - (clock.now() - pageShownAt));
     autoTimerId = clock.setTimeout(() => {
       autoTimerId = null;
       advance(true);

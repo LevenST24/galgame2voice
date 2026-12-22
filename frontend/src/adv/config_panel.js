@@ -404,7 +404,7 @@ export function createConfigPanel(container, {
   autoBaseInput.max = '6000';
   autoBaseInput.step = '50';
   controls.advAutoBaseMs = autoBaseInput;
-  const rowAutoBase = makeRow('advAutoBaseMs', '自动播放基础等待', '每页基础停留时间（0–6000 毫秒）', autoBaseInput, { valSuffix: ' ms' });
+  const rowAutoBase = makeRow('advAutoBaseMs', '自动播放基础等待', '每页基础停留时间，听语音的时间也算在内（0–6000 毫秒）', autoBaseInput, { valSuffix: ' ms' });
   groupPlay.appendChild(rowAutoBase);
 
   // advAutoPerCharMs
