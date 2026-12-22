@@ -381,12 +381,26 @@ class CharacterManager:
         package_only: bool = False,
     ) -> None:
         """Validates package emotion audio references, paths, hashes, and durations."""
+        for reasons in cls.find_emotion_problems(pkg_container, manifest, package_only=package_only).values():
+            errors.extend(reasons)
+
+    @classmethod
+    def find_emotion_problems(
+        cls,
+        pkg_container: CharacterPackage,
+        manifest: CharacterManifest,
+        *,
+        package_only: bool = False,
+    ) -> dict[str, list[str]]:
+        """Returns, for each emotion whose reference audio cannot be used, the reasons why."""
         from galgame2voice.utils.path_guard import contains_traversal_payload
 
+        problems: dict[str, list[str]] = {}
         seen_audio_paths: dict[Path, str] = {}
         seen_audio_hashes: dict[str, str] = {}
 
         for emo_name, emo_cfg in manifest.emotions.items():
+            errors = problems.setdefault(emo_name, [])
             audio_rel = emo_cfg.audio
             if contains_traversal_payload(audio_rel):
                 errors.append(f"安全错误：情感 '{emo_name}' 的音频路径包含路径穿越：{audio_rel}")
@@ -426,6 +440,8 @@ class CharacterManager:
                 errors.append(emotion_audio_unreadable_error(emo_name, audio_rel))
             elif not (REFERENCE_AUDIO_MIN_SECONDS <= duration <= REFERENCE_AUDIO_MAX_SECONDS):
                 errors.append(emotion_audio_duration_error(emo_name, duration, audio_rel))
+
+        return {name: reasons for name, reasons in problems.items() if reasons}
 
     def _ensure_discovered(self) -> None:
         """Ensures character packages have been discovered at least once."""

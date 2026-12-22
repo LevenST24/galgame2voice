@@ -101,6 +101,15 @@ function keptOwnVoicesNote(data) {
   return `；你自己建的${kept.map((item) => `「${item.name}」`).join('、')}已改名为${kept.map((item) => `「${item.renamed_to}」`).join('、')}`;
 }
 
+/** @param {any[]} imported @returns {string} */
+function skippedEmotionsNote(imported) {
+  const several = imported.length > 1;
+  return imported.filter((item) => item.skipped_emotions?.length).map((item) => {
+    const emotions = item.skipped_emotions.map((/** @type {string} */ name) => `「${name}」`).join('、');
+    return `；${several ? `「${item.name}」的` : ''}情绪${emotions}的参考音频不能用，已跳过，可以在「试听台」里补上`;
+  }).join('');
+}
+
 /**
  * @param {any} entry
  * @param {string} [parentPath]
@@ -225,7 +234,7 @@ export function createCharacterImportUi(shared, catalog) {
     const imported = Array.isArray(data?.imported) ? data.imported : [];
     const changedIds = imported.map((item) => item.profile_id).filter((id) => id != null);
     const label = imported.length ? imported.map((item) => `「${item.name}」`).join('、') : `「${filename || '角色包'}」`;
-    const keptNote = keptOwnVoicesNote(data);
+    const keptNote = `${skippedEmotionsNote(imported)}${keptOwnVoicesNote(data)}`;
     if (!shared.isSessionModalOpen()) {
       await catalog.fetchVoiceProfiles({ silent: true }).catch(() => {});
       // An overwrite keeps the profile id, so the stage would keep the old pack's art.
