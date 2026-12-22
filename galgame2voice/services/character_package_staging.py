@@ -305,12 +305,28 @@ def _missing_character_audio(path: str) -> bool:
     return is_missing_character_file(path, settings=get_settings())
 
 
+def _belongs_to_another_character(installed: Path, src_dir: Path, new_id: str) -> bool:
+    """Whether the folder holds a character that shares neither id nor display name with the new package."""
+    old_id, old_name = _manifest_id_key(installed), identity_key(_manifest_display_name(installed))
+    return bool(old_id and old_name) and old_id != new_id and old_name != identity_key(_manifest_display_name(src_dir))
+
+
+def _free_folder_name(base: str, chars_dir: Path, taken: set[str]) -> str:
+    used = {name.casefold() for name in taken}
+    number = 2
+    while (name := f"{base} ({number})").casefold() in used or (chars_dir / name).exists():
+        number += 1
+    return name
+
+
 def _target_installed_folders(staged: list[tuple[str, Path]], chars_dir: Path) -> list[tuple[str, Path]]:
     """Send an update of an installed character to that character's folder.
 
     The folder name comes from the zip's file name, so 「爱丽丝 (1).zip」 for the installed
     「爱丽丝」 would land in a second folder and fail as a duplicate id. Matching by manifest id
     turns it into the usual 「已有同名角色包」 question, and overwrite replaces the right folder.
+    The other way round, two authors may both send 「角色包.zip」: a different character that would
+    land in an occupied folder gets a numbered folder of its own instead of replacing the first one.
     """
     installed: dict[str, str | None] = {}
     try:
@@ -330,6 +346,10 @@ def _target_installed_folders(staged: list[tuple[str, Path]], chars_dir: Path) -
             taken.discard(folder_name)
             taken.add(current)
             folder_name = current
+        elif key and _belongs_to_another_character(chars_dir / folder_name, src_dir, key):
+            taken.discard(folder_name)
+            folder_name = _free_folder_name(folder_name, chars_dir, taken)
+            taken.add(folder_name)
         result.append((folder_name, src_dir))
     return result
 
