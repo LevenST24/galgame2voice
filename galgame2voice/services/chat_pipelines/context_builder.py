@@ -672,7 +672,7 @@ async def build_chat_context(
         last_chat = await build_last_chat_block(
             conn, session_id, active_profile.id, char_name, session_manager.estimate_tokens, utc_offset_minutes
         )
-        memory_block = "\n\n".join(filter(None, [memory_block, last_chat]))
+        memory_block = "\n\n".join(filter(None, [last_chat, memory_block]))
 
     raw_messages = await session_manager.build_chat_messages(
         session_id=session_id,
