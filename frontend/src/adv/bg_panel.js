@@ -14,7 +14,7 @@ const TIMES = [['auto', '自动（跟随时间）'], ['day', '白天'], ['evenin
 const SKY_ID = BG_NONE;
 const SKY_NAME = '无（天空）';
 const AUTO_ID = BG_AUTO;
-const AUTO_NAME = '自动（当前角色默认）';
+const AUTO_NAME = '自动（跟随剧情）';
 
 /**
  * @param {HTMLElement} container
@@ -179,7 +179,7 @@ export function createBgPanel(container, {
     const name = doc.createElement('span');
     name.className = 'adv-bg-name';
     name.textContent = String(item.name || item.key);
-    if (item.auto) tile.title = '跟随当前角色所属作品的默认背景';
+    if (item.auto) tile.title = '从当前角色的默认背景开始，聊天里去了别处就跟着换';
     tile.appendChild(thumb);
     tile.appendChild(name);
     tile.onclick = () => apply({ id: item.key, time: selection.time });

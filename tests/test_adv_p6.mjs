@@ -278,7 +278,7 @@ test('bg panel: a tile click previews at once and saves both settings', t => {
   const tiles = h.tiles(), pressed = () => h.tiles().map(tile => tile.getAttribute('aria-pressed'));
   assert.equal(tiles.length, LIST.length + 2); assert.ok(tiles.every(tile => tile.tagName === 'BUTTON'));
   assert.deepEqual(tiles.slice(0, 3).map(tile => [tile.dataset.background, h.nameOf(tile)]),
-    [['', '自动（当前角色默认）'], ['none', '无（天空）'], ['cafe/stella', '咖啡店']]);
+    [['', '自动（跟随剧情）'], ['none', '无（天空）'], ['cafe/stella', '咖啡店']]);
   assert.equal(tiles[0].getAttribute('aria-pressed'), 'true', 'an unset session is on 自动');
   tiles[2].click();
   assert.deepEqual(h.saves.at(-1), { advBackground: 'cafe/stella', advBgTime: 'auto' });

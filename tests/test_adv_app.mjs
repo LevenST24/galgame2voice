@@ -3150,6 +3150,41 @@ test('auto background mode crossfades to valid act.scene respecting time-of-day 
   assert.equal(visibleBgUrl(h.app), '/bg/stella_eve.webp', 'switching sessions returns to default background');
 });
 
+test('reopening a chat shows the place its story last went to, not the default', async t => {
+  let messages = [];
+  const h = setup(t, {
+    voice: false,
+    character: { id: 1, name: '夏目', work: 'cafe' },
+    settings: { advTextIntervalMs: 0, advBackground: '', advBgTime: 'day' },
+    deps: () => ({ fetchBackgrounds: async () => sceneLibrary() }),
+  });
+  const resolveAll = async () => {
+    await microtasks();
+    for (const load of h.loads.splice(0)) load.resolve();
+    await microtasks();
+  };
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp');
+  messages = [
+    { id: 'u1', role: 'user', content: '去公园吧' },
+    { id: 'a1', role: 'assistant', lines: [{ index: 0, zh: '到了。', act: { scene: 'cafe/park' } }, { index: 1, zh: '走走吧。', act: {} }] },
+    { id: 'a2', role: 'assistant', lines: [{ index: 0, zh: '去火星。', act: { scene: 'cafe/mars' } }] },
+    { id: 'a3', role: 'assistant', content: '没有分句的旧消息' },
+  ];
+  // History arrives after the first paint.
+  h.sessions[0].messages = messages;
+  h.app.update();
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/park_day.webp');
+
+  // A stored line that has not been spoken yet must not move the stage ahead of the voice.
+  h.start('turn_not_spoken_yet');
+  h.sessions[0].messages = [...messages, { id: 'a4', role: 'assistant', lines: [{ index: 0, zh: '去海边。', act: { scene: 'cafe/beach' } }] }];
+  h.app.update();
+  await resolveAll();
+  assert.equal(visibleBgUrl(h.app), '/bg/park_day.webp');
+});
+
 test('manually pinned background and none mode always ignore act.scene', async t => {
   // 1. Manually pinned background
   const pinned = setup(t, {
@@ -3245,7 +3280,7 @@ test('mid-turn user reset or pin via bgPanel is never undone by draft replacemen
   autoTile.click();
   h.app.action('close_overlay');
   await resolveAll();
-  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp', 'clicking 自动 resets to character default');
+  assert.equal(visibleBgUrl(h.app), '/bg/stella_day.webp', '自动 shows the character default while no stored reply went elsewhere');
 
   // Draft replacement arrives (new line 0 without scene): must NOT restore stale park scene!
   h.line(0, { zh: '正式回复。' });

@@ -364,6 +364,8 @@ export function mountAdv(dom, deps) {
     documentObj: doc,
   });
 
+  // Never during a turn: its later lines may already be stored but not spoken yet.
+  const restoreStoryScene = () => { if (!turnId && !currentLine) bgController?.restoreStoryScene(); };
   bgController = createBackgroundController({
     layer: stage.background,
     overlay: stage.overlay,
@@ -375,7 +377,9 @@ export function mountAdv(dom, deps) {
     getCharacter: () => deps.getCharacter?.(),
     fetchBackgrounds: deps.fetchBackgrounds || (() => requestJson('/api/backgrounds')),
     saveSettings: (patch) => deps.saveSettings?.(patch),
+    getMessages: () => deps.getSession()?.messages,
     onSettingsSaved: () => update(),
+    onListLoaded: () => restoreStoryScene(),
     onBeforeOpenPanel: () => {
       closeDrawer();
       closeLog();
@@ -953,6 +957,7 @@ export function mountAdv(dom, deps) {
     player.setSettings(playerSettings());
     sprite.setAnimationOptions(animationOptions(shown()));
     // Another session's artwork must not outlive a failed load of this session's.
+    restoreStoryScene();
     bgController?.syncBackground({ keepOnError: !switched });
     if (changedCharacter) {
       seededPose = undefined;
