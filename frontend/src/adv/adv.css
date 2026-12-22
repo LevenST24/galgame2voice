@@ -283,6 +283,7 @@
 .adv-player-send-btn:hover:not(:disabled) { background: #fff4f0; border-color: #fff4f0; }
 .adv-player-mic-btn:disabled,
 .adv-player-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.adv-player-send-btn.is-queued { opacity: .8; background: var(--brand); border-color: var(--brand); cursor: default; }
 .adv-icon { width: calc(24 * var(--u)); height: calc(24 * var(--u)); }
 
 /* Error view: a phone held sideways leaves room for two lines; longer notes scroll. */

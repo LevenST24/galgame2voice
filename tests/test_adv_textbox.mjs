@@ -415,3 +415,30 @@ test('textbox: the silent button lets the character speak and keeps a half-writt
   assert.equal(h.sent.length, 1, 'nothing is sent while a reply is on its way');
   assert.notEqual(h.tb.micButton, silent);
 });
+
+test('textbox: words sent while a reply is on its way go out by themselves once it is done', () => {
+  const notices = [];
+  let followOn = true;
+  const h = box({ onNotice: text => notices.push(text), canFollowOn: () => followOn });
+  const type = text => { h.textarea.value = text; h.textarea.dispatchEvent({ type: 'input' }); h.tb.setCanSend(false); };
+  const finish = () => { h.tb.setCanSend(true); h.clock.tick(0); };
+  h.tb.enterInput({ canSend: false });
+  assert.equal(h.sendBtn.disabled, true, 'nothing to send yet');
+  type('还有一件事');
+  assert.equal(h.sendBtn.disabled, false, 'a phone has only this button');
+  h.sendBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  enterKey(h.textarea);
+  assert.deepEqual([h.sent, notices.length, h.textarea.value], [[], 1, '还有一件事']);
+  assert.ok(h.sendBtn.classList.contains('is-queued'));
+  finish();
+  assert.deepEqual([h.sent, h.textarea.value], [['还有一件事'], '']);
+  assert.equal(h.sendBtn.classList.contains('is-queued'), false);
+
+  type('写错了'); enterKey(h.textarea); type('改一改'); finish();
+  assert.equal(h.sent.length, 1, 'editing calls it off');
+  type('接着说'); enterKey(h.textarea); followOn = false; finish();
+  assert.deepEqual([h.sent.length, h.textarea.value], [1, '接着说'], 'a failed reply keeps the words in the box');
+  followOn = true;
+  type('这个聊天的话'); enterKey(h.textarea); h.tb.setDraft('别的聊天的话'); finish();
+  assert.equal(h.sent.length, 1, 'another chat does not send them');
+});

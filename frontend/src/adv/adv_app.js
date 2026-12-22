@@ -114,7 +114,7 @@ export function mountAdv(dom, deps) {
     isOverlayOpen,
     onAdvance: () => action('advance'),
     onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
-    onNotice: message => showToast(message, 'info'),
+    onNotice: message => showToast(message, 'info'), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
       controller.prepare?.(); choiceOverlay.clear();
