@@ -343,8 +343,12 @@ async def system_status(request: Request) -> SystemStatusResponse:
     if owner is None:
         owner = request.app.state.telemetry_jobs = TelemetryJobs()
 
+    finished = False
+
     async def disconnected():
-        while True:
+        # is_disconnected() can swallow a cancellation that arrives while it runs, so the
+        # loop also has to end by itself once the status is ready.
+        while not finished:
             if await request.is_disconnected():
                 return
             await asyncio.sleep(0.1)
@@ -358,6 +362,7 @@ async def system_status(request: Request) -> SystemStatusResponse:
             raise HTTPException(499, "状态读取已取消。")
         return await operation
     finally:
+        finished = True
         await cancel_and_drain((operation, watcher))
 
 
