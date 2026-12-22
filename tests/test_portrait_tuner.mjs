@@ -344,11 +344,11 @@ test('portrait tuner disables save with reason when pack is not writable', async
   assert.ok(note && note.textContent.includes('不可写') || note?.textContent.includes('不支持'));
 });
 
-test('portrait tuner shows a clear message without error for non-layered or missing portraits', async (t) => {
+test('portrait tuner shows a clear message without error when a portrait cannot be edited here', async (t) => {
   const v2Payload = {
     enabled: true,
     writable: true,
-    costumes: [{ id: 'uniform', name: '校服' }],
+    costumes: [{ id: 'uniform', name: '校服' }, { id: 'casual', name: '便服' }],
     sprites: { uniform: { '01': { file: '/api/sprite/01.png' } } },
     faces: { '01': { label: '平常' } },
   };
@@ -366,6 +366,68 @@ test('portrait tuner shows a clear message without error for non-layered or miss
   const noticeNone = envNone.doc.querySelector('[data-tuner-notice]');
   assert.ok(noticeNone);
   assert.match(noticeNone.textContent, /没有立绘|暂无立绘/);
+});
+
+function wholeImagePayload() {
+  return {
+    enabled: true,
+    writable: true,
+    default_costume: 'default',
+    costumes: [{ id: 'default' }],
+    sprites: { default: { default: { file: '/m/default.png' }, happy: { file: '/m/happy.png' } } },
+    faces: { default: {}, happy: {} },
+    expression_sets: {
+      gentle: [{ id: 'default', strength: 1 }],
+      happy: [{ id: 'default', strength: 1 }, { id: 'happy', strength: 2 }],
+    },
+  };
+}
+
+function pickImage(env, card, file) {
+  const input = env.doc.querySelector(`[data-portrait-card="${card}"]`).querySelector('input');
+  input.files = [file];
+  input.dispatchEvent({ type: 'change', target: input });
+}
+
+test('a whole-image character shows its pictures and replaces one', async (t) => {
+  const calls = [];
+  let failNext = false;
+  const env = setupTuner(t, {
+    requestImpl: async (url, options = {}) => {
+      calls.push([url, options.method || 'GET', options.body]);
+      if (options.method === 'PUT' && failNext) throw new Error('立绘太大');
+      return wholeImagePayload();
+    },
+  });
+  await env.tuner.open();
+  await settle();
+  const srcOf = (card) => env.doc.querySelector(`[data-portrait-card="${card}"]`).querySelector('img')?.src;
+  assert.equal(srcOf('default'), '/m/default.png');
+  assert.equal(srcOf('happy'), '/m/happy.png');
+  assert.equal(srcOf('sad'), undefined);
+  assert.equal(env.doc.querySelector('[data-tuner-action="save"]').hidden, true);
+
+  pickImage(env, 'sad', new File(['x'], 'sad.png'));
+  await settle(); await settle();
+  const [url, method, body] = calls[1];
+  assert.deepEqual([url, method, body.get('emotion'), body.get('image').name], ['/api/characters/42/portrait/image', 'PUT', 'sad', 'sad.png']);
+  assert.deepEqual(env.savedIds, [42]);
+
+  pickImage(env, 'default', new File(['x'], 'a.gif'));
+  assert.match(env.doc.querySelector('[data-tuner-error]').textContent, /仅支持 PNG/);
+  failNext = true;
+  pickImage(env, 'default', new File(['x'], 'a.png'));
+  await settle(); await settle();
+  assert.match(env.doc.querySelector('[data-tuner-error]').textContent, /立绘太大/);
+  assert.equal(env.doc.querySelector('[data-portrait-pick="default"]').disabled, false);
+});
+
+test('a package without art starts with the default picture', async (t) => {
+  const env = setupTuner(t, { payload: { enabled: false, writable: true } });
+  await env.tuner.open();
+  await settle();
+  assert.equal(env.doc.querySelector('[data-portrait-pick="default"]').disabled, false);
+  assert.equal(env.doc.querySelector('[data-portrait-pick="happy"]').disabled, true);
 });
 
 test('index.html exposes portrait tuner entry in 角色与会话 and main.js stays within line budget', () => {

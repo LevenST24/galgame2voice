@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Layered Portrait Tuner modal controller.
+ * Portrait dialog controller: whole-image portraits are replaced here, layered ones are tuned.
  * Previews v3 layered portraits using the live sprite_layers.js composition math,
  * allows per-layer dx/dy nudging, and persists offsets to portrait/layer_offsets.json.
  */
@@ -23,6 +23,7 @@ import {
   formatOffsetBadge,
   makeEl,
 } from './portrait_tuner_ui.js';
+import { buildPortraitImages } from './portrait_images.js';
 
 /**
  * @param {any} raw
@@ -81,6 +82,10 @@ export function createPortraitTuner({
   let characterName = '';
   /** @type {any} */
   let baseModel = null;
+  /** Set for a whole-image character whose pictures can be replaced. @type {any} */
+  let imagePayload = null;
+  /** @type {string | null} */
+  let imageBusy = null;
   let writable = false;
   let isBuiltin = false;
   /** @type {Record<string, { dx: number, dy: number }>} */
@@ -134,19 +139,19 @@ export function createPortraitTuner({
 
     const modal = makeEl(doc, 'div', {
       className: 'modal',
-      attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': '立绘调试' },
+      attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': '编辑立绘' },
       style: { width: 'min(980px, 95vw)', maxWidth: '980px', maxHeight: '90vh' },
     });
 
     const head = makeEl(doc, 'header', { className: 'modal-head' });
     const titleWrap = makeEl(doc, 'div');
-    const h2 = makeEl(doc, 'h2', { text: '立绘调试' });
+    const h2 = makeEl(doc, 'h2', { text: '编辑立绘' });
     titleSubEl = makeEl(doc, 'span', { className: 'modal-sub', text: '分层立绘实时预览与图层偏移微调' });
     titleWrap.append(h2, titleSubEl);
     const closeX = makeEl(doc, 'button', {
       className: 'icon-btn',
       text: '✕',
-      attrs: { type: 'button', 'data-close': '', 'data-tuner-action': 'close-icon', 'aria-label': '关闭立绘调试' },
+      attrs: { type: 'button', 'data-close': '', 'data-tuner-action': 'close-icon', 'aria-label': '关闭编辑立绘' },
     });
     closeX.addEventListener('click', () => requestClose());
     head.append(titleWrap, closeX);
@@ -185,9 +190,12 @@ export function createPortraitTuner({
     const canSave = Boolean(baseModel) && writable && !loading && !saving;
     saveBtnEl.disabled = !canSave;
     saveBtnEl.textContent = saving ? '正在保存…' : '保存';
+    saveBtnEl.hidden = Boolean(imagePayload);
 
     if (loading) {
       statusEl.textContent = '正在加载立绘清单…';
+    } else if (imagePayload) {
+      statusEl.textContent = imageBusy === null ? '选好图片就会保存' : '正在保存…';
     } else if (!baseModel) {
       statusEl.textContent = '非分层立绘';
     } else if (!writable) {
@@ -275,9 +283,8 @@ export function createPortraitTuner({
     previewKey = '';
 
     if (titleSubEl) {
-      titleSubEl.textContent = characterName
-        ? `${characterName} · 分层立绘实时预览与图层偏移微调`
-        : '分层立绘实时预览与图层偏移微调';
+      const what = imagePayload ? '更换立绘图片' : '分层立绘实时预览与图层偏移微调';
+      titleSubEl.textContent = characterName ? `${characterName} · ${what}` : what;
     }
 
     if (unsavedPromptOpen) {
@@ -300,6 +307,17 @@ export function createPortraitTuner({
         className: 'memory-panel-note',
         attrs: { 'data-tuner-notice': '' },
         text: '正在读取当前角色的立绘清单…',
+      }));
+      updateFooterStatus();
+      return;
+    }
+
+    if (imagePayload) {
+      bodyEl.appendChild(buildPortraitImages(doc, {
+        payload: imagePayload,
+        busy: imageBusy,
+        onPick: (emotion, file) => { void saveImage(emotion, file); },
+        onInvalid: (message) => { errorText = message; render(); },
       }));
       updateFooterStatus();
       return;
@@ -453,6 +471,36 @@ export function createPortraitTuner({
     }
   }
 
+  /** @param {string} emotion @param {File} file */
+  async function saveImage(emotion, file) {
+    if (disposed || imageBusy !== null || characterId === null) return;
+    const targetId = characterId;
+    const gen = loadGen;
+    const url = `/api/characters/${encodeURIComponent(String(targetId))}/portrait`;
+    const body = new FormData();
+    body.append('emotion', emotion);
+    body.append('image', file, file.name);
+    imageBusy = emotion;
+    errorText = '';
+    render();
+    try {
+      await requestJson(`${url}/image`, { method: 'PUT', body }, { timeoutMs: 120000 });
+      onSaved(targetId);
+      showToast('立绘已保存', 'success');
+      const payload = await requestJson(url);
+      if (!disposed && gen === loadGen) imagePayload = payload;
+    } catch (err) {
+      if (disposed || gen !== loadGen) return;
+      errorText = err?.message || '保存立绘失败，请稍后重试';
+    } finally {
+      if (!disposed && gen === loadGen) {
+        imageBusy = null;
+        render();
+        if (bodyEl) (bodyEl.querySelector('[data-tuner-error]') || bodyEl.querySelector(`[data-portrait-pick="${emotion || 'default'}"]`))?.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+  }
+
   function forceClose() {
     abortCtl?.abort();
     abortCtl = null;
@@ -486,6 +534,8 @@ export function createPortraitTuner({
     characterId = normalizeCharacterId(getCharacterId());
     characterName = String(getCharacterName?.() || '');
     baseModel = null;
+    imagePayload = null;
+    imageBusy = null;
     writable = false;
     isBuiltin = false;
     savedOffsets = {};
@@ -497,7 +547,7 @@ export function createPortraitTuner({
 
     if (characterId === null) {
       loading = false;
-      noticeText = '请先选择一个角色，再打开立绘调试。';
+      noticeText = '请先选择一个角色，再打开编辑立绘。';
       render();
       openModalFn(overlayEl);
       return;
@@ -520,13 +570,20 @@ export function createPortraitTuner({
       isBuiltin = Boolean(payload?.is_builtin);
       writable = Boolean(payload?.writable);
 
+      if (writable && !isBuiltin && payload.version !== 3 && !(payload.costumes?.length > 1)) {
+        imagePayload = payload;
+        render();
+        return;
+      }
       if (!payload || !payload.enabled) {
         noticeText = '当前角色暂无立绘，无需进行图层偏移调试。';
         render();
         return;
       }
       if (payload.version !== 3) {
-        noticeText = '当前角色使用的是整图立绘，不是分层立绘格式，不支持图层偏移调试。';
+        noticeText = payload.costumes?.length > 1
+          ? '这个角色的整图立绘有多套服装，暂时不能在网页里更换。图层微调只适用于分层立绘。'
+          : '当前角色使用的是整图立绘，不是分层立绘格式，不支持图层偏移调试。';
         render();
         return;
       }

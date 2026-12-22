@@ -71,6 +71,7 @@ from galgame2voice.services.portrait_layer_offsets import (
     validate_layer_offsets_payload,
     validate_portrait_root,
 )
+from galgame2voice.services.portrait_image_edit import save_portrait_image
 from galgame2voice.services.portrait_manifest import (
     CANVAS_ID_RE,
     LAYER_FILE_NAME_RE,
@@ -703,8 +704,26 @@ async def get_character_portrait(character_id: int) -> dict[str, Any]:
         return {"enabled": True, "writable": False, "is_builtin": True, **builtin_portrait}
     portrait = await asyncio.to_thread(_resolve_character_portrait, prof_name, character_id, profiles=profiles)
     if not portrait:
-        return {"enabled": False, "writable": False, "message": "No standing CG portrait available for this character"}
+        # A package without art can be given some; a voice that is no package has nowhere to keep it.
+        _prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+        return {"enabled": False, "writable": pack_folder is not None, "message": "No standing CG portrait available for this character"}
     return {"enabled": True, "writable": True, **portrait}
+
+
+@router.put(
+    "/{character_id}/portrait/image",
+    summary="Replace A Whole-Image Portrait",
+    description="Multipart form: image, and an optional emotion that gets its own picture. Without one the default portrait is replaced.",
+)
+async def put_character_portrait_image(character_id: int, request: Request) -> dict[str, Any]:
+    prof, _is_lookalike, pack_folder = await _resolve_behavior_profile_and_folder(character_id)
+    if pack_folder is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="内置角色和自定义音色没有角色包，不能更换立绘",
+        )
+    emotion = await save_portrait_image(pack_folder, request)
+    return {"status": "ok", "character_id": prof.id, "emotion": emotion}
 
 
 @router.put(
