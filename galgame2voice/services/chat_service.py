@@ -37,6 +37,7 @@ from galgame2voice.services.metrics_collector import get_metrics_collector, Metr
 from galgame2voice.services.character_identity import AmbiguousProfileName
 from galgame2voice.services.voice_selection import select_voice_profile
 from galgame2voice.utils.async_tasks import drain_background_tasks
+from galgame2voice.utils.http_client import is_local_or_lan_url
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_japanese_sentences
 from galgame2voice.utils.error_diagnostics import (
@@ -210,6 +211,8 @@ class ChatService:
             session=session,
             outfit=outfit,
             db_settings=db_settings,
+            # A longer prompt is cheap for a cloud model, but keeps a local one thinking before each reply.
+            recall_earlier=not is_local_or_lan_url(str(getattr(adapter, "base_url", "") or "")),
         )
         return adapter, model_name, actual_provider_id, messages
 
@@ -270,6 +273,7 @@ class ChatService:
         reply_format: str = "lines",
         outfit: str | None = None,
         db_settings: Any | None = None,
+        recall_earlier: bool = False,
     ) -> list[ChatMessage]:
         """
         Constructs system prompt and conversation history messages for LLM using SessionManager.
@@ -288,6 +292,7 @@ class ChatService:
             session=session,
             outfit=outfit,
             db_settings=db_settings,
+            recall_earlier=recall_earlier,
         )
 
     def _concat_wav_files(

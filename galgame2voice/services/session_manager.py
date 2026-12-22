@@ -11,6 +11,7 @@ from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.database.session import get_database_path, get_db, immediate_transaction
 from galgame2voice.database.models import decode_lines
 from galgame2voice.services.metrics_collector import MetricsCollector
+from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.reply_contract import format_lines_turn
 
@@ -278,8 +279,12 @@ class SessionManager:
         memory_prompt_block: str | None = None,
         conn: aiosqlite.Connection | None = None,
         reply_format: str = "lines",
+        recall_earlier: bool = False,
     ) -> list[ChatMessage]:
-        """High-level helper returning List[ChatMessage] for BaseLLMAdapter."""
+        """High-level helper returning List[ChatMessage] for BaseLLMAdapter.
+
+        ``recall_earlier`` also gives the model a shortened transcript of what came before the window.
+        """
         # The new prompt is usually saved before this runs. Read one row more so it
         # does not use up a slot: an even setting then carries whole exchanges
         # instead of opening on a reply whose question was cut off.
@@ -292,6 +297,9 @@ class SessionManager:
         )
         if not prompt_saved and max_messages >= 0 and len(history) > max_messages:
             history = history[len(history) - max_messages:]
+        if recall_earlier and history:  # The rows kept are always the newest ones.
+            earlier = await self._earlier_chat(session_id, len(history), character_name or "Character", conn)
+            memory_prompt_block = "\n\n".join(filter(None, [memory_prompt_block, earlier]))
         dict_msgs = self.format_llm_messages(
             character_name=character_name or "Character",
             history=history,
@@ -300,6 +308,20 @@ class SessionManager:
             memory_prompt_block=memory_prompt_block,
         )
         return [ChatMessage(role=m["role"], content=m["content"]) for m in dict_msgs]
+
+    async def _earlier_chat(
+        self, session_id: str, skip: int, character_name: str, conn: aiosqlite.Connection | None
+    ) -> str:
+        """The shortened transcript of the messages older than the newest ``skip`` ones."""
+        if conn is None:
+            async with get_db(self.db_path) as db:
+                return await self._earlier_chat(session_id, skip, character_name, db)
+        async with conn.execute(
+            "SELECT role, content_chinese FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+            (session_id, EARLIER_ROWS, skip),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return format_earlier_chat(((row[0], row[1]) for row in rows), character_name, self.estimate_tokens)
 
     async def aclose(self) -> None:
         """Gracefully release any cached state or resources held by SessionManager."""

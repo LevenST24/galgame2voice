@@ -530,6 +530,7 @@ async def build_chat_context(
     outfit: str | None = None,
     db_settings: Any | None = None,
     scene_id: str | None = None,
+    recall_earlier: bool = False,
 ) -> BuiltContext:
     """
     Builds the complete message history and prompt context for LLM execution:
@@ -666,6 +667,7 @@ async def build_chat_context(
         max_messages=max_history,
         memory_prompt_block=memory_block,
         conn=conn,
+        recall_earlier=recall_earlier,
     )
     place_name = pinned_name or recent_place
     if place_name is None and active_scene_id and isinstance(menu, dict):
