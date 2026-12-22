@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.16.0] - 2026-12-22
 ### Fixed
 - 用 gemma3 这类本机小模型聊天时，模型偶尔用中文引号「“ ”」包住台词，整次回复或其中几句会丢失，现在能正常读出。模型把「scene: …」这种换场景的指令单独写成一句时，不再当成台词显示。回复格式乱到读不出来时，会直接说明并建议重新发送或换更大的模型，不再误说「生成长度用完了」（`#1732`）。
 - 用本机 Ollama 聊天，聊久以后角色会忘记前面说过的话、甚至忘记人设。原因是 Ollama 默认只给 2048 或 4096 的上下文，超出的部分会被悄悄丢掉。现在会按人设和对话的长度要够上下文；内存放不下时自动退回 Ollama 的默认值。你在 Modelfile 里设过更长的 `num_ctx` 时照你的来（`#1733`）。
@@ -869,7 +871,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.15.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.16.0...HEAD
+[3.16.0]: https://github.com/LevenST24/galgame2voice/compare/v3.15.0...v3.16.0
 [3.15.0]: https://github.com/LevenST24/galgame2voice/compare/v3.14.0...v3.15.0
 [3.14.0]: https://github.com/LevenST24/galgame2voice/compare/v3.13.0...v3.14.0
 [3.13.0]: https://github.com/LevenST24/galgame2voice/compare/v3.12.1...v3.13.0
