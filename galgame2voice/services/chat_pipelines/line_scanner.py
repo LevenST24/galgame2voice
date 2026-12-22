@@ -374,6 +374,8 @@ class LineScanner:
         self._in_line_elem: bool = False
         self._elem_chars: list[str] = []
         self._elem_obj_depth: int = 0
+        # Length of the open line up to its last finished field, until take_open_line reads it.
+        self._elem_fields_end: int = 0
         # a // note a model wrote between two lines, skipped up to its line break
         self._in_gap_comment: bool = False
 
@@ -735,6 +737,7 @@ class LineScanner:
             self._phase = _PHASE_AFTER_ROOT
 
     def _finish_line_elem(self, emitted_lines: list[ScannedLine]) -> None:
+        self._elem_fields_end = 0
         raw_json = "".join(self._elem_chars)
         looks_merged = bool(
             _RE_NEXT_LINE_START.search(raw_json)
@@ -766,10 +769,32 @@ class LineScanner:
         if c == "{":
             self._elem_obj_depth += 1
             return
+        if c == "," and self._elem_obj_depth == 1:
+            self._elem_fields_end = len(self._elem_chars) - 1
+            return
         if c == "}":
             self._elem_obj_depth -= 1
             if self._elem_obj_depth == 0:
                 self._finish_line_elem(emitted_lines)
+
+    def take_open_line(self) -> ScannedLine | None:
+        """The line still being written, once its zh, ja and emotion are finished.
+
+        Only the act fields are missing then, and the voice does not need them. Each finished
+        field is looked at once; the line itself is still emitted when its object closes.
+        """
+        end, self._elem_fields_end = self._elem_fields_end, 0
+        if not end or not self._in_line_elem:
+            return None
+        parsed, obj = _try_parse_strict_line("".join(self._elem_chars[:end]) + "}")
+        if not parsed or not isinstance(obj, dict) or not {"zh", "ja", "emotion"} <= obj.keys():
+            return None
+        line, _ = validate_line(obj, ordinal=self._line_ordinal)
+        if line is None or line.emotion is None:
+            return None
+        if self._speaker_name:
+            line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+        return line
 
     def _finish_non_obj_elem(self) -> None:
         raw = "".join(self._non_obj_chars).strip()
