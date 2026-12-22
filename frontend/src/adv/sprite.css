@@ -13,7 +13,10 @@
   height: 100%;
   pointer-events: none;
   transform-origin: center bottom;
+  /* Breathing uses the scale property, so a body motion's transform adds to it. */
+  animation: adv-breathe 4400ms ease-in-out infinite, var(--adv-motion, none) ease-in-out forwards;
 }
+@keyframes adv-breathe { 0%, 100% { scale: 1; } 45% { scale: 1.002 1.006; } }
 :is(.adv-sprite-buffer, .adv-face-buffer) {
   position: absolute;
   pointer-events: none;
@@ -46,22 +49,22 @@
   }
 }
 
-/* Body Motions */
-.adv-motion-nod { animation: adv-nod 550ms ease-in-out forwards; }
+/* Body Motions, played beside the breathing of .adv-sprite-motion */
+.adv-motion-nod { --adv-motion: adv-nod 550ms; }
 @keyframes adv-nod { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(calc(10*var(--u))); } }
-.adv-motion-bounce { animation: adv-bounce 600ms ease-in-out forwards; }
+.adv-motion-bounce { --adv-motion: adv-bounce 600ms; }
 @keyframes adv-bounce { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(calc(-10*var(--u))); } }
-.adv-motion-startle { animation: adv-startle 220ms ease-in-out forwards; }
+.adv-motion-startle { --adv-motion: adv-startle 220ms; }
 @keyframes adv-startle { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(calc(-14*var(--u))); } }
-.adv-motion-sigh { animation: adv-sigh 1400ms ease-in-out forwards; }
+.adv-motion-sigh { --adv-motion: adv-sigh 1400ms; }
 @keyframes adv-sigh { 0%, 100% { transform: translateY(0); } 35%, 70% { transform: translateY(calc(6*var(--u))); } }
-.adv-motion-fidget { animation: adv-fidget 1200ms ease-in-out forwards; }
+.adv-motion-fidget { --adv-motion: adv-fidget 1200ms; }
 @keyframes adv-fidget { 0%, 100% { transform: translateX(0); } 30% { transform: translateX(calc(-10*var(--u))); } 70% { transform: translateX(calc(10*var(--u))); } }
-.adv-motion-head-shake { animation: adv-head-shake 1000ms ease-in-out forwards; }
+.adv-motion-head-shake { --adv-motion: adv-head-shake 1000ms; }
 @keyframes adv-head-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(calc(-18*var(--u))); } 75% { transform: translateX(calc(18*var(--u))); } }
-.adv-motion-lean-in { animation: adv-lean-in 900ms ease-in-out forwards; }
+.adv-motion-lean-in { --adv-motion: adv-lean-in 900ms; }
 @keyframes adv-lean-in { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.06) translateY(calc(12*var(--u))); } }
-.adv-motion-step-back { animation: adv-step-back 900ms ease-in-out forwards; }
+.adv-motion-step-back { --adv-motion: adv-step-back 900ms; }
 @keyframes adv-step-back { 0%, 100% { transform: scale(1); } 50% { transform: scale(.94); } }
 
 /* Head-anchored FX marks */
