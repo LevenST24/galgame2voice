@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.18.0] - 2026-12-22
 ### Added
 - 角色新记住你说的一件事时，画面顶部会提示一下「记住了 宠物猫：叫年糕」，你马上就知道记了什么、记得对不对；不对的可以在「长期记忆」里改。已经记住的事不会重复提示（`#1749`）。
 - 可以选角色每次说多少：在「设置中心 → 聊天体验 → 文字与语言」里选简短（1–2 句）、适中（3–4 句）或多说一点（5–8 句），默认仍由角色决定。每个聊天单独设置，新开的聊天沿用上一个的（`#1751`）。
@@ -12,10 +14,10 @@ All notable changes to galgame2voice are documented here. The format follows
 - 可以让角色在你安静太久时主动找你说话：在「设置中心 → 聊天体验 → 文字与语言」的「安静久了主动开口」里选 2、5 或 10 分钟，默认关闭。每次只说一回，等你开口后才会有下一次，网页放着不管不会一直用掉额度；打字、录音、看记录或切到别的网页时不会打断你（`#1753`）。
 
 ### Changed
-- 设置中心的界面重新整理：七个页面统一成同一种卡片样式，「聊天体验」的开关项改成真正的开关，角色操作按「添加角色」「当前角色」分两组，没有东西要保存的页面不再占一条底栏，连接测试结果改用深色底。手机上设置占满整屏，顶部不再折成三行，按钮文字不再断行。
+- 设置中心的界面重新整理：七个页面统一成同一种卡片样式，「聊天体验」的开关项改成真正的开关，角色操作按「添加角色」「当前角色」分两组，没有东西要保存的页面不再占一条底栏，连接测试结果改用深色底。手机上设置占满整屏，顶部不再折成三行，按钮文字不再断行（`#1754`）。
 
 ### Fixed
-- 手机上打开「编辑立绘」时，右侧的姿势、表情和图层控件被挤出屏幕，现在改为预览在上、控件在下。
+- 手机上打开「编辑立绘」时，右侧的姿势、表情和图层控件被挤出屏幕，现在改为预览在上、控件在下（`#1754`）。
 - 角色记住的事会带上是几天前说的。以前你说过「明天面试」，过了一周角色还以为面试就在明天（`#1750`）。
 
 ## [3.17.0] - 2026-12-22
@@ -896,7 +898,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.17.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...HEAD
+[3.18.0]: https://github.com/LevenST24/galgame2voice/compare/v3.17.0...v3.18.0
 [3.17.0]: https://github.com/LevenST24/galgame2voice/compare/v3.16.0...v3.17.0
 [3.16.0]: https://github.com/LevenST24/galgame2voice/compare/v3.15.0...v3.16.0
 [3.15.0]: https://github.com/LevenST24/galgame2voice/compare/v3.14.0...v3.15.0
