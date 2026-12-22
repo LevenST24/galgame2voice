@@ -215,6 +215,28 @@ export function createConfigPanel(container, {
     return row;
   }
 
+  // An on/off setting. The button's value is 'true' or 'false', so it is read like any other control.
+  function makeSwitch(id) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.id = id;
+    button.className = 'adv-config-switch';
+    setSwitch(button, true);
+    listen(button, 'click', () => setSwitch(button, button.value !== 'true'));
+    return button;
+  }
+  function setSwitch(button, on) {
+    button.value = String(on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+
+  // Slider position (the filled part of the track) and its number.
+  function showSliderValue(key, value, suffix) {
+    const slider = controls[key];
+    slider.style?.setProperty?.('--fill', `${(value - slider.min) / (slider.max - slider.min) * 100}%`);
+    valEls[key].textContent = `${value}${suffix}`;
+  }
+
   // --- Group 1: 画面与视效 ---
   const groupDisplay = doc.createElement('section');
   groupDisplay.className = 'adv-config-group';
@@ -247,29 +269,15 @@ export function createConfigPanel(container, {
   groupDisplay.appendChild(rowOutfit);
 
   // advBlink
-  const blinkSelect = doc.createElement('select');
-  blinkSelect.id = 'cfg-advBlink';
-  blinkSelect.className = 'adv-config-select';
-  for (const [v, text] of [['true', '开启'], ['false', '关闭']]) {
-    const opt = doc.createElement('option');
-    opt.value = v; opt.textContent = text;
-    blinkSelect.appendChild(opt);
-  }
-  controls.advBlink = blinkSelect;
-  const rowBlink = makeRow('advBlink', '眨眼动画', '开启后角色立绘展示自然眨眼', blinkSelect, { valSuffix: undefined });
+  const blinkSwitch = makeSwitch('cfg-advBlink');
+  controls.advBlink = blinkSwitch;
+  const rowBlink = makeRow('advBlink', '眨眼动画', '开启后角色立绘展示自然眨眼', blinkSwitch, { valSuffix: undefined });
   groupDisplay.appendChild(rowBlink);
 
   // advLipSync
-  const lipSyncSelect = doc.createElement('select');
-  lipSyncSelect.id = 'cfg-advLipSync';
-  lipSyncSelect.className = 'adv-config-select';
-  for (const [v, text] of [['true', '开启'], ['false', '关闭']]) {
-    const opt = doc.createElement('option');
-    opt.value = v; opt.textContent = text;
-    lipSyncSelect.appendChild(opt);
-  }
-  controls.advLipSync = lipSyncSelect;
-  const rowLipSync = makeRow('advLipSync', '口型同步', '开启后角色立绘随语音开合口型', lipSyncSelect, { valSuffix: undefined });
+  const lipSyncSwitch = makeSwitch('cfg-advLipSync');
+  controls.advLipSync = lipSyncSwitch;
+  const rowLipSync = makeRow('advLipSync', '口型同步', '开启后角色立绘随语音开合口型', lipSyncSwitch, { valSuffix: undefined });
   groupDisplay.appendChild(rowLipSync);
 
   body.appendChild(groupDisplay);
@@ -446,38 +454,14 @@ export function createConfigPanel(container, {
   groupPlay.appendChild(rowAutoPerChar);
 
   // advInterruptVoice
-  const interruptSelect = doc.createElement('select');
-  interruptSelect.id = 'cfg-advInterruptVoice';
-  interruptSelect.className = 'adv-config-select';
-  for (const [v, text] of [['true', '开启'], ['false', '关闭']]) {
-    const opt = doc.createElement('option');
-    opt.value = v; opt.textContent = text;
-    interruptSelect.appendChild(opt);
-  }
-  controls.advInterruptVoice = interruptSelect;
-  const rowInterrupt = makeRow('advInterruptVoice', '推进时打断语音', '推进下一句对话时立即停止上一句语音', interruptSelect, { valSuffix: undefined });
+  const interruptSwitch = makeSwitch('cfg-advInterruptVoice');
+  controls.advInterruptVoice = interruptSwitch;
+  const rowInterrupt = makeRow('advInterruptVoice', '推进时打断语音', '推进下一句对话时立即停止上一句语音', interruptSwitch, { valSuffix: undefined });
   groupPlay.appendChild(rowInterrupt);
 
   // Global voiceMode toggle
-  const voiceModeBtn = doc.createElement('button');
-  voiceModeBtn.type = 'button';
-  voiceModeBtn.id = 'cfg-voiceMode';
-  voiceModeBtn.className = 'adv-config-btn-toggle';
-  voiceModeBtn.setAttribute('aria-pressed', 'true');
-
-  const toggleDot = doc.createElement('span');
-  toggleDot.className = 'adv-config-toggle-indicator';
-  const toggleTxt = doc.createElement('span');
-  toggleTxt.className = 'adv-config-toggle-text';
-  toggleTxt.textContent = '开启';
-  voiceModeBtn.appendChild(toggleDot);
-  voiceModeBtn.appendChild(toggleTxt);
-
-  listen(voiceModeBtn, 'click', () => {
-    draftVoiceMode = !draftVoiceMode;
-    voiceModeBtn.setAttribute('aria-pressed', String(draftVoiceMode));
-    toggleTxt.textContent = draftVoiceMode ? '开启' : '关闭';
-  });
+  const voiceModeBtn = makeSwitch('cfg-voiceMode');
+  listen(voiceModeBtn, 'click', () => { draftVoiceMode = voiceModeBtn.value === 'true'; });
 
   const rowVoiceMode = makeRow('voiceMode', '自动播放语音（全局）', '开启后角色回复自动播放合成配音', voiceModeBtn, { valSuffix: undefined, hasError: false });
   groupPlay.appendChild(rowVoiceMode);
@@ -613,7 +597,7 @@ export function createConfigPanel(container, {
   // Live input handlers
   listen(controls.advWindowOpacity, 'input', () => {
     const v = controls.advWindowOpacity.value;
-    valEls.advWindowOpacity.textContent = `${v}%`;
+    showSliderValue('advWindowOpacity', v, '%');
     clearFieldError('advWindowOpacity');
     const parsed = validateAdvField('advWindowOpacity', v, DEFAULT_SESSION_SETTINGS);
     if (parsed.valid) onPreview?.({ advWindowOpacity: parsed.value });
@@ -621,7 +605,7 @@ export function createConfigPanel(container, {
 
   listen(controls.advTextIntervalMs, 'input', () => {
     const v = controls.advTextIntervalMs.value;
-    valEls.advTextIntervalMs.textContent = `${v} ms`;
+    showSliderValue('advTextIntervalMs', v, ' ms');
     clearFieldError('advTextIntervalMs');
     const parsed = validateAdvField('advTextIntervalMs', v, DEFAULT_SESSION_SETTINGS);
     startSampleTypewriter(Number(v));
@@ -630,13 +614,13 @@ export function createConfigPanel(container, {
 
   listen(controls.advAutoBaseMs, 'input', () => {
     const v = controls.advAutoBaseMs.value;
-    valEls.advAutoBaseMs.textContent = `${v} ms`;
+    showSliderValue('advAutoBaseMs', v, ' ms');
     clearFieldError('advAutoBaseMs');
   });
 
   listen(controls.advAutoPerCharMs, 'input', () => {
     const v = controls.advAutoPerCharMs.value;
-    valEls.advAutoPerCharMs.textContent = `${v} ms`;
+    showSliderValue('advAutoPerCharMs', v, ' ms');
     clearFieldError('advAutoPerCharMs');
   });
 
@@ -651,7 +635,7 @@ export function createConfigPanel(container, {
   listen(controls.advOutfit, 'input', handleOutfitChange);
 
   for (const key of ['advBlink', 'advLipSync']) {
-    listen(controls[key], 'change', () => {
+    listen(controls[key], 'click', () => {
       const parsed = validateAdvField(key, controls[key].value, DEFAULT_SESSION_SETTINGS);
       if (parsed.valid) onPreview?.({ [key]: parsed.value });
     });
@@ -793,18 +777,17 @@ export function createConfigPanel(container, {
     controls.advAutoMode.value = String(values.advAutoMode);
     controls.advReplyLength.value = String(values.advReplyLength);
     controls.advIdleOpening.value = String(values.advIdleOpening);
-    controls.advInterruptVoice.value = String(values.advInterruptVoice);
-    controls.advBlink.value = String(values.advBlink);
-    controls.advLipSync.value = String(values.advLipSync);
+    setSwitch(controls.advInterruptVoice, values.advInterruptVoice);
+    setSwitch(controls.advBlink, values.advBlink);
+    setSwitch(controls.advLipSync, values.advLipSync);
     populateCostumes(values.advOutfit);
 
-    valEls.advWindowOpacity.textContent = `${values.advWindowOpacity}%`;
-    valEls.advTextIntervalMs.textContent = `${values.advTextIntervalMs} ms`;
-    valEls.advAutoBaseMs.textContent = `${values.advAutoBaseMs} ms`;
-    valEls.advAutoPerCharMs.textContent = `${values.advAutoPerCharMs} ms`;
+    showSliderValue('advWindowOpacity', values.advWindowOpacity, '%');
+    showSliderValue('advTextIntervalMs', values.advTextIntervalMs, ' ms');
+    showSliderValue('advAutoBaseMs', values.advAutoBaseMs, ' ms');
+    showSliderValue('advAutoPerCharMs', values.advAutoPerCharMs, ' ms');
 
-    voiceModeBtn.setAttribute('aria-pressed', String(draftVoiceMode));
-    toggleTxt.textContent = draftVoiceMode ? '开启' : '关闭';
+    setSwitch(voiceModeBtn, draftVoiceMode);
 
     startSampleTypewriter(values.advTextIntervalMs);
   }

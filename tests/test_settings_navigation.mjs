@@ -146,6 +146,7 @@ test('settings center: reset button is visible only on inference tab, and resets
     center.select(tab);
     assert.equal(dom.gResetBtn.hidden, tab !== 'inference', `gResetBtn.hidden for tab "${tab}"`);
     assert.equal(dom.gTgSave.hidden, tab !== 'inference', `gTgSave.hidden for tab "${tab}"`);
+    assert.equal(modalFoot.hidden, !['inference', 'experience', 'session'].includes(tab), `an empty footer stays hidden on "${tab}"`);
   }
   center.select('inference');
   assert.equal(dom.gResetBtn.hidden, false);

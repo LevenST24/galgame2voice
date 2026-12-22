@@ -111,7 +111,7 @@ export function initSettingsTabs(root, onSelect) {
       document.getElementById(`gp-${item.dataset.gtab}`)?.classList.toggle('hidden', !active);
     }
     root.closest?.('.modal')?.querySelector('.modal-body')?.scrollTo(0, 0);
-    tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    tab.scrollIntoView({ block: 'nearest', inline: 'center' });
     onSelect?.(tab.dataset.gtab);
   };
   const cleanups = [];

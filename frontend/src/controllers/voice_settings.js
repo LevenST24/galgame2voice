@@ -148,7 +148,7 @@ function applyProfilePromptToField(profileId, { isCustomNew = false } = {}) {
       ? `编辑「${prof.name}」的人设提示词，保存后写回角色包并对该角色的所有会话生效…`
       : (isCustomNew
         ? '可选：在此填写新建自定义音色的人设提示词，创建时将自动保存…'
-        : '当前会话未绑定角色，请先在下方选择角色音色后再编辑人设提示词…');
+        : '当前会话未绑定角色，请先在上方选择角色音色后再编辑人设提示词…');
   }
 }
 

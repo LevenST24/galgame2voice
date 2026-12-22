@@ -207,6 +207,21 @@ test('global voice-mode toggle and model/session settings navigation buttons', t
   h.save(); assert.equal(h.calls.voiceToggle, 1);
 });
 
+test('on/off settings are switches: a click flips, previews and saves; reopening shows the saved state', t => {
+  const h = setup(t); h.app.action('settings');
+  for (const key of ['advBlink', 'advLipSync', 'advInterruptVoice']) {
+    const button = h.panel().controls[key];
+    assert.equal(button.tagName, 'BUTTON', key); assert.equal(button.getAttribute('aria-pressed'), 'true', key);
+    button.click();
+    assert.equal(button.value, 'false', key); assert.equal(button.getAttribute('aria-pressed'), 'false', key);
+  }
+  h.save();
+  for (const key of ['advBlink', 'advLipSync', 'advInterruptVoice']) assert.equal(h.active.settings[key], false, key);
+  h.app.action('settings');
+  assert.equal(h.panel().controls.advBlink.getAttribute('aria-pressed'), 'false');
+  h.cancel();
+});
+
 test('outfit select: default option, installed costumes with names, uninstalled costume preserved with （未安装）<id>', async t => {
   const pack = { enabled: true, defaultCostume: 'school_uniform', sprites: {}, faces: {}, expressionSets: {},
     costumes: [{ id: 'school_uniform', name: '水手服' }, { id: 'casual_wear', name: '便服' }] };
