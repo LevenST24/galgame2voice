@@ -71,6 +71,8 @@ from galgame2voice.utils.audio_concat import concat_wav_files
 
 logger = logging.getLogger("galgame2voice.services.chat_service")
 
+_NOTES_WAIT_S = 0.3
+
 
 # ============================================================================
 # Chat Service (End-to-End Coordination)
@@ -120,20 +122,22 @@ class ChatService:
 
     def _keep_reply_notes(
         self, coordinator: StreamCoordinator, user_id: str, profile_id: int, prompt: str, user_msg_id: int | None
-    ) -> None:
+    ) -> asyncio.Task[list[str]] | None:
         """Stores the reply's ``remember`` notes in the background, once the reply itself was kept."""
         parser = getattr(getattr(coordinator, "run", None), "parser", None)
         notes = extract_reply_notes(getattr(parser, "buffer", "")) if coordinator.persisted_assistant else {}
-        if notes:
-            self._spawn_background(self._save_reply_notes_safe(user_id, profile_id, notes, prompt, user_msg_id))
+        if not notes:
+            return None
+        return self._spawn_background(self._save_reply_notes_safe(user_id, profile_id, notes, prompt, user_msg_id))
 
     async def _save_reply_notes_safe(
         self, user_id: str, profile_id: int, notes: dict[str, str], prompt: str, user_msg_id: int | None
-    ) -> None:
+    ) -> list[str]:
         try:
-            await self.memory_service.save_reply_notes(user_id, profile_id, notes, prompt, user_msg_id)
+            return await self.memory_service.save_reply_notes(user_id, profile_id, notes, prompt, user_msg_id)
         except Exception as exc:
             logger.warning("Saving the reply's notes failed: %s", type(exc).__name__)
+            return []
 
     async def _record_story_event_seen_safe(self, user_id: str, profile_id: int, event_id: str) -> None:
         """Persists a played once-only story event ID without interrupting the chat response."""
@@ -145,7 +149,7 @@ class ChatService:
         except Exception as exc:
             logger.warning("Background story event persistence failed: %s", exc)
 
-    def _spawn_background(self, coro: Any) -> None:
+    def _spawn_background(self, coro: Any) -> asyncio.Task[Any] | None:
         """Runs a coroutine in the background with strong ref + error logging."""
         try:
             task = asyncio.create_task(coro)
@@ -159,8 +163,9 @@ class ChatService:
                         logger.warning("Background task raised unhandled exception: %s", exc)
 
             task.add_done_callback(_on_done)
+            return task
         except RuntimeError:
-            pass
+            return None
 
     async def aclose(self) -> None:
         """Waits for pending background tasks (memory extraction, etc.) to finish."""
@@ -561,12 +566,22 @@ class ChatService:
             )
 
             stream_iter = coordinator.stream()
+            notes_args = (coordinator, user_id, profile_id, prompt, getattr(user_msg, "id", None))
+            notes_kept = False
             try:
                 async for event in stream_iter:
+                    if event.get("event") == "done" and coordinator.persisted_assistant and not notes_kept:
+                        notes_kept = True
+                        if saving := self._keep_reply_notes(*notes_args):
+                            # A busy database must not hold back the end of the reply; then no notice is shown.
+                            await asyncio.wait({saving}, timeout=_NOTES_WAIT_S)
+                            if saving.done() and not saving.cancelled() and saving.result():
+                                event["data"]["remembered"] = saving.result()
                     yield event
             finally:
                 await stream_iter.aclose()
-                self._keep_reply_notes(coordinator, user_id, profile_id, prompt, getattr(user_msg, "id", None))
+                if not notes_kept:  # Stopped before its end, but kept.
+                    self._keep_reply_notes(*notes_args)
 
         except ConfigurationSelectionError as exc:
             yield {"event": "error", "data": chat_error_payload(exc)}

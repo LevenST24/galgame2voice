@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 角色新记住你说的一件事时，画面顶部会提示一下「记住了 宠物猫：叫年糕」，你马上就知道记了什么、记得对不对；不对的可以在「长期记忆」里改。已经记住的事不会重复提示（`#1749`）。
 
 ## [3.17.0] - 2026-12-22
 ### Added
