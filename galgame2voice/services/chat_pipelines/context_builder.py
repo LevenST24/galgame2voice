@@ -27,6 +27,7 @@ from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_block
+from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat_block
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
@@ -671,7 +672,10 @@ async def build_chat_context(
         last_chat = await build_last_chat_block(
             conn, session_id, active_profile.id, char_name, session_manager.estimate_tokens, utc_offset_minutes
         )
-        memory_block = "\n\n".join(filter(None, [memory_block, last_chat]))
+        old_chat = await build_old_chat_block(
+            conn, session_id, active_profile.id, char_name, user_prompt, max_history, utc_offset_minutes
+        )
+        memory_block = "\n\n".join(filter(None, [memory_block, old_chat, last_chat]))
 
     raw_messages = await session_manager.build_chat_messages(
         session_id=session_id,
