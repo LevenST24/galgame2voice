@@ -118,12 +118,12 @@ export function mountAdv(dom, deps) {
     onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
-      choiceOverlay.clear();
+      controller.prepare?.(); choiceOverlay.clear();
       player.beginPlayerEdit();
       stopStageReplay();
     },
     onAction: (actionName, data) => {
-      if (actionName === 'player_edit') { deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
+      if (actionName === 'player_edit') { controller.prepare?.(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
       if (actionName === 'send') choiceOverlay.clear();
       if (actionName === 'swap_languages') {
         deps.saveSettings?.({ advPrimaryLanguage: data.primary, advSubtitleLanguage: data.subtitle });

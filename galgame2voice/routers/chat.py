@@ -115,6 +115,19 @@ def _resolve_request_tts_options(req: ChatRequest) -> dict[str, Any]:
     return tts_opts
 
 
+@router.post("/api/chat/prepare", summary="Open the model connection before the message is sent")
+async def prepare_chat_endpoint() -> dict[str, str]:
+    """Called while the player types; answers at once and never reports a problem."""
+    from galgame2voice.adapters.llm.connection_prewarm import schedule_connection_prewarm
+
+    try:
+        adapter, *_ = await get_chat_service()._get_active_llm_adapter()
+        schedule_connection_prewarm(adapter)
+    except Exception as exc:
+        logger.debug("Skipped preparing the model connection: %s", type(exc).__name__)
+    return {"status": "ok"}
+
+
 @router.post("/api/chat/stream", summary="Real-time SSE bilingual streaming chat")
 async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingResponse:
     """

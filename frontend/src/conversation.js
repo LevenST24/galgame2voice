@@ -60,6 +60,8 @@ function canReuseServerQuestion(messages, target, prompt) {
   return true;
 }
 
+const PREPARE_INTERVAL_MS = 20000;
+
 export function createConversation({
   state, getActive, getSession, addMessage, uid, saveState, persistSession,
   isSessionDeleting, audioStore, putCachedAudioBlob, fetchAndCacheAudio,
@@ -479,6 +481,16 @@ export function createConversation({
     }
   }
 
+  // While the player types, the server opens its connection to the model, so the reply does not
+  // wait for that. Best effort: a failure shows up on the message itself.
+  let preparedAt = -Infinity;
+  function prepare() {
+    const now = performance.now();
+    if (now - preparedAt < PREPARE_INTERVAL_MS) return;
+    preparedAt = now;
+    Promise.resolve().then(() => fetchRequest('/api/chat/prepare', { method: 'POST' })).catch(() => {});
+  }
+
   function canRetry(message) {
     const session = getActive();
     return Boolean(session && message?.failed && session.messages.at(-1) === message && !isBusy());
@@ -495,7 +507,7 @@ export function createConversation({
   }
 
   return {
-    on, send, stop, retry, canRetry,
+    on, send, stop, retry, canRetry, prepare,
     get busy() { return isBusy(); },
     get busyReason() { return busyReason(); },
     get inVoiceTail() { return isVoiceTailInterruptible(); },
