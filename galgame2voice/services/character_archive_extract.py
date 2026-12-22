@@ -151,6 +151,8 @@ def detect_archive_format(archive_path: Path) -> str:
         raise HTTPException(400, "暂不支持 .rar 压缩包，请先解压后直接选择或拖入文件夹，或改用 .zip 格式。")
     if len(header) >= 262 and header[257:262] == b"ustar":
         return "tar"
+    if header.lstrip(b"\xef\xbb\xbf \t\r\n")[:9].lower().startswith((b"<!doctype", b"<html")):
+        raise HTTPException(400, "这个文件其实是一个网页，不是压缩包，多半是下载链接失效或需要先登录。请回到下载页面重新下载。")
     raise HTTPException(400, "不支持的文件格式：请选择角色包 .zip 压缩包或直接选择角色包文件夹。")
 
 
@@ -448,6 +450,6 @@ def extract_archive_safely(
         msg = (
             "压缩包设有密码，请先解压后再导入角色包文件夹。"
             if "encrypted" in str(exc).lower()
-            else "压缩包已损坏或不是有效的 .zip 文件。"
+            else "压缩包已损坏或没有下载完整，请重新下载后再导入。"
         )
         raise HTTPException(400, msg) from exc
