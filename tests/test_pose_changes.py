@@ -8,7 +8,7 @@ import pytest
 
 from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.services.chat_pipelines.acting_sanitizer import sanitize_act
-from galgame2voice.services.chat_pipelines.pose_changes import due_pose, pose_rest
+from galgame2voice.services.chat_pipelines.pose_changes import cue_motion, due_pose, pose_rest
 from galgame2voice.services.chat_pipelines.stream_workers import publish_line
 
 MENU = {
@@ -58,30 +58,51 @@ def test_pose_changes_with_the_emotion_or_after_a_while():
     ({"face": "惊讶轻语", "pose": "a"}, {"pose": "a"}),
     ({"face": "惊讶", "pose": "b"}, {"face": "惊讶轻语", "pose": "b"}),
     ({"face": "温柔微笑"}, {"face": "微笑"}),
+    ({"face": "笑"}, {"face": "微笑"}),
     ({"face": "大哭"}, {}),
 ])
 def test_slightly_wrong_faces_are_saved(act, expected):
     assert sanitize_act(act, MENU, line_index=0, character="测试", current_pose="a") == expected
 
 
-async def _poses(lines, rest):
+async def _staged(lines, rest, field="pose"):
     run = SimpleNamespace(
-        current_pose=None, current_scene=None, move_agreed=False, pose_changed=False, lines=[], event_queue=None,
-        cancel_event=None, shutdown_event=None,
+        current_pose=None, current_scene=None, move_added=False, pose_changes=0, pose_left=None, motion_used=False,
+        lines=[], event_queue=None, cancel_event=None, shutdown_event=None,
         parser=SimpleNamespace(reply_generation=0, line_scanner=SimpleNamespace(format="lines")),
     )
     coordinator = SimpleNamespace(
         acting_menu={**MENU, "pose_rest": rest}, character_name="测试", _put_with_cancel=AsyncMock(return_value=True)
     )
-    for index, (emotion, act) in enumerate(lines):
-        await publish_line(coordinator, run, {"index": index, "zh": "嗯", "emotion": emotion, "act": dict(act)})
-    return [line["act"].get("pose") for line in run.lines]
+    for index, (emotion, act) in enumerate((emotion, dict(act)) for emotion, act in lines):
+        await publish_line(coordinator, run, {"index": index, "zh": act.pop("zh", "那个"), "emotion": emotion, "act": act})
+    return [line["act"].get(field) for line in run.lines]
 
 
 async def test_a_reply_changes_pose_once_and_the_models_choice_wins():
     rest = {"turns": 1, "emotion": "happy"}
-    assert await _poses([("happy", {}), ("angry", {}), ("shy", {})], rest) == [None, "a2", None]
-    assert await _poses([("happy", {"pose": "b"}), ("angry", {})], rest) == ["b", None]
+    assert await _staged([("happy", {}), ("angry", {}), ("shy", {})], rest) == [None, "a2", None]
+    assert await _staged([("happy", {"pose": "b"}), ("angry", {})], rest) == ["b", None]
     # A model that repeats the current pose on every line is standing still too.
-    assert await _poses([("shy", {"pose": "a"})], rest) == ["b"]
-    assert await _poses([("shy", {})], {"turns": 0, "emotion": None}) == [None]
+    assert await _staged([("shy", {"pose": "a"})], rest) == ["b"]
+    assert await _staged([("shy", {})], {"turns": 0, "emotion": None}) == [None]
+    # The model does not twitch back to the pose just left, nor change without end.
+    assert await _staged([("shy", {}), ("shy", {"pose": "a"})], rest) == ["b", None]
+    assert await _staged([("shy", {"pose": p}) for p in ("b", "a2", "a")], rest) == ["b", "a2", None]
+    # Unless the expression it wants is only drawn in that pose.
+    assert await _staged([("shy", {}), ("shy", {"pose": "a", "face": "生气"})], rest) == ["b", "a"]
+
+
+@pytest.mark.parametrize("zh,emotion,motion", [
+    ("嗯，我知道了。", "gentle", "nod"), ("诶？真的吗？", "happy", "startle"), ("唉，又来了。", "sad", "sigh"),
+    ("不行，绝对不行。", "angry", "head-shake"), ("不要忘了带伞。", "gentle", None), ("最喜欢你了！", "happy", "bounce"),
+    ("那个……其实……", "shy", "fidget"), ("今天天气不错。", "gentle", None),
+])
+def test_words_ask_for_a_small_motion(zh, emotion, motion):
+    assert cue_motion(zh, emotion) == motion
+
+
+async def test_one_motion_per_reply():
+    rest = {"turns": 0, "emotion": None}
+    assert await _staged([("happy", {"zh": "嗯，好。"}), ("happy", {"zh": "太好了！"})], rest, "motion") == ["nod", None]
+    assert await _staged([("happy", {"motion": "lean-in"}), ("happy", {"zh": "太好了！"})], rest, "motion") == ["lean-in", None]

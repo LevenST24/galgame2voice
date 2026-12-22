@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from galgame2voice.adapters.base import ChatMessage
-from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, follow_move, format_move_hint
+from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint, reads_as
 from galgame2voice.services.chat_pipelines.stream_workers import publish_line
 
 MENU = {
@@ -41,7 +41,7 @@ def test_a_proposal_names_the_place(text, target):
 
 @pytest.mark.parametrize("text", [
     "你上次去游乐园是什么时候？", "今天天气真好", "你喜欢海吗？", "下周末想去游乐园，你觉得呢？", "我们聊聊游乐园吧",
-    "不想去游乐园", "我们别去游乐园了", "今天我和朋友去了游乐园", "我们去吃饭吧", "去那边看看吧", "我去学校了，咱们晚点聊", "好啊",
+    "不想去游乐园", "你一个人去商场吧", "他们去游乐园吧", "我们别去游乐园了", "今天我和朋友去了游乐园", "我们去吃饭吧", "去那边看看吧", "我去学校了，咱们晚点聊", "好啊",
 ])
 def test_only_talking_about_a_place_is_no_proposal(text):
     assert _target(text) is None
@@ -66,16 +66,26 @@ def test_agreeing_to_the_last_exchange_keeps_its_place():
 
 
 @pytest.mark.parametrize("zh,expected", [
-    ("好啊，我们走吧！", (True, True)),
-    ("真拿你没办法，陪你去就是了。", (True, True)),
-    ("好啊。", (False, True)),
-    ("好呀，不过今天不行。", (False, False)),
-    ("不要，太幼稚了。", (False, False)),
-    ("诶，真的要去吗？", (False, False)),
-    ("下次一起去吧。", (False, False)),
+    ("好啊，我们走吧！", "go"),
+    ("好呀！", "go"),
+    ("真拿你没办法，陪你去就是了。", "go"),
+    ("没办法，就陪陪你吧。", "go"),
+    ("哇，太棒了，我最喜欢游乐园了！", "go"),
+    ("准备好了吗？出发！", "go"),
+    ("我们到游乐园啦！", "go"),
+    # Both were missed in a run with a real model: 「不」 and 「？」 do not always refuse.
+    ("好的！那我陪你去吧～不过我是死神哦，所以不能一直陪着你～", "go"),
+    ("我可是超级吃货呢！怎么能不去呢～", "go"),
+    ("好呀，不过今天不行。", "stay"),
+    ("不要，太幼稚了。", "stay"),
+    ("下次一起去吧。", "stay"),
+    ("诶，真的要去吗？", None),
+    ("要不要一起去散个步？听说那里的风特别清爽呢～", None),
+    ("好无聊的提议。", None),
+    ("给玩家看的中文台词", None),
 ])
 def test_the_characters_words_decide(zh, expected):
-    assert follow_move({"scene": "x"}, zh, agreed=False) == expected
+    assert reads_as({"scene": "x", "name": "游乐园"}, zh) == expected
 
 
 def test_hint_shows_the_exact_field():
@@ -85,8 +95,9 @@ def test_hint_shows_the_exact_field():
 
 async def _acts(lines, proposal={"scene": "cafe/amusement_park", "name": "游乐园", "certain": False}):  # noqa: B006
     run = SimpleNamespace(
-        current_pose=None, current_scene=None, move_agreed=False, pose_changed=False, lines=[], event_queue=None, cancel_event=None,
-        shutdown_event=None, parser=SimpleNamespace(reply_generation=0, line_scanner=SimpleNamespace(format="lines")),
+        current_pose=None, current_scene=None, move_added=False, pose_changes=0, pose_left=None, motion_used=True, lines=[],
+        event_queue=None, cancel_event=None, shutdown_event=None,
+        parser=SimpleNamespace(reply_generation=0, line_scanner=SimpleNamespace(format="lines")),
     )
     menu = {**MENU, "scenes": list(MENU["scene_names"]), "move_proposal": proposal, "current_scene": "cafe/hall"}
     coordinator = SimpleNamespace(acting_menu=menu, character_name="夏目", _put_with_cancel=AsyncMock(return_value=True))
@@ -97,9 +108,10 @@ async def _acts(lines, proposal={"scene": "cafe/amusement_park", "name": "游乐
 
 async def test_stage_moves_once_when_the_model_writes_no_scene():
     park = {"scene": "cafe/amusement_park"}
-    assert await _acts([("好耶！", {}), ("我们走吧！", {}), ("到了，人好多。", {})]) == [{}, park, {}]
-    assert await _acts([("好啊。", {}), ("我换件衣服就来。", {})]) == [{}, park]
-    assert await _acts([("好啊。", {}), ("不过今天太晚了。", {})]) == [{}, {}]
+    home = {"scene": "cafe/hall"}
+    assert await _acts([("诶？", {}), ("我们走吧！", {}), ("到了，人好多。", {})]) == [{}, park, {}]
+    # A change of mind goes back.
+    assert await _acts([("好啊。", {}), ("不过今天太晚了。", {}), ("嗯。", {})]) == [park, home, {}]
     assert await _acts([("才不去呢。", {}), ("你自己玩。", {})]) == [{}, {}]
     # Writing the place they are still in is no move.
     assert await _acts([("走吧！", {"scene": "cafe/hall"})]) == [park]

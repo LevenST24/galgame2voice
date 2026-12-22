@@ -41,7 +41,8 @@ def _repair_face(act: dict, menu: dict, current_pose: str | None) -> dict:
         other = next((pid for pid in poses if face in look_faces.get(pid, ())), None)
         if other:
             return {**act, "pose": other}
-    close = [label for label in labels if len(face) >= 2 and len(label) >= 2 and (face in label or label in face)]
+    # 「笑」 alone is too little to look for in reverse, but 「微笑」 has it.
+    close = [label for label in labels if face in label or (len(label) >= 2 and label in face)]
     return {**act, "face": min(close, key=lambda label: abs(len(label) - len(face)))} if close else act
 
 

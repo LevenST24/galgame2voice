@@ -1,8 +1,9 @@
-"""Changes the character's pose now and then when the model leaves it standing still."""
+"""Poses and small motions for a character the model leaves standing still."""
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Iterable
 
 # Turns a pose is held before it changes with a new emotion, and before it changes anyway.
@@ -63,4 +64,23 @@ def due_pose(
     return min(options, key=lambda option: option[0])[1] if options else None
 
 
-__all__ = ["due_pose", "pose_rest"]
+_MOTION_CUES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:诶|咦|欸|哇|呀|什么)[！!？?—…~～]|吓我一跳|吓了一跳"), "startle"),
+    (re.compile(r"^(?:唉|哎……|哎…|呼……)|真拿你没办法"), "sigh"),
+    (re.compile(r"^(?:不行|不要(?!忘)|才不|不可以|不对)"), "head-shake"),
+    (re.compile(r"^(?:嗯[，。！!～~]|好(?:啊|呀|的)|当然|没错|对(?:啊|呀))"), "nod"),
+)
+
+
+def cue_motion(zh: str, emotion: str | None) -> str | None:
+    """The motion the words of a line ask for: 「嗯，」 nods, 「诶？」 starts, a cheer bounces."""
+    text = zh.strip()
+    for pattern, motion in _MOTION_CUES:
+        if pattern.search(text):
+            return motion
+    if emotion == "happy" and re.search(r"[！!][～~]?$", text):
+        return "bounce"
+    return "fidget" if emotion == "shy" and "…" in text else None
+
+
+__all__ = ["cue_motion", "due_pose", "pose_rest"]
