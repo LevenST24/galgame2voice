@@ -851,7 +851,7 @@ test('title holds 开始聊天 and checklist until /api/providers settles, then 
   title.element.querySelector('.home-step-button').click();
   providerReplies.shift()(Response.json({ providers: [ACTIVE_PROVIDER], presets: [] })); await tick();
   // Step 1 is done, so 开始聊天 is offered while the checklist stays for steps 2 and 3.
-  assert.equal(label('.home-first-title'), '配好一个对话模型，就能开始聊天');
+  assert.equal(label('.home-first-title'), '对话模型已配好，可以开始聊天了');
   assert.equal(title.element.querySelectorAll('.home-step.is-done').length, 1);
   assert.equal(label('.home-continue'), '开始聊天');
 });

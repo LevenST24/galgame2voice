@@ -85,6 +85,9 @@ function characterImportSuccessMessage(label, imported, modalOpen = true, autoBo
     return modalOpen ? `已导入${label}，点「保存」即可使用` : `已导入${label}，可在「角色与会话」中选用`;
   }
   if (missing.length === imported.length) {
+    if (autoBound && imported.length === 1) {
+      return `已导入并选用${label}，可以先用文字聊天；想让角色出声，在「语音权重」里选好模型文件`;
+    }
     return `已导入${label}，但还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件`;
   }
   const who = missing.map((item) => `「${item.name}」`).join('、');
