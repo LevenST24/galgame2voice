@@ -137,7 +137,7 @@ async def test_engine_status_starting_when_endpoint_is_restarting(flip_during_pr
     )
     body = await _status_body(supervisor)
     assert body["state"] == "starting" and body["ready"] is False
-    assert body["message"] == "引擎正在重启，请等待当前操作完成。"
+    assert body["message"] == "引擎正在启动，请等待当前操作完成。"
     assert len(supervisor.probe_calls) == (1 if flip_during_probe else 0)
 
 

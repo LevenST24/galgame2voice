@@ -195,7 +195,7 @@ try {
   assert.equal(dom.sVoice.value, '8');
   assert.equal(dom.sSystem.value, '你是爱丽丝');
   assert.equal(dom.sVoiceImport.classList.contains('primary'), false);
-  assert.equal(dom.sVoiceActive.textContent, '当前加载：爱丽丝');
+  assert.equal(dom.sVoiceActive.textContent, '语音已加载：爱丽丝');
   // Session had no character bound (voiceProfileId === null), so import must bind & persist immediately.
   await settle();
   assert.equal(session.settings.voiceProfileId, 8);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBehaviorSettings } from '../frontend/src/controllers/behavior_settings.js';
+import { normalizePackCheckReport, renderPackCheckPanel } from '../frontend/src/controllers/pack_check.js';
 import { fakeDocument } from './helpers/adv_dom.mjs';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -297,4 +298,14 @@ test('check API failure shows Chinese error and clears any previous checklist wi
   const errEl = h.bodyEl.querySelector('[data-behavior-error="true"]');
   assert.match(errEl?.textContent || '', /检查角色包失败/);
   assert.equal(h.toasts.at(-1)?.kind, 'error');
+});
+
+test('the check says how much voice weight goes out with the pack, once', () => {
+  const show = (raw) => textOf(renderPackCheckPanel(fakeDocument(), normalizePackCheckReport(raw)));
+  const clean = show({ issues: [], weights_bytes: 310 * 1024 ** 2 });
+  assert.match(clean, /没有发现问题/);
+  assert.match(clean, /导出会带上语音权重（约 310 MB）/);
+  assert.doesNotMatch(show({ issues: [], weights_bytes: 0 }), /语音权重/);
+  const named = { severity: 'warning', code: 'weight_bundled', message: '导出时会带上「a.ckpt」（约 155 MB）', path: 'a.ckpt' };
+  assert.doesNotMatch(show({ issues: [named], weights_bytes: 1024 ** 2 }), /导出会带上语音权重/);
 });

@@ -480,6 +480,9 @@ test('switching provider in dropdown activates via handleActivateProvider withou
     assert.equal(providerPosts[0].id, id);
     assert.equal(providerPosts[0].is_active, true);
     assert.equal(getCurrentActiveProvider()?.id, id);
-    assert.ok(toasts.some(msg => msg.includes('已成功保存并启用')));
+    // The test that follows fails here: nothing may claim success first, and the failure says the settings were kept.
+    assert.ok(toasts.some(msg => /^已保存 .+，正在测试能不能连上…$/.test(msg)));
+    assert.ok(!toasts.some(msg => msg.includes('成功')), toasts.join(' | '));
+    assert.ok(toasts.some(msg => msg.startsWith('设置已保存，但还不能聊天: ')), toasts.join(' | '));
   }
 });

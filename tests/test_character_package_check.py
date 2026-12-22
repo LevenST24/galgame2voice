@@ -211,6 +211,7 @@ def test_clean_pack_passes_with_zero_issues(tmp_path: Path) -> None:
         "errors": 0,
         "warnings": 0,
         "issues": [],
+        "weights_bytes": 512,
     }
 
 
@@ -528,7 +529,7 @@ async def test_check_endpoint_404_and_auth_and_payload_shape(tmp_path: Path, mon
         r_ok = await client.get(f"/api/characters/{cid}/check", headers=headers)
         assert r_ok.status_code == 200, r_ok.text
         payload = r_ok.json()
-        assert set(payload.keys()) == {"character_id", "ok", "errors", "warnings", "issues"}
+        assert set(payload.keys()) == {"character_id", "ok", "errors", "warnings", "issues", "weights_bytes"}
         assert payload["character_id"] == cid
         assert payload["ok"] is True
         assert payload["errors"] == 0
@@ -670,7 +671,7 @@ def test_profile_weights_inside_pack_relative_and_absolute_and_empty_file(
         assert not Path(gpt_rel).is_absolute()
         prof_omit = _profile_with_weights(gpt=gpt_rel, sovits=str((p_omit / "sovits.pth").resolve()))
         r_omit = check_character_package_sync(1, prof_omit, p_omit, chars_dir, include_assets=True).to_dict()
-        assert r_omit == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+        assert r_omit == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": [], "weights_bytes": 512}
 
         # 2. Manifest has empty string and null.
         p_blank = _make_clean_pack(
@@ -684,7 +685,7 @@ def test_profile_weights_inside_pack_relative_and_absolute_and_empty_file(
             sovits=to_project_relative_path(p_blank / "sovits.pth"),
         )
         r_blank = check_character_package_sync(1, prof_blank, p_blank, chars_dir, include_assets=True).to_dict()
-        assert r_blank == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+        assert r_blank == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": [], "weights_bytes": 512}
 
         # 3. Empty (0-byte) weight file inside pack configured via profile -> error weight_empty.
         p_empty = _make_clean_pack(
@@ -840,7 +841,7 @@ def test_profile_and_manifest_mixed_single_side_and_override_precedence(
         )
         prof_mixed = _profile_with_weights(sovits=to_project_relative_path(p_mixed / "sovits.pth"))
         r_mixed = check_character_package_sync(1, prof_mixed, p_mixed, chars_dir, include_assets=True).to_dict()
-        assert r_mixed == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+        assert r_mixed == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": [], "weights_bytes": 512}
 
         # 2. Only GPT in profile, nothing in manifest -> single-side warning naming sovits_weights.
         p_one = _make_clean_pack(
@@ -873,7 +874,7 @@ def test_profile_and_manifest_mixed_single_side_and_override_precedence(
             sovits=str(tmp_path / "elsewhere" / "other.pth"),
         )
         r_decl = check_character_package_sync(1, prof_other, p_decl, chars_dir, include_assets=True).to_dict()
-        assert r_decl == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+        assert r_decl == {"character_id": 1, "ok": True, "errors": 0, "warnings": 0, "issues": [], "weights_bytes": 512}
     finally:
         get_settings.cache_clear()
 
@@ -1024,3 +1025,11 @@ async def test_export_succeeds_with_only_emotion_name_unused_warnings(
         assert exp.headers["content-type"] == "application/zip"
         with zipfile.ZipFile(io.BytesIO(exp.content), "r") as zf:
             assert "manifest.json" in zf.namelist()
+
+
+def test_a_light_export_carries_no_weights(tmp_path):
+    chars_dir = tmp_path / "characters"
+    pack = _make_clean_pack(chars_dir, "light", create_weights=True)
+    full = check_character_package_sync(1, _profile_with_weights(), pack, chars_dir)
+    light = check_character_package_sync(1, _profile_with_weights(), pack, chars_dir, include_weights=False)
+    assert full.weights_bytes == 512 and light.weights_bytes == 0

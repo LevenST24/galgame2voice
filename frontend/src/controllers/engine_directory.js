@@ -138,7 +138,7 @@ export function initEngineDirectory(dom, notify, onSaved = () => {}, onOpenDashb
         if (!edited && await startIfStopped?.(data)) return true;
         if (disposed) return true;
         notify(
-          '引擎目录已保存。可在「运行状态」中启动或重启引擎。',
+          '引擎目录已保存。引擎的状态、启动和重启都在「运行状态」里。',
           'success',
           typeof onOpenDashboard === 'function'
             ? { actionLabel: '前往运行状态', onAction: () => onOpenDashboard() }

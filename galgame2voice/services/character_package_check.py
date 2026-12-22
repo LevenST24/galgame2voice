@@ -77,6 +77,7 @@ class PackCheckReport:
 
     character_id: int
     issues: tuple[PackCheckIssue, ...]
+    weights_bytes: int = 0  # voice weight files the export will carry
 
     @property
     def errors(self) -> int:
@@ -106,6 +107,7 @@ class PackCheckReport:
             "errors": self.errors,
             "warnings": self.warnings,
             "issues": [item.to_dict() for item in self.issues],
+            "weights_bytes": self.weights_bytes,
         }
 
 
@@ -210,7 +212,8 @@ def _check_weights(
     issues: list[PackCheckIssue],
     *,
     include_assets: bool,
-) -> None:
+) -> int:
+    """Reports weight problems; returns how many bytes of weights the export will carry."""
     resolved_weights = {
         field_key: resolve_pack_weight(field_key, raw_manifest, profile, pack_root)
         for field_key, _profile_attr in WEIGHT_FIELDS
@@ -218,14 +221,14 @@ def _check_weights(
     configured = {k: item for k, item in resolved_weights.items() if item.status != "unconfigured"}
     if not configured:
         _add(issues, "warning", "text_only_no_weights", "未配置 GPT / SoVITS 语音权重，导出后只能文字聊天，无法合成语音。", rel if pack_root is not None else None)
-        return
+        return 0
     if len(configured) == 1:
         present_key, present_item = next(iter(configured.items()))
         missing_key = "sovits_weights" if present_key == "gpt_weights" else "gpt_weights"
         prefix = "manifest.json " if present_item.source == "manifest" else ""
         _add(issues, "warning", "text_only_no_weights", f"{prefix}仅配置了单侧语音权重（缺少 {missing_key}），导出后可能无法合成语音，请补齐两项权重或均留空作为纯文字角色。", rel if pack_root is not None else None)
     if not include_assets:
-        return
+        return 0
 
     labels = {"gpt_weights": "GPT 权重", "sovits_weights": "SoVITS 权重"}
     for field_key, item in configured.items():
@@ -283,6 +286,9 @@ def _check_weights(
         elif item.status == "in_pack" and item.resolved_file is not None and CharacterManager._is_empty_file(str(item.resolved_file)):
             rel_weight = item.manifest_ref or filename
             _add(issues, "error", "weight_empty", f"{label}文件「{rel_weight}」是空文件（0 字节），请重新放入完整的模型文件。", rel_weight)
+
+    carried = {i.resolved_file for i in configured.values() if i.status in ("in_pack", "bundled") and i.resolved_file is not None}
+    return sum(path.stat().st_size for path in carried)
 
 
 def _check_emotions(raw_manifest: dict[str, Any], pack_root: Path | None, rel: str, issues: list[PackCheckIssue], *, include_assets: bool) -> set[str]:
@@ -594,6 +600,7 @@ def check_character_package_sync(
             _add(issues, "error", "pack_symlink" if "符号链接" in msg else "pack_path_escape", f"{msg}，请将角色包作为普通目录放在 characters/ 下。")
             return PackCheckReport(character_id=character_id, issues=tuple(issues))
 
+    weights_bytes = 0
     raw_manifest: dict[str, Any] = {}
     manifest_rel = "manifest.json"
     if pack_root is not None:
@@ -604,10 +611,10 @@ def check_character_package_sync(
             empty_text = _check_emotions(raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_manifest_schema(raw_manifest, manifest_rel, issues, empty_text_emotions=empty_text)
             if include_weights:
-                _check_weights(profile, raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
+                weights_bytes = _check_weights(profile, raw_manifest, pack_root, manifest_rel, issues, include_assets=include_assets)
             _check_portrait(pack_root, raw_manifest, issues, include_assets=include_assets)
     elif include_weights:
-        _check_weights(profile, raw_manifest, None, manifest_rel, issues, include_assets=include_assets)
+        weights_bytes = _check_weights(profile, raw_manifest, None, manifest_rel, issues, include_assets=include_assets)
 
     behavior_bytes = _check_behavior(pack_root, issues) if pack_root is not None else None
     _check_tree_and_export_limits(
@@ -615,7 +622,7 @@ def check_character_package_sync(
         include_assets=include_assets, include_weights=include_weights,
         max_files=eff_max_files, max_bytes=eff_max_bytes,
     )
-    return PackCheckReport(character_id=character_id, issues=tuple(issues))
+    return PackCheckReport(character_id=character_id, issues=tuple(issues), weights_bytes=weights_bytes)
 
 
 def _resolve_pack_folder_for_check(profile: Any, character_manager: CharacterManager) -> Path | None:

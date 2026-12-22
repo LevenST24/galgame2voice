@@ -208,7 +208,7 @@ test('text-only Shiori UI helpers: stage pill, dropdown label, hidden LOG regene
 
   // 1. Dropdown option label
   assert.equal(formatCharacterOptionLabel(SHIORI_PROFILE, null), '澄川 栞（内置 · 文字角色）');
-  assert.equal(formatCharacterOptionLabel({ id: 1, name: '爱丽丝' }, 1), '爱丽丝（当前加载）');
+  assert.equal(formatCharacterOptionLabel({ id: 1, name: '爱丽丝' }, 1), '爱丽丝（语音已加载）');
 
   // 2. Stage top-left pill shows 「内置 · 文字角色」 and restores toggle for voiced characters
   const pill = doc.createElement('button');

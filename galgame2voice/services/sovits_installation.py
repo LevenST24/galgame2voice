@@ -79,7 +79,7 @@ def inspect_sovits_directory(project_root: Path) -> dict:
         valid = directory.is_dir() and (directory / "api_v2.py").is_file()
         missing = missing_engine_parts(directory) if valid else []
         runtime = find_engine_python(directory) is not None if valid else False
-        message = "引擎目录有效，可在「运行状态」中启动或重启引擎。" if valid else "目录已失效或缺少 api_v2.py，请重新选择解压后的引擎文件夹。"
+        message = "引擎目录有效。引擎的状态、启动和重启都在「运行状态」里。" if valid else "目录已失效或缺少 api_v2.py，请重新选择解压后的引擎文件夹。"
         if missing:
             valid = False
             message = _incomplete_message(missing)

@@ -660,7 +660,7 @@ async def test_export_import_roundtrip_with_profile_only_in_pack_weights(
 
         chk = await src_client.get(f"/api/characters/{src_id}/check")
         assert chk.status_code == 200, chk.text
-        assert chk.json() == {"character_id": src_id, "ok": True, "errors": 0, "warnings": 0, "issues": []}
+        assert chk.json() == {"character_id": src_id, "ok": True, "errors": 0, "warnings": 0, "issues": [], "weights_bytes": 1024}
 
         exp_resp = await src_client.get(f"/api/characters/{src_id}/export")
         assert exp_resp.status_code == 200, exp_resp.text

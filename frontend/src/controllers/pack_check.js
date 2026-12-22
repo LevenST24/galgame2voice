@@ -14,6 +14,7 @@ import { parseContentDispositionFilename, safePackFilename } from './behavior_pa
  *   errorIssues: PackCheckIssue[],
  *   warningIssues: PackCheckIssue[],
  *   issues: PackCheckIssue[],
+ *   weightsBytes: number,
  * }} PackCheckReport
  */
 
@@ -62,6 +63,7 @@ export function normalizePackCheckReport(raw, { unsavedExcluded = false } = {}) 
     errorIssues,
     warningIssues,
     issues,
+    weightsBytes: Number(raw?.weights_bytes) || 0,
   };
 }
 
@@ -211,7 +213,6 @@ export function renderPackCheckPanel(doc, report) {
     const okRow = doc.createElement('div');
     okRow.appendChild(statusPill(doc, 'p', '没有发现问题', 'pack-check-ok tag-configured'));
     panel.appendChild(okRow);
-    return panel;
   }
 
   if (report.errorIssues.length > 0) {
@@ -227,6 +228,14 @@ export function renderPackCheckPanel(doc, report) {
       kind: 'warning',
       items: report.warningIssues,
     }));
+  }
+  // Hundreds of megabytes and the character's voice go out with the pack: say so before it is sent on.
+  if (report.weightsBytes > 0 && !report.issues.some((item) => item.code === 'weight_bundled')) {
+    const note = doc.createElement('p');
+    note.className = 'memory-panel-note';
+    const size = Math.max(1, Math.round(report.weightsBytes / 1024 ** 2));
+    note.textContent = `导出会带上语音权重（约 ${size} MB），对方导入后就能出声。不想分享声音，请勾选「轻量包」。`;
+    panel.appendChild(note);
   }
   return panel;
 }

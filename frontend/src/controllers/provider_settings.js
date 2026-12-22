@@ -736,7 +736,7 @@ export class ProviderSettingsController {
         showToast(
           checked.ok ? `连通性测试成功（耗时 ${lat} ms）`
             : unlisted ? `已连上模型服务，但它没有提供模型列表，发一句话就能确认「${chatModel}」能不能用。`
-              : `连通性测试未通过: ${checked.title}`,
+              : `${afterSave ? '设置已保存，但还不能聊天' : '连通性测试未通过'}: ${checked.title}`,
           checked.ok ? 'success' : unlisted ? 'info' : 'error',
         );
         if (this.dom.gProviderTestResult) {
@@ -754,7 +754,7 @@ export class ProviderSettingsController {
         if ([400, 404, 405].includes(data.status_code)
           || /BASE_URL|PRIVATE_ENDPOINT|MODEL|NOT_FOUND/.test(data.diagnostic_code || '')) this._revealAdvanced();
         const diag = formatProviderDiagnostic(data);
-        showToast(`连通性测试未通过: ${diag.title}`, 'error');
+        showToast(`${afterSave ? '设置已保存，但还不能聊天' : '连通性测试未通过'}: ${diag.title}`, 'error');
         if (this.dom.gProviderTestResult) {
           this.dom.gProviderTestResult.className = 'test-result-box test-result-error';
         }
@@ -791,13 +791,14 @@ export class ProviderSettingsController {
 
   /** Saves, then tests what was saved, so a wrong key shows here instead of in the first chat message. */
   async handleActivateProvider() {
-    const saved = await this.saveAndActivateProvider();
+    const saved = await this.saveAndActivateProvider({ testNext: true });
     if (!saved || this.disposed || this.providerDirty) return saved;
     if (await this.handleProviderTest({ afterSave: true })) this.coordinator.onModelReady?.();
     return saved;
   }
 
-  async saveAndActivateProvider() {
+  /** @param {{ testNext?: boolean }} [options] testNext: a connection test follows, so the toast claims no more than "saved" */
+  async saveAndActivateProvider({ testNext = false } = {}) {
     if (this.disposed || !this.dom.gProviderActivate || !this.dom.gProvider) return false;
     const configSaving = this.coordinator.isConfigSaving ? this.coordinator.isConfigSaving() : false;
     if (this.providerSaving || configSaving) return false;
@@ -888,7 +889,8 @@ export class ProviderSettingsController {
       await this.loadProviders({ formRevision: savedRevision });
       if (this.disposed) return true;
 
-      showToast(`已成功保存并启用：${payload.name} · ${chatModel}${this.providerDirty ? '；当前修改尚未保存。' : ''}`, 'success');
+      if (testNext && !this.providerDirty) showToast(`已保存 ${payload.name} · ${chatModel}，正在测试能不能连上…`, 'info');
+      else showToast(`已成功保存并启用：${payload.name} · ${chatModel}${this.providerDirty ? '；当前修改尚未保存。' : ''}`, 'success');
       return true;
     } catch (e) {
       if (this.disposed) return false;
