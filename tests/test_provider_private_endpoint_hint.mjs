@@ -138,7 +138,7 @@ test('missing key tip links to provider API key page and clears on configured or
   assert.equal(links[0].target, '_blank');
   assert.match(links[0].rel, /\bnoopener\b/);
   assert.equal(links[0].textContent, '去 DeepSeek 官网申请 API 密钥');
-  for (const provider of ['openai', '__custom__']) {
+  for (const provider of ['openai', 'custom']) {
     dom.gProvider.value = provider;
     onProviderChange();
     assert.equal(keyLinks(dom).length, 0);
@@ -165,8 +165,8 @@ test('blocks handleProviderTest locally for custom provider with loopback or pri
   const allow = dom.gAllowPrivateEndpoints;
   assert.equal(allow.checked, false);
 
-  // Selecting '__custom__' prefills http://127.0.0.1:11434/v1
-  dom.gProvider.value = '__custom__';
+  // Selecting 'custom' prefills http://127.0.0.1:11434/v1
+  dom.gProvider.value = 'custom';
   onProviderChange();
   assert.equal(dom.gBaseUrl.value, 'http://127.0.0.1:11434/v1');
   await handleProviderTest();
@@ -213,7 +213,7 @@ test('blocks handleActivateProvider locally when gAllowPrivateEndpoints is unche
     configSettings: { allow_private_llm_endpoints: false, speed_factor: 1 },
   });
   const { dom, toasts } = await openLoadedSettings(t, { loadConfig: true });
-  await editCustomDraft(dom, '__custom__', [['gChatModel', 'qwen3:latest']]);
+  await editCustomDraft(dom, 'custom', [['gChatModel', 'qwen3:latest']]);
   assert.equal(await handleActivateProvider(), false);
   assert.equal(writeRequests.length, 0);
   assert.equal(dom.gAllowPrivateEndpoints.checked, false);
@@ -234,7 +234,7 @@ test('footer saveGlobalConfig saves global config without saving private custom 
     configSettings: { allow_private_llm_endpoints: false, audio_retention_minutes: 30 },
   });
   const { dom, toasts } = await openLoadedSettings(t, { loadConfig: true });
-  await editCustomDraft(dom, '__custom__', [['gChatModel', 'qwen3:latest'], ['gAudioRetention', '60']]);
+  await editCustomDraft(dom, 'custom', [['gChatModel', 'qwen3:latest'], ['gAudioRetention', '60']]);
   await saveGlobalConfig();
   assert.equal(writeRequests.length, 1);
   assert.equal(writeRequests[0].url, '/api/config');
@@ -244,7 +244,7 @@ test('footer saveGlobalConfig saves global config without saving private custom 
   assert.equal(dom.gProviderTestResult.classList.contains('hidden'), true);
   assert.equal(dom.gTgSave.disabled, false);
   assert.equal(dom.gProviderActivate.disabled, false);
-  assert.equal(dom.gProvider.value, '__custom__');
+  assert.equal(dom.gProvider.value, 'custom');
   assert.equal(dom.gChatModel.value, 'qwen3:latest');
   assert.ok(toasts.includes('全局配置已保存'), JSON.stringify(toasts));
   assert.equal(toasts.some(msg => msg.includes(PRIVATE_HINT)), false, JSON.stringify(toasts));
@@ -325,7 +325,7 @@ test('blocks handleProviderTest locally when gBaseUrl is empty instead of sendin
   assert.ok(toasts.some(msg => msg.includes('重置为默认')));
 
   // Custom provider with cleared base URL must prompt for base URL, not private-endpoint toggle
-  dom.gProvider.value = '__custom__';
+  dom.gProvider.value = 'custom';
   onProviderChange();
   dom.gBaseUrl.value = '';
   dom.gBaseUrl.focusCalls = 0;

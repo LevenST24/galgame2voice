@@ -100,7 +100,7 @@ test('ProviderSettingsController.isProviderTestCurrent detects disposed, revisio
   const ctrl = createProviderSettingsController(dom, { settingsVisible: () => visible });
 
   const snapshot = {
-    rawPid: 'openai',
+    pid: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     chatModel: 'gpt-4o-mini',
     apiKey: 'sk-test-1234',
@@ -162,7 +162,7 @@ test('ProviderSettingsController.saveAndActivateProvider enforces guards and pri
 
     // Blocked when custom provider uses loopback URL without allowPrivateEndpoints
     const ctrl2 = createProviderSettingsController(dom, {});
-    dom.gProvider.value = '__custom__';
+    dom.gProvider.value = 'custom';
     dom.gBaseUrl.value = 'http://127.0.0.1:11434/v1';
     dom.gChatModel.value = 'llama3';
     dom.gAllowPrivateEndpoints.checked = false;
