@@ -404,7 +404,7 @@ export function createConfigPanel(container, {
     idleOpeningSelect.appendChild(opt);
   }
   controls.advIdleOpening = idleOpeningSelect;
-  groupText.appendChild(makeRow('advIdleOpening', '安静久了主动开口', '停在输入框没说话时，角色会先找你说一次话，等你开口后才会有下一次；每次用量和发一条消息一样', idleOpeningSelect, { valSuffix: undefined }));
+  groupText.appendChild(makeRow('advIdleOpening', '安静久了主动开口', '停在输入框没说话时，角色会先找你说一次话，等你开口后才会有下一次；隔了 4 小时以上再回来，角色会先打招呼。每次用量和发一条消息一样', idleOpeningSelect, { valSuffix: undefined }));
   body.appendChild(groupText);
 
   // --- Group 3: 自动播放与语音 ---

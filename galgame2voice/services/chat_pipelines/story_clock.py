@@ -71,6 +71,12 @@ async def _last_said_at(conn: aiosqlite.Connection, session_id: str, user_prompt
     return parse_said_at(rows[0][2]) if rows else None
 
 
+async def is_back_after_break(conn: aiosqlite.Connection, session_id: str, user_prompt: str) -> bool:
+    """Whether the player speaks now for the first time in hours."""
+    last = await _last_said_at(conn, session_id, user_prompt)
+    return last is not None and datetime.now(timezone.utc) - last >= _SHORT_BREAK
+
+
 async def build_story_clock_hint(
     conn: aiosqlite.Connection, session_id: str, session: Any | None, user_prompt: str,
     utc_offset_minutes: int | None,
