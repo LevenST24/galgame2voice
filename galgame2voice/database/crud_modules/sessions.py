@@ -25,6 +25,7 @@ from galgame2voice.database.crud_modules.session_search import (
 from galgame2voice.database.crud_modules.voice_profiles import get_active_voice_profile
 from galgame2voice.database.migrations import init_schema_and_seeds
 from galgame2voice.database.models import (
+    decode_lines,
     MessageCreate,
     MessageResponse,
     SessionResponse,
@@ -535,6 +536,21 @@ async def get_recent_messages(
         """, params)
         rows = await cursor.fetchall()
     return [MessageResponse(**dict(r)) for r in rows]
+
+
+async def list_recent_scene_lines(
+    conn: aiosqlite.Connection, session_id: str, limit: int = 50
+) -> list[list[dict[str, Any]]]:
+    """Lines of the latest assistant messages that mention a scene, newest message first."""
+    cursor = await conn.execute(
+        """
+        SELECT lines_json FROM messages
+        WHERE session_id = ? AND role = 'assistant' AND lines_json LIKE '%"scene"%'
+        ORDER BY id DESC LIMIT ?;
+        """,
+        (session_id, limit),
+    )
+    return [lines for row in await cursor.fetchall() if (lines := decode_lines(row[0]))]
 
 
 async def count_session_messages(conn: aiosqlite.Connection, session_id: str) -> int:

@@ -29,6 +29,7 @@ from galgame2voice.services.chat_pipelines.reply_contract import (
     strip_old_format_block,
 )
 from galgame2voice.services.builtin_characters import (
+    BUILTIN_SHIORI_SCENE,
     get_builtin_portrait,
     is_builtin_profile,
 )
@@ -212,6 +213,21 @@ def _select_story_event(
     )
 
 
+def _stored_background(session: Any | None) -> str:
+    """The session's advBackground: '' for auto, 'none' for the plain sky, else a background key."""
+    raw_settings = getattr(session, "settings_json", None) if session is not None else None
+    if isinstance(raw_settings, str) and raw_settings.strip():
+        try:
+            parsed = json.loads(raw_settings)
+        except (ValueError, TypeError):
+            return ""
+        bg = parsed.get("advBackground") if isinstance(parsed, dict) else None
+        if isinstance(bg, str):
+            cleaned = bg.strip()
+            return "none" if cleaned.lower() == "none" else cleaned
+    return ""
+
+
 def _resolve_session_scene_id(
     session: Any | None,
     menu: dict[str, Any] | None,
@@ -222,30 +238,14 @@ def _resolve_session_scene_id(
     if isinstance(explicit_scene_id, str) and explicit_scene_id.strip():
         return explicit_scene_id.strip()
 
-    explicit_none = False
-    raw_settings = getattr(session, "settings_json", None) if session is not None else None
-    if isinstance(raw_settings, str) and raw_settings.strip():
-        try:
-            parsed = json.loads(raw_settings)
-        except (ValueError, TypeError):
-            parsed = None
-        if isinstance(parsed, dict):
-            bg = parsed.get("advBackground")
-            if isinstance(bg, str):
-                cleaned = bg.strip()
-                if cleaned.lower() == "none":
-                    explicit_none = True
-                elif cleaned:
-                    return cleaned
-
-    if not explicit_none and isinstance(menu, dict):
-        scenes = menu.get("scenes")
-        if isinstance(scenes, list):
-            if isinstance(recent_scene_id, str) and recent_scene_id.strip() in scenes:
-                return recent_scene_id.strip()
-            if scenes and isinstance(scenes[0], str) and scenes[0].strip():
-                return scenes[0].strip()
-    return None
+    stored = _stored_background(session)
+    if stored == "none":
+        return None
+    # The menu only still lists scenes when the stage is in auto mode, which includes a chosen
+    # background that is no longer installed.
+    if isinstance(menu, dict) and menu.get("scenes"):
+        return recent_scene_id or menu.get("default_scene")
+    return stored or None
 
 
 async def _resolve_recent_session_scene(
@@ -253,35 +253,27 @@ async def _resolve_recent_session_scene(
     session_id: str,
     valid_scenes: set[str],
 ) -> str | None:
-    """Finds the latest valid ``act.scene`` from recent assistant messages in auto-background mode."""
+    """Finds the session's latest valid ``act.scene``, however long ago the story moved there."""
     if not valid_scenes:
         return None
     try:
-        recent = await crud.get_recent_messages(conn, session_id=session_id, limit=6)
-    except Exception:
+        recent = await crud.list_recent_scene_lines(conn, session_id)
+    except Exception as exc:
+        logger.warning("Failed to read the last scene of session %s: %s", session_id, exc)
         return None
-    for msg in reversed(recent):
-        if getattr(msg, "role", None) != "assistant":
-            continue
-        lines = getattr(msg, "lines", None)
-        if not lines:
-            raw_lines = getattr(msg, "lines_json", None)
-            if isinstance(raw_lines, str) and raw_lines.strip():
-                try:
-                    parsed_lines = json.loads(raw_lines)
-                    if isinstance(parsed_lines, list):
-                        lines = parsed_lines
-                except (ValueError, TypeError):
-                    lines = None
-        if not isinstance(lines, list):
-            continue
+    for lines in recent:
         for line in reversed(lines):
-            act = line.get("act") if isinstance(line, dict) else getattr(line, "act", None)
-            if isinstance(act, dict):
-                scene = act.get("scene")
-                if isinstance(scene, str) and scene.strip() in valid_scenes:
-                    return scene.strip()
+            scene = line["act"].get("scene")
+            if isinstance(scene, str) and scene in valid_scenes:
+                return scene
     return None
+
+
+def _format_current_place(name: str, *, can_move: bool) -> str:
+    hint = f"【当前地点】你和玩家现在在「{name}」，说话和动作要符合这个地方。"
+    if can_move:
+        hint += "没有离开就一直在这里；真的去别处时才写新的 scene。"
+    return hint
 
 
 def _dir_file_names(path: str | os.PathLike[str]) -> tuple[str, ...]:
@@ -362,12 +354,34 @@ def _load_available_scenes(character_name: str | None) -> list[Any]:
         if work:
             pack = load_background_pack(backgrounds_dir, work, characters_dir)
             if pack is not None and pack.backgrounds:
-                return list(pack.backgrounds)
+                # The stage opens on the pack's default, so it leads the list and is never cut.
+                return sorted(pack.backgrounds, key=lambda bg: bg.key != pack.default_key)
         packs = load_background_packs(backgrounds_dir, characters_dir)
         return [bg for pack in packs for bg in pack.backgrounds]
     except Exception as exc:
         logger.warning("Failed to load available scenes for %s: %s", character_name, exc)
         return []
+
+
+def _own_default_scene(character_name: str, scenes: list[Any]) -> str | None:
+    """The scene the stage opens on: the first one of the character's own work, else None (plain sky)."""
+    try:
+        package = get_character_manager().get_character(character_name)
+    except Exception:
+        return None
+    work = clean_character_work(getattr(getattr(package, "manifest", None), "work", None))
+    first = scenes[0] if scenes else None
+    return first.key if work and getattr(first, "work", None) == work else None
+
+
+def _pinned_scene_name(key: str) -> str | None:
+    """The name of a background the player chose by hand, or None once it is no longer installed."""
+    work, _, bg_id = key.partition("/")
+    if key == BUILTIN_SHIORI_SCENE[0]:
+        return BUILTIN_SHIORI_SCENE[1]
+    settings = get_settings()
+    pack = load_background_pack(settings.backgrounds_dir, work, settings.characters_dir)
+    return next((bg.name for bg in pack.backgrounds if bg.id == bg_id), None) if pack else None
 
 
 def _alias_package_name(character_name: str) -> str | None:
@@ -534,7 +548,9 @@ async def build_chat_context(
     if is_builtin_profile(active_profile):
         menu = build_acting_menu(get_builtin_portrait(active_profile), outfit)
         scenes = await asyncio.to_thread(_load_available_scenes, None)
-        menu = attach_scenes_to_menu(menu, scenes)
+        menu = attach_scenes_to_menu(menu, [BUILTIN_SHIORI_SCENE, *scenes])
+        if menu is not None:
+            menu["default_scene"] = BUILTIN_SHIORI_SCENE[0]
         behavior_config = GENERIC_DEFAULT_BEHAVIOR
     else:
         is_lookalike = await _is_lookalike_voice(conn, char_name, active_profile)
@@ -551,7 +567,17 @@ async def build_chat_context(
             menu = await asyncio.to_thread(_build_acting_menu, char_name, outfit)
             scenes = await asyncio.to_thread(_load_available_scenes, char_name)
             menu = attach_scenes_to_menu(menu, scenes)
+            default_scene = await asyncio.to_thread(_own_default_scene, char_name, scenes)
+            if menu is not None and default_scene:
+                menu = {**menu, "default_scene": default_scene}
             behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
+    # A background the player chose by hand stays put, so the character is not offered other places.
+    pinned_scene = _stored_background(session)
+    pinned_name = None
+    if "/" in pinned_scene:
+        pinned_name = await asyncio.to_thread(_pinned_scene_name, pinned_scene)
+    if menu is not None and (pinned_name or pinned_scene == "none"):
+        menu = {key: value for key, value in menu.items() if key not in ("scenes", "scene_names", "default_scene")}
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     contract = render_lines_contract(menu)
@@ -622,12 +648,19 @@ async def build_chat_context(
         memory_prompt_block=memory_block,
         conn=conn,
     )
-    continuity_hint = build_emotion_continuity_hint(raw_messages)
-    if continuity_hint and raw_messages and raw_messages[0].role == "system":
-        raw_messages[0] = ChatMessage(
-            role=raw_messages[0].role,
-            content=f"{raw_messages[0].content.rstrip()}\n\n{continuity_hint}",
-        )
+    place_name = pinned_name
+    if place_name is None and active_scene_id and isinstance(menu, dict):
+        place_name = (menu.get("scene_names") or {}).get(active_scene_id)
+    hints = [
+        _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
+        build_emotion_continuity_hint(raw_messages),
+    ]
+    for hint in filter(None, hints):
+        if raw_messages and raw_messages[0].role == "system":
+            raw_messages[0] = ChatMessage(
+                role=raw_messages[0].role,
+                content=f"{raw_messages[0].content.rstrip()}\n\n{hint}",
+            )
     return BuiltContext(
         raw_messages,
         menu=menu,

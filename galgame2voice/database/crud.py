@@ -59,6 +59,7 @@ from galgame2voice.database.crud_modules.sessions import (
     get_recent_messages,
     get_reply_for_user_message,
     get_session,
+    list_recent_scene_lines,
     list_sessions,
     list_sessions_overview,
     rename_session,
@@ -163,6 +164,7 @@ __all__ = [
     "get_recent_messages",
     "get_reply_for_user_message",
     "count_session_messages",
+    "list_recent_scene_lines",
     "search_messages",
     # Memory & Affection
     "create_memory",

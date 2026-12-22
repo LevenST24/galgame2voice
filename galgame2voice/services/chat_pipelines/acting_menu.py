@@ -16,7 +16,7 @@ from galgame2voice.services.chat_pipelines.acting_sanitizer import ACT_FIELDS, _
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
 
 FACE_LIMIT = 40
-SCENE_LIMIT = 16
+SCENE_LIMIT = 64
 _RE_SCENE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64})?$")
 _MAX_SCENE_NAME_LEN = 40
 

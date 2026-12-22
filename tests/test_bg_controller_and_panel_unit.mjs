@@ -243,6 +243,30 @@ test('createBgPanel lifecycle, focus trap, Escape, selection, and destroy', () =
   assert.equal(container.children.length, 0);
 });
 
+test('the built-in character can come back to her own seaside after going elsewhere', async () => {
+  const doc = createFakeDom();
+  const ctrl = createBackgroundController({
+    layer: doc.createElement('div'),
+    overlay: doc.createElement('div'),
+    doc,
+    ImageClass: FakeImage,
+    getSettings: () => ({ advBackground: '', advBgTime: 'day' }),
+    getCharacter: () => ({ id: 1, name: '澄川 栞', work: 'builtin_shiori' }),
+    fetchBackgrounds: async () => ({
+      works: [{ id: 'cafe', name: '咖啡店', default: 'cafe/park' }],
+      backgrounds: [{ key: 'cafe/park', id: 'park', work: 'cafe', name: '游乐园', variants: { day: '/park.webp' } }],
+    }),
+  });
+  const shown = [];
+  const setSelection = ctrl.view.setSelection;
+  ctrl.view.setSelection = (selection, options) => { shown.push(selection.id); setSelection(selection, options); };
+  await ctrl.loadBackgrounds();
+  ctrl.applyLineScene({ act: { scene: 'cafe/park' } });
+  ctrl.applyLineScene({ act: { scene: 'builtin_shiori/seaside_sunset' } });
+  assert.deepEqual(shown, ['builtin_shiori/seaside_sunset', 'cafe/park', 'builtin_shiori/seaside_sunset']);
+  ctrl.dispose();
+});
+
 test('createBackgroundController handles loadBackgrounds errors, renewal, scenes, and panel cancellation', async () => {
   const doc = createFakeDom();
   const layer = doc.createElement('div');
