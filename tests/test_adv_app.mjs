@@ -1587,6 +1587,23 @@ test('previewing an outfit in 设置 does not play the line\'s fx mark or motion
   assert.equal(nods(), 0, 'the nod played again');
 });
 
+test('the character reacts to what the player said before the reply comes', async t => {
+  const h = setup(t, { loadPortrait: async () => outfitPack(), settings: { advTextIntervalMs: 0 } });
+  await microtasks(); h.app.update(); await settlePortrait(h);
+  const walk = (el, out = []) => { out.push(el); el.children.forEach(c => walk(c, out)); return out; };
+  const shown = () => ['nod', 'lean-in'].filter(m => walk(h.app.stage.sprite).some(el => el.classList.contains(`adv-motion-${m}`)));
+  const say = (content, retryOf = null) => {
+    walk(h.app.stage.sprite).forEach(el => el.dispatchEvent?.({ type: 'animationend' }));
+    h.emit('turnstart', { userMessage: { content }, assistantMessage: { id: content, lines: [] }, originId: 's_0', retryOf });
+    return shown();
+  };
+  assert.deepEqual(say('我今天去了海边'), ['nod']);
+  assert.deepEqual(say('晚饭也吃过了'), [], 'the same reaction is not repeated at once');
+  assert.deepEqual(say('你平时喜欢做什么'), ['lean-in']);
+  assert.deepEqual(say('今天好累', { content: '今天好累' }), [], 'a resend is not said again');
+  assert.deepEqual(say('知道啦'), ['nod']);
+});
+
 test('保存设置 keeps the face the outfit preview showed', async t => {
   const h = setup(t, { loadPortrait: async () => outfitPack(['01', '02', '03']), settings: { advTextIntervalMs: 0 } });
   await microtasks(); await settlePortrait(h);
