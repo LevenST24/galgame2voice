@@ -43,9 +43,11 @@ export function earliestExpiry(urls) {
  *   demoMode?: any,
  *   getSettings: () => Record<string, any>,
  *   getCharacter?: () => { id?: any, name?: string, work?: string | null } | null | undefined,
+ *   getMessages?: () => any[] | null | undefined,
  *   fetchBackgrounds?: () => Promise<any>,
  *   saveSettings?: (patch: Record<string, any>) => any,
  *   onSettingsSaved?: () => void,
+ *   onListLoaded?: () => void,
  *   onBeforeOpenPanel?: () => void,
  *   canOpenPanel?: () => boolean,
  *   onPanelOpen?: () => void,
@@ -62,9 +64,11 @@ export function createBackgroundController({
   demoMode = null,
   getSettings,
   getCharacter = () => null,
+  getMessages = () => [],
   fetchBackgrounds = () => requestJson('/api/backgrounds'),
   saveSettings,
   onSettingsSaved,
+  onListLoaded,
   onBeforeOpenPanel,
   canOpenPanel,
   onPanelOpen,
@@ -144,6 +148,25 @@ export function createBackgroundController({
     turnStartSceneBackground = null;
   }
 
+  // Reopening a chat resumes where its story last went: the latest act.scene still installed,
+  // which is also the place the server tells the character it is in.
+  function restoreStoryScene() {
+    if (demoMode || !backgroundsLoaded || activeSceneBackground) return;
+    if (!isAutoBackgroundSelection(storedBackground().id)) return;
+    const work = getCharacter?.()?.work || null;
+    const { list } = effectiveLists(work);
+    for (const message of [...(getMessages() || [])].reverse()) {
+      if (message?.role !== 'assistant' || !Array.isArray(message.lines)) continue;
+      for (const line of [...message.lines].reverse()) {
+        const sceneKey = resolveSceneBackgroundKey(line?.act?.scene, { list, work });
+        if (sceneKey) {
+          activeSceneBackground = sceneKey;
+          return;
+        }
+      }
+    }
+  }
+
   function syncBackground(options) {
     const next = shownBackground(storedBackground());
     if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
@@ -187,6 +210,7 @@ export function createBackgroundController({
       // main.js sends no session update for its own save, so reread it: reopening the panel
       // or picking a time must start from this choice, not the one loaded at mount.
       onSettingsSaved?.();
+      restoreStoryScene();
     },
     onPreview: (selection) => {
       const next = shownBackground(selection);
@@ -252,6 +276,7 @@ export function createBackgroundController({
       ? list
       : [...list, BUILTIN_SHIORI_BACKGROUND];
     view.setList(viewList);
+    if (settings) onListLoaded?.();
     // Auto resolves against the list, so re-check once it arrives.
     if (settings) syncBackground();
     if (panel?.isOpen) panel.refresh();
@@ -323,6 +348,7 @@ export function createBackgroundController({
     loadBackgrounds,
     renewBackgroundsIfExpiring,
     resetSceneState,
+    restoreStoryScene,
     captureTurnStartScene,
     restoreTurnStartSceneIfDraftReplaced,
     ensureWorkLoaded,
