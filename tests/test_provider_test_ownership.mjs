@@ -447,6 +447,7 @@ test('switching provider in dropdown activates via handleActivateProvider withou
       return response({ providers: currentProviders, presets: [
         { id: 'openai', name: 'OpenAI', default_chat_model: 'gpt-4o', default_base_url: 'https://api.openai.com/v1' },
         { id: 'deepseek', name: 'DeepSeek', default_chat_model: 'deepseek-chat', default_base_url: 'https://api.deepseek.com/v1' },
+        { id: 'custom', name: '自定义', default_chat_model: 'gemma3:latest', default_base_url: 'http://127.0.0.1:11434/v1' },
       ] });
     }
     return response({});
@@ -467,7 +468,7 @@ test('switching provider in dropdown activates via handleActivateProvider withou
   assert.ok(toasts.includes('全局配置已保存'));
 
   // 「保存并启用此模型」 activates the picked provider without any other edit, also the keyless custom one.
-  for (const [choice, id] of [[null, 'deepseek'], ['__custom__', 'custom']]) {
+  for (const [choice, id] of [[null, 'deepseek'], ['custom', 'custom']]) {
     providerPosts.length = 0;
     toasts.length = 0;
     if (choice) {

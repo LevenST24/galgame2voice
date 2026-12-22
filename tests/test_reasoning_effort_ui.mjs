@@ -293,7 +293,7 @@ test('provider activation tracks input and change on every model field', async t
     for (const event of ['input', 'change']) await t.test(`${field} ${event}`, async t => {
       const h = await setupProviderFooter(t);
       if (field === 'gCustomName') {
-        h.dom.gProvider.value = '__custom__';
+        h.dom.gProvider.value = 'custom';
         h.dom.gProvider.dispatchEvent({ type: 'change' });
       }
       h.edit(field, value, event);

@@ -42,7 +42,7 @@ async function setup(t, answer) {
 test('a listed service folds everything but its key; a custom endpoint shows the address and model', async (t) => {
   const { dom, controller } = await setup(t, {});
   assert.equal(Boolean(dom.gProviderAdvanced.open), false);
-  dom.gProvider.value = '__custom__';
+  dom.gProvider.value = 'custom';
   controller.onProviderChange();
   assert.equal(dom.gProviderAdvanced.open, true);
 });

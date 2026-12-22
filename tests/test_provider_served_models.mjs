@@ -58,3 +58,16 @@ test('the suggested local model answers without thinking first', () => {
   assert.equal(custom.default_chat_model, 'gemma3:latest');
   assert.equal(custom.preset_models[0], custom.default_chat_model);
 });
+
+test('the one custom service is listed once', async (t) => {
+  const listWith = async (providers) => {
+    const { dom, controller } = await providerSettingsForm(t, {
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ providers, presets: [] }) }),
+      fields: { gProvider: 'select', gBaseUrl: 'input', gChatModel: 'input', gApiKey: 'input' },
+    });
+    await controller.loadProviders();
+    return [...dom.gProvider.children].map((option) => option.value).filter((value) => value.includes('custom'));
+  };
+  assert.deepEqual(await listWith([{ id: 'custom', name: '我的 Ollama', chat_model: 'qwen3:8b', is_active: true }]), ['custom']);
+  assert.deepEqual(await listWith([{ id: 'openai', name: 'OpenAI', chat_model: 'x', is_active: true }]), ['custom']);
+});

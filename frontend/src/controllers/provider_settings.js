@@ -243,7 +243,7 @@ export class ProviderSettingsController {
     if (this.disposed) return false;
     if (revision !== this.providerTestRevision) return false;
     if (this.coordinator.settingsVisible && !this.coordinator.settingsVisible()) return false;
-    if (!this.dom.gProvider || this.dom.gProvider.value !== snapshot.rawPid) return false;
+    if (!this.dom.gProvider || this.dom.gProvider.value !== snapshot.pid) return false;
     if (pastedFieldValue(this.dom.gBaseUrl) !== snapshot.baseUrl) return false;
     if (pastedFieldValue(this.dom.gChatModel) !== snapshot.chatModel) return false;
     if ((this.dom.gApiKey?.value.trim() || '') !== snapshot.apiKey) return false;
@@ -269,9 +269,8 @@ export class ProviderSettingsController {
     this.providerRevision += 1;
     this.dirtyProviderFields.clear();
     const pid = this.dom.gProvider?.value;
-    const realId = (pid === '__custom__' || pid === 'custom') ? 'custom' : (pid || '');
     const baselineId = this.currentActiveProvider?.id || this.loadedProviderId || '';
-    this.providerDirty = Boolean(realId && baselineId && realId !== baselineId);
+    this.providerDirty = Boolean(pid && baselineId && pid !== baselineId);
     this.renderProviderForm();
   }
 
@@ -279,9 +278,7 @@ export class ProviderSettingsController {
     if (this.disposed) return;
     this.renderProviderForm(keepDraft);
     if (!keepDraft) {
-      const rawPid = this.dom.gProvider?.value;
-      const normPid = (rawPid === '__custom__' || rawPid === 'custom') ? 'custom' : (rawPid || '');
-      this.loadedProviderId = normPid || this.currentActiveProvider?.id || '';
+      this.loadedProviderId = this.dom.gProvider?.value || this.currentActiveProvider?.id || '';
       this.providerDirty = false;
       this.dirtyProviderFields.clear();
     }
@@ -308,11 +305,10 @@ export class ProviderSettingsController {
       if (this.dom[field] && !(keepDraft && this.dirtyProviderFields.has(field))) apply(this.dom[field]);
     };
     const pid = this.dom.gProvider.value;
-    const isCustom = pid === 'custom' || pid === '__custom__';
-    const realId = isCustom ? 'custom' : pid;
+    const isCustom = pid === 'custom';
 
-    const stored = this.cachedProviders.find((p) => p.id === realId);
-    const capabilities = this.presetCapabilities(realId);
+    const stored = this.cachedProviders.find((p) => p.id === pid);
+    const capabilities = this.presetCapabilities(pid);
 
     // 1. 自定义提供商名称字段显隐
     if (this.dom.gCustomNameField) {
@@ -323,7 +319,7 @@ export class ProviderSettingsController {
     // 2. 当前生效状态徽标与描述文本
     const isActive = Boolean(stored?.is_active);
     if (this.dom.gProviderActive) {
-      this.dom.gProviderActive.textContent = isActive ? `当前：${stored ? stored.name : realId} · ${stored?.chat_model || ''}` : '';
+      this.dom.gProviderActive.textContent = isActive ? `当前：${stored ? stored.name : pid} · ${stored?.chat_model || ''}` : '';
     }
     if (this.dom.gProviderDesc) {
       this.dom.gProviderDesc.textContent =
@@ -371,7 +367,7 @@ export class ProviderSettingsController {
       if (this.dom.gProviderKeyTag) this.dom.gProviderKeyTag.className = 'provider-status-tag tag-unconfigured';
       if (this.dom.gKeyStatusText) this.dom.gKeyStatusText.textContent = unreadable ? '密钥无法读取 · 需重新填写' : '未配置 API Key · 无法调用';
       if (this.dom.gApiKeyTip) {
-        const keyUrl = API_KEY_PAGES[realId];
+        const keyUrl = API_KEY_PAGES[pid];
         this.dom.gApiKeyTip.textContent = unreadable
           ? `之前保存的 API 密钥在这台电脑上读不出来：密钥按 Windows 账户加密保存，换电脑、重装系统或换账户后需要重新填写。请重新填写并保存。${capabilities.requires_api_key ? '' : '若改用本机免密服务（如 Ollama），可点「清除」删掉无法读取的旧密钥。'}`
           : '还没有填写密钥。';
@@ -390,8 +386,8 @@ export class ProviderSettingsController {
     const defaultUrl = capabilities.default_base_url || (isCustom ? 'http://127.0.0.1:11434/v1' : 'https://api.openai.com/v1');
     const currentUrl = stored?.api_base_url || defaultUrl;
     // A listed service only needs its key; the rest stays folded unless it was changed or is a custom endpoint.
-    if (this.dom.gProviderAdvanced && this.advancedFor !== realId) {
-      this.advancedFor = realId;
+    if (this.dom.gProviderAdvanced && this.advancedFor !== pid) {
+      this.advancedFor = pid;
       this.dom.gProviderAdvanced.open = isCustom || currentUrl !== defaultUrl;
     }
     fill('gBaseUrl', el => { el.value = currentUrl; el.placeholder = defaultUrl; });
@@ -429,11 +425,10 @@ export class ProviderSettingsController {
     if (this.disposed || this.providerSaving || !this.dom.gProvider) return;
     if (this.coordinator.isConfigSaving?.()) return;
     const pid = this.dom.gProvider.value;
-    const realId = (pid === 'custom' || pid === '__custom__') ? 'custom' : pid;
-    const stored = this.cachedProviders.find((p) => p.id === realId);
-    if (!realId || (!(stored?.api_key || '').trim() && !stored?.api_key_unreadable)) return;
-    const capabilities = this.presetCapabilities(realId);
-    const name = stored.name || capabilities.name || realId;
+    const stored = this.cachedProviders.find((p) => p.id === pid);
+    if (!pid || (!(stored?.api_key || '').trim() && !stored?.api_key_unreadable)) return;
+    const capabilities = this.presetCapabilities(pid);
+    const name = stored.name || capabilities.name || pid;
     const confirmFn = globalThis.confirm;
     const warning = !capabilities.requires_api_key
       ? '本地免密服务不受影响；若所连接口需要鉴权，清除后需重新填写密钥。'
@@ -448,11 +443,11 @@ export class ProviderSettingsController {
     this.coordinator.updateSaveButtons?.();
     if (button) button.disabled = true;
     try {
-      await clearProviderKey(realId);
+      await clearProviderKey(pid);
       if (this.disposed) return;
       stored.api_key = '';
       stored.api_key_unreadable = false;
-      if (this.currentActiveProvider?.id === realId) {
+      if (this.currentActiveProvider?.id === pid) {
         this.currentActiveProvider.api_key = '';
         this.currentActiveProvider.api_key_unreadable = false;
       }
@@ -596,11 +591,6 @@ export class ProviderSettingsController {
           if (p.is_active) opt.selected = true;
           this.dom.gProvider.appendChild(opt);
         });
-        const customOpt = document.createElement('option');
-        customOpt.value = '__custom__';
-        customOpt.textContent = '＋ 自定义模型 / 接口…';
-        if (!active && !sorted.length) customOpt.selected = true;
-        this.dom.gProvider.appendChild(customOpt);
         if (selection && [...this.dom.gProvider.children].some(option => option.value === selection)) {
           this.dom.gProvider.value = selection;
         }
@@ -626,10 +616,6 @@ export class ProviderSettingsController {
           opt.textContent = `${p.name} · ${p.default_chat_model}`;
           this.dom.gProvider.appendChild(opt);
         });
-        const customOpt = document.createElement('option');
-        customOpt.value = '__custom__';
-        customOpt.textContent = '＋ 自定义模型 / 接口…';
-        this.dom.gProvider.appendChild(customOpt);
       }
       if (!silent) showToast('模型服务列表加载失败：请检查网络后重试。', 'error');
       this.renderLoadedProvider(this.providerDirty || this.providerRevision !== formRevision);
@@ -650,8 +636,7 @@ export class ProviderSettingsController {
     if (this.coordinator.isConnectionPreferencePending && this.coordinator.isConnectionPreferencePending()) return false;
 
     this.invalidateActiveProviderTest();
-    const rawPid = this.dom.gProvider.value;
-    const pid = rawPid === '__custom__' ? 'custom' : rawPid;
+    const pid = this.dom.gProvider.value;
     const baseUrl = pastedFieldValue(this.dom.gBaseUrl);
     if (this.dom.gBaseUrl && !baseUrl) {
       const guidance = pid === 'custom'
@@ -687,7 +672,6 @@ export class ProviderSettingsController {
     const reasoningEffort = this.dom.gReasoningEffort ? this.dom.gReasoningEffort.value : '';
 
     const snapshot = {
-      rawPid,
       pid,
       baseUrl,
       chatModel,
@@ -815,9 +799,8 @@ export class ProviderSettingsController {
       '<svg class="icon" style="width:14px;height:14px;vertical-align:-2px;"><use href="#i-check"></use></svg><span>保存并启用中…</span>';
 
     try {
-      const selected = this.dom.gProvider.value;
-      const isCustom = selected === '__custom__' || selected === 'custom';
-      const pid = isCustom ? 'custom' : selected;
+      const pid = this.dom.gProvider.value;
+      const isCustom = pid === 'custom';
 
       const baseUrl = pastedFieldValue(this.dom.gBaseUrl);
       const chatModel = pastedFieldValue(this.dom.gChatModel);
