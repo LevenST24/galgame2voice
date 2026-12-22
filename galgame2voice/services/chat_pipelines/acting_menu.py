@@ -39,6 +39,34 @@ async def get_recent_pose(db_path: str | Path, session_id: str) -> str | None:
     return None
 
 
+def _face_priority(label: str) -> int:
+    """Plain expressions first, then eye and whisper variants, then lighting and tear overlays."""
+    if "·" in label:
+        return 2 if label.startswith("泪眼") else 3
+    return 1 if label.startswith(("闭眼", "半眼")) or label.endswith("轻语") else 0
+
+
+def pick_face_labels(labels: list[str], limit: int = FACE_LIMIT) -> list[str]:
+    """At most ``limit`` labels in their pack order, keeping the most distinct expressions."""
+    if len(labels) <= limit:
+        return labels
+    kept = set(sorted(range(len(labels)), key=lambda i: (_face_priority(labels[i]), i))[:limit])
+    return [label for i, label in enumerate(labels) if i in kept]
+
+
+def _distinct_poses(poses: list[str], looks: dict[str, Any], outfit: str | None, default_pose: Any) -> list[str]:
+    """Leaves out poses that draw the same picture as another one in this outfit."""
+    def picture(pose: str) -> tuple[Any, Any, Any]:
+        look = looks[f"{pose}/{outfit}"]
+        return look.get("body"), look.get("faces"), look.get("crop")
+
+    kept = [default_pose] if default_pose in poses else []
+    for pose in poses:
+        if pose not in kept and all(picture(pose) != picture(other) for other in kept):
+            kept.append(pose)
+    return [pose for pose in poses if pose in kept]
+
+
 def _costume_sprites(portrait: dict[str, Any], outfit: str | None) -> tuple[str | None, dict[str, Any]]:
     sprites = portrait.get("sprites")
     if not isinstance(sprites, dict):
@@ -158,6 +186,7 @@ def build_acting_menu(
         poses = [pid for pid in poses_meta if f"{pid}/{resolved_outfit}" in looks_meta]
 
         default_pose = portrait.get("default_pose") or portrait.get("defaultPose")
+        poses = _distinct_poses(poses, looks_meta, resolved_outfit, default_pose)
         if default_pose in poses:
             default_look_pose = default_pose
         elif poses:
@@ -182,8 +211,6 @@ def build_acting_menu(
             if not isinstance(label, str) or not label:
                 label = str(face_id)
             if label not in face_ids:
-                if len(labels) >= FACE_LIMIT:
-                    continue
                 labels.append(label)
                 face_ids[label] = []
             face_ids[label].append(face_id)
@@ -209,8 +236,8 @@ def build_acting_menu(
                     l_labels.append(lbl)
             look_faces[pid] = l_labels
 
-        labels = [label for label in labels
-                  if all(label in pose_labels for pose_labels in look_faces.values())]
+        labels = pick_face_labels([label for label in labels
+                                   if all(label in pose_labels for pose_labels in look_faces.values())])
 
         menu: dict[str, Any] = {
             "outfit": resolved_outfit,
@@ -281,4 +308,4 @@ def build_acting_menu(
     return attach_scenes_to_menu(menu, scenes)
 
 
-__all__ = ["ACT_FIELDS", "SCENE_LIMIT", "_log_drop", "attach_scenes_to_menu", "build_acting_menu", "other_work_scenes", "get_recent_pose", "sanitize_act"]
+__all__ = ["ACT_FIELDS", "SCENE_LIMIT", "_log_drop", "attach_scenes_to_menu", "build_acting_menu", "other_work_scenes", "get_recent_pose", "pick_face_labels", "sanitize_act"]

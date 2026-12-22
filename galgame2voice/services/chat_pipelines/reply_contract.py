@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from galgame2voice.services.chat_pipelines.acting_menu import pick_face_labels
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.line_scanner import EMOTIONS, FX, MOTIONS
 
@@ -131,17 +132,40 @@ def extract_reply_choices(
     return []
 
 
+# What each small motion looks like on stage, so the model can match it to a line.
+_MOTION_HINTS = {
+    "nod": "点头", "bounce": "雀跃", "startle": "吓一跳", "sigh": "叹气", "fidget": "扭捏",
+    "head-shake": "摇头", "lean-in": "凑近", "step-back": "后仰",
+}
+
+
+def _face_rule(menu: dict | None, faces: list[str], poses: list[str]) -> str:
+    """Which expressions may be written, listed per pose when the poses are drawn with different ones."""
+    look_faces = menu.get("look_faces") if isinstance(menu, dict) else None
+    groups: dict[tuple[str, ...], list[str]] = {}
+    if len(poses) >= 2 and isinstance(look_faces, dict):
+        for pose in poses:
+            labels = tuple(pick_face_labels(look_faces.get(pose) or []))
+            if labels:
+                groups.setdefault(labels, []).append(pose)
+    if len(groups) > 1:
+        listed = "；".join(f"姿势 {'、'.join(ids)}：{'、'.join(labels)}" for labels, ids in groups.items())
+        return f"face 通常每行都给出，只能从当时姿势的表情里取：{listed}。"
+    return "face 通常每行都给出，只能取：" + "、".join(faces) + "。" if faces else ""
+
+
 def render_lines_contract(menu: dict | None) -> str:
     """Renders compact Chinese instructions for the per-line JSON reply format."""
     emotions = "|".join(EMOTIONS)
     faces: list[str] = []
     if isinstance(menu, dict) and isinstance(menu.get("faces"), list):
         faces = [label for label in menu["faces"] if isinstance(label, str) and label]
-    act_example = '"act": {"face": "表情标签"}' if faces else '"act": {}'
     poses = menu.get("poses", []) if isinstance(menu, dict) else []
+    face_rule = _face_rule(menu, faces, poses)
+    act_example = '"act": {"face": "表情标签"}' if face_rule else '"act": {}'
     allow_pose = len(poses) >= 2
     if allow_pose:
-        example = {"face": "表情标签"} if faces else {}
+        example = {"face": "表情标签"} if face_rule else {}
         example["pose"] = poses[0]
         act_example = '"act": ' + json.dumps(example, ensure_ascii=False)
 
@@ -159,10 +183,16 @@ def render_lines_contract(menu: dict | None) -> str:
     if allow_pose:
         names = menu.get("pose_names", {}) if isinstance(menu, dict) else {}
         choices = "、".join(f"{pid}（{names.get(pid, pid)}）" for pid in poses)
-        parts.append(f"pose 可省略，只能取：{choices}；省略时保持当前姿势。")
-    if faces:
-        parts.append("face 通常每行都给出，只能取：" + "、".join(faces) + "。")
-    parts.append("motion 很少使用，大多数行不写；允许值：" + "、".join(MOTIONS) + "。")
+        parts.append(
+            f"pose 可省略，只能取：{choices}；省略时保持当前姿势。"
+            "心情或话题变了就在那一句换个合适的姿势，别一直站着不动；一次回复最多换两次，不要每句都换。"
+        )
+    if face_rule:
+        parts.append(face_rule)
+    parts.append(
+        "motion 是配合台词的小动作，一次回复用一两次，其余行不写；允许值："
+        + "、".join(f"{motion}（{_MOTION_HINTS[motion]}）" for motion in MOTIONS) + "。"
+    )
     parts.append("move 可省略，只在人物真的移动时使用，不要每句都动：approach 走近一档、retreat 退后一档、closeup 特写、left 左移一档、right 右移一档、center 回到中间。")
     parts.append("fx 很少使用，大多数行不写；允许值：" + "、".join(FX) + "。")
     if isinstance(menu, dict) and menu.get("blush"):

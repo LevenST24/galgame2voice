@@ -7,6 +7,7 @@ import pytest
 from galgame2voice.services.chat_pipelines.acting_menu import (
     FACE_LIMIT,
     build_acting_menu,
+    pick_face_labels,
     sanitize_act,
 )
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES
@@ -136,6 +137,13 @@ def test_repeated_label_after_the_cap_does_not_grow_the_list():
     menu = build_acting_menu(payload)
     assert len(menu["faces"]) == FACE_LIMIT
     assert menu["face_ids"]["标签0"] == ["face-0", "overflow"]
+
+
+def test_a_long_face_list_keeps_plain_expressions_before_overlays():
+    labels = ["微笑", "阴影·微笑", "泪眼·微笑", "闭眼微笑", "惊讶轻语", "生气", "无高光·生气", "害羞"]
+    assert pick_face_labels(labels, 3) == ["微笑", "生气", "害羞"]
+    assert pick_face_labels(labels, 6) == ["微笑", "泪眼·微笑", "闭眼微笑", "惊讶轻语", "生气", "害羞"]
+    assert pick_face_labels(labels, 8) == labels
 
 
 def test_no_portrait_returns_none():

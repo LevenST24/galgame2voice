@@ -97,6 +97,21 @@ def test_multiple_poses_are_optional_named_choices(faces):
     assert "outfit 或 pose" not in text
 
 
+def test_poses_drawn_with_different_faces_list_their_own():
+    menu = {**MENU, "faces": ["微笑"], "poses": ["a", "a2", "b"],
+            "look_faces": {"a": ["微笑", "生气"], "a2": ["微笑", "生气"], "b": ["微笑", "惊讶"]}}
+    text = render_lines_contract(menu)
+    assert "只能从当时姿势的表情里取：姿势 a、a2：微笑、生气；姿势 b：微笑、惊讶。" in text
+    assert "只能取：微笑。" not in text
+    # No expression in common is still a full list for each pose.
+    apart = render_lines_contract({**menu, "faces": [], "look_faces": {"a": ["生气"], "a2": ["生气"], "b": ["惊讶"]}})
+    assert "姿势 a、a2：生气；姿势 b：惊讶。" in apart
+    assert json.loads(apart.splitlines()[1])["lines"][0]["act"] == {"face": "表情标签", "pose": "a"}
+    # Poses that share every expression need one list only.
+    same = render_lines_contract({**menu, "look_faces": {pose: ["微笑"] for pose in ("a", "a2", "b")}})
+    assert "face 通常每行都给出，只能取：微笑。" in same
+
+
 @pytest.mark.parametrize("poses", [[], ["a"]])
 def test_fewer_than_two_poses_keep_exact_contract(poses):
     expected = (
@@ -109,7 +124,8 @@ def test_fewer_than_two_poses_keep_exact_contract(poses):
         '如 "tts": {"speed": 1.0, "temp": 0.9, "emotion": "gentle"}，speed 0.5~1.5、temp 0.6~1.2。\n'
         "act 可省略；不要输出 index、audio、outfit 或 pose。\n"
         "face 通常每行都给出，只能取：微笑、生气。\n"
-        f"motion 很少使用，大多数行不写；允许值：{'、'.join(MOTIONS)}。\n"
+        "motion 是配合台词的小动作，一次回复用一两次，其余行不写；允许值：nod（点头）、bounce（雀跃）、startle（吓一跳）、"
+        "sigh（叹气）、fidget（扭捏）、head-shake（摇头）、lean-in（凑近）、step-back（后仰）。\n"
         "move 可省略，只在人物真的移动时使用，不要每句都动：approach 走近一档、retreat 退后一档、closeup 特写、left 左移一档、right 右移一档、center 回到中间。\n"
         f"fx 很少使用，大多数行不写；允许值：{'、'.join(FX)}。\n"
         "blush 仅在需要时设为 true，省略或 false 表示不添加。\n"
