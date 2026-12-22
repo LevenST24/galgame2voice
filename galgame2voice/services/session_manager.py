@@ -283,7 +283,8 @@ class SessionManager:
     ) -> list[ChatMessage]:
         """High-level helper returning List[ChatMessage] for BaseLLMAdapter.
 
-        ``recall_earlier`` also gives the model a shortened transcript of what came before the window.
+        ``recall_earlier`` also gives the model a shortened transcript of what came before the window. It goes
+        before the notes, which are picked anew for every question, so that a service can reuse it.
         """
         # The new prompt is usually saved before this runs. Read one row more so it
         # does not use up a slot: an even setting then carries whole exchanges
@@ -299,7 +300,7 @@ class SessionManager:
             history = history[len(history) - max_messages:]
         if recall_earlier and history:  # The rows kept are always the newest ones.
             earlier = await self._earlier_chat(session_id, len(history), character_name or "Character", conn)
-            memory_prompt_block = "\n\n".join(filter(None, [memory_prompt_block, earlier]))
+            memory_prompt_block = "\n\n".join(filter(None, [earlier, memory_prompt_block]))
         dict_msgs = self.format_llm_messages(
             character_name=character_name or "Character",
             history=history,
@@ -321,7 +322,11 @@ class SessionManager:
             (session_id, EARLIER_ROWS, skip),
         ) as cursor:
             rows = await cursor.fetchall()
-        return format_earlier_chat(((row[0], row[1]) for row in rows), character_name, self.estimate_tokens)
+        async with conn.execute("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)) as cursor:
+            total = (await cursor.fetchone())[0] - skip
+        return format_earlier_chat(
+            ((row[0], row[1]) for row in rows), character_name, self.estimate_tokens, total=total
+        )
 
     async def aclose(self) -> None:
         """Gracefully release any cached state or resources held by SessionManager."""
