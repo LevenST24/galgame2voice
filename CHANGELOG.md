@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.14.0] - 2026-12-22
 ### Added
 - 在网页里给角色选语音权重：「角色音色」下新增「语音权重」，选好 GPT 和 SoVITS 权重点「保存权重」就能出声，不用再改 `manifest.json`。已经有声音的角色也可以在这里换一套权重（`#1700`）。
 
@@ -823,7 +825,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.13.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.14.0...HEAD
+[3.14.0]: https://github.com/LevenST24/galgame2voice/compare/v3.13.0...v3.14.0
 [3.13.0]: https://github.com/LevenST24/galgame2voice/compare/v3.12.1...v3.13.0
 [3.12.1]: https://github.com/LevenST24/galgame2voice/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/LevenST24/galgame2voice/compare/v3.11.2...v3.12.0
