@@ -209,25 +209,35 @@ class MemoryService:
     async def save_reply_notes(
         self, user_id: str, character_id: int | None, notes: dict[str, str], said: str,
         source_message_id: int | None = None,
-    ) -> None:
+    ) -> list[str]:
         """Keeps what the model noted about the player; a later note under the same name replaces the earlier one.
 
         ``said`` is the player's message: a note that shares too little with it was made up, and is dropped.
+        Returns the notes that are new or say something else than before.
         """
+        kept: list[str] = []
         async with get_db(self.db_path) as conn:
+            owner = ((user_id or "").strip() or "default_user", memory_owner_id(character_id))
+            async with conn.execute(
+                "SELECT fact_value FROM user_memories WHERE user_id = ? AND character_id = ?", owner
+            ) as cursor:
+                known = {row[0] for row in await cursor.fetchall()}
             for raw_name, raw_value in list(notes.items())[:_MAX_NOTES]:
                 name = self.sanitize_fact_value(raw_name, max_len=12)
                 value = self.sanitize_fact_value(raw_value, max_len=36)
                 if name and value and _was_said(value, said):
                     await crud.upsert_memory(conn, UserMemoryCreate(
-                        user_id=(user_id or "").strip() or "default_user",
-                        character_id=memory_owner_id(character_id),
+                        user_id=owner[0],
+                        character_id=owner[1],
                         category="fact",
                         fact_key=f"note_{name}",
                         fact_value=f"{name}：{value}",
                         confidence=0.9,
                         source_message_id=source_message_id,
                     ))
+                    if f"{name}：{value}" not in known:
+                        kept.append(f"{name}：{value}")
+        return kept
 
     def _calculate_overlap_score(
         self,

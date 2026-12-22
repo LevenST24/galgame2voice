@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * stage_notice.js - One-line notices on the ADV stage for what a finished turn unlocked:
- * an affection level-up, new milestones, an easter egg, or a story event.
+ * an affection level-up, new milestones, an easter egg, a story event, or what the character will remember.
  *
  * The pill sits at the top centre of the stage, above the sprite and below the overlays, takes no
  * pointer input and is announced politely to screen readers. Notices queue and show one at a time.
@@ -9,14 +9,14 @@
 
 export const MAX_NOTICES_PER_TURN = 6;
 
-/** @typedef {{ kind: 'level_up' | 'milestone' | 'easter_egg' | 'story_event' | 'place', badge: string, title: string }} StageNotice */
+/** @typedef {{ kind: 'level_up' | 'milestone' | 'easter_egg' | 'story_event' | 'place' | 'memory', badge: string, title: string }} StageNotice */
 
 /** @param {unknown} value */
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /**
  * The notices one finished turn earned, in the order they are shown.
- * @param {{ affection?: Record<string, any> | null, storyEvent?: Record<string, any> | null } | null | undefined} meta
+ * @param {{ affection?: Record<string, any> | null, storyEvent?: Record<string, any> | null, remembered?: unknown[] | null } | null | undefined} meta
  * @returns {StageNotice[]}
  */
 export function collectTurnStageNotices(meta) {
@@ -41,6 +41,7 @@ export function collectTurnStageNotices(meta) {
   }
   add('easter_egg', '触发彩蛋', text(affection?.easter_egg?.title));
   add('story_event', '剧情事件', text(storyEvent?.title));
+  for (const note of Array.isArray(meta?.remembered) ? meta.remembered : []) add('memory', '记住了', text(note));
   return notices;
 }
 

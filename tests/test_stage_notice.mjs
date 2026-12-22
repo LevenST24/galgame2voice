@@ -272,3 +272,9 @@ test('mountAdv displays stage notices on done, skips in demoMode, and clears on 
   });
   assert.equal(demo.app.stage.stage.querySelector('.adv-stage-notice'), null);
 });
+
+test('what the character will remember is announced once each, and only as text', () => {
+  assert.deepEqual(collectTurnStageNotices({ remembered: ['宠物：叫年糕', ' 宠物：叫年糕 ', '', 3] }),
+    [{ kind: 'memory', badge: '记住了', title: '宠物：叫年糕' }]);
+  assert.deepEqual(collectTurnStageNotices({ remembered: null }), []);
+});

@@ -184,6 +184,7 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
       emotion: (doneMeta && doneMeta.emotion) || null,
       affection: (doneMeta && doneMeta.affection) || null,
       storyEvent: (doneMeta && doneMeta.story_event) || null,
+      remembered: Array.isArray(doneMeta?.remembered) ? doneMeta.remembered : null,
       choices: Array.isArray(doneMeta?.choices) ? doneMeta.choices : null,
       ttsParams: (doneMeta && doneMeta.tts_params) || null,
       ...(Number.isSafeInteger(doneMeta?.message_id) && /** @type {Record<string, any>} */ (doneMeta).message_id > 0 ? { messageId: /** @type {Record<string, any>} */ (doneMeta).message_id } : {}),

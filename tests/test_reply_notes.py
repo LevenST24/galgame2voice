@@ -55,6 +55,7 @@ async def test_a_note_is_kept_out_of_the_words_and_told_to_the_model_in_a_new_ch
     events, _ = await _chat(temp_db_path, {"lines": [LINE], "remember": {"宠物猫": "叫年糕"}})
     done = next(e["data"] for e in events if e["event"] == "done")
     assert done["chinese"] == LINE["zh"] and len(done["lines"]) == 1
+    assert done.pop("remembered") == ["宠物猫：叫年糕"]
     assert "年糕" not in json.dumps(events, ensure_ascii=False)
     assert await _notes(temp_db_path) == {"note_宠物猫": "宠物猫：叫年糕"}
 
@@ -66,6 +67,29 @@ async def test_a_newer_note_under_the_same_name_replaces_the_old_one(temp_db_pat
     await _chat(temp_db_path, {"lines": [LINE], "remember": {"住处": "上海"}}, prompt="我住上海")
     await _chat(temp_db_path, {"lines": [LINE], "remember": {"住处": "刚搬到杭州"}}, prompt="我搬到杭州了")
     assert await _notes(temp_db_path) == {"note_住处": "住处：刚搬到杭州"}
+
+
+async def test_only_something_new_is_announced(temp_db_path):
+    async def told(value: str) -> list[str] | None:
+        events, _ = await _chat(temp_db_path, {"lines": [LINE], "remember": {"住处": value}}, prompt="我住上海，搬到杭州")
+        return next(e["data"] for e in events if e["event"] == "done").get("remembered")
+
+    assert await told("上海") == ["住处：上海"]
+    assert await told("上海") is None
+    assert await told("搬到杭州") == ["住处：搬到杭州"]
+
+
+async def test_a_slow_save_does_not_hold_back_the_end_of_the_reply(temp_db_path, monkeypatch):
+    save = MemoryService.save_reply_notes
+
+    async def slow(self, *args, **kwargs):
+        await asyncio.sleep(0.6)
+        return await save(self, *args, **kwargs)
+
+    monkeypatch.setattr(MemoryService, "save_reply_notes", slow)
+    events, _ = await _chat(temp_db_path, {"lines": [LINE], "remember": {"宠物猫": "叫年糕"}})
+    assert "remembered" not in next(e["data"] for e in events if e["event"] == "done")
+    assert await _notes(temp_db_path) == {"note_宠物猫": "宠物猫：叫年糕"}
 
 
 async def test_a_reply_that_was_not_kept_leaves_no_note(temp_db_path):
