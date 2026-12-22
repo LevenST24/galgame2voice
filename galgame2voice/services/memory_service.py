@@ -52,6 +52,14 @@ def _resolve_stage_guidance(score: int) -> str:
 # One message rarely states more than a few things of one kind; cap it so a pasted
 # list cannot flood memory.
 _MAX_FACTS_PER_PATTERN = 5
+_MAX_NOTES = 3
+_SAID_SHARE = 0.34
+
+
+def _was_said(value: str, said: str) -> bool:
+    """Whether a fair part of the note's characters comes from the player's own words."""
+    noted = {char for char in value.replace("玩家", "").lower() if char.isalnum()}
+    return bool(noted) and len(noted & set(said.lower())) / len(noted) >= _SAID_SHARE
 
 
 def _opposite_preference_keys(fact_key: str) -> list[str]:
@@ -197,6 +205,29 @@ class MemoryService:
 
         async with get_db(self.db_path) as local_conn:
             return await _save_with_conn(local_conn)
+
+    async def save_reply_notes(
+        self, user_id: str, character_id: int | None, notes: dict[str, str], said: str,
+        source_message_id: int | None = None,
+    ) -> None:
+        """Keeps what the model noted about the player; a later note under the same name replaces the earlier one.
+
+        ``said`` is the player's message: a note that shares too little with it was made up, and is dropped.
+        """
+        async with get_db(self.db_path) as conn:
+            for raw_name, raw_value in list(notes.items())[:_MAX_NOTES]:
+                name = self.sanitize_fact_value(raw_name, max_len=12)
+                value = self.sanitize_fact_value(raw_value, max_len=36)
+                if name and value and _was_said(value, said):
+                    await crud.upsert_memory(conn, UserMemoryCreate(
+                        user_id=(user_id or "").strip() or "default_user",
+                        character_id=memory_owner_id(character_id),
+                        category="fact",
+                        fact_key=f"note_{name}",
+                        fact_value=f"{name}：{value}",
+                        confidence=0.9,
+                        source_message_id=source_message_id,
+                    ))
 
     def _calculate_overlap_score(
         self,
@@ -452,6 +483,8 @@ class MemoryService:
                     val = f"{val}（{said}）"
             elif m_cat in ("emotional", "emotion"):
                 label = "情绪记忆"
+            elif m_cat == "fact":
+                label = "玩家的事"
             else:
                 label = f"记忆记录（{cat}）"
             layered_entries[layer].append(f"- {label}：{val}")

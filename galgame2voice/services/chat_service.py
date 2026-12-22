@@ -63,6 +63,7 @@ from galgame2voice.services.streaming_parser import StreamingBilingualParser
 from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAlive, StreamCoordinator
 from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
+from galgame2voice.services.chat_pipelines.reply_contract import extract_reply_notes
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
 from galgame2voice.utils.audio_concat import concat_wav_files
@@ -115,6 +116,23 @@ class ChatService:
             self._spawn_background(
                 self._record_story_event_seen_safe(ev_uid, ev_pid, ev_id)
             )
+
+    def _keep_reply_notes(
+        self, coordinator: StreamCoordinator, user_id: str, profile_id: int, prompt: str, user_msg_id: int | None
+    ) -> None:
+        """Stores the reply's ``remember`` notes in the background, once the reply itself was kept."""
+        parser = getattr(getattr(coordinator, "run", None), "parser", None)
+        notes = extract_reply_notes(getattr(parser, "buffer", "")) if coordinator.persisted_assistant else {}
+        if notes:
+            self._spawn_background(self._save_reply_notes_safe(user_id, profile_id, notes, prompt, user_msg_id))
+
+    async def _save_reply_notes_safe(
+        self, user_id: str, profile_id: int, notes: dict[str, str], prompt: str, user_msg_id: int | None
+    ) -> None:
+        try:
+            await self.memory_service.save_reply_notes(user_id, profile_id, notes, prompt, user_msg_id)
+        except Exception as exc:
+            logger.warning("Saving the reply's notes failed: %s", type(exc).__name__)
 
     async def _record_story_event_seen_safe(self, user_id: str, profile_id: int, event_id: str) -> None:
         """Persists a played once-only story event ID without interrupting the chat response."""
@@ -543,6 +561,7 @@ class ChatService:
                     yield event
             finally:
                 await stream_iter.aclose()
+                self._keep_reply_notes(coordinator, user_id, profile_id, prompt, getattr(user_msg, "id", None))
 
         except ConfigurationSelectionError as exc:
             yield {"event": "error", "data": chat_error_payload(exc)}

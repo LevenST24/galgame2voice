@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from galgame2voice.services.chat_pipelines.acting_menu import pick_face_labels
@@ -70,19 +71,8 @@ def normalize_reply_choices(
     return cleaned if len(cleaned) >= 2 else []
 
 
-def extract_reply_choices(
-    raw_text: str,
-    *,
-    max_choices: int = 4,
-    max_chars: int = 80,
-) -> list[str]:
-    """Safely parses optional top-level ``choices`` from a completed JSON (or fenced JSON) reply.
-
-    Never raises and never disrupts ``lines`` parsing; returns ``[]`` if fewer than 2 valid
-    choices are present.
-    """
-    if not isinstance(raw_text, str) or not raw_text.strip() or max_choices < 2 or max_chars < 1:
-        return []
+def _reply_objects(raw_text: str, field: str) -> Iterator[dict[str, Any]]:
+    """JSON objects in a completed (or fenced) reply that may carry the optional top-level ``field``."""
     cleaned = raw_text
     prev = None
     while prev != cleaned:
@@ -91,20 +81,17 @@ def extract_reply_choices(
     cleaned = _RE_CHOICES_THINK_UNCLOSED.sub("", cleaned)
     cleaned = _RE_CHOICES_THINK_ORPHAN_CLOSE.sub("", cleaned)
     cleaned = _RE_CHOICES_MD_FENCE.sub("", cleaned).strip()
-    if '"choices"' not in cleaned or "{" not in cleaned:
-        return []
+    if f'"{field}"' not in cleaned or "{" not in cleaned:
+        return
 
     try:
         parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return normalize_reply_choices(
-                parsed.get("choices"),
-                max_choices=max_choices,
-                max_chars=max_chars,
-            )
-        return []
     except Exception:
         pass
+    else:
+        if isinstance(parsed, dict):
+            yield parsed
+        return
 
     decoder = json.JSONDecoder()
     pos = 0
@@ -120,16 +107,43 @@ def extract_reply_choices(
         except Exception:
             pos = start + 1
             continue
-        if isinstance(obj, dict) and "choices" in obj:
-            choices = normalize_reply_choices(
-                obj.get("choices"),
-                max_choices=max_choices,
-                max_chars=max_chars,
-            )
-            if choices:
-                return choices
+        if isinstance(obj, dict) and field in obj:
+            yield obj
         pos = max(end, start + 1)
+
+
+def extract_reply_choices(
+    raw_text: str,
+    *,
+    max_choices: int = 4,
+    max_chars: int = 80,
+) -> list[str]:
+    """Safely parses optional top-level ``choices`` from a completed JSON (or fenced JSON) reply.
+
+    Never raises and never disrupts ``lines`` parsing; returns ``[]`` if fewer than 2 valid
+    choices are present.
+    """
+    if not isinstance(raw_text, str) or not raw_text.strip() or max_choices < 2 or max_chars < 1:
+        return []
+    for obj in _reply_objects(raw_text, "choices"):
+        choices = normalize_reply_choices(obj.get("choices"), max_choices=max_choices, max_chars=max_chars)
+        if choices:
+            return choices
     return []
+
+
+def extract_reply_notes(raw_text: str) -> dict[str, str]:
+    """What the model asked to keep about the player: the optional top-level ``remember`` of a completed reply."""
+    if not isinstance(raw_text, str):
+        return {}
+    for obj in _reply_objects(raw_text, "remember"):
+        notes = obj.get("remember")
+        if isinstance(notes, dict):
+            return {
+                key.strip(): value.strip() for key, value in notes.items()
+                if isinstance(value, str) and key.strip() and value.strip()
+            }
+    return {}
 
 
 # What each small motion looks like on stage, so the model can match it to a line.
@@ -216,6 +230,11 @@ def render_lines_contract(menu: dict | None) -> str:
             "要去的地方不在上面时，scene 直接写中文地名，如 \"水族馆\"。"
         )
     parts.append(
+        'remember 可省略，写在 lines 后面：玩家这次说了自己的、以后还用得上的事（生日、家人宠物、住处、工作学业、近期安排、重要经历）时，'
+        '写 "remember": {"事情名称": "玩家说的内容"}，最多 2 条；'
+        '只记玩家亲口说的，闲聊、一时的心情和已经记住的不写，情况变了就用同一个名字写新的。'
+    )
+    parts.append(
         'choices 可省略，仅在剧情面临明显分支选择时附在 lines 外层，给 2~3 条简短玩家选项（如 ["答应一起去", "先问问原因"]），普通对话不要输出。'
     )
     return "\n".join(parts)
@@ -296,6 +315,7 @@ def format_lines_turn(
 
 __all__ = [
     "extract_reply_choices",
+    "extract_reply_notes",
     "format_lines_turn",
     "normalize_reply_choices",
     "render_lines_contract",

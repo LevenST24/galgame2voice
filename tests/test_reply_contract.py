@@ -131,6 +131,9 @@ def test_fewer_than_two_poses_keep_exact_contract(poses):
         "move 可省略，只在人物真的移动时使用，不要每句都动：approach 走近一档、retreat 退后一档、closeup 特写、left 左移一档、right 右移一档、center 回到中间。\n"
         f"fx 很少使用，大多数行不写；允许值：{'、'.join(FX)}。\n"
         "blush 仅在需要时设为 true，省略或 false 表示不添加。\n"
+        'remember 可省略，写在 lines 后面：玩家这次说了自己的、以后还用得上的事（生日、家人宠物、住处、工作学业、近期安排、重要经历）时，'
+        '写 "remember": {"事情名称": "玩家说的内容"}，最多 2 条；'
+        '只记玩家亲口说的，闲聊、一时的心情和已经记住的不写，情况变了就用同一个名字写新的。\n'
         'choices 可省略，仅在剧情面临明显分支选择时附在 lines 外层，给 2~3 条简短玩家选项（如 ["答应一起去", "先问问原因"]），普通对话不要输出。'
     )
     assert render_lines_contract({**MENU, "poses": poses, "pose_names": {"a": "站姿1"}}) == expected
