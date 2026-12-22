@@ -672,10 +672,7 @@ async def build_chat_context(
         last_chat = await build_last_chat_block(
             conn, session_id, active_profile.id, char_name, session_manager.estimate_tokens, utc_offset_minutes
         )
-        old_chat = await build_old_chat_block(
-            conn, session_id, active_profile.id, char_name, user_prompt, max_history, utc_offset_minutes
-        )
-        memory_block = "\n\n".join(filter(None, [memory_block, old_chat, last_chat]))
+        memory_block = "\n\n".join(filter(None, [memory_block, last_chat]))
 
     raw_messages = await session_manager.build_chat_messages(
         session_id=session_id,
@@ -697,7 +694,14 @@ async def build_chat_context(
         menu = {**menu, "move_proposal": proposal, "current_scene": current}
     if menu is not None and len(menu.get("poses") or ()) >= 2:
         menu = {**menu, "pose_rest": pose_rest(history)}
+    old_chat = None
+    if recall_earlier and active_profile is not None:
+        old_chat = await build_old_chat_block(
+            conn, session_id, active_profile.id, char_name, user_prompt,
+            shown_rows=max_history, shown_text=raw_messages[0].content, utc_offset_minutes=utc_offset_minutes,
+        )
     hints = [
+        old_chat,
         await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),
         await build_special_day_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
