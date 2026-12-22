@@ -8,6 +8,8 @@ import pytest
 from galgame2voice.adapters.base import ChatMessage, bind_stream_progress_hook, reset_stream_progress_hook
 from galgame2voice.adapters.llm import ollama_native, openai_adapter
 from galgame2voice.adapters.llm.custom_adapter import CustomLLMAdapter
+from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
+from galgame2voice.services.chat_pipelines.reply_contract import render_lines_schema
 from galgame2voice.utils.error_diagnostics import StreamIncompleteError, StreamTruncatedError
 
 BASE = "http://127.0.0.1:11434/v1"
@@ -58,10 +60,10 @@ def serve(monkeypatch):
     ollama_native.forget_probed_servers()
 
 
-async def _reply(content: str = "你好", *, base_url: str = BASE, effort: str | None = None, **kwargs) -> str:
+async def _reply(content: str = "你好", *, base_url: str = BASE, effort: str | None = None, model: str = "m:latest", **kwargs) -> str:
     adapter = CustomLLMAdapter(base_url=base_url, allow_private=True, reasoning_effort=effort)
     messages = [ChatMessage(role="user", content=content)]
-    return "".join([token async for token in adapter.stream_chat(messages, model="m:latest", max_retries=0, **kwargs)])
+    return "".join([token async for token in adapter.stream_chat(messages, model=model, max_retries=0, **kwargs)])
 
 
 async def test_ollama_gets_a_context_the_prompt_fits_in(serve):
@@ -92,7 +94,7 @@ async def test_a_growing_chat_keeps_the_size_it_started_with():
     ("deepseek-r1:8b", "none", {}, 4096),
     ("gemma3:latest", None, {}, 4096),
     ("some-model", None, {"capabilities": ["thinking"]}, 6144),
-    ("my-r1-remix", None, {"capabilities": ["completion"]}, 4096),
+    ("deepseek-r1:8b", None, {"capabilities": ["completion"]}, 6144),
 ])
 def test_models_that_think_get_room_for_it(model, effort, show, expected):
     payload = {"model": model, "messages": [{"role": "user", "content": "你好"}], "temperature": 1.0}
@@ -170,3 +172,65 @@ async def test_too_little_memory_falls_back_to_the_default_context(serve):
     server = serve(FakeServer(low_memory=True))
     assert [await _reply(), await _reply()] == ["你好", "你好"]
     assert ["num_ctx" in body["options"] for body in server.sent("/api/chat")] == [True, False, False]
+
+
+SCHEMA = {"type": "object", "properties": {"lines": {"type": "array"}}}
+
+
+@pytest.mark.parametrize(("model", "effort", "show", "enforced"), [
+    # Ollama 0.6.1 cannot turn thinking off, but it holds the thinking to the format, which skips it.
+    ("deepseek-r1:8b", "none", {}, True),
+    ("deepseek-r1:8b", "none", {"capabilities": ["completion"]}, True),
+    ("deepseek-r1:8b", None, {}, False),
+    ("deepseek-r1:8b", "low", {}, False),
+    ("deepseek-r1:8b", "none", {"capabilities": ["thinking"]}, False),
+    ("gemma3:latest", "none", {}, False),
+])
+def test_schema_turns_thinking_off_where_ollama_cannot(model, effort, show, enforced):
+    payload = {"model": model, "messages": [], "temperature": 1.0, "reasoning_effort": effort}
+    body = ollama_native.build_ollama_payload("http://x", payload, show, SCHEMA)
+    assert body.get("format") == (SCHEMA if enforced else None)
+
+
+async def test_reply_schema_goes_to_ollama_and_not_to_other_servers(serve):
+    server = serve(FakeServer())
+    await _reply(model="deepseek-r1:8b", effort="none", reply_schema=SCHEMA)
+    assert server.sent("/api/chat")[0]["format"] == SCHEMA
+    ollama_native.forget_probed_servers()
+    server = serve(FakeServer(version=None))
+    await _reply(model="deepseek-r1:8b", effort="none", reply_schema=SCHEMA)
+    [body] = server.sent("/v1/chat/completions")
+    assert not {"format", "reply_schema", "response_format"} & body.keys()
+
+
+@pytest.mark.parametrize("accepts", [True, False])
+async def test_pipeline_offers_the_schema_only_to_adapters_that_take_it(accepts):
+    seen = {}
+
+    class Adapter:
+        accepts_reply_schema = accepts
+
+        async def stream_chat(self, messages, **kwargs):
+            seen.update(kwargs)
+            yield "x"
+
+    pipeline = LlmStreamPipeline(adapter=Adapter(), messages=[], model_name="m", reply_schema=SCHEMA)
+    assert [token async for token in pipeline.stream_tokens()] == ["x"]
+    assert seen.get("reply_schema") == (SCHEMA if accepts else None)
+
+
+def test_schema_offers_what_the_contract_lists():
+    menu = {
+        "faces": ["微笑"], "poses": ["站立", "抱臂"], "look_faces": {"站立": ["微笑", "生气"], "抱臂": ["微笑", "冷淡"]},
+        "blush": True, "scenes": ["w/park"],
+    }
+    line = render_lines_schema(menu)["properties"]["lines"]["items"]
+    assert list(line["properties"]) == ["zh", "ja", "emotion", "act"]
+    act = line["properties"]["act"]
+    assert act["properties"]["face"]["enum"] == ["微笑", "生气", "冷淡"]
+    assert act["properties"]["pose"]["enum"] == ["站立", "抱臂"]
+    assert {"blush", "scene"} <= act["properties"].keys()
+    assert act["required"] == ["face"]
+    bare = render_lines_schema(None)["properties"]["lines"]["items"]["properties"]["act"]
+    assert not {"face", "pose", "blush", "scene"} & bare["properties"].keys()
+    assert bare["required"] == []

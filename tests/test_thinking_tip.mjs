@@ -32,7 +32,7 @@ test('a long think is pointed out once, also after a reload', (t) => {
   assert.deepEqual(toasts(), []);
   tip({ llm_thinking_ms: 12400, reasoning_effort: null });
   assert.equal(toasts().length, 1);
-  assert.match(toasts()[0], /思考了 12 秒.*「思考强度」设为「关闭」（本机 Ollama 要 0\.12\.4 或更高版本），或换一个不思考的模型/);
+  assert.match(toasts()[0], /思考了 12 秒.*「思考强度」设为「关闭」，或换一个不思考的模型/);
   tip({ llm_thinking_ms: 9000, reasoning_effort: null });
   createThinkingTip(() => {})({ llm_thinking_ms: 9000, reasoning_effort: 'high' });
   assert.equal(toasts().length, 1);
@@ -40,14 +40,14 @@ test('a long think is pointed out once, also after a reload', (t) => {
   tip({ llm_thinking_ms: 9000, reasoning_effort: 'none' });
   tip({ llm_thinking_ms: 9000, reasoning_effort: 'none' });
   assert.equal(toasts().length, 2);
-  assert.match(toasts()[1], /Ollama 要 0\.12\.4 或更高版本才关得掉.*换一个不思考的模型/);
+  assert.match(toasts()[1], /思考强度已经关闭.*换一个不思考的模型/);
 });
 
-test('an effort that is only lowered does not send the player to update Ollama', (t) => {
+test('an effort that is only lowered is not called off', (t) => {
   const toasts = setup(t, memoryStorage());
   createThinkingTip(() => {})({ llm_thinking_ms: 9000, reasoning_effort: 'low' });
   assert.match(toasts()[0], /已经调低.*换一个不思考的模型/);
-  assert.doesNotMatch(toasts()[0], /Ollama/);
+  assert.doesNotMatch(toasts()[0], /关闭/);
 });
 
 test('blocked storage does not repeat the tip every turn, and the demo never shows it', (t) => {

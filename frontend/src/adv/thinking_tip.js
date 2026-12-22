@@ -25,14 +25,11 @@ export function createThinkingTip(onModelSettings) {
     shown.add(kind);
     try { localStorage.setItem(SEEN_KEY, [localStorage.getItem(SEEN_KEY), kind].filter(Boolean).join(',')); } catch {}
     const waited = `模型开口前思考了 ${Math.round(ms / 1000)} 秒。`;
-    // Before 0.12.4 Ollama ignores or cannot read "none", so the model goes on thinking.
-    const cannotStop = telemetry.reasoning_effort === 'none'
-      ? '思考强度已经关闭，模型还是想了很久。本机 Ollama 要 0.12.4 或更高版本才关得掉，请先更新；也可以换一个不思考的模型'
-      : '思考强度已经调低，这个模型还是会想很久；换一个不思考的模型，角色会开口更快';
+    const setTo = telemetry.reasoning_effort === 'none' ? '关闭' : '调低';
     showToast(
       turnedDown
-        ? `${waited}${cannotStop}`
-        : `${waited}想让角色更快开口，可以在「对话模型」的「更多设置」里把「思考强度」设为「关闭」（本机 Ollama 要 0.12.4 或更高版本），或换一个不思考的模型`,
+        ? `${waited}思考强度已经${setTo}，这个模型还是会想很久；换一个不思考的模型，角色会开口更快`
+        : `${waited}想让角色更快开口，可以在「对话模型」的「更多设置」里把「思考强度」设为「关闭」，或换一个不思考的模型`,
       'info',
       { actionLabel: '去设置', onAction: onModelSettings },
     );

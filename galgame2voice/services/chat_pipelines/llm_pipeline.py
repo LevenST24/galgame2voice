@@ -30,6 +30,7 @@ class LlmStreamPipeline:
         frequency_penalty: float | None = None,
         presence_penalty: float | None = None,
         reasoning_effort: str | None = None,
+        reply_schema: dict[str, Any] | None = None,
     ) -> None:
         self.adapter = adapter
         self.messages = messages
@@ -41,6 +42,7 @@ class LlmStreamPipeline:
         self.frequency_penalty = frequency_penalty
         self.presence_penalty = presence_penalty
         self.reasoning_effort = reasoning_effort
+        self.reply_schema = reply_schema
 
     async def stream_tokens(self) -> AsyncGenerator[str, None]:
         """
@@ -60,6 +62,8 @@ class LlmStreamPipeline:
             stream_kwargs["presence_penalty"] = self.presence_penalty
         if self.reasoning_effort is not None:
             stream_kwargs["reasoning_effort"] = self.reasoning_effort
+        if self.reply_schema is not None and getattr(self.adapter, "accepts_reply_schema", False) is True:
+            stream_kwargs["reply_schema"] = self.reply_schema
 
         stream_gen = None
         try:

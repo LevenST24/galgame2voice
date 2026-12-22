@@ -24,6 +24,7 @@ from galgame2voice.utils.logger import describe_database_write_error, sanitize_e
 from .acting_menu import get_recent_pose, sanitize_act
 from .audio_concat import concat_audio_chunks, concat_wav_files
 from .llm_pipeline import LlmStreamPipeline
+from .reply_contract import render_lines_schema
 from .stream_affection import TurnAffectionSettler
 from .stream_finalizer import (
     SseKeepAlive,
@@ -218,6 +219,7 @@ class StreamCoordinator:
             frequency_penalty=self.frequency_penalty,
             presence_penalty=self.presence_penalty,
             reasoning_effort=self.reasoning_effort,
+            reply_schema=render_lines_schema(self.acting_menu),
         )
         return _StreamRun(
             t_start=self.t_start,

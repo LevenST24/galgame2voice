@@ -35,7 +35,7 @@ _not_ollama_until: dict[str, float] = {}
 # Models that did not fit in memory with the context asked for; they keep Ollama's own default.
 _default_context_only: set[tuple[str, str]] = set()
 
-# Ollama before 0.6.4 does not say which models think.
+# Ollama before 0.9 does not say which models think.
 _RE_THINKING_MODEL = re.compile(r"r1|qwq|qwen3|gpt-oss|magistral|think|reason", re.IGNORECASE)
 _RE_NUM_CTX = re.compile(r"^\s*num_ctx\s+(\d+)\s*$", re.MULTILINE)
 _OPTION_NAMES = {
@@ -136,11 +136,13 @@ def choose_context_length(messages: list[dict[str, Any]], info: dict[str, Any], 
     return None if own is not None and int(own.group(1)) >= size else size
 
 
-def build_ollama_payload(root: str, openai_payload: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+def build_ollama_payload(
+    root: str, openai_payload: dict[str, Any], info: dict[str, Any], reply_schema: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Rewrites a chat completions payload for ``/api/chat``."""
     capabilities = info.get("capabilities")
     can_think = isinstance(capabilities, list) and "thinking" in capabilities
-    may_think = can_think or (capabilities is None and bool(_RE_THINKING_MODEL.search(openai_payload["model"])))
+    may_think = can_think or bool(_RE_THINKING_MODEL.search(openai_payload["model"]))
     effort = openai_payload.get("reasoning_effort")
     options: dict[str, Any] = {"temperature": openai_payload["temperature"]}
     for name, option in _OPTION_NAMES.items():
@@ -158,6 +160,10 @@ def build_ollama_payload(root: str, openai_payload: dict[str, Any], info: dict[s
         payload["think"] = False
     elif effort and can_think:
         payload["think"] = effort
+    # An Ollama too old for "think" holds the thinking to a schema as well, so nothing is thought: that is
+    # how thinking is turned off there. Newer ones think first anyway, and write the fields in another order.
+    if reply_schema is not None and effort == "none" and may_think and not can_think:
+        payload["format"] = reply_schema
     return payload
 
 

@@ -19,6 +19,9 @@ from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
 class CustomLLMAdapter(OpenAICompatibleLLMAdapter):
     """Custom / Local OpenAI-compatible API Adapter."""
 
+    # stream_chat takes a ``reply_schema`` and has the server hold the reply to it where it can.
+    accepts_reply_schema = True
+
     def __init__(
         self,
         api_key: str = "",
@@ -45,13 +48,15 @@ class CustomLLMAdapter(OpenAICompatibleLLMAdapter):
     ) -> tuple[str, dict[str, Any], Callable[[AsyncIterator[str]], AsyncIterator[str]]]:
         """Talks to a local Ollama through its own API, which can set the context length."""
         root = ollama_root(self._endpoint_base_url())
+        reply_schema = payload.pop("reply_schema", None)
         if root is not None:
             info = await describe_ollama_model(
                 root, payload["model"], client=self._http_client_for(root), headers=self._get_headers(),
                 allow_private=self._allow_private,
             )
             if info is not None:
-                return f"{root}/api/chat", build_ollama_payload(root, payload, info), ollama_consumer(self._consume_sse_stream)
+                body = build_ollama_payload(root, payload, info, reply_schema)
+                return f"{root}/api/chat", body, ollama_consumer(self._consume_sse_stream)
         return await super()._route_stream_request(url, payload, headers)
 
     async def stream_chat(

@@ -8,7 +8,7 @@ from typing import Any
 
 from galgame2voice.services.chat_pipelines.acting_menu import pick_face_labels
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
-from galgame2voice.services.chat_pipelines.line_scanner import EMOTIONS, FX, MOTIONS
+from galgame2voice.services.chat_pipelines.line_scanner import EMOTIONS, FX, MOTIONS, MOVES
 
 # Generic old-format markers carried by the shared local character-prompt template.
 OLD_FORMAT_HEADER = "【输出契约与情绪控制】"
@@ -218,6 +218,56 @@ def render_lines_contract(menu: dict | None) -> str:
     return "\n".join(parts)
 
 
+def render_lines_schema(menu: dict | None) -> dict[str, Any]:
+    """The JSON Schema of the reply that ``render_lines_contract`` describes, for servers that can enforce one.
+
+    Fields keep the order the contract shows them in, because the voice of a line starts once its
+    zh, ja and emotion are written.
+    """
+    menu = menu if isinstance(menu, dict) else {}
+    act: dict[str, Any] = {}
+    look_faces = menu.get("look_faces")
+    face_lists = list(look_faces.values()) if isinstance(look_faces, dict) and look_faces else [menu.get("faces")]
+    faces = list(dict.fromkeys(
+        label for labels in face_lists for label in pick_face_labels(list(labels or [])) if isinstance(label, str) and label
+    ))
+    if faces:
+        act["face"] = {"type": "string", "enum": faces}
+    poses = menu.get("poses") or []
+    if len(poses) >= 2:
+        act["pose"] = {"type": "string", "enum": list(poses)}
+    act["motion"] = {"type": "string", "enum": list(MOTIONS)}
+    act["move"] = {"type": "string", "enum": list(MOVES)}
+    act["fx"] = {"type": "string", "enum": list(FX)}
+    if menu.get("blush"):
+        act["blush"] = {"type": "boolean"}
+    if menu.get("scenes"):
+        # Left open: the contract also lets the model name a place that is not listed.
+        act["scene"] = {"type": "string"}
+    line = {
+        "type": "object",
+        "properties": {
+            "zh": {"type": "string"},
+            "ja": {"type": "string"},
+            "emotion": {"type": "string", "enum": list(EMOTIONS)},
+            "act": {
+                "type": "object", "properties": act, "required": ["face"] if faces else [], "additionalProperties": False,
+            },
+        },
+        "required": ["zh", "ja", "emotion", "act"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "lines": {"type": "array", "items": line, "minItems": 1},
+            "choices": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["lines"],
+        "additionalProperties": False,
+    }
+
+
 def strip_old_format_block(system_prompt: str) -> str:
     """Removes the legacy bilingual contract and the shared old-format prompt section."""
     if not system_prompt:
@@ -296,5 +346,6 @@ __all__ = [
     "format_lines_turn",
     "normalize_reply_choices",
     "render_lines_contract",
+    "render_lines_schema",
     "strip_old_format_block",
 ]
