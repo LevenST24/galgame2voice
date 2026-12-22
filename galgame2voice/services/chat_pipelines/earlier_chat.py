@@ -23,7 +23,8 @@ def _shorten(text: str) -> str:
 
 
 def format_earlier_chat(
-    rows: Iterable[tuple[str, str]], character_name: str, estimate_tokens: Callable[[str], int]
+    rows: Iterable[tuple[str, str]], character_name: str, estimate_tokens: Callable[[str], int],
+    header: str = _HEADER,
 ) -> str:
     """Formats ``(role, Chinese text)`` rows, newest first, as a block in the order they were said."""
     names = {"user": "玩家", "assistant": _shorten(character_name)}
@@ -38,4 +39,4 @@ def format_earlier_chat(
         if budget < 0:
             break
         kept.append(line)
-    return "\n".join([_HEADER, *reversed(kept)]) if kept else ""
+    return "\n".join([header, *reversed(kept)]) if kept else ""
