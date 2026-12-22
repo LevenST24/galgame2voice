@@ -114,7 +114,7 @@ export function mountAdv(dom, deps) {
     clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen: () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen),
     onAdvance: () => action('advance'),
-    onSend: text => canSendNow() && (choiceOverlay.clear(), controller.send(text)),
+    onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
     onNotice: message => showToast(message, 'info'),
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;

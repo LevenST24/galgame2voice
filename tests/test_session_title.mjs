@@ -36,4 +36,15 @@ let passed = 0;
   passed++;
 }
 
+{
+  // The player let the character speak first: the first real words name the chat.
+  const session = { title: '新对话', messages: [{ role: 'user', content: '……' }] };
+  assert.equal(autoTitle(session), false);
+  assert.equal(session.title, '新对话');
+  session.messages.push({ role: 'assistant', content: '你来啦' }, { role: 'user', content: '刚下班……' });
+  assert.equal(autoTitle(session), true);
+  assert.equal(session.title, '刚下班……');
+  passed++;
+}
+
 console.log(`Session titles: ${passed} scenarios passed`);

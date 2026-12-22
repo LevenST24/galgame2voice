@@ -605,13 +605,19 @@ export function isPlaceholderTitle(title) {
   return title === '新对话' || title === '开始 · Gal2Voice 使用指南';
 }
 
+/** @param {unknown} text */
+function isSilence(text) {
+  return typeof text === 'string' && /^[…\s]+$/.test(text);
+}
+
 /**
  * @param {ChatSession | null | undefined} session
  * @returns {boolean}
  */
 export function autoTitle(session) {
   if (!session || (session.title && !isPlaceholderTitle(session.title))) return false;
-  const firstUser = session.messages.find((m) => m.role === 'user');
+  // A turn passed in silence says nothing about the chat; the first real words name it.
+  const firstUser = session.messages.find((m) => m.role === 'user' && !isSilence(m.content));
   if (!firstUser) return false;
   const t = firstUser.content.replace(/[\r\n\t]+/g, ' ').trim();
   if (!t) return false;
