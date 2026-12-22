@@ -6,6 +6,7 @@ import { requestJson as defaultRequestJson } from '../api.js';
 import { getErrorMessage } from '../request.js';
 import { showToast as defaultShowToast } from '../ui.js';
 import { formatEmotionLabel } from './behavior_schema.js';
+import { createEmotionEditor, missingEmotions } from './voice_emotion_edit.js';
 
 export const DEFAULT_AUDITION_SAMPLES = Object.freeze({
   ja: 'こんにちは、今日もいい天気ですね。一緒に少しお話しませんか？',
@@ -142,6 +143,11 @@ export function createVoiceAudition(options) {
   let listWrap = null;
   /** @type {any} */
   let noticeEl = null;
+
+  const editor = createEmotionEditor({
+    requestJson, showToast, onSaved: () => { void load({ force: true }); }, onChange: () => render(),
+  });
+  const canEdit = () => currentData?.kind === 'package' && currentData.is_builtin !== true;
 
   function ensureScaffold() {
     if (!panel || controlsWrap) return;
@@ -310,6 +316,14 @@ export function createVoiceAudition(options) {
       else void playSingleEmotion(item);
     });
     meta.appendChild(playBtn);
+    if (canEdit()) {
+      const editBtn = makeEl('button', 'memory-act audition-edit-btn', '修改');
+      editBtn.type = 'button';
+      editBtn.style.padding = '0 10px';
+      editBtn.title = '更换参考音频，或改正参考文本';
+      editBtn.addEventListener('click', () => { stopPlayback(); editor.open(Number(loadedCharacterId), item); });
+      meta.appendChild(editBtn);
+    }
 
     const head = makeEl('div', 'rel-head audition-row-head');
     head.append(titleWrap, meta);
@@ -324,6 +338,8 @@ export function createVoiceAudition(options) {
       detail.style.color = isErr ? 'var(--danger)' : 'var(--warn)';
       row.appendChild(detail);
     }
+    const form = editor.formFor(item.emotion);
+    if (form) row.appendChild(form);
     return row;
   }
 
@@ -351,7 +367,18 @@ export function createVoiceAudition(options) {
     if (!charId || loading || loadError || !currentData) return;
 
     const emotions = Array.isArray(currentData.emotions) ? currentData.emotions : [];
+    // The form needs more room than the scrolling list has.
+    listWrap.style.maxHeight = editor.isOpen() ? 'none' : '340px';
     for (const item of emotions) listWrap.appendChild(buildEmotionRow(item));
+    const missing = canEdit() ? missingEmotions(emotions) : [];
+    if (!missing.length) return;
+    const addForm = editor.formFor(null);
+    if (addForm) { listWrap.appendChild(addForm); return; }
+    const addBtn = makeEl('button', 'btn ghost audition-add-btn', '+ 添加情绪');
+    addBtn.type = 'button';
+    addBtn.title = `还没有音频：${missing.map(formatEmotionLabel).join('、')}。这些情绪现在用默认情绪的声音。`;
+    addBtn.addEventListener('click', () => { stopPlayback(); editor.open(Number(loadedCharacterId), null, missing); });
+    listWrap.appendChild(addBtn);
   }
 
   async function probeEngineStatus(gen, signal) {
@@ -380,6 +407,7 @@ export function createVoiceAudition(options) {
       return;
     }
     stop();
+    editor.close();
     rowErrors.clear();
     skippedEmotions.clear();
     const gen = ++loadGeneration;
@@ -575,7 +603,7 @@ export function createVoiceAudition(options) {
     isOpen = !isOpen;
     syncToggleUi();
     if (isOpen) void load({ force: true });
-    else stop();
+    else { editor.close(); stop(); }
   }
 
   toggleBtn?.addEventListener?.('click', handleToggleClick);
