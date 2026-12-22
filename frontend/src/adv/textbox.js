@@ -6,6 +6,9 @@
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
 
+/** What the player "says" to let the character speak instead, as a silent galgame hero does. */
+const SILENCE = '……';
+
 const QUOTE_PAIRS = /** @type {Record<string, string>} */ ({ '「': '」', '『': '』', '“': '”', '"': '"' });
 const CLOSING_TO_OPEN = /** @type {Record<string, string>} */ ({ '」': '「', '』': '『', '”': '“', '"': '"' });
 /** End marks that may follow a closing quote without making it an inner quotation. */
@@ -93,7 +96,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => any} [opts.getSettings]
  * @param {() => boolean} [opts.isOverlayOpen]
  * @param {() => void} [opts.onAdvance]
- * @param {(text: string) => boolean} [opts.onSend] Return true only after accepting the send.
+ * @param {(text: string, voice?: null) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
  * @param {(message: string) => void} [opts.onNotice]
  * @param {(action: string, data?: any) => void} [opts.onAction]
@@ -259,7 +262,16 @@ export function createTextbox(container, opts = {}) {
   sendBtn.setAttribute('aria-label', '发送');
   sendBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" fill="currentColor"/></svg>';
 
+  const silentBtn = document.createElement('button');
+  silentBtn.type = 'button';
+  // The round outlined look is the mic's.
+  silentBtn.className = 'adv-player-mic-btn adv-player-silent-btn';
+  silentBtn.title = '不说话，让对方开口';
+  silentBtn.setAttribute('aria-label', '不说话，让对方开口');
+  silentBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z" fill="currentColor"/></svg>';
+
   playerControlsEl.appendChild(micBtn);
+  playerControlsEl.appendChild(silentBtn);
   playerControlsEl.appendChild(sendBtn);
 
   inputWrapEl.appendChild(textareaEl);
@@ -568,6 +580,12 @@ export function createTextbox(container, opts = {}) {
     e.stopPropagation();
     opts.onMic?.();
     opts.onAction?.('mic');
+  });
+
+  listen(silentBtn, 'click', (e) => {
+    e.stopPropagation();
+    // A half-written line stays in the box for the next turn; a recording is not part of the silence.
+    if (canSendInput && opts.onSend?.(SILENCE, null) === true) opts.onAction?.('send', SILENCE);
   });
 
   listen(sendBtn, 'click', (e) => {
@@ -972,6 +990,7 @@ export function createTextbox(container, opts = {}) {
       voicePendingInput = Boolean(options.voicePending);
     }
     sendBtn.disabled = !canSendInput;
+    silentBtn.disabled = !canSendInput;
     /** @type {'none' | 'wait' | 'interrupt'} */
     const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
     if (nextMode === voiceNoteMode) return;

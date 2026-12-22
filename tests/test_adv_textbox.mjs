@@ -400,3 +400,18 @@ test('textbox: a key held since before the input box opened neither sends nor ty
   assert.equal(enterKey(textarea, { code: 'Enter' }), true);
   assert.deepEqual(sent, ['还没想好要不要发']);
 });
+
+test('textbox: the silent button lets the character speak and keeps a half-written line', () => {
+  const h = box();
+  const silent = h.q('.adv-player-silent-btn');
+  h.tb.setCanSend(true);
+  h.textarea.value = '写到一半';
+  silent.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.deepEqual(h.sent, ['……']);
+  assert.equal(h.textarea.value, '写到一半');
+  h.tb.setCanSend(false);
+  assert.equal(silent.disabled, true);
+  silent.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(h.sent.length, 1, 'nothing is sent while a reply is on its way');
+  assert.notEqual(h.tb.micButton, silent);
+});
