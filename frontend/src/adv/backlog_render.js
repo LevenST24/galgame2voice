@@ -309,6 +309,25 @@ export function extractPersistedMessageId(msg) {
 }
 
 /**
+ * 「换个回答」 on the last reply: asks the same question again and replaces this reply.
+ * @param {any} msg
+ * @param {any} ctx
+ */
+function createRedoButton(msg, { doc, deps, state }) {
+  if (!deps.controller?.canRedo?.(msg)) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'adv-log-fork';
+  button.textContent = '换个回答';
+  button.title = '让角色重新回答这一句，新回答会替换现在这条';
+  button.onclick = (/** @type {Event} */ event) => {
+    event.stopPropagation();
+    if (!state.destroyed && deps.controller.redo(msg)) deps.onClose?.();
+  };
+  return button;
+}
+
+/**
  * Creates a compact "branch from here" button for a persisted LOG entry.
  * @param {any} msg
  * @param {any} ctx
@@ -476,9 +495,11 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const favBtn = createFavoriteButton(favKey, ctx);
   const isLastLine = !Array.isArray(msg.lines) || msg.lines[msg.lines.length - 1] === line;
   const forkBtn = isLastLine ? createForkButton(msg, ctx) : null;
+  const redoBtn = isLastLine ? createRedoButton(msg, ctx) : null;
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
+  if (redoBtn) rightControls.appendChild(redoBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
@@ -691,9 +712,11 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
   });
   const favBtn = createFavoriteButton(favKey, ctx);
   const forkBtn = createForkButton(msg, ctx);
+  const redoBtn = createRedoButton(msg, ctx);
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
+  if (redoBtn) rightControls.appendChild(redoBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);

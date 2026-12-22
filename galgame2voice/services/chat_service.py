@@ -64,6 +64,7 @@ from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAliv
 from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.reply_contract import extract_reply_notes
+from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, take_back_reply
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
 from galgame2voice.utils.audio_concat import concat_wav_files
@@ -429,6 +430,7 @@ class ChatService:
         outfit: str | None = None,
         retry_of_message_id: int | None = None,
         resend: bool = False,
+        redo_reply_id: int | None = None,
         interrupt_voice_tail: bool = False,
         utc_offset_minutes: int | None = None,
         _require_existing_session: bool = False,
@@ -455,6 +457,7 @@ class ChatService:
 
         coordinator: StreamCoordinator | None = None
         user_msg: Any | None = None
+        replaced: list[dict[str, Any]] = []
 
         try:
             existing_reply = None
@@ -465,6 +468,8 @@ class ChatService:
                     )
                 if existing_reply is None:
                     async with immediate_transaction(conn):
+                        if redo_reply_id is not None:
+                            replaced = await take_back_reply(conn, session_id, redo_reply_id, prompt)
                         (
                             sess_obj,
                             user_msg,
@@ -473,7 +478,7 @@ class ChatService:
                             profile_id,
                         ) = await self._init_turn_session_and_message(
                             conn, session_id, prompt, voice_profile_id, tts_options, character_name,
-                            _require_existing_session, resend,
+                            _require_existing_session, resend or bool(replaced),
                         )
 
                     (
@@ -591,6 +596,9 @@ class ChatService:
                         session_id=session_id,
                         user_message_id=getattr(user_msg, "id", None),
                     ).withdraw_user_message()
+            if replaced and (coordinator is None or not coordinator.persisted_assistant):
+                with CancelScope(shield=True):
+                    await put_back_reply(self.db_path, session_id, replaced)
 
 
 _DEFAULT_GET_ACTIVE_LLM_ADAPTER = ChatService._get_active_llm_adapter
