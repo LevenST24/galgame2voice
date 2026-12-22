@@ -235,6 +235,10 @@ try {
     { name: '缺权重小灯', profile_id: 12, missing_voice_weights: true }));
   assert.equal(lastToast()?.dataset.msg, '已导入「爱丽丝」、「缺权重小灯」，其中「缺权重小灯」还不能出声：在「角色与会话」选中角色，再在「语音权重」里选好模型文件');
 
+  // Emotions the server left out of the package are named, with where to add them back.
+  await importZip(200, imported({ name: '爱丽丝', profile_id: 11, missing_voice_weights: false, skipped_emotions: ['happy', '生气'] }));
+  assert.match(lastToast()?.dataset.msg || '', /；情绪「happy」、「生气」的参考音频不能用，已跳过，可以在「试听台」里补上$/);
+
   // Closing Settings Center mid-import must not mutate hidden form fields, prompt confirm(),
   // or tell the user to click a hidden「保存」button.
   dom.sVoice.value = '11';

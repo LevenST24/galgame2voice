@@ -397,6 +397,7 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
             filename=f"{folder_name}.tar",
             overwrite=False,
             same_name="",
+            own_work=True,
         )
         if isinstance(import_result, JSONResponse):
             return import_result

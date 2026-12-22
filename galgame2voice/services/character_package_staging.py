@@ -379,7 +379,7 @@ async def _rollback_and_rescan(
         clear_behavior_config_cache()
 
 
-def _validate_placed_packages(mgr: Any, placed: list[Path], out_pkgs: list[CharacterPackage]) -> None:
+def _validate_placed_packages(mgr: Any, placed: list[Path], out_pkgs: list[CharacterPackage], *, own_work: bool = False) -> None:
     with mgr._catalog_lock:
         by_folder = {pkg.folder.resolve(): pkg for pkg in mgr._packages.values()}
     resolved, invalid = [], []
@@ -391,7 +391,9 @@ def _validate_placed_packages(mgr: Any, placed: list[Path], out_pkgs: list[Chara
         if not pkg.is_valid:
             invalid.append(pkg)
     if invalid:
-        raise _ImportValidationError(format_invalid_package_warning(invalid) or "导入的角色包不合格。")
+        reason = format_invalid_package_warning(invalid) or "导入的角色包不合格。"
+        hint = "" if own_work else "如果这个角色包是别人给你的，请把这段提示发给对方修改。"
+        raise _ImportValidationError(f"{reason}{hint}")
     for pkg in resolved:
         if mgr.get_character(pkg.name) is not pkg:
             raise _ImportValidationError(

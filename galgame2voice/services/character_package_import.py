@@ -69,6 +69,7 @@ from galgame2voice.services.character_manager import (
     CharacterPackage,
     get_character_manager,
 )
+from galgame2voice.services.character_package_salvage import drop_unusable_emotions
 from galgame2voice.services.character_package_staging import (
     _OWN_VOICE_COLS as _OWN_VOICE_COLS,
     _VOICE_FILE_COLUMNS as _VOICE_FILE_COLUMNS,
@@ -295,24 +296,34 @@ async def _stream_request_to_file(request: Request, archive_path: Path, max_byte
 
 
 async def import_character_archive_file(
-    request: Request, archive_path: Path, *, filename: str = "", overwrite: bool = False, same_name: str = ""
+    request: Request,
+    archive_path: Path,
+    *,
+    filename: str = "",
+    overwrite: bool = False,
+    same_name: str = "",
+    own_work: bool = False,
 ) -> dict[str, Any] | JSONResponse:
-    """Safely unpacks, validates, and installs character package(s) from a local archive file."""
+    """Safely unpacks, validates, and installs character package(s) from a local archive file.
+
+    An emotion whose clip cannot be used is left out, since whoever received the package cannot repair it.
+    With own_work (the creation wizard) it is refused instead, so the author can fix it right there.
+    """
     settings = get_settings()
     temp_root = settings.data_dir / "character_import"
     await asyncio.to_thread(temp_root.mkdir, parents=True, exist_ok=True)
     staging_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="imp-", dir=str(temp_root)))
 
     try:
-        def _prepare() -> tuple[list[tuple[str, Path]], list[str]]:
+        def _prepare() -> tuple[list[tuple[str, Path]], list[str], dict[Path, list[str]]]:
             fmt = detect_archive_format(archive_path)
             extract_archive_safely(archive_path, fmt, staging_dir / "extracted", max_bytes=MAX_IMPORT_BYTES)
             discard_temp_file(archive_path)
             discovered_pkgs = discover_extracted_packages(staging_dir / "extracted", filename=filename)
             behavior_warns = _sanitize_staged_behavior_files(discovered_pkgs)
-            return discovered_pkgs, behavior_warns
+            return discovered_pkgs, behavior_warns, {} if own_work else drop_unusable_emotions(discovered_pkgs)
 
-        staged, behavior_warnings = await asyncio.to_thread(_prepare)
+        staged, behavior_warnings, skipped_by_source = await asyncio.to_thread(_prepare)
         lock = getattr(request.app.state, "character_rescan_lock", None)
         if lock is None:
             lock = request.app.state.character_rescan_lock = asyncio.Lock()
@@ -322,6 +333,8 @@ async def import_character_archive_file(
             chars_dir = char_mgr.characters_dir
             await asyncio.to_thread(chars_dir.mkdir, parents=True, exist_ok=True)
             staged = await asyncio.to_thread(_target_installed_folders, staged, chars_dir)
+            # The package may land in the folder of the character it updates, under another name.
+            skipped_emotions = {name: skipped_by_source.get(src, []) for name, src in staged}
             existing = [name for name, _ in staged if (chars_dir / name).exists()]
             occupants = await asyncio.to_thread(_display_name_occupants, staged, chars_dir)
             # 同文件夹的更新和换文件夹的同名角色都要先列出来，确认后才挪走。
@@ -402,7 +415,9 @@ async def import_character_archive_file(
                 rescan_res = await catalog.rescan_packages_unlocked(
                     character_manager=char_mgr,
                     db_factory=get_db,
-                    validate_before_sync=lambda mgr, _: _validate_placed_packages(mgr, placed, imported_pkgs),
+                    validate_before_sync=lambda mgr, _: _validate_placed_packages(
+                        mgr, placed, imported_pkgs, own_work=own_work
+                    ),
                 )
                 imported_items: list[dict[str, Any]] = []
                 async with get_db() as conn:
@@ -480,6 +495,7 @@ async def import_character_archive_file(
                                 "profile_id": prof.id,
                                 "missing_voice_weights": missing_weights,
                                 "has_behavior": has_behavior,
+                                "skipped_emotions": skipped_emotions.get(pkg.folder.name, []),
                             }
                         )
                     if same_name == "replace" and clashes:
