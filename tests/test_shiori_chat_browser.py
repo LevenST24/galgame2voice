@@ -1,68 +1,12 @@
 """Headless browser E2E tests for built-in Shiori chat from demo end bar and home showcase."""
 
-from __future__ import annotations
-
-from functools import partial
-import html
 import json
-from pathlib import Path
-import re
 import threading
 
 import pytest
 
 from galgame2voice.services.builtin_characters import BUILTIN_SHIORI_ID, get_builtin_portrait
-from test_home_layout_browser import BROWSER_TIMEOUT_SECONDS, browser_path, make_layout_server, run_layout_browser
-from test_precision_dashboard_browser import PrecisionHandler
-
-ROOT = Path(__file__).resolve().parents[1]
-DEMO_DIR = (ROOT / "frontend/public/demo").resolve()
-
-_MIME_BY_SUFFIX = {
-    ".json": "application/json; charset=utf-8",
-    ".webp": "image/webp",
-    ".mp3": "audio/mpeg",
-    ".txt": "text/plain; charset=utf-8",
-}
-
-
-class DemoBrowserHandler(PrecisionHandler):
-    """Serves frontend/src plus /static/demo/* static assets for offline demo E2E tests."""
-
-    def __init__(self, *args, ready, **kwargs):
-        self.ready = ready
-        super().__init__(*args, **kwargs)
-
-    def do_GET(self):
-        if self.path == "/hold-image":
-            # Let Chrome decode and paint the sprite before dumping layout. Virtual
-            # timers can expire before the first animation frame has run.
-            self.ready.wait(BROWSER_TIMEOUT_SECONDS - 5)
-            self.send_response(204)
-            self.end_headers()
-            return
-        if self.path.startswith("/static/demo/"):
-            rel = self.path.removeprefix("/static/demo/").split("?", 1)[0]
-            target = (DEMO_DIR / rel).resolve()
-            if not target.is_relative_to(DEMO_DIR) or not target.is_file():
-                self.send_error(404)
-                return
-            mime = _MIME_BY_SUFFIX.get(target.suffix.lower(), "application/octet-stream")
-            body = target.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        super().do_GET()
-
-    def do_POST(self):
-        if self.path != "/finished":
-            self.send_error(404)
-            return
-        self.ready.set()
-        self.send_response(204)
-        self.end_headers()
+from test_engine_status_browser import render_engine_case
 
 
 BASE_SCRIPT = """
@@ -81,6 +25,7 @@ const SHIORI = {
   system_prompt: '你是澄川 栞。',
 };
 const SHIORI_PORTRAIT = __SHIORI_PORTRAIT__;
+const SOVITS_URL = 'http://127.0.0.1:19872';
 let voiceSwitchCalls = 0;
 let chatStreamBodies = [];
 const sessions = [];
@@ -88,18 +33,29 @@ globalThis.fetch = async (url, options = {}) => {
   const path = new URL(typeof url === 'string' ? url : url.url, location.href).pathname;
   if (path.startsWith('/static/demo/')) return nativeFetch(url, options);
   if (path === '/api/auth/status') return Response.json({ auth_required: false });
-  if (path === '/api/config') return Response.json({ status: 'ok', settings: { gpt_sovits_url: 'http://127.0.0.1:19872', inference_precision: 'cpu' } });
-  if (path === '/api/system/engine-status') return Response.json({ state: 'unavailable', ready: false, message: '语音引擎未连接，可以先用文字聊天', base_url: 'http://127.0.0.1:19872' });
+  if (path === '/api/config') {
+    return Response.json({ status: 'ok', settings: { gpt_sovits_url: SOVITS_URL, inference_precision: 'cpu' } });
+  }
+  if (path === '/api/system/engine-status') {
+    return Response.json({ state: 'unavailable', ready: false, message: '语音引擎未连接，可以先用文字聊天',
+      base_url: SOVITS_URL });
+  }
   if (path === '/api/system/sovits-directory') return Response.json({ valid: false });
-  if (path === '/api/system/status') return Response.json({ gpt_sovits: { status: 'unreachable', base_url: 'http://127.0.0.1:19872' } });
+  if (path === '/api/system/status') {
+    return Response.json({ gpt_sovits: { status: 'unreachable', base_url: SOVITS_URL } });
+  }
   if (path === '/api/backgrounds') return Response.json({ works: [], backgrounds: [] });
   if (path === '/api/voice/profiles') return Response.json({ profiles: [SHIORI], active_profile_id: null });
   if (path === '/api/characters') return Response.json({ characters: [SHIORI], active_character_id: null, total: 1 });
   if (path === '/api/characters/1/portrait') return Response.json(SHIORI_PORTRAIT);
-  if (path === '/api/voice/switch') { voiceSwitchCalls++; return Response.json({ status: 'switched', profile_id: 1 }); }
+  if (path === '/api/voice/switch') {
+    voiceSwitchCalls++;
+    return Response.json({ status: 'switched', profile_id: 1 });
+  }
   if (path === '/api/providers') {
     return Response.json(HAS_MODEL
-      ? { providers: [{ id: 'custom', name: '替身模型', provider_type: 'custom', chat_model: 'standin', base_url: 'http://127.0.0.1:1', api_key: 'k', is_active: true }], presets: [] }
+      ? { providers: [{ id: 'custom', name: '替身模型', provider_type: 'custom', chat_model: 'standin',
+        base_url: 'http://127.0.0.1:1', api_key: 'k', is_active: true }], presets: [] }
       : { providers: [], presets: [] });
   }
   if (path === '/api/chat/sessions' && options.method === 'POST') {
@@ -109,15 +65,21 @@ globalThis.fetch = async (url, options = {}) => {
     else sessions.push({ ...body, message_count: 0, updated_at: new Date().toISOString() });
     return Response.json({ session: body });
   }
-  if (path === '/api/chat/sessions') return Response.json({ sessions, count: sessions.length, has_more: false, deleted_session_ids: [] });
+  if (path === '/api/chat/sessions') {
+    return Response.json({ sessions, count: sessions.length, has_more: false, deleted_session_ids: [] });
+  }
   if (path.startsWith('/api/chat/history')) return Response.json({ messages: [], has_more: false });
   if (path === '/api/chat/stream' && options.method === 'POST') {
     const body = JSON.parse(options.body);
     chatStreamBodies.push(body);
+    const reply = { zh: '你好呀！今天也一起轻松聊天吧。', ja: 'こんにちは！今日も楽しくお話ししようね。' };
+    const line = { index: 0, ...reply, emotion: 'happy', act: { face: 'happy' } };
+    const audio = { status: 'skipped', chunks: [] };
     const events = [
-      ['line', { index: 0, zh: '你好呀！今天也一起轻松聊天吧。', ja: 'こんにちは！今日も楽しくお話ししようね。', emotion: 'happy', act: { face: 'happy' } }],
-      ['line_audio', { line: 0, status: 'skipped', chunks: [] }],
-      ['done', { chinese: '你好呀！今天也一起轻松聊天吧。', japanese: 'こんにちは！今日も楽しくお話ししようね。', emotion: 'happy', lines: [{ index: 0, zh: '你好呀！今天也一起轻松聊天吧。', ja: 'こんにちは！今日も楽しくお話ししようね。', emotion: 'happy', act: { face: 'happy' }, audio: { status: 'skipped', chunks: [] } }], message_id: 101 }],
+      ['line', line],
+      ['line_audio', { line: 0, ...audio }],
+      ['done', { chinese: reply.zh, japanese: reply.ja, emotion: 'happy', message_id: 101,
+        lines: [{ ...line, audio }] }],
     ];
     return new Response(events.map(([ev, data]) => `event: ${ev}\\ndata: ${JSON.stringify(data)}\\n\\n`).join(''), {
       headers: { 'Content-Type': 'text/event-stream' },
@@ -125,10 +87,12 @@ globalThis.fetch = async (url, options = {}) => {
   }
   return Response.json({ status: 'ok' });
 };
-document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '*{transition:none!important}' }));
+const noTransitions = Object.assign(document.createElement('style'), { textContent: '*{transition:none!important}' });
+document.head.appendChild(noTransitions);
 await import('/frontend/src/main.js');
 const wait = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
-const visible = (el) => Boolean(el && !el.hidden && !el.classList.contains('hidden') && !el.classList.contains('is-hidden'));
+const visible = (el) => Boolean(
+  el && !el.hidden && !el.classList.contains('hidden') && !el.classList.contains('is-hidden'));
 const clickEl = (el, label) => {
   if (!el) throw new Error('Missing element: ' + label);
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -162,14 +126,11 @@ try {
 
   // Measure layout bounds of all four ending bar buttons
   const stageRect = demoRoot.querySelector('.adv-stage').getBoundingClientRect();
-  const btnBoxes = endBtns.map((b) => {
-    const r = b.getBoundingClientRect();
-    return { label: b.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
-  });
+  const btnBoxes = endBtns.map((b) => b.getBoundingClientRect().toJSON());
   state.endButtonBoxes = btnBoxes;
-  state.stageBottom = stageRect.bottom;
   state.endButtonsFitViewport = btnBoxes.every(
-    (b) => b.width > 0 && b.height > 0 && b.left >= -1 && b.right <= innerWidth + 1 && b.bottom <= stageRect.bottom + 2,
+    (b) => b.width > 0 && b.height > 0 && b.left >= -1 && b.right <= innerWidth + 1
+      && b.bottom <= stageRect.bottom + 2,
   );
   state.overflow = Math.max(
     document.documentElement.scrollWidth - innerWidth,
@@ -185,29 +146,33 @@ try {
     clickEl(endBtns[0], 'chat_shiori');
     await wait(250);
     state.demoExited = demoRoot.hidden === true;
-    state.modelsModalOpen = visible(document.getElementById('globalModal')) && visible(document.getElementById('gp-models'));
+    state.modelsModalOpen = visible(document.getElementById('globalModal'))
+      && visible(document.getElementById('gp-models'));
     state.homeStillOpen = document.querySelector('#advRoot .adv-stage').classList.contains('is-home');
     state.ok = state.demoExited && state.modelsModalOpen;
   } else {
     clickEl(endBtns[0], 'chat_shiori');
-    for (let i = 0; i < 20 && document.querySelector('#advRoot .adv-stage').classList.contains('is-home'); i++) await wait(100);
+    const atHome = () => document.querySelector('#advRoot .adv-stage').classList.contains('is-home');
+    for (let i = 0; i < 20 && atHome(); i++) await wait(100);
     await wait(200);
     state.demoExited = demoRoot.hidden === true;
-    state.enteredChat = !document.querySelector('#advRoot .adv-stage').classList.contains('is-home');
+    state.enteredChat = !atHome();
     const { getActive } = await import('/frontend/src/store.js');
     const active = getActive();
     state.sessionId = active?.id;
     state.boundProfileId = active?.settings?.voiceProfileId;
     state.initialMessageCount = (active?.messages || []).length;
-    state.stageVoiceLabel = document.querySelector('#advRoot .adv-app-tools button[data-action="voice_mode"]')?.textContent || '';
+    const voiceButton = document.querySelector('#advRoot .adv-app-tools button[data-action="voice_mode"]');
+    state.stageVoiceLabel = voiceButton?.textContent || '';
 
     // Send a chat message and verify stand-in reply arrives without TTS/voice switch
     const input = document.querySelector('#advRoot .adv-player-textarea');
     input.value = '你好栞！';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     clickEl(document.querySelector('#advRoot .adv-player-send-btn'), 'send');
-    for (let i = 0; i < 30 && !(document.querySelector('#advRoot .adv-primary-text')?.textContent || '').includes('今天也一起轻松聊天'); i++) await wait(100);
-    state.replyText = document.querySelector('#advRoot .adv-primary-text')?.textContent || '';
+    const shownText = () => document.querySelector('#advRoot .adv-primary-text')?.textContent || '';
+    for (let i = 0; i < 30 && !shownText().includes('今天也一起轻松聊天'); i++) await wait(100);
+    state.replyText = shownText();
     // A reply can be readable while the stage edge cuts off Shiori's mouth and chin.
     const replyFace = () => document.querySelector(
       '#advRoot .adv-face-slot:not(.is-hidden) .adv-face-buffer.is-visible[src$="/happy.webp"]',
@@ -223,7 +188,6 @@ try {
     state.visibleFaceBottom = (Math.min(slot.bottom, stage.bottom) - image.top) * face.naturalHeight / image.height;
     state.streamRequestProfileId = chatStreamBodies[0]?.voice_profile_id ?? null;
     state.voiceSwitchCalls = voiceSwitchCalls;
-    state.toasts = [...document.querySelectorAll('#toastRoot .toast')].map((el) => el.textContent);
     state.ok = state.demoExited && state.enteredChat && state.boundProfileId === 1
       && state.sessionId !== 'demo_session' && state.initialMessageCount === 0
       && state.replyText.includes('今天也一起轻松聊天') && voiceSwitchCalls === 0;
@@ -240,16 +204,7 @@ await nativeFetch('/finished', { method: 'POST' });
 """
 
 
-def _run_shiori_browser_case(tmp_path: Path, width: int, height: int, *, has_model: bool, scenario: str) -> dict:
-    browser = browser_path()
-    if not browser:
-        pytest.skip("Browser E2E requires an installed Chromium/Chrome/Edge browser")
-    page = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
-    page = page.replace('src="/src/main.js"', 'src="/fixture.js"').replace('"/src/', '"/frontend/src/')
-    frame = (
-        f'<body style="margin:0"><iframe src="/case" style="border:0;display:block;width:{width}px;height:{height}px"></iframe>'
-        '<img src="/hold-image" hidden></body>'
-    )
+def _run_shiori_browser_case(tmp_path, width, height, *, has_model, scenario):
     portrait = get_builtin_portrait({"package_id": BUILTIN_SHIORI_ID})
     assert portrait is not None
     script = (
@@ -258,39 +213,8 @@ def _run_shiori_browser_case(tmp_path: Path, width: int, height: int, *, has_mod
         .replace("__SCENARIO__", json.dumps(scenario))
         .replace("__SHIORI_PORTRAIT__", json.dumps({"enabled": True, **portrait}))
     )
-    ready = threading.Event()
-    server = make_layout_server(partial(
-        DemoBrowserHandler,
-        ready=ready,
-        page=frame.encode("utf-8"),
-        case_page=page.encode("utf-8"),
-        script=script.encode("utf-8"),
-    ))
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-    try:
-        result = run_layout_browser([
-            browser, "--headless", "--mute-audio", "--no-sandbox", "--disable-gpu",
-            "--no-first-run", "--disable-sync", "--no-default-browser-check", "--no-proxy-server",
-            "--disable-background-networking", "--disable-extensions", "--force-device-scale-factor=1",
-            f"--user-data-dir={tmp_path / 'browser'}",
-            f"--window-size={max(width + 100, 600)},{height + 100}",
-            "--dump-dom",
-            f"--screenshot={tmp_path / f'shiori-{scenario}-{width}x{height}.png'}",
-            f"http://127.0.0.1:{server.server_port}/",
-        ], reset=ready.clear, done=ready.is_set)
-    finally:
-        ready.set()
-        server.shutdown()
-        server.server_close()
-        worker.join(timeout=2)
-    markup = result.stdout.decode("utf-8", errors="replace")
-    match = re.search(r'<pre id="engine-result" hidden(?:="")?>(.*?)</pre>', markup, re.S)
-    assert result.returncode == 0 and match, result.stderr.decode("utf-8", errors="replace")[-1000:]
-    data = json.loads(html.unescape(match[1]))
+    data = render_engine_case(tmp_path, width, height, script, browser_args=("--mute-audio",), ready=threading.Event())
     assert "error" not in data, data.get("error")
-    assert data["viewport"] == width
-    assert data["overflow"] <= 1, data
     return data
 
 
