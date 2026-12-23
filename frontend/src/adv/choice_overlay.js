@@ -58,6 +58,7 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
   /** @type {string[] | null} */
   let pendingChoices = null;
   let visible = false;
+  let waiting = false;
   let disposed = false;
 
   const stopClick = (/** @type {any} */ event) => { event?.stopPropagation?.(); };
@@ -91,7 +92,27 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
     currentChoices = [];
     pendingChoices = null;
     visible = false;
+    waiting = false;
     clearDom();
+  }
+
+  /**
+   * Holds the place of choices that are still being thought of.
+   * @param {string} note
+   */
+  function wait(note) {
+    if (disposed) return;
+    clear();
+    waiting = true;
+    const container = ensureElement();
+    const doc = getDoc();
+    if (!container || typeof doc?.createElement !== 'function') return;
+    const line = doc.createElement('div');
+    line.className = 'adv-choice-btn';
+    line.setAttribute?.('role', 'status');
+    line.textContent = note;
+    container.appendChild?.(line);
+    container.hidden = false;
   }
 
   /** @param {unknown} rawChoices */
@@ -119,8 +140,11 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
     return true;
   }
 
-  /** @param {unknown} rawChoices */
-  function show(rawChoices) {
+  /**
+   * @param {unknown} rawChoices
+   * @param {{ label: string, run: () => void }[]} [tools] buttons under the choices
+   */
+  function show(rawChoices, tools = []) {
     if (disposed) return false;
     const choices = normalizeTurnChoices(rawChoices);
     if (choices.length < MIN_TURN_CHOICES) {
@@ -129,6 +153,7 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
     }
     currentChoices = choices;
     visible = true;
+    waiting = false;
     const container = ensureElement();
     const doc = getDoc();
     if (container && typeof doc?.createElement === 'function') {
@@ -146,6 +171,21 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
         };
         container.appendChild?.(btn);
       });
+      if (tools.length) {
+        const row = doc.createElement('div');
+        row.className = 'adv-choice-tools';
+        for (const { label, run } of tools) {
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.textContent = label;
+          btn.onclick = (/** @type {any} */ event) => {
+            event?.stopPropagation?.();
+            run();
+          };
+          row.appendChild?.(btn);
+        }
+        container.appendChild?.(row);
+      }
       container.hidden = false;
     }
     return true;
@@ -181,12 +221,14 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
 
   return {
     show,
+    wait,
     queue,
     flush,
     clear,
     handleKey,
     dispose,
     isVisible: () => visible,
+    isWaiting: () => waiting,
     get choices() { return [...currentChoices]; },
     get element() { return el; },
   };

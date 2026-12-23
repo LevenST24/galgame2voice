@@ -42,6 +42,12 @@ class Options:
     tts_offline: bool = False
 
 
+IDEAS = (
+    "那你今天都忙了些什么？", "听你这么说，我也想去看看了。", "要不周末一起出去走走？", "别光说我，你昨晚几点睡的？",
+    "嗯……其实我有件事想跟你说。", "你是不是又没吃早饭？",
+)
+
+
 def encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -122,7 +128,9 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(400, "Expected a JSON object")
-        text = replies.next()
+        # 「帮我想几句」 asks for lines the player could say, not for a reply in character.
+        wants_ideas = "只输出一个 JSON 数组" in json.dumps(payload.get("messages"), ensure_ascii=False)
+        text = encode(rng.sample(IDEAS, 3)) if wants_ideas else replies.next()
         pieces = split_pieces(text, rng)
         base = {"id": f"chatcmpl-standin-{replies.turn}", "created": 0, "model": "standin"}
 

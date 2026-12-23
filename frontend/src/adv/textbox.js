@@ -98,6 +98,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => void} [opts.onAdvance]
  * @param {(text: string, voice?: null) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
+ * @param {() => void} [opts.onIdeas] The player wants a few lines to choose from
  * @param {(message: string) => void} [opts.onNotice]
  * @param {() => boolean} [opts.canFollowOn] Whether words sent early still make sense, now that the turn has ended.
  * @param {(action: string, data?: any) => void} [opts.onAction]
@@ -288,7 +289,15 @@ export function createTextbox(container, opts = {}) {
   silentBtn.setAttribute('aria-label', '不说话，让对方开口');
   silentBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z" fill="currentColor"/></svg>';
 
+  const ideasBtn = document.createElement('button');
+  ideasBtn.type = 'button';
+  ideasBtn.className = 'adv-player-mic-btn adv-player-ideas-btn';
+  ideasBtn.title = '帮我想几句';
+  ideasBtn.setAttribute('aria-label', '帮我想几句');
+  ideasBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19a7 7 0 00-4 12.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26A7 7 0 0012 2z" fill="currentColor"/></svg>';
+
   playerControlsEl.appendChild(micBtn);
+  playerControlsEl.appendChild(ideasBtn);
   playerControlsEl.appendChild(silentBtn);
   playerControlsEl.appendChild(sendBtn);
 
@@ -644,6 +653,11 @@ export function createTextbox(container, opts = {}) {
     e.stopPropagation();
     // A half-written line stays in the box for the next turn; a recording is not part of the silence.
     if (canSendInput && opts.onSend?.(SILENCE, null) === true) opts.onAction?.('send', SILENCE);
+  });
+
+  listen(ideasBtn, 'click', (e) => {
+    e.stopPropagation();
+    if (canSendInput) opts.onIdeas?.();
   });
 
   listen(sendBtn, 'click', (e) => {
@@ -1066,7 +1080,7 @@ export function createTextbox(container, opts = {}) {
     }
     syncSendButton();
     if (queued && canSendInput) clock.setTimeout(sendQueued, 0);
-    silentBtn.disabled = !canSendInput;
+    silentBtn.disabled = ideasBtn.disabled = !canSendInput;
     /** @type {'none' | 'wait' | 'interrupt'} */
     const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
     if (nextMode === voiceNoteMode) return;

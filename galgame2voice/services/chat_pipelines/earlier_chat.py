@@ -19,10 +19,10 @@ _HEADER = (
 )
 
 
-def shorten_line(text: str) -> str:
+def shorten_line(text: str, limit: int = _MAX_CHARS) -> str:
     # The block's own headings use 【】; quoted chat must not be able to open another one.
     line = _RE_SPACES.sub(" ", text).strip().replace("【", "「").replace("】", "」")
-    return line if len(line) <= _MAX_CHARS else f"{line[:_MAX_CHARS]}…"
+    return line if len(line) <= limit else f"{line[:limit]}…"
 
 
 def format_earlier_chat(
