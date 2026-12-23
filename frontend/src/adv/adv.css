@@ -123,7 +123,19 @@
 }
 .adv-name-plate.is-hidden { opacity: 0; }
 .adv-name-bracket { display: none; }
-.adv-name-text { color: #fff; }
+.adv-name-text { flex: none; color: #fff; }
+.adv-name-recall {
+  min-width: 0;
+  margin-left: calc(24 * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, .66);
+  font-size: max(12px, calc(22 * var(--u)));
+  font-weight: 400;
+  letter-spacing: calc(.6 * var(--u));
+}
+.adv-name-recall.is-hidden { display: none; }
 
 /* 4. Text Column: x=468, y=884, w=1154 */
 .adv-text-column {

@@ -473,3 +473,24 @@ test('textbox: focus goes to the stage when an error hides the input, so shortcu
   assert.equal(doc.activeElement, tb.inputElement);
   tb.destroy(); stage.remove();
 });
+
+test('textbox: the input box keeps the line it answers in the name row', () => {
+  let last = { line: { zh: '那你早点休息吧。', ja: '早く休んでね。' }, speaker: '菲莉' };
+  const h = box({ settings: { primary: 'zh', subtitle: 'ja' }, getLastLine: () => last });
+  const recall = h.q('.adv-name-recall');
+  h.tb.enterInput({ canSend: true });
+  assert.equal(recall.textContent, '菲莉：那你早点休息吧。');
+  assert.equal(h.hidden('.adv-name-recall'), false);
+  last = null; h.tb.enterInput({ canSend: true });
+  assert.equal(h.hidden('.adv-name-recall'), true);
+
+  // Opened over a line: that line, but not one still waiting for its voice.
+  h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
+  h.tb.activate({ index: 0, zh: '还没念出来。' });
+  h.tb.prepareInput(); assert.equal(h.hidden('.adv-name-recall'), true);
+  h.tb.releaseInput();
+  h.tb.reveal('还没念出来。', page(0, 1));
+  h.tb.prepareInput(); assert.equal(recall.textContent, '菲莉：还没念出来。');
+  assert.equal(h.hidden('.adv-name-recall'), false);
+  h.tb.releaseInput(); assert.equal(h.hidden('.adv-name-recall'), true);
+});

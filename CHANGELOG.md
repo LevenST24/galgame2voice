@@ -5,6 +5,9 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 打开输入框时，「我」旁边会用小字显示角色刚说的那句话，写回答时不用再关掉输入框去看（`#1795`）。
+
 ### Changed
 - 在 1080p 及更大的窗口里，「编辑立绘」、访问口令和同名角色提示这几个弹窗也跟着放大，和设置中心一致（`#1794`）。
 

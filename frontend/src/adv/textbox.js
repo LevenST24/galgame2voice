@@ -105,6 +105,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {(query: string) => any} [opts.matchMedia]
  * @param {any} [opts.player]
  * @param {() => any} [opts.getPlayer]
+ * @param {() => { line: any, speaker?: string } | null} [opts.getLastLine] What the character said last
  * @param {(candidate: string) => boolean} [opts.fits]
  * @param {(candidate: string) => boolean} [opts.fitsSubtitle]
  * @returns {object} line_player render adapter + extras
@@ -158,6 +159,11 @@ export function createTextbox(container, opts = {}) {
   namePlateEl.appendChild(bracketLeft);
   namePlateEl.appendChild(nameTextEl);
   namePlateEl.appendChild(bracketRight);
+
+  // The input box covers the line it answers, so that line stays readable in the name row.
+  const recallEl = document.createElement('span');
+  recallEl.className = 'adv-name-recall is-hidden';
+  namePlateEl.appendChild(recallEl);
 
   // 4. Text column
   const textColumnEl = document.createElement('div');
@@ -445,8 +451,15 @@ export function createTextbox(container, opts = {}) {
   }
   applyWindowOpacity();
 
+  /** @param {any} line @param {string} [speaker] */
+  function setRecall(line, speaker = '') {
+    const text = line ? resolveLineTexts(line, getEffectiveSettings()).primaryText.replace(/\s+/g, ' ').trim() : '';
+    recallEl.textContent = text && speaker ? `${speaker}：${text}` : text;
+  }
+
   function updateSpeakerUI() {
     const { mode, name } = inputHeld ? { mode: 'player', name: '' } : currentSpeaker;
+    recallEl.classList.toggle('is-hidden', mode !== 'player' || !recallEl.textContent);
 
     if (mode === 'narration') {
       faceSlot.classList.add('is-hidden');
@@ -658,6 +671,7 @@ export function createTextbox(container, opts = {}) {
 
   function activate(line, { skipping = false, reducedMotion = false } = {}) {
     currentLine = line;
+    if (!inputHeld) setRecall(null);
     pageRevealed = false;
     currentPageIndex = 0;
     currentFullPageText = '';
@@ -801,6 +815,8 @@ export function createTextbox(container, opts = {}) {
     clearError();
     clearDemoEnd();
 
+    const last = opts.getLastLine?.();
+    setRecall(last?.line, last?.speaker);
     setSpeaker({ name: '', mode: 'player' });
 
     speechViewEl.classList.add('is-hidden');
@@ -821,7 +837,11 @@ export function createTextbox(container, opts = {}) {
     clearError();
     voicePendingInput = Boolean(voicePending);
     setCanSend(canSend);
-    if (!inputHeld) heldStage = { line: currentLine, page: currentPageIndex, revealed: pageRevealed };
+    if (!inputHeld) {
+      heldStage = { line: currentLine, page: currentPageIndex, revealed: pageRevealed };
+      // Only what the player has already seen; a line still waiting for its voice stays hidden.
+      if (currentSpeaker.mode === 'character') setRecall(pageRevealed ? currentLine : null, currentSpeaker.name);
+    }
     inputHeld = true;
     syncInputView();
     errorWrapEl.classList.add('is-hidden');

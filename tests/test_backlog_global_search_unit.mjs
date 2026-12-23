@@ -7,8 +7,10 @@ import {
   appendHighlightedText,
   renderGlobalSearchHit,
   createGlobalSearchController,
+  lastCharacterLine,
   resolveHistoryHitLine,
 } from '../frontend/src/adv/backlog_global_search.js';
+import { GREETING } from '../frontend/src/store.js';
 
 function createMockDoc({ withCreateTextNode = true } = {}) {
   const makeNode = (tag) => {
@@ -292,4 +294,14 @@ test('resolveHistoryHitLine resolves by id, m_ prefix, snippet fallback, and lat
     role: 'assistant',
     line: { zh: '第二句', ja: '二', emotion: 'sad', act: {} },
   });
+});
+
+test('lastCharacterLine gives the newest reply, never the how-to line or an unanswered message', () => {
+  const howTo = { id: 'm_1', role: 'assistant', content: GREETING, noVoice: true };
+  const reply = { id: 'm_2', role: 'assistant', lines: [{ zh: '第一句' }, { zh: '第二句', ja: '二' }] };
+  assert.equal(lastCharacterLine([]), null);
+  assert.equal(lastCharacterLine([howTo]), null);
+  assert.equal(lastCharacterLine([howTo, reply], '菲莉').line.zh, '第二句');
+  assert.equal(lastCharacterLine([howTo, reply], '菲莉').speaker, '菲莉');
+  assert.equal(lastCharacterLine([reply, { id: 'm_3', role: 'user', content: '在吗' }]), null);
 });
