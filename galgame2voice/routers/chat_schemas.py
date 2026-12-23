@@ -5,7 +5,7 @@ Pydantic request/import schemas and SSE streaming response helpers for Chat Rout
 import asyncio
 import json
 import logging
-from typing import Any, AsyncGenerator, Literal
+from typing import Annotated, Any, AsyncGenerator, Literal
 
 from anyio import CancelScope
 from fastapi.responses import StreamingResponse
@@ -174,6 +174,13 @@ class ReplySwapRequest(BaseModel):
     """「换回上一个」: the last reply's ID, which gives its place back to the reply it replaced."""
 
     reply_id: int = Field(ge=1)
+
+
+class ReplyIdeasRequest(BaseModel):
+    """「帮我想几句」: who the chat is with, and the lines already offered that the player does not want."""
+
+    voice_profile_id: int | None = Field(default=None, ge=1)
+    avoid: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=12)
 
 
 class SessionForkRequest(BaseModel):

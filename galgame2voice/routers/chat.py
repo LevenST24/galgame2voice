@@ -21,6 +21,7 @@ from galgame2voice.services.builtin_characters import (
 )
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_replies
 from galgame2voice.services.chat_pipelines.reply_redo import swap_reply
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
@@ -35,12 +36,15 @@ from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.crud_modules.session_search import InvalidSearchCursorError
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 
+from galgame2voice.utils.error_diagnostics import chat_error_payload
 from galgame2voice.utils.error_types import ConfigurationSelectionError
+from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.routers.chat_schemas import (
     SESSION_ID_MAX_LENGTH,
     ChatImportRequest,
     ChatRequest,
     ChatStreamingResponse,
+    ReplyIdeasRequest,
     ReplySwapRequest,
     ImportedLine as ImportedLine,
     ImportedMessage as ImportedMessage,
@@ -464,6 +468,25 @@ async def swap_chat_reply(session_id: str, req: ReplySwapRequest) -> dict[str, A
     except ConfigurationSelectionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     return {"status": "ok", "message_id": message_id}
+
+
+@router.post("/api/chat/sessions/{session_id}/reply-ideas", summary="Suggest lines the player could say next")
+async def suggest_replies(session_id: str, req: ReplyIdeasRequest) -> dict[str, Any]:
+    """「帮我想几句」. Nothing is saved, and the chat may not have started yet."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    try:
+        ideas = await think_of_replies(get_chat_service(), clean_id, req.voice_profile_id, req.avoid)
+    except NoIdeasError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "这次没想出合适的话，再点一次试试。") from None
+    except asyncio.TimeoutError:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "模型想得太久了，稍后再试一次。") from None
+    except Exception as exc:
+        logger.warning("Could not suggest replies for session %s: %s", clean_id, sanitize_error_detail(exc))
+        payload = chat_error_payload(exc)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"没能想出来：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}"
+        ) from None
+    return {"ideas": ideas}
 
 
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")

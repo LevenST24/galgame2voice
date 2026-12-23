@@ -47,6 +47,11 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   text-align: left; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
   transition: border-color .15s, background-color .15s;
 }
+.adv-choice-tools { display: flex; justify-content: center; gap: calc(12*var(--u)); }
+.adv-choice-tools button {
+  padding: max(6px, calc(8*var(--u))) calc(24*var(--u)); border-radius: 999px;
+  background: rgba(12, 14, 24, .7); color: #fff; font-size: max(13px, calc(21*var(--u)));
+}
 .adv-choice-btn:hover, .adv-choice-btn:focus-visible { border-color: var(--brand); background: rgba(24, 26, 44, .92); outline: none; }
 
 /* Session drawer (inner sidebar styling lives canonically in styles.css) */
@@ -151,7 +156,9 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   .adv-app-tools { top: 6px; left: 6px; }
   .adv-app-tools button { padding: 8px 10px; font-size: 14px; }
   .adv-stage-notice { top: 48px; max-width: calc(100% - 16px); }
-  .adv-choices { bottom: 176px; }
+  .adv-choices { bottom: 176px; width: calc(100% - 32px); gap: 8px; }
+  .adv-choice-btn { padding: 11px 16px; border-radius: 12px; font-size: 15px; }
+  .adv-choice-tools button { padding: 9px 18px; font-size: 14px; }
   .adv-band { height: 250px; }
   .adv-face-slot { display: none; }
   .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-text-column { top: auto; bottom: 68px; left: 28px; width: calc(100% - 48px); }

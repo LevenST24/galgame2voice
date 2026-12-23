@@ -13,6 +13,7 @@ import { migrateFavoriteMessageKeys } from './line_favorites.js';
 import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
+import { createReplyIdeas } from './reply_ideas.js';
 import { createIdleOpening } from './idle_opening.js';
 import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
@@ -115,7 +116,7 @@ export function mountAdv(dom, deps) {
     isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
     onAdvance: () => action('advance'),
     onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
-    onNotice: message => showToast(message, 'info'), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
+    onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
       controller.prepare?.(); choiceOverlay.clear();
@@ -135,9 +136,8 @@ export function mountAdv(dom, deps) {
   status.type = 'button'; status.className = 'adv-art-status'; status.hidden = true;
   stage.stage.appendChild(status);
   const stageNotice = createStageNotice(stage.stage, { clock });
-  const choiceOverlay = createChoiceOverlay(stage.stage, {
-    onSelect: text => { if (!demoMode && canSendNow()) controller.send(text); },
-  });
+  const choiceOverlay = createChoiceOverlay(stage.stage, { onSelect: text => { if (!demoMode && canSendNow()) controller.send(text); } });
+  const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,

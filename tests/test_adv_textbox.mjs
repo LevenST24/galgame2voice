@@ -430,6 +430,18 @@ test('textbox: the silent button lets the character speak and keeps a half-writt
   assert.notEqual(h.tb.micButton, silent);
 });
 
+test('textbox: the ideas button asks only when a line could be sent', () => {
+  let asked = 0;
+  const h = box({ onIdeas: () => { asked += 1; } });
+  const ideas = h.q('.adv-player-ideas-btn');
+  for (const canSend of [true, false]) {
+    h.tb.setCanSend(canSend);
+    assert.equal(ideas.disabled, !canSend);
+    ideas.dispatchEvent({ type: 'click', stopPropagation() {} });
+  }
+  assert.equal(asked, 1);
+});
+
 test('textbox: words sent while a reply is on its way go out by themselves once it is done', () => {
   const notices = [];
   let followOn = true;
