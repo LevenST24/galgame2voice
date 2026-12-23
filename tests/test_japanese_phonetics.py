@@ -199,7 +199,7 @@ def test_cache_key_computation_uses_normalized_text():
 def test_dracu_riot_and_more_titles():
     """Verifies DRACU-RIOT!, Tenjin Ranman, and other titles phonetics."""
     assert normalize_japanese_for_tts("矢来美羽") == "やらいみう"
-    assert normalize_japanese_for_tts("美羽、待って！") == "みう、待って！"
+    assert normalize_japanese_for_tts("美羽、待って！") == "ミウ、待って！"
     assert normalize_japanese_for_tts("布良梓") == "メラアズサ"
     assert normalize_japanese_for_tts("稲叢莉音") == "いなむらりおん"
     assert normalize_japanese_for_tts("千歳佐奈") == "ちとせさな"

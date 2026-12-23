@@ -122,7 +122,7 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # 矢来美羽 (Yarai Miu) - MeCab reads 美羽 as ミワ (miwa)!
     (re.compile(r'矢来美羽'), 'やらいみう'),
     (re.compile(r'矢来'), 'やらい'),
-    (re.compile(r'(?<![ぁ-んァ-ヶー\w])美羽(?![ぁ-んァ-ヶー\w])'), 'みう'),
+    (re.compile(r'(?<![ぁ-んァ-ヶー\w])美羽(?![ぁ-んァ-ヶー\w])'), 'ミウ'),
     # 布良梓 (Mera Azusa) - MeCab reads 布良 as フリョウ
     (re.compile(r'布良梓'), 'メラアズサ'),
     (re.compile(r'布良'), 'メラ'),
