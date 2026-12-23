@@ -10,6 +10,9 @@ from typing import Any
 from galgame2voice.services.chat_pipelines.acting_menu import pick_face_labels
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.line_scanner import EMOTIONS, FX, MOTIONS
+from galgame2voice.utils.custom_readings import custom_readings
+
+_MAX_READINGS_IN_PROMPT = 20
 
 # Generic old-format markers carried by the shared local character-prompt template.
 OLD_FORMAT_HEADER = "【输出契约与情绪控制】"
@@ -168,6 +171,12 @@ def _face_rule(menu: dict | None, faces: list[str], poses: list[str]) -> str:
     return "face 通常每行都给出，只能取：" + "、".join(faces) + "。" if faces else ""
 
 
+def _own_readings_note() -> str:
+    """Names the player gave a reading for are written that way, so the voice says what they chose."""
+    readings = custom_readings()[:_MAX_READINGS_IN_PROMPT]
+    return "；这些词用指定的读音：" + "、".join(f"{word}={kana}" for word, kana in readings) if readings else ""
+
+
 def render_lines_contract(menu: dict | None) -> str:
     """Renders compact Chinese instructions for the per-line JSON reply format."""
     emotions = "|".join(EMOTIONS)
@@ -189,6 +198,9 @@ def render_lines_contract(menu: dict | None) -> str:
         f'{{"zh": "给玩家看的中文台词", "ja": "意思相同的口语化日语台词", '
         f'"emotion": "gentle", {act_example}}}]}}',
         f"每行只写一句适合配音朗读的话，zh 与 ja 意思一致；emotion 必填，只能是 {emotions}。",
+        # The voice engine leaves out hanzi that Japanese does not use: 晓晓、ねえ is voiced as ねえ.
+        "ja 里的中文人名、地名（包括玩家的名字）按发音写成片假名，不写汉字，例如 晓晓 写成 シャオシャオ"
+        + _own_readings_note() + "；日文名字和 zh 照常写。",
         # The player waits until the first line is written and voiced; both take as long as it is.
         "第一行要短：先用一句完整的话回应玩家，ja 不超过 15 个字，其余内容从第二行接着说；"
         "每次换不同的开头，整条回复该多长还是多长。",

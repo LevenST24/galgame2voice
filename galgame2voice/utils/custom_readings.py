@@ -137,6 +137,7 @@ def _pattern_for(written: str) -> str:
 class _Readings:
     pattern: re.Pattern[str] | None = None
     by_word: dict[str, str] = {}
+    saved: tuple[tuple[str, str], ...] = ()
 
 
 _active = _Readings()
@@ -144,13 +145,19 @@ _active = _Readings()
 
 def set_custom_readings(readings: Iterable[tuple[str, str]]) -> None:
     """Replaces the readings used for every line voiced from now on."""
-    by_word = {written.casefold(): _RE_LONG_O.sub("ー", reading) for written, reading in readings}
+    _active.saved = tuple(readings)
+    by_word = {written.casefold(): _RE_LONG_O.sub("ー", reading) for written, reading in _active.saved}
     # The longest word first, so 白雪乃愛 wins over 乃愛.
     words = sorted(by_word, key=len, reverse=True)
     _active.by_word = by_word
     _active.pattern = (
         re.compile(f"({'|'.join(_pattern_for(word) for word in words)}){_RE_GLOSS}", re.IGNORECASE) if words else None
     )
+
+
+def custom_readings() -> tuple[tuple[str, str], ...]:
+    """The player's words and their katakana, in the order they were saved."""
+    return _active.saved
 
 
 def apply_custom_readings(text: str) -> str:

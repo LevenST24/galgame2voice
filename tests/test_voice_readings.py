@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from galgame2voice.services.chat_pipelines.reply_contract import render_lines_contract
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
 from galgame2voice.utils.custom_readings import clean_readings, reading_to_katakana, set_custom_readings
 from galgame2voice.utils.japanese_phonetics import normalize_japanese_for_tts
@@ -76,6 +77,12 @@ def test_a_long_o_is_held_but_shown_as_typed(typed, voiced):
 def test_a_line_spoken_in_chinese_keeps_its_hanzi():
     set_custom_readings([("小雨", "コサメ")])
     assert "小雨" in normalize_japanese_for_tts("小雨，你好吗？")
+
+
+def test_the_model_is_told_the_readings_the_player_chose():
+    assert "指定的读音" not in render_lines_contract(None)
+    set_custom_readings(clean_readings([("小雨", "kosame"), ("林", "rin")]))
+    assert "这些词用指定的读音：小雨=コサメ、林=リン；" in render_lines_contract(None)
 
 
 def test_a_changed_reading_does_not_replay_the_old_recording(tmp_path):
