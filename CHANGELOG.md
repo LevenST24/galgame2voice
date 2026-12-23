@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.20.0] - 2026-12-23
 ### Added
 - 可以纠正语音里念错的词：在「设置中心 → 语音服务 → 念错的词」里写上你的名字、角色名或地名的正确读音，可以填假名，也可以填日语罗马音（「小雨」填 kosame）。之后生成的语音都按这个读音念，比角色自己标的读音和内置读音优先（`#1768`）。
 - 某句语音念得怪时可以让角色再念一次：打开「记录」，点那句旁边的「重念」，新的语音念好后换掉旧的并马上播放；没念成时旧的还在。以前只有语音缺失或失败的句子才能重新生成（`#1769`）。
@@ -924,7 +926,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...HEAD
+[3.20.0]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...v3.20.0
 [3.19.0]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...v3.19.0
 [3.18.0]: https://github.com/LevenST24/galgame2voice/compare/v3.17.0...v3.18.0
 [3.17.0]: https://github.com/LevenST24/galgame2voice/compare/v3.16.0...v3.17.0
