@@ -61,9 +61,9 @@ def test_user_dialogue_screenshot_sentence():
 
 def test_tanikaze_amane_and_riku_phonetics():
     """Verifies Tanikaze Amane and Tanikaze Riku proper nouns."""
-    assert normalize_japanese_for_tts("谷風天音") == "たにかぜあまね"
+    assert normalize_japanese_for_tts("谷風天音") == "タニカゼアマネ"
     assert normalize_japanese_for_tts("天音、おはよう") == "あまね、おはよう"
-    assert normalize_japanese_for_tts("谷風李空") == "たにかぜりく"
+    assert normalize_japanese_for_tts("谷風李空") == "タニカゼリク"
     assert normalize_japanese_for_tts("李空くん") == "りくくん"
 
 
@@ -79,10 +79,10 @@ def test_other_yuzusoft_heroines_phonetics():
 
     # Arihara Nanami (RIDDLE JOKER)
     assert normalize_japanese_for_tts("在原七海") == "ありはらななみ"
-    assert normalize_japanese_for_tts("七海、ご飯できたよ") == "ななみ、ご飯できたよ"
+    assert normalize_japanese_for_tts("七海、ご飯できたよ") == "ナナミ、ご飯できたよ"
 
     # Nijoin Hazuki (RIDDLE JOKER)
-    assert normalize_japanese_for_tts("二条院羽月") == "にじょういんはづき"
+    assert normalize_japanese_for_tts("二条院羽月") == "ニジョーインハヅキ"
     assert normalize_japanese_for_tts("羽月先輩") == "はづき先輩"
 
     # Murasame (千恋＊万花)
@@ -199,8 +199,8 @@ def test_cache_key_computation_uses_normalized_text():
 def test_dracu_riot_and_more_titles():
     """Verifies DRACU-RIOT!, Tenjin Ranman, and other titles phonetics."""
     assert normalize_japanese_for_tts("矢来美羽") == "やらいみう"
-    assert normalize_japanese_for_tts("美羽、待って！") == "みう、待って！"
-    assert normalize_japanese_for_tts("布良梓") == "めらあずさ"
+    assert normalize_japanese_for_tts("美羽、待って！") == "ミウ、待って！"
+    assert normalize_japanese_for_tts("布良梓") == "メラアズサ"
     assert normalize_japanese_for_tts("稲叢莉音") == "いなむらりおん"
     assert normalize_japanese_for_tts("千歳佐奈") == "ちとせさな"
     assert normalize_japanese_for_tts("千恋万花") == "せんれんばんか"
@@ -836,3 +836,12 @@ def test_japanese_phonetics_modules_stay_compact_and_decoupled() -> None:
                     assert not alias.name.startswith(("galgame2voice.services", "galgame2voice.routers"))
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert not node.module.startswith(("galgame2voice.services", "galgame2voice.routers"))
+
+
+@pytest.mark.parametrize("line, voiced", [
+    ("今日は七海と一緒だね", "今日はナナミと一緒だね"),
+    ("憧子、起きて", "トーコ、起きて"),
+])
+def test_names_the_front_end_takes_apart_in_hiragana_stay_one_word(line, voiced):
+    # Next to other hiragana these were read きょうハななみと and to-u-ko.
+    assert normalize_japanese_for_tts(line) == voiced

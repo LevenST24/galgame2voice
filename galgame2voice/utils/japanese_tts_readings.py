@@ -32,6 +32,8 @@ INLINE_RUBY_PATTERN = re.compile(
 
 # Canonical Galgame character name & vocative phonetic mappings for Yuzusoft titles
 # (Tenshi Souzou RE-BOOT!, RIDDLE JOKER, Senren * Banka, Cafe Stella, Sanoba Witch, etc.)
+# Katakana entries are names OpenJTalk takes apart in hiragana: 今日はななみと is read きょうハななみと,
+# and とうこ is read to-u-ko. As katakana with ー they stay one word.
 # Note: Longer multi-kanji names must precede shorter substrings to prevent partial collisions.
 GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # --- Tenshi Souzou RE-BOOT! (天使☆騒々 RE-BOOT!) ---
@@ -39,10 +41,10 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'白雪乃[愛爱]'), 'しらゆきのあ'),
     (re.compile(r'乃[愛爱]'), 'のあ'),
     # 谷風天音 (Tanikaze Amane) - MeCab reads 天音 alone as テンオン (ten-on)!
-    (re.compile(r'谷[風风]天音'), 'たにかぜあまね'),
+    (re.compile(r'谷[風风]天音'), 'タニカゼアマネ'),
     (re.compile(r'天音'), 'あまね'),
     # 谷風李空 (Tanikaze Riku) - MeCab reads 李空 as リイソラ (riisora)!
-    (re.compile(r'谷[風风]李空'), 'たにかぜりく'),
+    (re.compile(r'谷[風风]李空'), 'タニカゼリク'),
     (re.compile(r'李空'), 'りく'),
     # 小雲雀来海 (Kohibari Kurumi) - MeCab reads 来海 as ライウミ (raiumi)!
     (re.compile(r'小[雲云]雀来海'), 'こひばりくるみ'),
@@ -62,8 +64,8 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'西[園园]寺[風风]莉'), 'さいおんじふうり'),
     (re.compile(r'[風风]莉'), 'ふうり'),
     # 仮屋和奏 (Kariya Wakana) - MeCab reads 和奏 as ワソー (waso)
-    (re.compile(r'[仮假]屋和奏'), 'かりやわかな'),
-    (re.compile(r'[仮假]屋'), 'かりや'),
+    (re.compile(r'[仮假]屋和奏'), 'カリヤワカナ'),
+    (re.compile(r'[仮假]屋'), 'カリヤ'),
     (re.compile(r'和奏'), 'わかな'),
 
     # --- RIDDLE JOKER ---
@@ -71,7 +73,7 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'在原七海'), 'ありはらななみ'),
     (re.compile(r'在原[暁晓]'), 'ありはらさとる'),
     (re.compile(r'在原'), 'ありはら'),
-    (re.compile(r'七海'), 'ななみ'),
+    (re.compile(r'七海'), 'ナナミ'),
     # 三司あやせ (Mitsukasa Ayase) - MeCab reads 三司 as サンツカサ (santsukasa)
     (re.compile(r'三司あやせ'), 'みつかさあやせ'),
     (re.compile(r'三司[綾绫][瀬濑]'), 'みつかさあやせ'),
@@ -80,13 +82,13 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'式部茉[優优]'), 'しきぶまゆ'),
     (re.compile(r'茉[優优]'), 'まゆ'),
     # 二条院羽月 (Nijoin Hazuki) - MeCab reads 羽月 as ハツキ (hatsuki unvoiced)
-    (re.compile(r'二条院羽月'), 'にじょういんはづき'),
+    (re.compile(r'二条院羽月'), 'ニジョーインハヅキ'),
     (re.compile(r'二条院'), 'にじょういん'),
     (re.compile(r'羽月'), 'はづき'),
     # 戸隠憧子 (Togakushi Toko) - MeCab reads 憧子 as ショーコ (shoko)
-    (re.compile(r'[戸户][隠隐]憧子'), 'とがくしとうこ'),
+    (re.compile(r'[戸户][隠隐]憧子'), 'トガクシトーコ'),
     (re.compile(r'[戸户][隠隐]'), 'とがくし'),
-    (re.compile(r'憧子'), 'とうこ'),
+    (re.compile(r'憧子'), 'トーコ'),
 
     # --- Senren * Banka (千恋＊万花) ---
     # 朝武芳乃 (Tomotake Yoshino) - MeCab reads 朝武 as アサタケ
@@ -120,10 +122,10 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     # 矢来美羽 (Yarai Miu) - MeCab reads 美羽 as ミワ (miwa)!
     (re.compile(r'矢来美羽'), 'やらいみう'),
     (re.compile(r'矢来'), 'やらい'),
-    (re.compile(r'(?<![ぁ-んァ-ヶー\w])美羽(?![ぁ-んァ-ヶー\w])'), 'みう'),
+    (re.compile(r'(?<![ぁ-んァ-ヶー\w])美羽(?![ぁ-んァ-ヶー\w])'), 'ミウ'),
     # 布良梓 (Mera Azusa) - MeCab reads 布良 as フリョウ
-    (re.compile(r'布良梓'), 'めらあずさ'),
-    (re.compile(r'布良'), 'めら'),
+    (re.compile(r'布良梓'), 'メラアズサ'),
+    (re.compile(r'布良'), 'メラ'),
     # 稲叢莉音 (Inamura Rion)
     (re.compile(r'稲[叢丛]莉音'), 'いなむらりおん'),
     (re.compile(r'稲[叢丛]'), 'いなむら'),
@@ -145,7 +147,7 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'天使[☆\*]?騒々'), 'てんしさわぎ'),
     (re.compile(r'天色アイルノーツ'), 'あまいろあいるのーつ'),
     (re.compile(r'サノバウィッチ'), 'さのばうぃっち'),
-    (re.compile(r'喫茶ステラと死神の蝶'), 'きっさてらとしにがみのちょう'),
+    (re.compile(r'喫茶ステラと死神の蝶'), 'キッサテラトシニガミノチョー'),
 
     # --- Visual Novel Kinship & Honorific Vocatives ---
     # お兄様 (Oniisama) - MeCab reads as オアニサマ (oanisama)!

@@ -41,6 +41,7 @@ from .japanese_tts_readings import (
 
 
 from galgame2voice.utils.custom_readings import apply_custom_readings
+from galgame2voice.utils.japanese_common_readings import read_common_words
 from galgame2voice.utils.japanese_marks import drop_quote_marks, read_middle_dots, read_wave_dash
 from galgame2voice.utils.japanese_numbers import spell_out_japanese_numbers
 
@@ -339,7 +340,8 @@ def normalize_japanese_for_tts(text: str) -> str:
         return ""
     # The player's own readings win over the model's and the built-in ones. A line that will be
     # spoken in Chinese keeps its hanzi.
-    if not is_chinese_voice_text(s):
+    in_chinese = is_chinese_voice_text(s)
+    if not in_chinese:
         s = apply_custom_readings(s)
     # The engine's Japanese front end only knows full-width kana.
     s = widen_halfwidth_katakana(s)
@@ -350,6 +352,8 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = clean_japanese_parentheses(s)
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
+    if not in_chinese:
+        s = read_common_words(s)
     # 5. Symbols nobody reads aloud
     before_decor = s
     s = _drop_unspoken_decoration(s)

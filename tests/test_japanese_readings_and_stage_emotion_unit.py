@@ -37,7 +37,7 @@ def test_normalize_japanese_furigana_edge_cases():
 
 def test_normalize_galgame_names_and_readings():
     assert normalize_galgame_names_and_readings("") == ""
-    assert normalize_galgame_names_and_readings("白雪乃愛と谷風天音") == "しらゆきのあとたにかぜあまね"
+    assert normalize_galgame_names_and_readings("白雪乃愛と谷風天音") == "しらゆきのあとタニカゼアマネ"
     assert normalize_galgame_names_and_readings("在原七海") == "ありはらななみ"
     # Compound exclusion for 来海: 将来海外 should NOT become 将くるみ外
     assert normalize_galgame_names_and_readings("将来海外に行く") == "将来海外に行く"
