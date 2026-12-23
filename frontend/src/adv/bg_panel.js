@@ -349,7 +349,8 @@ export function createBgPanel(container, {
   function focusFirstControl() {
     const pressed = shownId();
     const selected = tiles.find(entry => entry.item.key === pressed)?.tile;
-    (selected || tiles[0]?.tile || closeButton).focus?.();
+    // The panel opens at its top: time and music sit above the pictures.
+    (selected || tiles[0]?.tile || closeButton).focus?.({ preventScroll: true });
   }
 
   function open() {

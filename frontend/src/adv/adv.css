@@ -373,7 +373,6 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .adv-demo-end-btn:hover { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .65); }
-.adv-demo-end-btn:focus-visible { outline: 2px solid var(--night-accent); outline-offset: 2px; }
 .adv-demo-end-btn.is-primary { background: #fff; border-color: #fff; color: #12141f; font-weight: 700; }
 .adv-demo-end-btn.is-primary:hover { background: #fff4f0; border-color: #fff4f0; }
 
@@ -509,7 +508,6 @@
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 .adv-qm-btn:hover:not(:disabled) { color: #fff; background: rgba(12, 14, 24, .55); }
-.adv-qm-btn:focus-visible { outline: 2px solid var(--night-accent); outline-offset: 2px; }
 .adv-qm-btn.is-active { color: var(--night-accent); background: rgba(255, 157, 135, .14); text-shadow: none; }
 .adv-qm-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 

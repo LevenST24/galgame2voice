@@ -13,7 +13,7 @@ const ICON = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M21 19V5c0-1.1-
 const REMOVE_ICON = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor"/></svg>';
 
 // Stands above the button, where it covers neither the words nor the other buttons.
-const PREVIEW_STYLE = 'position:absolute;left:0;bottom:calc(100% + 10px);max-width:140px;height:96px;object-fit:cover;border-radius:8px;box-shadow:0 2px 12px #0008';
+const PREVIEW_STYLE = 'position:absolute;left:0;bottom:calc(100% + var(--pic-y,10px));max-width:140px;height:96px;object-fit:cover;border-radius:8px;box-shadow:0 2px 12px #0008';
 
 /** What is sent when the picture comes without a word. */
 export const PICTURE_ONLY = '（给你看一张照片）';
