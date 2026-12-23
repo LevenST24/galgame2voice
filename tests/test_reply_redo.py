@@ -1,214 +1,160 @@
-"""「换个回答」 replaces the last reply, and never loses it when no new one comes."""
+"""「换个回答」 replaces the last reply and never loses it; 「帮我想几句」 offers lines the player could say next."""
 
-import json
+import asyncio
 
-import httpx
 import pytest
 
-from galgame2voice.adapters.base import BaseLLMAdapter, TestResult
 from galgame2voice.database.session import get_db
-from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, swap_reply, take_back_reply
-from galgame2voice.services.chat_service import ChatService
-from galgame2voice.utils.error_types import ConfigurationSelectionError
-
-
-def _reply(text: str) -> str:
-    return json.dumps({"lines": [{"zh": text, "ja": "", "emotion": "happy", "act": {}}]}, ensure_ascii=False)
-
-
-class _Model(BaseLLMAdapter):
-    def __init__(self) -> None:
-        super().__init__(api_key="k", base_url="http://127.0.0.1:1")
-        self.reply: str | Exception = ""
-        self.asked: list = []
-
-    async def stream_chat(self, messages, model, temperature=1.0, **kwargs):
-        self.asked = list(messages)
-        if isinstance(self.reply, Exception):
-            raise self.reply
-        yield self.reply
-
-    async def test_connection(self, model=None):
-        return TestResult(success=True, message="ok")
-
-    async def list_models(self):
-        return ["m"]
+from galgame2voice.routers import chat as chat_router
+from galgame2voice.services.chat_pipelines import reply_ideas
+from galgame2voice.services.chat_pipelines.reply_ideas import parse_ideas
+from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, take_back_reply
+from tests.companion_support import ScriptedModel, add_chat, browser, reply, service_with
 
 
 @pytest.fixture
-def chat(temp_db_path):
-    model, service = _Model(), ChatService(db_path=temp_db_path)
+async def chat(temp_db_path, monkeypatch):
+    model = ScriptedModel()
+    service = service_with(model, temp_db_path)
+    monkeypatch.setattr(chat_router, "_explicit_chat_service", service)
 
-    async def adapter(**_):
-        return model, "m", "custom"
-
-    service._get_active_llm_adapter = adapter
-
-    async def ask(prompt: str, reply: str | Exception, **kwargs):
-        model.reply = reply
+    async def ask(prompt, answer, **kwargs):
+        model.reply = answer if not answer or isinstance(answer, Exception) or answer[0] == "{" else reply(answer)
         return [event async for event in service.stream_chat(prompt=prompt, session_id="s", **kwargs)]
 
-    async def rows():
+    async def query(sql):
         async with get_db(temp_db_path) as conn:
-            return [tuple(row) for row in await conn.execute_fetchall(
-                "SELECT id, role, content_chinese, reply_to_message_id, lines_json FROM messages ORDER BY id")]
+            rows = [tuple(row) for row in await conn.execute_fetchall(sql)]
+            await conn.commit()
+            return rows
 
-    ask.rows, ask.model, ask.db = rows, model, temp_db_path
-    return ask
+    async def rows():
+        return await query(
+            "SELECT id, role, content_chinese, reply_to_message_id, lines_json FROM messages ORDER BY id")
+
+    async with browser(chat_router.router, "/api/chat/sessions/s") as http:
+        ask.http, ask.model, ask.db, ask.query, ask.rows = http, model, temp_db_path, query, rows
+        ask.swap = lambda reply_id: http.post("/swap-reply", json={"reply_id": reply_id})
+        yield ask
 
 
 async def test_the_new_reply_takes_the_place_of_the_old_one(chat):
-    await chat("早", _reply("早安。"))
-    await chat("吃什么", _reply("吃面吧。"))
+    await chat("早", "早安。")
+    await chat("吃什么", "吃面吧。")
     before = await chat.rows()
-    events = await chat("吃什么", _reply("去吃寿司！"), redo_reply_id=before[-1][0])
+    events = await chat("吃什么", "去吃寿司！", redo_reply_id=before[-1][0])
     after = await chat.rows()
-    assert [row[1:3] for row in after] == [
-        ("user", "早"), ("assistant", "早安。"), ("user", "吃什么"), ("assistant", "去吃寿司！")]
-    assert after[:3] == before[:3] and after[3][3] == after[2][0], "the question itself is not asked twice"
-    done = next(event["data"] for event in events if event["event"] == "done")
-    assert done["message_id"] == after[3][0]
+    assert after[:3] == before[:3] and len(after) == 4, "the question itself is not asked twice"
+    assert after[3][1:4] == ("assistant", "去吃寿司！", after[2][0])
+    assert next(event["data"] for event in events if event["event"] == "done")["message_id"] == after[3][0]
     assert "吃面吧" not in "".join(message.content for message in chat.model.asked)
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("网络断了"), "", _reply("")])
-async def test_the_old_reply_comes_back_when_there_is_no_new_one(chat, failure):
-    await chat("早", _reply("早安。"))
+async def test_an_edited_question_replaces_its_words_its_reply_and_what_was_learned_from_it(chat):
+    await chat("早", "早安。")
+    await chat("明天面式", "什么？")
     before = await chat.rows()
-    await chat("早", failure, redo_reply_id=before[-1][0])
-    assert await chat.rows() == before
+    question = before[2][0]
+    for key, source, updated in (("learned", question, 1), ("corrected", question, 2), ("older", before[0][0], 1)):
+        await chat.query(
+            "INSERT INTO user_memories (character_id, fact_key, fact_value, source_message_id, created_at, updated_at)"
+            f" VALUES (1, '{key}', '旧', {source}, '2026-01-01 00:00:00', '2026-01-0{updated} 00:00:00')")
+    await chat("后天面试", "加油！", redo_reply_id=before[-1][0], redo_edited=True)
+    after = await chat.rows()
+    assert after[:2] == before[:2] and after[2][:3] == (question, "user", "后天面试") and after[3][2] == "加油！"
+    asked = "".join(message.content for message in chat.model.asked)
+    assert "后天面试" in asked and "明天面式" not in asked and "什么？" not in asked
+    left = {row[0] for row in await chat.query("SELECT fact_key FROM user_memories")}
+    assert {"corrected", "older"} <= left and "learned" not in left
+    assert (await chat.swap(after[-1][0])).status_code == 409, "the old reply answered another question"
+
+
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("failure", [RuntimeError("网络断了"), "", reply("")])
+async def test_the_old_reply_comes_back_when_there_is_no_new_one(chat, failure, edited):
+    await chat("早", "早安。")
+    before = await chat.rows()
+    memories = f"SELECT fact_key{', source_message_id' if edited else ''} FROM user_memories"
+    await chat.query("INSERT INTO user_memories (character_id, fact_key, fact_value, source_message_id)"
+                     f" VALUES (1, 'learned', '旧', {before[0][0]})")
+    known = await chat.query(memories)
+    await chat("晚上好" if edited else "早", failure, redo_reply_id=before[-1][0], redo_edited=edited)
+    assert await chat.rows() == before and await chat.query(memories) == known
 
 
 async def test_only_the_last_reply_to_the_same_question_can_be_replaced(chat):
-    await chat("早", _reply("早安。"))
+    await chat("早", "早安。")
     first = (await chat.rows())[-1][0]
-    await chat("吃什么", _reply("吃面吧。"))
+    await chat("吃什么", "吃面吧。")
     before = await chat.rows()
-    for prompt, reply_id in (("早", first), ("别的问题", before[-1][0]), ("吃什么", 999)):
-        events = await chat(prompt, _reply("新的"), redo_reply_id=reply_id)
+    for prompt, reply_id, edited in (
+        ("早", first, False), ("别的", before[-1][0], False), ("吃什么", 999, False), ("晚", first, True)):
+        events = await chat(prompt, "新的", redo_reply_id=reply_id, redo_edited=edited)
         assert events[-1]["data"]["error_code"] == "REDO_UNAVAILABLE"
     assert await chat.rows() == before
-
-
-async def test_a_chat_cleared_meanwhile_stays_cleared(chat):
-    await chat("早", _reply("早安。"))
-    await chat("吃什么", _reply("吃面吧。"))
+    # A chat cleared meanwhile stays cleared.
     async with get_db(chat.db) as conn:
-        taken = await take_back_reply(conn, "s", (await chat.rows())[-1][0], "吃什么")
+        taken = await take_back_reply(conn, "s", before[-1][0], "吃什么")
         await conn.execute("DELETE FROM messages")
         await conn.commit()
     await put_back_reply(chat.db, "s", taken)
     assert await chat.rows() == []
 
 
-async def _memories(chat):
-    async with get_db(chat.db) as conn:
-        return [tuple(row) for row in await conn.execute_fetchall(
-            "SELECT fact_key, fact_value, source_message_id FROM user_memories ORDER BY id")]
-
-
-async def _remember(chat, key: str, message_id: int, corrected: bool = False) -> None:
-    async with get_db(chat.db) as conn:
-        await conn.execute(
-            "INSERT INTO user_memories (character_id, fact_key, fact_value, source_message_id, created_at, updated_at)"
-            " VALUES (1, ?, '旧', ?, '2026-01-01 00:00:00', ?)",
-            (key, message_id, "2026-01-02 00:00:00" if corrected else "2026-01-01 00:00:00"))
-        await conn.commit()
-
-
-async def test_an_edited_question_replaces_its_words_its_reply_and_what_was_learned_from_it(chat):
-    await chat("早", _reply("早安。"))
-    await chat("明天面式", _reply("什么？"))
-    before = await chat.rows()
-    question = before[2][0]
-    await _remember(chat, "learned", question)
-    await _remember(chat, "corrected", question, corrected=True)
-    await _remember(chat, "older", before[0][0])
-    await chat("后天面试", _reply("加油！"), redo_reply_id=before[-1][0], redo_edited=True)
-    after = await chat.rows()
-    assert [row[1:3] for row in after] == [
-        ("user", "早"), ("assistant", "早安。"), ("user", "后天面试"), ("assistant", "加油！")]
-    assert after[2][0] == question
-    asked = "".join(message.content for message in chat.model.asked)
-    assert "后天面试" in asked and "明天面式" not in asked and "什么？" not in asked
-    assert {"corrected", "older"} <= {row[0] for row in await _memories(chat)}
-    assert "learned" not in {row[0] for row in await _memories(chat)}
-
-
-@pytest.mark.parametrize("failure", [RuntimeError("网络断了"), "", _reply("")])
-async def test_an_edit_without_a_reply_changes_nothing(chat, failure):
-    await chat("早", _reply("早安。"))
-    before = await chat.rows()
-    await _remember(chat, "learned", before[0][0])
-    remembered = await _memories(chat)
-    await chat("晚上好", failure, redo_reply_id=before[-1][0], redo_edited=True)
-    assert await chat.rows() == before
-    assert await _memories(chat) == remembered
-
-
-async def test_an_edit_of_an_older_question_is_refused(chat):
-    await chat("早", _reply("早安。"))
-    first = (await chat.rows())[-1][0]
-    await chat("吃什么", _reply("吃面吧。"))
-    before = await chat.rows()
-    events = await chat("晚", _reply("新的"), redo_reply_id=first, redo_edited=True)
-    assert events[-1]["data"]["error_code"] == "REDO_UNAVAILABLE"
-    assert await chat.rows() == before
-
-
-async def _redone(chat):
-    """早 answered 早安, then answered again; returns the rows with the old and with the new reply."""
-    await chat("早", _reply("早安。"))
+async def test_the_replaced_reply_can_be_swapped_back_until_the_chat_goes_on(chat):
+    await chat("早", "早安。")
     old = await chat.rows()
-    await chat("早", _reply("哈欠。"), redo_reply_id=old[-1][0])
-    return old, await chat.rows()
-
-
-async def test_the_replaced_reply_can_be_swapped_back_in_and_out(chat):
-    old, new = await _redone(chat)
-    assert await swap_reply(chat.db, "s", new[-1][0]) == old[-1][0]
-    assert await chat.rows() == old
-    assert await swap_reply(chat.db, "s", old[-1][0]) == new[-1][0]
-    assert await chat.rows() == new
-
-    # The chat goes on from the reply that is in it.
-    await swap_reply(chat.db, "s", new[-1][0])
-    await chat("然后呢", _reply("吃早饭。"))
-    said = [m.content for m in chat.model.asked if m.role == "assistant"]
-    assert any("早安" in text for text in said) and not any("哈欠" in text for text in said)
-
-
-async def test_nothing_is_swapped_once_the_chat_went_on(chat):
-    _, new = await _redone(chat)
-    await chat("然后呢", _reply("吃早饭。"))
+    await chat("早", "哈欠。", redo_reply_id=old[-1][0])
+    new = await chat.rows()
+    for shown, hidden in ((new, old), (old, new), (new, old)):
+        assert (await chat.swap(shown[-1][0])).json() == {"status": "ok", "message_id": hidden[-1][0]}
+        assert await chat.rows() == hidden
+    await chat("然后呢", "吃早饭。")
+    said = "".join(m.content for m in chat.model.asked if m.role == "assistant")
+    assert "早安" in said and "哈欠" not in said, "the chat goes on from the reply that is in it"
     before = await chat.rows()
-    for reply_id in (new[-1][0], before[-1][0]):
-        with pytest.raises(ConfigurationSelectionError):
-            await swap_reply(chat.db, "s", reply_id)
+    for reply_id in (old[-1][0], new[-1][0], before[-1][0]):
+        assert (await chat.swap(reply_id)).status_code == 409
     assert await chat.rows() == before
 
 
-async def test_an_edited_question_has_no_reply_to_go_back_to(chat):
-    await chat("早", _reply("早安。"))
-    old = await chat.rows()
-    await chat("晚安", _reply("做个好梦。"), redo_reply_id=old[-1][0], redo_edited=True)
+@pytest.mark.parametrize(("answer", "ideas"), [
+    ('```json\n["甲", "乙", "丙", "丁"]\n```', ["甲", "乙", "丙"]), ('{"ideas": ["1. 甲", "「乙」", "甲"]}', ["甲", "乙"]),
+    ('["甲", "乙",]', ["甲", "乙"]), ("好的，下面是三句：\n1. 甲\n2、「乙」\n- 丙", ["甲", "乙", "丙"]), ("甲\n\n乙", ["甲", "乙"]),
+    ('{"lines": [{"zh": "角色的话", "ja": "x"}]}', []), (f'["{"长" * 61}", "短"]', ["短"]), ("", []),
+])
+def test_the_ideas_are_read_however_the_model_wrote_them(answer, ideas):
+    assert parse_ideas(answer) == ideas
+
+
+async def test_the_model_sees_the_chat_and_no_idea_is_saved(chat):
+    chat.model.reply = '["去哪里？", "你想吃什么？"]'
+    assert (await chat.http.post("/reply-ideas", json={})).json() == {"ideas": ["去哪里？", "你想吃什么？"]}
+    assert "还没有开始聊" in chat.model.asked[1].content
+    assert await chat.query("SELECT 1 FROM sessions WHERE id = 's'") == [], "asking for an opener starts no chat"
+
+    async with get_db(chat.db) as conn:
+        await add_chat(conn, "s", None, "今天好累", "天气真好。" * 60 + "要不要喝杯茶？")
+    await chat.query("UPDATE messages SET picture = 'a.png' WHERE role = 'user'")
     before = await chat.rows()
-    with pytest.raises(ConfigurationSelectionError):
-        await swap_reply(chat.db, "s", before[-1][0])
+    assert (await chat.http.post("/reply-ideas", json={"avoid": ["好啊"]})).status_code == 200
+    asked = chat.model.asked[1].content
+    assert asked.index("玩家：（这句话当时附了一张照片）今天好累") < asked.index("要不要喝杯茶？") < asked.index("好啊")
     assert await chat.rows() == before
 
 
-async def test_the_swap_endpoint(chat, monkeypatch):
-    from fastapi import FastAPI
+async def test_a_failed_idea_says_what_to_do(chat, monkeypatch):
+    chat.model.reply = "[]"
+    empty = await chat.http.post("/reply-ideas", json={})
+    assert (empty.status_code, empty.json()["detail"]) == (502, "这次没想出合适的话，再点一次试试。")
+    chat.model.reply = RuntimeError("Error code: 401 - invalid api key sk-secret")
+    refused = await chat.http.post("/reply-ideas", json={})
+    assert refused.status_code == 502 and "密钥" in refused.json()["detail"] and "sk-secret" not in refused.text
 
-    from galgame2voice.routers import chat as router
+    async def slow(*_args, **_kwargs):
+        await asyncio.sleep(5)
+        yield "[]"
 
-    old, new = await _redone(chat)
-    monkeypatch.setattr(router, "_explicit_chat_service", ChatService(db_path=chat.db))
-    app = FastAPI()
-    app.include_router(router.router)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
-        done = await client.post("/api/chat/sessions/s/swap-reply", json={"reply_id": new[-1][0]})
-        assert done.json() == {"status": "ok", "message_id": old[-1][0]}
-        gone = await client.post("/api/chat/sessions/s/swap-reply", json={"reply_id": new[-1][0]})
-        assert gone.status_code == 409
+    monkeypatch.setattr(reply_ideas, "_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(chat.model, "stream_chat", slow)
+    assert (await chat.http.post("/reply-ideas", json={})).status_code == 504
