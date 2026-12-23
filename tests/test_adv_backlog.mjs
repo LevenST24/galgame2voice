@@ -1019,7 +1019,7 @@ test(`LOG: a shown line whose voice is still being made reads 语音生成中, t
     await microtasks();
     assert.equal(replay.disabled, false, 'the arrived voice is playable from the open LOG');
     assert.equal(replay.title, '播放语音');
-    assert.equal(regenerate.hidden, true);
+    assert.equal(regenerate.textContent, '重念');
   } else {
     await req.onEnd('x', outcome === 'done' ? { lines: [line], message_id: 2 } : { error: '连接中断' });
     await microtasks();
@@ -1492,7 +1492,7 @@ test('a fresh LOG line stays replayable when loading fails and disables only con
   assert.equal(networkButton.disabled, false, `label="${networkButton.getAttribute('aria-label')}" status="${networkStatus.textContent}"`);
   assert.equal(networkStatus.hidden, false);
   assert.equal(networkStatus.textContent, '音频加载失败，请稍后在「对话记录」里再点「语音」重试。');
-  assert.equal(network.querySelector('.adv-log-regenerate-btn').hidden, true);
+  assert.equal(network.querySelector('.adv-log-regenerate-btn').textContent, '重念');
   h.app.backlog.renderAll();
   assert.equal(entry('网络').querySelector('.adv-log-replay-btn').disabled, false);
   assert.equal(entry('网络').querySelector('.adv-log-audio-status').textContent, '音频加载失败，请稍后在「对话记录」里再点「语音」重试。');
@@ -1507,7 +1507,7 @@ test('a fresh LOG line stays replayable when loading fails and disables only con
   const timeoutButton = timedOut.querySelector('.adv-log-replay-btn');
   assert.equal(timeoutButton.disabled, false, `label="${timeoutButton.getAttribute('aria-label')}" status="${timedOut.querySelector('.adv-log-audio-status').textContent}"`);
   assert.equal(timedOut.querySelector('.adv-log-audio-status').textContent, '音频加载超时，请稍后在「对话记录」里再点「语音」重试。');
-  assert.equal(timedOut.querySelector('.adv-log-regenerate-btn').hidden, true);
+  assert.equal(timedOut.querySelector('.adv-log-regenerate-btn').textContent, '重念');
 
   const unavailable = await replay('服务');
   assert.equal(unavailable.querySelector('.adv-log-replay-btn').disabled, false);
@@ -1621,7 +1621,7 @@ test('LOG chunk-only legacy audio remains playable when fresh, and confirmed fai
   const replay = log.element.querySelector('.adv-log-replay-btn');
   const regenBtn = log.element.querySelector('.adv-log-regenerate-btn');
   assert.equal(replay.disabled, false, 'fresh chunk-only legacy audio should be playable initially');
-  assert.equal(regenBtn.hidden, true, 'repair button should be hidden while replay is enabled');
+  assert.equal(regenBtn.textContent, '重念');
 
   // Trigger playback which returns confirmed 'failed' (e.g. 404 from server)
   await replay.onclick({ stopPropagation() {} });
@@ -2005,7 +2005,7 @@ test('LOG replay of line voice, legacy voice, and user recording keeps an in-fli
   // User recording keeps playing without button state conflict; Line 1 updates audio, status, and buttons
   assert.equal(audioElements[0].paused, false);
   assert.deepEqual(playingButtons(), [userRecBtn]);
-  assert.equal(line1RegenBtn.hidden, true);
+  assert.equal(line1RegenBtn.textContent, '重念');
   assert.equal(line1RegenBtn.getAttribute('aria-busy'), null);
   assert.equal(line1ReplayBtn.disabled, false);
   assert.equal(line1Status.hidden, false);
@@ -2163,7 +2163,7 @@ test('LOG partial failed voice exposes playable audio, partial failure note and 
   assert.equal(regenerated, true, 'regenerateLineAudio should have been called');
 
   // After repair: regenerate button is hidden, replay button remains playable, status feedback shown
-  assert.equal(regenerateBtn.hidden, true, 'regenerate button should hide after successful repair');
+  assert.equal(regenerateBtn.textContent, '重念');
   assert.equal(replayBtn.disabled, false, 'replay button should remain playable');
   assert.equal(statusSpan.textContent, '语音已生成，点语音播放。');
 
@@ -2245,7 +2245,7 @@ test('LOG replay clears regeneration feedback for lines and legacy entries after
     assert.equal(regenBtn1.textContent, '取消生成');
     await regenPromise1;
     assert.equal(replayBtn1.disabled, false);
-    assert.equal(regenBtn1.hidden, true);
+    assert.equal(regenBtn1.textContent, '重念');
     assert.equal(statusSpan1.hidden, false);
     assert.equal(statusSpan1.textContent, '语音已生成，点语音播放。');
 
@@ -3104,4 +3104,64 @@ test('LOG search and filter bar filters zh/ja/speaker across modern and legacy e
   const esc2 = { type: 'keydown', key: 'Escape' };
   search.dispatchEvent(esc2);
   assert.equal(closed, 1);
+});
+
+test('a line that already has its voice offers 重念: the new take replaces the old one and plays', async t => {
+  const session = {
+    id: 's_retake',
+    settings: { voiceProfileId: 7 },
+    messages: [{
+      id: 'm_1', role: 'assistant', ts: Date.now(),
+      lines: [makeLine(0, '早上好', 'おはよう。', {
+        status: 'ready', generated_at: Date.now(), voice_profile_id: 7,
+        chunks: [{ index: 0, line: 0, audio_url: '/audio/old.wav', sentence: 'おはよう。' }],
+      })],
+    }],
+  };
+  const played = [];
+  const controller = { busy: false, on: () => () => {} };
+  const takes = [];
+  let voice = { id: 7, name: '角色A' };
+  const { log } = setupBacklog(t, session, {
+    controller,
+    getSettings: () => session.settings,
+    getCharacter: () => ({ id: 7, name: '角色A' }),
+    getRecoveryVoice: () => voice,
+    audio: { stopLine() {}, async playLine(_index, chunks) { played.push(chunks[0].audio_url || chunks[0].url); return 'ended'; } },
+    regenerateLineAudio: () => new Promise((resolve, reject) => takes.push({ reject, resolve: url => resolve({
+      persisted: true, saved: true,
+      audio: { status: 'ready', generated_at: Date.now(), voice_profile_id: 7, chunks: [{ index: 0, line: 0, audio_url: url, sentence: 'おはよう。' }] },
+    }) })),
+  });
+  const button = () => log.element.querySelector('.adv-log-regenerate-btn');
+  const press = () => button().onclick({ stopPropagation() {} });
+  assert.equal(button().hidden, false);
+  assert.equal(button().textContent, '重念');
+
+  const first = press();
+  assert.equal(button().textContent, '取消生成');
+  takes[0].resolve('/audio/repair_1.wav');
+  await first;
+  await microtasks();
+  assert.deepEqual(played, ['/audio/repair_1.wav']);
+  assert.equal(button().textContent, '重念', 'it can be read again');
+
+  const failed = press();
+  takes[1].reject(new Error('语音引擎未就绪'));
+  await failed;
+  await microtasks();
+  assert.equal(played.length, 1, 'nothing plays when no new take was made');
+  assert.equal(log.element.querySelector('.adv-log-replay-btn').disabled, false, 'the last good take is still there');
+
+  const late = press();
+  controller.busy = true;
+  takes[2].resolve('/audio/repair_2.wav');
+  await late;
+  await microtasks();
+  assert.equal(played.length, 1, 'a reply that began meanwhile is not talked over');
+
+  controller.busy = false;
+  voice = null;
+  log.renderAll();
+  assert.equal(button().hidden, true, 'without a voice there is nothing to read it with');
 });

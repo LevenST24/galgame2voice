@@ -360,7 +360,7 @@ __CLICK__
   result.audioStatus = line.audio.status;
   result.audioUrl = line.audio.chunks[0]?.audio_url;
   result.replayEnabled = !replayBtn.disabled;
-  result.regenHidden = regenBtn.hidden;
+  result.retakeOffered = regenBtn.textContent === '重念';
   result.statusText = statusSpan.textContent;
   result.saves = saves;
 
@@ -384,7 +384,7 @@ __BACKLOG_OPTIONS__
   const replayBtn2 = document.querySelector('.adv-log-replay-btn');
   const regenBtn2 = document.querySelector('.adv-log-regenerate-btn');
   result.reopenReplayEnabled = !replayBtn2.disabled;
-  result.reopenRegenHidden = regenBtn2.hidden;
+  result.reopenRetakeOffered = regenBtn2.textContent === '重念';
 } catch (error) {
   result.error = String(error.stack || error);
 } finally {
@@ -613,11 +613,11 @@ def test_two_tab_repair_sync_via_409(tmp_path, warm_cache):
             assert res["audioStatus"] == "ready", res
             assert res["audioUrl"] == "/audio/repair_browser.wav", res
             assert res["replayEnabled"] is True, res
-            assert res["regenHidden"] is True, res
+            assert res["retakeOffered"] is True, res
             assert res["playOutcome"] == "ended", res
             assert res["saves"] == 1, res
             assert res["reopenReplayEnabled"] is True, res
-            assert res["reopenRegenHidden"] is True, res
+            assert res["reopenRetakeOffered"] is True, res
 
         # Scheduling-independent classification: exactly one page wins direct repair (200)
         # and exactly one page loses (409) and synchronizes the remote repair
@@ -735,7 +735,7 @@ __CLICK__
     const replay = document.querySelector('.adv-log-replay-btn');
     const regen = document.querySelector('.adv-log-regenerate-btn');
     result.initialReplayEnabled = !replay.disabled;
-    result.initialRegenHidden = regen.hidden;
+    result.initialRetakeOffered = regen.textContent === '重念';
 
     click('.adv-log-replay-btn');
     await until(() => outcomes.length === 1 && replay.disabled && !regen.hidden);
@@ -747,7 +747,7 @@ __CLICK__
     await until(() => Array.isArray(session.messages[0].lines) && session.messages[0].lines[0].audio.status === 'ready');
     await wait();
     result.repairedReplayEnabled = !replay.disabled;
-    result.repairedRegenHidden = regen.hidden;
+    result.repairedRetakeOffered = regen.textContent === '重念';
 
     click('.adv-log-replay-btn');
     await until(() => outcomes.length === 2 && !replay.classList.contains('is-playing'));
@@ -758,7 +758,7 @@ __CLICK__
     const reopenedReplay = document.querySelector('.adv-log-replay-btn');
     const reopenedRegen = document.querySelector('.adv-log-regenerate-btn');
     result.reopenedPlayable = !reopenedReplay.disabled;
-    result.reopenedRegenHidden = reopenedRegen.hidden;
+    result.reopenedRetakeOffered = reopenedRegen.textContent === '重念';
 
     click('.adv-log-replay-btn');
     await until(() => outcomes.length === 3 && !reopenedReplay.classList.contains('is-playing'));
@@ -838,13 +838,13 @@ def test_legacy_log_reply_repair_in_chromium(tmp_path, width, height, mode):
         assert len(result["posts"]) == 1 and result["posts"][0]["voice_profile_id"] == 7
     elif mode == "missing_file":
         assert result["initialReplayEnabled"] is True
-        assert result["initialRegenHidden"] is True
+        assert result["initialRetakeOffered"] is True
         assert result["post404ReplayDisabled"] is True
         assert result["post404RegenReachable"] is True
         assert result["repairedReplayEnabled"] is True
-        assert result["repairedRegenHidden"] is True
+        assert result["repairedRetakeOffered"] is True
         assert result["reopenedPlayable"] is True
-        assert result["reopenedRegenHidden"] is True
+        assert result["reopenedRetakeOffered"] is True
         assert result["outcomes"] == ["failed", "ended", "ended"]
         assert shared_requests["missing_audio_gets"] == ["/audio/missing_legacy.wav"]
         assert len(shared_requests["regen_posts"]) == 1

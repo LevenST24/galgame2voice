@@ -200,10 +200,14 @@ export function bindRegenerateControl({
     const textOnlyChar = Boolean(deps.getCharacter?.()?.textOnly);
     const needsRepair = !textOnlyChar && !isExplicitEmpty && status !== 'pending'
       && (replayBtn.disabled || status === 'failed') && ctx.isVoiceEnabled();
-    regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair);
     const voice = deps.getRecoveryVoice?.();
-    regenerateBtn.textContent = generating ? '取消生成' : voice ? '用当前音色重新生成' : '选择音色';
-    regenerateBtn.title = generating ? '取消本次语音生成' : voice ? `使用「${voice.name}」重新生成这一句` : '先为当前会话选择音色';
+    // The engine reads each take differently, so a line that came out badly can simply be read again.
+    const canRetake = !needsRepair && !textOnlyChar && !isExplicitEmpty && Boolean(voice)
+      && status === 'ready' && !replayBtn.disabled;
+    regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair && !canRetake);
+    regenerateBtn.textContent = generating ? '取消生成' : canRetake ? '重念' : voice ? '用当前音色重新生成' : '选择音色';
+    regenerateBtn.title = generating ? '取消本次语音生成' : canRetake ? `让「${voice.name}」把这一句重新念一遍，换掉现在的语音`
+      : voice ? `使用「${voice.name}」重新生成这一句` : '先为当前会话选择音色';
     regenerateBtn.setAttribute('aria-label', regenerateBtn.title);
     const text = getText();
     const inSession = () => (storedMessages
@@ -233,6 +237,8 @@ export function bindRegenerateControl({
     refreshRepairButton();
     if (regenerateBtn.disabled || regenerateBtn.hidden) return;
     if (!deps.getRecoveryVoice?.()) { deps.onChooseVoice?.(); return; }
+    const retake = !replayBtn.disabled && getStatus() === 'ready';
+    let playNow = false;
     ctx.cancelRegeneration();
     const controller = new AbortController();
     const pending = { key: lineKey, controller, startedAt: ctx.getNow() };
@@ -244,6 +250,7 @@ export function bindRegenerateControl({
       const result = await deps.regenerateLineAudio({ messageId: msg.id, lineIndex, signal: controller.signal });
       if (state.destroyed || controller.signal.aborted || state.activeRegeneration !== pending) return;
       onSuccess(result);
+      playNow = retake;
       feedback = result.remoteUpdated
         ? (result.saved === false
           ? '这一句已在另一网页修好；本地缓存未更新'
@@ -251,6 +258,7 @@ export function bindRegenerateControl({
         : result.persisted === true && result.saved === false
         ? '语音已生成；浏览器记录未更新，点语音播放。'
         : result.saved === false ? '语音已生成，但保存失败。请到「设置中心 → 备份与更新」导出聊天备份。'
+        : retake ? '已换成重念的语音'
         : result.persisted === false ? '语音已生成，修复记录保存在本浏览器；点语音播放。' : '语音已生成，点语音播放。';
     } catch (error) {
       if (state.destroyed || controller.signal.aborted || state.activeRegeneration !== pending || error.name === 'AbortError') return;
@@ -261,6 +269,8 @@ export function bindRegenerateControl({
         if (feedback) regenerationFeedback.set(lineKey, feedback);
         else regenerationFeedback.delete(lineKey);
         ctx.refreshAllAudioStates();
+        // They asked for another take to hear it. A reply that began meanwhile keeps the speaker.
+        if (playNow && !replayBtn.disabled && !deps.controller?.busy) replayBtn.click();
       }
     }
   };
