@@ -161,6 +161,10 @@ class WebpageEndpointError(ValueError):
 
 _CONFIGURATION_SELECTION_GUIDANCE: dict[str, tuple[str, str]] = {
     "PROVIDER_NOT_FOUND": ("指定的模型服务配置不存在", "请打开「设置中心 → 对话模型」重新选择并启用可用的模型服务。"),
+    "PICTURE_UNSUPPORTED": (
+        "当前的对话模型没有收下这张图片",
+        "这个模型可能看不了图。请在「设置中心 → 对话模型」换一个能看图的模型再重试，或者在「对话记录」里点「改这句」，只把文字发出去。",
+    ),
     "VOICE_PROFILE_NOT_FOUND": ("所选角色音色已不存在", "请打开「设置中心 → 角色与会话」重新选择可用的角色或自定义音色。"),
     "VOICE_PROFILE_AMBIGUOUS": ("存在重名的角色音色配置", "请打开「设置中心 → 角色与会话」明确选择要使用的具体音色。"),
 }

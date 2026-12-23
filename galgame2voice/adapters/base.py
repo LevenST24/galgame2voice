@@ -394,6 +394,7 @@ class ChatMessage(BaseModel):
     stable_chars: int = Field(
         default=0, exclude=True, description="How much of the start of content stays the same on the next turn"
     )
+    picture: str = Field(default="", exclude=True, description="Name of the stored picture sent along with content")
 
 
 class LLMResponse(BaseModel):

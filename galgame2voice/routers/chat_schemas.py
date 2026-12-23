@@ -56,6 +56,7 @@ class ChatRequest(BaseModel):
     redo_reply_id: int | None = Field(default=None, ge=1, description="「换个回答」: the last reply's ID, replaced once a new one is kept")
     redo_edited: bool = Field(default=False, description="「改这句」: the prompt also replaces the text of the question behind redo_reply_id")
     interrupt_voice_tail: bool = Field(default=False, description="Interrupt a preceding turn on this session when only its tail voice remains")
+    picture: str = Field(default="", max_length=64, description="Name of a picture stored through /api/chat/pictures")
     utc_offset_minutes: int | None = Field(default=None, ge=-900, le=900, description="Player's local time minus UTC, in minutes")
 
     @field_validator("outfit", mode="before")

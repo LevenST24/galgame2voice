@@ -116,7 +116,7 @@ export function mountAdv(dom, deps) {
     star: demoMode ? undefined : stageStar, clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
     onAdvance: () => action('advance'),
-    onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
+    onSend: (text, voice, picture) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice, picture && { picture })),
     onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
     onMic: () => {
       if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
@@ -954,7 +954,7 @@ export function mountAdv(dom, deps) {
       closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
       stageNotice.clear(); choiceOverlay.clear();
       textbox.clearAnnouncement();
-      textbox.setDraft(drafts.get(session?.id) || '');
+      textbox.setDraft(drafts.get(session?.id) || ''); textbox.clearPicture();
     }
     sessionId = session?.id; characterKey = character?.id; boundProfileId = nextSettings.voiceProfileId; outfit = settings.advOutfit;
     player.setSettings(playerSettings());

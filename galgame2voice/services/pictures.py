@@ -1,0 +1,96 @@
+"""Pictures the player shows the character: files in ``audio/pictures``, named after their content."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import re
+import time
+from pathlib import Path
+
+import aiosqlite
+
+from galgame2voice.config import get_settings
+
+logger = logging.getLogger("galgame2voice.services.pictures")
+
+PICTURE_DIR = "pictures"
+MAX_PICTURE_BYTES = 5 * 1024 * 1024
+# How many of the newest messages still carry their picture to the model; each costs about a thousand tokens.
+PICTURE_ROWS = 6
+_NAME = re.compile(r"[0-9a-f]{32}\.(?:jpg|png|webp)")
+_MEDIA_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+# A picture is saved before its message is sent.
+_UNSENT_SECONDS = 24 * 3600
+
+
+def picture_folder() -> Path:
+    return get_settings().audio_dir / PICTURE_DIR
+
+
+def picture_suffix(data: bytes) -> str | None:
+    """The kind of picture, read from its content."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def save_picture(data: bytes) -> str:
+    """Stores a picture and returns its name. The same picture is kept once."""
+    suffix = picture_suffix(data)
+    if suffix is None:
+        raise ValueError("只能发 JPG、PNG 或 WebP 图片。")
+    folder = picture_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    name = hashlib.sha256(data).hexdigest()[:32] + suffix
+    part = folder / f"{name}.part"
+    part.write_bytes(data)
+    part.replace(folder / name)
+    return name
+
+
+def is_picture_name(name: str) -> bool:
+    return _NAME.fullmatch(name) is not None
+
+
+def picture_path(name: str) -> Path | None:
+    """The stored picture, or None when it is gone."""
+    path = picture_folder() / name
+    return path if is_picture_name(name) and path.is_file() else None
+
+
+def read_picture(name: str) -> tuple[str, str] | None:
+    """The picture's media type and base64 text, or None when it is gone."""
+    path = picture_path(name)
+    if path is None:
+        return None
+    try:
+        return _MEDIA_TYPES[path.suffix], base64.b64encode(path.read_bytes()).decode("ascii")
+    except OSError as exc:
+        logger.warning("Could not read picture %s: %s", name, exc)
+        return None
+
+
+async def pictures_in_use(conn: aiosqlite.Connection) -> set[str]:
+    cursor = await conn.execute("SELECT DISTINCT picture FROM messages WHERE picture <> '';")
+    return {row[0] for row in await cursor.fetchall()}
+
+
+def remove_unused_pictures(folder: Path, used: set[str]) -> int:
+    """Deletes pictures whose chat is gone, and ones that were never sent."""
+    removed = 0
+    if not folder.is_dir():
+        return 0
+    for file in folder.iterdir():
+        try:
+            if file.name not in used and file.is_file() and file.stat().st_mtime < time.time() - _UNSENT_SECONDS:
+                file.unlink()
+                removed += 1
+        except OSError as exc:
+            logger.debug("Could not remove picture %s: %s", file.name, exc)
+    return removed

@@ -18,6 +18,7 @@ import aiosqlite
 from galgame2voice.database.session import get_db, immediate_transaction
 import galgame2voice.database.crud as crud
 from galgame2voice.services.audio_artifacts import is_generated_audio_name, is_repair_audio_name
+from galgame2voice.services.pictures import PICTURE_DIR, pictures_in_use, remove_unused_pictures
 
 logger = logging.getLogger("galgame2voice.services.audio_cleaner")
 
@@ -228,6 +229,7 @@ async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
     await _flush_pending_cache_touches()
     db_getter = _resolve_get_db()
     protected_audio_names: set[str] = set()
+    used_pictures: set[str] | None = None
     active_cache_keys: set[str] | None = None
     db_evicted_count = 0
 
@@ -235,6 +237,7 @@ async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
         async with db_getter() as conn:
             db_settings = await crud.get_settings_raw(conn)
             protected_audio_names = await _fetch_protected_audio_names(conn)
+            used_pictures = await pictures_in_use(conn)
 
             # Read all protection metadata before performing any deletion. A failed
             # query must never demote registered references or hot clips to orphans.
@@ -261,6 +264,8 @@ async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
     cleaned_count, unlinked_keys = await asyncio.to_thread(
         _scan_and_clean, audio_dir, protected_audio_names, cutoff, cache_cutoff, active_cache_keys
     )
+    if used_pictures is not None:
+        await asyncio.to_thread(remove_unused_pictures, audio_dir / PICTURE_DIR, used_pictures)
     total_cleaned = cleaned_count + db_evicted_count
 
     if unlinked_keys:

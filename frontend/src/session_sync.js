@@ -17,6 +17,7 @@ export function mapBackendMessage(bm) {
     japanese: bm.content_japanese || '',
     audioUrls: bm.audio_url ? [bm.audio_url] : [],
     ts: serverTimestamp(bm.created_at),
+    ...(bm.picture ? { picture: bm.picture } : {}),
   };
   if (Array.isArray(bm.lines)) {
     msg.lines = normalizeLines(bm.lines);

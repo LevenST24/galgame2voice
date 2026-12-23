@@ -31,6 +31,7 @@ from galgame2voice.services.chat_backup import (
     restore_companion_backup,
 )
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
+from galgame2voice.services.pictures import picture_path
 from galgame2voice.services.saved_lines import restore_star
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
@@ -103,6 +104,9 @@ def _validate_chat_request(req: ChatRequest) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Session ID exceeds maximum length of {SESSION_ID_MAX_LENGTH} characters",
         )
+    # A reply asked for again uses the question already saved, whose picture may be gone by now.
+    if req.picture and not req.redo_reply_id and picture_path(req.picture) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "这张照片已经不在了，请重新选一次再发送。")
     if req.character_name is not None:
         req.character_name = req.character_name.strip() or None
     if req.provider_id is not None:
@@ -170,6 +174,7 @@ async def chat_stream_endpoint(req: ChatRequest, request: Request) -> StreamingR
         redo_edited=req.redo_edited,
         interrupt_voice_tail=req.interrupt_voice_tail,
         utc_offset_minutes=req.utc_offset_minutes,
+        picture=req.picture,
     )
 
     return ChatStreamingResponse(

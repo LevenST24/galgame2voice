@@ -327,8 +327,8 @@ async def fork_session(
                 """
                 INSERT INTO messages (
                     session_id, role, content_chinese, content_japanese,
-                    audio_url, latency_ms, created_at, lines_json, reply_to_message_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    audio_url, latency_ms, created_at, lines_json, reply_to_message_id, picture
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     target_id,
@@ -340,6 +340,7 @@ async def fork_session(
                     row["created_at"],
                     row["lines_json"],
                     mapped_reply_to,
+                    row["picture"],
                 ),
             )
             if ins.lastrowid is not None:
@@ -491,14 +492,14 @@ async def add_message(conn: aiosqlite.Connection, msg: MessageCreate) -> Message
     await get_or_create_session(conn, msg.session_id)
     async with immediate_transaction(conn):
         cursor = await conn.execute("""
-            INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json, reply_to_message_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, latency_ms, lines_json, reply_to_message_id, picture)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING *;
         """, (
             msg.session_id, msg.role, msg.content_chinese,
             msg.content_japanese, msg.audio_url, msg.latency_ms,
             json.dumps(msg.lines, ensure_ascii=False) if msg.lines is not None else None,
-            getattr(msg, "reply_to_message_id", None),
+            getattr(msg, "reply_to_message_id", None), msg.picture,
         ))
         row = await cursor.fetchone()
         if not row and cursor.lastrowid:

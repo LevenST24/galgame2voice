@@ -118,6 +118,7 @@ class MessageBase(BaseModel):
     latency_ms: int = 0
     lines: list[dict[str, Any]] | None = None
     reply_to_message_id: int | None = None
+    picture: str = ""  # A picture the player showed, by its name in audio/pictures
 
     @model_validator(mode="before")
     @classmethod
