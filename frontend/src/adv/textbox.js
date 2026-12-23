@@ -1244,7 +1244,11 @@ export function createTextbox(container, opts = {}) {
     syncStar,
     swapLanguages,
     reflow,
-    refreshSettings() { applyWindowOpacity(); updateSpeakerUI(); },
+    refreshSettings() {
+      applyWindowOpacity(); updateSpeakerUI();
+      // The character list or the history can arrive after the input box opened.
+      if (!inputHeld && currentSpeaker.mode === 'player' && !inputWrapEl.classList.contains('is-hidden')) recallLast();
+    },
     setPlayer,
     faceSlot,
     rootEl,
