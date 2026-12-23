@@ -37,6 +37,18 @@ _RE_NUMBER_RANGE = re.compile(
 )
 
 
+# 160cm, 3kg: the engine hands Latin letters to its English reader, which spells them out.
+_UNITS = {
+    "km": "キロ", "kg": "キロ", "cm": "センチ", "mm": "ミリ", "m": "メートル", "g": "グラム", "ml": "ミリリットル",
+}
+_RE_UNIT = re.compile(r"(?<=\d)[ \t]*(km|kg|cm|mm|ml|m|g)(?![A-Za-z0-9/²³]|[（(]?(?:メートル|グラム|キロ|センチ|ミリ))", re.IGNORECASE)
+
+
+def _unit(match: re.Match[str]) -> str:
+    # A lone capital is a name, not a unit: 4G, 3M.
+    return match.group(0) if match.group(1) in {"M", "G"} else _UNITS[match.group(1).lower()]
+
+
 def _clock_time(match: re.Match[str]) -> str:
     hour, minute = int(match.group(1)), int(match.group(2))
     if hour > 24 or minute > 59:
@@ -57,6 +69,7 @@ def spell_out_japanese_numbers(text: str) -> str:
     text = _RE_CLOCK_TIME.sub(_clock_time, text)
     text = _RE_DECIMAL.sub(r"\1点\2", text)
     text = _RE_PERCENT.sub("パーセント", text)
+    text = _RE_UNIT.sub(_unit, text)
     text = _RE_MINUS_DEGREES.sub("マイナス", text)
     text = _RE_DEGREES.sub("度", text)
     return _RE_NUMBER_RANGE.sub(r"\1から", text)

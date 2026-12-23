@@ -72,3 +72,16 @@ def test_a_line_spoken_in_chinese_is_left_alone():
 
 def test_a_reading_the_model_gave_is_not_said_twice():
     assert normalize_japanese_for_tts("側（そば）にいて") == "そばにいて"
+
+
+@pytest.mark.parametrize("line, voiced", [
+    ("身長は160cmだよ", "身長は160センチだよ"),
+    ("3kgも太った", "3キロも太った"),
+    ("1.5km走ったよ", "1点5キロ走ったよ"),
+    ("あと100mだよ", "あと100メートルだよ"),
+    ("3km〜5kmくらい", "3キロから5キロくらい"),
+    ("4Gが入らない", "4Gが入らない"),
+    ("5mmの雨", "5ミリの雨"),
+])
+def test_units_after_a_number_are_said_in_japanese(line, voiced):
+    assert normalize_japanese_for_tts(line) == voiced
