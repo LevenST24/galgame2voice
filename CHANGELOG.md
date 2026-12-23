@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.19.0] - 2026-12-23
 ### Added
 - 角色知道今天是什么日子：你说过的生日和纪念日，以及元旦、除夕、春节、情人节、中秋、平安夜、圣诞等节日，当天聊天时会自然地提到。只在当天刚开始聊的几句里提醒角色，不会一直祝贺；农历生日暂时不支持（`#1757`）。
 - 你提起很久以前聊过的事，例如「上次说的那家拉面店」，角色能想起当时说了什么：会按你这句话里的词，在你和这个角色以前的聊天里找出最相关的几段，一起发给模型。查找在本机完成，不多发请求；删掉的聊天不会被找到。只对云端模型生效（`#1758`、`#1759`）。
@@ -908,7 +910,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...HEAD
+[3.19.0]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...v3.19.0
 [3.18.0]: https://github.com/LevenST24/galgame2voice/compare/v3.17.0...v3.18.0
 [3.17.0]: https://github.com/LevenST24/galgame2voice/compare/v3.16.0...v3.17.0
 [3.16.0]: https://github.com/LevenST24/galgame2voice/compare/v3.15.0...v3.16.0
