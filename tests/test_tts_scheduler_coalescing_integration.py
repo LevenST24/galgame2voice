@@ -167,7 +167,10 @@ async def test_burst_queue_backpressure_and_stream_cancellation(clean_scheduler:
                 break
     finally:
         await stream.aclose()
-    await asyncio.sleep(0.02)
+    # The job unwinds over up to four turns of the loop. Count turns, not time: on a busy machine
+    # one slow turn used up a fixed pause before the last of them ran.
+    for _ in range(20):
+        await asyncio.sleep(0)
 
     assert len(consumed) == 5
     assert produced < 40
