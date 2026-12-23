@@ -1,529 +1,342 @@
+// The chats kept in this browser (a full, damaged or shared storage) and the requests that keep them on the server.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { persistSession, deletePersistedSession, isSessionDeleting, fetchAllSessions, fetchSessionHistoryPage, earliestServerMessageId } from '../frontend/src/session_api.js';
-import { mergeChatBackup, exportCompleteChatBackup } from '../frontend/src/chat_backup.js';
-import { pickSettings, serverTimestamp, normalizeSnapshot, portableSnapshot } from '../frontend/src/session_data.js';
-import { renderSessionList } from '../frontend/src/ui.js';
-import { streamChat } from '../frontend/src/ai.js';
-import { DEFAULT_GLOBAL, DEFAULT_SESSION_SETTINGS, GREETING, LEGACY_GREETINGS, state, loadState, saveState, getSession, getActive, exportSessionData, prepareSessionImport, applySessionImport } from '../frontend/src/store.js';
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const response = data => ({ ok: true, json: async () => data });
-const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-const STORAGE_KEY = 'gal2voice.chat.v1';
-class MemoryStorage {
-  values = new Map();
-  constructor(limit = Infinity) { this.limit = limit; }
-  getItem(key) { return this.values.get(key) ?? null; }
-  removeItem(key) { this.values.delete(key); }
-  setItem(key, value) {
-    if (value.length > this.limit) {
-      const err = new Error('quota');
-      err.name = 'QuotaExceededError';
-      throw err;
-    }
-    this.values.set(key, String(value));
-  }
-}
-const makeSession = (id, title, messages = [], extra = {}) => ({
-  id, title, createdAt: 1000, updatedAt: 2000, settings: {}, messages, ...extra,
+import { test } from 'node:test';
+import * as api from '../frontend/src/session_api.js';
+import {
+  normalizeLines, normalizeSnapshot, pickSettings, portableSnapshot, serverTimestamp,
+} from '../frontend/src/session_data.js';
+import * as store from '../frontend/src/store.js';
+import { CHAT_KEY, chat, openBrowser } from './helpers/browser_storage.mjs';
+import { tick } from './helpers/chat_stream.mjs';
+
+const { state, saveState, getStorageStatus, resumeLocalSaving, GREETING, LEGACY_GREETINGS } = store;
+const { DEFAULT_SESSION_SETTINGS: defaults } = store;
+const stored = (key = CHAT_KEY) => JSON.parse(localStorage.getItem(key));
+const byId = id => state.sessions.find(session => session.id === id);
+const setAside = () => [...localStorage.values].filter(([key]) => key.includes('.damaged.')).map(([, raw]) => raw);
+
+test('each chat keeps its own settings and messages over a reload, and there is always one to open', () => {
+  openBrowser();
+  assert.deepEqual(state.sessions.map(session => [session.title, session.messages[0].content]), [['新对话', GREETING]]);
+  const first = store.getActive();
+  const settings = { advPlayerName: '旅行者', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 0,
+    advAutoMode: 'normal', advOutfit: '制服_2', advBackground: 'cafe/stella', advBlink: false, voiceProfileId: 4 };
+  Object.assign(first.settings, settings);
+  const second = store.createSession('第二个');
+  store.addMessage('user', '你好', second.id);
+  assert.equal(store.addMessage('user', '没人', 'missing'), null);
+  store.loadState();
+  assert.deepEqual(byId(first.id).settings, { ...defaults, ...settings });
+  assert.deepEqual([store.getActive().id, store.getActive().settings], [second.id, defaults]);
+  assert.deepEqual(byId(second.id).messages.map(message => [message.role, message.content]), [['user', '你好']]);
+  assert.equal(getStorageStatus().ok, true);
+  store.deleteSession(second.id);
+  assert.equal(store.getActive().id, first.id);
+  store.deleteSession(first.id);
+  assert.deepEqual([state.sessions.length, stored().sessions.length], [1, 1]);
 });
-function installStorageSnapshot(sessions, activeId = sessions[0]?.id, { limit = Infinity, global = {} } = {}) {
-  const storage = new MemoryStorage(limit);
-  storage.values.set(STORAGE_KEY, JSON.stringify({ sessions, activeId, global }));
-  globalThis.localStorage = storage;
-  return storage;
-}
-let passed = 0;
-{
-  const defaults = { advPlayerName: '我' };
-  assert.equal(pickSettings({ advPlayerName: 'Player' }, defaults).advPlayerName, '我');
-  assert.equal(pickSettings({ advPlayerName: '小明' }, defaults).advPlayerName, '小明');
-  assert.equal(pickSettings({}, defaults).advPlayerName, '我'); passed++;
-}
-{
-  const cleanedGlobal = pickSettings({ voiceMode: true, advSubtitleLanguage: 'zh' }, DEFAULT_GLOBAL);
-  assert.equal('advSubtitleLanguage' in cleanedGlobal, false);
-  assert.equal(cleanedGlobal.advSubtitleLanguage, undefined);
-  const cleanedGlobalEmpty = pickSettings({}, DEFAULT_GLOBAL);
-  assert.equal('advSubtitleLanguage' in cleanedGlobalEmpty, false);
-  assert.equal(cleanedGlobalEmpty.advSubtitleLanguage, undefined);
-  const fixedSession = pickSettings({ advPrimaryLanguage: 'zh', advSubtitleLanguage: 'zh' }, DEFAULT_SESSION_SETTINGS);
-  assert.equal(fixedSession.advSubtitleLanguage, 'ja');
-  // mergeChatBackup strips polluted advSubtitleLanguage from merged export global
-  const serverBkp = {
-    format: 'galgame2voice.chat', version: 1,
-    sessions: [{ id: 's_srv', title: 's', createdAt: 1, updatedAt: 2, settings: {}, messages: [] }],
-    global: { voiceMode: true, advSubtitleLanguage: 'zh' },
-  };
-  const localBkp = {
-    format: 'galgame2voice.chat', version: 1,
-    sessions: [{ id: 's_loc', title: 'l', createdAt: 1, updatedAt: 2, settings: {}, messages: [] }],
-    global: { voiceMode: true, advSubtitleLanguage: 'zh' },
-  };
-  const merged = mergeChatBackup(serverBkp, localBkp);
-  assert.equal('advSubtitleLanguage' in JSON.parse(merged.content).global, false, 'mergeChatBackup must not leak advSubtitleLanguage in global');
-  passed++;
-}
-{
-  const expected = Date.UTC(2024, 2, 2, 1, 2, 3, 456);
-  assert.equal(serverTimestamp('2024-03-02 01:02:03.456'), expected);
-  assert.equal(serverTimestamp('2024-03-02T09:02:03.456+08:00'), expected);
-  assert.equal(serverTimestamp('2024-03-02T01:02:03.456Z'), expected);
-  assert.equal(serverTimestamp('invalid', 12), 12); passed++;
-}
-{
-  const first = deferred();
-  const calls = [];
-  globalThis.fetch = async (url, options) => {
-    calls.push({ url, body: options.body && JSON.parse(options.body) });
-    return calls.length === 1 ? first.promise : response({});
-  };
-  const session = { id: 'ordered', title: '旧标题', settings: { temperature: 0.2 } };
-  const older = persistSession(session);
-  session.title = '新标题'; session.settings.temperature = 0.8;
-  const newer = persistSession(session);
-  session.title = '未保存草稿';
-  await tick(); assert.equal(calls.length, 1);
-  first.resolve(response({})); await Promise.all([older, newer]);
-  assert.deepEqual(calls.map(call => call.body.title), ['旧标题', '新标题']);
-  assert.deepEqual(calls.map(call => call.body.settings.temperature), [0.2, 0.8]); passed++;
-}
-{
-  const save = deferred(); const calls = [];
-  globalThis.fetch = async (_url, options) => { calls.push(options.method); return options.method === 'POST' ? save.promise : response({ status: 'deleted' }); };
-  const saving = persistSession({ id: 'deletion', settings: {} });
-  const removing = deletePersistedSession('deletion');
-  assert.equal(deletePersistedSession('deletion'), removing);
-  assert.equal(isSessionDeleting('deletion'), true);
-  await assert.rejects(persistSession({ id: 'deletion' }), /删除/);
-  assert.deepEqual(calls, ['POST']);
-  save.resolve(response({})); await Promise.all([saving, removing]);
-  assert.deepEqual(calls, ['POST', 'DELETE']);
-  assert.equal(isSessionDeleting('deletion'), false);
-  await assert.rejects(persistSession({ id: 'deletion' }), /删除/); passed++;
-}
-{
-  globalThis.fetch = async () => { throw new TypeError('offline'); };
-  await assert.rejects(deletePersistedSession('retry'));
-  assert.equal(isSessionDeleting('retry'), false);
-  globalThis.fetch = async () => response({});
-  await persistSession({ id: 'retry', settings: {} });
-  await deletePersistedSession('retry'); passed++;
-}
-{
-  const first = deferred(); let count = 0;
-  globalThis.fetch = async () => ++count === 1 ? first.promise : response({});
-  const failed = persistSession({ id: 'failed-save' });
-  const rejected = assert.rejects(failed);
-  const next = persistSession({ id: 'failed-save', title: 'Retry' });
-  first.reject(new Error('offline')); await rejected; await next;
-  assert.equal(count, 2); passed++;
-}
-{
-  const calls = [];
-  globalThis.fetch = async url => {
-    calls.push(url);
-    return response({ sessions: [{ id: calls.length }], has_more: calls.length === 1 });
-  };
-  assert.deepEqual(await fetchAllSessions(), [{ id: 1 }, { id: 2 }]);
-  assert.match(calls[1], /offset=200/); passed++;
-}
-const message = (n, content = `消息 ${n}`) => ({ id: `m_${n}`, role: 'user', content, ts: n });
-const session = (id, messages) => ({ id, title: id, messages, settings: { temperature: 0.7 }, createdAt: 1, updatedAt: 2 });
-const backup = sessions => ({ format: 'galgame2voice.chat', version: 1, sessions, global: {}, activeId: sessions[0]?.id });
-{
-  const full = backup(Array.from({ length: 80 }, (_, index) => session(`s_${index}`, Array.from({ length: 600 }, (_, n) => message(n)))));
-  const local = backup([session('s_0', full.sessions[0].messages.slice(-100))]);
-  const result = mergeChatBackup(full, local);
-  const exported = JSON.parse(result.content);
-  assert.equal(exported.sessions.length, 80);
-  assert.equal(exported.sessions[0].messages.length, 600);
-  assert.equal(result.browserCopies, 0); passed++;
-}
-{
-  const server = backup([session('same', [message(1, '你好'), message(2, '你好')])]);
-  const local = backup([session('same', [message(3, '你好'), message(4, '你好'), message(5, '尚未同步')])]);
-  const original = JSON.stringify([server, local]);
-  const result = mergeChatBackup(server, local);
-  const exported = JSON.parse(result.content);
-  assert.equal(result.browserCopies, 1);
-  assert.deepEqual(exported.sessions.map(s => s.messages.length), [2, 3]);
-  assert.match(exported.sessions[1].title, /浏览器副本/);
-  assert.equal(JSON.stringify([server, local]), original); passed++;
-}
-{
-  const full = backup([session('repeat', [message(1, '同一句'), message(2, '同一句')])]);
-  const local = backup([session('repeat', [message(8, '同一句'), message(9, '同一句')])]);
-  assert.equal(JSON.parse(mergeChatBackup(full, local).content).sessions[0].messages.length, 2);
-  local.sessions[0].messages.push(message(10, '同一句'));
-  assert.equal(mergeChatBackup(full, local).browserCopies, 1); passed++;
-}
-{
-  const server = backup([session('old', [message(1)])]);
-  const local = backup([session('local-only', [message(2)])]);
-  local.sessions[0].settings.apiKey = 'private'; local.sessions[0].messages[0].audioUrls = ['/audio/file.wav'];
-  const result = mergeChatBackup(server, local);
-  assert.equal(result.count, 2);
-  assert.ok(!result.content.includes('private') && !result.content.includes('/audio/'));
-  assert.equal(JSON.parse(result.content).activeId, 'local-only'); passed++;
-}
-{
-  globalThis.fetch = async () => { throw new TypeError('offline'); };
-  await assert.rejects(exportCompleteChatBackup()); passed++;
-}
-{
-  const local = backup([session('no-voice', [{...message(1, '不能丢弃的无语音回复'), role:'assistant', noVoice:true}])]);
-  const result = mergeChatBackup(backup([session('no-voice', [])]), local);
-  assert.equal(result.browserCopies, 1);
-  assert.ok(result.content.includes('不能丢弃的无语音回复')); passed++;
-}
-{
-  // LOG and the title screen print the greeting as plain text, and the old chat layout is gone.
-  assert.doesNotMatch(GREETING, /\*\*|顶栏|侧边栏|右上角/);
-  assert.match(GREETING, /设置中心/);
-  assert.match(GREETING, /返回首页/);
-  assert.doesNotMatch(GREETING, /CONFIG 面板的底部/);
-  // A session that still holds an older greeting is not exported as an extra browser copy.
-  for (const greeting of [GREETING, ...LEGACY_GREETINGS]) {
-    const local = backup([session('greeted', [{ ...message(0, greeting), role: 'assistant', noVoice: true }, message(1)])]);
-    const result = mergeChatBackup(backup([session('greeted', [message(1)])]), local);
-    assert.equal(result.browserCopies, 0);
-  }
-  passed++;
-}
-{
-  // Sessions created before wording unification containing "返回开始页" must be recognized as legacy greetings
-  // so exportCompleteChatBackup / mergeChatBackup does not treat them as extra local messages, avoids creating
-  // an unwanted browser copy, and preserves newer local session settings.
-  const legacyGreetingWithReturnStart =
-    '欢迎使用 Gal2Voice。\n\n轮到你时，在文本框里打字后回车发送，或点麦克风说话。默认语音同步模式会等本句声音开始再出字，AUTO 等说完再翻句；点击画面也可先看文字。\n\n首页齿轮和聊天菜单的设置按钮都打开同一个设置中心：“角色与会话”选择音色和人设，“聊天体验”调整字幕与播放方式，“对话模型”配置模型。窗口顶部可关闭设置或返回开始页。\n\n每个会话的上下文互相独立，切换回来时记录原样保留。';
-  assert.ok(LEGACY_GREETINGS.includes(legacyGreetingWithReturnStart));
-  const localSession = session('greeted', [{ ...message(0, legacyGreetingWithReturnStart), role: 'assistant', noVoice: true }, message(1)]);
-  localSession.settings = { ...localSession.settings, advPlayerName: '新名' };
-  localSession.updatedAt = 200;
-  const serverSession = session('greeted', [message(1)]);
-  serverSession.settings = { ...serverSession.settings, advPlayerName: '旧名' };
-  serverSession.updatedAt = 100;
-  const result = mergeChatBackup(backup([serverSession]), backup([localSession]));
-  assert.equal(result.browserCopies, 0);
-  const parsed = JSON.parse(result.content);
-  assert.equal(parsed.sessions[0].settings.advPlayerName, '新名');
-  passed++;
-}
-{
-  assert.equal(earliestServerMessageId([{ id: 'm_stream_1' }, { id: 'm_42' }, { id: 'm_15' }, { id: 'm_99' }]), 15);
-  assert.equal(earliestServerMessageId([{ id: 'm_local_abc' }]), null);
-  const calls = [];
-  globalThis.fetch = async url => {
-    calls.push(url);
-    return response({ messages: [{ id: 5, role: 'user', content_chinese: '更早消息' }], has_more: true, oldest_id: 5 });
-  };
-  const page = await fetchSessionHistoryPage('s_long', { limit: 100, beforeId: 15 });
-  assert.equal(page.has_more, true);
-  assert.equal(page.oldest_id, 5);
-  assert.match(calls[0], /session_id=s_long/);
-  assert.match(calls[0], /before_id=15/);
-  passed++;
-}
-{
-  const bodies = [];
-  globalThis.fetch = async (_url, options) => {
-    bodies.push(JSON.parse(options.body));
-    return new Response('event: done\ndata: {"chinese":"收到"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
-  };
-  const sessions = [
-    { id: 's_legacy', settings: { advReplyFormat: 'legacy' } },
-    { id: 's_old', settings: { advReplyFormat: 'old' } },
-    { id: 's_lines', settings: { advReplyFormat: 'lines', advOutfit: 'casual' } },
-    { id: 's_unset', settings: {} },
-  ];
-  for (const active of sessions) {
-    await new Promise((resolve) => streamChat({
-      prompt: '你好', sessionId: active.id, settings: active.settings,
-      onChunk() {}, onEnd: () => resolve(), fetch: globalThis.fetch,
-    }));
-  }
-  // All sessions request per-line replies even if stale advReplyFormat values remain on settings.
-  assert.deepEqual(bodies.map(body => [body.session_id, body.reply_format, body.outfit]), [
-    ['s_legacy', 'lines', undefined], ['s_old', 'lines', undefined],
-    ['s_lines', 'lines', 'casual'], ['s_unset', 'lines', undefined],
-  ]); passed++;
-}
-// The export button calls exportCompleteChatBackup, which reads /api/chat/export
-// and the in-memory browser snapshot. A prefix must not drop the newer settings.
-const prefixMessages = [
-  { id: 'm_10', role: 'user', content: '今天去哪', japanese: '', ts: 1_700_000_000_000, lines: null },
-  { id: 'm_11', role: 'assistant', content: '去江边走走吧', japanese: '海辺へ', ts: 1_700_000_002_000, lines: null },
-];
-async function exportPrefix(localSettings, localUpdatedAt) {
-  installStorageSnapshot([{
-    id: 's_backup', title: '晚上的对话', createdAt: 1_700_000_000_000, updatedAt: localUpdatedAt,
-    settings: localSettings,
-    messages: [{ id: 'm_local_user', role: 'user', content: '今天去哪', ts: 1_700_000_000_000 }],
-  }], 's_backup');
-  loadState();
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(String(url));
-    return response({
-      format: 'galgame2voice.chat', version: 1, exportedAt: '2024-06-01T00:00:02.000Z',
-      activeId: 's_backup', global: {},
-      sessions: [{
-        id: 's_backup', title: '晚上的对话', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_500_000,
-        settings: { advPlayerName: '小明', advWindowOpacity: 40, voiceProfileId: 3 },
-        messages: prefixMessages,
-      }],
-    });
-  };
-  const result = await exportCompleteChatBackup();
-  assert.deepEqual(calls, ['/api/chat/export']);
-  const exported = JSON.parse(result.content).sessions[0];
-  const exportedGlobal = JSON.parse(result.content).global;
-  assert.equal('advSubtitleLanguage' in exportedGlobal, false, 'exportCompleteChatBackup should not contain advSubtitleLanguage in global');
-  return { result, exported };
-}
-// A local prefix keeps the newer server settings, unless the browser copy was saved later.
-for (const [localSettings, localUpdatedAt, expected] of [
-  [{ advPlayerName: '旧名', advWindowOpacity: 80, voiceProfileId: null }, 1_700_000_100_000, ['小明', 40, 3]],
-  [{ advPlayerName: '新名', advWindowOpacity: 30, voiceProfileId: 8 }, 1_700_000_900_000, ['新名', 30, 8]],
-]) {
-  const { result, exported } = await exportPrefix(localSettings, localUpdatedAt);
-  assert.equal(result.browserCopies, 0);
-  assert.deepEqual(exported.messages.map(message => message.content), ['今天去哪', '去江边走走吧']);
-  assert.deepEqual([exported.settings.advPlayerName, exported.settings.advWindowOpacity, exported.settings.voiceProfileId], expected);
-  passed++;
-}
-{
-  const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
-  const backupHint = html.match(/<small>完整备份包含[^<]*<\/small>/)?.[0] ?? '';
-  assert.ok(backupHint.includes('「记住的事」') && !backupHint.includes('数据库中的全部文字'),
-    'the backup hint must not promise memories and model settings that the backup leaves out');
-  passed++;
-}
-{
-  const legacyBackup = {
-    format: 'galgame2voice.chat',
-    version: 1,
-    activeId: 's_legacy',
-    global: { voiceMode: true, ttsPreset: 'default', autoTranslate: true },
-    sessions: [{
-      id: 's_legacy',
-      title: '旧会话',
-      messages: [{ id: 'm_1', role: 'user', content: '测试', ts: 1 }],
-      settings: { temperature: 0.7, autoTranslate: 'manual' },
-      createdAt: 1,
-      updatedAt: 1,
-    }],
-  };
-  const normalized = normalizeSnapshot(legacyBackup, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL);
-  assert.equal(normalized.global.autoTranslate, undefined, 'obsolete autoTranslate in global must be dropped');
-  assert.equal(normalized.sessions[0].settings.autoTranslate, undefined, 'obsolete autoTranslate in session settings must be dropped');
-  assert.equal(normalized.global.voiceMode, true);
-  assert.equal(normalized.global.ttsPreset, 'default');
-  const merged = mergeChatBackup(legacyBackup, legacyBackup);
-  const parsed = JSON.parse(merged.content);
-  assert.equal(parsed.global.autoTranslate, undefined, 'merged backup must not contain autoTranslate in global');
-  assert.equal(parsed.sessions[0].settings.autoTranslate, undefined, 'merged backup must not contain autoTranslate in session settings');
-  passed++;
-}
-{
-  installStorageSnapshot([
-    makeSession('s_legacy_1', '旧会话 1', [
-      { id: 'm_1_1', role: 'assistant', content: LEGACY_GREETINGS[0], noVoice: true, ts: 1000 },
-      { id: 'm_1_2', role: 'user', content: '用户发问', ts: 1001 },
-      { id: 'm_1_3', role: 'assistant', content: '后续回复保持原样', ts: 1002 },
-    ], { createdAt: 1000, updatedAt: 1001, settings: { temperature: 0.7 } }),
-    makeSession('s_legacy_2', '旧会话 2', [
-      { id: 'm_2_1', role: 'assistant', content: LEGACY_GREETINGS[1], noVoice: true, ts: 2000 },
-    ], { createdAt: 2000, updatedAt: 2001, settings: { temperature: 0.7 } }),
-    makeSession('s_custom', '自定义开场白会话', [
-      { id: 'm_3_1', role: 'assistant', content: '自定义开场白，不得被替换', ts: 3000 },
-    ], { createdAt: 3000, updatedAt: 3001, settings: { temperature: 0.7 } }),
-    makeSession('s_user_matching', '用户发了旧欢迎语文案', [
-      { id: 'm_4_1', role: 'user', content: LEGACY_GREETINGS[0], ts: 4000 },
-      { id: 'm_4_2', role: 'assistant', content: '用户输入不得被修改', ts: 4001 },
-    ], { createdAt: 4000, updatedAt: 4001, settings: { temperature: 0.7 } }),
-  ], 's_legacy_1');
-  loadState();
-  const [s1, s2, s3, s4] = ['s_legacy_1', 's_legacy_2', 's_custom', 's_user_matching'].map(getSession);
-  assert.equal(s1.messages[0].content, GREETING);
-  assert.equal(s2.messages[0].content, GREETING);
-  assert.equal(getActive().messages[0].content, GREETING);
-  assert.equal(s1.messages[1].content, '用户发问');
-  assert.equal(s1.messages[2].content, '后续回复保持原样');
-  assert.equal(s3.messages[0].content, '自定义开场白，不得被替换');
-  assert.equal(s4.messages[0].content, LEGACY_GREETINGS[0]);
-  assert.equal(s4.messages[1].content, '用户输入不得被修改');
-  const exportedRaw = exportSessionData();
-  const exported = JSON.parse(exportedRaw);
-  assert.equal(exported.sessions.find(s => s.id === 's_legacy_1').messages[0].content, GREETING);
-  assert.equal(exported.sessions.find(s => s.id === 's_user_matching').messages[0].content, LEGACY_GREETINGS[0]);
-  const legacyBackupRaw = JSON.stringify({
-    format: 'galgame2voice.chat',
-    version: 1,
-    sessions: [makeSession('s_imported_legacy', '导入的旧会话', [
-      { id: 'm_imp_1', role: 'assistant', content: LEGACY_GREETINGS[0], noVoice: true, ts: 5000 },
-      { id: 'm_imp_2', role: 'user', content: '导入的用户提问', ts: 5001 },
-    ], { createdAt: 5000, updatedAt: 5001 })],
-    global: {},
+
+for (const [name, raw] of [['broken text', '{broken'], ['nothing usable', 'null'],
+  ['a broken message', JSON.stringify({ sessions: [{ ...chat('s'), messages: [null] }] })],
+  ['two chats with one id', JSON.stringify({ sessions: [chat('s'), chat('s')] })]]) {
+  test(`a damaged record (${name}) is never overwritten, and is set aside when saving resumes`, () => {
+    openBrowser(raw);
+    localStorage.values.set(`${CHAT_KEY}.backup`, JSON.stringify({ sessions: [chat('s_old', [{ content: '旧消息' }])] }));
+    store.loadState();
+    assert.equal(byId('s_old').messages[0].content, '旧消息', 'the previous copy is shown');
+    assert.equal(saveState(), false);
+    assert.deepEqual([localStorage.getItem(CHAT_KEY), store.getDamagedSessionData()], [raw, raw]);
+    assert.deepEqual([getStorageStatus().ok, getStorageStatus().damaged], [false, true]);
+    assert.equal(resumeLocalSaving(), true);
+    assert.deepEqual([setAside(), stored().sessions[0].id, getStorageStatus().damaged], [[raw], 's_old', false]);
+    assert.equal(stored(`${CHAT_KEY}.backup`).sessions[0].id, 's_old', 'the damaged text is not the spare copy');
   });
-  const importedData = prepareSessionImport(legacyBackupRaw);
-  assert.equal(importedData.sessions[0].messages[0].content, GREETING);
-  assert.equal(importedData.sessions[0].messages[1].content, '导入的用户提问');
-  applySessionImport(importedData);
-  const mergeResult = mergeChatBackup(
-    backup([session(state.sessions[0].id, [message(1, '导入的用户提问')])]),
-    backup([state.sessions[0]])
-  );
-  assert.equal(mergeResult.browserCopies, 0);
-  passed++;
 }
-{
-  const greeting20260909 =
-    '你好，我是 **Gal2Voice**。\n\n支持语音输入与朗读回复：点输入框旁的麦克风说话会自动转成文字，点顶栏喇叭可以朗读我的回复。右上角`会话设置`可配置专属人设与采样参数，侧边栏底部齿轮可切换音色与对话模型。\n\n每个会话的上下文互相独立，切换回来时记录原样保留。';
-  const greeting20261003 =
-    '你好，我是 **Gal2Voice**。\n\n支持语音输入与朗读回复：点输入框旁的麦克风说话会自动转成文字，点顶栏喇叭可以朗读我的回复。右上角`会话设置`可绑定角色音色并配置人设与采样参数，侧边栏底部齿轮可切换对话模型。\n\n每个会话的上下文互相独立，切换回来时记录原样保留。';
-  installStorageSnapshot([
-    makeSession('s_hist_1', '历史会话 1', [{ id: 'm_h_1', role: 'assistant', content: greeting20260909, noVoice: true, ts: 1000 }], { createdAt: 1000, updatedAt: 1001 }),
-    makeSession('s_hist_2', '历史会话 2', [{ id: 'm_h_2', role: 'assistant', content: greeting20261003, noVoice: true, ts: 2000 }], { createdAt: 2000, updatedAt: 2001 }),
-  ], 's_hist_1');
-  loadState();
-  assert.equal(state.sessions[0].messages[0].content, GREETING);
-  assert.equal(state.sessions[1].messages[0].content, GREETING);
-  assert.equal(getSession('s_hist_1').messages[0].content, GREETING);
-  assert.equal(getSession('s_hist_2').messages[0].content, GREETING);
-  const saved = JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY));
-  assert.equal(saved.sessions[0].messages[0].content, GREETING);
-  assert.equal(saved.sessions[1].messages[0].content, GREETING);
-  passed++;
-}
-{
-  function makeElement(tag = 'div') {
-    const children = [];
-    const attrs = {};
-    const dataset = {};
-    const style = { setProperty: () => {} };
-    const listeners = {};
-    return {
-      tagName: tag.toUpperCase(), children, dataset, style, className: '', tabIndex: 0, textContent: '', title: '',
-      setAttribute(k, v) { attrs[k] = v; }, getAttribute(k) { return attrs[k]; },
-      appendChild(c) {
-        if (c.tagName === 'FRAGMENT') { children.push(...c.children); c.children.length = 0; return c; }
-        children.push(c); return c;
-      },
-      addEventListener(evt, fn) { (listeners[evt] ||= []).push(fn); },
-      set innerHTML(html) {
-        children.length = 0;
-        if (!html) return;
-        if (html.includes('si-main')) {
-          const title = makeElement('div'); title.className = 'si-title';
-          const preview = makeElement('span'); preview.className = 'si-preview';
-          children.push(title, preview);
-        }
-        if (html.includes('si-del')) {
-          const delBtn = makeElement('button'); delBtn.className = 'si-del';
-          children.push(delBtn);
-        }
-      },
-      querySelector(sel) {
-        for (const child of children) {
-          if (sel === '.si-title' && child.className === 'si-title') return child;
-          if (sel === '.si-preview' && child.className === 'si-preview') return child;
-          if (sel === '.si-del' && child.className === 'si-del') return child;
-          const nested = child.querySelector?.(sel);
-          if (nested) return nested;
-        }
-        return null;
-      },
-      querySelectorAll(sel) {
-        const results = [];
-        for (const child of children) {
-          if (sel === '.si-title' && child.className === 'si-title') results.push(child);
-          else if (sel === '.si-preview' && child.className === 'si-preview') results.push(child);
-          else if (sel === '.si-del' && child.className === 'si-del') results.push(child);
-          else if (sel === '.session-item' && child.className.includes('session-item')) results.push(child);
-          if (child.querySelectorAll) results.push(...child.querySelectorAll(sel));
-        }
-        return results;
-      },
-    };
-  }
-  const container = makeElement('div');
-  const prevDoc = globalThis.document;
-  globalThis.document = {
-    createElement: (tag) => makeElement(tag),
-    createDocumentFragment: () => makeElement('fragment'),
+
+test('when saving cannot resume, the damaged record stays and leaves no stray copy', () => {
+  const stillDamaged = kept => {
+    assert.deepEqual([localStorage.getItem(CHAT_KEY), store.getDamagedSessionData()], [kept, '{broken']);
+    assert.deepEqual([setAside(), getStorageStatus().damaged], [[], true]);
   };
-  try {
-    const rawData = {
-      sessions: [
-        makeSession('s_sync_lastline', '已同步历史会话', [], { lastLine: '今天天气真不错，我们去散步吧。' }),
-        makeSession('s_empty_lastline', '空消息且无摘要会话', [], { lastLine: '' }),
-        makeSession('s_active_msgs', '有完整消息会话', [{ id: 'm_1', role: 'user', content: '测试消息内容', ts: 1000 }], { lastLine: '旧的服务端摘要' }),
-        makeSession('s_empty_content_msg', '末条消息内容为空且含摘要', [{ id: 'm_2', role: 'assistant', content: '', ts: 1000 }], { lastLine: '后备摘要文本' }),
-        makeSession('s_markdown_lastline', 'Markdown摘要清理截断', [], { lastLine: '# 标题*强调*`代码`\n超出二十六个字符之后的内容应当被干净截断显示' }),
-        makeSession('s_japanese_lines', '纯日文台词lines会话', [
-          { id: 'm_ja_u1', role: 'user', content: '你好', ts: 1000 },
-          { id: 'm_ja_a1', role: 'assistant', content: '', lines: [{ index: 0, zh: '', ja: 'おかえりなさい！', emotion: 'gentle' }], ts: 1001 },
-        ]),
-        makeSession('s_japanese_field', '纯日文台词japanese属性会话', [
-          { id: 'm_ja_u2', role: 'user', content: '你好', ts: 1000 },
-          { id: 'm_ja_a2', role: 'assistant', content: '', japanese: 'ただいま。', ts: 1001 },
-        ]),
-        makeSession('s_emoji_cut', '第26个字是表情', [], { lastLine: `${'字'.repeat(25)}🌸之后` }),
-      ],
-      activeId: 's_sync_lastline',
-      global: {},
-    };
-    const normalized = normalizeSnapshot(rawData, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL);
-    assert.equal(normalized.sessions[0].lastLine, '今天天气真不错，我们去散步吧。', 'normalizeSnapshot 应保留有效 lastLine 字段');
-    assert.equal(normalized.sessions[1].lastLine, undefined, '空字符串 lastLine 应被忽略');
-    assert.equal(normalized.sessions[2].lastLine, '旧的服务端摘要');
-    assert.equal(normalized.sessions[3].lastLine, '后备摘要文本');
-    const portable = portableSnapshot(normalized);
-    for (const i of [0, 1, 2, 3]) assert.equal(portable.sessions[i].lastLine, undefined, 'portableSnapshot 应剥除 lastLine 字段');
-    renderSessionList(container, {
-      sessions: normalized.sessions,
-      activeId: 's_active_msgs',
-      onSelect: () => {},
-      onDelete: () => {},
-    });
-    const previews = container.querySelectorAll('.si-preview').map(el => el.textContent);
-    assert.equal(previews[0], '今天天气真不错，我们去散步吧。', '未拉取消息的同步历史会话应展示 lastLine 摘要而非暂无消息');
-    assert.equal(previews[1], '暂无消息', '无消息且无 lastLine 时应展示暂无消息');
-    assert.equal(previews[2], '你：测试消息内容', '有完整消息时优先使用最后一条消息');
-    assert.equal(previews[3], '后备摘要文本', '最后一条消息内容为空时回退至 lastLine');
-    assert.equal(previews[4], '# 标题*强调*`代码`\n超出二十六个字符之后的内容应当被干净截断显示'.replace(/[*`#\n]/g, ' ').slice(0, 26), 'lastLine 同样清理 Markdown 与换行并截断至26字');
-    assert.equal(previews[5], 'おかえりなさい！', '最新一条助手消息仅含 lines[].ja 时应展示日文台词摘要而非暂无消息');
-    assert.equal(previews[7], `${'字'.repeat(25)}🌸`, '截断时不能把第 26 个字的表情切成半个');
-    assert.equal(previews[6], 'ただいま。', '最新一条助手消息仅含 japanese 属性时应展示日文台词摘要而非暂无消息');
-    passed++;
-  } finally {
-    globalThis.document = prevDoc;
+  openBrowser('{broken');
+  localStorage.limit = 0;
+  assert.throws(resumeLocalSaving, /无法另存原始记录/);
+  stillDamaged('{broken');
+  localStorage.limit = 30; // Room for the copy, not for the chats.
+  assert.equal(resumeLocalSaving(), false);
+  stillDamaged('{broken');
+  localStorage.limit = Infinity;
+  localStorage.setItem(CHAT_KEY, 'other tab');
+  assert.equal(resumeLocalSaving(), false);
+  stillDamaged('other tab');
+  assert.match(getStorageStatus().message, /另一网页已修改/);
+});
+
+test('a browser that blocks storage still opens, and says to export a backup', () => {
+  const blocked = () => { throw new Error('blocked'); };
+  globalThis.localStorage = { getItem: blocked, setItem: blocked };
+  store.loadState();
+  assert.deepEqual([state.sessions.length, getStorageStatus().ok], [1, false]);
+  assert.match(getStorageStatus().message, /导出聊天备份/);
+});
+
+test('changes made in another tab are not overwritten; deleting a chat takes only that chat out of them', () => {
+  openBrowser([chat('s_mine', [{ content: '本页' }])]);
+  const others = [chat('s_a', [], { updatedAt: 5 }), chat('s_b', [], { updatedAt: 9 })];
+  const other = { sessions: [chat('s_mine'), ...others], activeId: 's_mine' };
+  localStorage.setItem(CHAT_KEY, JSON.stringify(other));
+  state.sessions[0].title = '本页未保存';
+  assert.deepEqual([store.storageChangedByAnotherPage(), saveState()], [true, false]);
+  assert.match(getStorageStatus().message, /另一个页面改动了聊天记录.*刷新本页/);
+  assert.deepEqual(stored(), other);
+  store.deleteSession('s_mine');
+  assert.deepEqual([stored().sessions.map(session => session.id), stored().activeId], [['s_a', 's_b'], 's_b']);
+  assert.equal(saveState(), false);
+});
+
+const talk = (count, size = 40) => Array.from({ length: count }, (_, i) => (
+  { role: i % 2 ? 'assistant' : 'user', content: '词'.repeat(size) }));
+
+test('a full browser first gives up the oldest chats that can be loaded again, as few as needed', () => {
+  const failed = { content: '没发出去', failed: { error: '超时' } };
+  openBrowser([
+    chat('s_now', talk(2), { updatedAt: 1 }),
+    chat('s_failed', [...talk(10), failed], { updatedAt: 2 }),
+    ...Array.from({ length: 30 }, (_, i) => chat(`s_${i}`, [
+      ...talk(10), { role: 'assistant', ...(i ? { content: `尾${i}` } : { japanese: 'ただいま。' }) },
+    ], { updatedAt: 10 + i })),
+  ], 's_now');
+  localStorage.setItem(`${CHAT_KEY}.backup`, 'x'.repeat(500));
+  localStorage.limit = localStorage.getItem(CHAT_KEY).length + 500;
+  byId('s_now').messages.push(...chat('new', talk(1, 100)).messages);
+  assert.equal(saveState(), true);
+  assert.equal(localStorage.getItem(`${CHAT_KEY}.backup`), null, 'the spare copy goes first');
+  const sizeOfOne = JSON.stringify(byId('s_5').messages).length;
+  byId('s_now').messages.push(...chat('more', talk(1, Math.floor(sizeOfOne * 5.5))).messages);
+  localStorage.writes = 0;
+  assert.equal(saveState(), true);
+  assert.ok(localStorage.writes <= 12, `${localStorage.writes} full rewrites`);
+  const cleared = state.sessions.filter(session => !session.messages.length);
+  assert.deepEqual(cleared.map(session => session.id), ['s_0', 's_1', 's_2', 's_3', 's_4', 's_5']);
+  assert.deepEqual(cleared.map(session => session.lastLine), ['ただいま。', '尾1', '尾2', '尾3', '尾4', '尾5']);
+  assert.ok(cleared.every(session => session.hasServerMessages));
+  assert.deepEqual([stored().sessions, getStorageStatus().ok], [JSON.parse(JSON.stringify(state.sessions)), true]);
+});
+
+test('with one long chat, only its older saved messages leave the browser copy', () => {
+  const messages = talk(40).map((message, i) => ({ ...message, id: `m_${i + 1}` }));
+  openBrowser([chat('s_long', [...messages, { id: 'mine', content: '没发出去', failed: { error: '超时' } }])]);
+  localStorage.limit = Math.floor(localStorage.getItem(CHAT_KEY).length * 0.8);
+  state.sessions[0].title = '长聊';
+  assert.equal(saveState(), true);
+  assert.equal(state.sessions[0].messages.length, 41, 'the page itself still shows them');
+  const [kept] = stored().sessions;
+  assert.deepEqual([kept.messages.length, kept.messages.at(-1).id], [21, 'mine']);
+  assert.deepEqual([kept.hasMoreHistory, kept.hasServerMessages, kept.oldestMessageId], [true, true, 21]);
+});
+
+test('when nothing helps, the save fails and no chat loses anything', () => {
+  openBrowser([chat('s_now', [{ content: '现在' }]), chat('s_a', talk(2), { lastLine: '摘要' }), chat('s_b', talk(2))]);
+  const before = structuredClone(state.sessions);
+  const raw = localStorage.getItem(CHAT_KEY);
+  localStorage.limit = 0;
+  for (let i = 0; i < 2; i++) assert.equal(saveState(), false);
+  assert.deepEqual([state.sessions, localStorage.getItem(CHAT_KEY), getStorageStatus().ok], [before, raw, false]);
+  localStorage.limit = Infinity;
+  assert.deepEqual([saveState(), getStorageStatus().ok], [true, true]);
+});
+
+test('an old how-to greeting is shown in the current words, but nobody else\'s text is touched', () => {
+  const [old] = LEGACY_GREETINGS;
+  openBrowser([
+    ...LEGACY_GREETINGS.map((content, i) => chat(`s_${i}`, [{ role: 'assistant', content, noVoice: true }])),
+    chat('s_said', [{ role: 'user', content: old }, { role: 'assistant', content: '自己的开场白' }]),
+    chat('s_row', [{ id: 'm_1', role: 'assistant', content: old }]),
+  ]);
+  assert.deepEqual(state.sessions.map(session => session.messages[0].content),
+    [...LEGACY_GREETINGS.map(() => GREETING), old, old]);
+  assert.equal(store.isStarterGreeting(state.sessions[0].messages[0]), true);
+  assert.equal(store.isStarterGreeting({ role: 'assistant', content: GREETING }), false);
+});
+
+test('the first real words name a chat, and no emoji is cut in half', () => {
+  const title = (...contents) => {
+    const session = { title: '新对话', messages: contents.map(content => ({ role: 'user', content })) };
+    return store.autoTitle(session) && session.title;
+  };
+  assert.deepEqual([title('……'), title('……', '刚下班\n……')], [false, '刚下班 ……']);
+  assert.equal(title(`${'字'.repeat(19)}😭还有`), `${'字'.repeat(19)}😭…`);
+  assert.equal(store.autoTitle({ title: '我起的名', messages: [{ role: 'user', content: '你好' }] }), false);
+  openBrowser([chat('s', [], { title: '坏\ud83d…' })]);
+  assert.equal(state.sessions[0].title, '坏…', 'a title an old version cut is healed');
+});
+
+test('a setting outside its range falls back, alone', () => {
+  for (const [key, valid, invalid] of [
+    ['advPlayerName', ['小明', '👩‍💻'.repeat(40)], ['  ', '字'.repeat(41), 3]],
+    ['advPrimaryLanguage', ['zh'], ['en', 'none']], ['advSubtitleLanguage', ['none'], ['en']],
+    ['advWindowOpacity', [0, 100], [-1, 101, 1.5]], ['advAutoBaseMs', [6000], [6001]],
+    ['advInterruptVoice', [false], ['false']],
+    ['advOutfit', ['', 'school uniform', 'x'.repeat(200)], ['.', ' ', '../a', 'a/b', 'a\nb', 'x'.repeat(201)]],
+    ['advBackground', ['', 'none', 'cafe/stella'], ['cafe', '../cafe', 'a/b/c', 1]], ['advBgTime', ['night'], ['dawn']],
+    ['voiceProfileId', [3, null], [0, '3']], ['temperature', [0], [NaN, '1']], ['removedSetting', [], [1]],
+  ]) {
+    for (const value of valid) assert.equal(pickSettings({ [key]: value }, defaults)[key], value, key);
+    for (const value of invalid) assert.deepEqual(pickSettings({ [key]: value }, defaults), defaults, key);
   }
-}
-{
-  const prevStorage = globalThis.localStorage;
-  try {
-    const storage = installStorageSnapshot([
-      makeSession('s_active_now', '当前会话', [{ id: 'm_act', role: 'user', content: '继续聊天', ts: 2000 }], { createdAt: 2000 }),
-      makeSession('s_inactive_ja_only', '日文兜底淘汰会话', [
-        { id: 'm_ja_u', role: 'user', content: '你好', ts: 1000 },
-        { id: 'm_ja_a', role: 'assistant', content: '', japanese: 'ただいま。', ts: 1001 },
-      ], { updatedAt: 1000 }),
-    ], 's_active_now', { limit: 100000 });
-    loadState();
-    const sInactive = state.sessions.find(s => s.id === 's_inactive_ja_only');
-    assert.equal(sInactive.lastLine, undefined);
-    const initialLen = storage.values.get(STORAGE_KEY).length;
-    const jaMessagesLen = JSON.stringify(sInactive.messages).length;
-    storage.limit = initialLen - Math.floor(jaMessagesLen * 0.5);
-    assert.equal(saveState(), true);
-    assert.equal(sInactive.messages.length, 0, 'inactive session messages evicted');
-    assert.equal(sInactive.lastLine, 'ただいま。', '配额超限淘汰 messages 时应回退提取 last.japanese 作为 lastLine');
-    passed++;
-  } finally {
-    globalThis.localStorage = prevStorage;
+  assert.equal(pickSettings({ advPlayerName: 'Player' }, defaults).advPlayerName, '我');
+  for (const [primary, subtitle] of [['ja', 'zh'], ['zh', 'ja']]) {
+    const same = { advPrimaryLanguage: primary, advSubtitleLanguage: primary };
+    assert.equal(pickSettings(same, defaults).advSubtitleLanguage, subtitle);
   }
+});
+
+test('stored lines are cleaned, and what belongs to this browser or server stays out of a portable copy', () => {
+  const chunks = [{ audio_url: '/a.wav' }];
+  const audio = { status: 'ready', chunks, generated_at: 9, voice_profile_id: 2, voice_name: '栞' };
+  const line = { index: 0, zh: '好', ja: 'はい', emotion: 'happy', act: { face: 'smile' }, audio };
+  assert.deepEqual(normalizeLines([null, { ...line, index: -1 }, { ...line, zh: 1 }, line]), [line]);
+  assert.deepEqual([{ ...audio, status: 'pending' }, { status: 'odd', chunks: [] }, null].map(value =>
+    normalizeLines([{ ...line, audio: value }])[0].audio.status), ['failed', 'skipped', 'skipped']);
+  const extra = { characterName: ' 栞 ', lastLine: '摘要', hasServerMessages: true, unconfirmedSettingsVersion: 3 };
+  const reply = { role: 'assistant', content: '好', japanese: 'はい', picture: 'a.jpg', noVoice: true, lines: [line] };
+  const sessions = [chat('s', [
+    { ...reply, serverMessageId: 5, serverUserMessageId: 4, turnConflict: true, audioUrls: ['/a.wav'], secret: 1 },
+    { serverMessageId: 0, serverUserMessageId: -1, turnConflict: 'x', lines: 'x' },
+  ], extra)];
+  const local = normalizeSnapshot({ sessions, activeId: 'gone' }, defaults, store.DEFAULT_GLOBAL);
+  assert.deepEqual([local.activeId, local.sessions[0].lastLine], ['s', '摘要']);
+  assert.deepEqual(local.sessions[0].messages[1], { id: 's_1', role: 'user', content: '', ts: 2 });
+  assert.equal(local.sessions[0].messages[0].serverMessageId, 5);
+  const [portable] = portableSnapshot(local).sessions;
+  assert.deepEqual({ ...portable, settings: {}, messages: [] }, chat('s', [], { characterName: '栞' }));
+  assert.deepEqual(portable.messages[0],
+    { id: 's_0', ts: 1, ...reply, lines: [{ ...line, audio: { status: 'skipped', chunks: [] } }] });
+  const time = Date.UTC(2024, 2, 2, 1, 2, 3);
+  for (const text of ['2024-03-02 01:02:03', '2024-03-02T09:02:03+08:00']) assert.equal(serverTimestamp(text), time);
+});
+
+// The server's side of the chat list: every request waits until `answer` is called.
+function server(t) {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', (url, { method = 'GET', body } = {}) => new Promise((resolve, reject) => {
+    calls.push({ url: String(url), method, body: body && JSON.parse(body), reject,
+      answer: async (data = {}, status = 200) => {
+        resolve(Response.json(data, { status }));
+        await tick();
+      } });
+  }));
+  return calls;
 }
-console.log(`Session persistence and complete backups: ${passed} scenarios passed`);
+
+const USES = [api.deletePersistedSession, id => api.persistSession({ id }), id => api.renamePersistedSession(id, 'x'),
+  id => api.forkPersistedSession(id)];
+
+test('saves of a chat go out in order, and deleting it waits for them and is final', async t => {
+  const calls = server(t);
+  const session = { id: 's/1', title: '旧\ud83d', settings: { voiceProfileId: 3 } };
+  const failed = assert.rejects(api.persistSession(session));
+  session.title = '新';
+  const saved = api.persistSession(session);
+  session.title = '没保存的草稿';
+  assert.equal(calls.length, 1);
+  calls[0].reject(new Error('offline'));
+  await failed;
+  await tick();
+  assert.deepEqual(calls.map(call => [call.method, call.url, call.body]), ['旧\ufffd', '新'].map(title =>
+    ['POST', '/api/chat/sessions', { id: 's/1', title, voice_profile_id: 3, settings: { voiceProfileId: 3 } }]));
+  const removal = api.deletePersistedSession('s/1');
+  assert.deepEqual([api.deletePersistedSession('s/1') === removal, api.isSessionDeleting('s/1')], [true, true]);
+  assert.throws(() => api.reserveSessionImport(['s/1']), /正在保存或删除/);
+  await tick();
+  assert.equal(calls.length, 2, 'the delete waits for the last save');
+  await calls[1].answer();
+  await saved;
+  assert.deepEqual([calls[2].method, calls[2].url], ['DELETE', '/api/chat/sessions/s%2F1']);
+  await calls[2].answer();
+  await removal;
+  assert.equal(api.isSessionDeleting('s/1'), false);
+  for (const use of USES.slice(1)) await assert.rejects(use('s/1'), /已删除/);
+  api.forgetDeletedSessions(['s/1']); // It came back with an import.
+  const again = api.persistSession(session);
+  await calls[3].answer();
+  await again;
+});
+
+test('nothing touches a chat while it is being imported, and a failed delete can be tried again', async t => {
+  const calls = server(t);
+  const release = api.reserveSessionImport(['s_in']);
+  assert.throws(() => api.reserveSessionImport(['s_in']), /请稍后重试/);
+  for (const use of USES) await assert.rejects(use('s_in'), /正在导入中/);
+  release();
+  release();
+  const removal = assert.rejects(api.deletePersistedSession('s_in'));
+  await tick();
+  await calls[0].answer({}, 500);
+  await removal;
+  assert.deepEqual([api.isSessionDeleting('s_in'), api.isSessionImporting('s_in')], [false, false]);
+  const save = api.persistSession({ id: 's_in' });
+  await calls[1].answer();
+  await save;
+});
+
+test('renaming a chat changes its title only once the server has it', async t => {
+  const calls = server(t), session = { id: 's_r', title: '旧', settings: {} }, shown = [];
+  const rename = api.createSessionRenamer({
+    getSession: id => (id === 's_r' ? session : null), showToast: text => shown.push(text),
+    saveState: () => shown.push('saved'), onUpdated: () => shown.push('updated'),
+    onRevert: () => shown.push('reverted'),
+  });
+  for (const [id, title] of [['s_r', ' '], ['s_r', '长'.repeat(121)], ['gone', '新']]) {
+    assert.equal(await rename(id, title), false);
+  }
+  assert.deepEqual(shown.splice(0), ['对话标题不能为空', 'reverted', '对话标题不能超过 120 个字符', 'reverted']);
+  const renaming = rename('s_r', ' 新 ');
+  assert.equal(await rename('s_r', '又一个'), false);
+  assert.deepEqual([calls[0].method, calls[0].url, calls[0].body], ['PATCH', '/api/chat/sessions/s_r', { title: '新' }]);
+  assert.equal(session.title, '旧');
+  await calls[0].answer({}, 404); // The server has not seen this chat yet: save it whole.
+  assert.deepEqual([calls[1].method, calls[1].body.title], ['POST', '新']);
+  await calls[1].answer({ title: '新' });
+  assert.deepEqual([await renaming, session.title, shown.splice(0)], [true, '新', ['saved', 'updated', '已重命名为「新」']]);
+  const refused = rename('s_r', '第三个');
+  await calls[2].answer({ detail: '不行' }, 400);
+  assert.deepEqual([await refused, session.title, shown], [false, '新', ['重命名失败：不行', 'reverted']]);
+});
+
+test('a branch opens at the message it was made from', async t => {
+  const calls = server(t), steps = [], toasts = [];
+  const fork = api.createSessionForker({
+    insertSession: session => steps.push(session.id) && session, switchSession: async id => steps.push(id),
+    showHistoryMessage: hit => steps.push(hit), showToast: text => toasts.push(text),
+  });
+  const forking = fork({ sessionId: 's_f', messageId: 10, title: ' 分支 ' });
+  assert.equal(await fork({ sessionId: 's_f' }), null, 'one at a time');
+  assert.equal(calls[0].url, '/api/chat/sessions/s_f/fork');
+  assert.deepEqual(calls[0].body, { up_to_message_id: 10, title: '分支' });
+  await calls[0].answer({ session: { id: 's_new', title: '分支' }, message_id_map: { 10: 99 } });
+  assert.equal((await forking).session.id, 's_new');
+  assert.deepEqual(steps, ['s_new', 's_new', { message_id: 99 }]);
+  const failing = fork({ sessionId: 's_f' });
+  await calls[1].answer({});
+  assert.equal(await failing, null);
+  assert.deepEqual(toasts, ['已创建分支会话「分支」', '创建分支失败：服务端未返回分支会话信息']);
+});
+
+test('the chat list and older messages are read page by page', async t => {
+  const calls = server(t), deletedIds = new Set();
+  const all = api.fetchAllSessions({ deletedIds });
+  await calls[0].answer({ sessions: [{ id: 'a' }], has_more: true, deleted_session_ids: ['x'] });
+  await calls[1].answer({ sessions: [{ id: 'b' }] });
+  assert.deepEqual([await all, [...deletedIds]], [[{ id: 'a' }, { id: 'b' }], ['x']]);
+  const broken = assert.rejects(api.fetchAllSessions(), /对话列表无法读取/);
+  await calls[2].answer({});
+  await broken;
+  const older = api.fetchSessionHistoryPage('s 1', { beforeId: 15 });
+  await calls[3].answer({ messages: [1] });
+  assert.deepEqual(await older, { messages: [1] });
+  assert.deepEqual([calls[1].url, calls[3].url],
+    ['/api/chat/sessions?limit=200&offset=200', '/api/chat/history?session_id=s+1&limit=100&before_id=15']);
+  assert.equal(api.earliestServerMessageId([{ id: 'm_stream_1' }, { id: 'm_42' }, { id: 'm_15' }]), 15);
+  assert.equal(api.earliestServerMessageId([{ id: 'local' }]), null);
+});
