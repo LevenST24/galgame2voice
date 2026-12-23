@@ -65,6 +65,14 @@ def test_words_are_voiced_as_the_player_wrote(line, voiced):
     assert normalize_japanese_for_tts(once) == once
 
 
+@pytest.mark.parametrize("typed, voiced", [("ryouta", "リョータ"), ("とうこ", "トーコ"), ("yuuki", "ユウキ"), ("kei", "ケイ")])
+def test_a_long_o_is_held_but_shown_as_typed(typed, voiced):
+    readings = clean_readings([("名前", typed)])
+    set_custom_readings(readings)
+    assert readings == [("名前", reading_to_katakana(typed))]
+    assert normalize_japanese_for_tts("名前は") == f"{voiced}は"
+
+
 def test_a_line_spoken_in_chinese_keeps_its_hanzi():
     set_custom_readings([("小雨", "コサメ")])
     assert "小雨" in normalize_japanese_for_tts("小雨，你好吗？")

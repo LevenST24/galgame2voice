@@ -16,6 +16,9 @@ _RE_GLOSS = r"(?:[（(《][ぁ-んァ-ヶー・]+[）)》])?"
 # A one-kanji name (栞, 葵) is also part of longer words, so it only counts next to these.
 _TITLES = "先輩|後輩|先生|姉|兄|君|様|殿|嬢|達|自身|本人"
 
+# リョウタ is read ryo-u-ta before some words and ryoota before others; リョータ is always ryoota.
+_RE_LONG_O = re.compile("(?<=[オコソトノホモヨロヲゴゾドボポョォ])ウ")
+
 _VOWELS = "aiueo"
 _ROMAJI: dict[str, str] = {"-": "ー", "n'": "ン"}
 
@@ -141,7 +144,7 @@ _active = _Readings()
 
 def set_custom_readings(readings: Iterable[tuple[str, str]]) -> None:
     """Replaces the readings used for every line voiced from now on."""
-    by_word = {written.casefold(): reading for written, reading in readings}
+    by_word = {written.casefold(): _RE_LONG_O.sub("ー", reading) for written, reading in readings}
     # The longest word first, so 白雪乃愛 wins over 乃愛.
     words = sorted(by_word, key=len, reverse=True)
     _active.by_word = by_word
