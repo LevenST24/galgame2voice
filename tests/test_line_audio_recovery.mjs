@@ -240,7 +240,7 @@ async function assertRemoteRepair({ f, regenBtn, replayBtn, statusSpan }, status
   assert.equal(f.message.lines[1].audio.chunks[0].audio_url, audioUrl);
   assert.equal(statusSpan.textContent, status);
   assert.equal(replayBtn.disabled, false);
-  assert.equal(regenBtn.hidden, true);
+  assert.equal(regenBtn.textContent, '重念');
   await click(replayBtn);
   assert.equal(f.played.length, 1);
   assert.equal(f.played[0][0].audio_url, audioUrl);
@@ -262,7 +262,7 @@ test('when another tab already repaired a line, receiving 409 fetches the latest
   t.after(() => log2.destroy());
   const entry2 = log2.element.querySelectorAll('.adv-log-entry')[1];
   assert.equal(entry2.querySelector('.adv-log-replay-btn').disabled, false);
-  assert.equal(entry2.querySelector('.adv-log-regenerate-btn').hidden, true);
+  assert.equal(entry2.querySelector('.adv-log-regenerate-btn').textContent, '重念');
   assert.equal(calls.length, 2, 'no extra synthesis requests after reopening');
 });
 
