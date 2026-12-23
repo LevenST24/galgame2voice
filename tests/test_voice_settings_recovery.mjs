@@ -832,6 +832,31 @@ await withToastEnv(async ({ first, dom, toastRoot }) => {
   assert.deepEqual(deletedIds, [1, 2], 'sole remaining voice profile must be deletable without another voice to switch to');
   passed++;
 }
+{
+  // The character this chat is talking to can be deleted too, with its voice loaded and others installed.
+  const { first, dom } = setup();
+  dom.sVoiceDelete = element();
+  initVoiceSettings(dom);
+  let asked = '';
+  globalThis.window = { confirm: text => { asked = text; return true; } };
+  let catalog = [{ id: 1, name: '琉璃', system_prompt: '' }, { id: 2, name: '栞', system_prompt: '' }];
+  const deletedIds = [];
+  globalThis.fetch = async (url, options = {}) => {
+    if (url === '/api/voice/profiles') return response({ profiles: catalog, active_profile_id: catalog[0].id });
+    if (options.method === 'DELETE') {
+      deletedIds.push(Number(url.split('/').pop()));
+      catalog = catalog.filter(p => p.id !== deletedIds[0]);
+    }
+    return response({});
+  };
+  first.settings.voiceProfileId = 1;
+  await openSessionSettings(); await tick();
+  dom.sVoice.value = '1';
+  await dom.sVoiceDelete.click(); await tick();
+  assert.deepEqual([deletedIds, first.settings.voiceProfileId], [[1], null]);
+  assert.match(asked, /「琉璃」.*记忆、好感、日记会留着/);
+  passed++;
+}
 async function setupDraftSaveSession({ voiceProfileId = null, catalog = [], activeProfileId = null, onClose }) {
   const { first, dom } = setup({ closeModal: onClose });
   dom.sessionModal = element();

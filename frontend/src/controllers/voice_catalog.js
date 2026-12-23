@@ -95,19 +95,6 @@ export function createVoiceCatalog(shared) {
     }
   }
 
-  /**
-   * @param {number} id
-   * @param {any} activeSession
-   */
-  function isActiveSwitchInUse(id, activeSession) {
-    return (
-      id === activeProfileId
-      && !lastSwitchFailed
-      && voiceProfiles.length > 1
-      && activeSession?.settings?.voiceProfileId === id
-    );
-  }
-
   function ensureSessionVoiceSelect() {
     const s = getActive();
     if (!s || (s.id != null && voiceSelectLoadedFor === s.id)) return;
@@ -481,7 +468,6 @@ export function createVoiceCatalog(shared) {
     getVoiceProfiles,
     clearActiveProfileIfMatches,
     clearFailedSwitchIfMatches,
-    isActiveSwitchInUse,
     ensureSessionVoiceSelect,
     syncInitialSessionVoiceSelection,
     updateVoiceActiveHint,
