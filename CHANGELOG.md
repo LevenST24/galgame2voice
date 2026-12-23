@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.21.0] - 2026-12-23
 ### Changed
 - 「对话记录」「会话」「背景」面板打开时，后面的台词和菜单不再透出来；「对话记录」每句旁边的按钮排成一行，平时只显示文字，鼠标移上去才显示边框（`#1779`）。
 - 新聊天开头那句操作提示「回车发送或点麦克风…」不再混在「对话记录」和导出的剧本里，看起来像是角色说的话；还没开始聊时仍会显示（`#1780`）。
@@ -939,7 +941,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...HEAD
+[3.21.0]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...v3.21.0
 [3.20.0]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...v3.20.0
 [3.19.0]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...v3.19.0
 [3.18.0]: https://github.com/LevenST24/galgame2voice/compare/v3.17.0...v3.18.0
