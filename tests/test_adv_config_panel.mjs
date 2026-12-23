@@ -273,3 +273,19 @@ test('focus lands in the panel when the element chain reaches a document node, a
   h.app.stage.stage.querySelector('.adv-qm-btn-config').click();
   assert.equal(h.panel().isOpen, true); assert.equal(h.panel().element.contains(h.doc.activeElement), true);
 });
+
+test('the character volume is saved with the page and dropped by cancel', t => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  t.after(() => { delete globalThis.localStorage; });
+  const h = setup(t);
+  const drag = value => { h.app.action('settings'); h.preview('voiceVolume', value); };
+  drag('140');
+  assert.equal(h.panel().valElements.voiceVolume.textContent, '140%');
+  h.cancel(); h.app.action('settings');
+  assert.equal(h.panel().controls.voiceVolume.value, '100');
+  h.cancel(); drag('140'); h.save();
+  assert.equal(store.get('g2v.voiceVolume.v1'), '{"1":140}');
+  h.app.action('settings');
+  assert.equal(h.panel().controls.voiceVolume.value, '140');
+});

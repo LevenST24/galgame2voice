@@ -57,6 +57,12 @@ export class StreamAudioController {
     this.ctx = null;
     this.masterGain = null;
     this.analyser = null;
+    /** @type {GainNode | null} 音量放在分析器之后，口型不受音量影响 */
+    this.outputGain = null;
+    /** @type {DynamicsCompressorNode | null} */
+    this._limiter = null;
+    /** @type {(() => number) | null} 每句开播时读取当前角色的音量（1 为原声） */
+    this.getVolume = null;
 
     this.nextStartTime = 0;
     this.isPaused = false;
@@ -107,6 +113,8 @@ export class StreamAudioController {
       ctx.addEventListener?.('statechange', () => this._resumeHaltedLine(ctx));
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+      this.outputGain = null;
+      this._limiter = null;
       this.analyser = null;
       if (typeof this.ctx.createAnalyser === 'function') {
         try {
@@ -299,6 +307,34 @@ export class StreamAudioController {
   }
 
   /**
+   * 设置语音音量。原声不接任何节点；调大时经过限幅器，避免破音。
+   * @param {number} volume 1 为原声
+   */
+  setVolume(volume) {
+    const ctx = this.ctx;
+    const last = this.analyser || this.masterGain;
+    if (!ctx || !last || (volume === 1 && !this.outputGain)) return;
+    if (!this.outputGain) {
+      this.outputGain = ctx.createGain();
+      last.disconnect();
+      last.connect(this.outputGain);
+    }
+    const wantsLimiter = volume > 1 && typeof ctx.createDynamicsCompressor === 'function';
+    this.outputGain.disconnect();
+    if (wantsLimiter && !this._limiter) {
+      this._limiter = ctx.createDynamicsCompressor();
+      this._limiter.threshold.value = -3;
+      this._limiter.knee.value = 0;
+      this._limiter.ratio.value = 20;
+      this._limiter.attack.value = 0.002;
+      this._limiter.release.value = 0.1;
+      this._limiter.connect(ctx.destination);
+    }
+    this.outputGain.connect(wantsLimiter && this._limiter ? this._limiter : ctx.destination);
+    this.outputGain.gain.setValueAtTime(volume, ctx.currentTime);
+  }
+
+  /**
    * 按单句台词播放切片列表
    * @param {number} lineIndex
    * @param {Array<string|Object>} chunks
@@ -306,10 +342,11 @@ export class StreamAudioController {
    * @param {string | null} [options.msgId]
    * @param {((info?: { fetchDecodeMs: number | null }) => void) | null} [options.onStart] 首个切片进入排定播放时刻时触发一次
    * @param {boolean} [options.cacheResult] 是否将下载的音频写入持久化 Cache Storage
+   * @param {number} [options.volume] 这一句的音量，不填用当前角色的
    * @returns {Promise<'ended'|'interrupted'|'failed'|'timeout'|'network'|'blocked'>}
    * `'timeout'` 与 `'network'` 表示这次没有播出声音，且还不能确定文件已损坏或丢失。
    */
-  async playLine(lineIndex, chunks, { msgId = null, onStart = null, cacheResult = true } = {}) {
+  async playLine(lineIndex, chunks, { msgId = null, onStart = null, cacheResult = true, volume = this.getVolume?.() ?? 1 } = {}) {
     // 上一句的解码错误不能把后面单句的提示一起吞掉。
     this._reportedError = false;
     const chunkUrls = Array.isArray(chunks)
@@ -327,6 +364,7 @@ export class StreamAudioController {
 
     const ctx = this.ensureContext({ resumeIfSuspended: false });
     if (!ctx) return 'failed';
+    this.setVolume(volume);
     try {
       if (typeof navigator !== 'undefined' && /** @type {any} */ (navigator).audioSession) /** @type {any} */ (navigator).audioSession.type = 'playback';
     } catch (_) {}
@@ -639,6 +677,8 @@ export class StreamAudioController {
       this.ctx = null;
       this.masterGain = null;
       this.analyser = null;
+      this.outputGain = null;
+      this._limiter = null;
     }
   }
 }
