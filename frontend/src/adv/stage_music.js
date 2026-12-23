@@ -6,6 +6,7 @@
  * listens, and stops on the home page and in a tab nobody looks at.
  */
 import streamAudioController from '../audio_player.js';
+import { getConsoleToken } from '../auth.js';
 import { requestJson } from '../request.js';
 import { isListening } from '../voice.js';
 
@@ -17,6 +18,16 @@ const UNDER_VOICE = 0.4;
 const TICK_MS = 100;
 /** From silence to full in about a second. */
 const STEP = 0.05;
+
+/**
+ * An address the player can open, for when an access token is needed: an <audio> cannot send one.
+ * @param {string} url
+ */
+async function fetchTrack(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return URL.createObjectURL(await response.blob());
+}
 
 /** @typedef {{ name: string, title: string, url: string }} Track */
 
@@ -34,6 +45,8 @@ function browserStorage() {
  *   getPlace?: () => { id: string, name: string } | null,
  *   createAudio?: () => any,
  *   request?: typeof requestJson,
+ *   needsToken?: () => boolean,
+ *   openTrack?: (url: string) => Promise<string>,
  *   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
  *   every?: (run: () => void, ms: number) => () => void,
  * }} [options]
@@ -46,6 +59,8 @@ export function createStageMusic({
   getPlace = () => null,
   createAudio = () => new Audio(),
   request = requestJson,
+  needsToken = () => Boolean(getConsoleToken()),
+  openTrack = fetchTrack,
   storage = browserStorage(),
   every = (run, ms) => { const timer = setInterval(run, ms); return () => clearInterval(timer); },
 } = {}) {
@@ -59,6 +74,11 @@ export function createStageMusic({
   let volume = 0;
   /** The track in the player. */
   let current = '';
+  /** The track is still being fetched. */
+  let loading = false;
+  /** The fetched file in the player. */
+  let blobUrl = '';
+  let latest = 0;
   /** @type {(() => void) | null} */
   let stopTicking = null;
   // The browser refuses sound before the first click or key press.
@@ -102,6 +122,7 @@ export function createStageMusic({
       if (!player.paused) player.pause();
       return;
     }
+    if (loading) return;
     if (player.paused && !blocked) start();
     setLoop(); // One place repeats this track, the next may go on from it.
     const target = targetVolume();
@@ -124,21 +145,40 @@ export function createStageMusic({
   /** @param {Track | undefined} track */
   function put(track) {
     current = track?.name || '';
+    const mine = ++latest;
+    loading = false;
     if (track || places.size) stopTicking ||= every(tick, TICK_MS);
     else { stopTicking?.(); stopTicking = null; }
     if (!track) { player?.pause(); return; }
     if (!player) {
       player = createAudio();
       player.addEventListener('ended', next);
-      player.addEventListener('error', () => {
-        broken.add(current);
-        put(wanted());
-      });
+      player.addEventListener('error', fail);
     }
     setLoop();
-    player.src = track.url;
     setVolume(0);
+    if (!needsToken()) { play(track.url); return; }
+    player.pause();
+    loading = true;
+    openTrack(track.url).then(address => {
+      if (mine !== latest) { URL.revokeObjectURL(address); return; }
+      play(address);
+      blobUrl = address;
+    }, () => { if (mine === latest) fail(); });
+  }
+
+  /** @param {string} address */
+  function play(address) {
+    loading = false;
+    player.src = address;
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blobUrl = '';
     tick();
+  }
+
+  function fail() {
+    broken.add(current);
+    put(wanted());
   }
 
   function next() {
