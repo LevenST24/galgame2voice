@@ -1152,15 +1152,15 @@ export function mountAdv(dom, deps) {
       preloadNextLine();
     }
   }));
+  const isLive = event => event.messageId === turnId && deps.getSession()?.id === sessionId;
   disposers.push(controller.on('text_complete', event => {
-    if (event.messageId === turnId && deps.getSession()?.id === sessionId) {
+    if (isLive(event)) {
       player.textComplete(turnId);
       syncControls();
     }
   }));
-  disposers.push(controller.on('line_audio', event => {
-    if (event.messageId === turnId && deps.getSession()?.id === sessionId) player.setLineAudio(turnId, event.line, event);
-  }));
+  disposers.push(controller.on('line_audio', event => { if (isLive(event)) player.setLineAudio(turnId, event.line, event); }));
+  disposers.push(controller.on('progress', event => { if (event.stage === 'retrying' && deps.getSession()?.id === sessionId) textbox.retrying(); }));
   for (const kind of ['done', 'error', 'cancelled']) disposers.push(controller.on(kind, event => {
     if (event.originId !== sessionId || deps.getSession()?.id !== sessionId) return;
     if (kind === 'done') {

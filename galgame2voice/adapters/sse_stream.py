@@ -111,6 +111,13 @@ def reset_stream_progress_hook(token: Token[Callable[[str], None] | None]) -> No
     _stream_progress_hook.reset(token)
 
 
+def notify_retry_wait() -> None:
+    """Reports that the provider was busy and the request will be sent again after a wait."""
+    hook = _stream_progress_hook.get()
+    if hook is not None:
+        hook("retrying")
+
+
 def _has_reasoning_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 

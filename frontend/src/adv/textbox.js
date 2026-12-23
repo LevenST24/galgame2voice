@@ -196,7 +196,8 @@ export function createTextbox(container, opts = {}) {
   const waitHintEl = document.createElement('span');
   waitHintEl.className = 'adv-wait-hint is-hidden';
   waitHintEl.setAttribute('aria-hidden', 'true');
-  waitHintEl.textContent = '语音还在准备，点击可先看文字';
+  const VOICE_WAIT_HINT = '语音还在准备，点击可先看文字';
+  waitHintEl.textContent = VOICE_WAIT_HINT;
 
   speechViewEl.appendChild(primaryTextEl);
   speechViewEl.appendChild(subtitleTextEl);
@@ -779,7 +780,16 @@ export function createTextbox(container, opts = {}) {
 
   function waitingForAudio(on) {
     thinkingDotsEl.classList.toggle('is-hidden', !on);
+    waitHintEl.textContent = VOICE_WAIT_HINT;
     waitHintEl.classList.toggle('is-hidden', !on);
+  }
+
+  // The model service answered busy or rate limited, and the request is sent again on its own.
+  // Without this the player only sees the dots, for up to a minute and a half.
+  function retrying() {
+    if (thinkingDotsEl.classList.contains('is-hidden')) return;
+    waitHintEl.textContent = '模型服务正忙或限流，正在自动重试';
+    waitHintEl.classList.remove('is-hidden');
   }
 
   function enterInput({ canSend = true, voicePending = false } = {}) {
@@ -1147,6 +1157,7 @@ export function createTextbox(container, opts = {}) {
     glyph,
     thinking,
     waitingForAudio,
+    retrying,
     enterInput,
     prepareInput,
     releaseInput,

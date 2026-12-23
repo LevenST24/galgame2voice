@@ -65,6 +65,20 @@ test('textbox: a voice wait shows the dots, not a sentence, and a separate quiet
   assert.equal(h.hidden('.adv-wait-hint'), true, 'the note is only for a voice wait');
 });
 
+test('textbox: a retry note shows only while the reply is still awaited, and a later voice wait has its own words', () => {
+  const h = box({ settings: { primary: 'zh', subtitle: 'ja' } });
+  h.tb.retrying();
+  assert.equal(h.hidden('.adv-wait-hint'), true, 'nothing is being waited for');
+  h.tb.setSpeaker({ name: '菲莉', mode: 'character' }); h.tb.thinking(true);
+  h.tb.retrying();
+  assert.equal(h.hidden('.adv-wait-hint'), false);
+  assert.match(h.q('.adv-wait-hint').textContent, /自动重试/);
+  h.tb.thinking(false);
+  h.tb.activate({ index: 0, zh: '你好。', ja: 'こんにちは。' });
+  h.tb.waitingForAudio(true);
+  assert.match(h.q('.adv-wait-hint').textContent, /语音还在准备/);
+});
+
 test('textbox: player input behavior (Enter sends, Shift+Enter newline, IME guards, canSend disabled)', () => {
   const h = box({ settings: { playerName: '勇者' }, onAction() {} });
   const { textarea, sent } = h;
