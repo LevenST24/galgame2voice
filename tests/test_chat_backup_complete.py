@@ -430,3 +430,46 @@ async def test_backup_from_before_a_pack_rename_finds_the_character_by_its_alias
         "s_import_ambiguous": None,
         "s_import_default_name": None,
     }
+
+
+async def test_stars_travel_with_the_backup_and_find_their_kept_voice_again(tmp_path, monkeypatch):
+    db = await _init_backup_db(tmp_path, monkeypatch, "stars.db")
+    line = {**_backup_line(0, "一起走吧", "行こう", "happy", {}), "index": 1}
+    async with get_db(db) as conn, immediate_transaction(conn):
+        await conn.execute("INSERT INTO sessions(id, title) VALUES ('s_a', '约会')")
+        await conn.executemany(
+            "INSERT INTO messages(id, session_id, role, content_chinese, content_japanese, created_at, lines_json) "
+            "VALUES (?, 's_a', 'assistant', '旧的', 'ふるい', '2026-01-02 03:04:05', ?)",
+            [(5, json.dumps([_backup_line(0, "早安", "おはよう", "happy", {}), line])), (6, None)])
+        await conn.executemany(
+            "INSERT INTO saved_lines(message_id, line_index, session_id, zh, ja, audio_file, said_at) VALUES (?, ?, 's_a', ?, ?, ?, ?)",
+            [(5, 1, "一起走吧", "行こう", "kept.wav", "2026-01-02 03:04:05"), (900, 0, "聊天已删", "", "", None)])
+
+    async def saved():
+        async with get_db(db) as conn, conn.execute(
+            "SELECT message_id, line_index, zh, audio_file FROM saved_lines WHERE message_id <> 900 ORDER BY message_id, line_index"
+        ) as cursor:
+            return [tuple(row) for row in await cursor.fetchall()]
+
+    async with _app_client() as client:
+        backup = (await client.get("/api/chat/export")).json()
+        assert backup["savedLines"] == [{"id": "m_5", "line": 1}]
+        messages = _find(backup, "s_a")["messages"]
+        starred = [{**messages[0], "starred": [1, 7]}, {**messages[1], "starred": [-1]}]
+
+        async def restore(new_id):
+            answer = await client.post("/api/chat/import", json={"sessions": [
+                {"id": new_id, "title": "约会", "messages": starred}]})
+            assert answer.status_code == 200, answer.text
+            assert answer.json()["restored_stars"] == 2
+            return answer.json()["message_ids"][new_id]
+
+        # Next to the original the copy gets stars of its own, without a voice.
+        first = await restore("s_import_copy")
+        assert await saved() == [(5, 1, "一起走吧", "kept.wav"), (first[0], 1, "一起走吧", ""), (first[1], -1, "旧的", "")]
+        # A chat deleted here takes its old star, voice included.
+        async with get_db(db) as conn, immediate_transaction(conn):
+            await conn.execute("DELETE FROM messages")
+            await conn.execute("DELETE FROM saved_lines WHERE message_id IN (?, ?)", tuple(first))
+        second = await restore("s_import_again")
+        assert await saved() == [(second[0], 1, "一起走吧", "kept.wav"), (second[1], -1, "旧的", "")]

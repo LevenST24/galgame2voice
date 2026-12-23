@@ -1,7 +1,7 @@
 // @ts-check
 import { requestJson } from '../api.js';
 import { showToast } from '../ui.js';
-import { exportCompleteChatBackup, extractCompanionBackup } from '../chat_backup.js';
+import { exportCompleteChatBackup, extractCompanionBackup, extractStarredLines } from '../chat_backup.js';
 import { forgetDeletedSessions, reserveSessionImport } from '../session_api.js';
 import { exportSessionData, prepareSessionImport, applySessionImport, getStorageStatus,
   onStorageStatus, getDamagedSessionData, resumeLocalSaving, storageChangedByAnotherPage, isStarterGreeting } from '../store.js';
@@ -20,26 +20,20 @@ export function backupFileStamp(now = new Date()) {
 
 /**
  * Formats an optional Chinese summary suffix when backend import restored companion data.
- * @param {{ restored_memories?: unknown, restored_affection?: unknown } | null | undefined} response
+ * @param {{ restored_memories?: unknown, restored_affection?: unknown, restored_stars?: unknown } | null | undefined} response
  * @returns {string}
  */
 export function formatCompanionRestoreSuffix(response) {
-  const memories = Number.isInteger(response?.restored_memories) && Number(response?.restored_memories) > 0
-    ? Number(response?.restored_memories)
-    : 0;
-  const affection = Number.isInteger(response?.restored_affection) && Number(response?.restored_affection) > 0
-    ? Number(response?.restored_affection)
-    : 0;
-  if (memories > 0 && affection > 0) {
-    return `，并恢复了 ${memories} 条长期记忆与 ${affection} 项好感进度`;
-  }
-  if (memories > 0) {
-    return `，并恢复了 ${memories} 条长期记忆`;
-  }
-  if (affection > 0) {
-    return `，并恢复了 ${affection} 项好感进度`;
-  }
-  return '';
+  /** @param {unknown} value @param {string} unit */
+  const part = (value, unit) => Number.isInteger(value) && Number(value) > 0 ? [`${value} ${unit}`] : [];
+  const parts = [
+    ...part(response?.restored_memories, '条长期记忆'),
+    ...part(response?.restored_affection, '项好感进度'),
+    ...part(response?.restored_stars, '句收藏的台词'),
+  ];
+  const last = parts.pop();
+  if (!last) return '';
+  return `，并恢复了 ${parts.length ? `${parts.join('、')}与 ` : ''}${last}`;
 }
 
 function download(content, name) {
@@ -140,6 +134,9 @@ export function initSessionBackup({
       const rawText = await file.text();
       const incoming = prepareSessionImport(rawText);
       const companion = extractCompanionBackup(rawText);
+      const stars = extractStarredLines(rawText);
+      /** A browser copy repeats the ids of the chat it was made from; the star belongs to the first. @param {string} id */
+      const takeStars = id => { const starred = stars.get(id); stars.delete(id); return starred ? { starred } : {}; };
       if (isBusy()) throw new Error('当前回复正在生成，请停止或等待完成后再导入。');
       releaseImport = reserveSessionImport(incoming.sessions.map(session => session.id));
       const payload = { sessions: incoming.sessions.map(session => ({ id: session.id, title: session.title,
@@ -147,7 +144,8 @@ export function initSessionBackup({
         settings: session.settings, created_at: session.createdAt, updated_at: session.updatedAt,
         // The starter how-to line is not something the character said; the model would read it as history.
         messages: session.messages.filter(message => !isStarterGreeting(message)).map(message => ({ role: message.role,
-          content: message.content, japanese: message.japanese || '', ts: message.ts, lines: message.lines })) })),
+          content: message.content, japanese: message.japanese || '', ts: message.ts, lines: message.lines,
+          ...takeStars(message.id) })) })),
       ...(companion ? { companion } : {}) };
       const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload) }, { timeoutMs: 60000 });

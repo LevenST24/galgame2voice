@@ -31,6 +31,7 @@ from galgame2voice.services.chat_backup import (
     restore_companion_backup,
 )
 from galgame2voice.services.gpt_sovits_client import validate_user_tts_options
+from galgame2voice.services.saved_lines import restore_star
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.crud_modules.session_search import InvalidSearchCursorError
@@ -216,6 +217,7 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     """Restore model context as well as browser display, without overwriting IDs."""
     restored_sessions: list[dict[str, Any]] = []
     message_ids: dict[str, list[int]] = {}
+    restored_stars = 0
     async with get_db() as conn, immediate_transaction(conn):
         profile_rows = list(await (await conn.execute("SELECT * FROM voice_profiles")).fetchall())
         existing_keys = {identity_key(str(row["name"] or "")) for row in profile_rows}
@@ -282,6 +284,9 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
             # The browser swaps the other database's message ids in its copy for these, in order.
             rows = await (await conn.execute("SELECT id FROM messages WHERE session_id = ? ORDER BY id", (session.id,))).fetchall()
             message_ids[session.id] = [int(row["id"]) for row in rows]
+            for message_id, message in zip(message_ids[session.id], session.messages, strict=True):
+                for line_index in sorted(message.starred):
+                    restored_stars += await restore_star(conn, message_id, line_index)
             if voice_profile_id is not None:
                 restored_sessions.append({"id": session.id, "voice_profile_id": voice_profile_id})
 
@@ -299,6 +304,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
         "restored_sessions": restored_sessions,
         "message_ids": message_ids,
     }
+    if restored_stars:
+        response["restored_stars"] = restored_stars
     if companion_result is not None:
         response["restored_memories"] = companion_result["restored_memories"]
         response["restored_affection"] = companion_result["restored_affection"]

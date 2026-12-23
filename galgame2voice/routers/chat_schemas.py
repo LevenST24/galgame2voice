@@ -262,6 +262,8 @@ class ImportedMessage(BaseModel):
     content: str = Field(max_length=100000)
     japanese: str = Field(default="", max_length=100000)
     lines: list[ImportedLine] | None = Field(default=None, max_length=2000)
+    # Lines the player starred, by index; -1 is a whole reply from before lines were stored one by one.
+    starred: set[Annotated[int, Field(ge=-1)]] = Field(default_factory=set, max_length=2000)
     ts: int | None = Field(default=None, ge=0, le=253402300799000)
 
 
