@@ -338,6 +338,32 @@ function createRedoButton(msg, { doc, deps, state }) {
 }
 
 /**
+ * 「换回上一个」 on a reply that replaced another one. The stage then shows the reply that came back.
+ * @param {any} msg
+ * @param {any} ctx
+ */
+function createSwapButton(msg, { doc, deps, state }) {
+  if (!deps.controller?.canSwap?.(msg)) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'adv-log-fork';
+  button.textContent = '换回上一个';
+  button.title = '还是原来那条好：换回被替换掉的回答，之后也能再换回来';
+  button.onclick = async (/** @type {Event} */ event) => {
+    event.stopPropagation();
+    if (state.destroyed || button.disabled) return;
+    button.disabled = true;
+    const sessionId = deps.getSession?.()?.id;
+    const restored = await deps.controller.swap(msg);
+    button.disabled = false;
+    if (!restored || deps.getSession?.()?.id !== sessionId) return;
+    if (!state.destroyed) deps.onClose?.();
+    deps.onJumpSession?.(sessionId);
+  };
+  return button;
+}
+
+/**
  * 「改这句」 on the player's last message: opens it for editing in place, then sends it again.
  * @param {any} msg
  * @param {HTMLElement} contentEl
@@ -561,10 +587,12 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const isLastLine = !Array.isArray(msg.lines) || msg.lines[msg.lines.length - 1] === line;
   const forkBtn = isLastLine ? createForkButton(msg, ctx) : null;
   const redoBtn = isLastLine ? createRedoButton(msg, ctx) : null;
+  const swapBtn = isLastLine ? createSwapButton(msg, ctx) : null;
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
+  if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
@@ -778,10 +806,12 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
   const favBtn = createFavoriteButton(favKey, ctx);
   const forkBtn = createForkButton(msg, ctx);
   const redoBtn = createRedoButton(msg, ctx);
+  const swapBtn = createSwapButton(msg, ctx);
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
+  if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);

@@ -170,6 +170,12 @@ class SessionRenameRequest(BaseModel):
         return trimmed
 
 
+class ReplySwapRequest(BaseModel):
+    """「换回上一个」: the last reply's ID, which gives its place back to the reply it replaced."""
+
+    reply_id: int = Field(ge=1)
+
+
 class SessionForkRequest(BaseModel):
     """Request payload for branching an existing chat session from an optional message anchor."""
 
