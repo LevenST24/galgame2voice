@@ -5,6 +5,7 @@
  * Uses strictly textContent / createElement / createTextNode (zero innerHTML)
  * to render search snippets, session titles, and <mark> highlights.
  */
+import { isStarterGreeting } from '../store.js';
 
 export const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
 export const GLOBAL_SEARCH_EMPTY_PROMPT = '输入关键词搜索全部会话记录';
@@ -371,4 +372,14 @@ export function resolveHistoryHitLine(messages, hit = null) {
   }
   if (!line && snippet) line = { zh: snippet, ja: '', emotion: 'gentle', act: {} };
   return line ? { line, role } : null;
+}
+
+/**
+ * The last line of the newest reply, or null when the character has not answered yet.
+ * @param {any} messages
+ * @param {string} [speaker]
+ */
+export function lastCharacterLine(messages, speaker = '') {
+  const last = resolveHistoryHitLine(Array.isArray(messages) ? messages.filter(m => !isStarterGreeting(m)) : []);
+  return last?.role === 'assistant' ? { line: last.line, speaker } : null;
 }

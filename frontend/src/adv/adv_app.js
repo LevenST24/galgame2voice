@@ -10,7 +10,7 @@ import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
 import { migrateFavoriteMessageKeys } from './line_favorites.js';
-import { resolveHistoryHitLine } from './backlog_global_search.js';
+import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createIdleOpening } from './idle_opening.js';
@@ -112,7 +112,7 @@ export function mountAdv(dom, deps) {
   const isOverlayOpen = () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
   const textbox = createTextbox(stage.textbox, {
     clock, matchMedia, getSettings: playerSettings,
-    isOverlayOpen,
+    isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
     onAdvance: () => action('advance'),
     onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
     onNotice: message => showToast(message, 'info'), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
