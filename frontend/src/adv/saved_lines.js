@@ -7,6 +7,7 @@
  */
 import { requestJson } from '../request.js';
 import { serverTimestamp } from '../session_data.js';
+import { saveVoiceFile } from './voice_file.js';
 import { formatSearchTimestamp } from './backlog_global_search.js';
 
 /** The stars this browser knows the server has; one missing there later was taken off elsewhere. */
@@ -201,6 +202,14 @@ export function createSavedLinesView({ doc, listEl, countEl, saved, getSettings,
       if (voice.disabled) voice.title = '语音已关闭';
       voice.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); play(voice, line.audio_url); };
       controls.appendChild(voice);
+      const keep = make('button', 'adv-log-fork', '存成文件');
+      keep.onclick = async (/** @type {Event} */ event) => {
+        event.stopPropagation();
+        keep.disabled = true;
+        try { await saveVoiceFile(doc, line); keep.textContent = '存成文件'; } catch { keep.textContent = '没有存成，再试一次'; }
+        keep.disabled = false;
+      };
+      controls.appendChild(keep);
     }
     header.appendChild(make('span', 'adv-log-speaker', line.character_name || '角色'));
     header.appendChild(make('span', 'adv-log-hit-meta', formatSearchTimestamp(serverTimestamp(line.said_at))));
