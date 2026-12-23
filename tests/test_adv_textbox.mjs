@@ -442,3 +442,20 @@ test('textbox: words sent while a reply is on its way go out by themselves once 
   type('这个聊天的话'); enterKey(h.textarea); h.tb.setDraft('别的聊天的话'); finish();
   assert.equal(h.sent.length, 1, 'another chat does not send them');
 });
+
+test('textbox: focus goes to the stage when an error hides the input, so shortcuts keep working', () => {
+  const stage = doc.createElement('div'); stage.className = 'adv-stage'; doc.body.appendChild(stage);
+  let stageFocus = 0; stage.focus = () => { stageFocus++; doc.activeElement = stage; };
+  const container = doc.createElement('div'); stage.appendChild(container);
+  const tb = createTextbox(container, { clock: fakeClock(), getSettings: () => ({}), onSend: () => true });
+  tb.prepareInput({ canSend: true });
+  assert.equal(doc.activeElement, tb.inputElement);
+  tb.showError({ message: '对话已中断，未收到回复' });
+  assert.equal(stageFocus, 1);
+  // Opening the chat asks for the input, which the error is still covering.
+  tb.inputElement.focus();
+  assert.equal(stageFocus, 2);
+  tb.prepareInput({ canSend: true });
+  assert.equal(doc.activeElement, tb.inputElement);
+  tb.destroy(); stage.remove();
+});
