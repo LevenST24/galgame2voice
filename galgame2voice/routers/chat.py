@@ -229,7 +229,7 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
         needs_builtin = False
         referenced_names = [s.character_name for s in req.sessions if s.character_name]
         if isinstance(req.companion, dict):
-            for bucket in ("memories", "affection"):
+            for bucket in ("memories", "affection", "diary"):
                 entries = req.companion.get(bucket)
                 if isinstance(entries, list):
                     referenced_names.extend(
@@ -309,6 +309,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     if companion_result is not None:
         response["restored_memories"] = companion_result["restored_memories"]
         response["restored_affection"] = companion_result["restored_affection"]
+        if companion_result.get("restored_diary"):
+            response["restored_diary"] = companion_result["restored_diary"]
     return response
 
 

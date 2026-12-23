@@ -20,7 +20,7 @@ export function backupFileStamp(now = new Date()) {
 
 /**
  * Formats an optional Chinese summary suffix when backend import restored companion data.
- * @param {{ restored_memories?: unknown, restored_affection?: unknown, restored_stars?: unknown } | null | undefined} response
+ * @param {{ restored_memories?: unknown, restored_affection?: unknown, restored_stars?: unknown, restored_diary?: unknown } | null | undefined} response
  * @returns {string}
  */
 export function formatCompanionRestoreSuffix(response) {
@@ -30,6 +30,7 @@ export function formatCompanionRestoreSuffix(response) {
     ...part(response?.restored_memories, '条长期记忆'),
     ...part(response?.restored_affection, '项好感进度'),
     ...part(response?.restored_stars, '句收藏的台词'),
+    ...part(response?.restored_diary, '篇日记'),
   ];
   const last = parts.pop();
   if (!last) return '';

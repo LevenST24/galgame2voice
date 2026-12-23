@@ -143,6 +143,7 @@ test('starred lines stay in the backup file and are read back by message', () =>
   { sessions: [], activeId: null, global: {} });
   assert.deepEqual([...extractStarredLines(merged.content)], [['m_5', [1, 0]], ['m_6', [-1]]]);
   assert.equal(extractStarredLines('{}').size, 0);
+  assert.equal(formatCompanionRestoreSuffix({ restored_diary: 4 }), '，并恢复了 4 篇日记');
   assert.equal(formatCompanionRestoreSuffix({ restored_memories: 1, restored_affection: 2, restored_stars: 3 }),
     '，并恢复了 1 条长期记忆、2 项好感进度与 3 句收藏的台词');
 });

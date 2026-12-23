@@ -701,3 +701,43 @@ async def test_export_degrades_and_import_enforces_affection_count_and_companion
     assert "s_keep_aff" in [s["id"] for s in tight_body["sessions"]]
     assert tight_body["companion"]["truncated"] is True
     assert tight_body["companion"]["affection"] == []
+
+
+async def test_the_diary_moves_with_the_backup_and_never_replaces_an_entry(tmp_path, monkeypatch):
+    source = await _init_db(tmp_path, monkeypatch, "diary_source.db")
+    async with get_db(source) as conn:
+        [shiori] = await _create_voices(conn, "澄川 栞")
+        async with immediate_transaction(conn):
+            for profile_id, day in ((shiori.id, "2026-12-22"), (shiori.id, "2026-12-23"), (999, "2026-12-23")):
+                await conn.execute(
+                    "INSERT INTO diary_entries (voice_profile_id, day, text, written_at) VALUES (?, ?, ?, '2026-12-23 09:00:00')",
+                    (profile_id, day, f"{day} 的日记"),
+                )
+    async with _client() as client:
+        companion = (await client.get("/api/chat/export")).json()["companion"]
+    assert [(entry["character_name"], entry["day"]) for entry in companion["diary"]] == [
+        ("澄川 栞", "2026-12-23"), ("澄川 栞", "2026-12-22"),
+    ]
+    companion["diary"] += [
+        {"character_name": "未安装角色", "day": "2026-12-20", "text": "x"},
+        {"character_name": "澄川 栞", "day": "昨天", "text": "x"}, {"character_name": "澄川 栞", "day": "2026-12-19"}, 7,
+    ]
+
+    target = await _init_db(tmp_path, monkeypatch, "diary_target.db")
+    async with get_db(target) as conn:
+        [_, here] = await _create_voices(conn, "占位角色", "澄川栞")
+        async with immediate_transaction(conn):
+            await conn.execute(
+                "INSERT INTO diary_entries (voice_profile_id, day, text, written_at) VALUES (?, '2026-12-23', '这台电脑上写的', '2026-12-23 08:00:00')",
+                (here.id,),
+            )
+    async with _client() as client:
+        done = await client.post("/api/chat/import", json={"sessions": [_minimal_session("s_diary", "澄川 栞")], "companion": companion})
+    assert (done.status_code, done.json()["restored_diary"]) == (200, 1)
+    async with get_db(target) as conn, conn.execute(
+        "SELECT voice_profile_id, day, text, written_at FROM diary_entries ORDER BY day"
+    ) as cursor:
+        assert [tuple(row) for row in await cursor.fetchall()] == [
+            (here.id, "2026-12-22", "2026-12-22 的日记", "2026-12-23 09:00:00"),
+            (here.id, "2026-12-23", "这台电脑上写的", "2026-12-23 08:00:00"),
+        ]
