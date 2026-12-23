@@ -28,12 +28,30 @@ def test_no_plan(text):
     assert plan_date(text, WEDNESDAY) is None
 
 
+@pytest.mark.parametrize(("text", "day"), [
+    ("考试：25号考试", (12, 25)), ("考试：这个月二十八号", (12, 28)), ("面试：下个月3号面试", (1, 3)), ("交稿：3号交", (1, 3)),
+    ("体检：三天后体检", (12, 26)), ("搬家：两周后搬家", (1, 6)), ("旅行：10天以后出发", (1, 2)), ("出差：月底出差", (12, 31)),
+    ("出差：下个月底", (1, 31)), ("旅行：圣诞节去北京", (12, 25)), ("旅行：元旦去上海玩", (1, 1)), ("回家：过年回家", (2, 6)),
+    ("约会：平安夜看电影", (12, 24)), ("旅行：除夕前到家", (2, 5)),
+])
+def test_other_ways_to_name_a_day(text, day):
+    assert plan_date(text, date(2026, 12, 23)) == date(2027 if day[0] < 12 else 2026, *day)
+
+
+@pytest.mark.parametrize("text", [
+    "住处：3号楼", "通勤：坐10号线", "电话：138号段", "考试：3号考完了", "考试：这个月3号", "排名：第25号", "旅行：国庆去了北京", "考试：下个月31号",
+])
+def test_a_number_or_a_day_gone_by_is_no_plan(text):
+    assert plan_date(text, date(2027, 1, 23) if "31" in text else date(2026, 12, 23)) is None
+
+
 def test_a_date_in_the_new_year():
     assert plan_date("面试：1月4号", date(2026, 12, 30)) == date(2027, 1, 4)
 
 
 @pytest.mark.parametrize(("fact", "ago", "told"), [
     ("聚会：明晚七点", 1, "「聚会：昨天晚七点」，已经过去了"), ("出差：这周六", 0, "「出差：今天」"), ("旅行：下下周五出发", 2, "「旅行：前天出发」，已经过去了"),
+    ("体检：三天后体检", 1, "「体检：昨天体检」，已经过去了"), ("考试：25号考试", 0, "「考试：25号考试」，就是今天"),
     ("考试：3月12号", 0, "「考试：3月12号」，就是今天"), ("考试：3月12号", 4, "「考试：3月12号」，就是4天前，已经过去了"),
 ])
 def test_it_is_retold_from_today(fact, ago, told):
