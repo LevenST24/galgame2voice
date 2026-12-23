@@ -13,6 +13,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.routers import diary as diary_router
 from galgame2voice.services import diary as diary_service
+from galgame2voice.services import pictures
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.diary import build_diary_messages, clean_diary, day_of, parse_reading
@@ -144,6 +145,22 @@ async def test_a_picture_shown_that_day_is_mentioned(client):
     await client.write()
     asked = client.model.asked[1].content
     assert "对方：（这句话当时附了一张照片）好看吗" in asked and f"对方：{PICTURE_ONLY}" in asked
+
+
+async def test_an_entry_carries_the_pictures_of_its_day(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(pictures, "picture_folder", lambda: tmp_path)
+    here = [f"{letter * 32}.jpg" for letter in "abcdef"]
+    for name in here:
+        (tmp_path / name).write_bytes(b"x")
+    shown = [("2026-12-21 10:00:00", here[5]), *(("2026-12-22 10:00:00", name) for name in ["0" * 32 + ".jpg", here[0], *here[:5]])]
+    for said_at, name in shown:
+        await client.say("a", client.shiori, said_at, PICTURE_ONLY)
+        async with get_db(client.db) as conn:
+            await conn.execute("UPDATE messages SET picture = ? WHERE id = (SELECT MAX(id) FROM messages WHERE role = 'user')", (name,))
+            await conn.commit()
+    await client.write()
+    entries = (await client.read()).json()["entries"]
+    assert [(entry["day"], entry["pictures"]) for entry in entries] == [("2026-12-22", here[:4])]
 
 
 async def test_writing_again_replaces_that_day_and_a_new_day_adds_one(client):

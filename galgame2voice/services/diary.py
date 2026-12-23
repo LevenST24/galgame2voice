@@ -20,13 +20,14 @@ from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
-from galgame2voice.services.pictures import with_picture_note
+from galgame2voice.services.pictures import picture_path, with_picture_note
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.utils.japanese_phonetics import has_kana
 
 MAX_DIARY_CHARS = 1200
 # A chat that runs past midnight still belongs to the evening it began in.
 _DAY_STARTS = timedelta(hours=4)
+_PICTURES_A_DAY = 4
 # How a long day started, and how it went on to its end.
 _FIRST_ROWS, _LAST_ROWS = 15, 60
 _MAX_LINE_CHARS = 160
@@ -122,6 +123,18 @@ async def _last_day(conn: aiosqlite.Connection, profile_id: int, session_id: str
     return (day_of(said_at, zone), said_at) if said_at else None
 
 
+async def _pictures_by_day(conn: aiosqlite.Connection, profile_id: int, session_id: str, zone: timezone) -> dict[str, list[str]]:
+    """The pictures shown to the character each day, in the order they were shown; ones whose file is gone are left out."""
+    days: dict[str, list[str]] = {}
+    async with conn.execute(f"SELECT m.created_at, m.picture {_CHATS} AND m.picture <> '' ORDER BY m.id", (profile_id, session_id)) as cursor:
+        for stored, name in await cursor.fetchall():
+            said_at = parse_said_at(stored)
+            shown = days.setdefault(day_of(said_at, zone).isoformat(), []) if said_at else []
+            if name not in shown and len(shown) < _PICTURES_A_DAY and picture_path(name):
+                shown.append(name)
+    return days
+
+
 async def list_diary(
     service: Any, session_id: str, voice_profile_id: int | None, utc_offset_minutes: int
 ) -> dict[str, Any]:
@@ -135,7 +148,11 @@ async def list_diary(
         async with conn.execute(
             "SELECT day, text, written_at FROM diary_entries WHERE voice_profile_id = ? ORDER BY day DESC", (profile.id,)
         ) as cursor:
-            entries = [{"day": row[0], "text": row[1], "written_at": row[2]} for row in await cursor.fetchall()]
+            entries: list[dict[str, Any]] = [{"day": row[0], "text": row[1], "written_at": row[2]} for row in await cursor.fetchall()]
+        if entries:
+            pictures = await _pictures_by_day(conn, profile.id, session_id, zone)
+            for entry in entries:
+                entry["pictures"] = pictures.get(entry["day"], [])
         last = await _last_day(conn, profile.id, session_id, zone)
     writable = last[0].isoformat() if last else None
     if last and any(entry["day"] == writable and (parse_said_at(entry["written_at"]) or last[1]) >= last[1] for entry in entries):

@@ -131,6 +131,17 @@ test('diary: the character reads an entry aloud, making the next sentence while 
   assert.equal(other.buttons()[0], '停下', 'a voice that failed is made again');
 });
 
+test('diary: the pictures of the day stand under the entry, and one that is gone leaves no gap', async () => {
+  const s = server([{ day: '2026-12-23', text: '海', pictures: ['a.jpg', 'b.jpg'] }, { day: '2026-12-05', text: '旧', pictures: [] }]);
+  const h = open(s);
+  await h.view.show('');
+  const images = () => h.listEl.querySelectorAll('img');
+  assert.deepEqual(images().map(image => image.src), ['/audio/pictures/a.jpg', '/audio/pictures/b.jpg']);
+  images()[0].onerror();
+  assert.deepEqual(images().map(image => image.dataset.picture), ['b.jpg']);
+  assert.equal(h.listEl.querySelectorAll('.adv-diary-pictures').length, 1);
+});
+
 test('diary: search looks through the entries', async () => {
   const s = server([{ day: '2026-12-23', text: '一起看了雪' }, { day: '2026-12-21', text: '下雨了' }]), h = open(s);
   await h.view.show('');
