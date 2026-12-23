@@ -20,6 +20,7 @@ from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
+from galgame2voice.services.pictures import with_picture_note
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.utils.japanese_phonetics import has_kana
 
@@ -159,10 +160,10 @@ async def write_diary(
             raise NothingToWriteError
         day = last[0].isoformat()
         async with conn.execute(
-            f"SELECT m.role, m.content_chinese {_CHATS} AND m.created_at >= ? AND m.created_at < ? ORDER BY m.id",
+            f"SELECT m.role, m.content_chinese, m.picture {_CHATS} AND m.created_at >= ? AND m.created_at < ? ORDER BY m.id",
             (profile.id, session_id, *_day_bounds(last[0], zone)),
         ) as cursor:
-            rows = [(row[0], row[1] or "") for row in await cursor.fetchall()]
+            rows = [(row[0], with_picture_note(row[1] or "", row[2])) for row in await cursor.fetchall()]
         async with conn.execute(
             "SELECT text FROM diary_entries WHERE voice_profile_id = ? AND day < ? ORDER BY day DESC LIMIT 1", (profile.id, day)
         ) as cursor:

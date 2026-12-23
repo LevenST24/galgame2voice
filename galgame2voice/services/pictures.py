@@ -25,6 +25,15 @@ _MEDIA_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"
 _UNSENT_SECONDS = 24 * 3600
 
 
+# What the page sends for a picture shown without a word.
+PICTURE_ONLY = "（给你看一张照片）"
+
+
+def with_picture_note(text: str, picture: str | None) -> str:
+    """The line as words alone, for wherever the picture itself does not go along."""
+    return f"（这句话当时附了一张照片）{text}" if picture and text.strip() != PICTURE_ONLY else text
+
+
 def picture_folder() -> Path:
     return get_settings().audio_dir / PICTURE_DIR
 
