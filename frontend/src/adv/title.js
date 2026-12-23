@@ -1,5 +1,6 @@
 // @ts-check
 /** Home is a transparent overlay on the active session's real ADV stage. */
+import { drawAvatar } from './avatar.js';
 import { createFullScreenButton } from './full_screen.js';
 import { GEAR_ICON } from './quick_menu.js';
 import { canReplayLine } from './replay.js';
@@ -513,23 +514,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   function updateAvatar(avatar, session) {
     Promise.resolve(actions.getAvatar?.(session)).then(data => {
       if (!opened || !avatar.isConnected || !data) return;
-      const key = JSON.stringify(data);
-      if (avatar.dataset.art === key) return;
-      const { rect, layers } = data;
-      const images = layers.map(layer => {
-        const image = el('img'); image.alt = ''; image.src = layer.file;
-        const r = layer.rect || { x: 0, y: 0, width: layer.width, height: layer.height };
-        const crop = data.crop || { left: 0, top: 0 };
-        image.style.left = `${(r.x - crop.left - rect.x) / rect.width * 100}%`;
-        image.style.top = `${(r.y - crop.top - rect.y) / rect.width * 100}%`;
-        image.style.width = r.width ? `${r.width / rect.width * 100}%` : 'auto';
-        image.style.height = r.height ? `${r.height / rect.width * 100}%` : 'auto';
-        if (!r.width) { image.style.height = 'auto'; image.style.width = 'auto'; image.onload = () => { image.style.width = `${image.naturalWidth / rect.width * 100}%`; }; }
-        image.style.opacity = String(layer.opacity ?? 1);
-        image.onerror = () => { delete avatar.dataset.art; avatar.replaceChildren(); avatar.textContent = avatarInitial(session); };
-        return image;
-      });
-      avatar.dataset.art = key; avatar.textContent = ''; avatar.replaceChildren(...images);
+      drawAvatar(avatar, data, avatarInitial(session));
     }).catch(() => {});
   }
   async function preview(id) {
