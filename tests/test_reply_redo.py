@@ -2,12 +2,14 @@
 
 import json
 
+import httpx
 import pytest
 
 from galgame2voice.adapters.base import BaseLLMAdapter, TestResult
 from galgame2voice.database.session import get_db
-from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, take_back_reply
+from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, swap_reply, take_back_reply
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.utils.error_types import ConfigurationSelectionError
 
 
 def _reply(text: str) -> str:
@@ -152,3 +154,61 @@ async def test_an_edit_of_an_older_question_is_refused(chat):
     events = await chat("晚", _reply("新的"), redo_reply_id=first, redo_edited=True)
     assert events[-1]["data"]["error_code"] == "REDO_UNAVAILABLE"
     assert await chat.rows() == before
+
+
+async def _redone(chat):
+    """早 answered 早安, then answered again; returns the rows with the old and with the new reply."""
+    await chat("早", _reply("早安。"))
+    old = await chat.rows()
+    await chat("早", _reply("哈欠。"), redo_reply_id=old[-1][0])
+    return old, await chat.rows()
+
+
+async def test_the_replaced_reply_can_be_swapped_back_in_and_out(chat):
+    old, new = await _redone(chat)
+    assert await swap_reply(chat.db, "s", new[-1][0]) == old[-1][0]
+    assert await chat.rows() == old
+    assert await swap_reply(chat.db, "s", old[-1][0]) == new[-1][0]
+    assert await chat.rows() == new
+
+    # The chat goes on from the reply that is in it.
+    await swap_reply(chat.db, "s", new[-1][0])
+    await chat("然后呢", _reply("吃早饭。"))
+    said = [m.content for m in chat.model.asked if m.role == "assistant"]
+    assert any("早安" in text for text in said) and not any("哈欠" in text for text in said)
+
+
+async def test_nothing_is_swapped_once_the_chat_went_on(chat):
+    _, new = await _redone(chat)
+    await chat("然后呢", _reply("吃早饭。"))
+    before = await chat.rows()
+    for reply_id in (new[-1][0], before[-1][0]):
+        with pytest.raises(ConfigurationSelectionError):
+            await swap_reply(chat.db, "s", reply_id)
+    assert await chat.rows() == before
+
+
+async def test_an_edited_question_has_no_reply_to_go_back_to(chat):
+    await chat("早", _reply("早安。"))
+    old = await chat.rows()
+    await chat("晚安", _reply("做个好梦。"), redo_reply_id=old[-1][0], redo_edited=True)
+    before = await chat.rows()
+    with pytest.raises(ConfigurationSelectionError):
+        await swap_reply(chat.db, "s", before[-1][0])
+    assert await chat.rows() == before
+
+
+async def test_the_swap_endpoint(chat, monkeypatch):
+    from fastapi import FastAPI
+
+    from galgame2voice.routers import chat as router
+
+    old, new = await _redone(chat)
+    monkeypatch.setattr(router, "_explicit_chat_service", ChatService(db_path=chat.db))
+    app = FastAPI()
+    app.include_router(router.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        done = await client.post("/api/chat/sessions/s/swap-reply", json={"reply_id": new[-1][0]})
+        assert done.json() == {"status": "ok", "message_id": old[-1][0]}
+        gone = await client.post("/api/chat/sessions/s/swap-reply", json={"reply_id": new[-1][0]})
+        assert gone.status_code == 409

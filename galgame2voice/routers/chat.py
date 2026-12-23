@@ -21,6 +21,7 @@ from galgame2voice.services.builtin_characters import (
 )
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.chat_pipelines.reply_redo import swap_reply
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
 from galgame2voice.services.chat_backup import (
@@ -34,11 +35,13 @@ from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.crud_modules.session_search import InvalidSearchCursorError
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 
+from galgame2voice.utils.error_types import ConfigurationSelectionError
 from galgame2voice.routers.chat_schemas import (
     SESSION_ID_MAX_LENGTH,
     ChatImportRequest,
     ChatRequest,
     ChatStreamingResponse,
+    ReplySwapRequest,
     ImportedLine as ImportedLine,
     ImportedMessage as ImportedMessage,
     ImportedSession as ImportedSession,
@@ -450,6 +453,17 @@ async def fork_chat_session(
             detail=f"Session '{clean_id}' not found",
         )
     return result
+
+
+@router.post("/api/chat/sessions/{session_id}/swap-reply", summary="Bring back the reply the last one replaced")
+async def swap_chat_reply(session_id: str, req: ReplySwapRequest) -> dict[str, Any]:
+    """Undoes 「换个回答」; calling it again with the returned ID brings the newer reply back."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    try:
+        message_id = await swap_reply(get_chat_service().db_path, clean_id, req.reply_id)
+    except ConfigurationSelectionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return {"status": "ok", "message_id": message_id}
 
 
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")

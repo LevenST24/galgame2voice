@@ -8,7 +8,7 @@ export function conversationHarness({ voiceMode = false, takePendingVoice, fetch
   const session = { id: 's', title: '新对话', settings: { temperature: 0.7, voiceProfileId: 3 }, messages: [] };
   const state = { activeId: 's', global: { voiceMode, ttsPreset: 'balanced' } };
   const stream = fakeChatStream(); let deleting = false;
-  const saves = [], persisted = [], cached = [], recordings = [], blocked = [], audio = [], audioStore = new Map();
+  const saves = [], persisted = [], cached = [], recordings = [], blocked = [], audio = [], swaps = [], audioStore = new Map();
   let sequence = 0, currentVoice = null, control = null;
   const audioPlayer = {
     isPlaying: false, currentMsgId: null, paused: false,
@@ -29,9 +29,11 @@ export function conversationHarness({ voiceMode = false, takePendingVoice, fetch
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
-    fetch: stream.fetch, ...(fetchHistory ? { fetchHistory } : {}),
+    fetch: (url, options) => !url.endsWith('/swap-reply') ? stream.fetch(url, options)
+      : new Promise(resolve => swaps.push({ url, options, answer: (status, body) => resolve(Response.json(body, { status })) })),
+    ...(fetchHistory ? { fetchHistory } : {}),
   });
-  return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, audio, audioPlayer, audioStore,
+  return { conversation, session, state, stream, saves, persisted, cached, recordings, blocked, swaps, audio, audioPlayer, audioStore,
     get voice() { return currentVoice; }, set control(value) { control = value; }, setDeleting: value => { deleting = value; } };
 }
 

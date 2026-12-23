@@ -460,6 +460,11 @@ export function createTextbox(container, opts = {}) {
     recallEl.textContent = text && speaker ? `${speaker}：${text}` : text;
   }
 
+  function recallLast() {
+    const last = opts.getLastLine?.();
+    setRecall(last?.line, last?.speaker);
+  }
+
   function updateSpeakerUI() {
     const { mode, name } = inputHeld ? { mode: 'player', name: '' } : currentSpeaker;
     recallEl.classList.toggle('is-hidden', mode !== 'player' || !recallEl.textContent);
@@ -818,8 +823,7 @@ export function createTextbox(container, opts = {}) {
     clearError();
     clearDemoEnd();
 
-    const last = opts.getLastLine?.();
-    setRecall(last?.line, last?.speaker);
+    recallLast();
     setSpeaker({ name: '', mode: 'player' });
 
     speechViewEl.classList.add('is-hidden');

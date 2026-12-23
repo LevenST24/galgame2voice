@@ -148,3 +148,50 @@ test('the log opens the last question for editing in place', () => {
   assert.equal(closed, 1);
   log.destroy?.();
 });
+
+test('换回上一个 brings the replaced reply back, and can be undone too', async () => {
+  const app = answered();
+  assert.equal(app.conversation.canSwap(app.reply), false);
+  app.conversation.redo(app.reply);
+  await app.stream.requests[0].onEnd('去吃寿司', { message_id: 3 });
+  const newer = app.session.messages[1];
+  assert.equal(app.conversation.canSwap(newer), true);
+
+  const swapping = app.conversation.swap(newer);
+  const request = app.swaps[0];
+  assert.equal(request.url, '/api/chat/sessions/s/swap-reply');
+  assert.deepEqual(JSON.parse(request.options.body), { reply_id: 3 });
+  request.answer(200, { message_id: 2 });
+  assert.equal(await swapping, app.reply);
+  assert.deepEqual(app.session.messages, [app.question, app.reply]);
+  assert.equal(app.conversation.canSwap(app.reply), true);
+});
+
+test('a reply that can no longer be swapped stays, with a notice', async () => {
+  const app = answered();
+  app.conversation.redo(app.reply);
+  await app.stream.requests[0].onEnd('去吃寿司', { message_id: 3 });
+  const newer = app.session.messages[1];
+  const swapping = app.conversation.swap(newer);
+  app.swaps[0].answer(409, {});
+  assert.equal(await swapping, null);
+  assert.equal(app.session.messages[1], newer);
+  assert.match(app.blocked[0], /现在这条还在/);
+});
+
+test('the log closes and shows the reply that came back', async () => {
+  const doc = fakeDocument(), root = doc.createElement('div');
+  doc.body.appendChild(root);
+  const messages = [{ id: 'm_1', role: 'user', content: '一' }, { id: 'm_2', role: 'assistant', content: '甲' }];
+  const calls = [];
+  const log = createBacklog(root, {
+    getSession: () => ({ id: 's', messages }), getSettings: () => ({}), getCharacter: () => ({ name: '角色' }),
+    onClose: () => calls.push('close'), onJumpSession: id => calls.push(id),
+    controller: { canSwap: msg => msg === messages[1], swap: async msg => { calls.push(msg.id); return messages[1]; } },
+  });
+  const buttons = [...log.element.querySelectorAll('.adv-log-fork')].filter(b => b.textContent === '换回上一个');
+  assert.equal(buttons.length, 1);
+  await buttons[0].onclick({ stopPropagation() {} });
+  assert.deepEqual(calls, ['m_2', 'close', 's']);
+  log.destroy();
+});

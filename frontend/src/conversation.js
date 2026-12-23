@@ -72,6 +72,9 @@ export function createConversation({
   fetchHistory = fetchSessionHistoryPage,
 }) {
   const listeners = new Map();
+  /** The reply that the last one replaced, by the last one's server id, for 「换回上一个」. */
+  const replacedReplies = new Map();
+  let swapping = false;
   /** Edits that got no reply, by the message they were for, so the words are not lost. */
   const unsentEdits = new WeakMap();
   let busy = false;
@@ -443,6 +446,8 @@ export function createConversation({
       if (origin && stored) {
         origin.messages.push(message);
         origin.updatedAt = Date.now();
+        const newId = extractServerId(message);
+        if (redoOf && !editOf && newId !== null) replacedReplies.set(newId, redoOf);
       }
       // Deleted on another device or tab: this question can never be answered here, so take it back.
       /** @type {string | null} The player's question, to put back in the input box. */
@@ -540,6 +545,45 @@ export function createConversation({
     return send(question.content, null, { retryOf: question, redoOf: message });
   }
 
+  /** The last reply took the place of another one, which can come back. */
+  function canSwap(message) {
+    return canRedo(message) && replacedReplies.has(extractServerId(message));
+  }
+
+  /**
+   * Puts the replaced reply back; the one it changes places with can be swapped in again.
+   * @returns {Promise<any | null>} the reply now in the chat, or null
+   */
+  async function swap(message) {
+    if (!canSwap(message) || swapping) return null;
+    if (isBusy()) {
+      onBlocked?.('当前回复完成后即可换回。');
+      return null;
+    }
+    const session = getActive(), id = extractServerId(message), previous = replacedReplies.get(id);
+    swapping = true;
+    try {
+      const res = await fetchRequest(`/api/chat/sessions/${encodeURIComponent(session.id)}/swap-reply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply_id: id }),
+      });
+      if (!res.ok) throw new Error(res.status === 409 ? '那条回答已经找不到了，现在这条还在。' : '');
+      const previousId = (await res.json()).message_id;
+      replacedReplies.delete(id);
+      replacedReplies.set(previousId, message);
+      const index = session.messages.findIndex(m => extractServerId(m) === id && m.role === 'assistant');
+      if (index === -1) return null;
+      session.messages[index] = previous;
+      session.updatedAt = Date.now();
+      saveState();
+      return previous;
+    } catch (error) {
+      onBlocked?.(/** @type {Error} */ (error).message || '没有换回来，请检查服务后再试。');
+      return null;
+    } finally {
+      swapping = false;
+    }
+  }
+
   /** The player's last message: answered by a reply that can be redone, or left without one. */
   function canEdit(message) {
     if (message?.role !== 'user') return false;
@@ -561,7 +605,7 @@ export function createConversation({
   }
 
   return {
-    on, send, stop, retry, canRetry, redo, canRedo, edit, canEdit, prepare,
+    on, send, stop, retry, canRetry, redo, canRedo, swap, canSwap, edit, canEdit, prepare,
     /** What to start an edit from: the last try that got no reply, or the message itself. */
     editText: message => unsentEdits.get(message) ?? message.content,
     get busy() { return isBusy(); },

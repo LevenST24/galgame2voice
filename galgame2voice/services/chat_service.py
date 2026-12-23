@@ -64,7 +64,12 @@ from galgame2voice.services.chat_pipelines.stream_coordinator import SseKeepAliv
 from galgame2voice.services.chat_pipelines.stream_turn_store import TurnReplyStore
 from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.reply_contract import extract_reply_notes
-from galgame2voice.services.chat_pipelines.reply_redo import TakenBack, put_back_reply, take_back_reply
+from galgame2voice.services.chat_pipelines.reply_redo import (
+    TakenBack,
+    keep_replaced_reply,
+    put_back_reply,
+    take_back_reply,
+)
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
 from galgame2voice.utils.audio_concat import concat_wav_files
@@ -614,7 +619,9 @@ class ChatService:
                         session_id=session_id,
                         user_message_id=getattr(user_msg, "id", None),
                     ).withdraw_user_message()
-            if replaced and (coordinator is None or not coordinator.persisted_assistant):
+            if replaced and coordinator is not None and coordinator.persisted_assistant:
+                keep_replaced_reply(self.db_path, session_id, replaced)
+            elif replaced:
                 with CancelScope(shield=True):
                     await put_back_reply(self.db_path, session_id, replaced)
 
