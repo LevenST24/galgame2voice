@@ -8,6 +8,10 @@ from test_settings_navigation_browser import SCRIPT as NAVIGATION_SCRIPT
 
 SCRIPT = NAVIGATION_SCRIPT.split("const state={};")[0] + """
 const state={left:0,right:innerWidth,viewport:innerWidth,overflow:0};
+const textOpacity=()=>{
+  const el=document.querySelector('.adv-layer-textbox');el.style.transition='none';
+  return Number(getComputedStyle(el).opacity);
+};
 try {
   await wait(); await wait();
   // Let home finish fading in, then leave it and open the drawer in one task:
@@ -17,9 +21,11 @@ try {
   const rect=drawer.getBoundingClientRect();
   state.drawerVisible=rect.width>0 && rect.left>=0 && rect.right<=innerWidth;
   state.drawerWidth=rect.width;
+  state.textWithDrawer=textOpacity();
   state.labels=[...document.querySelectorAll('.adv-qm-text')].map(el=>el.textContent);
   click('.adv-drawer > button'); await wait();
   state.drawerClosed=!document.querySelector('.adv-drawer');
+  state.textAfterDrawer=textOpacity();
   click('.adv-qm-btn-config'); await wait();
   state.settingsOpen=!document.getElementById('globalModal').classList.contains('hidden');
   state.overflow=document.documentElement.scrollWidth-innerWidth;
@@ -38,6 +44,8 @@ def test_conversation_drawer_and_settings_are_reachable(tmp_path, width, height,
     state = render_engine_case(tmp_path, width, height, SCRIPT, 7000, browser_args)
     assert "error" not in state, state["error"]  # pytest truncates the whole state in CI logs
     assert state["drawerVisible"] and state["drawerClosed"] and state["settingsOpen"], state
+    # The background panel stays in the page while closed and must not keep the line hidden.
+    assert (state["textWithDrawer"], state["textAfterDrawer"]) == (0, 1), state
     assert state["overflow"] == 0
     assert {"自动", "快进", "记录", "重播", "隐藏", "设置"}.issubset(state["labels"])
     if width > 620:
