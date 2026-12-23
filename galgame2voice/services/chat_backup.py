@@ -835,7 +835,7 @@ async def export_chat_backup() -> dict[str, Any]:
                 sessions[row["id"]] = session_entry
             count = size = 0
             async with conn.execute(
-                "SELECT m.id, m.session_id, m.role, m.content_chinese, m.content_japanese, m.created_at, m.lines_json "
+                "SELECT m.id, m.session_id, m.role, m.content_chinese, m.content_japanese, m.created_at, m.lines_json, m.picture "
                 "FROM messages m JOIN sessions s ON s.id = m.session_id ORDER BY m.id LIMIT ?", (MAX_MESSAGES + 1,)
             ) as cursor:
                 async for row in cursor:
@@ -871,7 +871,7 @@ async def export_chat_backup() -> dict[str, Any]:
                     messages.append({
                         "id": f"m_{row['id']}", "role": row["role"], "content": content,
                         "japanese": japanese, "ts": _timestamp(row["created_at"]),
-                        "lines": lines,
+                        "lines": lines, **({"picture": row["picture"]} if row["picture"] else {}),
                     })
             companion = await _export_companion_snapshot(conn, messages_size=size)
             return {

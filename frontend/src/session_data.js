@@ -27,6 +27,7 @@
  * @property {string} content
  * @property {number} ts
  * @property {string} [japanese]
+ * @property {string} [picture]
  * @property {boolean} [noVoice]
  * @property {boolean} [failed]
  * @property {DialogueLine[]} [lines]
@@ -352,6 +353,7 @@ export function portableSnapshot(snapshot) {
           const result = { id: message.id, role: message.role, content: message.content, ts: message.ts };
           if (typeof message.japanese === 'string') result.japanese = message.japanese;
           if (message.noVoice) result.noVoice = true;
+          if (typeof message.picture === 'string') result.picture = message.picture;
           if (Array.isArray(message.lines)) {
             result.lines = message.lines.map(line => ({
               index: line.index,

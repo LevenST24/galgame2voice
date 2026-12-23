@@ -186,3 +186,26 @@ async def test_upload_and_send_checks(folder):
         for name in ("0" * 32 + ".jpg", "../../secret.jpg"):
             sent = await client.post("/api/chat/stream", json={"prompt": "看", "session_id": "s", "picture": name})
             assert sent.status_code == 422
+
+
+async def test_a_backup_names_the_picture_and_brings_it_back(chat, folder, monkeypatch):
+    monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(chat.db))
+    name = pictures.save_picture(JPEG)
+    await chat("看，海", picture=name)
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
+        backup = (await client.get("/api/chat/export")).json()
+        messages = next(s for s in backup["sessions"] if s["id"] == "s")["messages"]
+        assert [message.get("picture") for message in messages] == [name, None]
+
+        async def restore(new_id):
+            body = {"sessions": [{"id": new_id, "title": "海边", "messages": messages}]}
+            response = await client.post("/api/chat/import", json=body)
+            assert response.status_code == 200, response.text
+            async with get_db(chat.db) as conn:
+                rows = await (await conn.execute("SELECT picture FROM messages WHERE session_id = ? ORDER BY id", (new_id,))).fetchall()
+            return response.json().get("restored_pictures"), [row[0] for row in rows]
+
+        assert await restore("s_import_a") == (1, [name, ""])
+        (folder / name).unlink()
+        assert await restore("s_import_b") == (None, ["", ""])

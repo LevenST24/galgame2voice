@@ -223,6 +223,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     restored_sessions: list[dict[str, Any]] = []
     message_ids: dict[str, list[int]] = {}
     restored_stars = 0
+    names = {message.picture for session in req.sessions for message in session.messages if message.picture}
+    pictures = await asyncio.to_thread(lambda: {name for name in names if picture_path(name) is not None})
     async with get_db() as conn, immediate_transaction(conn):
         profile_rows = list(await (await conn.execute("SELECT * FROM voice_profiles")).fetchall())
         existing_keys = {identity_key(str(row["name"] or "")) for row in profile_rows}
@@ -281,9 +283,10 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
                  import_timestamp(session.created_at), import_timestamp(session.updated_at)),
             )
             await conn.executemany(
-                "INSERT INTO messages (session_id, role, content_chinese, content_japanese, created_at, lines_json) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO messages (session_id, role, content_chinese, content_japanese, created_at, lines_json, picture) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(session.id, message.role, message.content, message.japanese, import_timestamp(message.ts),
-                  json.dumps([line.to_persisted_dict() for line in message.lines], ensure_ascii=False) if message.lines is not None else None)
+                  json.dumps([line.to_persisted_dict() for line in message.lines], ensure_ascii=False) if message.lines is not None else None,
+                  message.picture if message.picture in pictures else "")
                  for message in session.messages],
             )
             # The browser swaps the other database's message ids in its copy for these, in order.
@@ -311,6 +314,8 @@ async def import_chat_sessions(req: ChatImportRequest) -> dict[str, Any]:
     }
     if restored_stars:
         response["restored_stars"] = restored_stars
+    if pictures:
+        response["restored_pictures"] = len(pictures)
     if companion_result is not None:
         response["restored_memories"] = companion_result["restored_memories"]
         response["restored_affection"] = companion_result["restored_affection"]
