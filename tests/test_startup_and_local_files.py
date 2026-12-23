@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import closing
-import gzip
 import logging
 import os
 import sqlite3
