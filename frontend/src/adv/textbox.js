@@ -236,12 +236,19 @@ export function createTextbox(container, opts = {}) {
     return Boolean(opts.isOverlayOpen?.());
   }
 
+  // An input that is hidden cannot hold focus. It would fall to the page body, where the stage's
+  // shortcuts never see a key.
+  function focusStage() {
+    /** @type {HTMLElement | null | undefined} */ (rootEl.closest?.('.adv-stage'))?.focus({ preventScroll: true });
+  }
+
   const origTextareaFocus = textareaEl.focus;
   if (typeof origTextareaFocus === 'function') {
     textareaEl.focus = function (...args) {
       if (isOverlayBlocked()) {
         return;
       }
+      if (inputWrapEl.classList.contains('is-hidden')) return focusStage();
       return origTextareaFocus.apply(this, args);
     };
   }
@@ -954,9 +961,11 @@ export function createTextbox(container, opts = {}) {
       errorActionsEl.appendChild(btn);
     }
 
+    const hadFocus = inputWrapEl.contains(document.activeElement);
     speechViewEl.classList.add('is-hidden');
     inputWrapEl.classList.add('is-hidden');
     errorWrapEl.classList.remove('is-hidden');
+    if (hadFocus) focusStage();
   }
 
   function clearError() {
