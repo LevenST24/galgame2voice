@@ -233,6 +233,13 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
   grid-template-columns: 208px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
+/* The stage grows with the window; keep settings readable next to it on large screens. */
+@media (min-width: 1600px) and (min-height: 900px) {
+  #globalModal > .modal-lg { zoom: 1.2; height: min(800px, 75vh); height: min(800px, 75dvh); }
+}
+@media (min-width: 2300px) and (min-height: 1200px) {
+  #globalModal > .modal-lg { zoom: 1.5; height: min(800px, 60vh); height: min(800px, 60dvh); }
+}
 .modal-lg > .modal-head, .modal-lg > .modal-foot { grid-column: 1 / -1; }
 .modal-lg .modal-body { scrollbar-gutter: stable; }
 
