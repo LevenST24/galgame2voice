@@ -929,9 +929,10 @@ class CharacterManager:
         manifest: Any,
         defaults: dict[str, Any],
         is_default_val: int,
+        old_id: int | None = None,
     ) -> int:
         """Inserts a new voice_profile record from character package manifest and defaults."""
-        from galgame2voice.database.crud_modules.voice_profiles import create_voice_profile
+        from galgame2voice.database.crud_modules.voice_profiles import create_voice_profile, reclaim_deleted_profile
         from galgame2voice.database.models import VoiceProfileCreate
 
         created = await create_voice_profile(conn, VoiceProfileCreate(
@@ -941,34 +942,32 @@ class CharacterManager:
             # The reference clip may be Chinese or English; the voiced lines are Japanese.
             prompt_lang=defaults["prompt_lang"], text_lang="ja",
             system_prompt=defaults["system_prompt"], is_default=bool(is_default_val),
-        ))
+        ), profile_id=old_id)
+        if old_id is not None:
+            await reclaim_deleted_profile(conn, old_id)
         await conn.execute("UPDATE voice_profiles SET package_id = ? WHERE id = ?;", (manifest.id, created.id))
         return created.id
 
     @staticmethod
-    async def _adopt_deleted_profile_data(
-        conn: aiosqlite.Connection, pkg: CharacterPackage, new_id: int,
-    ) -> None:
-        """A pack moved back from data/deleted_characters gets its memories and affection back.
+    async def _old_profile_id(conn: aiosqlite.Connection, pkg: CharacterPackage, char_name: str) -> int | None:
+        """The id this character had before it was deleted, if it is free.
 
-        Deleting a pack voice keeps both under the old profile id and leaves that id in the
-        moved folder, so putting the folder back and rescanning picks up where the player left.
+        Deleting keeps the memories, affection and diary under that id. Coming back with it, whether
+        the folder is moved back from data/deleted_characters or the pack is imported anew, picks up
+        where the player left.
         """
-        marker = pkg.folder_path / DELETED_PROFILE_ID_FILE
+        from galgame2voice.database.crud_modules.voice_profiles import find_deleted_profile_id
+
         try:
-            old_id = int(marker.read_text(encoding="utf-8").strip())
+            old_id = int((pkg.folder_path / DELETED_PROFILE_ID_FILE).read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
-            return
-        cur = await conn.execute("SELECT 1 FROM voice_profiles WHERE id = ?;", (old_id,))
-        if old_id != new_id and await cur.fetchone() is None:
-            for table in ("user_memories", "character_affection"):
-                await conn.execute(
-                    f"UPDATE {table} SET character_id = ? WHERE character_id = ?;", (new_id, old_id)
-                )
-        try:
-            marker.unlink()
-        except OSError:
-            pass
+            return await find_deleted_profile_id(conn, char_name)
+        # A folder from another computer names an id that was someone else's here.
+        taken = await (await conn.execute(
+            "SELECT 1 FROM voice_profiles WHERE id = ? UNION SELECT 1 FROM deleted_profiles WHERE profile_id = ? AND name != ?;",
+            (old_id, old_id, char_name),
+        )).fetchone()
+        return None if taken or old_id <= 0 else old_id
 
     async def sync_with_db(self, conn: aiosqlite.Connection) -> int:
         """
@@ -1049,8 +1048,12 @@ class CharacterManager:
                         is_default_val = 1
                         has_default = True
 
-                    new_id = await self._insert_new_profile(conn, char_name, manifest, defaults, is_default_val)
-                    await self._adopt_deleted_profile_data(conn, pkg, new_id)
+                    old_id = await self._old_profile_id(conn, pkg, char_name)
+                    await self._insert_new_profile(conn, char_name, manifest, defaults, is_default_val, old_id)
+                    try:
+                        (pkg.folder_path / DELETED_PROFILE_ID_FILE).unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     existing_count += 1
                     synced_count += 1
 

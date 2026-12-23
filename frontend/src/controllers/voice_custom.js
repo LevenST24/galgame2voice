@@ -349,7 +349,7 @@ export function createVoiceCustom(shared, catalog) {
       showToast('内置角色不能删除', 'info');
       return;
     }
-    if (!window.confirm(`确定删除音色「${p ? p.name : id}」？自定义音色删除后不能恢复；角色包自带的音色会连同它的文件夹一起移到备份文件夹。`)) return;
+    if (!window.confirm(`确定删除音色「${p ? p.name : id}」？自定义音色删除后不能恢复；角色包自带的音色会连同它的文件夹一起移到备份文件夹，和这个角色的记忆、好感、日记会留着，以后重新导入同一个角色包就能接上。`)) return;
     isDeletingVoice = true;
     syncVoiceDeleteButton();
     try {

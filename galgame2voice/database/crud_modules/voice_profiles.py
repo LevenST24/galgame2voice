@@ -33,6 +33,8 @@ __all__ = [
     "update_voice_profile",
     "set_active_voice_profile",
     "delete_voice_profile",
+    "find_deleted_profile_id",
+    "reclaim_deleted_profile",
 ]
 
 
@@ -134,8 +136,10 @@ async def get_active_voice_profile(conn: aiosqlite.Connection) -> VoiceProfileRe
     return None
 
 
-async def create_voice_profile(conn: aiosqlite.Connection, profile: VoiceProfileCreate) -> VoiceProfileResponse:
-    """Inserts a new voice profile record into the database."""
+async def create_voice_profile(
+    conn: aiosqlite.Connection, profile: VoiceProfileCreate, *, profile_id: int | None = None
+) -> VoiceProfileResponse:
+    """Inserts a new voice profile record; ``profile_id`` is the free id of a deleted character that comes back."""
     conn.row_factory = aiosqlite.Row
     async with immediate_transaction(conn):
         if profile.is_default:
@@ -143,11 +147,11 @@ async def create_voice_profile(conn: aiosqlite.Connection, profile: VoiceProfile
 
         cursor = await conn.execute("""
             INSERT INTO voice_profiles (
-                name, description, gpt_weights_path, sovits_weights_path,
+                id, name, description, gpt_weights_path, sovits_weights_path,
                 ref_audio_path, prompt_text, prompt_lang, text_lang, system_prompt, is_default
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
-            profile.name, profile.description, profile.gpt_weights_path,
+            profile_id, profile.name, profile.description, profile.gpt_weights_path,
             profile.sovits_weights_path, profile.ref_audio_path,
             profile.prompt_text, profile.prompt_lang, profile.text_lang,
             profile.system_prompt, 1 if profile.is_default else 0
@@ -158,6 +162,27 @@ async def create_voice_profile(conn: aiosqlite.Connection, profile: VoiceProfile
     if res is None:
         raise RuntimeError(f"Failed to retrieve created voice profile {new_id}")
     return res
+
+
+async def find_deleted_profile_id(conn: aiosqlite.Connection, name: str) -> int | None:
+    """The id the latest deleted character of this name had, unless something else has it now."""
+    row = await (await conn.execute(
+        "SELECT MAX(profile_id) FROM deleted_profiles WHERE name = ? AND profile_id NOT IN (SELECT id FROM voice_profiles);",
+        (name,),
+    )).fetchone()
+    return row[0] if row else None
+
+
+async def reclaim_deleted_profile(conn: aiosqlite.Connection, profile_id: int) -> None:
+    """Gives a character that is back under its old id the chats it had, except those moved to another one."""
+    await conn.execute(
+        "UPDATE sessions SET voice_profile_id = ?1, settings_json = "
+        "CASE WHEN json_valid(settings_json) THEN json_set(settings_json, '$.voiceProfileId', ?1) ELSE settings_json END "
+        "WHERE voice_profile_id IS NULL AND id IN "
+        "(SELECT value FROM deleted_profiles, json_each(session_ids) WHERE profile_id = ?1);",
+        (profile_id,),
+    )
+    await conn.execute("DELETE FROM deleted_profiles WHERE profile_id = ?;", (profile_id,))
 
 
 async def update_voice_profile(conn: aiosqlite.Connection, profile_id: int, updates: VoiceProfileUpdate) -> VoiceProfileResponse | None:
@@ -235,9 +260,15 @@ async def delete_voice_profile(conn: aiosqlite.Connection, profile_id: int) -> b
     """Deletes a voice profile record and atomically unbinds sessions and active settings.
 
     Unbinding leaves each session's updated_at alone, so deleting a voice does not
-    move its old chats to the top of the recents.
+    move its old chats to the top of the recents. The name and the chats are noted, so that the
+    character finds its memories, diary and chats when it is imported again.
     """
     async with immediate_transaction(conn):
+        await conn.execute(
+            "INSERT OR REPLACE INTO deleted_profiles (profile_id, name, session_ids) SELECT id, name, "
+            "(SELECT json_group_array(s.id) FROM sessions s WHERE s.voice_profile_id = v.id) FROM voice_profiles v WHERE id = ?;",
+            (profile_id,),
+        )
         cursor = await conn.execute("DELETE FROM voice_profiles WHERE id = ?;", (profile_id,))
         if not cursor.rowcount:
             return False

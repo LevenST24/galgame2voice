@@ -80,6 +80,7 @@ CREATE TABLE voice_profiles (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE deleted_profiles (profile_id INTEGER PRIMARY KEY, name TEXT NOT NULL, session_ids TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     voice_profile_id INTEGER DEFAULT NULL,

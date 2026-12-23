@@ -526,6 +526,14 @@ async def run_schema_migrations(
             PRIMARY KEY (message_id, line_index)
         );
     """)
+    # Characters that were deleted, and the chats they had: importing one again gives it its old id back.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS deleted_profiles (
+            profile_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            session_ids TEXT NOT NULL DEFAULT '[]'
+        );
+    """)
     # What the characters wrote about a day of chatting. Kept when the chats are deleted.
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS diary_entries (
