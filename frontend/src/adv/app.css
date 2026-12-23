@@ -79,7 +79,6 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   background: linear-gradient(90deg, rgba(6, 8, 14, .94), rgba(6, 8, 14, .86)); color: #fff;
   pointer-events: auto; user-select: text;
 }
-.adv-log-overlay :is(button, input):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .adv-log-header, .adv-log-tools, .adv-log-list { width: min(calc(1280*var(--u)), calc(100% - 48px)); }
 .adv-log-header {
   display: flex; justify-content: space-between; align-items: center;
@@ -157,15 +156,21 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   .adv-app-tools { top: 6px; left: 6px; }
   .adv-app-tools button { padding: 8px 10px; font-size: 14px; }
   .adv-stage-notice { top: 48px; max-width: calc(100% - 16px); }
-  .adv-choices { bottom: 176px; width: calc(100% - 32px); gap: 8px; }
+  .adv-choices { bottom: 212px; width: calc(100% - 32px); gap: 8px; }
   .adv-choice-btn { padding: 11px 16px; border-radius: 12px; font-size: 15px; }
   .adv-choice-tools button { padding: 9px 18px; font-size: 14px; }
   .adv-band { height: 250px; }
   .adv-face-slot { display: none; }
   .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-text-column { top: auto; bottom: 68px; left: 28px; width: calc(100% - 48px); }
   .adv-text-column::before { left: -14px; }
-  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-name-plate { top: auto; bottom: calc(72px + 136 * var(--t)); left: 28px; width: calc(100% - 48px); }
+  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-name-plate { top: auto; bottom: var(--name-y, calc(72px + 136 * var(--t))); left: 28px; width: calc(100% - 48px); }
   .adv-textbox-root:has(.adv-error-wrap:not(.is-hidden), .adv-demo-end:not(.is-hidden)) .adv-name-plate { display: none; }
+  /* The reply box gets the full width, its buttons a finger-sized row of their own below. */
+  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) { --name-y: 178px; --pic-y: 100px; }
+  .adv-player-input-wrap { flex-wrap: wrap; gap: 8px; }
+  .adv-player-textarea { flex-basis: 100%; }
+  .adv-player-controls { margin-left: auto; }
+  .adv-player-controls button { width: 40px; height: 40px; }
   .adv-error-wrap { flex-wrap: wrap; }
   .adv-click-glyph { top: auto; bottom: 48px; left: auto; right: 14px; }
   .adv-voice-display { top: auto; bottom: 46px; left: auto; right: 44px; width: auto; }
