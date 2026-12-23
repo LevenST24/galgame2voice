@@ -73,7 +73,11 @@ async def _last_said_at(conn: aiosqlite.Connection, session_id: str, user_prompt
 
 async def is_back_after_break(conn: aiosqlite.Connection, session_id: str, user_prompt: str) -> bool:
     """Whether the player speaks now for the first time in hours."""
-    last = await _last_said_at(conn, session_id, user_prompt)
+    return is_hours_ago(await _last_said_at(conn, session_id, user_prompt))
+
+
+def is_hours_ago(last: datetime | None) -> bool:
+    """Whether ``last`` lies a break behind now that is worth mentioning."""
     return last is not None and datetime.now(timezone.utc) - last >= _SHORT_BREAK
 
 
