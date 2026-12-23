@@ -374,12 +374,11 @@ pre code{background:none;padding:0;font-size:inherit;color:inherit}
 @media (max-width:900px){
   .flow{grid-template-columns:1fr 1fr}
   .step:nth-child(2)::after{display:none}
-  .json{grid-template-columns:1fr}
+  .json{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:560px){
-  .flow{grid-template-columns:1fr;gap:26px}
-  .step::after{display:block!important;right:auto;left:50%;top:auto;bottom:-20px;margin-left:-8px;transform:rotate(135deg)}
-  .step:last-child::after{display:none!important}
+  .flow{grid-template-columns:1fr;gap:36px}
+  .step:not(:last-child)::after{display:block;right:auto;left:50%;top:auto;bottom:-24px;width:14px;height:14px;margin-left:-7px;transform:rotate(135deg)}
 }
 
 /* install */
@@ -403,7 +402,7 @@ pre code{background:none;padding:0;font-size:inherit;color:inherit}
 .copy{position:absolute;top:12px;right:12px;height:30px;padding:0 12px;border-radius:999px;border:1.5px solid rgba(255,255,255,.4);color:#fff;font-size:12.5px}
 .copy:hover{border-color:#fff}
 .panel .tip{font-size:14px;color:var(--muted);margin-top:16px;line-height:1.75}
-@media (max-width:900px){.start{grid-template-columns:1fr}}
+@media (max-width:900px){.start{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:420px){.tab{padding:0 11px;font-size:13.5px}}
 
 /* faq */
@@ -428,6 +427,32 @@ footer{background:var(--sakura);color:#fff;padding:56px 0 40px;border-top:2px so
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);opacity:0;pointer-events:none;z-index:60;
   background:var(--ink);color:#fff;font-size:14px;padding:10px 18px;border-radius:999px;transition:all .35s var(--ease)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* phones */
+@media (max-width:620px){
+  .hero{padding:236px 0 56px}
+  .band{padding:68px 0}
+  .cards,.flow,.start{margin-top:36px}
+  .faq{margin-top:32px}
+  .qb{height:34px;padding:0 13px}
+  .ch-btn{min-height:42px}
+  .ch-link{height:38px}
+  .slog li button{width:36px;height:36px}
+  .d-emo{grid-template-columns:88px minmax(0,1fr);gap:10px;padding:0 12px}
+  .face{width:88px;height:88px}
+  .emolist span,.emolist button{height:32px}
+  .tlink{padding:6px 0 2px}
+  .cmd pre{padding:52px 16px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .copy{height:34px;top:10px;right:10px}
+  .foot nav a{padding:6px 0}
+}
+@media (max-width:620px) and (max-height:700px){.hero{padding-top:262px}}
+@media (max-width:360px){.stage .qb{padding:0 10px}}
+/* phones held sideways: leave room above the title for the speech bubble */
+@media (min-width:621px) and (max-height:480px){
+  .hero{padding:226px 0 56px}
+  h1.title{font-size:min(11.2vw,80px)}
+}
 
 .paused *{animation-play-state:paused!important}
 @media (prefers-reduced-motion:reduce){
@@ -942,9 +967,10 @@ python scripts/run_server.py</code></pre>
     const bw = sayBox.offsetWidth, bh = sayBox.offsetHeight;
     let left = orbC.x - bw / 2;
     left = Math.max(12, Math.min(hr.width - bw - 12, left));
-    // on narrow screens there is no room above the title, so the bubble hangs below it
-    const below = hr.width < 620;
-    const top = below ? orbC.y + orbC.r + 20 : Math.max(76, orbC.y - orbC.r - bh - 22);
+    // the bubble sits above the title, and hangs below it only when it would run into the nav bar
+    const above = orbC.y - orbC.r - bh - 22;
+    const below = above < 48;
+    const top = below ? orbC.y + orbC.r + 20 : Math.max(72, above);
     sayBox.classList.toggle('below', below);
     sayBox.style.left = left + 'px'; sayBox.style.top = top + 'px';
     sayBox.style.setProperty('--tx', Math.max(24, Math.min(bw - 24, orbC.x - left)) + 'px');
@@ -957,6 +983,8 @@ python scripts/run_server.py</code></pre>
     sayEmo.textContent = EMO[s.e][0]; sayEmo.style.setProperty('--c', css(EMO[s.e][1]));
     sayZh.textContent = s.zh; sayHint.hidden = sound;
     orb.classList.remove('invite');
+    // size the bubble for the whole line first, so it does not grow over the title while the text types out
+    sayJa.style.minHeight = ''; sayJa.textContent = s.ja; sayJa.style.minHeight = sayJa.offsetHeight + 'px';
     measure(); placeSay();
     sayBox.classList.add('on');
     const chars = [...s.ja]; let shown = 0; sayJa.textContent = '';
