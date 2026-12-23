@@ -1,9 +1,11 @@
 // @ts-check
 import { requestJson } from './api.js';
+import { packPictures } from './chat_pictures.js';
 import { splitGraphemes } from './adv/graphemes.js';
 import { normalizeSnapshot, portableSnapshot } from './session_data.js';
 import { buildLocalBackupSnapshot, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL, GREETING, LEGACY_GREETINGS, uid } from './store.js';
 
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const normalize = data => portableSnapshot(normalizeSnapshot(data, DEFAULT_SESSION_SETTINGS, DEFAULT_GLOBAL));
 
 /**
@@ -123,10 +125,10 @@ export function mergeChatBackup(serverData, localData) {
     ...(companion ? { companion } : {}),
     ...(Array.isArray(serverData.savedLines) ? { savedLines: serverData.savedLines } : {}) };
   const content = JSON.stringify(data);
-  if (new Blob([content]).size > 20 * 1024 * 1024) {
+  if (new Blob([content]).size > MAX_FILE_BYTES) {
     throw new Error('完整备份超过 20 MB 的导入上限，请关闭程序后备份整个数据目录（data 文件夹），并单独导出浏览器记录。');
   }
-  return { content, count: server.sessions.length, browserCopies };
+  return { data, content, count: server.sessions.length, browserCopies };
 }
 
 /**
@@ -134,5 +136,7 @@ export function mergeChatBackup(serverData, localData) {
  */
 export async function exportCompleteChatBackup(profiles = []) {
   const server = await requestJson('/api/chat/export', {}, { timeoutMs: 60000 });
-  return mergeChatBackup(server, buildLocalBackupSnapshot(profiles));
+  const { data, content, ...result } = mergeChatBackup(server, buildLocalBackupSnapshot(profiles));
+  const { pictures, leftOut } = await packPictures(data, MAX_FILE_BYTES - new Blob([content]).size - 20);
+  return { ...result, picturesLeftOut: leftOut, content: Object.keys(pictures).length ? JSON.stringify({ ...data, pictures }) : content };
 }

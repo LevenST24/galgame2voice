@@ -2,6 +2,7 @@
 import { requestJson } from '../api.js';
 import { showToast } from '../ui.js';
 import { exportCompleteChatBackup, extractCompanionBackup, extractStarredLines } from '../chat_backup.js';
+import { restorePictures } from '../chat_pictures.js';
 import { forgetDeletedSessions, reserveSessionImport } from '../session_api.js';
 import { exportSessionData, prepareSessionImport, applySessionImport, getStorageStatus,
   onStorageStatus, getDamagedSessionData, resumeLocalSaving, storageChangedByAnotherPage, isStarterGreeting } from '../store.js';
@@ -20,7 +21,7 @@ export function backupFileStamp(now = new Date()) {
 
 /**
  * Formats an optional Chinese summary suffix when backend import restored companion data.
- * @param {{ restored_memories?: unknown, restored_affection?: unknown, restored_stars?: unknown, restored_diary?: unknown } | null | undefined} response
+ * @param {{ restored_memories?: unknown, restored_affection?: unknown, restored_stars?: unknown, restored_diary?: unknown, restored_pictures?: unknown } | null | undefined} response
  * @returns {string}
  */
 export function formatCompanionRestoreSuffix(response) {
@@ -31,6 +32,7 @@ export function formatCompanionRestoreSuffix(response) {
     ...part(response?.restored_affection, '项好感进度'),
     ...part(response?.restored_stars, '句收藏的台词'),
     ...part(response?.restored_diary, '篇日记'),
+    ...part(response?.restored_pictures, '张照片'),
   ];
   const last = parts.pop();
   if (!last) return '';
@@ -92,7 +94,8 @@ export function initSessionBackup({
       const result = await exportCompleteChatBackup(getVoiceProfiles());
       download(result.content, `galgame2voice-chat-${date()}.json`);
       const note = result.browserCopies ? ' 尚未同步的文字另存为「浏览器副本」。' : '';
-      showToast(`已导出 ${result.count} 个会话。${note}${isBusy() ? '请在当前回复结束后再导出一次，以包含完整回复。' : ''}`, 'success');
+      const left = result.picturesLeftOut ? `照片太多，较早的 ${result.picturesLeftOut} 张没有放进备份；要全部保留，请把程序目录里的 audio/pictures 文件夹也复制一份。` : '';
+      showToast(`已导出 ${result.count} 个会话。${note}${left}${isBusy() ? '请在当前回复结束后再导出一次，以包含完整回复。' : ''}`, 'success');
     } catch (error) {
       showToast(`完整备份未导出：${error.message} 可先用「仅导出浏览器记录」保留当前网页内容。`, 'error');
     } finally {
@@ -146,8 +149,9 @@ export function initSessionBackup({
         // The starter how-to line is not something the character said; the model would read it as history.
         messages: session.messages.filter(message => !isStarterGreeting(message)).map(message => ({ role: message.role,
           content: message.content, japanese: message.japanese || '', ts: message.ts, lines: message.lines,
-          ...takeStars(message.id) })) })),
+          ...(message.picture ? { picture: message.picture } : {}), ...takeStars(message.id) })) })),
       ...(companion ? { companion } : {}) };
+      await restorePictures(rawText);
       const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload) }, { timeoutMs: 60000 });
       forgetDeletedSessions(incoming.sessions.map(session => session.id));

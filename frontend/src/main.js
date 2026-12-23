@@ -998,7 +998,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       const response = await requestJson('/api/chat/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessions: [{ id: session.id, title: session.title, settings: session.settings,
           created_at: session.createdAt, updated_at: session.updatedAt,
-          messages: saved.map((m) => ({ role: m.role, content: m.content, japanese: m.japanese || '', ts: m.ts, lines: m.lines })) }] }) },
+          messages: saved.map((m) => ({ role: m.role, content: m.content, japanese: m.japanese || '', ts: m.ts, lines: m.lines, ...(m.picture ? { picture: m.picture } : {}) })) }] }) },
       { timeoutMs: 60000 });
       const ids = response?.message_ids?.[session.id];
       if (!Array.isArray(ids) || ids.length !== saved.length) return false;
