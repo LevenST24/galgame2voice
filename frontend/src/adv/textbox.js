@@ -312,7 +312,7 @@ export function createTextbox(container, opts = {}) {
   ideasBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19a7 7 0 00-4 12.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26A7 7 0 0012 2z" fill="currentColor"/></svg>';
 
   const picture = createPicturePick({
-    root: rootEl, listen, onNotice: message => opts.onNotice?.(message),
+    listen, onNotice: message => opts.onNotice?.(message), isAway: isOverlayBlocked,
     isOpen: () => !inputWrapEl.classList.contains('is-hidden') && !isOverlayBlocked(),
     onChange: () => { setQueued(false); opts.onAction?.('player_edit'); textareaEl.focus?.({ preventScroll: true }); },
   });

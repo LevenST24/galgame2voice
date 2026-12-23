@@ -9,15 +9,15 @@ import { conversationHarness } from './helpers/js_a_cases.mjs';
 const NAME = `${'a'.repeat(32)}.jpg`;
 const photo = { type: 'image/png' };
 
-function setup(t, { shrink = async () => ({ type: 'image/jpeg' }) } = {}) {
+function setup(t, { shrink = async () => ({ type: 'image/jpeg' }), where = 'open' } = {}) {
   const before = globalThis.document;
   const doc = globalThis.document = fakeDocument();
   t.after(() => { globalThis.document = before; });
-  const handlers = new Map(), notices = [], uploads = [], root = doc.createElement('div');
+  const handlers = new Map(), notices = [], uploads = [];
   let changes = 0;
   const pick = createPicturePick({
-    root, shrink, isOpen: () => true, onNotice: m => notices.push(m), onChange: () => { changes += 1; },
-    listen: (target, type, run) => handlers.set(`${target === root ? 'root' : target.type}:${type}`, run),
+    shrink, isOpen: () => where === 'open', isAway: () => where === 'away', onNotice: m => notices.push(m), onChange: () => { changes += 1; },
+    listen: (target, type, run) => handlers.set(`${target === doc ? 'page' : target.type}:${type}`, run),
     request: (url, options) => new Promise((resolve, reject) => uploads.push({ url, options, resolve, reject })),
   });
   const paste = (files, text = '') => {
@@ -25,7 +25,14 @@ function setup(t, { shrink = async () => ({ type: 'image/jpeg' }) } = {}) {
     const taken = pick.paste({ clipboardData: { files, getData: () => text }, preventDefault() { kept = true; } });
     return taken && kept;
   };
-  return { pick, handlers, notices, uploads, paste, changes: () => changes };
+  const drop = (files, event = {}) => {
+    let kept = false;
+    const dragged = { target: null, dataTransfer: { types: ['Files'], files }, preventDefault() { kept = true; }, ...event };
+    handlers.get('page:dragover')(dragged);
+    handlers.get('page:drop')(dragged);
+    return kept;
+  };
+  return { drop, pick, handlers, notices, uploads, paste, changes: () => changes };
 }
 
 test('a pasted picture is stored first, and one tap takes it off', async t => {
@@ -56,6 +63,28 @@ test('a file that cannot be opened or stored says so and leaves nothing behind',
   full.paste([photo]); await microtasks();
   full.uploads[0].reject(new Error('磁盘满了')); await microtasks();
   assert.deepEqual([full.notices, full.pick.name, full.pick.loading], [['磁盘满了'], '', false]);
+});
+
+test('a file dropped anywhere never takes the page away from the chat', async t => {
+  const open = setup(t);
+  assert.equal(open.drop([photo]), true); await microtasks();
+  assert.equal(open.uploads.length, 1);
+  // Text, a field that takes files itself, and a character pack another page has taken.
+  assert.equal(open.drop([], { dataTransfer: { types: ['text/plain'], files: [] } }), false);
+  assert.equal(open.drop([photo], { target: { closest: () => ({}) } }), false);
+  open.drop([photo], { defaultPrevented: true }); await microtasks();
+  assert.equal(open.uploads.length, 1);
+
+  const heic = setup(t, { shrink: async () => { throw new Error('decode'); } });
+  assert.equal(heic.drop([{ type: '', name: 'a.heic' }]), true); await microtasks();
+  assert.match(heic.notices[0], /打不开/);
+
+  const busy = setup(t, { where: 'busy' });
+  assert.equal(busy.drop([photo]), true);
+  assert.deepEqual([busy.notices, busy.uploads.length], [['轮到你说话时，再把照片拖进来'], 0]);
+  const away = setup(t, { where: 'away' });
+  assert.equal(away.drop([photo]), true);
+  assert.deepEqual([away.notices, away.uploads.length], [[], 0]);
 });
 
 test('an upload that ends after switching chats is dropped', async t => {
