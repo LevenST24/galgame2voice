@@ -14,9 +14,6 @@
   --u: min(calc(100vw / 1920), calc(100vh / 1080));
   --adv-window-opacity: 75;
   --night-accent: #ff9d87;
-  --night-line: rgba(255, 255, 255, .10);
-  --night-text-2: rgba(255, 255, 255, .78);
-  --night-text-3: rgba(255, 255, 255, .55);
 }
 /* A custom property is not checked when declared, so a dvh --u would break every
    calc(N * var(--u)) on browsers without dvh (Chromium < 108, Safari < 15.4). */

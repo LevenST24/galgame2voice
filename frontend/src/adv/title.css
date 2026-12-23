@@ -85,8 +85,8 @@
 .adv-title-slot-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .adv-title-pager { display: flex; align-items: center; justify-content: center; gap: calc(28 * var(--u)); font-size: calc(22 * var(--u)); }
 /* --sprite-cx comes from the actual framing of each character, including overrides. */
-.adv-stage .adv-layer-sprite, .adv-stage .adv-layer-fx { translate: 0; transition: translate 300ms; }
-.adv-stage.is-home .adv-layer-sprite, .adv-stage.is-home .adv-layer-fx { translate: calc((1380 - var(--sprite-cx, 1100)) * var(--u)) 0; }
+.adv-stage :is(.adv-layer-sprite, .adv-layer-fx) { translate: 0; transition: translate 300ms; }
+.adv-stage.is-home :is(.adv-layer-sprite, .adv-layer-fx) { translate: calc((1380 - var(--sprite-cx, 1100)) * var(--u)) 0; }
 /* Home places the character by its framing alone: a chat's 站位 (left, right, closeup) would push the sprite under
    the excerpt or off the edge. Leaving home moves it back to where the chat left it. */
 .adv-stage.is-home .adv-sprite-staging { transform: none !important; }
@@ -157,6 +157,11 @@
   .home-demo-avatar { display: block; width: clamp(48px, calc(76 * var(--u)), 72px); height: clamp(48px, calc(76 * var(--u)), 72px); }
   .adv-shell .adv-title-screen .home-demo-quote { font-size: clamp(13px, calc(24 * var(--u)), 24px); }
   .home-demo-start { padding: calc(12 * var(--u)) calc(26 * var(--u)); font-size: max(13px, calc(25 * var(--u))); }
+  /* Once there is someone to talk to, show them, with the text below them as in the chat itself. */
+  .adv-title-screen:not(.is-first, .is-empty-stage) { background: linear-gradient(#0a0c14b3, transparent 18% 42%, #0a0c14e6 72%); }
+  .adv-title-screen:not(.is-first, .is-empty-stage) .home-excerpt { margin-top: auto; }
+  .home-dropdown { top: auto; bottom: 100%; }
+  .adv-stage.is-home :is(.adv-layer-sprite, .adv-layer-fx) { translate: 0; }
   .adv-title-load { inset: calc(24 * var(--u)); padding: calc(24 * var(--u)); }
   .adv-title-grid { grid-template-columns: 1fr; }
 }

@@ -507,6 +507,15 @@ test('textbox: the input box keeps the line it answers in the name row', () => {
   h.tb.releaseInput(); assert.equal(h.hidden('.adv-name-recall'), true);
 });
 
+test('the line above the input is read again once the character list has loaded', () => {
+  let speaker = '角色';
+  const h = box({ settings: { primary: 'zh', subtitle: 'ja' }, getLastLine: () => ({ line: { zh: '早点休息吧。', ja: '早く休んで。' }, speaker }) });
+  h.tb.enterInput();
+  speaker = '菲莉';
+  h.tb.refreshSettings();
+  assert.equal(h.q('.adv-name-recall').textContent, '菲莉：早点休息吧。');
+});
+
 test('textbox: the keyboard note is left out on touch screens', () => {
   const media = coarse => query => ({ matches: coarse && query === '(pointer: coarse)' });
   assert.equal(box({ matchMedia: media(true) }).textarea.placeholder, '请输入你的回答');

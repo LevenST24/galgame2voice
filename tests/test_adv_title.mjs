@@ -1634,6 +1634,14 @@ test('home shows demo showcase when no character is bound, hides it when bound w
   assert.equal(h.doc.activeElement, topBtn);
 });
 
+test('portrait home shows the character once there is one, and stays plain on first run', () => {
+  const portrait = titleCss.match(/@media \(orientation: portrait\) \{([\s\S]*?)\r?\n\}/)?.[1] || '';
+  assert.match(portrait, /\.adv-title-screen:not\(\.is-first, \.is-empty-stage\) \{ background: linear-gradient\([^;]*transparent/);
+  assert.match(portrait, /\.adv-title-screen:not\(\.is-first, \.is-empty-stage\) \.home-excerpt \{ margin-top: auto; \}/);
+  // The desktop shift beside the text would push the character off a narrow screen.
+  assert.match(portrait, /\.adv-stage\.is-home :is\(\.adv-layer-sprite, \.adv-layer-fx\) \{ translate: 0; \}/);
+});
+
 test('portrait phone layout keeps first-run onboarding buttons visible with compact demo showcase card', async t => {
   const portrait = titleCss.match(/@media \(orientation: portrait\) \{([\s\S]*?)\r?\n\}/)?.[1] || '';
   assert.match(portrait, /\.adv-title-screen\.is-first \.home-demo-showcase/);
