@@ -75,18 +75,22 @@ async function shrinkPicture(file) {
 /** @param {DataTransfer | null | undefined} data @returns {File | undefined} */
 const pictureIn = data => [...(data?.files || [])].find(file => file.type.startsWith('image/'));
 
+/** Files dragged over the page, except onto a field that takes them itself. @param {DragEvent} event */
+const dragsFiles = event => Boolean(event.dataTransfer?.types?.includes('Files'))
+  && !/** @type {HTMLElement | null} */ (event.target)?.closest?.('input[type="file"]');
+
 /**
  * @param {{
- *   root: HTMLElement,
  *   listen: (target: any, type: string, handler: (event: any) => void) => void,
  *   onNotice: (message: string) => void,
  *   onChange: () => void,
  *   isOpen: () => boolean,
+ *   isAway: () => boolean,
  *   shrink?: (file: File) => Promise<Blob>,
  *   request?: typeof requestJson,
- * }} options
+ * }} options `isOpen`: the player can write now; `isAway`: the home page or a dialog is in front
  */
-export function createPicturePick({ root, listen, onNotice, onChange, isOpen, shrink = shrinkPicture, request = requestJson }) {
+export function createPicturePick({ listen, onNotice, onChange, isOpen, isAway, shrink = shrinkPicture, request = requestJson }) {
   let name = '';
   let loading = false;
   let latest = 0;
@@ -161,14 +165,16 @@ export function createPicturePick({ root, listen, onNotice, onChange, isOpen, sh
     input.value = '';
     if (file) add(file);
   });
-  listen(root, 'dragover', event => {
-    if (isOpen() && event.dataTransfer?.types?.includes('Files')) event.preventDefault();
-  });
-  listen(root, 'drop', event => {
-    const file = isOpen() && pictureIn(event.dataTransfer);
-    if (!file) return;
+  // Wherever a file is let go, the browser would otherwise open it and leave the chat.
+  listen(document, 'dragover', event => { if (dragsFiles(event)) event.preventDefault(); });
+  listen(document, 'drop', event => {
+    if (event.defaultPrevented || !dragsFiles(event)) return;
     event.preventDefault();
-    add(file);
+    if (isAway()) return;
+    // Windows names no type for some photos (HEIC); trying to open those says what to do instead.
+    const file = pictureIn(event.dataTransfer) || event.dataTransfer.files[0];
+    if (!isOpen()) onNotice('轮到你说话时，再把照片拖进来');
+    else if (file) add(file);
   });
 
   show();
