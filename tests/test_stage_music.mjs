@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { ALL_TRACKS, MUSIC_STORAGE_KEY, createStageMusic } from '../frontend/src/adv/stage_music.js';
 
-function setup({ names = ['a.mp3', 'b.mp3'], saved = null, refuse = false } = {}) {
+function setup({ names = ['a.mp3', 'b.mp3'], saved = null, refuse = false, openTrack = undefined } = {}) {
   const world = { home: false, place: null, listening: false, voice: { isPlaying: false }, refuse, calls: [], tick: null, player: null };
   const data = new Map(saved ? [[MUSIC_STORAGE_KEY, JSON.stringify(saved)]] : []);
   const handlers = new Map();
@@ -12,6 +12,7 @@ function setup({ names = ['a.mp3', 'b.mp3'], saved = null, refuse = false } = {}
   const music = createStageMusic({
     doc, voice: world.voice, listening: () => world.listening, atHome: () => world.home, getPlace: () => world.place,
     storage: { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) },
+    needsToken: () => Boolean(openTrack), openTrack,
     every: run => { world.tick = run; return () => { world.tick = null; }; },
     createAudio: () => {
       const on = new Map();
@@ -182,4 +183,32 @@ test('music of one place alone starts there on the next visit, and goes with its
   await music.remove('b.mp3');
   assert.deepEqual(stored().places, {});
   assert.equal(world.player.paused, true);
+});
+
+test('with an access token the track is fetched first, and one that arrives too late or not at all is not played', async () => {
+  /** @type {Record<string, { resolve: (value: string) => void, reject: (error: Error) => void }>} */
+  const asked = {};
+  const { music, world, run } = setup({ openTrack: url => new Promise((resolve, reject) => { asked[url] = { resolve, reject }; }) });
+  await music.load();
+  music.choose('a.mp3');
+  run(3);
+  assert.equal(world.player.paused, true); // Nothing to play yet.
+  music.choose('b.mp3');
+  asked['/audio/music/b.mp3'].resolve('blob:b');
+  await settled();
+  asked['/audio/music/a.mp3'].resolve('blob:a');
+  await settled();
+  assert.equal(world.player.src, 'blob:b');
+  assert.equal(world.player.paused, false);
+  assert.equal(run(), 0.25);
+
+  music.choose(ALL_TRACKS);
+  world.player.emit('ended');
+  assert.equal(world.player.paused, true); // The old track does not go on while the next is fetched.
+  asked['/audio/music/a.mp3'].reject(new Error('HTTP 404'));
+  await settled();
+  asked['/audio/music/b.mp3'].resolve('blob:b2');
+  await settled();
+  assert.equal(world.player.src, 'blob:b2');
+  music.destroy();
 });
