@@ -496,6 +496,12 @@ async def run_schema_migrations(
         [("fulfilled_at", "TEXT DEFAULT NULL")],
         column_cache=column_cache,
     )
+    await _ensure_table_columns(
+        conn,
+        "settings",
+        [("voice_readings", "TEXT NOT NULL DEFAULT '[]'")],
+        column_cache=column_cache,
+    )
     # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;
     # the voiced lines are always Japanese.
     await conn.execute(

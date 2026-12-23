@@ -5,6 +5,7 @@ import {
 } from '../api.js';
 import { showToast } from '../ui.js';
 import { initEngineDirectory } from './engine_directory.js';
+import { initVoiceReadings } from './voice_readings.js';
 import { runSettingsMutation, saveConfirmedConfig } from './config_recovery.js';
 import {
   createProviderSettingsController,
@@ -31,6 +32,7 @@ let telemetryController = null;
 let engineController = null;
 let memoryController = null;
 let engineDirectory = null;
+let voiceReadings = null;
 let tabsCleanup = null;
 let coordinatorCleanups = [];
 let settingsCoordinatorRevision = 0;
@@ -181,6 +183,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
   providerController?.dispose();
   memoryController?.dispose();
   engineDirectory?.dispose?.();
+  voiceReadings?.dispose();
   if (typeof tabsCleanup === 'function') {
     tabsCleanup();
     tabsCleanup = null;
@@ -290,10 +293,13 @@ export function initGlobalSettings(dom, callbacks = {}) {
     startEngineIfStopped,
   );
 
+  voiceReadings = initVoiceReadings();
+
   // Tabs
   tabsCleanup = initSettingsTabs(_dom.gTabs, (name) => {
     memoryController.onTabChange(name);
     telemetryController.onTabChange(name);
+    if (name === 'inference') voiceReadings?.load();
     _callbacks.onSettingsTabChange?.(name);
     _callbacks.onBehaviorTabChange?.(name);
   });

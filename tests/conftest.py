@@ -590,6 +590,7 @@ def _clear_settings_cache():
     from galgame2voice.config import get_settings
     from galgame2voice.services.character_manager import CharacterManager
     from galgame2voice.services.chat_pipelines.context_builder import clear_acting_menu_cache
+    from galgame2voice.utils.custom_readings import set_custom_readings
 
     get_settings.cache_clear()
     CharacterManager.reset_instance()
@@ -597,6 +598,7 @@ def _clear_settings_cache():
     try:
         yield
     finally:
+        set_custom_readings([])
         clear_acting_menu_cache()
         CharacterManager.reset_instance()
         get_settings.cache_clear()
