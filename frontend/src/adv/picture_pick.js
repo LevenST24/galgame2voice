@@ -3,6 +3,7 @@
  * picture_pick.js - 「给对方看照片」: one picture, picked, pasted or dropped, that goes out with the next message.
  * It is made smaller here first, since photos from a phone are far larger than a model looks at.
  */
+import { getConsoleToken } from '../auth.js';
 import { requestJson } from '../request.js';
 
 const LONGEST_SIDE = 1280;
@@ -17,8 +18,41 @@ const PREVIEW_STYLE = 'position:absolute;left:0;bottom:calc(100% + 10px);max-wid
 /** What is sent when the picture comes without a word. */
 export const PICTURE_ONLY = '（给你看一张照片）';
 
-/** @param {string} name */
-export const pictureUrl = name => `/audio/pictures/${encodeURIComponent(name)}`;
+/** Pictures fetched with the access token, by name; 记录 draws the same ones again and again. @type {Map<string, Promise<string>>} */
+const fetched = new Map();
+
+/** @param {string} name @param {string} url */
+function fetchPicture(name, url) {
+  const known = fetched.get(name);
+  if (known) return known;
+  const loading = fetch(url).then(async response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  });
+  fetched.set(name, loading);
+  loading.catch(() => fetched.delete(name));
+  return loading;
+}
+
+/**
+ * Shows a stored picture. An <img> cannot send the access token another device needs, so there it is fetched first.
+ * @param {HTMLImageElement} image
+ * @param {string} name
+ * @param {{ onGone?: () => void, link?: HTMLAnchorElement }} [options] `link` opens the picture on its own
+ */
+export function showStoredPicture(image, name, { onGone, link } = {}) {
+  const url = `/audio/pictures/${encodeURIComponent(name)}`;
+  const use = (/** @type {string} */ address) => {
+    image.src = address;
+    if (link) link.href = address;
+  };
+  image.onerror = () => onGone?.();
+  image.dataset.picture = name;
+  if (!getConsoleToken()) return use(url);
+  // The same <img> may have moved on to another picture by the time this one arrives.
+  const current = () => image.dataset.picture === name;
+  fetchPicture(name, url).then(address => { if (current()) use(address); }, () => { if (current()) onGone?.(); });
+}
 
 /** @param {File} file @returns {Promise<Blob>} */
 async function shrinkPicture(file) {
@@ -70,7 +104,14 @@ export function createPicturePick({ root, listen, onNotice, onChange, isOpen, sh
     const title = name ? REMOVE_TITLE : PICK_TITLE;
     button.title = title;
     button.setAttribute('aria-label', title);
-    button.innerHTML = name ? `${REMOVE_ICON}<img src="${pictureUrl(name)}" alt="" style="${PREVIEW_STYLE}">` : ICON;
+    button.innerHTML = name ? REMOVE_ICON : ICON;
+    if (name) {
+      const preview = document.createElement('img');
+      preview.alt = '';
+      preview.style.cssText = PREVIEW_STYLE;
+      showStoredPicture(preview, name);
+      button.appendChild(preview);
+    }
     button.disabled = loading;
   }
 
