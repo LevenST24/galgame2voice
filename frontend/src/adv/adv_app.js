@@ -9,7 +9,7 @@ import { createLinePlayer } from './line_player.js';
 import { createStaging } from './staging.js';
 import { createSpriteView } from './sprite.js';
 import { createBacklog } from './backlog.js';
-import { migrateFavoriteMessageKeys } from './line_favorites.js';
+import { createStageStar } from './stage_star.js';
 import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
@@ -59,8 +59,7 @@ export function mountAdv(dom, deps) {
   let settings, model = null, resolved = null, currentLine = null, failedUser = null, liveMessage = null;
   // The controller stores a finished reply under a new id; LOG must still know it is this turn.
   let storedTurnId = null;
-  let turnLines = [];
-  let pendingOutfit = null;
+  let turnLines = [], pendingOutfit = null;
   /** @type {string | null | undefined} */
   let seededPose;
   // The pose the stage showed when this turn began, which the server starts the reply from.
@@ -111,8 +110,9 @@ export function mountAdv(dom, deps) {
     : Boolean(player?.inVoiceTail));
   const canSendNow = () => controller.canSend ?? (!controller.busy || Boolean(player?.inVoiceTail));
   const isOverlayOpen = () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
+  const stageStar = createStageStar({ getTurn: () => ({ sessionId, turnId }), onToast: showToast, onChange: () => textbox.syncStar(), savedLines: deps.logOptions?.savedLines });
   const textbox = createTextbox(stage.textbox, {
-    clock, matchMedia, getSettings: playerSettings,
+    star: demoMode ? undefined : stageStar, clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
     onAdvance: () => action('advance'),
     onSend: (text, voice) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice)),
@@ -1181,7 +1181,7 @@ export function mountAdv(dom, deps) {
       syncControls(); return;
     }
     storedTurnId = event.message?.id ?? null;
-    if (kind === 'done' && event.message) migrateFavoriteMessageKeys(backlog?.favoritesStore, { sessionId, fromMessageId: turnId, toMessage: event.message });
+    if (kind === 'done' && event.message) stageStar.settle(event.message, backlog?.favoritesStore);
     const hasContent = msg => Boolean(msg?.content?.trim() || msg?.japanese?.trim() ||
       msg?.lines?.some(l => l.zh?.trim() || l.ja?.trim()));
     const isEmptyDone = kind === 'done' && !hasContent(event.message) && !hasContent(liveMessage);

@@ -105,6 +105,7 @@ export function createLineFavoritesStore(storage = defaultStorage(), limit = MAX
         valid.push(key);
       }
       const kept = valid.length > limit ? valid.slice(valid.length - limit) : valid;
+      items.clear();
       for (const key of kept) items.add(key);
     } catch {
       // Ignore corrupt or inaccessible storage; stay operational in memory.
@@ -156,6 +157,8 @@ export function createLineFavoritesStore(storage = defaultStorage(), limit = MAX
       persist();
       return true;
     },
+    /** Reads the browser's stars again: another store may have changed them. */
+    reload: hydrate,
     keys() {
       return [...items];
     },
