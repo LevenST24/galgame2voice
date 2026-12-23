@@ -1,5 +1,6 @@
 // @ts-check
 /** Home is a transparent overlay on the active session's real ADV stage. */
+import { createFullScreenButton } from './full_screen.js';
 import { GEAR_ICON } from './quick_menu.js';
 import { canReplayLine } from './replay.js';
 import { formatDisplayQuote } from './textbox.js';
@@ -71,6 +72,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   const gear = btn('home-gear', '', () => { stopListen(); actions.openSettings?.(); }, '设置中心');
   gear.innerHTML = GEAR_ICON;
   tools.appendChild(gear);
+  /** @type {(() => void)[]} */
+  const disposers = [];
+  const fullScreen = createFullScreenButton(doc, (target, type, fn) => {
+    target.addEventListener(type, fn); disposers.push(() => target.removeEventListener(type, fn));
+  }, { icon: true });
+  if (fullScreen) { fullScreen.className = 'home-gear'; tools.appendChild(fullScreen); }
   screen.appendChild(top);
   const pane = el('section', 'home-excerpt'); screen.appendChild(pane);
   const showcase = el('aside', 'home-demo-showcase');
@@ -99,7 +106,6 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   let playing = false, playRevision = 0, listenButton = null, rendered = '';
   let pendingFocus = null;
   const failedAudio = new Set();
-  const disposers = [];
   const stageControls = new Map();
 
   function add(node, ...children) { children.forEach(child => node.appendChild(child)); }
