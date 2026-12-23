@@ -5,9 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from galgame2voice.adapters.base import ChatMessage
+from galgame2voice.database.session import get_db
 from galgame2voice.services import chat_service as chat_service_module
 from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
+from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.memory_service import MemoryService
 from galgame2voice.services.session_manager import SessionManager
 
 SID = "sess-long"
@@ -94,3 +97,22 @@ async def test_only_a_cloud_model_is_sent_the_longer_prompt(temp_db_path, monkey
     service._get_active_llm_adapter = adapter
     await service._resolve_adapter_and_messages(None, SID, "你好")
     assert seen["recall_earlier"] is recalls
+
+
+async def test_the_part_marked_as_unchanging_is_the_same_on_the_next_turn(temp_db_path):
+    sm = SessionManager(temp_db_path)
+    marked, systems = [], []
+    async with get_db(temp_db_path) as conn:
+        for prompt in ("我叫小雨", "晚安"):
+            context = await build_chat_context(
+                conn, SID, prompt, sm, MemoryService(db_path=temp_db_path), character_name="夏目",
+                system_prompt_override="你是{character_name}。", recall_earlier=True, utc_offset_minutes=480,
+            )
+            system = context[0]
+            marked.append(system.content[:system.stable_chars])
+            systems.append(system.content)
+            await sm.add_turn(SID, "user", prompt, "")
+            await sm.add_turn(SID, "assistant", "好呀", "いいよ")
+    assert marked[0] == marked[1]
+    assert marked[0].startswith("你是夏目。") and '"lines"' in marked[0], "the persona and the reply format"
+    assert all("【" in text[len(marked[0]):] for text in systems), "the notes are left out of it"

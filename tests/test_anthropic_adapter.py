@@ -157,3 +157,27 @@ async def test_empty_api_key_fails_fast_without_network_request(empty_key, monke
     res = await adapter.test_connection(model="claude-3-5-sonnet-20241022")
     assert (res.success, res.message, res.latency_ms) == (False, "Authentication failed: Invalid API key", None)
     assert network_calls == []
+
+
+@pytest.mark.parametrize(("model", "stable", "marked"), [
+    ("claude-sonnet-5-5", 4, True), ("anthropic/claude-opus-4.8", 4, True),
+    ("deepseek-chat", 4, False), ("claude-sonnet-5-5", 0, False),
+])
+def test_only_claude_gets_the_unchanging_start_marked_for_its_cache(model, stable, marked):
+    system = ChatMessage(role="system", content="固定人设\n\n【记忆】喜欢猫", stable_chars=stable)
+    payload = AnthropicAdapter(api_key="sk-ant-test")._prepare_anthropic_payload(
+        [system, ChatMessage(role="user", content="Hi")], model=model
+    )
+    assert payload["system"] == ([
+        {"type": "text", "text": "固定人设", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "\n\n【记忆】喜欢猫"},
+    ] if marked else system.content)
+    assert "stable_chars" not in system.model_dump(), "other adapters never send it"
+
+
+def test_a_prompt_that_never_changes_is_one_marked_block():
+    payload = AnthropicAdapter(api_key="sk-ant-test")._prepare_anthropic_payload(
+        [ChatMessage(role="system", content="固定人设", stable_chars=4), ChatMessage(role="user", content="Hi")],
+        model="claude-sonnet-5-5",
+    )
+    assert payload["system"] == [{"type": "text", "text": "固定人设", "cache_control": {"type": "ephemeral"}}]
