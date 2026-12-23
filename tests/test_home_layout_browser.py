@@ -464,6 +464,10 @@ def test_run_layout_browser_kills_process_tree_and_does_not_block_on_child_stdio
         assert time.monotonic() - started < 10
         child_pids = [int(line) for line in pids_file.read_text(encoding="utf-8").splitlines() if line.strip()]
         assert len(child_pids) == 2
+        # SIGKILL returns before a busy machine has taken the processes down.
+        deadline = time.monotonic() + 5
+        while any(_pid_alive(pid) for pid in child_pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
         assert not any(_pid_alive(pid) for pid in child_pids)
     finally:
         for line in pids_file.read_text(encoding="utf-8").splitlines() if pids_file.is_file() else ():
