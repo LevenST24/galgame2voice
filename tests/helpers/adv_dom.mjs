@@ -32,6 +32,7 @@ export class Element {
   removeAttribute(k) { delete this.attributes[k]; if (k === 'src') this.src = ''; }
   appendChild(child) { child.remove(); this.children.push(child); child.parentNode = this; return child; }
   append(...children) { children.forEach(child => this.appendChild(child)); }
+  prepend(...children) { const before = this.children.splice(0); this.append(...children); this.children.push(...before); }
   insertBefore(child, next) {
     child.remove(); const index = this.children.indexOf(next);
     if (index < 0) this.children.push(child); else this.children.splice(index, 0, child);

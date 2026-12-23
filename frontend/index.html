@@ -466,7 +466,7 @@
 
         <!-- 选项卡 5: 记忆与人设 -->
         <div class="gtab-panel hidden" id="gp-memory">
-          <div class="settings-intro"><h3>角色与记忆</h3><p>人设在「角色与会话」里修改，会写回角色包，对这个角色的所有会话生效；音色和语速按每段会话分别保存。</p></div>
+          <div class="settings-intro"><h3>长期记忆</h3><p>角色记住了你什么、你们现在是什么关系，都可以在这里查看和修改。</p></div>
           <section class="memory-panel" aria-labelledby="gMemoryTitle">
             <div class="memory-panel-head">
               <h4 id="gMemoryTitle">当前角色记住的事</h4>
@@ -479,6 +479,7 @@
             <summary>角色行为配置（关键词 · 彩蛋 · 剧情事件）</summary>
             <div id="gBehaviorBody"></div>
           </details>
+          <p class="modal-note">人设在「角色与会话」里修改，会写回角色包，对这个角色的所有会话生效；音色和语速按每段会话分别保存。</p>
           <button type="button" class="btn ghost" id="gOpenSessionSettings"><svg class="icon"><use href="#i-sliders"></use></svg>打开「角色与会话」</button>
         </div>
 
@@ -714,7 +715,7 @@
         <p class="modal-note">高级参数只对当前会话生效。角色人设会写回角色包；对话模型在「设置中心」中配置，文字和播放选项在「聊天体验」中调整。</p>
       </div>
       <footer class="modal-foot">
-        <button class="btn ghost" id="sReset">恢复默认</button>
+        <button class="btn ghost danger" id="sReset" title="只恢复高级参数，不会改动人设">恢复默认</button>
         <button type="button" class="btn ghost" data-home>返回首页</button>
         <span class="foot-spacer"></span>
         <button type="button" class="btn ghost" data-settings-center>设置中心</button>
