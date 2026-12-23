@@ -2,6 +2,7 @@
 import { createStage } from './stage.js';
 import { createSpriteTransition } from './transitions.js';
 import { createTextbox } from './textbox.js';
+import { createDraftStore } from './draft_store.js';
 import { createQuickMenu } from './quick_menu.js';
 import { createShortcuts } from './shortcuts.js';
 import { createLinePlayer } from './line_player.js';
@@ -74,7 +75,6 @@ export function mountAdv(dom, deps) {
   let voiceSequence = 0;
   const turnTelemetry = createTurnTelemetryTracker({ summaryEl: dom.gDashPerfSummary, onModelSettings: deps.onModelSettings });
   const moved = new Map();
-  const drafts = new Map();
   let replayToken = 0, stageReplaying = false;
   let lastVoiceEnabled = Boolean(deps.voiceEnabled?.());
   const listen = (el, type, fn, options) => {
@@ -82,6 +82,7 @@ export function mountAdv(dom, deps) {
     el.addEventListener(type, fn, options);
     disposers.push(() => el.removeEventListener(type, fn, options));
   };
+  const drafts = createDraftStore({ current: () => [sessionId, textbox.draft], listen, page: deps.viewport, disabled: demoMode });
   const matchMedia = deps.matchMedia || (query => globalThis.matchMedia?.(query));
   const mql = matchMedia('(prefers-reduced-motion: reduce)');
   let reducedMotion = Boolean(mql?.matches);
@@ -1112,9 +1113,8 @@ export function mountAdv(dom, deps) {
     player.startTurn(turnId); stopStageReplay({ fadeMs: 0 });
     if (audio?.isPlaying) voice.stop({ fadeMs: 0 });
     syncControls();
-    // Sending hides the input or removes the retry button that had focus. Focus
-    // then falls to the page body, where Space, Enter and Esc never reach the
-    // stage's shortcuts, so hand it to the stage unless an overlay holds it.
+    // Sending hides the input or removes the retry button that had focus. Focus then falls to the page body,
+    // where Space, Enter and Esc never reach the stage's shortcuts: hand it over unless an overlay holds it.
     const focused = doc.activeElement;
     if (!focused || focused === doc.body || !doc.body.contains(focused) || stage.textbox.contains(focused)) {
       stage.stage.focus?.({ preventScroll: true });

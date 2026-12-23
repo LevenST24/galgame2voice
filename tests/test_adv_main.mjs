@@ -2253,10 +2253,10 @@ test('a stopped question offers only 重新发送 on the stage after visiting an
 });
 
 test('leaving the page mid-reply keeps the question as stopped, not as a lost local service', async t => {
-  const listeners = {};
-  const h = setup(t, { window: { addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener() {} } });
+  const leaving = [];
+  const h = setup(t, { window: { addEventListener: (type, fn) => { if (type === 'pagehide') leaving.push(fn); }, removeEventListener() {} } });
   h.app.sendMessage('问题'); await tick();
-  listeners.pagehide?.();
+  for (const leave of leaving) leave();
   // The browser then tears down the reply's connection.
   await h.stream.requests[0].drop();
   const question = h.getActive().messages.at(-1);
