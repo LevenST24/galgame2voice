@@ -934,7 +934,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   });
   initAudioPlayerUi(dom, {
     getInput: () => advApp?.textbox.inputElement,
-    getMicButton: () => advApp?.textbox.micButton,
+    getMicButton: () => advApp?.textbox.micButton, onMicTrouble: code => advApp?.handsFree.trouble(code),
     sendMessage,
     isBusy: () => conversation.busyReason,
     onOpenSessionSettings: openSessionSettings,
