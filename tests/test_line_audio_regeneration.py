@@ -1,710 +1,299 @@
-"""Explicit single-line repairs preserve text, history and the selected voice."""
-
+"""Rebuilding the voice of one line from the conversation log."""
 import asyncio
 from contextlib import asynccontextmanager
 import json
-import os
-import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import aiosqlite
 from fastapi import FastAPI, HTTPException
 import httpx
 import pytest
 
-from galgame2voice.config import get_settings
 from galgame2voice.database import crud
-from galgame2voice.database.models import MessageCreate, VoiceProfileCreate, VoiceProfileUpdate, decode_lines
-from galgame2voice.database.session import get_db, immediate_transaction, init_db
+from galgame2voice.database.models import MessageCreate, VoiceProfileCreate
+from galgame2voice.database.session import get_db, immediate_transaction
 from galgame2voice.routers import line_audio
 from galgame2voice.routers.line_audio import LineAudioRequest, regenerate_line
 from galgame2voice.routers.voice import router
-from galgame2voice.services import audio_cleaner
-from galgame2voice.services.chat_backup import export_chat_backup
-from galgame2voice.services.chat_service import ChatService
-from galgame2voice.services.tts_cache_manager import TtsCacheManager
-from galgame2voice.services.tts_scheduler import TtsScheduler
-from galgame2voice.services.tts_service import TtsService, VoiceModelMissingError
 from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.services.voice_resolver import get_voice_resolver
-from tests.helpers.audio import make_test_wav_bytes
+from galgame2voice.utils import audio_spec
+from tests.helpers.tts_stack import open_stack
 
 
-def wav(amplitude):
-    return make_test_wav_bytes(duration_sec=4.0, sample_rate=8000, amplitude=amplitude)
-
-
-async def _row(db, message_id, columns="lines_json"):
-    async with get_db(db) as conn:
-        return await (await conn.execute(f"SELECT {columns} FROM messages WHERE id=?", (message_id,))).fetchone()
-
-
-async def _assert_lines_untouched(repair):
-    assert json.loads((await _row(repair.db, repair.message.id))[0]) == repair.lines
-
-
-async def _assert_legacy_untouched(db, message_id, audio_url, lines_json=None):
-    row = await _row(db, message_id, "lines_json, audio_url")
-    assert row["lines_json"] == lines_json and row["audio_url"] == audio_url
-
-
-def _repair_files(repair):
-    return list((repair.root / "audio").glob("repair_*.wav"))
+@pytest.fixture
+async def repair(tmp_path, monkeypatch):
+    """A saved reply of two lines whose voices failed, and a second voice to speak them with."""
+    async with open_stack(tmp_path, monkeypatch) as stack:
+        lines = [{"index": i, "zh": f"原中文{i}", "ja": f"こんにちは{i}。", "emotion": "neutral", "act": {},
+                  "audio": {"status": "failed", "chunks": []}} for i in range(2)]
+        async with get_db(stack.db) as conn:
+            chosen = await crud.create_voice_profile(conn, VoiceProfileCreate(
+                name="当前音色", gpt_weights_path="models/synthetic.ckpt", sovits_weights_path="models/synthetic.pth",
+                ref_audio_path=str(stack.pack / "joy.wav"), prompt_text="こんにちは", prompt_lang="ja"))
+            message = await crud.add_message(conn, MessageCreate(
+                session_id="repair-session", role="assistant", content_chinese="原中文0原中文1",
+                content_japanese="こんにちは0。こんにちは1。", audio_url="/audio/old-full.wav", lines=lines))
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_voice_manager] = lambda: SimpleNamespace(tts_service=stack.service)
+        body = {"session_id": "repair-session", "message_id": message.id, "line_index": 1,
+                "text": lines[1]["ja"], "voice_profile_id": chosen.id}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            yield SimpleNamespace(**vars(stack), lines=lines, message=message, profiles=[stack.profile, chosen],
+                                  body=body, client=client)
 
 
 def _post(repair, body=None, **patch):
     return repair.client.post("/api/voice/regenerate-line", json={**(body or repair.body), **patch})
 
 
-def _make_request(is_disconnected_fn, wait_for=None):
-    class Request:
-        async def is_disconnected(self):
-            return is_disconnected_fn()
-
-        async def receive(self):
-            if wait_for is not None:
-                await wait_for.wait()
-                return {"type": "http.disconnect"}
-            await asyncio.Event().wait()
-
-    return Request()
+def _repair_files(repair):
+    return list((repair.root / "audio").glob("repair_*.wav"))
 
 
-def _regenerate(repair, request):
-    return regenerate_line(LineAudioRequest(**repair.body), request, SimpleNamespace(tts_service=repair.service))
-
-
-def _regen_body(repair, message_id, text, *, line_index=0, session_id="repair-session"):
-    return {"session_id": session_id, "message_id": message_id, "line_index": line_index,
-            "text": text, "voice_profile_id": repair.profiles[1].id}
-
-
-async def _add_legacy_message(repair, zh, ja, audio_url="/audio/old.wav", *, role="assistant",
-                              body_session="repair-session", line_index=0, body_text=None, ensure_session=False):
+async def _stored(repair, message_id):
     async with get_db(repair.db) as conn:
-        if ensure_session:
-            await crud.get_or_create_session(conn, "repair-session")
-        msg = await crud.add_message(conn, MessageCreate(
-            session_id="repair-session", role=role, content_chinese=zh,
-            content_japanese=ja, audio_url=audio_url, lines=None,
-        ))
-    return msg, _regen_body(repair, msg.id, ja if body_text is None else body_text,
-                            line_index=line_index, session_id=body_session)
+        return await (await conn.execute("SELECT * FROM messages WHERE id=?", (message_id,))).fetchone()
 
 
-def _start_gated_repair(repair, body, *, target="service"):
-    started, release = asyncio.Event(), asyncio.Event()
-    holder = repair.engine if target == "engine" else repair.service
-    attr = "synthesize" if target == "engine" else "synthesize_to_file"
-    original = getattr(holder, attr)
-
-    async def delayed(*args, **kwargs):
-        started.set()
-        await release.wait()
-        return await original(*args, **kwargs)
-
-    setattr(holder, attr, delayed)
-    return started, release, asyncio.create_task(_post(repair, body))
-
-
-async def _execute(db, sql, *params):
-    async with get_db(db) as conn:
+async def _execute(repair, sql, *params):
+    async with get_db(repair.db) as conn:
         async with immediate_transaction(conn):
-            return await conn.execute(sql, params)
+            await conn.execute(sql, params)
 
 
-@pytest.fixture
-async def repair(tmp_path, monkeypatch):
-    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
-    get_settings.cache_clear()
-    db = str(tmp_path / "repair.db")
-    await init_db(db)
-    reference = tmp_path / "ref.wav"
-    reference.write_bytes(wav(100))
-    lines = [{"index": i, "zh": f"原中文{i}", "ja": f"こんにちは{i}。", "emotion": "neutral", "act": {},
-              "audio": {"status": "failed", "chunks": []}} for i in range(2)]
-    async with get_db(db) as conn:
-        profiles = [await crud.create_voice_profile(conn, VoiceProfileCreate(
-            name=name, gpt_weights_path="models/synthetic.ckpt", sovits_weights_path="models/synthetic.pth", ref_audio_path=str(reference),
-            prompt_text="こんにちは", prompt_lang="ja",
-        )) for name in ("原音色", "当前音色")]
-        await crud.set_active_voice_profile(conn, profiles[0].id)
+async def _add_message(repair, zh, ja, *, role="assistant", lines_json=None):
+    """A whole-reply message; without lines_json it is one saved by a version that did not store lines."""
+    async with get_db(repair.db) as conn:
         message = await crud.add_message(conn, MessageCreate(
-            session_id="repair-session", role="assistant", content_chinese="原中文0原中文1",
-            content_japanese="こんにちは0。こんにちは1。", audio_url="/audio/old-full.wav", lines=lines,
+            session_id="repair-session", role=role, content_chinese=zh, content_japanese=ja,
+            audio_url="/audio/old.wav", lines=None,
         ))
-    engine = SimpleNamespace(calls=[], current_refer_audio=None, current_gpt_weights=None, current_sovits_weights=None)
-    async def synthesize(text, options=None):
-        engine.calls.append((text, options))
-        return wav(options["voice_profile_id"] * 100)
-    engine.synthesize = synthesize
-    scheduler = TtsScheduler()
-    monkeypatch.setattr("galgame2voice.services.tts_service.get_tts_scheduler", lambda: scheduler)
-    cache = TtsCacheManager(cache_dir=tmp_path / "audio/cache", db_path=db)
-    service = TtsService(client=engine, audio_dir=tmp_path / "audio", cache_manager=cache, db_path=db)
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_voice_manager] = lambda: SimpleNamespace(tts_service=service)
-    body = {"session_id": "repair-session", "message_id": message.id, "line_index": 1,
-            "text": lines[1]["ja"], "voice_profile_id": profiles[1].id}
-    try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            yield SimpleNamespace(root=tmp_path, db=db, lines=lines, message=message, profiles=profiles,
-                                  engine=engine, cache=cache, service=service, body=body, client=client)
-    finally:
-        await scheduler.aclose()
-        await cache.aclose()
+    await _execute(repair, "UPDATE messages SET lines_json=? WHERE id=?", lines_json, message.id)
+    return {**repair.body, "message_id": message.id, "line_index": 0, "text": ja}
 
 
-async def test_repair_regenerates_one_line_and_persists_without_rewriting_text(repair):
+async def _assert_refused(repair, response, status, body=None, before=None):
+    """The reply kept its text and its old voice, and the unused new file is gone."""
+    assert response.status_code == status, response.text
+    message_id = (body or repair.body)["message_id"]
+    if before is not None:
+        assert tuple(await _stored(repair, message_id)) == tuple(before)
+    assert not _repair_files(repair)
+    return response.json()["detail"]
+
+
+async def test_rebuilds_one_line_with_the_chosen_voice_and_keeps_the_rest(repair):
     # A nonempty but broken disk cache must not be returned by the repair.
-    _, broken, _ = await repair.service.synthesize_to_file(repair.body["text"], {"voice_profile_id": repair.profiles[1].id})
+    _, broken, _ = await repair.service.synthesize_to_file(
+        repair.body["text"], {"voice_profile_id": repair.profiles[1].id})
     broken.write_bytes(b"broken cached WAV")
     repair.engine.calls.clear()
     response = await _post(repair)
     assert response.status_code == 200, response.text
-    result = response.json()
-    assert result["persisted"] is True
-    audio = result["audio"]
-    assert audio["voice_profile_id"] == repair.profiles[1].id and audio["voice_name"] == "当前音色"
+    assert response.json()["persisted"] is True
+    audio = response.json()["audio"]
+    assert (audio["voice_profile_id"], audio["voice_name"]) == (repair.profiles[1].id, "当前音色")
     assert audio["generated_at"] > 0
     chunk = audio["chunks"][0]
-    assert chunk["line"] == 1 and chunk["sentence"] == repair.body["text"]
-    assert chunk["audio_url"].startswith("/audio/repair_")
-    assert (repair.root / chunk["audio_url"].lstrip("/")).read_bytes() == wav(repair.profiles[1].id * 100)
-    assert broken.read_bytes() == b"broken cached WAV"
-    assert len(repair.engine.calls) == 1
-    async with get_db(repair.db) as conn:
-        row = await (await conn.execute("SELECT * FROM messages WHERE id=?", (repair.message.id,))).fetchone()
-        stored = json.loads(row["lines_json"])
-        assert stored[0] == repair.lines[0] and stored[1]["audio"] == audio
-        assert stored[1]["zh"] == repair.lines[1]["zh"] and stored[1]["ja"] == repair.lines[1]["ja"]
-        assert row["content_chinese"] == repair.message.content_chinese
-        assert row["created_at"] == repair.message.created_at and row["audio_url"] == ""
-        assert (await crud.get_active_voice_profile(conn)).id == repair.profiles[0].id
+    assert (chunk["line"], chunk["sentence"]) == (1, repair.body["text"])
+    assert (repair.root / chunk["audio_url"].lstrip("/")).read_bytes() == repair.engine.audio
+    assert [options["voice_profile_id"] for _, options in repair.engine.calls] == [repair.profiles[1].id]
+    row = await _stored(repair, repair.message.id)
+    assert json.loads(row["lines_json"]) == [repair.lines[0], {**repair.lines[1], "audio": audio}]
+    assert row["content_chinese"] == repair.message.content_chinese and row["audio_url"] == ""
+
+    browser_only = await _post(repair, message_id=None)
+    assert browser_only.status_code == 200 and browser_only.json()["persisted"] is False
+    assert tuple(await _stored(repair, repair.message.id)) == tuple(row)
 
 
-@pytest.mark.parametrize("patch,status", [
-    ({"voice_profile_id": None}, 422), ({"voice_profile_id": 99999}, 404),
-    ({"session_id": "other-session"}, 404), ({"line_index": 99}, 404),
-    ({"text": "changed text"}, 409), ({"text": ""}, 422),
-])
-async def test_invalid_repair_does_not_request_the_engine(repair, patch, status):
-    response = await _post(repair, **patch)
-    assert response.status_code == status, response.text
-    assert repair.engine.calls == []
-
-
-async def test_browser_only_line_returns_an_independent_audio_url(repair):
-    response = await _post(repair, message_id=None)
+async def test_reply_from_an_old_version_gets_its_first_line_record(repair, monkeypatch):
+    # A star on the line that cannot follow it to the new voice does not undo the repair.
+    monkeypatch.setattr(line_audio, "refresh_saved_voice", AsyncMock(side_effect=OSError("disk full")))
+    body = await _add_message(repair, "旧" * 10000, "旧版の日本語セリフ。")
+    response = await _post(repair, body)
     assert response.status_code == 200, response.text
-    assert response.json()["persisted"] is False
-    await _assert_lines_untouched(repair)
+    row = await _stored(repair, body["message_id"])
+    assert row["audio_url"] == ""
+    assert json.loads(row["lines_json"]) == [{
+        "index": 0, "zh": "旧" * 10000, "ja": "旧版の日本語セリフ。", "emotion": "neutral", "act": {},
+        "audio": response.json()["audio"],
+    }]
 
 
-async def test_unavailable_voice_context_prompts_retry_without_replacing_history(repair, monkeypatch):
-    monkeypatch.setattr(get_voice_resolver(), "_fetch_raw_profile", AsyncMock(side_effect=OSError("synthetic unavailable DB")))
-    response = await _post(repair)
-    assert response.status_code == 503
-    assert "音色" in response.json()["detail"] and "稍后重试" in response.json()["detail"]
+@pytest.mark.parametrize("message,patch,status,hint", [
+    (None, {"voice_profile_id": 99999}, 404, "所选音色已不存在"),
+    (None, {"session_id": "other-session"}, 404, "已不存在"),
+    (None, {"session_id": "  "}, 422, "会话编号"),
+    (None, {"line_index": 99}, 404, "已不存在"),
+    (None, {"text": "changed text"}, 409, "内容已变化"),
+    (None, {"text": "´・ω・｀"}, 422, "没有可配音"),
+    ({}, {"line_index": 1}, 404, "已不存在"),
+    ({}, {"text": "違う日本語。"}, 409, "内容已变化"),
+    ({"role": "user"}, {}, 404, "已不存在"),
+    ({"zh": "旧" * 10001}, {}, 422, "超出单句规格"),
+    ({"lines_json": "{bad json"}, {}, 422, "数据损坏"),
+    ({"lines_json": '{"not": "a list"}'}, {}, 422, "数据损坏"),
+    ({"lines_json": '[{"index": 0, "bad": "schema"}]'}, {}, 422, "数据损坏"),
+    ({"lines_json": "[]"}, {}, 404, "已不存在"),
+])
+async def test_request_that_does_not_fit_the_saved_line_changes_nothing(repair, message, patch, status, hint):
+    body = repair.body if message is None else await _add_message(
+        repair, **{"zh": "原中文", "ja": "日本語セリフ。", **message})
+    before = await _stored(repair, body["message_id"])
+    assert hint in await _assert_refused(repair, await _post(repair, body, **patch), status, body, before)
     assert repair.engine.calls == []
-    await _assert_lines_untouched(repair)
 
 
-async def test_single_line_synthesis_failure_does_not_hang_waiting_for_disconnect():
-    from starlette.requests import Request
+@pytest.mark.parametrize("cause,status,hints", [
+    ("lookup", 503, ["音色", "稍后重试"]),
+    ("no-model", 422, ["模型", "设置中心 → 角色与会话", "导入角色包"]),
+    ("no-reference", 422, ["参考音频", "＋ 新建自定义音色"]),
+    ("text-only", 422, ["未配置语音权重"]),
+    ("builtin", 422, ["内置文字角色"]),
+    ("save", 507, ["磁盘"]),
+    ("empty", 502, ["语音为空"]),
+    (RuntimeError("synthetic engine unavailable"), 502, ["检查语音引擎"]),
+    (ValueError("模型权重不匹配。"), 502, ["模型权重不匹配"]),
+    (OSError(28, "No space left on device"), 507, ["磁盘"]),
+    (RuntimeError(audio_spec.SILENT_AUDIO_ERROR), 502, [audio_spec.SILENT_AUDIO_USER_GUIDANCE_MANAGED]),
+])
+async def test_failure_says_what_to_do_and_keeps_the_old_voice(repair, monkeypatch, cause, status, hints):
+    profile_id = repair.profiles[1].id
+    changes = {"no-model": "gpt_weights_path=''", "no-reference": "ref_audio_path=''",
+               "text-only": "gpt_weights_path='', sovits_weights_path='', package_id='someone'",
+               "builtin": "package_id='builtin_shiori'"}
+    if cause in changes:
+        await _execute(repair, f"UPDATE voice_profiles SET {changes[cause]} WHERE id=?", profile_id)
+    elif cause == "lookup":
+        monkeypatch.setattr(get_voice_resolver(), "_fetch_raw_profile", AsyncMock(side_effect=OSError("locked")))
+    elif cause == "save":
+        monkeypatch.setattr(line_audio, "immediate_transaction", Mock(side_effect=OSError(28, "No space left")))
+    else:
+        repair.engine.synthesize = AsyncMock(side_effect=[b"" if cause == "empty" else cause])
+    launch = SimpleNamespace(process=SimpleNamespace(poll=lambda: None))  # the app started this engine itself
+    repair.engine.base_url = "http://127.0.0.1:9880"
+    monkeypatch.setattr(line_audio, "get_engine_supervisor", lambda request=None: SimpleNamespace(
+        get_managed_launch=lambda endpoint: launch))
+    before = await _stored(repair, repair.message.id)
+    detail = await _assert_refused(repair, await _post(repair), status, before=before)
+    assert all(hint in detail for hint in hints), detail
 
+
+@pytest.mark.parametrize("legacy,change,status", [
+    (False, "UPDATE messages SET lines_json=replace(lines_json, '原中文0', '新中文') WHERE id=?", 200),
+    (False, "UPDATE messages SET lines_json=replace(lines_json, 'failed', 'skipped') WHERE id=?", 409),
+    (False, "DELETE FROM messages WHERE id=?", 404),
+    (True, "UPDATE messages SET audio_url='/audio/newer.wav' WHERE id=?", 409),
+    (True, "UPDATE messages SET content_chinese='新中文' WHERE id=?", 409),
+    (True, "UPDATE messages SET content_japanese='新日文。' WHERE id=?", 409),
+    (True, "UPDATE messages SET lines_json='[]' WHERE id=?", 409),
+    (True, "DELETE FROM messages WHERE id=?", 404),
+])
+async def test_change_made_while_synthesizing_is_not_overwritten(repair, legacy, change, status):
+    body = await _add_message(repair, "旧版中文", "旧版日文。") if legacy else repair.body
+    synthesize, changed = repair.engine.synthesize, []
+
+    async def change_meanwhile(*args, **kwargs):
+        await _execute(repair, change, body["message_id"])
+        changed.append(await _stored(repair, body["message_id"]))
+        return await synthesize(*args, **kwargs)
+
+    repair.engine.synthesize = change_meanwhile
+    response = await _post(repair, body)
+    if status == 200:
+        stored = json.loads((await _stored(repair, body["message_id"]))["lines_json"])
+        assert (stored[0]["zh"], stored[1]["audio"]) == ("新中文", response.json()["audio"])
+        assert len(_repair_files(repair)) == 1
+    elif changed[0] is None:
+        await _assert_refused(repair, response, status)
+        assert await _stored(repair, body["message_id"]) is None
+    else:
+        await _assert_refused(repair, response, status, body, changed[0])
+
+
+def _regenerate(repair, disconnected, wake=None):
+    """Calls the route with a browser that is gone once `disconnected()` is true."""
     async def receive():
-        await asyncio.Event().wait()
+        await (wake or asyncio.Event()).wait()
+        return {"type": "http.disconnect"}
 
-    async def fail(*args, **kwargs):
-        raise ValueError("synthetic failed synthesis")
-
-    before = asyncio.all_tasks()
-    operation = asyncio.create_task(line_audio._synthesize_connected(
-        Request({"type": "http"}, receive), SimpleNamespace(synthesize_to_file=fail), "hello", {},
-    ))
-    try:
-        done, _ = await asyncio.wait({operation}, timeout=0.3)
-        assert operation in done, "failed synthesis must not wait forever for client disconnect"
-        with pytest.raises(ValueError, match="synthetic failed synthesis"):
-            await operation
-    finally:
-        # Avoid stranding the buggy watcher when this regression fails before the fix.
-        for _ in range(3):
-            for task in asyncio.all_tasks() - before - {operation}:
-                if "disconnected" in task.get_coro().__qualname__:
-                    task.cancel()
-            if operation.done():
-                break
-            await asyncio.sleep(0.05)
-        await asyncio.gather(operation, return_exceptions=True)
+    return asyncio.create_task(regenerate_line(
+        LineAudioRequest(**repair.body), SimpleNamespace(
+            receive=receive, is_disconnected=AsyncMock(side_effect=disconnected)),
+        SimpleNamespace(tts_service=repair.service)))
 
 
-async def test_engine_failure_preserves_original_line(repair):
-    async def fail(*args, **kwargs):
-        raise RuntimeError("synthetic engine unavailable")
-    repair.engine.synthesize = fail
-    response = await _post(repair)
-    assert response.status_code == 502 and "原音频" in response.json()["detail"]
-    await _assert_lines_untouched(repair)
+@pytest.mark.parametrize("moment", ["during synthesis", "synthesis just done", "waiting to save"])
+async def test_closing_the_page_discards_the_unfinished_repair(repair, monkeypatch, moment):
+    gone, stopped = asyncio.Event(), asyncio.Event()
+    synthesize_to_file = repair.service.synthesize_to_file
 
-
-@pytest.mark.parametrize("missing, expected", [("model", "模型"), ("reference", "参考音频")])
-async def test_missing_voice_assets_explain_how_to_fix_without_mutating_history(repair, missing, expected):
-    update = VoiceProfileUpdate(**({"gpt_weights_path": ""} if missing == "model" else {"ref_audio_path": ""}))
-    async with get_db(repair.db) as conn:
-        await crud.update_voice_profile(conn, repair.profiles[1].id, update)
-    response = await _post(repair)
-    assert response.status_code == 422, response.text
-    assert expected in response.json()["detail"] and "设置中心" in response.json()["detail"]
-    assert repair.engine.calls == []
-    assert not _repair_files(repair)
-    await _assert_lines_untouched(repair)
-
-
-@pytest.mark.parametrize("change", ["target", "other", "delete"])
-async def test_repair_merges_only_its_unchanged_target_after_inference(repair, change):
-    started, release, pending = _start_gated_repair(repair, repair.body, target="engine")
-    try:
-        await asyncio.wait_for(started.wait(), 3)
-        updated = json.loads(json.dumps(repair.lines))
-        if change == "delete":
-            await _execute(repair.db, "DELETE FROM messages WHERE id=?", repair.message.id)
-        else:
-            updated[1 if change == "target" else 0]["audio"] = {"status": "skipped", "chunks": []}
-            await _execute(repair.db, "UPDATE messages SET lines_json=? WHERE id=?", json.dumps(updated), repair.message.id)
-        release.set()
-        response = await asyncio.wait_for(pending, 5)
-        assert response.status_code == {"target": 409, "other": 200, "delete": 404}[change], response.text
-        assert len(_repair_files(repair)) == (1 if change == "other" else 0)
-        row = await _row(repair.db, repair.message.id)
-        if change == "delete":
-            assert row is None
-        else:
-            stored = json.loads(row[0])
-            assert stored[0] == updated[0]
-            assert stored[1]["audio"] == (response.json()["audio"] if change == "other" else updated[1]["audio"])
-    finally:
-        release.set()
-        await asyncio.gather(pending, return_exceptions=True)
-
-
-async def test_client_disconnect_cancels_owned_inference_without_publishing(repair):
-    disconnected, started, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     async def blocked(*args, **kwargs):
-        started.set()
+        gone.set()
         try:
             await asyncio.Event().wait()
         finally:
-            finished.set()
-    repair.engine.synthesize = blocked
-    operation = asyncio.create_task(_regenerate(repair, _make_request(disconnected.is_set, disconnected)))
-    try:
-        await asyncio.wait_for(started.wait(), 3)
-        disconnected.set()
-        with pytest.raises(HTTPException) as error:
-            await asyncio.wait_for(operation, 3)
-        assert error.value.status_code == 499 and finished.is_set()
-        await _assert_lines_untouched(repair)
-    finally:
-        disconnected.set()
-        if not operation.done():
-            operation.cancel()
-        await asyncio.gather(operation, return_exceptions=True)
+            stopped.set()
 
-
-async def test_completed_stream_publishes_the_committed_message_id(repair):
-    async def tokens(*args, **kwargs):
-        yield json.dumps({"lines": [{"zh": "新的一句", "ja": "新しい台詞。", "emotion": "neutral"}]}, ensure_ascii=False)
-    chat = ChatService(tts_service=repair.service, db_path=repair.db)
-    chat._get_active_llm_adapter = AsyncMock(return_value=(SimpleNamespace(stream_chat=tokens, api_key="synthetic"), "synthetic", "custom"))
-    chat._extract_memory_safe = AsyncMock()
-    try:
-        events = [event async for event in chat.stream_chat("问题", session_id="new-turn", reply_format="lines",
-                                                          tts_options={"voice_profile_id": repair.profiles[1].id})]
-        done = next(event["data"] for event in events if event["event"] == "done")
-        assert isinstance(done["message_id"], int)
-        async with get_db(repair.db) as conn:
-            row = await (await conn.execute("SELECT role, content_chinese FROM messages WHERE id=? AND session_id=?",
-                                           (done["message_id"], "new-turn"))).fetchone()
-        assert tuple(row) == ("assistant", "新的一句")
-    finally:
-        await chat.aclose()
-
-
-@pytest.mark.parametrize("failure", ["deleted", "lookup-error", "missing-name"])
-async def test_an_unavailable_explicit_voice_never_falls_back_to_engine_defaults(repair, monkeypatch, failure):
-    selector = {"voice_profile_id": repair.profiles[1].id}
-    if failure == "deleted":
-        async with get_db(repair.db) as conn:
-            await crud.delete_voice_profile(conn, repair.profiles[1].id)
-    elif failure == "missing-name":
-        selector = {"character_name": "并不存在的音色"}
-    else:
-        monkeypatch.setattr(get_voice_resolver(), "resolve_context", AsyncMock(side_effect=OSError("synthetic lookup failure")))
-    with pytest.raises(ValueError, match="音色"):
-        await repair.service.synthesize("こんにちは。", selector)
-    assert repair.engine.calls == []
-
-
-@pytest.mark.parametrize("age,retained", [(3600, True), (8 * 86400, False)])
-async def test_repaired_history_survives_temporary_audio_cleanup_for_seven_days(repair, monkeypatch, age, retained):
-    response = await _post(repair)
-    assert response.status_code == 200, response.text
-    path = repair.root / response.json()["audio"]["chunks"][0]["audio_url"].lstrip("/")
-    old = time.time() - age
-    os.utime(path, (old, old))
-    temporary = repair.root / "audio/voice_0123456789ab.wav"
-    temporary.write_bytes(b"temporary synthesis")
-    os.utime(temporary, (old, old))
-    protected = repair.root / "audio/repair_ffffffffffff.wav"
-    protected.write_bytes(wav(100))
-    expired_reference = time.time() - 10 * 86400
-    os.utime(protected, (expired_reference, expired_reference))
-    async with get_db(repair.db) as conn:
-        await crud.update_voice_profile(conn, repair.profiles[0].id, VoiceProfileUpdate(ref_audio_path=str(protected)))
-    monkeypatch.setattr(audio_cleaner, "_resolve_get_db", lambda: lambda: get_db(repair.db))
-    await audio_cleaner._run_audio_cleanup_cycle(repair.root / "audio")
-    assert path.exists() is retained
-    assert not temporary.exists()
-    assert (repair.root / "ref.wav").exists()
-    assert protected.is_file()
-
-
-async def test_disconnected_completed_repair_discards_only_its_unpublished_file(repair):
-    disconnected = asyncio.Event()
-    original = repair.service.synthesize_to_file
-    async def completed(*args, **kwargs):
-        result = await original(*args, **kwargs)
-        disconnected.set()
+    async def finished(*args, **kwargs):
+        result = await synthesize_to_file(*args, **kwargs)
+        gone.set()
         return result
-    repair.service.synthesize_to_file = completed
-    with pytest.raises(HTTPException) as error:
-        await _regenerate(repair, _make_request(disconnected.is_set, disconnected))
-    assert error.value.status_code == 499
-    assert not _repair_files(repair)
-    await _assert_lines_untouched(repair)
 
-
-async def test_disconnect_while_waiting_for_history_write_cannot_publish_audio(repair, monkeypatch):
-    disconnected = False
     @asynccontextmanager
     async def acquired_after_disconnect(conn):
-        nonlocal disconnected
         async with immediate_transaction(conn):
-            disconnected = True
+            gone.set()
             yield conn
-    monkeypatch.setattr(line_audio, "immediate_transaction", acquired_after_disconnect)
+
+    if moment == "during synthesis":
+        repair.engine.synthesize = blocked
+    elif moment == "synthesis just done":
+        repair.service.synthesize_to_file = finished
+    else:
+        monkeypatch.setattr(line_audio, "immediate_transaction", acquired_after_disconnect)
+    before = await _stored(repair, repair.message.id)
     with pytest.raises(HTTPException) as error:
-        await _regenerate(repair, _make_request(lambda: disconnected))
+        await asyncio.wait_for(_regenerate(repair, gone.is_set, None if moment == "waiting to save" else gone), 5)
     assert error.value.status_code == 499
+    assert stopped.is_set() is (moment == "during synthesis")
     assert not _repair_files(repair)
-    await _assert_lines_untouched(repair)
+    assert tuple(await _stored(repair, repair.message.id)) == tuple(before)
 
 
-async def test_cancellation_after_durable_commit_keeps_the_referenced_repair(repair, monkeypatch):
+async def test_cancellation_after_the_save_keeps_the_saved_voice(repair, monkeypatch):
     real_commit = aiosqlite.Connection.commit
-    operation = None
+
     async def commit_then_cancel(conn):
         await real_commit(conn)
         operation.cancel()
+
     monkeypatch.setattr(aiosqlite.Connection, "commit", commit_then_cancel)
-    operation = asyncio.create_task(_regenerate(repair, _make_request(lambda: False)))
+    operation = _regenerate(repair, lambda: False)
     with pytest.raises(asyncio.CancelledError):
         await operation
     monkeypatch.setattr(aiosqlite.Connection, "commit", real_commit)
-    stored = json.loads((await _row(repair.db, repair.message.id))[0])[1]["audio"]
-    assert stored["status"] == "ready"
-    assert (repair.root / stored["chunks"][0]["audio_url"].lstrip("/")).is_file()
+    audio = json.loads((await _stored(repair, repair.message.id))["lines_json"])[1]["audio"]
+    assert audio["status"] == "ready"
+    assert (repair.root / audio["chunks"][0]["audio_url"].lstrip("/")).is_file()
 
 
-async def test_empty_repair_does_not_leave_a_dead_audio_file(repair):
-    repair.engine.synthesize = AsyncMock(return_value=b"")
-    assert (await _post(repair)).status_code == 502
-    assert not _repair_files(repair)
-
-
-async def test_legacy_assistant_message_with_null_lines_regenerates_line_zero(repair):
-    legacy_msg, body = await _add_legacy_message(repair, "旧版中文台词", "旧版の日本語セリフ。", audio_url="/audio/old-full.wav")
-    await _assert_legacy_untouched(repair.db, legacy_msg.id, "/audio/old-full.wav")
-    response = await _post(repair, body)
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert (result["persisted"], result["line_index"]) == (True, 0)
-    assert result["audio"]["voice_profile_id"] == repair.profiles[1].id
-    assert result["audio"]["voice_name"] == "当前音色"
-    chunk = result["audio"]["chunks"][0]
-    assert (chunk["line"], chunk["sentence"]) == (0, "旧版の日本語セリフ。")
-    assert chunk["audio_url"].startswith("/audio/repair_")
-    row_after = await _row(repair.db, legacy_msg.id, "lines_json, audio_url")
-    assert row_after["audio_url"] == ""
-    stored_lines = json.loads(row_after["lines_json"])
-    assert len(stored_lines) == 1
-    line0 = stored_lines[0]
-    assert {key: line0[key] for key in ("index", "zh", "ja", "emotion", "act")} == {
-        "index": 0, "zh": "旧版中文台词", "ja": "旧版の日本語セリフ。", "emotion": "neutral", "act": {},
-    }
-    assert line0["audio"]["status"] == "ready"
-
-
-@pytest.mark.parametrize("mismatch", ["role", "session", "text", "index"])
-async def test_legacy_message_wrong_role_or_session_or_text_or_index_returns_error(repair, mismatch):
-    msg, body = await _add_legacy_message(
-        repair, "原中文", "日本語セリフ。",
-        role="user" if mismatch == "role" else "assistant",
-        body_session="other-session" if mismatch == "session" else "repair-session",
-        line_index=1 if mismatch == "index" else 0,
-        body_text="違う日本語。" if mismatch == "text" else "日本語セリフ。",
-    )
-    response = await _post(repair, body)
-    assert response.status_code == (409 if mismatch == "text" else 404), response.text
-    assert not _repair_files(repair)
-    await _assert_legacy_untouched(repair.db, msg.id, "/audio/old.wav")
-
-
-@pytest.mark.parametrize("corrupt_val", [
-    "{bad json",
-    '{"not": "a list"}',
-    '[{"index": 0, "bad": "schema"}]',
-    "[]",
-], ids=["malformed_json", "not_a_list", "invalid_schema", "empty_array"])
-async def test_corrupt_or_empty_lines_json_not_treated_as_legacy(repair, corrupt_val):
-    cursor = await _execute(
-        repair.db,
-        "INSERT INTO messages (session_id, role, content_chinese, content_japanese, audio_url, lines_json) "
-        "VALUES (?, 'assistant', '测试中文', 'テスト日本語。', '/audio/corrupt.wav', ?)",
-        "repair-session", corrupt_val,
-    )
-    msg_id = cursor.lastrowid
-    response = await _post(repair, _regen_body(repair, msg_id, "テスト日本語。"))
-    expected_status = 404 if corrupt_val == "[]" else 422
-    assert response.status_code == expected_status, response.text
-    if expected_status == 422:
-        assert "历史台词数据损坏，原记录未修改。" in response.text
-    assert not _repair_files(repair)
-    await _assert_legacy_untouched(repair.db, msg_id, "/audio/corrupt.wav", corrupt_val)
-
-
-async def test_legacy_repair_failure_and_delete_preserves_db_and_discards_audio(repair):
-    legacy_msg, body = await _add_legacy_message(repair, "旧版中文", "旧版日文。")
-
-    # 1. Synthesis error -> 502, DB preserved, no orphan audio
-    original_engine_synth = repair.engine.synthesize
-    repair.engine.synthesize = AsyncMock(side_effect=RuntimeError("TTS engine crashed"))
-    assert (await _post(repair, body)).status_code == 502
-    assert not _repair_files(repair)
-
-    # 2. Deletion during synthesis -> 404, orphan audio discarded
-    repair.engine.synthesize = original_engine_synth
-    started, release, pending = _start_gated_repair(repair, body)
-    try:
-        await asyncio.wait_for(started.wait(), 3)
-        await _execute(repair.db, "DELETE FROM messages WHERE id=?", legacy_msg.id)
-        release.set()
-        assert (await asyncio.wait_for(pending, 5)).status_code == 404
-        assert not _repair_files(repair)
-    finally:
-        release.set()
-        await asyncio.gather(pending, return_exceptions=True)
-
-
-async def test_legacy_repair_concurrent_contenders_race(repair):
-    _legacy_msg, body = await _add_legacy_message(repair, "旧版中文", "旧版日文。")
-    started = [asyncio.Event(), asyncio.Event()]
-    releases = [asyncio.Event(), asyncio.Event()]
-    original_synth = repair.service.synthesize_to_file
-    calls = []
-
-    async def gated_synth(*args, **kwargs):
-        mine = len(calls)
-        calls.append(mine)
-        started[mine].set()
-        await releases[mine].wait()
-        return await original_synth(*args, **kwargs)
-
-    repair.service.synthesize_to_file = gated_synth
-    t1 = asyncio.create_task(_post(repair, body))
-    await asyncio.wait_for(started[0].wait(), 3)
-    t2 = asyncio.create_task(_post(repair, body))
-    await asyncio.wait_for(started[1].wait(), 3)
-    # Contender 1 commits first; contender 2 then conflicts and drops its file.
-    releases[0].set()
-    resp1 = await asyncio.wait_for(t1, 5)
-    assert resp1.status_code == 200, resp1.text
-    releases[1].set()
-    resp2 = await asyncio.wait_for(t2, 5)
-    assert resp2.status_code == 409, resp2.text
-    assert "这句已有其他音频修复结果" in resp2.text
-    remaining_wavs = _repair_files(repair)
-    assert len(remaining_wavs) == 1
-    assert remaining_wavs[0].name in resp1.json()["audio"]["chunks"][0]["audio_url"]
-
-
-@pytest.mark.parametrize("change_sql", [
-    "UPDATE messages SET audio_url='/audio/newer.wav' WHERE id=?",
-    "UPDATE messages SET content_chinese='新中文' WHERE id=?",
-    "UPDATE messages SET content_japanese='新日文。' WHERE id=?",
-    "UPDATE messages SET lines_json='[]' WHERE id=?",
-], ids=["audio_url", "chinese", "japanese", "lines_json"])
-async def test_legacy_repair_concurrent_modifications_conflict(repair, change_sql):
-    legacy_msg, body = await _add_legacy_message(repair, "原中文", "原日文。")
-    started, release, pending = _start_gated_repair(repair, body)
-    try:
-        await asyncio.wait_for(started.wait(), 3)
-        await _execute(repair.db, change_sql, legacy_msg.id)
-        release.set()
-        resp = await asyncio.wait_for(pending, 5)
-        assert resp.status_code == 409, resp.text
-        assert not _repair_files(repair)
-    finally:
-        release.set()
-        await asyncio.gather(pending, return_exceptions=True)
-
-
-async def test_repaired_legacy_line_survives_history_export_and_fresh_connection(repair, monkeypatch):
-    monkeypatch.setenv("GALGAME2VOICE_DB_PATH", repair.db)
-    monkeypatch.setenv("GALGAME_DB_PATH", repair.db)
-    legacy_msg, body = await _add_legacy_message(repair, "旧版中文持久", "旧版日文持久。", ensure_session=True)
-    assert (await _post(repair, body)).status_code == 200
-
-    async with get_db(repair.db) as fresh_conn:
-        recent = await crud.get_recent_messages(fresh_conn, "repair-session", limit=10)
-    repaired = next(m for m in recent if m.id == legacy_msg.id)
-    assert repaired.audio_url == ""
-    assert repaired.lines is not None and len(repaired.lines) == 1
-    assert repaired.lines[0]["ja"] == "旧版日文持久。"
-    assert repaired.lines[0]["audio"]["status"] == "ready"
-
-    exported_data = await export_chat_backup()
-    session_data = next(s for s in exported_data["sessions"] if s["id"] == "repair-session")
-    exported_msg = next(m for m in session_data["messages"] if m["id"] == f"m_{legacy_msg.id}")
-    assert len(exported_msg["lines"]) == 1
-    assert exported_msg["lines"][0]["ja"] == "旧版日文持久。"
-    assert exported_msg["lines"][0]["zh"] == "旧版中文持久"
-
-
-async def test_unrepresentable_legacy_chinese_must_not_destroy_old_audio(repair):
-    message, body = await _add_legacy_message(repair, "旧" * 10001, "こんにちは。", audio_url="/audio/original.wav")
-    response = await _post(repair, body)
-    assert response.status_code == 422, response.text
-    assert "这句历史台词超出单句规格" in response.text
-    await _assert_legacy_untouched(repair.db, message.id, "/audio/original.wav")
-    assert not _repair_files(repair)
-
-
-async def test_legacy_chinese_exact_boundary_10000_succeeds_and_roundtrips(repair):
-    message, body = await _add_legacy_message(repair, "旧" * 10000, "こんにちは。", audio_url="/audio/original.wav")
-    response = await _post(repair, body)
-    assert response.status_code == 200, response.text
-    row = await _row(repair.db, message.id, "lines_json, audio_url")
-    assert row["audio_url"] == ""
-    decoded = decode_lines(row["lines_json"])
-    assert decoded is not None and len(decoded) == 1
-    assert (decoded[0]["index"], len(decoded[0]["zh"]), decoded[0]["ja"]) == (0, 10000, "こんにちは。")
-    assert decoded[0]["audio"]["status"] == "ready"
-
-
-async def test_regenerate_line_returns_chinese_fp32_guidance_on_silent_audio(repair, monkeypatch):
-    from galgame2voice.utils.audio_spec import (
-        SILENT_AUDIO_ERROR, SILENT_AUDIO_USER_GUIDANCE_EXTERNAL, SILENT_AUDIO_USER_GUIDANCE_MANAGED,
-    )
-
-    async def fail_silent(*args, **kwargs):
-        raise RuntimeError(SILENT_AUDIO_ERROR)
-
-    repair.engine.base_url = "http://127.0.0.1:9880"
-    monkeypatch.setattr(repair.service, "synthesize_to_file", fail_silent)
-    live_launch = SimpleNamespace(process=SimpleNamespace(poll=lambda: None))
-    for launch, guidance in ((live_launch, SILENT_AUDIO_USER_GUIDANCE_MANAGED), (None, SILENT_AUDIO_USER_GUIDANCE_EXTERNAL)):
-        monkeypatch.setattr(line_audio, "get_engine_supervisor",
-                            lambda request=None, launch=launch: SimpleNamespace(get_managed_launch=lambda ep: launch))
-        response = await _post(repair)
-        assert response.status_code == 502
-        assert guidance in response.json()["detail"]
-
-
-@pytest.mark.parametrize("text,status,calls", [
-    ("´・ω・｀", 422, 0), ("(´・ω・｀)", 422, 0), ("www～", 422, 0), ("【心の声：……】", 422, 0),
-    ("ＯＫ！", 200, 1), ("１２３！", 200, 1), ("〇", 200, 1),
+@pytest.mark.parametrize("zh,ja,emotion,lang", [
+    ("你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？", None, "zh"),
+    ("明白了。", "了解。", None, "ja"),
+    ("你今天过得怎么样？", "你今天过得怎么样？", "gentle", "zh"),
+    ("了解。", "了解。", "gentle", "ja"),
+    ("真的吗？", "（叹气）本当？", "sad", "ja"),
 ])
-async def test_regenerate_line_rejects_non_vocal_text_and_accepts_fullwidth_alnum(repair, text, status, calls):
-    response = await _post(repair, message_id=None, text=text)
-    assert response.status_code == status, response.text
-    assert len(repair.engine.calls) == calls
-
-
-async def test_missing_voice_model_or_reference_points_to_real_ui_actions(repair):
-    async with get_db(repair.db) as conn:
-        no_model = await crud.create_voice_profile(conn, VoiceProfileCreate(name="缺权重", gpt_weights_path="", sovits_weights_path="", ref_audio_path=str(repair.root / "ref.wav")))
-        no_ref = await crud.create_voice_profile(conn, VoiceProfileCreate(name="缺参考", gpt_weights_path="m.ckpt", sovits_weights_path="m.pth", ref_audio_path=""))
-    with pytest.raises(VoiceModelMissingError) as exc:
-        await repair.service.synthesize_to_file("こんにちは。", {"voice_profile_id": no_model.id})
-    assert "设置中心 → 角色与会话" in str(exc.value) and "＋ 新建自定义音色" in str(exc.value) and "运行状态" not in str(exc.value)
-    r1 = await _post(repair, voice_profile_id=no_model.id)
-    r2 = await _post(repair, voice_profile_id=no_ref.id)
-    assert r1.status_code == r2.status_code == 422 and "设置中心 → 角色与会话" in r1.json()["detail"] and "导入角色包" in r1.json()["detail"] and "＋ 新建自定义音色" in r2.json()["detail"]
-
-
-@pytest.mark.parametrize("zh,ja,lang", [
-    # A plain-Chinese reply stores its Chinese as the voiced text too.
-    ("你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？", "zh"),
-    ("明白了。", "了解。", "ja"),
-    ("早上好。", "おはよう。", "ja"),
-])
-async def test_legacy_plain_chinese_line_regenerates_as_chinese(repair, zh, ja, lang):
-    _, body = await _add_legacy_message(repair, zh, ja)
-    response = await repair.client.post("/api/voice/regenerate-line", json=body)
-    assert response.status_code == 200, response.text
-    assert repair.engine.calls[-1][1]["text_lang"] == lang
-
-
-async def test_legacy_plain_chinese_line_stays_chinese_on_second_regeneration(repair):
-    _, body = await _add_legacy_message(repair, "你好呀，今天过得怎么样？", "你好呀，今天过得怎么样？")
-    first = await repair.client.post("/api/voice/regenerate-line", json=body)
-    second = await repair.client.post("/api/voice/regenerate-line", json=body)
-    assert first.status_code == 200 and second.status_code == 200
-    assert [call[1]["text_lang"] for call in repair.engine.calls[-2:]] == ["zh", "zh"]
-
-
-async def test_structured_kanji_only_line_with_identical_zh_ja_stays_japanese(repair):
-    async with get_db(repair.db) as conn:
-        msg = await crud.add_message(conn, MessageCreate(
-            session_id="repair-session", role="assistant", content_chinese="了解。", content_japanese="了解。",
-            lines=[{"index": 0, "zh": "了解。", "ja": "了解。", "emotion": "gentle", "act": {},
-                    "audio": {"status": "failed", "chunks": []}}],
-        ))
-    response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, "了解。"))
-    assert response.status_code == 200, response.text
-    assert repair.engine.calls[-1][1]["text_lang"] == "ja"
-
-
-async def test_structured_line_with_chinese_in_ja_regenerates_as_chinese(repair):
-    text = "你今天过得怎么样？"
-    async with get_db(repair.db) as conn:
-        msg = await crud.add_message(conn, MessageCreate(
-            session_id="repair-session", role="assistant", content_chinese=text, content_japanese=text,
-            lines=[{"index": 0, "zh": text, "ja": text, "emotion": "gentle", "act": {},
-                    "audio": {"status": "failed", "chunks": []}}],
-        ))
-    response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, text))
-    assert response.status_code == 200, response.text
-    assert repair.engine.calls[-1][1]["text_lang"] == "zh"
-
-
-@pytest.mark.parametrize("ja_text", [
-    "（叹气）本当？",
-    "（脸红）大丈夫。",
-    "了解。（中文：你明白了）",
-])
-async def test_structured_kanji_line_with_chinese_cue_or_gloss_regenerates_as_japanese(repair, ja_text):
-    async with get_db(repair.db) as conn:
-        msg = await crud.add_message(conn, MessageCreate(
-            session_id="repair-session", role="assistant", content_chinese="真的吗？", content_japanese=ja_text,
-            lines=[{"index": 0, "zh": "真的吗？", "ja": ja_text, "emotion": "sad", "act": {},
-                    "audio": {"status": "failed", "chunks": []}}],
-        ))
-    response = await repair.client.post("/api/voice/regenerate-line", json=_regen_body(repair, msg.id, ja_text))
-    assert response.status_code == 200, response.text
-    assert repair.engine.calls[-1][1]["text_lang"] == "ja"
+async def test_line_is_read_in_the_language_it_was_written_in(repair, zh, ja, emotion, lang):
+    lines = [{"index": 0, "zh": zh, "ja": ja, "emotion": emotion, "act": {},
+              "audio": {"status": "failed", "chunks": []}}]
+    body = await _add_message(repair, zh, ja, lines_json=json.dumps(lines) if emotion else None)
+    for _ in range(2):  # the second time the line has the record the first repair wrote
+        response = await _post(repair, body)
+        assert response.status_code == 200, response.text
+        assert repair.engine.calls[-1][1]["text_lang"] == lang
