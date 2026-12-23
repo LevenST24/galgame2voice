@@ -1,4 +1,6 @@
 // @ts-check
+import { isStarterGreeting } from '../store.js';
+
 // Filled by main at initialization; also exported by adv_app for home integration.
 export const advActions = {};
 
@@ -15,7 +17,7 @@ export function lastSpokenLine(lines) {
 export function homeExcerpt(messages = []) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg.role !== 'assistant') continue;
+    if (msg.role !== 'assistant' || isStarterGreeting(msg)) continue; // How-to text is not something the character said.
     const line = lastSpokenLine(msg.lines);
     const zh = line?.zh || msg.content || '';
     const ja = line?.ja || (!line ? msg.japanese : '') || '';
@@ -63,7 +65,7 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
       const excerpt = homeExcerpt(session.messages);
       const settings = { ...session.settings };
       const profile = profiles.find(p => p.id === settings.voiceProfileId);
-      const last = session.messages?.at(-1);
+      const last = session.messages?.findLast(message => !isStarterGreeting(message));
       const behind = Boolean(isBehindServer?.(session.id));
       const lastLine = (behind && session.lastLine) || excerpt.zh || excerpt.ja || last?.lines?.at(-1)?.zh || last?.lines?.at(-1)?.ja || last?.content || session.lastLine || '';
       const lastUser = session.messages?.findLast ? session.messages.findLast(m => m.role === 'user') : null;

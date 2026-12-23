@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { homeExcerpt, createTitleActions } from '../frontend/src/adv/actions.js';
+import { GREETING } from '../frontend/src/store.js';
 import { lastCharacterLine } from '../frontend/src/adv/backlog_global_search.js';
 import { ADV_LABELS, validateAdvField, validateAdvLanguages } from '../frontend/src/adv/settings.js';
 
@@ -49,6 +50,13 @@ describe('adv/actions.js: homeExcerpt', () => {
     assert.equal(lastCharacterLine(messages).line.zh, '电车已经开走了。');
     // A reply that is nothing but silence is still that.
     assert.equal(homeExcerpt([{ role: 'assistant', lines: [lines[1]] }]).zh, '……');
+  });
+
+  it('does not quote the how-to text of an unused chat as her words', () => {
+    const messages = [{ role: 'assistant', content: GREETING, noVoice: true, ts: 1 }];
+    assert.equal(homeExcerpt(messages).zh, '');
+    const { listSessions } = createTitleActions({ getSessions: () => [{ id: 's', messages }], getProfiles: () => [] });
+    assert.equal(listSessions()[0].lastLine, '');
   });
 
   it('handles ja-only line without falling back to msg.japanese', () => {
