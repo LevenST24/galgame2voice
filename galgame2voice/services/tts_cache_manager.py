@@ -72,6 +72,7 @@ class TtsCacheManager:
         self._lock = asyncio.Lock()
         self._prune_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
+        self._flush_lock = asyncio.Lock()
         # High-speed In-Memory LRU Cache layer (<0.1ms access time)
         self._mem_cache: OrderedDict[str, bytes] = OrderedDict()
         self._failed_reads: OrderedDict[str, tuple[int, ...]] = OrderedDict()
@@ -240,7 +241,14 @@ class TtsCacheManager:
             logger.debug("TTS cache periodic flusher encountered unexpected error: %s", exc)
 
     async def _flush_dirty_touches(self) -> None:
-        """Flushes accumulated dirty touches to the database in a single batch transaction."""
+        """Flushes accumulated dirty touches to the database in a single batch transaction.
+
+        Waits for a flush already writing, so that every touch made before the call is saved on return.
+        """
+        async with self._flush_lock:
+            await self._flush_dirty_touches_locked()
+
+    async def _flush_dirty_touches_locked(self) -> None:
         async with self._lock:
             if not self._dirty_touches:
                 return

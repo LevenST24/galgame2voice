@@ -74,6 +74,8 @@ async def test_dirty_touches_buffering_and_batch_flushing(temp_db_and_cache_dir)
     mgr = TtsCacheManager(cache_dir=cache_dir, db_path=db_path, max_mem_mb=5)
     await mgr.put("key_a", "txta", "txta", None, "ha", b"AUDIO_DATA")
     await mgr.put("key_b", "txtb", "txtb", None, "hb", b"AUDIO_DATA")
+    # The tidy-up after a new voice also flushes; let it end before counting what is buffered.
+    await asyncio.gather(*mgr._bg_tasks)
     assert await _hit_counts(db_path, "key_a", "key_b") == [0, 0]
 
     for _ in range(5):
@@ -97,6 +99,33 @@ async def test_dirty_touches_buffering_and_batch_flushing(temp_db_and_cache_dir)
         assert mgr._dirty_touches.get("key_a") == 2
     await mgr.aclose()
     assert await _hit_counts(db_path, "key_a") == [7]
+
+
+@pytest.mark.asyncio
+async def test_a_flush_waits_for_the_one_already_writing(temp_db_and_cache_dir, monkeypatch):
+    """The tidy-up after a new voice flushes too; whoever flushes next must find its counts saved."""
+    db_path, cache_dir = temp_db_and_cache_dir
+    mgr = TtsCacheManager(cache_dir=cache_dir, db_path=db_path)
+    await mgr.put("key_a", "a", "a", None, "ha", b"AUDIO_DATA")
+    await asyncio.gather(*mgr._bg_tasks)
+    await mgr.get("key_a")
+    writing, go_on, write = asyncio.Event(), asyncio.Event(), crud.batch_touch_tts_cache_entries
+
+    async def slow_write(conn, touches):
+        writing.set()
+        await go_on.wait()
+        await write(conn, touches)
+
+    monkeypatch.setattr(crud, "batch_touch_tts_cache_entries", slow_write)
+    first = asyncio.create_task(mgr._flush_dirty_touches())
+    await writing.wait()
+    second = asyncio.create_task(mgr._flush_dirty_touches())
+    done, _ = await asyncio.wait({second}, timeout=0.05)
+    go_on.set()
+    await asyncio.gather(first, second)
+    assert not done
+    assert await _hit_counts(db_path, "key_a") == [1]
+    await mgr.aclose()
 
 
 @pytest.mark.asyncio
