@@ -44,6 +44,10 @@ export function createSavedLines({ store, request = requestJson, storage = brows
   let queue = Promise.resolve();
   /** Stars whose request has not been answered; a list asked for before it is out of date for them. */
   const pending = new Map();
+  /** Starred while the reply was still being written: sent once it is stored. */
+  const unwritten = new Set();
+  /** @type {(() => void) | null} */
+  let onSaved = null;
 
   function readKnown() {
     try { return new Set(JSON.parse(storage?.getItem(SAVED_LINES_KNOWN_KEY) || '[]')); } catch { return new Set(); }
@@ -70,6 +74,7 @@ export function createSavedLines({ store, request = requestJson, storage = brows
       const known = readKnown();
       if (saved) known.add(key); else known.delete(key);
       writeKnown(known);
+      if (saved) onSaved?.();
     } catch (error) {
       if (store.has(key) === saved) store.toggle(key);
       onChange?.();
@@ -111,6 +116,10 @@ export function createSavedLines({ store, request = requestJson, storage = brows
     load,
     get lines() { return lines; },
     keyOf,
+    /** A star is on its way that the list cannot show yet. */
+    get waiting() { return unwritten.size > 0; },
+    /** @param {() => void} handler called when the server has taken a new star */
+    set onSaved(handler) { onSaved = handler; },
     /** The browser's store, with every change also sent to the server. */
     favorites: {
       ...store,
@@ -118,12 +127,14 @@ export function createSavedLines({ store, request = requestJson, storage = brows
       toggle(key) {
         const saved = store.toggle(key);
         if (!saved) lines = lines?.filter(line => keyOf(line) !== key) ?? null;
+        if (saved && !lineAddress(key)) unwritten.add(key); else unwritten.delete(key);
         send(key, saved);
         return saved;
       },
       /** @param {string} from @param {string} to */
       replaceKey(from, to) {
         const replaced = store.replaceKey(from, to);
+        unwritten.delete(from);
         if (replaced) send(to, true);
         return replaced;
       },
@@ -141,6 +152,8 @@ export function createSavedLines({ store, request = requestJson, storage = brows
  */
 export function createSavedLinesView({ doc, listEl, countEl, saved, getSettings, voiceEnabled, onOpen, replay }) {
   let shown = 0;
+  /** What is being searched for while the list is on screen. @type {string | null} */
+  let openQuery = null;
 
   /** @param {string} text */
   function notice(text) {
@@ -231,12 +244,13 @@ export function createSavedLinesView({ doc, listEl, countEl, saved, getSettings,
     countEl.hidden = lines.length === 0;
     countEl.textContent = wanted ? `匹配 ${found.length} / ${lines.length}` : `共 ${lines.length} 句`;
     if (found.length) listEl.replaceChildren(...found.map(line => entry(line, query)));
-    else notice(lines.length ? '收藏里没有找到' : '还没有收藏。在「全部」里点台词旁边的 ☆，台词和语音就会一直留在这里');
+    else notice(lines.length ? '收藏里没有找到' : saved.waiting ? '刚收藏的那句，等角色把话说完就会出现在这里' : '还没有收藏。在「全部」里点台词旁边的 ☆，台词和语音就会一直留在这里');
   }
 
-  return {
+  const view = {
     /** @param {string} query */
     async show(query) {
+      openQuery = query;
       const mine = ++shown;
       if (saved.lines) return render(query);
       countEl.hidden = true;
@@ -249,6 +263,8 @@ export function createSavedLinesView({ doc, listEl, countEl, saved, getSettings,
       }
       return undefined;
     },
-    hide() { shown += 1; },
+    hide() { shown += 1; openQuery = null; },
   };
+  saved.onSaved = () => { if (openQuery !== null) view.show(openQuery); };
+  return view;
 }

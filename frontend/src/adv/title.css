@@ -162,7 +162,7 @@
   .adv-title-screen:not(.is-first, .is-empty-stage) .home-excerpt { margin-top: auto; }
   .home-dropdown { top: auto; bottom: 100%; }
   .adv-stage.is-home :is(.adv-layer-sprite, .adv-layer-fx) { translate: 0; }
-  .adv-title-load { inset: calc(24 * var(--u)); padding: calc(24 * var(--u)); }
+  .adv-title-load { inset: 0; z-index: 6; background: #0a0c14; padding: calc(24 * var(--u)); }
   .adv-title-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {

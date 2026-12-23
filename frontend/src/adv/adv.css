@@ -532,7 +532,6 @@
   transition: all 0.2s ease;
 }
 .adv-qm-status:hover { border-color: rgba(255, 255, 255, .45); background: rgba(12, 14, 24, .75); }
-.adv-qm-status:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 
 .adv-qm-status-dot { width: calc(8 * var(--u)); height: calc(8 * var(--u)); border-radius: 50%; display: inline-block; }
 .adv-qm-status-dot.state-ok { background: #22c55e; box-shadow: 0 0 calc(6 * var(--u)) #22c55e; }
