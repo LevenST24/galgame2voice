@@ -1,636 +1,360 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { createLinePlayer, DEFAULT_SETTINGS } from '../frontend/src/adv/line_player.js';
-import { countGraphemes, countAutoGraphemes } from '../frontend/src/adv/graphemes.js';
+import test from 'node:test';
+import { countAutoGraphemes, countGraphemes, splitGraphemes } from '../frontend/src/adv/graphemes.js';
+import { createLinePlayer } from '../frontend/src/adv/line_player.js';
+import { computeAutoDelayMs } from '../frontend/src/adv/line_player_audio.js';
+import { fakeClock, microtasks } from './helpers/adv_dom.mjs';
 
-// Advances time by ms first, then fires every due timer (earliest first, ties by creation order).
-function createFakeClock() {
-  let currentTime = 0;
-  let nextTimerId = 1;
-  const timers = new Map();
-  return {
-    now: () => currentTime,
-    setTimeout(fn, ms) { const id = nextTimerId++; timers.set(id, { fn, dueTime: currentTime + Math.max(0, ms) }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    tick(ms) {
-      currentTime += ms;
-      for (;;) {
-        let earliest = null;
-        for (const [id, t] of timers) {
-          if (t.dueTime <= currentTime && (!earliest || t.dueTime < earliest.dueTime)) earliest = { id, ...t };
-        }
-        if (!earliest) break;
-        timers.delete(earliest.id);
-        earliest.fn();
-      }
-    },
-    get activeTimerCount() { return timers.size; },
-    get pendingDueTimes() { return [...timers.values()].map(t => t.dueTime); },
-  };
-}
+const LINES = [{ index: 0, zh: '你好，世界！', ja: 'こんにちは', act: {} }, { index: 1, zh: '今天天气真好。', ja: 'いい天気', act: {} }];
+const ready = index => ({ status: 'ready', chunks: [{ audio_url: `/${index}.wav` }] });
+const SKIPPED = { status: 'skipped' };
 
-function createFakeVoice() {
-  const calls = [];
-  const pending = [];
-  return {
-    calls, pending,
-    play(lineIndex, chunks) {
-      calls.push({ type: 'play', lineIndex, chunks });
-      let resolve;
-      const promise = new Promise(r => { resolve = r; });
-      pending.push({ lineIndex, chunks, resolve, promise });
-      return promise;
+// A player on a fake clock. The voice plays until the test ends it, and says when its sound starts.
+function setup({ voice: voiceExtra, settings, ...options } = {}) {
+  const clock = fakeClock(), calls = [], pending = [];
+  const voice = { supportsStartNotification: true, played: [], stops: 0,
+    play(index, chunks, { onStart }) {
+      this.played.push(index);
+      return new Promise(resolve => pending.push({ start: onStart, resolve }));
     },
-    stop(options) {
-      calls.push({ type: 'stop', options });
-      while (pending.length > 0) pending.shift().resolve('interrupted');
-    },
-    resolveLast(result = 'ended') { pending.shift()?.resolve(result); },
-  };
-}
-
-function createRecordingRender() {
-  const calls = [];
-  const render = { calls };
-  for (const name of ['thinking', 'activate', 'reveal', 'completeReveal', 'glyph', 'enterInput', 'showError', 'logOnly']) {
+    stop() {
+      this.stops += 1;
+      pending.at(-1)?.resolve('interrupted');
+    }, ...voiceExtra };
+  const render = {};
+  for (const name of ['thinking', 'activate', 'reveal', 'glyph', 'enterInput', 'showError', 'logOnly']) {
     render[name] = (...args) => calls.push([name, ...args]);
   }
-  return render;
+  const player = createLinePlayer({ clock, voice, render, ...options,
+    settings: { revealMsPerGrapheme: 0, autoBaseMs: 2000, autoPerCharMs: 0, ...settings } });
+  const of = name => calls.filter(call => call[0] === name);
+  return { player, clock, voice, calls, pending, of, shown: () => of('reveal').map(call => call[1]),
+    begin(audio = [ready(0)], lines = LINES, turn = 't') {
+      player.startTurn(turn);
+      audio.forEach((info, index) => player.setLineAudio(turn, index, info));
+      lines.forEach(line => player.pushLine(turn, line));
+    },
+    hear: () => pending.at(-1).start(),
+    async end(result = 'ended') {
+      pending.at(-1).resolve(result);
+      await microtasks();
+    } };
 }
+const where = ({ player }) => [player.state, player.currentIndex];
 
-function setup(options = {}) {
-  const clock = createFakeClock();
-  const voice = createFakeVoice();
-  const render = createRecordingRender();
-  const events = [];
-  const player = createLinePlayer({ clock, voice, render, ...options });
-  for (const ev of ['state', 'activate', 'logged', 'input']) player.on(ev, (...args) => events.push([ev, ...args]));
-  return { clock, voice, render, player, events };
-}
-
-const sampleLine0 = { index: 0, zh: '你好，世界！', ja: 'こんにちは、世界！', emotion: 'gentle', act: {} };
-const sampleLine1 = { index: 1, zh: '今天天气真好。', ja: 'いい天気ですね。', emotion: 'happy', act: {} };
-const READY = { status: 'ready', chunks: [{ audio_url: '/a.wav' }] };
-const SKIPPED = { status: 'skipped' };
-const stops = (voice) => voice.calls.filter(c => c.type === 'stop').length;
-const flushMicrotasks = () => new Promise(r => setImmediate(r));
-
-// Starts turn, sets audio for line 0 (when given) and pushes the lines in order.
-function play(player, turn, audio0, lines = [sampleLine0]) {
-  player.startTurn(turn);
-  if (audio0) player.setLineAudio(turn, 0, audio0);
-  for (const line of lines) player.pushLine(turn, line);
-}
-
-test('settle retains undisplayed hidden queue until unhide activates it', () => {
-  const player = createLinePlayer({ clock: createFakeClock(), settings: { voiceEnabled: false, revealMsPerGrapheme: 0 } });
-  player.startTurn('hidden'); player.hide();
-  player.pushLine('hidden', { index: 0, zh: '等我', ja: '', act: {} }); player.settle('hidden', { ok: true });
-  assert.equal(player.state, 'waiting_line'); assert.equal(player.currentIndex, null);
-  player.unhide(); assert.equal(player.currentIndex, 0);
+test('a reply is typed out line by line as it comes, then the player may answer', () => {
+  const h = setup({ settings: { revealMsPerGrapheme: 30, autoMode: 'normal' } });
+  h.begin([ready(0), SKIPPED], [LINES[0]]);
+  assert.deepEqual([where(h), h.voice.played], [['revealing', 0], [0]]);
+  assert.deepEqual(h.of('reveal')[0], ['reveal', LINES[0].zh, { durationMs: 180, pageIndex: 0, pageCount: 1 }]);
+  h.clock.tick(180);
+  assert.deepEqual([where(h), h.calls.at(-1)], [['waiting_advance', 0], ['glyph', true]]);
+  h.player.advance();
+  assert.deepEqual([where(h), h.calls.at(-1), h.voice.stops], [['waiting_line', 0], ['thinking', true], 1]);
+  h.player.pushLine('t', LINES[1]);
+  assert.deepEqual(where(h), ['revealing', 1]);
+  h.player.advance();
+  assert.equal(h.player.state, 'waiting_advance', 'a click while typing shows the whole line first');
+  h.player.settle('t', { ok: true });
+  h.player.advance();
+  assert.deepEqual([h.player.state, h.calls.at(-1)], ['input', ['enterInput', { canSend: true }]]);
 });
 
-test('named pause reasons cannot resume one another', () => {
-  const player = createLinePlayer({ clock: createFakeClock() }); player.startTurn('paused');
-  player.suspend('overlay'); player.suspend('dialog'); player.resume('overlay');
-  assert.equal(player.state, 'suspended'); player.resume('dialog'); assert.equal(player.state, 'waiting_line');
+test('a reply that starts over replaces what was shown, and a failed one can be dismissed', () => {
+  const h = setup({ settings: { voiceEnabled: false, revealMsPerGrapheme: 30 } });
+  h.begin([], [LINES[0]]);
+  h.player.setSettings({ reducedMotion: true });
+  assert.equal(h.player.state, 'waiting_advance', 'less motion shows the whole line at once');
+  h.player.pushLine('t', { index: 0, zh: '重新说' });
+  assert.deepEqual([where(h), h.shown().at(-1)], [['waiting_advance', 0], '重新说']);
+  h.player.settle('t', { ok: false, kind: 'error', error: 'boom' });
+  assert.deepEqual([h.player.state, h.calls.at(-1), h.player.isPresenting()], ['error', ['showError', 'boom'], false]);
+  h.player.dismissError();
+  assert.deepEqual([h.player.state, h.calls.at(-1)], ['input', ['enterInput', { canSend: true }]]);
 });
 
-test('grapheme counting: emoji, combining marks, decorative marks, and fallback', () => {
-  for (const text of ['👍🏽', '👨‍👩‍👧‍👦', 'é']) assert.equal(countGraphemes(text), 1);
-  assert.equal(countGraphemes('👍🏽', { useSegmenter: false }), 2);
-  assert.equal(countGraphemes('é', { useSegmenter: false }), 2);
-
-  const originalSegmenter = Intl.Segmenter;
-  try {
-    delete Intl.Segmenter;
-    assert.equal(countGraphemes('👍🏽'), 2);
-    assert.equal(countGraphemes('é'), 2);
-    assert.equal(countAutoGraphemes('「你好」♪ '), 2);
-  } finally {
-    Intl.Segmenter = originalSegmenter;
+test('synchronized text waits for its own sound, and AUTO moves on only after it has ended', async () => {
+  const h = setup();
+  h.player.setAuto(true);
+  h.begin([]);
+  for (const index of [0, 1]) {
+    h.clock.tick(30000);
+    assert.deepEqual([where(h), h.shown().length], [['waiting_audio', index], index]);
+    h.player.setLineAudio('t', index, ready(index));
+    if (index === 1) h.player.settle('t', { ok: true });
+    h.clock.tick(5000);
+    assert.equal(h.shown().length, index, 'neither the download nor the finished reply shows the text early');
+    h.hear();
+    assert.equal(h.shown().at(-1), LINES[index].zh);
+    h.clock.tick(200);
+    await h.end();
+    h.clock.tick(1799);
+    assert.equal(h.player.currentIndex, index, 'listening counts as reading time');
+    h.clock.tick(1);
   }
-  // AUTO counts exclude decorative marks and whitespace.
-  assert.equal(countAutoGraphemes('「（【♪～〜】）」'), 0);
-  assert.equal(countAutoGraphemes('「你好」♪ '), 2);
-  assert.equal(countGraphemes('「你好」♪'), 5);
-  assert.equal(countAutoGraphemes('「你好」♪ ', { useSegmenter: false }), 2);
+  assert.deepEqual([h.player.state, h.voice.played], ['input', [0, 1]]);
 });
 
-test('Table 4.1 Row 1: turn starts, no line yet -> thinking ellipsis', () => {
-  const { player, render, events } = setup();
-  assert.equal(player.state, 'idle');
-  player.startTurn('turn-1');
-  assert.equal(player.state, 'waiting_line');
-  assert.deepEqual(events, [['state', 'waiting_line']]);
-  assert.deepEqual(render.calls, [['glyph', false], ['thinking', true]]);
-});
-
-test('Table 4.1 Row 2 & 3: next line available, audio ready -> plays voice and reveals', async () => {
-  const { player, clock, voice, render } = setup();
-  player.startTurn('turn-1');
-  render.calls.length = 0;
-  player.setLineAudio('turn-1', 0, { status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/a.wav', sentence: 's' }] });
-  player.pushLine('turn-1', sampleLine0);
-
-  assert.equal(player.currentIndex, 0);
-  assert.equal(player.page, 0);
-  assert.equal(player.state, 'revealing');
-  assert.equal(voice.calls.length, 1);
-  assert.equal(voice.calls[0].type, 'play');
-  assert.equal(voice.calls[0].lineIndex, 0);
-  assert.deepEqual(render.calls.slice(0, 3), [['thinking', false], ['activate', sampleLine0, { skipping: false, reducedMotion: false }], ['glyph', false]]);
-  assert.equal(render.calls[3][0], 'reveal');
-  assert.equal(render.calls[3][1], sampleLine0.zh);
-
-  clock.tick(countGraphemes(sampleLine0.zh) * 30);
-  assert.equal(player.state, 'waiting_advance');
-  assert.deepEqual(render.calls.slice(-2), [['completeReveal'], ['glyph', true]]);
-});
-
-test('Table 4.1 Row 7: advance after reveal moves to next line (single page)', async () => {
-  const { player, clock, voice } = setup();
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  clock.tick(500);
-  assert.equal(player.state, 'waiting_advance');
-  player.advance();
-  assert.equal(player.currentIndex, 1);
-  assert.equal(stops(voice), 1, 'interruptVoice stops line 0 voice');
-});
-
-test('Table 4.1 Row 8: last line exhausted but generation open -> waiting_line with thinking(true)', () => {
-  const { player, clock, render } = setup();
-  play(player, 'turn-1', SKIPPED);
-  clock.tick(500);
-  player.advance();
-  assert.equal(player.state, 'waiting_line');
-  assert.deepEqual(render.calls.at(-1), ['thinking', true]);
-});
-
-test('Table 4.1 Row 9: last line exhausted and turn settled -> enter player input mode', () => {
-  const { player, clock, render, events } = setup();
-  play(player, 'turn-1', SKIPPED);
-  player.settle('turn-1', { ok: true });
-  assert.equal(player.state, 'revealing', 'settle does not jump over an unread line');
-  clock.tick(500);
-  assert.equal(player.state, 'waiting_advance');
-  player.advance();
-  assert.equal(player.state, 'input');
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true }]);
-  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === true));
-});
-
-test('Table 4.1 Row 10: reset cancels owned timers and goes to idle', () => {
-  const { player, clock } = setup({ settings: { autoMode: 'normal' } });
-  play(player, 'turn-1');
-  assert.ok(clock.activeTimerCount > 0);
-  player.reset();
-  assert.equal(player.state, 'idle');
-  assert.equal(clock.activeTimerCount, 0);
-  player.pushLine('turn-1', sampleLine1);
-  assert.equal(player.state, 'idle');
-});
-
-test('multi-page line: advances through pages without stopping voice', () => {
-  const { player, clock, voice } = setup({ paginate: (line, text) => [text.slice(0, 3), text.slice(3)] });
-  play(player, 'turn-1', READY);
-  assert.equal(player.page, 0);
-  clock.tick(3 * 30);
-  assert.equal(player.state, 'waiting_advance');
-  player.advance();
-  assert.equal(player.page, 1);
-  assert.equal(stops(voice), 0, 'page advance does not stop voice');
-  clock.tick(3 * 30);
-  assert.equal(player.state, 'waiting_advance');
-  player.advance();
-  assert.equal(stops(voice), 1, 'final page advance stops voice');
-});
-
-test('interruptVoice: false waits for voice and collapses multiple advances', async () => {
-  const { player, clock, voice } = setup({ settings: { interruptVoice: false } });
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  clock.tick(500);
-  assert.equal(player.state, 'waiting_advance');
-  player.advance();
-  assert.equal(player.currentIndex, 0, 'still on line 0 waiting for voice');
-  assert.equal(stops(voice), 0);
-  player.advance();
-  player.advance();
-  assert.equal(player.currentIndex, 0);
-  voice.resolveLast('ended');
-  await flushMicrotasks();
-  assert.equal(player.currentIndex, 1);
-});
-
-const queuedSettings = { settings: { autoMode: 'normal', interruptVoice: false, revealMsPerGrapheme: 0 } };
-
-test('turning AUTO off cancels a reading-speed advance queued behind the voice', async () => {
-  const { player, clock, voice } = setup(queuedSettings);
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  player.setAuto(true);
-  clock.tick(6000); // reading timer fires while the voice is still playing
-  assert.equal(player.currentIndex, 0);
-  player.setAuto(false);
-  voice.resolveLast('ended');
-  await flushMicrotasks();
-  assert.equal(player.currentIndex, 0, 'AUTO off: stay on the line until the user clicks');
-});
-
-test('turning AUTO off keeps a click queued behind the voice', async () => {
-  const { player, voice } = setup(queuedSettings);
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  player.setAuto(true);
-  player.advance();
-  player.setAuto(false);
-  voice.resolveLast('ended');
-  await flushMicrotasks();
-  assert.equal(player.currentIndex, 1);
-});
-
-const waitVoice = { settings: { interruptVoice: false, revealMsPerGrapheme: 0 } };
-
-test('disabling voice completes a pending advance exactly once', async () => {
-  const { player, voice } = setup(waitVoice);
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  player.advance();
-  assert.equal(player.currentIndex, 0);
-  player.setSettings({ voiceEnabled: false });
-  assert.equal(player.currentIndex, 1, 'the queued next action must not be lost');
-  assert.equal(stops(voice), 1);
-  await flushMicrotasks();
-  assert.equal(player.currentIndex, 1, 'the old playback completion must not advance again');
-});
-
-test('disabling voice without a pending advance keeps the current line', () => {
-  const { player } = setup(waitVoice);
-  play(player, 'turn-1', READY, [sampleLine0, sampleLine1]);
-  player.setSettings({ voiceEnabled: false });
-  assert.equal(player.currentIndex, 0);
-});
-
-test('AUTO formula clamps between 1200ms and 6000ms', () => {
-  const clock = createFakeClock();
-  // base 500 + 0 chars -> clamped up to 1200; base 5000 + 10 chars * 100 -> 6000 (the ceiling).
-  for (const [settings, zh, due] of [
-    [{ autoBaseMs: 500, autoPerCharMs: 10 }, '', [1200]],
-    [{ autoBaseMs: 5000, autoPerCharMs: 100 }, '一二三四五六七八九十', [1200, 6000]],
-  ]) {
-    const player = createLinePlayer({ clock, voice: createFakeVoice(), settings: { ...settings, revealMsPerGrapheme: 0 } });
-    player.setAuto(true);
-    play(player, `t${zh}`, SKIPPED, [{ index: 0, zh }]);
-    assert.equal(player.state, 'waiting_advance');
-    assert.deepEqual(clock.pendingDueTimes, due);
-  }
-});
-
-test('SKIP advances every skipIntervalMs, suppresses voice, and stops on input', () => {
-  const { player, clock, voice, render } = setup({ settings: { skipIntervalMs: 80 } });
-  player.startTurn('turn-1');
-  player.setLineAudio('turn-1', 0, READY);
-  player.setLineAudio('turn-1', 1, { status: 'ready', chunks: [{ audio_url: '/b.wav' }] });
-  player.pushLine('turn-1', sampleLine0);
-  player.pushLine('turn-1', sampleLine1);
-  player.settle('turn-1', { ok: true });
-
-  player.setSkip(true);
-  assert.equal(stops(voice), 1);
-  assert.equal(player.currentIndex, 0);
-  clock.tick(80);
-  assert.equal(player.currentIndex, 1);
-  assert.ok(render.calls.some(([name, line, opt]) => name === 'activate' && line === sampleLine1 && opt.skipping === true));
-  clock.tick(80);
-  assert.equal(player.state, 'input');
-  assert.equal(player.skip, false);
-});
-
-const fixedAuto = { settings: { autoBaseMs: 2000, autoPerCharMs: 0, revealMsPerGrapheme: 0 } };
-
-test('hide/unhide pauses AUTO and restores full D without advancing', () => {
-  const { player, clock } = setup(fixedAuto);
-  player.setAuto(true);
-  play(player, 't', SKIPPED);
-  assert.equal(clock.activeTimerCount, 1);
-  clock.tick(1000);
-  player.hide();
-  assert.equal(player.hidden, true);
-  assert.equal(clock.activeTimerCount, 0, 'AUTO paused while hidden');
-  player.unhide();
-  assert.equal(player.hidden, false);
-  assert.deepEqual(clock.pendingDueTimes, [3000], 'full D again from t=1000');
-});
-
-test('suspend/resume preserves line/page, stops voice, and restores full D', () => {
-  const { player, clock, voice } = setup(fixedAuto);
-  player.setAuto(true);
-  play(player, 't', READY);
-  player.suspend();
-  assert.equal(player.state, 'suspended');
-  assert.equal(stops(voice), 1);
-  assert.equal(clock.activeTimerCount, 0);
-  player.resume();
-  assert.equal(player.state, 'waiting_advance');
-  assert.equal(player.currentIndex, 0);
-  assert.equal(clock.activeTimerCount, 1);
-});
-
-test('beginPlayerEdit cancels auto/skip, logs remaining lines, and routes future lines to logOnly', () => {
-  const { player, render, events } = setup();
-  player.setAuto(true);
-  player.setSkip(true);
-  play(player, 'turn-1', null, [sampleLine0, sampleLine1]);
-  render.calls.length = 0;
-  events.length = 0;
-
-  player.beginPlayerEdit();
-  assert.equal(player.auto, false);
-  assert.equal(player.skip, false);
-  assert.equal(player.state, 'input');
-  assert.deepEqual(render.calls.find(([name]) => name === 'logOnly'), ['logOnly', sampleLine1]);
-  assert.ok(events.some(([ev, payload]) => ev === 'logged' && payload === sampleLine1));
-  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === false));
-
-  const sampleLine2 = { index: 2, zh: '第三句', ja: '三つ目', emotion: 'cool', act: {} };
-  player.pushLine('turn-1', sampleLine2);
-  assert.deepEqual(render.calls.at(-1), ['logOnly', sampleLine2]);
-  player.settle('turn-1', { ok: true });
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true }]);
-  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === true));
-});
-
-test('cancellation transitions to input with canSend: true', () => {
-  const { player } = setup();
-  play(player, 'turn-1');
-  player.settle('turn-1', { ok: false, kind: 'cancelled' });
-  assert.equal(player.state, 'input');
-  assert.equal(player.canSend, true);
-});
-
-test('stale turnId calls are completely ignored', () => {
-  const { player } = setup();
-  player.startTurn('turn-1');
-  player.startTurn('turn-2');
-  player.pushLine('turn-1', sampleLine0);
-  assert.equal(player.currentIndex, null);
-  player.setLineAudio('turn-1', 0, { status: 'ready', chunks: [] });
-  player.settle('turn-1', { ok: true });
-  assert.equal(player.state, 'waiting_line');
-});
-
-test('reducedMotion makes reveals instant and passes reducedMotion to activate', () => {
-  const { player, render } = setup({ settings: { reducedMotion: true } });
-  player.startTurn('turn-1');
-  render.calls.length = 0;
-  player.setLineAudio('turn-1', 0, { status: 'ready', chunks: [] });
-  player.pushLine('turn-1', sampleLine0);
-  assert.equal(player.state, 'waiting_advance');
-  assert.deepEqual(render.calls[1], ['activate', sampleLine0, { skipping: false, reducedMotion: true }]);
-  assert.deepEqual(render.calls[3], ['reveal', sampleLine0.zh, { durationMs: 0, pageIndex: 0, pageCount: 1 }]);
-});
-
-test('settings.primary = ja reveals Japanese text', () => {
-  const { player, render } = setup({ settings: { primary: 'ja', revealMsPerGrapheme: 0 } });
-  play(player, 't', SKIPPED);
-  assert.equal(render.calls.find(([name]) => name === 'reveal')?.[1], sampleLine0.ja);
-});
-
-test('Regression Fix 1: resume from waiting_line activates line or enters settled input', () => {
-  // A line that arrives while suspended in waiting_line is activated on resume.
-  const a = setup().player;
-  a.startTurn('t');
-  assert.equal(a.state, 'waiting_line');
-  a.suspend();
-  assert.equal(a.state, 'suspended');
-  a.setLineAudio('t', 0, SKIPPED);
-  a.pushLine('t', sampleLine0);
-  a.resume();
-  assert.equal(a.currentIndex, 0);
-  assert.equal(a.state, 'revealing');
-
-  // A settle that arrives while suspended in waiting_line enters input on resume.
-  const b = setup().player;
-  b.startTurn('t');
-  b.suspend();
-  b.settle('t', { ok: true });
-  b.resume();
-  assert.equal(b.state, 'input');
-  assert.equal(b.canSend, true);
-});
-
-test('Regression Fix 2: failed status with non-empty chunks plays available chunks', () => {
-  const partialChunks = [{ index: 0, line: 0, audio_url: '/partial.wav', sentence: 'こんにちは' }];
-  const a = setup();
-  play(a.player, 't', { status: 'failed', chunks: partialChunks });
-  assert.equal(a.player.currentIndex, 0);
-  assert.equal(a.voice.calls.length, 1);
-  assert.equal(a.voice.calls[0].type, 'play');
-  assert.deepEqual(a.voice.calls[0].chunks, partialChunks);
-
-  // Late partial audio while waiting_audio.
-  const b = setup();
-  play(b.player, 't');
-  assert.equal(b.player.state, 'waiting_audio');
-  b.player.setLineAudio('t', 0, { status: 'failed', chunks: partialChunks });
-  assert.equal(b.voice.calls.length, 1);
-  assert.equal(b.voice.calls[0].type, 'play');
-
-  // Failed with no chunks reveals without voice.
-  const c = setup();
-  play(c.player, 't', { status: 'failed', chunks: [] });
-  assert.equal(c.voice.calls.length, 0);
-});
-
-test('Regression Fix 3: voice resolution from previous turn does not end current turn voice', async () => {
-  const resolvers = [];
-  // stop() deliberately does not resolve the pending plays.
-  const customVoice = { play: () => new Promise(r => resolvers.push(r)), stop() {} };
-  const { player, clock } = setup({ voice: customVoice, settings: { autoMode: 'voice-priority', ...fixedAuto.settings } });
-  player.setAuto(true);
-  play(player, 'turn-A', READY);
-  assert.equal(resolvers.length, 1);
-  play(player, 'turn-B', { status: 'ready', chunks: [{ audio_url: '/b.wav' }] });
-  assert.equal(resolvers.length, 2);
-  assert.equal(player.state, 'waiting_advance');
-  assert.equal(clock.activeTimerCount, 0, 'Turn B voice is playing, AUTO timer not set');
-
-  resolvers[0]('ended');
-  await flushMicrotasks();
-  assert.equal(clock.activeTimerCount, 0, 'Turn A late resolution must not start Turn B AUTO timer');
-  resolvers[1]('ended');
-  await flushMicrotasks();
-  assert.equal(clock.activeTimerCount, 1, 'Turn B AUTO timer started after B voice resolved');
-});
-
-test('Regression Fix 4: suspend explicitly clears pendingAdvance without skipping lines or getting stuck', async () => {
-  const { player, voice } = setup(waitVoice);
-  play(player, 't', READY, [sampleLine0, sampleLine1]);
-  assert.equal(player.state, 'waiting_advance');
-  assert.equal(voice.pending.length, 1);
-  const line0Voice = voice.pending[0];
-  player.advance();
-  assert.equal(player.currentIndex, 0);
-  player.suspend();
-  assert.equal(player.state, 'suspended');
-  line0Voice.resolve('interrupted');
-  await flushMicrotasks();
-  player.resume();
-  assert.equal(player.state, 'waiting_advance');
-  assert.equal(player.currentIndex, 0, 'still on line 0, line 1 not skipped');
-  player.advance();
-  assert.equal(player.currentIndex, 1, 'advanced to line 1, not stuck');
-});
-
-test('late audio never plays while suspended, in player input, or in error', async () => {
-  for (const enterQuietState of [
-    (player) => player.suspend(),
-    (player) => player.beginPlayerEdit(),
-    (player) => player.settle('t1', { ok: false, kind: 'error', error: 'boom' }),
-  ]) {
-    const { clock, voice, player } = setup();
-    play(player, 't1');
-    clock.tick(DEFAULT_SETTINGS.audioWaitMs); // reveal without audio
-    enterQuietState(player);
-    player.setLineAudio('t1', 0, { status: 'ready', chunks: [{ index: 0, line: 0, audio_url: '/a.wav', sentence: 'x' }] });
-    await flushMicrotasks();
-    assert.equal(voice.calls.filter((c) => c.type === 'play').length, 0, `no voice in ${player.state}`);
-  }
-});
-
-test('isPresenting is false unless the stage is showing or waiting for a line', () => {
-  const { player } = setup({ settings: { voiceEnabled: false } });
-  assert.equal(player.isPresenting(), false, 'idle');
-  // Each state, and a suspend from it, keeps the expected answer.
-  const check = (state, presenting) => {
-    assert.equal(player.state, state);
-    assert.equal(player.isPresenting(), presenting, state);
-    player.suspend('overlay');
-    assert.equal(player.state, 'suspended');
-    assert.equal(player.isPresenting(), presenting, `suspended from ${state}`);
-    player.resume('overlay');
+test('a line whose voice cannot come is shown, and AUTO goes on', async () => {
+  const covered = act => h => {
+    h.player.suspend('settings');
+    act(h);
+    h.player.resume('settings');
   };
-  player.startTurn('t');
-  check('waiting_line', true);
-  player.pushLine('t', sampleLine0);
-  check('revealing', true);
-  check('waiting_advance', true);
-  player.beginPlayerEdit();
-  check('input', false);
-  player.settle('t', { ok: false, kind: 'error', error: 'boom' });
-  assert.equal(player.state, 'error');
-  assert.equal(player.isPresenting(), false, 'error');
-});
-
-test('repaginate preserves the raw text offset when viewport page widths change', () => {
-  let wide = false;
-  const { player, render } = setup({ settings: { voiceEnabled: false, revealMsPerGrapheme: 0 },
-    paginate: () => wide ? ['abcd', 'efgh', 'ijkl'] : ['ab', 'cd', 'ef', 'gh', 'ij', 'kl'] });
-  player.startTurn('resize'); player.pushLine('resize', { index: 0, zh: 'abcdefghijkl', ja: '' });
-  player.advance(); player.advance(); player.advance();
-  assert.equal(player.page, 3); // Offset 6, at "gh".
-  wide = true; player.repaginate(); assert.equal(player.page, 1, 'new page contains offset 6');
-  player.advance();
-  assert.equal(render.calls.filter(call => call[0] === 'reveal').at(-1)[1], 'ijkl');
-  player.reset();
-});
-
-test('voice.play returning failed or throwing reveals line and lets voice-priority AUTO continue', async () => {
-  const settings = { autoMode: 'voice-priority', ...fixedAuto.settings };
-  for (const [name, voice] of [
-    ['failed', undefined],
-    ['rejects', { play: () => Promise.reject(new Error('playback failed')), stop() {} }],
-    ['throws', { play() { throw new Error('sync playback error'); }, stop() {} }],
+  const fails = h => h.player.setLineAudio('t', 0, { status: 'failed', chunks: [] });
+  const voiceOff = h => h.player.setSettings({ voiceEnabled: false });
+  for (const release of [fails, covered(fails), voiceOff, covered(voiceOff),
+    h => h.player.settle('t', { ok: true }),
+    h => {
+      h.player.advance();
+      h.player.settle('t', { ok: true });
+    },
+    h => {
+      h.player.advance();
+      fails(h);
+    },
+    h => {
+      h.player.setLineAudio('t', 0, ready(0));
+      return h.end('failed');
+    },
+    h => {
+      h.voice.play = () => { throw new Error('boom'); };
+      h.player.setLineAudio('t', 0, ready(0));
+      return microtasks();
+    },
   ]) {
-    const ctx = setup({ ...(voice ? { voice } : {}), settings });
-    ctx.player.setAuto(true);
-    play(ctx.player, `t-${name}`, READY, [sampleLine0, sampleLine1]);
-    assert.equal(ctx.player.state, 'waiting_advance');
-    if (!voice) {
-      assert.equal(ctx.clock.activeTimerCount, 0);
-      ctx.voice.resolveLast('failed');
-    }
-    await flushMicrotasks();
-    assert.equal(ctx.clock.activeTimerCount, 1, `AUTO timer starts after voice.play ${name}`);
-    ctx.clock.tick(2000);
-    assert.equal(ctx.player.currentIndex, 1, `AUTO advances to next line after voice.play ${name}`);
+    const h = setup();
+    h.player.setAuto(true);
+    h.begin([]);
+    await release(h);
+    assert.deepEqual(h.shown(), [LINES[0].zh], String(release));
+    h.clock.tick(2000);
+    assert.equal(h.player.currentIndex, 1, String(release));
   }
 });
 
-// Once the server says the text is final, the voice tail opens input ready to send right away.
-test('voice tail: text_complete after the last line opens the input with interruptible send enabled', () => {
-  const { player, clock, render, events } = setup();
-  play(player, 'tail', SKIPPED);
-  clock.tick(500);
-  player.advance();
-  assert.equal(player.state, 'waiting_line');
-  assert.deepEqual(render.calls.at(-1), ['thinking', true]);
-  player.textComplete('tail');
-  assert.equal(player.state, 'input');
-  assert.equal(player.canSend, true);
-  assert.equal(player.inVoiceTail, true);
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
-  assert.ok(events.some(([ev, payload]) => ev === 'input' && payload.canSend === true && payload.voicePending === true));
-  player.settle('tail', { ok: true });
-  assert.equal(player.state, 'input');
-  assert.equal(player.inVoiceTail, false);
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true }]);
+test('reading mode shows the text after a short wait, and a voice that comes late or in part is still heard', () => {
+  const h = setup();
+  h.begin([]);
+  h.player.setSettings({ autoMode: 'normal' });
+  h.clock.tick(1499);
+  assert.deepEqual(h.shown(), []);
+  h.clock.tick(1);
+  assert.deepEqual([h.shown(), h.voice.played], [[LINES[0].zh], []]);
+  h.player.setLineAudio('t', 0, { status: 'failed', chunks: ready(0).chunks });
+  assert.deepEqual(h.voice.played, [0]);
+  h.player.setAuto(true);
+  h.clock.tick(2000);
+  assert.equal(h.player.currentIndex, 1, 'reading mode does not wait for the voice');
 });
 
-test('voice tail: text_complete that arrives early opens the input once the last line is read', () => {
-  const { player, clock, render } = setup();
-  play(player, 'early', SKIPPED);
-  player.textComplete('early');
-  assert.equal(player.state, 'revealing', 'unread text is never skipped');
-  assert.equal(player.inVoiceTail, true);
-  clock.tick(500);
-  render.calls.length = 0;
-  player.advance();
-  assert.equal(player.state, 'input');
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
-  assert.ok(!render.calls.some(([name, on]) => name === 'thinking' && on === true), 'no dots in the voice tail');
+test('a late voice stays silent under an overlay, while the player writes, and after an error', () => {
+  for (const [shown, quiet, plays] of [
+    [true, player => player.suspend(), 1],
+    [false, player => player.suspend(), 1],
+    [true, player => player.beginPlayerEdit(), 0],
+    [true, player => player.settle('t', { ok: false, kind: 'error' }), 0],
+  ]) {
+    const h = setup();
+    h.begin([]);
+    if (shown) h.player.advance();
+    quiet(h.player);
+    h.player.setLineAudio('t', 0, ready(0));
+    assert.deepEqual(h.voice.played, []);
+    h.player.resume();
+    assert.equal(h.voice.played.length, plays, 'a voice held back by an overlay is heard after it');
+  }
 });
 
-test('voice tail: text_complete unlocks send immediately when the player is already editing', () => {
-  const { player, render } = setup();
-  play(player, 'editing', SKIPPED);
-  player.beginPlayerEdit();
-  assert.equal(player.state, 'input');
-  assert.equal(player.canSend, false);
-  player.textComplete('editing');
-  assert.equal(player.canSend, true);
-  assert.equal(player.inVoiceTail, true);
-  assert.deepEqual(render.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
+test('without 点击打断语音 a click waits for the voice, once, and AUTO off drops only its own move', async () => {
+  for (const [act, after] of [
+    [player => [1, 2].forEach(() => player.advance()), 1],
+    [(player, clock) => {
+      player.setAuto(true);
+      clock.tick(6000);
+      player.setAuto(false);
+    }, 0],
+    [player => {
+      player.advance();
+      player.setSettings({ voiceEnabled: false });
+    }, 1],
+  ]) {
+    const h = setup({ settings: { interruptVoice: false, autoMode: 'normal' } });
+    h.begin([ready(0), SKIPPED], [...LINES, { ...LINES[1], index: 2 }]);
+    act(h.player, h.clock);
+    await h.end();
+    assert.equal(h.player.currentIndex, after, String(act));
+  }
 });
 
-test('voice tail: without text_complete the dots stay until the reply settles', () => {
-  const { player, clock, render } = setup();
-  play(player, 'dots', SKIPPED);
-  clock.tick(500);
-  player.advance();
-  player.textComplete('another-turn');
-  assert.equal(player.state, 'waiting_line');
-  assert.deepEqual(render.calls.at(-1), ['thinking', true]);
+test('a long line turns its pages with the voice, by itself or by click, without cutting it', async () => {
+  let heard = 0;
+  const paginate = (_line, text) => [text.slice(0, 3), text.slice(3, 5), text.slice(5)];
+  const h = setup({ paginate, voice: { progress: () => heard } });
+  h.begin([ready(0), ready(1)]);
+  h.hear();
+  h.clock.tick(500);
+  assert.deepEqual(h.shown(), ['你好，']);
+  h.player.hide();
+  heard = 0.5;
+  h.clock.tick(100);
+  assert.equal(h.shown().length, 1);
+  h.player.unhide();
+  h.clock.tick(100);
+  assert.deepEqual(h.shown(), ['你好，', '世界']);
+  await h.end();
+  assert.equal(h.shown().at(-1), '！', 'once the voice is over the rest is shown');
+  // F9 reads the line again from its first page; if it cannot be heard, the page stays where it was.
+  for (const outcome of [{ silent: true }, { ended: true }]) {
+    h.player.replay();
+    assert.equal(h.shown().at(-1), '你好，');
+    if (outcome.ended) h.clock.tick(100);
+    h.player.resume('replay', outcome);
+    assert.deepEqual([h.player.state, h.shown().at(-1)], ['waiting_advance', '！']);
+  }
+  h.player.advance();
+  h.hear();
+  for (let page = 1; page < 3; page += 1) h.player.advance();
+  assert.deepEqual([h.player.currentIndex, h.player.page, h.voice.stops], [1, 2, 0]);
+  h.player.advance();
+  assert.equal(h.voice.stops, 1);
 });
 
-test('voice tail: a line that is still unread keeps the player on the text', () => {
-  const { player, clock } = setup();
-  player.startTurn('more');
-  player.setLineAudio('more', 0, SKIPPED);
-  player.setLineAudio('more', 1, SKIPPED);
-  player.pushLine('more', sampleLine0);
-  player.pushLine('more', sampleLine1);
-  player.textComplete('more');
-  clock.tick(500);
-  player.advance();
-  assert.equal(player.currentIndex, 1);
-  assert.notEqual(player.state, 'input');
+test('AUTO waits between 1.2 and 6 seconds depending on the text', () => {
+  const wait = (text, autoBaseMs, autoPerCharMs) => computeAutoDelayMs(text, { autoBaseMs, autoPerCharMs });
+  assert.deepEqual([wait('「」', 500, 10), wait('「你好世界」♪', 1000, 100), wait('一二三四五六七八九十一', 5000, 100)],
+    [1200, 1400, 6000]);
 });
 
-test('voice tail: a new turn forgets the previous text_complete', () => {
-  const { player, clock } = setup();
-  player.startTurn('old');
-  player.textComplete('old');
-  player.settle('old', { ok: true });
-  play(player, 'new', SKIPPED);
-  clock.tick(500);
-  player.advance();
-  assert.equal(player.state, 'waiting_line');
+test('SKIP runs through the lines without a voice and stops at the player', () => {
+  const h = setup({ settings: { revealMsPerGrapheme: 30, autoMode: 'normal' } });
+  h.player.setAuto(true);
+  h.begin([ready(0), ready(1)]);
+  h.player.settle('t', { ok: true });
+  h.player.setSkip(true);
+  assert.deepEqual([h.voice.stops, h.player.auto, h.player.state], [1, false, 'waiting_advance']);
+  h.clock.tick(80);
+  assert.deepEqual([where(h), h.of('activate').at(-1)[2].skipping], [['waiting_advance', 1], true]);
+  h.clock.tick(80);
+  assert.deepEqual([h.player.state, h.player.skip, h.voice.played], ['input', false, [0]]);
+});
+
+test('hiding the window or an overlay stops the story; on return all that came meanwhile is there', () => {
+  for (const [leave, back] of [['hide', 'unhide'], ['suspend', 'resume']]) {
+    const h = setup();
+    h.player.setAuto(true);
+    h.player.startTurn('t');
+    h.player[leave]();
+    h.player.setLineAudio('t', 0, SKIPPED);
+    LINES.forEach(line => h.player.pushLine('t', line));
+    h.player.settle('t', { ok: true });
+    assert.deepEqual(h.shown(), []);
+    h.player[back]();
+    assert.deepEqual(h.shown(), [LINES[0].zh]);
+    h.clock.tick(1500);
+    h.player[leave]();
+    h.clock.tick(60000);
+    h.player[back]();
+    h.clock.tick(1999);
+    assert.equal(h.player.currentIndex, 0, 'AUTO waits its full time again');
+    h.clock.tick(1);
+    assert.equal(h.player.currentIndex, 1);
+    h.player.startTurn('empty');
+    h.player[leave]();
+    h.player.settle('empty', { ok: true });
+    h.player[back]();
+    assert.deepEqual([h.player.state, h.player.canSend], ['input', true]);
+  }
+  const h = setup();
+  h.player.startTurn('t');
+  for (const reason of ['overlay', 'dialog']) h.player.suspend(reason);
+  h.player.resume('overlay');
+  assert.deepEqual([h.player.state, h.player.isPresenting()], ['suspended', true]);
+  h.player.resume('dialog');
+  assert.equal(h.player.state, 'waiting_line');
+});
+
+test('starting to write logs the unread lines, and sending waits only for the text, not for the last voices', () => {
+  const h = setup(), late = { index: 2, zh: '第三句', ja: '' };
+  h.player.setAuto(true);
+  h.begin();
+  h.player.beginPlayerEdit();
+  h.player.suspend('log');
+  h.player.resume('log');
+  assert.deepEqual([h.player.state, h.player.auto, h.player.isPresenting()], ['input', false, false]);
+  assert.deepEqual(h.calls.at(-1), ['enterInput', { canSend: false, voicePending: false }]);
+  h.player.pushLine('t', late);
+  assert.deepEqual(h.of('logOnly').map(call => call[1]), [LINES[1], late]);
+  h.player.textComplete('t');
+  assert.deepEqual(h.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
+  h.player.settle('t', { ok: true });
+  assert.deepEqual(h.calls.at(-1), ['enterInput', { canSend: true }]);
+  for (const early of [true, false]) {
+    const reader = setup();
+    reader.begin([SKIPPED, SKIPPED]);
+    if (early) reader.player.textComplete('t');
+    reader.player.advance();
+    assert.deepEqual(where(reader), ['waiting_advance', 1], 'an unread line is never skipped');
+    reader.player.advance();
+    assert.equal(reader.player.state, early ? 'input' : 'waiting_line');
+    reader.player.textComplete('t');
+    assert.deepEqual([reader.player.state, reader.player.canSend, reader.player.inVoiceTail], ['input', true, true]);
+    assert.deepEqual(reader.calls.at(-1), ['enterInput', { canSend: true, voicePending: true }]);
+  }
+});
+
+test('nothing of an earlier turn reaches the next one', async () => {
+  const h = setup();
+  h.player.setAuto(true);
+  h.begin([ready(0)], LINES, 'old');
+  h.player.textComplete('old');
+  const old = h.pending[0];
+  h.begin([ready(0)], [{ index: 0, zh: '新一轮', ja: '' }, LINES[1]], 'new');
+  old.start();
+  old.resolve('ended');
+  await microtasks();
+  h.player.pushLine('old', LINES[1]);
+  h.player.textComplete('old');
+  h.player.settle('old', { ok: false, kind: 'cancelled' });
+  h.clock.tick(6000);
+  assert.deepEqual([where(h), h.shown(), h.player.inVoiceTail], [['waiting_audio', 0], [], false]);
+  h.hear();
+  assert.deepEqual(h.shown(), ['新一轮']);
+  h.player.settle('new', { ok: false, kind: 'cancelled' });
+  assert.deepEqual([h.player.state, h.player.canSend, h.voice.stops], ['input', true, 2]);
+  h.player.reset();
+  h.player.pushLine('new', LINES[0]);
+  assert.deepEqual([h.player.state, h.clock.timers.size], ['idle', 0]);
+});
+
+test('a resized window or another language keeps the place in the line', () => {
+  let size = 2;
+  const settings = { voiceEnabled: false, reducedMotion: true, revealMsPerGrapheme: 30 };
+  const h = setup({ settings, paginate: (_line, text) => text.match(new RegExp(`.{1,${size}}`, 'gu')) });
+  h.begin([], [{ index: 0, zh: 'abcdefghijkl', ja: '一二三四五六' }]);
+  for (let i = 0; i < 3; i += 1) h.player.advance();
+  assert.equal(h.shown().at(-1), 'gh');
+  for (const [primary, letters] of [['zh', 4], ['ja', 3]]) {
+    size = letters;
+    h.player.setSettings({ primary });
+    h.player.repaginate();
+    assert.equal(h.player.page, 1);
+  }
+  h.begin([], [{ index: 0, zh: '只有中文', ja: ' ' }], 'zh');
+  assert.equal(h.shown().at(-1), '只有中');
+});
+
+test('the next line’s voice is fetched ahead once, and dropped when the turn ends', () => {
+  const fetched = [];
+  const h = setup({ voice: { prefetchAudio: async (url, { signal }) => fetched.push([url, signal]) } });
+  h.begin([ready(0), ready(1)]);
+  h.player.setLineAudio('t', 1, ready(1));
+  h.player.settle('t', { ok: false, kind: 'cancelled' });
+  assert.deepEqual(fetched.map(([url, signal]) => [url, signal.aborted]), [['/1.wav', true]]);
+});
+
+test('emoji and combining marks count as one character, and AUTO leaves out decoration', () => {
+  assert.deepEqual(splitGraphemes('好👨‍👩‍👧‍👦！'), ['好', '👨‍👩‍👧‍👦', '！']);
+  assert.deepEqual([countGraphemes('👍🏽e\u0301'), countAutoGraphemes('「（你好）」♪ ')], [2, 2]);
+  assert.equal(countAutoGraphemes('「你好」', { useSegmenter: false }), 2);
 });

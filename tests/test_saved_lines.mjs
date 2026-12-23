@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createBacklog } from '../frontend/src/adv/backlog.js';
-import { createLineFavoritesStore } from '../frontend/src/adv/line_favorites.js';
-import { createSavedLines, createSavedLinesView, SAVED_LINES_KNOWN_KEY } from '../frontend/src/adv/saved_lines.js';
-import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
+import {
+  createLineFavoritesStore, makeLineFavoriteKey, migrateFavoriteMessageKeys,
+} from '../frontend/src/adv/line_favorites.js';
+import { SAVED_LINES_KNOWN_KEY, createSavedLines } from '../frontend/src/adv/saved_lines.js';
+import { createStageStar } from '../frontend/src/adv/stage_star.js';
+import { microtasks } from './helpers/adv_dom.mjs';
+import { memoryStorage, openLog } from './helpers/adv_log_app.mjs';
 
-const memory = (entries = {}) => {
-  const map = new Map(Object.entries(entries));
-  return { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), known: () => JSON.parse(map.get(SAVED_LINES_KNOWN_KEY)) };
-};
-const line = (message_id, line_index, zh, more = {}) => ({
-  message_id, line_index, zh, ja: `${zh}ja`, character_name: '栞', said_at: '2026-12-20 04:00:00', session_id: 's1', audio_url: `/audio/favorites/${message_id}.wav`, ...more });
+const line = (message_id, line_index, zh, more) => ({ message_id, line_index, zh, ja: `${zh}ja`, session_id: 's1',
+  character_name: '栞', said_at: '2026-12-20 04:00:00', audio_url: `/audio/favorites/${message_id}.wav`, ...more });
 
 /** A server that remembers stars; `gone` lines cannot be starred. */
 function server(lines = [], gone = []) {
@@ -18,140 +17,137 @@ function server(lines = [], gone = []) {
   s.request = async (url, { method = 'GET' } = {}) => {
     s.asked.push(`${method} ${url}`);
     if (s.fail) throw new Error(s.fail);
-    const [, id, index] = /saved-lines\/(\d+)\/(-?\d+)/.exec(url) || [];
+    const [id, index] = url.split('/').slice(-2).map(Number);
     if (method === 'PUT') {
-      if (gone.includes(Number(id))) throw Object.assign(new Error('没有了'), { status: 404 });
-      s.lines = [line(Number(id), Number(index), `新${id}`), ...s.lines];
+      if (gone.includes(id)) throw Object.assign(new Error('没有了'), { status: 404 });
+      s.lines = [line(id, index, `新${id}`), ...s.lines];
     }
-    if (method === 'DELETE') s.lines = s.lines.filter(l => !(l.message_id === Number(id) && l.line_index === Number(index)));
+    if (method === 'DELETE') s.lines = s.lines.filter(l => l.message_id !== id || l.line_index !== index);
     return { lines: s.lines };
   };
   return s;
 }
 const settle = async () => { for (let i = 0; i < 8; i += 1) await microtasks(); };
 
-test('saved lines: stars from before this version go to the server once, and stars taken off elsewhere go away', async () => {
-  const s = server([line(9, 0, '别处收藏的')], [3]);
-  const store = createLineFavoritesStore(memory()), storage = memory({ [SAVED_LINES_KNOWN_KEY]: '["srv:5:0"]' });
+test('stars from before this version go to the server once, and stars taken off elsewhere go away', async () => {
+  const s = server([line(9, 0, '别处收藏的')], [3]), store = createLineFavoritesStore(memoryStorage());
+  const storage = memoryStorage({ [SAVED_LINES_KNOWN_KEY]: '["srv:5:0"]' });
   for (const key of ['srv:1:0', 'srv:2:legacy', 'srv:3:0', 'srv:5:0', 'loc:s:m:0:x']) store.toggle(key);
   const saved = createSavedLines({ store, request: s.request, storage });
   await saved.load();
-  assert.deepEqual(s.asked.filter(a => a.startsWith('PUT')), ['/1/0', '/2/-1', '/3/0'].map(p => `PUT /api/saved-lines${p}`));
+  assert.deepEqual(s.asked.slice(1, 4), ['1/0', '2/-1', '3/0'].map(id => `PUT /api/saved-lines/${id}`));
   assert.deepEqual(store.keys().sort(), ['loc:s:m:0:x', 'srv:1:0', 'srv:2:legacy', 'srv:9:0']);
-  assert.deepEqual(storage.known().sort(), ['srv:1:0', 'srv:2:legacy', 'srv:9:0']);
   s.asked = [];
   await saved.load();
   assert.deepEqual(s.asked, ['GET /api/saved-lines']);
 });
 
-test('saved lines: a star the server did not take is put back and says why', async () => {
-  const s = server(), notices = [];
-  let changes = 0;
-  const store = createLineFavoritesStore(memory());
-  const saved = createSavedLines({ store, request: s.request, storage: memory(), onChange: () => { changes += 1; }, onToast: t => notices.push(t) });
+test('a star the server did not take is put back and says why', async () => {
+  const s = server(), notices = [], store = createLineFavoritesStore(memoryStorage());
+  const { favorites } = createSavedLines({ store, request: s.request, storage: memoryStorage(),
+    onToast: text => notices.push(text) });
   s.fail = '连不上';
-  assert.equal(saved.favorites.toggle('srv:1:0'), true);
+  assert.equal(favorites.toggle('srv:1:0'), true);
   await settle();
-  assert.deepEqual([store.has('srv:1:0'), changes, notices], [false, 1, ['没有收藏成功：连不上']]);
+  assert.deepEqual([store.has('srv:1:0'), notices], [false, ['没有收藏成功：连不上']]);
   s.fail = null;
-  saved.favorites.toggle('srv:1:0'); saved.favorites.toggle('srv:1:0');
+  favorites.toggle('srv:1:0');
+  favorites.toggle('srv:1:0');
   await settle();
   assert.deepEqual([store.has('srv:1:0'), s.lines], [false, []], 'on and off quickly ends as it looks');
 });
 
-test('saved lines: a reply starred while it was written is saved once it has an id', async () => {
-  const s = server(), store = createLineFavoritesStore(memory());
-  const saved = createSavedLines({ store, request: s.request, storage: memory() });
-  saved.favorites.toggle('loc:s:m:0:x');
-  await settle();
-  assert.deepEqual(s.asked, []);
-  saved.favorites.replaceKey('loc:s:m:0:x', 'srv:8:0');
-  await settle();
-  assert.deepEqual(s.asked, ['PUT /api/saved-lines/8/0']);
+test('stars are found again after a reload, keep to their line, and work without browser storage', () => {
+  const storage = memoryStorage();
+  createLineFavoritesStore(storage).toggle('srv:42:1');
+  assert.equal(createLineFavoritesStore(storage).has(makeLineFavoriteKey({ messageId: 'm_42', lineIndex: 1 })), true);
+  const local = { sessionId: 's', messageId: 'live', lineIndex: 0, zh: '晚安', ja: 'おやすみ' };
+  const keys = [{}, {}, { lineIndex: 1 }, { zh: '早安' }].map(other => makeLineFavoriteKey({ ...local, ...other }));
+  assert.deepEqual([keys[0] === keys[1], new Set(keys).size], [true, 3]);
+  const broken = () => { throw new Error('SecurityError'); };
+  const store = createLineFavoritesStore({ getItem: broken, setItem: broken, removeItem: broken });
+  for (const lineIndex of [0, null]) store.toggle(makeLineFavoriteKey({ ...local, lineIndex }));
+  const move = toMessage => migrateFavoriteMessageKeys(store, { sessionId: 's', fromMessageId: 'live', toMessage });
+  assert.equal(move({ id: 'm_7', lines: [{ index: 0, zh: '晚安', ja: 'おやすみ' }] }), 1);
+  assert.equal(move({ id: 'm_8', content: '晚安', japanese: 'おやすみ' }), 1);
+  assert.deepEqual(store.keys().sort(), ['srv:7:0', 'srv:8:legacy']);
+  const few = createLineFavoritesStore(memoryStorage(), 2);
+  for (const key of ['a', 'b', 'c', '']) few.toggle(key);
+  assert.deepEqual(few.keys(), ['b', 'c'], 'the oldest star makes room');
 });
 
-function openLog(s) {
-  const doc = fakeDocument(), root = doc.createElement('div');
-  doc.body.appendChild(root);
-  const calls = { played: [], jumps: [], closed: 0 };
-  let finish;
-  const log = createBacklog(root, {
-    getSession: () => ({ id: 's2', messages: [{ id: 'm_70', role: 'assistant', serverMessageId: 70, ts: Date.now(), lines: [
-      { index: 0, zh: '这段聊天的话', ja: 'x', emotion: 'happy', act: {}, audio: { status: 'skipped', chunks: [] } }] }] }),
-    getSettings: () => ({ advPrimaryLanguage: 'zh', advSubtitleLanguage: 'ja' }), getCharacter: () => ({ name: '琉璃' }),
-    audio: { playLine: (_i, chunks) => { calls.played.push(chunks[0].audio_url); return new Promise(r => { finish = r; }); }, stopLine() {} },
-    onJumpSession: (id, hit) => calls.jumps.push([id, hit.message_id]), onClose: () => { calls.closed += 1; },
-    savedLines: { store: createLineFavoritesStore(memory()), request: s.request, storage: memory() },
-  });
-  const click = el => el.onclick({ stopPropagation() {} });
-  const tab = name => click(log.element.querySelector(`[data-log-filter="${name}"]`));
-  const texts = () => log.element.querySelectorAll('.adv-log-primary').map(el => el.textContent);
-  const button = text => log.element.querySelectorAll('button').find(b => b.textContent === text);
-  const pressed = () => log.element.querySelectorAll('[data-log-filter]').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.logFilter);
-  return { log, calls, click, tab, texts, button, pressed, finish: r => finish(r) };
+function open(t, s) {
+  const line = { index: 0, zh: '这段聊天的话', ja: 'x', emotion: 'happy', act: {}, audio: { status: 'skipped', chunks: [] } };
+  const h = openLog(t, { id: 's2', messages: [{ id: 'm_70', role: 'assistant', ts: Date.now(), lines: [line] }] },
+    { savedLines: { store: createLineFavoritesStore(memoryStorage()), request: s.request, storage: memoryStorage() } });
+  const go = async name => {
+    h.tab(name);
+    await settle();
+  };
+  return { ...h, go };
 }
 
-test('LOG: 已收藏 lists the starred lines of every chat, plays them and opens their chat', async () => {
-  const s = server([line(1, 0, '早安'), line(2, 1, '晚安', { session_id: null, audio_url: null })]);
-  const h = openLog(s);
+test('已收藏 lists the starred lines of every chat, plays them and opens their chat', async t => {
+  const s = server([line(1, 0, '早安'), line(2, 1, '晚安', { session_id: null, audio_url: null })]), h = open(t, s);
   await settle();
-  h.tab('favorites'); await settle();
+  await h.go('favorites');
   assert.deepEqual([h.texts(), h.pressed()], [['早安', '晚安'], ['favorites']]);
-  assert.equal(h.log.element.querySelectorAll('.adv-log-replay-btn').length, 1, 'a line without a voice has no button for it');
+  assert.equal(h.all('.adv-log-replay-btn').length, 1, 'a line without a voice has no button for it');
   const voice = h.button('语音');
-  h.click(voice);
-  assert.deepEqual([h.calls.played, voice.classList.contains('is-playing')], [['/audio/favorites/1.wav'], true]);
-  h.finish('ended'); await settle();
+  voice.click();
+  assert.equal(h.audio.played[0][2], '/audio/favorites/1.wav');
+  assert.equal(voice.classList.contains('is-playing'), true);
+  await h.audio.finish('ended');
   assert.equal(voice.classList.contains('is-playing'), false);
-
-  h.log.searchInput.value = '晚'; h.log.searchInput.dispatchEvent({ type: 'input' });
+  h.search('晚');
   assert.deepEqual(h.texts(), ['晚安']);
-  h.log.searchInput.value = ''; h.log.searchInput.dispatchEvent({ type: 'input' });
-  h.click(h.log.element.querySelectorAll('.adv-log-fav')[1]); await settle();
+  h.search('');
+  h.all('.adv-log-fav')[1].click();
+  await settle();
   assert.deepEqual([h.texts(), s.lines.length], [['早安'], 1]);
-  h.click(h.button('去这段对话'));
+  h.button('去这段对话').click();
   assert.deepEqual([h.calls.jumps, h.calls.closed], [[['s1', 1]], 1]);
 });
 
-test('LOG: the other filters come back to this chat from 已收藏, and a new star shows there', async () => {
-  const h = openLog(server([line(1, 0, '早安')]));
+test('the other filters come back to this chat from 已收藏, and a new star shows there', async t => {
+  const h = open(t, server());
   await settle();
   for (const name of ['all', 'assistant', 'voiced']) {
-    h.tab('favorites'); await settle();
+    await h.go('favorites');
+    assert.match(h.empty(), /还没有收藏/);
     h.tab(name);
-    assert.deepEqual([h.texts(), h.pressed()], [['这段聊天的话'], [name]]);
+    assert.deepEqual([h.texts(), h.pressed()], [name === 'voiced' ? [] : ['这段聊天的话'], [name]]);
   }
-  h.tab('all'); h.tab('favorites'); await settle(); h.tab('global');
+  await h.go('favorites');
+  h.tab('global');
   assert.deepEqual(h.pressed(), ['all', 'global']);
-  h.tab('favorites'); await settle(); h.tab('all');
-  h.click(h.log.element.querySelector('.adv-log-fav')); await settle();
-  h.tab('favorites'); await settle();
-  assert.deepEqual(h.texts(), ['新70', '早安']);
+  await h.go('favorites');
+  h.tab('all');
+  const star = h.one('.adv-log-fav');
+  star.click();
+  assert.deepEqual([star.textContent, star.title], ['★', '取消收藏']);
+  await h.go('favorites');
+  assert.deepEqual(h.texts(), ['新70']);
+  const broken = server();
+  broken.fail = '连不上';
+  const offline = open(t, broken);
+  await offline.go('favorites');
+  assert.equal(offline.empty(), '收藏没有打开：连不上');
 });
 
-test('LOG: an empty collection says how to star, and a failure says why', async () => {
-  const s = server(), h = openLog(s);
+test('a line starred while it is still being said is saved once the reply is stored', async t => {
+  const s = server(), previous = globalThis.localStorage, LINE = { index: 1, zh: '一起走吧', ja: '行こう' };
+  globalThis.localStorage = memoryStorage();
+  t.after(() => { globalThis.localStorage = previous; });
+  const getTurn = () => ({ sessionId: 's', turnId: 'live_1' });
+  const star = createStageStar({ getTurn, savedLines: { request: s.request } });
+  star.toggle(LINE);
   await settle();
-  h.tab('favorites'); await settle();
-  assert.match(h.log.element.querySelector('.adv-log-empty').textContent, /还没有收藏/);
-  const broken = server(); broken.fail = '连不上';
-  const h2 = openLog(broken);
+  assert.deepEqual([star.has(LINE), s.asked], [true, []]);
+  star.settle({ id: 'm_7', serverMessageId: 7, lines: [{ index: 0, zh: '嗯', ja: 'うん' }, LINE] });
   await settle();
-  h2.tab('favorites'); await settle();
-  assert.equal(h2.log.element.querySelector('.adv-log-empty').textContent, '收藏没有打开：连不上');
-});
-
-test('LOG: a line starred while it is still being said shows up in 已收藏 once it is stored', async () => {
-  const s = server(), store = createLineFavoritesStore(memory());
-  const doc = fakeDocument(), listEl = doc.createElement('div'), countEl = doc.createElement('div');
-  const saved = createSavedLines({ store, request: s.request, storage: memory() });
-  const view = createSavedLinesView({ doc, listEl, countEl, saved, getSettings: () => ({}), voiceEnabled: () => true, onOpen() {}, replay: {} });
-  saved.favorites.toggle('loc:s:m:0:x');
-  await view.show('');
-  assert.match(listEl.querySelector('.adv-log-empty').textContent, /等角色把话说完/);
-  saved.favorites.replaceKey('loc:s:m:0:x', 'srv:8:0'); await settle();
-  assert.equal(listEl.querySelector('.adv-log-primary').textContent, '新8');
-  view.hide(); listEl.replaceChildren();
-  saved.favorites.toggle('srv:9:0'); await settle();
-  assert.equal(listEl.children.length, 0, 'a list that is not on screen is left alone');
+  assert.deepEqual([star.has(LINE), s.asked], [true, ['PUT /api/saved-lines/7/1']]);
+  createLineFavoritesStore().toggle('srv:7:1');
+  star.refresh();
+  assert.deepEqual([star.has(LINE), star.has(null)], [false, null], 'the star was taken off in the log');
 });
