@@ -57,7 +57,6 @@ async def _run_reply(tmp_path, mock_gpt_sovits, raw):
     return events, voiced
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("raw", SAD_REPLIES, ids=["legacy_json", "labelled_prose"])
 async def test_fallback_line_shows_the_emotion_its_voice_uses(tmp_path, mock_gpt_sovits, raw):
     events, voiced = await _run_reply(tmp_path, mock_gpt_sovits, raw)
@@ -68,6 +67,4 @@ async def test_fallback_line_shows_the_emotion_its_voice_uses(tmp_path, mock_gpt
     assert [options.get("emotion") for options in voiced] == ["sad"]
     assert events[-1]["data"]["emotion"] == "sad"
     # The portrait follows the line's emotion, so it must be the same one.
-    assert lines[0]["emotion"] == "sad", (
-        f"portrait emotion {lines[0]['emotion']!r} differs from the voice's 'sad' reference clip"
-    )
+    assert lines[0]["emotion"] == "sad"
