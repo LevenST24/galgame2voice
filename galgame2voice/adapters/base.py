@@ -20,6 +20,7 @@ from galgame2voice.adapters.sse_stream import (  # noqa: E501
     _is_typed_part as _is_typed_part, _notify_stream_progress as _notify_stream_progress, _parse_and_extract_token as _parse_and_extract_token, _progress_stage as _progress_stage,
     aclose_stream_context as aclose_stream_context, bind_stream_progress_hook as bind_stream_progress_hook, content_text as content_text, extract_stream_token as extract_stream_token,
     is_html_response as is_html_response, is_json_response as is_json_response, iter_text_lines as iter_text_lines, parse_sse_lines as parse_sse_lines,
+    notify_retry_wait as notify_retry_wait,
     reset_stream_progress_hook as reset_stream_progress_hook, validate_stream_completion as validate_stream_completion,
 )
 from galgame2voice.utils.error_diagnostics import (
@@ -182,6 +183,7 @@ async def _sleep_before_retry(
     delay: float,
 ) -> None:
     log.warning(message, *args, delay)
+    notify_retry_wait()
     await asyncio.sleep(delay)
 
 

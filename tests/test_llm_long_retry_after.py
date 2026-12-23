@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from galgame2voice.adapters.base import ChatMessage
+from galgame2voice.adapters.base import ChatMessage, bind_stream_progress_hook, reset_stream_progress_hook
 from galgame2voice.adapters.llm import anthropic_adapter, openai_adapter
 from galgame2voice.security import url_guard
 from galgame2voice.utils.error_diagnostics import chat_error_payload
@@ -102,3 +102,18 @@ async def test_many_short_waits_stop_before_the_page_gives_up(monkeypatch, modul
     payload = chat_error_payload(error, provider_id=provider, api_key_configured=True)
     assert payload["diagnostic_code"].endswith("RATE_LIMIT")
     assert "约 15 秒后重试" in payload["error"]
+
+
+@pytest.mark.parametrize("module,cls,body,ok,provider", ADAPTERS)
+async def test_a_retry_wait_is_reported_to_the_page(monkeypatch, module, cls, body, ok, provider):
+    stages = []
+    token = bind_stream_progress_hook(stages.append)
+    try:
+        reply, error, calls, _ = await _run(
+            monkeypatch, module, cls, [(429, body, {"retry-after": "15"}), (200, ok, {"content-type": "text/event-stream"})]
+        )
+    finally:
+        reset_stream_progress_hook(token)
+
+    assert (reply, error, len(calls)) == ("嗯", None, 2)
+    assert stages == ["retrying"]
