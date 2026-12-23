@@ -1,6 +1,7 @@
 // @ts-check
 /** diary.js - 「日记」 inside the LOG: what the character of this chat wrote about the days of chatting. */
 import { requestJson } from '../request.js';
+import { showStoredPicture } from './picture_pick.js';
 import { voiceChoices } from '../controllers/line_audio_recovery.js';
 
 const ADDRESS = '/api/diary';
@@ -145,6 +146,24 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     if (diary) await load().catch(() => render());
   }
 
+  /** What the player showed that day; a tap opens one on its own. @param {string[]} names */
+  function pictures(names) {
+    const row = make('div', 'adv-diary-pictures');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
+    for (const name of names) {
+      const link = make('a', '');
+      link.target = '_blank';
+      link.rel = 'noopener';
+      const image = make('img', '');
+      image.alt = '那天给对方看的照片';
+      image.style.cssText = 'display:block;height:110px;max-width:100%;object-fit:cover;border-radius:8px';
+      showStoredPicture(image, name, { link, onGone: () => link.remove() });
+      link.appendChild(image);
+      row.appendChild(link);
+    }
+    return row;
+  }
+
   /** @param {any} item */
   function entry(item) {
     const el = make('div', 'adv-log-entry is-assistant');
@@ -165,6 +184,7 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     header.appendChild(controls);
     const texts = make('div', 'adv-log-text-wrap');
     texts.appendChild(make('div', 'adv-log-primary', item.text.replaceAll('\n', '\n\n')));
+    if (item.pictures?.length) texts.appendChild(pictures(item.pictures));
     el.appendChild(header);
     el.appendChild(texts);
     return el;
