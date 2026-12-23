@@ -722,6 +722,9 @@ async def build_chat_context(
                 role=raw_messages[0].role,
                 content=f"{raw_messages[0].content.rstrip()}\n\n{hint}",
             )
+    # The persona and the reply format come first and are the same every turn; the notes after them are not.
+    if raw_messages and raw_messages[0].role == "system" and raw_messages[0].content.startswith(system_prompt):
+        raw_messages[0].stable_chars = len(system_prompt)
     return BuiltContext(
         without_repeats(raw_messages),
         menu=menu,

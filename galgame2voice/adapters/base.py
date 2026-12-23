@@ -391,6 +391,9 @@ class ChatMessage(BaseModel):
     """Normalized chat message structure."""
     role: str = Field(..., description="Message role: 'system', 'user', or 'assistant'")
     content: str = Field(..., description="Message text content")
+    stable_chars: int = Field(
+        default=0, exclude=True, description="How much of the start of content stays the same on the next turn"
+    )
 
 
 class LLMResponse(BaseModel):

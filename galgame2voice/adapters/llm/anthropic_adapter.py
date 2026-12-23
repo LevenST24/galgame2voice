@@ -90,6 +90,21 @@ def _normalize_anthropic_messages(messages: list[ChatMessage]) -> tuple[str, lis
     return "\n".join(system_parts).strip(), merged_msgs
 
 
+def _system_param(system: str, messages: list[ChatMessage], model: str) -> str | list[dict[str, Any]]:
+    """The system prompt, with its unchanging start marked for Claude's prompt cache.
+
+    Claude only caches what is marked. Other models behind a compatible endpoint get the plain text.
+    """
+    first = next((m for m in messages if isinstance(m, ChatMessage) and m.role == "system"), None)
+    fixed = first.content[:first.stable_chars] if first is not None else ""
+    if "claude" not in model.lower() or not fixed.strip() or not system.startswith(fixed):
+        return system
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": fixed, "cache_control": {"type": "ephemeral"}}]
+    if system[len(fixed):].strip():
+        blocks.append({"type": "text", "text": system[len(fixed):]})
+    return blocks
+
+
 class AnthropicAdapter(BaseLLMAdapter):
     """
     Adapter for Anthropic Claude native /v1/messages API.
@@ -218,7 +233,7 @@ class AnthropicAdapter(BaseLLMAdapter):
             "stream": stream,
         }
         if system_content:
-            payload["system"] = system_content
+            payload["system"] = _system_param(system_content, messages, resolved_model)
         effort = kwargs.get("reasoning_effort", self.reasoning_effort)
         if effort == "none":
             payload["output_config"] = {"effort": "low"}
