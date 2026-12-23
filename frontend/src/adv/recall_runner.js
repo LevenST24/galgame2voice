@@ -32,7 +32,9 @@ export function buildRecallScript(messages, from) {
   const lines = [];
   for (const message of messages.slice(from)) {
     if (message?.role === 'user') {
-      if (!message.failed && message.content?.trim?.()) lines.push({ role: 'user', zh: message.content });
+      if (!message.failed && message.content?.trim?.()) {
+        lines.push({ role: 'user', zh: message.content, ...(message.picture ? { picture: message.picture } : {}) });
+      }
     } else if (message?.role === 'assistant') {
       for (const line of characterLines(message)) {
         if (!hasText(line)) continue;

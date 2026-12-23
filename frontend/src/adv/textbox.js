@@ -5,6 +5,7 @@
 
 import { useTextSize } from './text_size.js';
 import { createPicturePick, PICTURE_ONLY } from './picture_pick.js';
+import { createStagePicture } from './stage_picture.js';
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
 
@@ -263,6 +264,8 @@ export function createTextbox(container, opts = {}) {
   function focusStage() {
     /** @type {HTMLElement | null | undefined} */ (rootEl.closest?.('.adv-stage'))?.focus({ preventScroll: true });
   }
+
+  const showPicture = createStagePicture(rootEl, { onDismiss: focusStage });
 
   const origTextareaFocus = textareaEl.focus;
   if (typeof origTextareaFocus === 'function') {
@@ -1278,7 +1281,9 @@ export function createTextbox(container, opts = {}) {
     get isHidden() { return isHidden; },
     get draft() { return textareaEl.value; },
     setDraft(text) { textareaEl.value = text; setQueued(false); },
-    clearPicture: picture.clear,
+    /** Another chat: neither the picture waiting to be sent nor the one on the stage belongs to it. */
+    clearPicture() { picture.clear(); showPicture(''); },
+    showPicture,
     get inputElement() { return textareaEl; },
     get composing() { return isComposing || justComposed; },
     get micButton() { return micBtn; },
