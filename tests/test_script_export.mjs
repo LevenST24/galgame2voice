@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { GREETING } from '../frontend/src/store.js';
 import {
   formatDialogueScriptMarkdown,
   buildScriptExportFilename,
@@ -236,4 +237,12 @@ test('LOG 导出剧本 shows empty-session toast without creating a Blob downloa
   assert.equal(result.reason, 'empty');
   assert.equal(created, 0);
   assert.deepEqual(toasts, [{ msg: '当前会话暂无可导出的对话', type: 'info' }]);
+});
+
+test('the how-to line of a new chat is left out of the script', () => {
+  const greet = { id: 'g', role: 'assistant', content: GREETING, noVoice: true };
+  const options = { doc: { createElement: () => ({ click() {} }) }, urlApi: { createObjectURL: () => 'blob:', revokeObjectURL() {} } };
+  assert.equal(exportDialogueScript({ ...options, session: { id: 's', messages: [greet] } }).reason, 'empty');
+  const { markdown } = exportDialogueScript({ ...options, session: { id: 's', messages: [greet, { id: 'u', role: 'user', content: '早' }] } });
+  assert.ok(markdown.includes('早') && !markdown.includes(GREETING));
 });

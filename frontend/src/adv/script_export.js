@@ -5,6 +5,7 @@
  */
 
 import { makeLineFavoriteKey } from './line_favorites.js';
+import { isStarterGreeting } from '../store.js';
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const FILENAME_FORBIDDEN_RE = /[<>:"/\\|?*\u0000-\u001f\u007f]+/g;
@@ -246,7 +247,7 @@ export function exportDialogueScript({
   onToast = null,
 } = {}) {
   const sessionMessages = Array.isArray(session?.messages) ? session.messages : [];
-  const messages = [...sessionMessages];
+  const messages = sessionMessages.filter(msg => !isStarterGreeting(msg));
   if (liveMessage && !sessionMessages.some(m => m?.id === liveMessage.id)) {
     messages.push(liveMessage);
   }

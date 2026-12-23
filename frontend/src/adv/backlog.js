@@ -17,6 +17,7 @@ import {
 } from './backlog_render.js';
 import { createGlobalSearchController } from './backlog_global_search.js';
 import { exportDialogueScript } from './script_export.js';
+import { isStarterGreeting } from '../store.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
@@ -280,7 +281,7 @@ export function createBacklog(container, deps = {}) {
     for (const msg of sessionMessages) {
       messageIds.add(msg?.id);
     }
-    const messages = [...sessionMessages];
+    const messages = sessionMessages.filter(msg => sessionMessages.length === 1 || !isStarterGreeting(msg)); // Not the character's words.
     const live = deps.getLiveMessage?.();
     if (live && !messageIds.has(live.id)) messages.push(live);
     for (const msg of messages) {
