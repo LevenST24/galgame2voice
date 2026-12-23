@@ -1,0 +1,85 @@
+"""The character asks about a plan the player told them, on its day and when they next talk after it."""
+
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from galgame2voice.database.session import get_db
+from galgame2voice.services.chat_pipelines import due_plan
+from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint, plan_date
+
+WEDNESDAY = date(2027, 3, 3)
+
+
+@pytest.mark.parametrize(("text", "day"), [
+    ("面试：明天下午", 4), ("考试：后天", 5), ("搬家：大后天", 6), ("聚会：周六", 6), ("复查：星期三", 3),
+    ("体检：周二", 9), ("出差：下周一", 8), ("爬山：这周末", 6), ("演唱会：下周末", 13), ("旅行：下下周五", 19),
+    ("考试：3月12号", 12), ("面试：三月五日", 5),
+])
+def test_the_day_is_counted_from_when_it_was_said(text, day):
+    assert plan_date(text, WEDNESDAY) == date(2027, 3, day)
+
+
+@pytest.mark.parametrize("text", [
+    "工作：程序员", "习惯：每周六打球", "健身：一周三次", "生日：3月5号", "感冒：昨天开始", "旅行：3月1号", "考试：2月30号", "面试：明天的取消了",
+])
+def test_no_plan(text):
+    assert plan_date(text, WEDNESDAY) is None
+
+
+def test_a_date_in_the_new_year():
+    assert plan_date("面试：1月4号", date(2026, 12, 30)) == date(2027, 1, 4)
+
+
+@pytest.mark.parametrize(("fact", "ago", "told"), [
+    ("聚会：明晚七点", 1, "「聚会：昨天晚七点」，已经过去了"), ("出差：这周六", 0, "「出差：今天」"), ("旅行：下下周五出发", 2, "「旅行：前天出发」，已经过去了"),
+    ("考试：3月12号", 0, "「考试：3月12号」，就是今天"), ("考试：3月12号", 4, "「考试：3月12号」，就是4天前，已经过去了"),
+])
+def test_it_is_retold_from_today(fact, ago, told):
+    assert due_plan._retell(fact, ago) == told
+
+
+class _Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2027, 3, 5, 9, 0, tzinfo=timezone(timedelta(hours=8))).astimezone(tz)
+
+
+async def _hint(db_path, monkeypatch, *, noted, value="明天下午", talked=(), offset=480, character_id=1, category="fact"):
+    monkeypatch.setattr(due_plan, "datetime", _Clock)
+    async with get_db(db_path) as conn:
+        await conn.execute(
+            "INSERT INTO voice_profiles(id, name, gpt_weights_path, sovits_weights_path, ref_audio_path, prompt_text)"
+            " VALUES(901, '夏目', '', '', '', '')")
+        await conn.execute("INSERT INTO sessions(id, voice_profile_id) VALUES('s', 901)")
+        await conn.executemany(
+            "INSERT INTO messages(session_id, role, content_chinese, created_at) VALUES('s', 'user', '早', ?)",
+            [(at,) for at in talked])
+        await conn.execute(
+            "INSERT INTO user_memories(user_id, character_id, category, fact_key, fact_value, updated_at)"
+            " VALUES('default_user', 901, ?, '面试', ?, ?)", (category, value, noted))
+        return await build_due_plan_hint(conn, "s", "default_user", 901 if character_id == 1 else 902, offset)
+
+
+@pytest.mark.parametrize(("noted", "talked", "words"), [
+    ("2027-03-04 10:00:00", ["2027-03-04 10:00:00"], "「面试：今天下午」。"),
+    ("2027-03-03 10:00:00", ["2027-03-03 10:00:00"], "「面试：昨天下午」，已经过去了"),
+    ("2027-03-03 10:00:00", ["2027-03-04 03:00:00"], "「面试：昨天下午」，已经过去了"),
+    ("2027-02-27 10:00:00", ["2027-02-27 10:00:00"], "「面试：5天前下午」，已经过去了"),
+])
+async def test_it_is_brought_up_on_the_day_or_at_the_next_talk(temp_db_path, monkeypatch, noted, talked, words):
+    assert words in await _hint(temp_db_path, monkeypatch, noted=noted, talked=talked)
+
+
+@pytest.mark.parametrize("case", [
+    {"noted": "2027-03-05 00:30:00"},  # said this morning
+    {"noted": "2027-03-04 10:00:00", "value": "后天"},  # still to come
+    {"noted": "2027-03-01 10:00:00", "talked": ["2027-03-04 10:00:00"]},  # they have talked since
+    {"noted": "2027-02-10 10:00:00"},  # long gone
+    {"noted": "2027-03-04 10:00:00", "talked": ["2027-03-05 00:10:00"] * 4},  # well into today's chat
+    {"noted": "2027-03-04 10:00:00", "offset": None},
+    {"noted": "2027-03-04 10:00:00", "character_id": 2},
+    {"noted": "2027-03-04 10:00:00", "category": "preference"},
+])
+async def test_it_is_left_alone(temp_db_path, monkeypatch, case):
+    assert await _hint(temp_db_path, monkeypatch, **case) is None

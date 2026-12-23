@@ -39,11 +39,23 @@ def _number(text: str) -> int:
     return (_DIGITS.get(tens, 1) * 10 if ten else 0) + _DIGITS.get(ones, 0)
 
 
+def month_days(text: str) -> list[tuple[int, int]]:
+    """Every (month, day) written in ``text``, such as 3月5号, 三月五日 or 3/5; not checked against a calendar."""
+    return [(_number(month), _number(day or marked)) for month, day, marked in _RE_MONTH_DAY.findall(text)]
+
+
+async def day_is_young(conn: aiosqlite.Connection, session_id: str, now: datetime) -> bool:
+    """Whether these are still the player's first few messages of ``now``'s day in this chat."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    said_today = list(await conn.execute_fetchall(
+        "SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user' AND created_at >= ?;",
+        (session_id, midnight.strftime("%Y-%m-%d %H:%M:%S")),
+    ))[0][0]
+    return said_today <= _FIRST_MESSAGES
+
+
 def _falls_on(text: str, today: date) -> bool:
-    return any(
-        (_number(month), _number(day or day_after_mark)) == (today.month, today.day)
-        for month, day, day_after_mark in _RE_MONTH_DAY.findall(text)
-    )
+    return (today.month, today.day) in month_days(text)
 
 
 def special_days(today: date, facts: Iterable[tuple[str, str]] = ()) -> list[str]:
@@ -69,14 +81,7 @@ async def build_special_day_hint(
         (user_id, character_id),
     )
     days = special_days(now.date(), [(str(row[0]), str(row[1])) for row in facts])
-    if not days:
-        return None
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    said_today = list(await conn.execute_fetchall(
-        "SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user' AND created_at >= ?;",
-        (session_id, midnight.strftime("%Y-%m-%d %H:%M:%S")),
-    ))[0][0]
-    if said_today > _FIRST_MESSAGES:
+    if not days or not await day_is_young(conn, session_id, now):
         return None
     return (
         f"【今天是特别的日子】今天是{'，也是'.join(days)}。今天还没提过的话，找个合适的时机按你的性格自然地提一次，"

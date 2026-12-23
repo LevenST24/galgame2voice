@@ -31,6 +31,7 @@ from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
+from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break
 from galgame2voice.services.chat_pipelines.reply_contract import (
@@ -704,6 +705,7 @@ async def build_chat_context(
         old_chat,
         await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),
         await build_special_day_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
+        await build_due_plan_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
         build_emotion_continuity_hint(raw_messages),
         format_move_hint(proposal) if proposal else None,
