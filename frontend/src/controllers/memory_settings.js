@@ -275,6 +275,7 @@ class MemorySettingsController {
     meta.append(mileStat, promiseStat);
 
     card.append(head, bar, meta);
+    if (Array.isArray(rel.levels) && rel.levels.length) card.appendChild(this._buildLevelPicker(rel.levels, level));
 
     if (milestones.length) {
       const pills = document.createElement('div');
@@ -294,6 +295,51 @@ class MemorySettingsController {
     }
 
     this.dom.gMemoryList.appendChild(card);
+  }
+
+  /**
+   * Lets the player start from a closer relationship than strangers.
+   * @param {string[]} levels
+   * @param {number} current
+   */
+  _buildLevelPicker(levels, current) {
+    const row = document.createElement('label');
+    row.className = 'rel-meta';
+    const text = document.createElement('span');
+    text.textContent = '现在的关系不对？直接选一个，从那一级的开头算起';
+    const select = document.createElement('select');
+    select.className = 'adv-config-select rel-level';
+    levels.forEach((name, index) => {
+      const option = document.createElement('option');
+      option.value = String(index + 1);
+      option.textContent = `Lv.${index + 1} ${name}`;
+      select.appendChild(option);
+    });
+    select.value = String(current);
+    select.addEventListener('change', () => this._setLevel(select, current));
+    row.append(text, select);
+    return row;
+  }
+
+  async _setLevel(select, current) {
+    const revision = this.loadRevision;
+    this._setError('');
+    select.disabled = true;
+    try {
+      const relationship = await requestJson(
+        `/api/characters/${this.relationship?.character_id}/relationship?${new URLSearchParams({ session_id: this.sessionId })}`,
+        { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level: Number(select.value) }) },
+      );
+      if (revision !== this.loadRevision) return;
+      this.relationship = relationship;
+      this._renderList(this.memories);
+      this.coordinator.showToast(`你们现在是「${relationship.affection.stage_name}」了，从下一条回复开始`, 'success');
+    } catch (err) {
+      if (revision !== this.loadRevision) return;
+      select.value = String(current);
+      select.disabled = false;
+      this._setError(err.message);
+    }
   }
 
   _renderFilterBar(memories, presentLayers, grouped) {

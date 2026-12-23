@@ -417,6 +417,25 @@ class TestRelationshipSummaryEndpoint:
                 "promises": {"active": 1, "fulfilled": 1},
             }
 
+    async def test_the_player_can_start_from_a_closer_relationship(self, client, isolate_test_database):
+        url = "/api/characters/1/relationship"
+        res = await client.put(url, params={"session_id": "s1"}, json={"level": 4})
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert (body["affection"]["score"], body["affection"]["level"]) == (60, 4)
+        assert body["levels"][3] == body["affection"]["stage_name"] and len(body["levels"]) == 5
+        # The next reply is written with the closer manner.
+        async with get_db(isolate_test_database) as conn:
+            context = await build_chat_context(
+                conn, "s1", "早", SessionManager(isolate_test_database), MemoryService(isolate_test_database))
+        assert "Lv.4" in context[0].content and "客套距离感" not in context[0].content
+        # And it can be taken back.
+        res = await client.put(url, params={"session_id": "s1"}, json={"level": 1})
+        assert res.json()["affection"]["score"] == 0
+        for bad in ({"level": 0}, {"level": 6}, {"level": "3"}, {}):
+            assert (await client.put(url, params={"session_id": "s1"}, json=bad)).status_code == 422
+        assert (await client.put("/api/characters/999/relationship", json={"level": 2})).status_code == 404
+
     async def test_bound_character_levels_max_level_and_natsume_builtin_milestones(
         self, client, isolate_test_database
     ):
