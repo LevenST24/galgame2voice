@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBacklog } from '../frontend/src/adv/backlog.js';
-import { createPicturePick } from '../frontend/src/adv/picture_pick.js';
+import { createPicturePick, showStoredPicture } from '../frontend/src/adv/picture_pick.js';
 import { mapBackendMessage } from '../frontend/src/session_sync.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { conversationHarness } from './helpers/js_a_cases.mjs';
@@ -105,4 +105,25 @@ test('记录 shows the picture of a message read back from the server', () => {
   });
   assert.equal(log.element.querySelectorAll('img')[0].src, `/audio/pictures/${NAME}`);
   log.destroy();
+});
+
+test('with an access token the picture is fetched, since an <img> cannot send the token', async t => {
+  const before = { window: globalThis.window, fetch: globalThis.fetch, create: URL.createObjectURL };
+  t.after(() => { Object.assign(globalThis, { window: before.window, fetch: before.fetch }); URL.createObjectURL = before.create; });
+  globalThis.window = { sessionStorage: { getItem: () => 'token' } };
+  const asked = [];
+  globalThis.fetch = async url => { asked.push(url); return new Response('jpeg', { status: url.includes('gone') ? 404 : 200 }); };
+  URL.createObjectURL = () => 'blob:1';
+  const doc = fakeDocument(), show = (name, link) => new Promise(resolve => {
+    const image = doc.createElement('img');
+    let gone = false;
+    showStoredPicture(image, name, { link, onGone: () => { gone = true; } });
+    setTimeout(() => resolve([image.src, gone]), 5);
+  });
+  const link = doc.createElement('a');
+  assert.deepEqual(await show(NAME, link), ['blob:1', false]);
+  assert.equal(link.href, 'blob:1');
+  await show(NAME);
+  assert.deepEqual(asked, [`/audio/pictures/${NAME}`], 'drawing it again asks nothing');
+  assert.equal((await show('gone.jpg'))[1], true);
 });

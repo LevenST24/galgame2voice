@@ -2,7 +2,7 @@
 /**
  * stage_picture.js - The picture the player has just shown, standing on the stage while the character talks about it.
  */
-import { pictureUrl } from './picture_pick.js';
+import { showStoredPicture } from './picture_pick.js';
 
 const CARD_STYLE = 'position:absolute;top:calc(130 * var(--u));left:calc(60 * var(--u));padding:max(4px, calc(10 * var(--u)));'
   + 'border:0;border-radius:4px;background:#fff;box-shadow:0 4px 24px #0009;transform:rotate(-2deg);cursor:pointer';
@@ -26,7 +26,6 @@ export function createStagePicture(root, { onDismiss }) {
   card.appendChild(image);
 
   const hide = () => card.remove();
-  image.onerror = hide;
   card.onclick = event => {
     event.stopPropagation();
     hide();
@@ -37,7 +36,7 @@ export function createStagePicture(root, { onDismiss }) {
   return function show(name) {
     hide();
     if (!name) return;
-    image.src = pictureUrl(name);
+    showStoredPicture(image, name, { onGone: hide });
     root.appendChild(card);
   };
 }
