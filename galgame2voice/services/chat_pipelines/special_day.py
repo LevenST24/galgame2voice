@@ -27,6 +27,7 @@ _LUNAR = {
 _KEPT_DAYS = ("生日", "纪念日")
 _NUM = r"\d{1,2}|[一二三四五六七八九十]{1,3}"
 _RE_MONTH_DAY = re.compile(rf"(?<!\d)({_NUM})\s*(?:月\s*({_NUM})(?!\d)|[-/.]\s*(\d{{1,2}})(?![\d月/.-]))")
+_RE_STORE_KEY = re.compile(r"[A-Za-z]+(?:_|$)")
 _DIGITS = {digit: value for value, digit in enumerate("一二三四五六七八九", 1)}
 # After this many of the player's messages in a day the character has had its chance to bring it up.
 _FIRST_MESSAGES = 3
@@ -37,6 +38,12 @@ def _number(text: str) -> int:
         return int(text)
     tens, ten, ones = text.rpartition("十")
     return (_DIGITS.get(tens, 1) * 10 if ten else 0) + _DIGITS.get(ones, 0)
+
+
+def fact_text(key: str, value: str) -> str:
+    """A noted fact in the player's words; a key such as ``note_生日`` is the store's own and stays out."""
+    told = value if _RE_STORE_KEY.match(key) else f"{key}：{value}"
+    return " ".join(told.split()).replace("【", "「").replace("】", "」")[:80]
 
 
 def month_days(text: str) -> list[tuple[int, int]]:
@@ -62,7 +69,7 @@ def special_days(today: date, facts: Iterable[tuple[str, str]] = ()) -> list[str
     """What today is: holidays first, then the noted days among ``facts`` (key, value) that fall on it."""
     found = [name for name in (_HOLIDAYS.get((today.month, today.day)), _LUNAR.get(today)) if name]
     for key, value in facts:
-        fact = " ".join(f"{key}：{value}".split()).replace("【", "「").replace("】", "」")[:80]
+        fact = fact_text(key, value)
         if any(word in fact for word in _KEPT_DAYS) and "农历" not in fact and _falls_on(fact, today):
             found.append(f"玩家告诉过你的「{fact}」（没写是谁的，就是玩家的，不是你的）")
     return found
