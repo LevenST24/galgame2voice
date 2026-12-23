@@ -126,6 +126,7 @@ async def test_the_chat_goes_on_when_the_new_model_takes_no_pictures(chat):
     assert len(chat.provider.bodies) - before == 2, "asked again without the picture"
     assert (await chat("嗯"))[-1]["event"] == "done"
     assert len(chat.provider.bodies) - before == 3, "and remembered for the next message"
+    assert "（这句话当时附了一张照片）好看吗" in json.dumps(chat.provider.bodies[-1], ensure_ascii=False)
 
 
 async def test_a_missing_file_does_not_stop_the_chat(chat, folder):
