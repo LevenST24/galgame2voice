@@ -496,6 +496,7 @@ test('all sessions paginate, show image/title/last line/time, return and load vi
   const h = await fixture(t); h.q('.home-all').click(); assert.equal(h.ui.loadScreen.hidden, false);
   assert.equal(h.ui.element.querySelectorAll('.adv-title-slot').length, 6); assert.equal(h.q('.adv-title-thumb-image').src, '/fake.webp');
   assert.match(textTree(h.q('.adv-title-slot')), /对话a.*角色a.*台词a.*今天/);
+  assert.equal(h.q('.adv-title-slot').querySelectorAll('.home-avatar').length, 1);
   h.q('.adv-title-page-next').click(); assert.equal(h.ui.element.querySelectorAll('.adv-title-slot').length, 2);
   assert.match(h.q('.adv-title-page-info').textContent, /第 2 \/ 2 页/);
   h.q('.adv-title-page-prev').click(); h.q('.adv-title-back').click(); assert.equal(h.ui.loadScreen.hidden, true);
