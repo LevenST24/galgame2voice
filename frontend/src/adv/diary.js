@@ -1,0 +1,156 @@
+// @ts-check
+/** diary.js - 「日记」 inside the LOG: what the character of this chat wrote about the days of chatting. */
+import { requestJson } from '../request.js';
+
+const ADDRESS = '/api/diary';
+const ASK_AGAIN_MS = 4000;
+
+/** @param {string} day `YYYY-MM-DD` @param {string} [today] @returns {string} */
+export function dayLabel(day, today) {
+  const [year, month, date] = day.split('-').map(Number);
+  if (day === today) return '今天';
+  return `${today?.startsWith(`${year}-`) ? '' : `${year}年`}${month}月${date}日`;
+}
+
+/**
+ * @param {{ doc: any, listEl: any, countEl: any, getSession: () => any, request?: typeof requestJson }} options
+ */
+export function createDiaryView({ doc, listEl, countEl, getSession, request = requestJson }) {
+  let shown = 0;
+  let query = '';
+  /** Whose diary is being written; it goes on when the player looks elsewhere. @type {string | null} */
+  let writing = null;
+  let problem = '';
+  /** @type {any} */
+  let diary = null;
+
+  /** @param {string} tag @param {string} className @param {string} [text] */
+  function make(tag, className, text = '') {
+    const el = doc.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    if (tag === 'button') el.type = 'button';
+    return el;
+  }
+
+  /** @param {string} text */
+  function notice(text) { listEl.replaceChildren(make('div', 'adv-log-empty', text)); }
+
+  /** A button that throws an entry away acts on the second click. @param {string} text @param {string} again @param {() => void} act */
+  function carefulButton(text, again, act) {
+    const button = make('button', 'adv-log-fork', text);
+    let armed = false;
+    button.onclick = (/** @type {Event} */ event) => {
+      event.stopPropagation();
+      if (armed) { act(); return; }
+      armed = true;
+      button.textContent = again;
+      setTimeout(() => { armed = false; button.textContent = text; }, ASK_AGAIN_MS);
+    };
+    return button;
+  }
+
+  const where = () => {
+    const session = getSession();
+    return {
+      session_id: String(session?.id || ''), voice_profile_id: session?.settings?.voiceProfileId || null,
+      utc_offset_minutes: 0 - new Date().getTimezoneOffset(),
+    };
+  };
+  const whose = () => { const at = where(); return `${at.session_id}|${at.voice_profile_id}`; };
+
+  async function load() {
+    const mine = shown, at = where();
+    const asked = new URLSearchParams({ session_id: at.session_id, utc_offset_minutes: String(at.utc_offset_minutes) });
+    if (at.voice_profile_id) asked.set('voice_profile_id', String(at.voice_profile_id));
+    const answer = await request(`${ADDRESS}?${asked}`);
+    if (mine !== shown) return;
+    diary = answer;
+    render();
+  }
+
+  async function write() {
+    if (writing) return;
+    const owner = whose();
+    writing = owner;
+    problem = '';
+    if (diary) render();
+    try {
+      await request(ADDRESS, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(where()) }, { timeoutMs: 90_000 });
+    } catch (error) {
+      if (owner === whose()) problem = /** @type {Error} */ (error).message;
+    }
+    writing = null;
+    if (diary) await load().catch(() => render());
+  }
+
+  /** @param {any} item */
+  async function remove(item) {
+    problem = '';
+    try {
+      await request(`${ADDRESS}/${diary.voice_profile_id}/${item.day}`, { method: 'DELETE' });
+    } catch (error) { problem = `没有删掉：${/** @type {Error} */ (error).message}`; }
+    if (diary) await load().catch(() => render());
+  }
+
+  /** @param {any} item */
+  function entry(item) {
+    const el = make('div', 'adv-log-entry is-assistant');
+    const header = make('div', 'adv-log-entry-header');
+    const controls = make('div', 'adv-log-entry-controls');
+    if (item.day === diary.last_day && !writing) {
+      const stale = diary.writable_day === item.day;
+      controls.appendChild(carefulButton(stale ? '后来又聊了，重写' : '重写', '再点一次，换掉这篇', write));
+    }
+    if (!writing) controls.appendChild(carefulButton('删除', '再点一次删除', () => remove(item)));
+    header.appendChild(make('span', 'adv-log-speaker', dayLabel(item.day, diary.today)));
+    header.appendChild(controls);
+    const texts = make('div', 'adv-log-text-wrap');
+    texts.appendChild(make('div', 'adv-log-primary', item.text.replaceAll('\n', '\n\n')));
+    el.appendChild(header);
+    el.appendChild(texts);
+    return el;
+  }
+
+  function render() {
+    if (!diary) return;
+    const name = diary.character_name || '角色';
+    const entries = diary.entries;
+    const wanted = query.trim().toLocaleLowerCase();
+    const found = entries.filter((/** @type {any} */ item) => `${dayLabel(item.day, diary.today)}\n${item.text}`.toLocaleLowerCase().includes(wanted));
+    countEl.hidden = entries.length === 0;
+    countEl.textContent = wanted ? `匹配 ${found.length} / ${entries.length}` : `共 ${entries.length} 篇`;
+    const parts = [];
+    const busy = writing === whose();
+    if (busy || (diary.last_day && !entries.some((/** @type {any} */ item) => item.day === diary.last_day))) {
+      const day = diary.last_day;
+      const button = make('button', 'adv-log-more-btn', busy ? `${name}正在写日记…` : `请${name}写${dayLabel(day, diary.today)}的日记`);
+      button.disabled = Boolean(writing);
+      button.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); write(); };
+      parts.push(button);
+    }
+    if (problem) parts.push(make('div', 'adv-log-empty', problem));
+    if (found.length) parts.push(...found.map(entry));
+    else if (!problem && !busy) {
+      parts.push(make('div', 'adv-log-empty', entries.length ? '日记里没有找到'
+        : diary.last_day ? `${name}还没有写过日记。写好的会一直留在这里` : `和${name}聊过天以后，可以请${name}写一篇当天的日记`));
+    }
+    listEl.replaceChildren(...parts);
+  }
+
+  return {
+    /** @param {string} text what is typed in the search box */
+    async show(text) {
+      query = text;
+      if (diary) { render(); return; }
+      const mine = ++shown;
+      countEl.hidden = true;
+      notice('正在打开日记…');
+      try { await load(); } catch (error) {
+        if (mine === shown) notice(`日记没有打开：${/** @type {Error} */ (error).message}`);
+      }
+    },
+    /** The list is someone else's from here on; an entry being written is still kept by the server. */
+    hide() { shown += 1; diary = null; problem = ''; },
+  };
+}

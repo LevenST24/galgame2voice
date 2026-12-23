@@ -526,6 +526,17 @@ async def run_schema_migrations(
             PRIMARY KEY (message_id, line_index)
         );
     """)
+    # What the characters wrote about a day of chatting. Kept when the chats are deleted.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS diary_entries (
+            voice_profile_id INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            character_name TEXT NOT NULL DEFAULT '',
+            text TEXT NOT NULL,
+            written_at TIMESTAMP NOT NULL,
+            PRIMARY KEY (voice_profile_id, day)
+        );
+    """)
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:

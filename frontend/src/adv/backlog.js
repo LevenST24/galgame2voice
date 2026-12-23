@@ -18,12 +18,13 @@ import {
 import { createGlobalSearchController } from './backlog_global_search.js';
 import { exportDialogueScript } from './script_export.js';
 import { createSavedLines, createSavedLinesView } from './saved_lines.js';
+import { createDiaryView } from './diary.js';
 import { isStarterGreeting } from '../store.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
-/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites', string]>} */
-const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏']];
+/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary', string]>} */
+const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记']];
 
 export function createBacklog(container, deps = {}) {
   const doc = container?.ownerDocument || globalThis.document;
@@ -35,7 +36,6 @@ export function createBacklog(container, deps = {}) {
   overlayEl.setAttribute('aria-modal', 'true');
   overlayEl.setAttribute('aria-label', '对话记录');
 
-  // Header
   const headerEl = doc.createElement('div');
   headerEl.className = 'adv-log-header';
 
@@ -64,7 +64,7 @@ export function createBacklog(container, deps = {}) {
   toolsEl.appendChild(searchInput);
 
   /** @type {Array<any>} */
-  const filterButtons = LOG_FILTERS.map(([value, label]) => {
+  const filterButtons = LOG_FILTERS.filter(([value]) => value !== 'diary' || !deps.favoritesStore).map(([value, label]) => {
     const button = doc.createElement('button');
     button.type = 'button';
     button.dataset.logFilter = value;
@@ -119,7 +119,7 @@ export function createBacklog(container, deps = {}) {
   overlayEl.appendChild(listEl);
 
   let searchQuery = '';
-  /** @type {'all' | 'assistant' | 'voiced' | 'favorites'} */
+  /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary'} */
   let logFilter = 'all';
   let globalMode = false;
   // A store of its own (the demo's) stays in the browser; the player's stars live on the server.
@@ -224,7 +224,7 @@ export function createBacklog(container, deps = {}) {
     for (const button of filterButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.logFilter === logFilter));
     }
-    globalBtn.setAttribute('aria-pressed', String(globalMode && !inSaved()));
+    globalBtn.setAttribute('aria-pressed', String(globalMode && !onPage()));
   }
 
   const globalSearch = createGlobalSearchController({
@@ -244,16 +244,19 @@ export function createBacklog(container, deps = {}) {
     deps.onJumpSession?.(hit?.session_id, hit);
   }
 
-  const savedView = saved && createSavedLinesView({
+  /** Filters that show something else than this chat. @type {Record<string, any>} */
+  const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), ...deps.diary }), favorites: createSavedLinesView({
     doc, listEl, countEl, saved, getSettings: () => deps.getSettings?.() || {}, voiceEnabled: isVoiceEnabled,
     replay: { state, stop: stopReplay, audio: deps.audio },
     onOpen: line => jumpTo({ session_id: line.session_id, message_id: line.message_id, role: 'assistant', snippet: line.zh }),
-  });
-  const inSaved = () => Boolean(savedView) && logFilter === 'favorites';
+  }) } : {};
+  const onPage = () => Boolean(pages[logFilter]);
+  const hidePages = () => Object.values(pages).forEach(page => page.hide());
 
-  /** Fills the list with lines of every chat: the starred ones, or those that match the search. */
+  /** Fills the list with a page of its own, or with the lines of every chat that match the search. */
   function showEveryChat() {
-    if (inSaved()) { globalSearch.deactivate(); savedView?.show(searchInput.value); } else { savedView?.hide(); globalSearch.activate(searchInput.value); }
+    for (const [name, page] of Object.entries(pages)) if (name !== logFilter) page.hide();
+    if (onPage()) { globalSearch.deactivate(); pages[logFilter].show(searchInput.value); } else globalSearch.activate(searchInput.value);
   }
 
   function registerRenderedEntry(entryEl) {
@@ -353,7 +356,7 @@ export function createBacklog(container, deps = {}) {
       syncFilterButtons();
       showEveryChat();
     } else {
-      globalSearch.deactivate(); savedView?.hide();
+      globalSearch.deactivate(); hidePages();
       syncFilterButtons();
       renderAll();
       listEl.scrollTop = listEl.scrollHeight;
@@ -366,7 +369,7 @@ export function createBacklog(container, deps = {}) {
     searchInput.value = '';
     logFilter = 'all';
     globalMode = false;
-    globalSearch.deactivate(); savedView?.hide();
+    globalSearch.deactivate(); hidePages();
     syncFilterButtons();
     if (wasGlobal) renderAll(); else applyFilter();
   }
@@ -379,17 +382,17 @@ export function createBacklog(container, deps = {}) {
   for (const button of filterButtons) {
     button.onclick = event => {
       event.stopPropagation();
-      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites'} */ (button.dataset.logFilter);
-      const wasSaved = inSaved();
+      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary'} */ (button.dataset.logFilter);
+      const wasPage = onPage();
       logFilter = nextFilter;
-      const everyChat = inSaved() || (globalMode && !wasSaved && nextFilter !== 'voiced');
+      const everyChat = onPage() || (globalMode && !wasPage && nextFilter !== 'voiced');
       if (everyChat !== globalMode) setGlobalMode(everyChat); else applyFilter();
     };
   }
 
   globalBtn.onclick = event => {
     event.stopPropagation();
-    if (!inSaved()) return setGlobalMode(!globalMode);
+    if (!onPage()) return setGlobalMode(!globalMode);
     logFilter = 'all';
     applyFilter();
   };
@@ -398,7 +401,6 @@ export function createBacklog(container, deps = {}) {
     if (!state.destroyed) exportDialogueScript({ doc, session: deps.getSession?.(), liveMessage: deps.getLiveMessage?.(), settings: deps.getSettings?.() || {}, character: deps.getCharacter?.(), favorites, exportedAt: getNow(), onToast: deps.onToast });
   };
 
-  // Paging action
   moreBtn.onclick = async () => {
     const session = deps.getSession?.();
     if (state.destroyed || globalMode || !session || session.loadingOlder || loadingOlder || deps.controller?.busy) return;
@@ -613,7 +615,6 @@ export function createBacklog(container, deps = {}) {
   renderAll();
   saved?.load().catch(() => {}); // Offline, the browser's own stars still show.
 
-  // Mount
   if (container) container.appendChild(overlayEl);
 
   // Open at the newest entry
