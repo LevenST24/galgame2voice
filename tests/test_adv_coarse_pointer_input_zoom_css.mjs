@@ -54,9 +54,9 @@ const plain = sel => Object.assign({}, ...sheets.map(s => decls(s.top, lastPart(
 const coarseCss = sheets.flatMap(s => s.media.filter(m => m.query === '(pointer: coarse)').map(m => m.body)).join('\n');
 const coarse = (matches) => decls(coarseCss, matches);
 
-// Evaluates a CSS length such as max(16px, calc(24 * var(--u))) to px at one --u.
+// Evaluates a CSS length such as max(16px, calc(24 * var(--u))) to px at one --u, with lines of the usual size (--t = --u).
 function px(value, u) {
-  const js = value.replace(/var\(--u\)/g, String(u)).replace(/(\d)px/g, '$1')
+  const js = value.replace(/var\(--[ut]\)/g, String(u)).replace(/(\d)px/g, '$1')
     .replace(/\bcalc\(/g, '(').replace(/\bmax\(/g, 'Math.max(').replace(/\bmin\(/g, 'Math.min(');
   assert.match(js, /^[\d\s.()*+\-/,Mathaxinm]+$/, `cannot evaluate ${value}`);
   return Function(`return ${js}`)();

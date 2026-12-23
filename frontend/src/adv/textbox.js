@@ -3,6 +3,7 @@
  * textbox.js - ADV message window component and line_player render adapter.
  */
 
+import { useTextSize } from './text_size.js';
 import { createPicturePick, PICTURE_ONLY } from './picture_pick.js';
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
@@ -131,6 +132,7 @@ export function createTextbox(container, opts = {}) {
   // Root wrapper
   const rootEl = document.createElement('div');
   rootEl.className = 'adv-textbox-root';
+  useTextSize(rootEl);
 
   // 1. Gradient band
   const bandEl = document.createElement('div');
@@ -147,6 +149,7 @@ export function createTextbox(container, opts = {}) {
   namePlateEl.className = 'adv-name-plate';
 
   const bracketLeft = document.createElement('span');
+  bracketLeft.hidden = true;
   bracketLeft.className = 'adv-name-bracket adv-name-bracket-left';
   bracketLeft.setAttribute('aria-hidden', 'true');
   bracketLeft.textContent = '【';
@@ -155,6 +158,7 @@ export function createTextbox(container, opts = {}) {
   nameTextEl.className = 'adv-name-text';
 
   const bracketRight = document.createElement('span');
+  bracketRight.hidden = true;
   bracketRight.className = 'adv-name-bracket adv-name-bracket-right';
   bracketRight.setAttribute('aria-hidden', 'true');
   bracketRight.textContent = '】';
