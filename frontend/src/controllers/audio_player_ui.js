@@ -575,9 +575,9 @@ export function toggleMic() {
         finalizeVoice();
       }
     },
-    onError: (msg) => {
+    onError: (msg, code) => {
       if (revision !== micRevision) return;
-      if (msg) showToast(msg, 'error');
+      if (msg && !_callbacks.onMicTrouble?.(code)) showToast(msg, 'error');
       // The error toast already explains the failure. Drop the clip so onend does not
       // also say「没有识别到」, and so it cannot attach to the next typed line.
       if (!micManualStop || micAutoSendDisarmed) return;

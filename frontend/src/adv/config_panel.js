@@ -17,6 +17,7 @@ import { pickSettings, validAdvSetting } from '../session_data.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { splitGraphemes } from './graphemes.js';
 import { createVoiceVolume, VOICE_VOLUME } from './voice_volume.js';
+import { getHandsFree, setHandsFree } from './hands_free.js';
 import { getTextSize, setTextSize, TEXT_SIZE } from './text_size.js';
 
 export const CONFIG_PANEL_FIELDS = [
@@ -486,6 +487,10 @@ export function createConfigPanel(container, {
   const rowVoiceMode = makeRow('voiceMode', '自动播放语音（全局）', '开启后角色回复自动播放合成配音', voiceModeBtn, { valSuffix: undefined, hasError: false });
   groupPlay.appendChild(rowVoiceMode);
 
+  const handsFreeSwitch = makeSwitch('cfg-handsFree');
+  controls.handsFree = handsFreeSwitch;
+  groupPlay.appendChild(makeRow('handsFree', '连续语音对话', '用麦克风说话后，角色会一口气说完，再自动打开麦克风听你说；不说话、改用打字或再点一下麦克风就停。只在这台设备上生效', handsFreeSwitch, { valSuffix: undefined, hasError: false }));
+
   // Kept by character in this browser, not in the chat's settings; saved and dropped with the rest of the page.
   const voiceVolume = createVoiceVolume({ getCharacter: () => getCharacter?.(), getSession: () => getSession?.() });
   disposers.push(() => voiceVolume.destroy());
@@ -825,6 +830,7 @@ export function createConfigPanel(container, {
 
     setSwitch(voiceModeBtn, draftVoiceMode);
     rowVolume.hidden = Boolean(getCharacter?.()?.textOnly);
+    setSwitch(handsFreeSwitch, getHandsFree());
     volumeInput.value = String(voiceVolume.get());
     showSliderValue('voiceVolume', voiceVolume.get(), '%');
 
@@ -909,11 +915,12 @@ export function createConfigPanel(container, {
     const patch = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key]));
     const origin = getSession?.();
     const voiceMode = draftVoiceMode !== baselineVoiceMode ? draftVoiceMode : null;
-    const volume = Number(volumeInput.value), textSize = Number(sizeInput.value);
+    const volume = Number(volumeInput.value), textSize = Number(sizeInput.value), handsFree = handsFreeSwitch.value === 'true';
     return async () => {
       if (getSession?.() !== origin) return false;
       voiceVolume.set(volume);
       setTextSize(textSize);
+      setHandsFree(handsFree);
       if (voiceMode !== null && voiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       try {
         if (Object.keys(patch).length && await saveSettings?.(patch) === false) throw new Error('未能确认设置已保存');
@@ -1025,6 +1032,7 @@ export function createConfigPanel(container, {
       if (draftVoiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       voiceVolume.set(Number(volumeInput.value));
       setTextSize(Number(sizeInput.value));
+      setHandsFree(handsFreeSwitch.value === 'true');
       baselineVoiceMode = Boolean(voiceEnabled?.());
       loadedSnapshot = submitted;
       if (!result || typeof result.then !== 'function') return confirmed(result);

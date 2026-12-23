@@ -14,6 +14,7 @@ import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_searc
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createReplyIdeas } from './reply_ideas.js';
+import { createHandsFree } from './hands_free.js';
 import { createIdleOpening } from './idle_opening.js';
 import { createTabTitle } from './tab_title.js';
 import { createConfigPanel } from './config_panel.js';
@@ -112,18 +113,17 @@ export function mountAdv(dom, deps) {
   const canSendNow = () => controller.canSend ?? (!controller.busy || Boolean(player?.inVoiceTail));
   const isOverlayOpen = () => Boolean(stage.stage.classList.contains('is-home') || drawer || backlog || externalOverlay || configPanel?.isOpen || bgController?.isOpen);
   const stageStar = createStageStar({ getTurn: () => ({ sessionId, turnId }), onToast: showToast, onChange: () => textbox.syncStar(), savedLines: deps.logOptions?.savedLines });
+  const openMic = () => {
+    if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return false;
+    controller.prepare?.(); choiceOverlay.clear(); player.beginPlayerEdit(); stopStageReplay(); return true;
+  };
   const textbox = createTextbox(stage.textbox, {
     star: demoMode ? undefined : stageStar, clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
     onAdvance: () => action('advance'),
     onSend: (text, voice, picture) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice, picture && { picture })),
     onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
-    onMic: () => {
-      if (deps.onMic?.(textbox.inputElement, textbox.micButton) === false) return;
-      controller.prepare?.(); choiceOverlay.clear();
-      player.beginPlayerEdit();
-      stopStageReplay();
-    },
+    onMic: () => handsFree.pressed(openMic()),
     onAction: (actionName, data) => {
       if (actionName === 'player_edit') { controller.prepare?.(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
       if (actionName === 'send') choiceOverlay.clear();
@@ -810,7 +810,9 @@ export function mountAdv(dom, deps) {
     isReady: () => !demoMode && player.state === 'input' && !player.hidden && !isOverlayOpen() && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.(),
     speak: text => { choiceOverlay.clear(); controller.send(text, null); } });
   if (!demoMode) disposers.push(createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
-  disposers.push(idleOpening.destroy, player.on('state', idleOpening.restart));
+  const handsFree = createHandsFree({ clock, player, input: textbox.inputElement, getSession: () => deps.getSession(), notice: text => showToast(text, 'info'), isListening: () => Boolean(deps.isMicActive?.()),
+    mayListen: () => !controller.busy && !audio?.isPlaying, isAway: () => player.hidden || isOverlayOpen() || doc.visibilityState === 'hidden', listen: openMic });
+  disposers.push(handsFree.destroy, idleOpening.destroy, player.on('state', idleOpening.restart));
   listen(stage.stage, 'keydown', onChoiceKey);
   listen(doc, 'keydown', e => { if (!e?.defaultPrevented && !stage.stage.contains?.(e?.target)) onChoiceKey(e); });
   // Trap focus in the temporary drawer, including its existing playback controls.
@@ -1298,7 +1300,7 @@ export function mountAdv(dom, deps) {
   return {
     update, player, textbox, sprite, stage, action, configPanel, stageNotice, choiceOverlay, showHistoryMessage,
     background: bgController.view,
-    bgPanel: bgController.panel,
+    bgPanel: bgController.panel, handsFree,
     closeDrawer,
     getRecentTurnTimelines: () => turnTelemetry.getEntries(),
     prepareHome() {
