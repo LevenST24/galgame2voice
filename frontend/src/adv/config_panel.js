@@ -17,6 +17,7 @@ import { pickSettings, validAdvSetting } from '../session_data.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { splitGraphemes } from './graphemes.js';
 import { createVoiceVolume, VOICE_VOLUME } from './voice_volume.js';
+import { getTextSize, setTextSize, TEXT_SIZE } from './text_size.js';
 
 export const CONFIG_PANEL_FIELDS = [
   'advPlayerName',
@@ -368,7 +369,7 @@ export function createConfigPanel(container, {
 
   const sampleLabel = doc.createElement('span');
   sampleLabel.className = 'adv-config-sample-label';
-  sampleLabel.textContent = '速度预览：';
+  sampleLabel.textContent = '预览：';
 
   const sampleText = doc.createElement('span');
   sampleText.className = 'adv-config-sample-text';
@@ -383,6 +384,23 @@ export function createConfigPanel(container, {
   });
 
   groupText.appendChild(rowTextSpeed);
+
+  // Kept in this browser, not in the chat's settings; saved and dropped with the rest of the page.
+  const sizeInput = doc.createElement('input');
+  sizeInput.type = 'range';
+  sizeInput.id = 'cfg-textSize';
+  sizeInput.className = 'adv-config-slider';
+  sizeInput.min = String(TEXT_SIZE.min);
+  sizeInput.max = String(TEXT_SIZE.max);
+  sizeInput.step = String(TEXT_SIZE.step);
+  controls.textSize = sizeInput;
+  const rowTextSize = makeRow('textSize', '台词文字大小', '只在这台设备上生效，手机和电脑可以各调各的', sizeInput, { valSuffix: '%', hasError: false });
+  const showTextSize = () => {
+    showSliderValue('textSize', sizeInput.value, '%');
+    sampleText.style.fontSize = `${Number(sizeInput.value) / 100}em`;
+  };
+  listen(sizeInput, 'input', showTextSize);
+  groupText.appendChild(rowTextSize);
 
   // advReplyLength
   const replyLengthSelect = doc.createElement('select');
@@ -810,6 +828,9 @@ export function createConfigPanel(container, {
     volumeInput.value = String(voiceVolume.get());
     showSliderValue('voiceVolume', voiceVolume.get(), '%');
 
+    sizeInput.value = String(getTextSize());
+    showTextSize();
+
     startSampleTypewriter(values.advTextIntervalMs);
   }
 
@@ -878,7 +899,7 @@ export function createConfigPanel(container, {
     if (!embedded) focusFirstControl();
   }
 
-  const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode, volumeInput.value]);
+  const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode, volumeInput.value, sizeInput.value]);
 
   // The edits a closing panel would drop, as a function that saves them after all. Null when there are none.
   function unsavedEdits() {
@@ -888,10 +909,11 @@ export function createConfigPanel(container, {
     const patch = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key]));
     const origin = getSession?.();
     const voiceMode = draftVoiceMode !== baselineVoiceMode ? draftVoiceMode : null;
-    const volume = Number(volumeInput.value);
+    const volume = Number(volumeInput.value), textSize = Number(sizeInput.value);
     return async () => {
       if (getSession?.() !== origin) return false;
       voiceVolume.set(volume);
+      setTextSize(textSize);
       if (voiceMode !== null && voiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       try {
         if (Object.keys(patch).length && await saveSettings?.(patch) === false) throw new Error('未能确认设置已保存');
@@ -1002,6 +1024,7 @@ export function createConfigPanel(container, {
       baseline = pickSettings(origin?.settings, DEFAULT_SESSION_SETTINGS);
       if (draftVoiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       voiceVolume.set(Number(volumeInput.value));
+      setTextSize(Number(sizeInput.value));
       baselineVoiceMode = Boolean(voiceEnabled?.());
       loadedSnapshot = submitted;
       if (!result || typeof result.then !== 'function') return confirmed(result);

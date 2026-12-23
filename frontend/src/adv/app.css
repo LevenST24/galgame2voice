@@ -35,7 +35,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-stage-notice[data-kind="easter_egg"] { border-color: #ffc85780; }
 .adv-stage-notice[data-kind="easter_egg"] b { color: var(--warn); }
 .adv-choices {
-  left: 50%; bottom: calc(300*var(--u)); transform: translateX(-50%); z-index: 47;
+  left: 50%; bottom: calc((176 + 124*var(--adv-type, 1))*var(--u)); transform: translateX(-50%); z-index: 47;
   width: min(calc(860*var(--u)), calc(100% - 32px));
   display: flex; flex-direction: column; gap: calc(12*var(--u));
 }
@@ -164,7 +164,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   .adv-face-slot { display: none; }
   .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-text-column { top: auto; bottom: 68px; left: 28px; width: calc(100% - 48px); }
   .adv-text-column::before { left: -14px; }
-  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-name-plate { top: auto; bottom: calc(72px + 136 * var(--u)); left: 28px; width: calc(100% - 48px); }
+  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-name-plate { top: auto; bottom: calc(72px + 136 * var(--t)); left: 28px; width: calc(100% - 48px); }
   .adv-textbox-root:has(.adv-error-wrap:not(.is-hidden), .adv-demo-end:not(.is-hidden)) .adv-name-plate { display: none; }
   .adv-error-wrap { flex-wrap: wrap; }
   .adv-click-glyph { top: auto; bottom: 48px; left: auto; right: 14px; }

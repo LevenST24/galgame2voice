@@ -4,6 +4,7 @@ import { pickSettings } from '../frontend/src/session_data.js';
 import { DEFAULT_SESSION_SETTINGS as defaults, state, loadState, saveState, getActive,
   exportSessionData, prepareSessionImport, applySessionImport } from '../frontend/src/store.js';
 import { mountAdv } from '../frontend/src/adv/adv_app.js';
+import { getTextSize } from '../frontend/src/adv/text_size.js';
 import { fakeDocument, fakeClock, Element, microtasks } from './helpers/adv_dom.mjs';
 
 const SAMPLE = '这是一段用于测试文字显示速度的示例文本。';
@@ -288,4 +289,25 @@ test('the character volume is saved with the page and dropped by cancel', t => {
   assert.equal(store.get('g2v.voiceVolume.v1'), '{"1":140}');
   h.app.action('settings');
   assert.equal(h.panel().controls.voiceVolume.value, '140');
+});
+
+test('台词文字大小 is kept on this device, applied on save and split into pages again', async t => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  t.after(() => { delete globalThis.localStorage; });
+  const h = setup(t);
+  const style = globalThis.document.documentElement ? globalThis.document.documentElement.style : null;
+  const drag = value => { h.app.action('settings'); h.preview('textSize', value); };
+  drag('140');
+  assert.equal(h.panel().valElements.textSize.textContent, '140%');
+  h.cancel(); h.app.action('settings');
+  assert.equal(h.panel().controls.textSize.value, '100', 'a dropped change leaves the size alone');
+  h.cancel(); drag('140'); h.save();
+  assert.equal(store.get('g2v.textSize.v1'), '140');
+  assert.equal(getTextSize(), 140);
+  if (style?.getPropertyValue) assert.equal(style.getPropertyValue('--adv-type'), '1.4');
+  for (const [kept, size] of [['9999', 160], ['12', 100], ['abc', 100], ['', 100]]) {
+    store.set('g2v.textSize.v1', kept);
+    assert.equal(getTextSize(), size);
+  }
 });

@@ -22,9 +22,9 @@ function decls(...selectors) {
 const stage = sel => [sel, `.adv-stage:not(.is-home) ${sel}`];
 const sendBtns = ['.adv-player-mic-btn', '.adv-player-send-btn', '.adv-stage:not(.is-home) :is(.adv-player-mic-btn, .adv-player-send-btn)'];
 
-// Evaluates a CSS length such as max(13px, calc(20 * var(--u))) to px at one --u.
+// Evaluates a CSS length such as max(13px, calc(20 * var(--u))) to px at one --u, with lines of the usual size (--t = --u).
 function px(value, u, em = 16) {
-  const js = value.replace(/var\(--u\)/g, String(u)).replace(/([\d.]+)em\b/g, `($1 * ${em})`).replace(/(\d)px/g, '$1')
+  const js = value.replace(/var\(--[ut]\)/g, String(u)).replace(/([\d.]+)em\b/g, `($1 * ${em})`).replace(/(\d)px/g, '$1')
     .replace(/\bcalc\(/g, '(').replace(/\bmax\(/g, 'Math.max(').replace(/\bmin\(/g, 'Math.min(');
   assert.match(js, /^[\d\s.()*+\-/,Mathaxinm]+$/, `cannot evaluate ${value}`);
   return Function(`return ${js}`)();
