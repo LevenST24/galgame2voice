@@ -6,6 +6,8 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-24
+
 ### Added
 - 每个角色的语音可以单独调音量：「设置中心 → 聊天体验 → 自动播放与语音」里拖动「角色音量」（20%–200%），松手会用这个音量念一遍上一句。有的角色声音天生偏小，可以调到比原声更响；口型不受影响（`#1807`）。
 - 发完消息切到别的窗口时，角色一开口，浏览器标签页和任务栏上的标题就会变成「● 角色名 回复了」，回到页面后恢复；回复出错也会提示（`#1808`）。
@@ -990,7 +992,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.22.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.23.0...HEAD
+[3.23.0]: https://github.com/LevenST24/galgame2voice/compare/v3.22.0...v3.23.0
 [3.22.0]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...v3.22.0
 [3.21.0]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...v3.21.0
 [3.20.0]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...v3.20.0
