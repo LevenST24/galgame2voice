@@ -31,9 +31,10 @@ from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
+from galgame2voice.services.chat_pipelines.diary_recall import build_diary_block
 from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
-from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break
+from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break, is_hours_ago, parse_said_at
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -464,7 +465,8 @@ async def _build_memory_prompt_block(
             "score": affection.affection_score,
             "level": affection.affection_level,
             "level_name": level_name,
-            "emotion": affection.current_emotion,
+            # The mood of a reply hours ago, in this chat or another, is not today's.
+            "emotion": "normal" if is_hours_ago(parse_said_at(affection.updated_at)) else affection.current_emotion,
             "nickname": affection.custom_nickname,
         }
         if behavior_config is not None:
@@ -695,24 +697,31 @@ async def build_chat_context(
         menu = {**menu, "move_proposal": proposal, "current_scene": current}
     if menu is not None and len(menu.get("poses") or ()) >= 2:
         menu = {**menu, "pose_rest": pose_rest(history)}
-    old_chat = None
+    old_chat = own_diary = None
     if recall_earlier and active_profile is not None:
         old_chat = await build_old_chat_block(
             conn, session_id, active_profile.id, char_name, user_prompt,
             shown_rows=max_history, shown_text=raw_messages[0].content, utc_offset_minutes=utc_offset_minutes,
         )
+        # Also the message before, so that a follow-up such as 「真的吗」 still has it.
+        said = [m.content for m in history if m.role == "user"][-1:] + [user_prompt]
+        own_diary = await build_diary_block(conn, session, active_profile.id, said, utc_offset_minutes)
+    # Pages say what time it is for the player; other callers have no use for the look-up.
+    back_after_break = (utc_offset_minutes is not None or "…" in user_prompt) and await is_back_after_break(
+        conn, session_id, user_prompt)
     hints = [
         old_chat,
+        own_diary,
         await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),
         await build_special_day_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         await build_due_plan_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
-        build_emotion_continuity_hint(raw_messages),
+        build_emotion_continuity_hint(raw_messages, after_break=back_after_break),
         format_move_hint(proposal) if proposal else None,
         build_silent_turn_hint(
             user_prompt,
             opening=not any(m.role == "assistant" for m in history),
-            returning="…" in user_prompt and await is_back_after_break(conn, session_id, user_prompt),
+            returning="…" in user_prompt and back_after_break,
         ),
         build_reply_length_hint(session),
     ]

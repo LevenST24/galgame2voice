@@ -12,6 +12,7 @@ import re
 from contextlib import aclosing
 from typing import Any, AsyncGenerator
 
+from galgame2voice.services.pictures import with_picture_note
 from galgame2voice.utils.error_types import ConfigurationSelectionError
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.llm_pipeline")
@@ -93,7 +94,8 @@ class LlmStreamPipeline:
 
     def _leave_out_pictures(self) -> None:
         self.messages = [
-            message.model_copy(update={"picture": ""}) if _picture_of(message) else message
+            message.model_copy(update={"content": with_picture_note(message.content, message.picture), "picture": ""})
+            if _picture_of(message) else message
             for message in self.messages
         ]
 

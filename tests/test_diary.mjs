@@ -86,6 +86,15 @@ test('the page says what can be written, what went wrong and what a search found
   assert.deepEqual(['2026-12-05', '2025-01-02'].map(day => dayLabel(day, '2026-12-23')), ['12月5日', '2025年1月2日']);
 });
 
+test('the pictures of the day stand under the entry, and one that is gone leaves no gap', async () => {
+  const h = open(server([{ day: '2026-12-23', text: '海', pictures: ['a.jpg', 'b.jpg'] }, { day: '2026-12-05', text: '旧' }]));
+  await h.view.show('');
+  const images = () => h.listEl.querySelectorAll('img').map(image => image.src);
+  assert.deepEqual(images(), ['/audio/pictures/a.jpg', '/audio/pictures/b.jpg']);
+  h.listEl.querySelector('img').onerror();
+  assert.deepEqual(images(), ['/audio/pictures/b.jpg']);
+});
+
 test('the character reads an entry aloud, making the next sentence while one is heard', async () => {
   const s = server([{ day: '2026-12-23', text: '两句话', written_at: 'x' }]), voiced = [], heard = [];
   let ended, broken = true;

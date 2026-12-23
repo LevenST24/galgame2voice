@@ -93,6 +93,7 @@ async def test_the_chat_goes_on_when_the_new_model_takes_no_pictures(chat):
     chat.takes_pictures = False
     assert done(await chat("真的？")) and len(chat.bodies) == 3, "asked again without the picture"
     assert done(await chat("嗯")) and len(chat.bodies) == 4, "and remembered for the next message"
+    assert "（这句话当时附了一张照片）好看吗" in chat.sent()
 
 
 async def test_pictures_leave_with_their_chat(chat, folder, tmp_path, monkeypatch):

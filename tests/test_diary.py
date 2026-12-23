@@ -1,14 +1,18 @@
 """「日记」: a character writes about the newest day of chatting, and can read it aloud."""
 
+from datetime import date
+
 import pytest
 
 from galgame2voice.database.session import get_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.routers import diary as diary_router
 from galgame2voice.services import diary as diary_service
+from galgame2voice.services import pictures
+from galgame2voice.services.chat_pipelines.diary_recall import pick_entries
 from galgame2voice.services.diary import clean_diary
 from galgame2voice.services.pictures import PICTURE_ONLY
-from tests.companion_support import ScriptedModel, add_chat, add_voice, browser, service_with
+from tests.companion_support import ScriptedModel, add_chat, add_voice, browser, service_with, system_prompt
 
 
 @pytest.mark.parametrize(("answer", "entry"), [
@@ -135,3 +139,43 @@ async def test_an_entry_is_put_into_japanese_once_and_again_after_a_rewrite(clie
     client.model.asked = []
     silent = await client.post(where)
     assert (silent.status_code, silent.json()["detail"], client.model.asked) == (409, "「栞」没有语音，不能念日记。", [])
+
+
+async def test_an_entry_carries_the_pictures_of_its_day(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(pictures, "picture_folder", lambda: tmp_path)
+    here = [f"{letter * 32}.jpg" for letter in "abcdef"]
+    for name in here:
+        (tmp_path / name).write_bytes(b"x")
+    await client.say("21 10:00", here[5])
+    await client.say("22 10:00", "0" * 32 + ".jpg", "嗯", here[0], "嗯", here[0], *[x for name in here[1:5] for x in ("嗯", name)])
+    async with get_db(client.db) as conn:
+        await conn.execute("UPDATE messages SET picture = content_chinese WHERE role = 'user'")
+        await conn.commit()
+    await client.write()
+    assert [(entry["day"], entry["pictures"]) for entry in (await client.read())["entries"]] == [("2026-12-22", here[:4])]
+
+
+@pytest.mark.parametrize(("said", "days"), [
+    ("我偷看了你的日记", [23]), ("你昨天的日记写得真好", [23]), ("前天的日记是真的吗", [22, 23]),
+    ("12月2日的日记呢", [2, 23]), ("2月2日的日记呢", [23]), ("日记里那只橘猫后来呢", [2, 23]),
+])
+def test_the_newest_entry_and_the_one_meant_are_recalled(said, days):
+    entries = [("2026-12-23", "今天一起看了烟花。"), ("2026-12-22", "你说考试很累。"), ("2026-12-02", "那只橘猫真胖。")]
+    assert [day.day for day, _ in pick_entries(entries, said, date(2026, 12, 24))] == days
+
+
+async def test_the_character_knows_its_diary_only_while_it_is_talked_about(client):
+    async with get_db(client.db) as conn:
+        for voice, text in ((client.shiori, "其实很想你。\n【秘密】"), (client.other, "别人的心事。")):
+            await conn.execute(
+                "INSERT INTO diary_entries(voice_profile_id, day, character_name, text, written_at)"
+                " VALUES(?, '2026-12-22', '', ?, '')", (voice, text))
+        await add_chat(conn, "a", client.shiori)
+        await add_chat(conn, "qq", client.shiori, channel="qq")
+        asked = await system_prompt(client.db, conn, "a", "我看了你的日记")
+        assert "【你写过的日记】" in asked and "12月22日：其实很想你。 「秘密」" in asked and "别人的心事" not in asked
+        assert "【你写过的日记】" not in await system_prompt(client.db, conn, "a", "今天吃什么")
+        assert "【你写过的日记】" not in await system_prompt(client.db, conn, "a", "我看了你的日记", cloud=False)
+        assert "【你写过的日记】" not in await system_prompt(client.db, conn, "qq", "我看了你的日记")
+        await add_chat(conn, "a", client.shiori, "我看了你的日记", "啊……你看了？")
+        assert "【你写过的日记】" in await system_prompt(client.db, conn, "a", "真的吗")

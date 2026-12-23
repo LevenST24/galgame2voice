@@ -125,11 +125,23 @@ def test_the_day_of_a_plan_is_counted_from_when_it_was_said(text, day):
     assert plan_date(text, date(2027, 3, 3)) == (day and date(2027, 3, day))
 
 
+@pytest.mark.parametrize(("text", "day"), [
+    ("考试：25号考试", (2026, 12, 25)), ("面试：下个月3号面试", (2027, 1, 3)), ("交稿：3号交", (2027, 1, 3)),
+    ("体检：三天后体检", (2026, 12, 26)), ("搬家：两周后搬家", (2027, 1, 6)), ("出差：月底出差", (2026, 12, 31)),
+    ("旅行：圣诞节去北京", (2026, 12, 25)), ("旅行：元旦去上海玩", (2027, 1, 1)), ("回家：过年回家", (2027, 2, 6)),
+    ("住处：3号楼", None), ("通勤：坐10号线", None), ("考试：3号考完了", None), ("考试：这个月3号", None),
+    ("排名：第25号", None), ("旅行：国庆去了北京", None),
+])
+def test_a_plan_may_name_a_day_of_the_month_days_from_now_or_a_holiday(text, day):
+    assert plan_date(text, date(2026, 12, 23)) == (day and date(*day))
+
+
 def test_a_plan_is_retold_from_today():
     assert plan_date("面试：1月4号", date(2026, 12, 30)) == date(2027, 1, 4)
     assert _retell("聚会：明晚七点", 1) == "「聚会：昨天晚七点」，已经过去了"
     assert _retell("旅行：下下周五出发", 2) == "「旅行：前天出发」，已经过去了"
     assert _retell("考试：3月12号", 0) == "「考试：3月12号」，就是今天"
+    assert _retell("体检：三天后体检", 1) == "「体检：昨天体检」，已经过去了"
     assert _retell("考试：3月12号", 4) == "「考试：3月12号」，就是4天前，已经过去了"
 
 
@@ -282,6 +294,17 @@ async def test_a_phrase_used_again_and_again_is_left_out_of_the_history(chats):
     assert _lines(await chats.asked("你好")) == [[f"第{i}个回答"] for i in range(3)]
 
 
+def test_nearly_the_same_line_in_three_replies_stays_only_where_it_was_said_last():
+    ways = ["今天也辛苦了，要好好休息哦。", "今天也辛苦了，记得好好休息哦。", "今天也辛苦啦，要好好休息呀！"]
+    history = [_said((f"第{'一二三'[i]}件事。", "はい。"), (way, "おつかれさま。")) for i, way in enumerate(ways)]
+    assert _lines(without_repeats(history)) == [["第一件事。"], ["第二件事。"], ["第三件事。", ways[2]]]
+    back = [*history, _said(("嗯。", "うん。"), (ways[0], "おつかれさま。"))]
+    assert _lines(without_repeats(back))[2:] == [["第三件事。"], ["嗯。", ways[0]]]
+    # Twice may be a changed plan, which has to stay as it was told.
+    plans = [_said(("明天早上八点见吧。", "八時ね。")), _said(("明天早上九点见吧。", "九時ね。"))]
+    assert without_repeats(plans) == plans
+
+
 def test_varied_and_unreadable_replies_stay_as_they_were():
     old = [_said(("呵呵，早。", "ふふ、おはよう。"))] * 3
     fresh = [_said((f"第{i}件事说完了", f"{i}つ目の話はおしまい")) for i in range(5)]
@@ -297,3 +320,23 @@ async def test_the_reply_format_overrides_the_one_a_persona_asks_for(chats):
     system = await chats.system()
     assert "称呼玩家为「前辈」" in system
     assert system.index('"chinese": "中文台词"}') < system.index("取代上文人设中任何输出格式要求") < system.index('{"lines": [{"zh"')
+
+
+@pytest.mark.parametrize(("ago", "emotion", "told", "now"), [
+    ("-2 minutes", "angry", "避免生硬跳变", "当前情绪状态：angry"),
+    ("-3 days", "angry", "上次分开时你处于「生气不满（angry）」", "当前情绪状态：normal"),
+    ("-2 minutes", "gentle", None, "当前情绪状态：gentle"), ("-3 days", "gentle", None, "当前情绪状态：normal"),
+])
+async def test_a_mood_goes_on_for_a_while_and_has_passed_after_a_long_break(chats, ago, emotion, told, now):
+    await chats.add("now", "忘了你的生日", "哼，不理你了。")
+    line = {"zh": "哼，不理你了。", "ja": "もう知らない。", "emotion": emotion, "index": 0, "act": {},
+            "audio": {"status": "ready", "chunks": []}}
+    await chats.db.execute(
+        "UPDATE messages SET created_at = datetime('now', ?), lines_json = CASE role WHEN 'assistant' THEN ? END",
+        (ago, json.dumps([line], ensure_ascii=False)))
+    await crud.get_or_create_character_affection(chats.db, user_id="default_user", character_id=chats.me)
+    await chats.db.execute(
+        "UPDATE character_affection SET current_emotion = ?, updated_at = datetime('now', ?)", (emotion, ago))
+    system = await chats.system()
+    assert ("【情绪连续性】" in system) is bool(told) and (told or "") in system and now in system
+    assert "避免生硬跳变" not in system or ago == "-2 minutes"

@@ -154,8 +154,8 @@ const NAME = `${'a'.repeat(32)}.jpg`;
 test('a pasted photo is stored first and comes off with a tap; errors or a changed chat leave nothing', async t => {
   globals(t, { document: fakeDocument() });
   let changes = 0, broken = false;
-  const notices = [], uploads = [], handlers = {}, root = document.createElement('div');
-  const pick = createPicturePick({ root, isOpen: () => true,
+  const notices = [], uploads = [], handlers = {};
+  const pick = createPicturePick({ isOpen: () => true, isAway: () => false,
     onNotice: message => notices.push(message), onChange: () => { changes += 1; },
     shrink: async () => { if (broken) throw new Error('decode'); return { type: 'image/jpeg' }; },
     listen: (target, type, run) => { handlers[`${target.type}:${type}`] = run; },
@@ -180,6 +180,35 @@ test('a pasted photo is stored first and comes off with a tap; errors or a chang
   await paste([photo]); pick.clear();
   uploads[2].resolve({ name: NAME }); await microtasks();
   assert.deepEqual(state(), ['', false, before]);
+});
+
+test('a file dropped anywhere never takes the page away from the chat', async t => {
+  globals(t, { document: fakeDocument() });
+  const photo = { type: 'image/png' };
+  const at = where => {
+    const h = { notices: [], uploads: 0 }, handlers = {};
+    createPicturePick({ isOpen: () => where === 'open', isAway: () => where === 'away', onChange() {},
+      onNotice: message => h.notices.push(message), shrink: async file => file,
+      listen: (target, type, run) => { if (target === document) handlers[type] = run; },
+      request: async () => { h.uploads += 1; return { name: NAME }; } });
+    h.drop = async (event = {}) => {
+      let kept = false;
+      const dragged = { target: null, dataTransfer: { types: ['Files'], files: [photo] },
+        preventDefault() { kept = true; }, ...event };
+      handlers.dragover(dragged);
+      handlers.drop(dragged);
+      await microtasks();
+      return [kept, h.uploads, h.notices.length];
+    };
+    return h;
+  };
+  const open = at('open'), busy = at('busy');
+  assert.deepEqual(await open.drop(), [true, 1, 0]);
+  for (const other of [{ dataTransfer: { types: ['text/plain'], files: [] } }, { target: { closest: () => ({}) } }]) {
+    assert.deepEqual(await open.drop(other), [false, 1, 0], 'text, and a field that takes files itself');
+  }
+  assert.deepEqual([await busy.drop(), busy.notices], [[true, 0, 1], ['轮到你说话时，再把照片拖进来']]);
+  assert.deepEqual(await at('away').drop(), [true, 0, 0]);
 });
 
 test('the photo goes with the message, a retry and an edit, but not once the model turned it down', async () => {
