@@ -4,6 +4,8 @@
  * demo ending bar actions, and "Chat with Shiori" flow orchestration.
  */
 
+import { startRecall } from './recall_runner.js';
+
 export const BUILTIN_SHIORI_PACKAGE_ID = 'builtin_shiori';
 export const BUILTIN_SHIORI_WORK = 'builtin_shiori';
 export const BUILTIN_SHIORI_BACKGROUND = Object.freeze({
@@ -190,6 +192,18 @@ export function createShioriChatStarter({
 }
 
 /**
+ * The buttons at the top of a stage that only plays something back.
+ * @param {any} demoMode
+ */
+export function buildDemoTools({ tools: { replay = '重播演示', exit = '退出体验' } = {} } = {}) {
+  return [
+    ['语音开关', 'voice_mode', '语音开关', ''],
+    ['重播', 'demo_replay', replay === '重播演示' ? '重播整段演示' : replay, replay === '重播演示' ? '从头重播演示' : replay],
+    [exit, 'demo_exit', exit, `${exit} (Esc)`],
+  ];
+}
+
+/**
  * Coordinates launching and tearing down the isolated offline demo inside #demoRoot.
  * @param {{
  *   startOfflineDemo: (opts: any) => any,
@@ -210,7 +224,7 @@ export function createAppDemoLauncher(deps) {
   /**
    * @param {{ trigger?: HTMLElement | null, onExit?: ((opts?: { restoreFocus?: boolean }) => void) | null, onEnterChat?: (() => void) | null }} [options]
    */
-  return function startDemo({ trigger = null, onExit: onTitleExit = null, onEnterChat = null } = {}) {
+  function startDemo({ trigger = null, onExit: onTitleExit = null, onEnterChat = null } = {}) {
     const existing = deps.getActiveDemo();
     if (existing) return existing;
     const advRoot = deps.getAdvRoot();
@@ -242,5 +256,32 @@ export function createAppDemoLauncher(deps) {
     });
     deps.setActiveDemo(handle);
     return handle;
+  }
+
+  /**
+   * 「重温」 from a message in 记录, which stays open underneath.
+   * @param {{ messages: any[], from: number, stage: any, trigger?: HTMLElement | null }} request
+   */
+  startDemo.recall = ({ messages, from, stage, trigger = null }) => {
+    const advRoot = deps.getAdvRoot();
+    if (deps.getActiveDemo() || !stage.getSession?.()) return;
+    deps.setActiveDemo(startRecall({
+      messages, from, stage,
+      root: deps.getOrCreateDemoRoot(),
+      audio: deps.audio,
+      documentObj: document,
+      triggerElement: trigger,
+      onBeforeStart: () => {
+        deps.onBeforeStart();
+        if (advRoot) advRoot.inert = true;
+      },
+      onRestart: deps.setActiveDemo,
+      onExit: () => {
+        deps.setActiveDemo(null);
+        if (advRoot) advRoot.inert = deps.hasOpenModal();
+      },
+      onError: message => deps.showToast(message, 'info'),
+    }));
   };
+  return startDemo;
 }

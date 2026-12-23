@@ -71,7 +71,7 @@ export function createDemoController(script, { session, now = () => Date.now() }
         lines,
       };
       // Replace ephemeral demo session messages on each run so replay never duplicates LOG rows.
-      session.messages = [assistantMessage];
+      session.messages = script?.history || [assistantMessage];
 
       emit('turnstart', {
         originId: session.id,
@@ -113,6 +113,10 @@ export function createDemoController(script, { session, now = () => Date.now() }
  * @param {() => number} [options.wallNow]
  * @param {() => number} [options.random]
  * @param {any} [options.script]
+ * @param {any} [options.session] The in-memory chat to show instead of the demo's own.
+ * @param {any} [options.stageDeps] Replaces the demo's own stage dependencies, for 「重温」.
+ * @param {string} [options.failure] Shown when the stage cannot be opened.
+ * @param {string} [options.voiceFailure] Shown once when a voice cannot be played.
  * @param {boolean} [options.auto]
  * @param {HTMLElement | null} [options.triggerElement]
  * @param {() => void} [options.onBeforeStart]
@@ -135,6 +139,10 @@ export function startOfflineDemo({
   wallNow,
   random,
   script: providedScript = null,
+  session: providedSession = null,
+  stageDeps = null,
+  failure = '离线体验素材加载失败，请刷新页面后重试。',
+  voiceFailure = '演示语音暂时无法播放，字幕将继续演示。',
   auto = true,
   triggerElement = null,
   onBeforeStart,
@@ -177,8 +185,9 @@ export function startOfflineDemo({
       audioNoticeShown = true;
       const blocked = Boolean(error?.message?.includes('浏览器'));
       onError?.(blocked
-        ? '浏览器尚未允许自动播放演示语音，字幕将继续演示；可点「重播」或「记录」里的「语音」收听。'
-        : '演示语音暂时无法播放，字幕将继续演示。');
+        ? (stageDeps ? '浏览器尚未允许自动播放语音，先只显示文字；可点「重播」收听。'
+          : '浏览器尚未允许自动播放演示语音，字幕将继续演示；可点「重播」或「记录」里的「语音」收听。')
+        : voiceFailure);
     };
   }
 
@@ -254,7 +263,7 @@ export function startOfflineDemo({
         work: script?.character?.work || 'demo',
       };
       const bg = script?.background || null;
-      const demoSession = {
+      const demoSession = providedSession || {
         id: 'demo_session',
         title: '离线体验',
         messages: [],
@@ -337,6 +346,7 @@ export function startOfflineDemo({
         viewport,
         wallNow,
         random,
+        ...stageDeps,
       });
 
       controller.start();
@@ -346,7 +356,7 @@ export function startOfflineDemo({
       return adv;
     } catch (error) {
       if (stopped || error?.name === 'AbortError') return null;
-      onError?.('离线体验素材加载失败，请刷新页面后重试。');
+      onError?.(failure);
       stop({ importCharacter: false, notify: true });
       return null;
     }
