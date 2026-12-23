@@ -154,8 +154,11 @@ def _estimate_messages_tokens(messages: Sequence[Any]) -> int:
     return total
 
 
-def format_emotion_continuity_hint(arc: EmotionalArc) -> str | None:
-    """Formats a crisp 1-2 line Chinese continuity hint, or None when purely neutral."""
+def format_emotion_continuity_hint(arc: EmotionalArc, after_break: bool = False) -> str | None:
+    """Formats a crisp 1-2 line Chinese continuity hint, or None when purely neutral.
+
+    ``after_break``: the player is back after hours, and last time's mood has had time to pass.
+    """
     latest = arc.latest_line_emotion
     latest_label = EMOTION_LABELS.get(latest, latest)
 
@@ -164,6 +167,14 @@ def format_emotion_continuity_hint(arc: EmotionalArc) -> str | None:
     )
     if not has_non_neutral:
         return None
+
+    if after_break:
+        if latest == NEUTRAL_EMOTION:
+            return None
+        return (
+            f"【情绪连续性】上次分开时你处于「{latest_label}（{latest}）」的情绪，现在隔了一阵，心情已经平复了大半。\n"
+            "按现在的时间和玩家这句话重新开始；还记得当时为什么这样，可以自然提起，但不要像刚发生一样。"
+        )
 
     if latest != NEUTRAL_EMOTION:
         if len(arc.recent_turn_emotions) >= 2:
@@ -202,12 +213,13 @@ def build_emotion_continuity_hint(
     *,
     max_turns: int = MAX_RECENT_TURNS,
     token_budget: int | None = DEFAULT_CONTEXT_TOKEN_BUDGET,
+    after_break: bool = False,
 ) -> str | None:
     """Extracts the recent emotional arc and builds a budget-aware continuity hint."""
     arc = extract_emotional_arc(messages, max_turns=max_turns)
     if arc is None:
         return None
-    hint = format_emotion_continuity_hint(arc)
+    hint = format_emotion_continuity_hint(arc, after_break)
     if not hint:
         return None
     if token_budget is not None:
