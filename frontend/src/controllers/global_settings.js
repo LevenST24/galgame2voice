@@ -42,15 +42,15 @@ let configRevision = 0;
 let configLoad = 0;
 let configLoaded = false;
 const dirtyConfigFields = new Set();
-const RESET_CONFIG_FIELDS = ['gPrecision', 'gAudioRetention'];
+const RESET_CONFIG_FIELDS = ['gPrecision', 'gVoiceKeep', 'gAudioRetention'];
 let privateEndpointRevision = 0;
 let privateEndpointSaved = false;
 let privateEndpointSaving = false;
 let precisionSavedRevision = 0;
 let gpuAvailable = true;
-const CONFIG_FIELDS = ['gParamSovitsUrl', 'gPrecision', 'gAudioRetention'];
+const CONFIG_FIELDS = ['gParamSovitsUrl', 'gPrecision', 'gVoiceKeep', 'gAudioRetention'];
 // The precision dropdown saves through its own handler; these fields autosave here.
-const AUTOSAVE_CONFIG_FIELDS = ['gParamSovitsUrl', 'gAudioRetention'];
+const AUTOSAVE_CONFIG_FIELDS = ['gParamSovitsUrl', 'gVoiceKeep', 'gAudioRetention'];
 let autosaveRunning = false;
 let autosaveQueued = false;
 let autosaveAfterLoad = false;
@@ -363,6 +363,7 @@ export function initGlobalSettings(dom, callbacks = {}) {
       configRevision += 1;
       RESET_CONFIG_FIELDS.forEach((field) => dirtyConfigFields.add(field));
       if (_dom.gPrecision) _dom.gPrecision.value = 'auto';
+      if (_dom.gVoiceKeep) _dom.gVoiceKeep.value = '7';
       if (_dom.gAudioRetention) _dom.gAudioRetention.value = '30';
       autosaveConfig();
     });
@@ -533,6 +534,7 @@ export async function loadGlobalConfig() {
     if (precisionRevision === precisionSavedRevision) {
       fill('gPrecision', (el) => { el.value = s.inference_precision || 'auto'; });
     }
+    fill('gVoiceKeep', (el) => { el.value = String(s.voice_keep_days ?? 7); });
     fill('gAudioRetention', (el) => { el.value = s.audio_retention_minutes || 30; });
 
     configLoaded = true;
@@ -574,6 +576,7 @@ const settingsDraftStore = createSettingsDraftStore({
       payload.gpt_sovits_url = _dom.gParamSovitsUrl.value.trim() || 'http://127.0.0.1:9880';
     }
     if (_dom.gPrecision && wanted('gPrecision')) payload.inference_precision = _dom.gPrecision.value;
+    if (_dom.gVoiceKeep?.value && wanted('gVoiceKeep')) payload.voice_keep_days = Number(_dom.gVoiceKeep.value);
     if (wanted('gAudioRetention')) {
       payload.audio_retention_minutes = _dom.gAudioRetention ? readRetentionMinutes(_dom.gAudioRetention.value) : 30;
     }

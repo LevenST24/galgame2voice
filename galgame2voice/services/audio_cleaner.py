@@ -21,11 +21,17 @@ from galgame2voice.services.audio_artifacts import is_generated_audio_name, is_r
 
 logger = logging.getLogger("galgame2voice.services.audio_cleaner")
 
-# TTS cache retention in days: balances compute savings against disk storage
+# Days a chat voice stays after it was last played, unless the player chose another period
 CACHE_RETENTION_DAYS = 7
 PURGE_BATCH_SIZE: int = 100
 MIN_CLEANUP_INTERVAL_SECONDS = 60
 _CACHE_AUDIO_EXTENSIONS = frozenset({".wav", ".ogg", ".mp3", ".opus"})
+
+
+def _voice_cutoff(db_settings: Any, now: float) -> float:
+    """Chat voices last played before this moment are removed; 0 days keeps them all."""
+    keep_days = int(getattr(db_settings, "voice_keep_days", CACHE_RETENTION_DAYS))
+    return now - keep_days * 86400 if keep_days > 0 else 0.0
 
 
 def _resolve_get_db() -> Any:
@@ -235,8 +241,7 @@ async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
             cur = await conn.execute("SELECT cache_key FROM tts_cache_entries;")
             rows = await cur.fetchall()
             active_cache_keys = {r[0] for r in rows if r and r[0]}
-            now = time.time()
-            cache_cutoff = now - (CACHE_RETENTION_DAYS * 86400)
+            cache_cutoff = _voice_cutoff(db_settings, time.time())
             try:
                 db_evicted_count, _ = await _clean_lru_cache_from_db(
                     conn, audio_dir / "cache", cache_cutoff, protected_audio_names
@@ -251,7 +256,7 @@ async def _run_audio_cleanup_cycle(audio_dir: Path) -> None:
 
     now = time.time()
     cutoff = now - (retention_minutes * 60)
-    cache_cutoff = now - (CACHE_RETENTION_DAYS * 86400)
+    cache_cutoff = _voice_cutoff(db_settings, now)
 
     cleaned_count, unlinked_keys = await asyncio.to_thread(
         _scan_and_clean, audio_dir, protected_audio_names, cutoff, cache_cutoff, active_cache_keys

@@ -14,6 +14,7 @@ class SettingsBase(BaseModel):
     gpt_sovits_url: str = "http://127.0.0.1:9880"
     audio_output_dir: str = "audio"
     audio_retention_minutes: int = Field(default=30, ge=1)
+    voice_keep_days: int = Field(default=7, ge=0)  # Chat voices not played for this long are removed; 0 keeps them
     audio_cleanup_interval_sec: int = Field(default=600, ge=10)
     speed_factor: float = Field(default=1.0, ge=0.1, le=3.0)
     temperature: float = Field(default=1.0, ge=0.0, le=2.0)
@@ -36,6 +37,7 @@ class SettingsUpdate(BaseModel):
     gpt_sovits_url: str | None = None
     audio_output_dir: str | None = None
     audio_retention_minutes: int | None = Field(default=None, ge=1, le=10080)
+    voice_keep_days: int | None = Field(default=None, ge=0, le=3650)
     audio_cleanup_interval_sec: int | None = Field(default=None, ge=10)
     speed_factor: float | None = Field(default=None, ge=0.1, le=3.0)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)

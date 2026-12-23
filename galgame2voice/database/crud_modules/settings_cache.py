@@ -103,7 +103,7 @@ async def update_settings(conn: aiosqlite.Connection, updates: SettingsUpdate) -
     update_dict = updates.model_dump(exclude_unset=True)
     allowed_columns = {
         "active_provider_id", "active_voice_profile_id", "gpt_sovits_url", "audio_output_dir",
-        "audio_retention_minutes", "audio_cleanup_interval_sec", "speed_factor", "temperature",
+        "audio_retention_minutes", "voice_keep_days", "audio_cleanup_interval_sec", "speed_factor", "temperature",
         "top_k", "top_p", "seed", "batch_size", "text_split_method", "fragment_interval",
         "allow_private_llm_endpoints", "console_url", "max_history_messages", "inference_precision",
         "stt_engine", "console_token",

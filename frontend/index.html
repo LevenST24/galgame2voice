@@ -257,7 +257,7 @@
               </div>
               <div class="status-card-body">
                 <div class="status-card-main" id="gDashCacheVal">0 文件 · 0.0 MB</div>
-                <div class="status-card-sub" id="gDashRetentionVal">保留 7 天，供「对话记录」重播</div>
+                <div class="status-card-sub" id="gDashRetentionVal">供「对话记录」重播，保留多久在「语音服务」里选</div>
               </div>
               <div class="status-card-act">
                 <button type="button" class="btn-card-action btn-card-action-danger" id="gBtnClearCache">
@@ -339,9 +339,20 @@
 
           <section class="set-card">
           <div class="field">
+            <label for="gVoiceKeep">聊天语音保留多久</label>
+            <select id="gVoiceKeep">
+              <option value="7">7 天</option>
+              <option value="30">30 天</option>
+              <option value="90">90 天</option>
+              <option value="365">一年</option>
+              <option value="0">一直保留</option>
+            </select>
+            <small>从最后一次播放算起，过期后「记录」和「重温」里的这一句只剩文字。选 7 天时最多占用约 1 GB；选得更久就不限大小，一句大约 0.3 MB，占了多少可以在「运行状态」里看到。收藏的台词一直保留。</small>
+          </div>
+          <div class="field">
             <label>临时语音保留时间（分钟）</label>
             <input id="gAudioRetention" type="number" min="1" max="10080" step="1" value="30" />
-            <small>语音缓存和重新生成的台词固定保留 7 天，供「对话记录」重播，不受此项影响。</small>
+            <small>只管生成过程中的临时文件，不影响「记录」里的语音。</small>
           </div>
           </section>
         </div>

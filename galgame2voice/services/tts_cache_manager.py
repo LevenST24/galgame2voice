@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 import stat
+import sys
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any, AsyncGenerator
 
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
+from galgame2voice.database.models_config import SettingsBase
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 from galgame2voice.services.gpt_sovits_client import (
     normalize_japanese_for_tts,
@@ -674,12 +676,21 @@ class TtsCacheManager:
             return
         async with self._prune_lock:
             try:
+                if await self._keeps_voices_longer():
+                    # The player asked for a longer period, so size alone removes nothing.
+                    await self.prune(max_mb=sys.maxsize, max_entries=sys.maxsize)
+                    return
                 await self.prune(
                     max_mb=self.max_cache_mb,
                     max_entries=self.max_entries,
                 )
             except Exception as exc:
                 logger.debug("Error during automatic cache pruning: %s", exc)
+
+    async def _keeps_voices_longer(self) -> bool:
+        async with get_db(self.db_path) as conn:
+            keep_days = (await crud.get_settings_raw(conn)).voice_keep_days
+        return keep_days == 0 or keep_days > SettingsBase.model_fields["voice_keep_days"].default
 
     @staticmethod
     async def _try_unlink_cache_file(file_p: Path) -> bool:
