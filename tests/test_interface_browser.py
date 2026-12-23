@@ -22,6 +22,7 @@ try {
   state.drawerVisible=rect.width>0 && rect.left>=0 && rect.right<=innerWidth;
   state.drawerWidth=rect.width;
   state.textWithDrawer=textOpacity();
+  state.who=[...drawer.querySelectorAll('.si-who')].map(el=>el.textContent);
   state.labels=[...document.querySelectorAll('.adv-qm-text')].map(el=>el.textContent);
   click('.adv-drawer > button'); await wait();
   state.drawerClosed=!document.querySelector('.adv-drawer');
@@ -44,6 +45,7 @@ def test_conversation_drawer_and_settings_are_reachable(tmp_path, width, height,
     state = render_engine_case(tmp_path, width, height, SCRIPT, 7000, browser_args)
     assert "error" not in state, state["error"]  # pytest truncates the whole state in CI logs
     assert state["drawerVisible"] and state["drawerClosed"] and state["settingsOpen"], state
+    assert state["who"] == ["测试角色"], state
     # The background panel stays in the page while closed and must not keep the line hidden.
     assert (state["textWithDrawer"], state["textAfterDrawer"]) == (0, 1), state
     assert state["overflow"] == 0

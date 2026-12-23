@@ -157,7 +157,8 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
 .si-title { font-size: 13.5px; font-weight: 500; color: var(--text-2); }
 .session-item.active .si-title { color: #fff; font-weight: 600; }
 .si-meta { display: flex; gap: 8px; align-items: baseline; font-size: 11px; min-width: 0; }
-.si-time { flex: none; }
+.si-time, .si-who { flex: none; }
+.si-who { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .si-actions { gap: 4px; }
 .si-rename, .si-del {
   height: 28px; border-radius: 8px; color: var(--text-3);
