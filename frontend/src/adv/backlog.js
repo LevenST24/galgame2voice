@@ -244,10 +244,11 @@ export function createBacklog(container, deps = {}) {
     deps.onJumpSession?.(hit?.session_id, hit);
   }
 
+  const replay = { state, stop: stopReplay, audio: deps.audio };
   /** Filters that show something else than this chat. @type {Record<string, any>} */
-  const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), ...deps.diary }), favorites: createSavedLinesView({
+  const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), voiceEnabled: isVoiceEnabled, replay, ...deps.diary }), favorites: createSavedLinesView({
     doc, listEl, countEl, saved, getSettings: () => deps.getSettings?.() || {}, voiceEnabled: isVoiceEnabled,
-    replay: { state, stop: stopReplay, audio: deps.audio },
+    replay,
     onOpen: line => jumpTo({ session_id: line.session_id, message_id: line.message_id, role: 'assistant', snippet: line.zh }),
   }) } : {};
   const onPage = () => Boolean(pages[logFilter]);
@@ -611,7 +612,6 @@ export function createBacklog(container, deps = {}) {
     }
   }
 
-  // Initial render
   renderAll();
   saved?.load().catch(() => {}); // Offline, the browser's own stars still show.
 

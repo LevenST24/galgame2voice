@@ -1,9 +1,11 @@
 // @ts-check
 /** diary.js - 「日记」 inside the LOG: what the character of this chat wrote about the days of chatting. */
 import { requestJson } from '../request.js';
+import { voiceChoices } from '../controllers/line_audio_recovery.js';
 
 const ADDRESS = '/api/diary';
 const ASK_AGAIN_MS = 4000;
+const JSON_BODY = { 'Content-Type': 'application/json' };
 
 /** @param {string} day `YYYY-MM-DD` @param {string} [today] @returns {string} */
 export function dayLabel(day, today) {
@@ -13,9 +15,12 @@ export function dayLabel(day, today) {
 }
 
 /**
- * @param {{ doc: any, listEl: any, countEl: any, getSession: () => any, request?: typeof requestJson }} options
+ * @param {{
+ *   doc: any, listEl: any, countEl: any, getSession: () => any, request?: typeof requestJson,
+ *   voiceEnabled?: () => boolean, replay?: { state: any, stop: () => void, audio: any },
+ * }} options `replay`: the LOG's one voice at a time.
  */
-export function createDiaryView({ doc, listEl, countEl, getSession, request = requestJson }) {
+export function createDiaryView({ doc, listEl, countEl, getSession, request = requestJson, voiceEnabled = () => false, replay }) {
   let shown = 0;
   let query = '';
   /** Whose diary is being written; it goes on when the player looks elsewhere. @type {string | null} */
@@ -23,6 +28,10 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
   let problem = '';
   /** @type {any} */
   let diary = null;
+  /** The entry being read aloud. @type {{ day: string, sequence: number, speaking: boolean } | null} */
+  let reading = null;
+  /** Voices made for an entry, so that hearing it again starts at once. @type {Map<string, Promise<any[]>[]>} */
+  const voices = new Map();
 
   /** @param {string} tag @param {string} className @param {string} [text] */
   function make(tag, className, text = '') {
@@ -76,12 +85,55 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     problem = '';
     if (diary) render();
     try {
-      await request(ADDRESS, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(where()) }, { timeoutMs: 90_000 });
+      await request(ADDRESS, { method: 'POST', headers: JSON_BODY, body: JSON.stringify(where()) }, { timeoutMs: 90_000 });
     } catch (error) {
       if (owner === whose()) problem = /** @type {Error} */ (error).message;
     }
     writing = null;
     if (diary) await load().catch(() => render());
+  }
+
+  const stillReading = () => reading && reading.sequence === replay?.state.replaySequence;
+
+  /** @param {any} item */
+  async function read(item) {
+    if (!replay) return;
+    const again = stillReading() && reading?.day === item.day;
+    replay.stop();
+    problem = '';
+    reading = again ? null : { day: item.day, sequence: replay.state.replaySequence, speaking: false };
+    const mine = reading;
+    render();
+    if (!mine) return;
+    const at = where(), profileId = diary.voice_profile_id, settings = getSession()?.settings || {};
+    const key = `${profileId}|${item.day}|${item.written_at}`;
+    const on = () => mine === reading && stillReading();
+    try {
+      const { lines } = await request(`${ADDRESS}/${profileId}/${item.day}/reading`, { method: 'POST' }, { timeoutMs: 90_000 });
+      const made = voices.get(key) || [];
+      voices.set(key, made);
+      /** @param {number} place */
+      const voice = place => {
+        made[place] ||= request('/api/voice/regenerate-line', { method: 'POST', headers: JSON_BODY, body: JSON.stringify({
+          session_id: at.session_id, line_index: place, text: lines[place].ja, voice_profile_id: profileId,
+          emotion: lines[place].emotion, ...voiceChoices(settings),
+        }) }, { timeoutMs: 600_000 }).then(done => done.audio.chunks);
+        // One that failed is made again next time.
+        made[place].catch(() => { delete made[place]; });
+        return made[place];
+      };
+      for (let place = 0; place < lines.length && on(); place += 1) {
+        const chunks = await voice(place);
+        if (!on()) return;
+        if (!mine.speaking) { mine.speaking = true; render(); }
+        // The next sentence is made while this one is heard.
+        if (place + 1 < lines.length) voice(place + 1);
+        if (await replay.audio?.playLine?.(0, chunks, { msgId: 'diary' }) === 'failed' && on()) throw new Error('这句没有播出来，再点一次试试');
+      }
+    } catch (error) {
+      if (on()) problem = `没有念成：${/** @type {Error} */ (error).message}`;
+    }
+    if (mine === reading) { reading = null; render(); }
   }
 
   /** @param {any} item */
@@ -98,6 +150,12 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     const el = make('div', 'adv-log-entry is-assistant');
     const header = make('div', 'adv-log-entry-header');
     const controls = make('div', 'adv-log-entry-controls');
+    if (voiceEnabled()) {
+      const mine = stillReading() && reading?.day === item.day;
+      const voice = make('button', `adv-log-replay-btn${mine ? ' is-playing' : ''}`, !mine ? '念给我听' : reading?.speaking ? '停下' : '正在准备…');
+      voice.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); read(item); };
+      controls.appendChild(voice);
+    }
     if (item.day === diary.last_day && !writing) {
       const stale = diary.writable_day === item.day;
       controls.appendChild(carefulButton(stale ? '后来又聊了，重写' : '重写', '再点一次，换掉这篇', write));
@@ -151,6 +209,9 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
       }
     },
     /** The list is someone else's from here on; an entry being written is still kept by the server. */
-    hide() { shown += 1; diary = null; problem = ''; },
+    hide() {
+      if (stillReading()) replay?.stop();
+      shown += 1; diary = null; problem = ''; reading = null;
+    },
   };
 }

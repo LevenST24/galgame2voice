@@ -29,10 +29,10 @@ function server(entries = [], lastDay = '2026-12-23') {
   return s;
 }
 
-function open(s) {
+function open(s, more = {}) {
   const doc = fakeDocument(), listEl = doc.createElement('div'), countEl = doc.createElement('span');
   const view = createDiaryView({ doc, listEl, countEl, request: s.request,
-    getSession: () => ({ id: 'chat', settings: { voiceProfileId: 3 } }) });
+    getSession: () => ({ id: 'chat', settings: { voiceProfileId: 3 } }), ...more });
   const buttons = () => listEl.querySelectorAll('button').map(b => b.textContent);
   const press = async text => { listEl.querySelectorAll('button').find(b => b.textContent === text).onclick({ stopPropagation() {} }); await settle(); };
   const texts = () => listEl.querySelectorAll('.adv-log-primary').map(el => el.textContent);
@@ -84,6 +84,51 @@ test('diary: a failure is shown and the button is there to try again', async () 
   const none = open(server([], null));
   await none.view.show('');
   assert.deepEqual([none.buttons(), none.empty()], [[], ['和栞聊过天以后，可以请栞写一篇当天的日记']]);
+});
+
+test('diary: the character reads an entry aloud, making the next sentence while one is heard', async () => {
+  const s = server([{ day: '2026-12-23', text: '两句话', written_at: 'x' }, { day: '2026-12-22', text: '昨天' }]);
+  const plain = s.request, voiced = [], heard = [];
+  let ended, failOn = null;
+  const request = async (url, options) => {
+    if (url.endsWith('/reading')) { s.asked.push(url); return { lines: [{ emotion: 'shy', ja: '一つ目。' }, { emotion: 'happy', ja: '二つ目。' }] }; }
+    if (!url.startsWith('/api/voice')) return plain(url, options);
+    const body = JSON.parse(options.body);
+    voiced.push(body);
+    if (failOn === body.text) throw new Error('语音引擎没有启动');
+    return { audio: { chunks: [{ audio_url: `/audio/${body.line_index}.wav` }] } };
+  };
+  const state = { replaySequence: 0 };
+  const replay = { state, stop: () => { state.replaySequence += 1; ended?.('stopped'); },
+    audio: { playLine: (_i, chunks) => { heard.push(chunks[0].audio_url); return new Promise(r => { ended = r; }); } } };
+  const h = open(s, { request, replay, voiceEnabled: () => true });
+  await h.view.show('');
+  assert.deepEqual(h.buttons(), ['念给我听', '重写', '删除', '念给我听', '删除']);
+  await h.press('念给我听'); await settle();
+  assert.deepEqual([h.buttons()[0], heard, voiced.map(v => [v.text, v.emotion, v.voice_profile_id, v.session_id, v.message_id])],
+    ['停下', ['/audio/0.wav'], [['一つ目。', 'shy', 3, 'chat', undefined], ['二つ目。', 'happy', 3, 'chat', undefined]]]);
+  ended('ended'); await settle();
+  assert.deepEqual(heard, ['/audio/0.wav', '/audio/1.wav']);
+  ended('ended'); await settle();
+  assert.equal(h.buttons()[0], '念给我听');
+
+  await h.press('念给我听'); await settle();
+  assert.equal(voiced.length, 2, 'heard again without making the voice again');
+  await h.press('停下'); await settle();
+  assert.deepEqual([h.buttons()[0], heard.length, h.empty()], ['念给我听', 3, []]);
+
+  await h.press('念给我听'); await settle();
+  h.view.hide(); await settle();
+  assert.equal(heard.length, 4, 'leaving the page stops it');
+
+  const other = open(server([{ day: '2026-12-23', text: '话' }]), { request, replay, voiceEnabled: () => true });
+  await other.view.show('');
+  failOn = '一つ目。';
+  await other.press('念给我听'); await settle();
+  assert.deepEqual([other.empty(), other.buttons()[0]], [['没有念成：语音引擎没有启动'], '念给我听']);
+  failOn = null;
+  await other.press('念给我听'); await settle();
+  assert.equal(other.buttons()[0], '停下', 'a voice that failed is made again');
 });
 
 test('diary: search looks through the entries', async () => {

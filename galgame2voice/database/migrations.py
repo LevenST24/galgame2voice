@@ -537,6 +537,8 @@ async def run_schema_migrations(
             PRIMARY KEY (voice_profile_id, day)
         );
     """)
+    # The Japanese lines with which the character reads the entry aloud, once asked for.
+    await _add_column_if_missing(conn, "diary_entries", "reading_json", "TEXT")
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:
