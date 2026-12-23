@@ -494,3 +494,9 @@ test('textbox: the input box keeps the line it answers in the name row', () => {
   assert.equal(h.hidden('.adv-name-recall'), false);
   h.tb.releaseInput(); assert.equal(h.hidden('.adv-name-recall'), true);
 });
+
+test('textbox: the keyboard note is left out on touch screens', () => {
+  const media = coarse => query => ({ matches: coarse && query === '(pointer: coarse)' });
+  assert.equal(box({ matchMedia: media(true) }).textarea.placeholder, '请输入你的回答');
+  assert.match(box({ matchMedia: media(false) }).textarea.placeholder, /Shift\+Enter/);
+});
