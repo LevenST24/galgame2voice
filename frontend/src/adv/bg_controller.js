@@ -15,6 +15,7 @@ import {
   BUILTIN_SHIORI_WORK,
   BUILTIN_SHIORI_WORK_ENTRY,
 } from './shiori_chat.js';
+import { createStageMusic } from './stage_music.js';
 import { createTravelCurtain } from './transitions.js';
 import { requestJson } from '../request.js';
 
@@ -202,7 +203,17 @@ export function createBackgroundController({
     syncBackground({ travel: !skipping });
   }
 
+  const music = demoMode ? null : createStageMusic({
+    doc,
+    atHome: () => Boolean(layer?.closest?.('.is-home')),
+    getPlace: () => {
+      const id = appliedBackground?.id;
+      const place = id && effectiveLists().list.find((item) => item?.key === id);
+      return place ? { id, name: place.name || id } : null;
+    },
+  });
   const panel = createBgPanel(overlay, {
+    music,
     getList: () => effectiveLists().list,
     getWorks: () => effectiveLists().workList,
     getWork: () => getCharacter?.()?.work || null,
@@ -342,6 +353,7 @@ export function createBackgroundController({
     ++bgPanelOpenToken;
     doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
     panel.destroy();
+    music?.destroy();
     view.destroy();
     curtain.destroy();
   }

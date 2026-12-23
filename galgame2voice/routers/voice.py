@@ -423,6 +423,7 @@ def _scan_models_sync() -> dict[str, Any]:
     for p in (
         settings.audio_dir / "cache",
         settings.audio_dir / "favorites",
+        settings.audio_dir / "music",
         settings.data_dir / "engine_cache",
         settings.data_dir / "deleted_characters",
         # Backups of overwritten packs; the next overwrite of that pack deletes them.

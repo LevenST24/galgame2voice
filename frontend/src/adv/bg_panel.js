@@ -8,6 +8,7 @@
  * carries aria-pressed="true".
  */
 
+import { createMusicSection } from './stage_music.js';
 import { BG_AUTO, BG_NONE, effectiveBackgroundKey, normalizeBackgroundSelection, resolveVariant, timeOfDay } from './background.js';
 
 const TIMES = [['auto', '自动（跟随时间）'], ['day', '白天'], ['evening', '傍晚'], ['night', '夜晚']];
@@ -27,6 +28,7 @@ const AUTO_NAME = '自动（跟随剧情）';
  * @param {(selection: { id: string, time: string }) => void} [options.onPreview]
  * @param {() => void} [options.onOpen]
  * @param {() => void} [options.onClose]
+ * @param {ReturnType<typeof import('./stage_music.js').createStageMusic> | null} [options.music]
  * @param {() => Date} [options.now]
  * @param {Document} [options.documentObj]
  */
@@ -39,6 +41,7 @@ export function createBgPanel(container, {
   onPreview = () => {},
   onOpen,
   onClose,
+  music = null,
   now = () => new Date(),
   documentObj,
 } = {}) {
@@ -84,7 +87,7 @@ export function createBgPanel(container, {
   title.textContent = '背景';
   const subtitle = doc.createElement('span');
   subtitle.className = 'adv-bg-subtitle';
-  subtitle.textContent = '舞台背景与时间';
+  subtitle.textContent = music ? '舞台背景、时间与音乐' : '舞台背景与时间';
   titleGroup.appendChild(title);
   titleGroup.appendChild(subtitle);
 
@@ -115,6 +118,8 @@ export function createBgPanel(container, {
   timeSection.appendChild(timeTitle);
   timeSection.appendChild(timeRow);
   body.appendChild(timeSection);
+  const musicSection = music && createMusicSection(doc, music);
+  for (const element of musicSection?.elements || []) body.appendChild(element);
 
   const timeButtons = TIMES.map(([value, label]) => {
     const button = doc.createElement('button');
@@ -319,6 +324,7 @@ export function createBgPanel(container, {
     saveSettings?.({ advBackground: selection.id, advBgTime: selection.time });
     onPreview?.(selection);
     refresh();
+    musicSection?.refresh();
   }
 
   listen(dialog, 'keydown', event => {
@@ -359,6 +365,7 @@ export function createBgPanel(container, {
     showOthersButton.setAttribute('aria-pressed', String(showAllWorks));
     buildTiles();
     refresh();
+    musicSection?.open();
     overlay.hidden = false;
     overlay.removeAttribute('hidden');
     onOpen?.();
