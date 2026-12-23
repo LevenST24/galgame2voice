@@ -150,6 +150,42 @@ async def refresh_saved_voice(conn: aiosqlite.Connection, audio_dir: Path, messa
         await save_line(conn, audio_dir, message_id, index)
 
 
+async def list_star_marks(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
+    """Which lines of the present chats are starred, for the backup file."""
+    async with conn.execute(
+        "SELECT l.message_id, l.line_index FROM saved_lines l JOIN messages m ON m.id = l.message_id "
+        "ORDER BY l.saved_at, l.message_id, l.line_index"
+    ) as cursor:
+        return [{"id": f"m_{row[0]}", "line": row[1]} for row in await cursor.fetchall()]
+
+
+async def restore_star(conn: aiosqlite.Connection, message_id: int, line_index: int) -> bool:
+    """Stars a line of a chat that was just imported. The caller holds the transaction."""
+    try:
+        line = await _read_line(conn, message_id, line_index)
+    except LineGoneError:
+        return False
+    # The chat was deleted here and comes back from its backup: its star still has the voice.
+    async with conn.execute(
+        "SELECT message_id FROM saved_lines WHERE line_index = ? AND zh = ? AND ja = ? AND datetime(said_at) IS datetime(?) "
+        "AND message_id NOT IN (SELECT id FROM messages) LIMIT 1",
+        (line_index, line["zh"], line["ja"], line["said_at"]),
+    ) as cursor:
+        orphan = await cursor.fetchone()
+    if orphan is not None:
+        await conn.execute(
+            "UPDATE saved_lines SET message_id = ?, session_id = ? WHERE message_id = ? AND line_index = ?",
+            (message_id, line["session_id"], orphan[0], line_index),
+        )
+        return True
+    await conn.execute(
+        "INSERT INTO saved_lines (message_id, line_index, session_id, character_name, zh, ja, said_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (message_id, line_index, line["session_id"], line["character_name"], line["zh"], line["ja"], line["said_at"]),
+    )
+    return True
+
+
 async def remove_line(conn: aiosqlite.Connection, audio_dir: Path, message_id: int, line_index: int) -> None:
     async with immediate_transaction(conn):
         voice = await _saved_voice(conn, message_id, line_index)

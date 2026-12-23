@@ -23,6 +23,22 @@ export function extractCompanionBackup(source) {
   return companion;
 }
 
+/**
+ * The starred lines a backup file names, by the id its messages carry.
+ * @param {string} rawText
+ * @returns {Map<string, number[]>}
+ */
+export function extractStarredLines(rawText) {
+  const stars = new Map();
+  let marks;
+  try { marks = JSON.parse(rawText)?.savedLines; } catch { return stars; }
+  for (const mark of Array.isArray(marks) ? marks : []) {
+    if (typeof mark?.id !== 'string' || !Number.isInteger(mark.line) || mark.line < -1) continue;
+    stars.set(mark.id, [...(stars.get(mark.id) || []), mark.line]);
+  }
+  return stars;
+}
+
 // A question that failed or was stopped before any reply stays in the browser, also after the chat goes on,
 // but the server drops that user row. Compare the rest, so the session is not copied whole.
 function failedQuestionIds(session) {
@@ -104,7 +120,8 @@ export function mergeChatBackup(serverData, localData) {
   const companion = extractCompanionBackup(serverData);
   const data = { format: 'galgame2voice.chat', version: 1, exportedAt: new Date().toISOString(),
     ...server, activeId: local.activeId || server.activeId, global: local.global,
-    ...(companion ? { companion } : {}) };
+    ...(companion ? { companion } : {}),
+    ...(Array.isArray(serverData.savedLines) ? { savedLines: serverData.savedLines } : {}) };
   const content = JSON.stringify(data);
   if (new Blob([content]).size > 20 * 1024 * 1024) {
     throw new Error('完整备份超过 20 MB 的导入上限，请关闭程序后备份整个数据目录（data 文件夹），并单独导出浏览器记录。');

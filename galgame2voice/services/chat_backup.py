@@ -24,6 +24,7 @@ from galgame2voice.services.character_identity import (
     identity_key,
     resolve_profile_for_query,
 )
+from galgame2voice.services.saved_lines import list_star_marks
 
 MAX_SESSIONS = 10000
 MAX_MESSAGES = 50000
@@ -855,6 +856,7 @@ async def export_chat_backup() -> dict[str, Any]:
                 "exportedAt": datetime.now(timezone.utc).isoformat(),
                 "sessions": list(sessions.values()), "activeId": next(iter(sessions), None), "global": {},
                 "companion": companion,
+                "savedLines": await list_star_marks(conn),
             }
         finally:
             await conn.rollback()

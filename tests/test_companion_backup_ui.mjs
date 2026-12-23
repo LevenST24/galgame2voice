@@ -210,4 +210,13 @@ test('session_backup import forwards companion object to POST /api/chat/import, 
     toasts2.join(' | '),
   );
   assert.equal(importCount, 2);
+
+  // 3) Starred lines go with the message they belong to, and not a second time with a browser copy of the chat.
+  const starred = sampleServerExport(undefined);
+  const [first] = starred.sessions;
+  first.messages.forEach((message, i) => { message.id = `m_${i + 1}`; });
+  starred.sessions.push({ ...first, id: 's_copy' });
+  starred.savedLines = [{ id: `m_${first.messages.length}`, line: 0 }];
+  await runImport(starred, { status: 'ok', count: 2 });
+  assert.deepEqual(postedBodies[2].sessions.map(session => session.messages.at(-1).starred), [[0], undefined]);
 });

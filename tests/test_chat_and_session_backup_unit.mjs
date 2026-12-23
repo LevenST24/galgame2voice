@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { extractCompanionBackup, mergeChatBackup } from '../frontend/src/chat_backup.js';
+import { extractCompanionBackup, extractStarredLines, mergeChatBackup } from '../frontend/src/chat_backup.js';
 import { backupFileStamp, formatCompanionRestoreSuffix } from '../frontend/src/controllers/session_backup.js';
 import { GREETING, LEGACY_GREETINGS } from '../frontend/src/store.js';
 
@@ -135,4 +135,14 @@ test('formatCompanionRestoreSuffix formats memories and affection counts', () =>
   assert.equal(formatCompanionRestoreSuffix({ restored_memories: 0, restored_affection: 4 }), '，并恢复了 4 项好感进度');
   assert.equal(formatCompanionRestoreSuffix({ restored_memories: -1, restored_affection: 1.5 }), '');
   assert.equal(formatCompanionRestoreSuffix(null), '');
+});
+
+test('starred lines stay in the backup file and are read back by message', () => {
+  const merged = mergeChatBackup({ format: 'galgame2voice.chat', version: 1, sessions: [], global: {},
+    savedLines: [{ id: 'm_5', line: 1 }, { id: 'm_5', line: 0 }, { id: 'm_6', line: -1 }, { id: 7, line: 0 }, { id: 'm_8', line: 'x' }] },
+  { sessions: [], activeId: null, global: {} });
+  assert.deepEqual([...extractStarredLines(merged.content)], [['m_5', [1, 0]], ['m_6', [-1]]]);
+  assert.equal(extractStarredLines('{}').size, 0);
+  assert.equal(formatCompanionRestoreSuffix({ restored_memories: 1, restored_affection: 2, restored_stars: 3 }),
+    '，并恢复了 1 条长期记忆、2 项好感进度与 3 句收藏的台词');
 });
