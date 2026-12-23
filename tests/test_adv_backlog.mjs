@@ -1711,9 +1711,7 @@ test('a line or welcome message with noVoice flag does not render 语音 or 重�
   assert.equal(entryEntire.querySelector('.adv-log-replay-btn'), null, 'noVoice msg has no replay button');
   assert.equal(entryEntire.querySelector('.adv-log-regenerate-btn'), null, 'noVoice msg has no regenerate button');
 
-  assert.ok(welcome, 'the welcome line is listed');
-  assert.equal(welcome.querySelector('.adv-log-replay-btn'), null, 'welcome line has no 语音 button');
-  assert.equal(welcome.querySelector('.adv-log-regenerate-btn'), null, 'welcome line has no 重新生成 button');
+  assert.equal(welcome, undefined, 'the how-to line is not listed among what the character said');
 
   assert.ok(reply.classList.contains('is-legacy'), 'old_reply is rendered as legacy entry');
   assert.ok(reply.querySelector('.adv-log-replay-btn'), 'an old reply keeps its 语音 button');
@@ -1724,6 +1722,19 @@ test('a line or welcome message with noVoice flag does not render 语音 or 重�
   log.destroy();
 });
 
+
+test('LOG of a chat that has not begun shows the how-to line, without voice buttons', () => {
+  const session = { id: 's_new', messages: [{ id: 'greet', role: 'assistant', content: GREETING, noVoice: true, ts: 1 }] };
+  const { log } = setupBacklog(null, session, {
+    getRecoveryVoice: () => ({ id: 1, name: '当前音色' }),
+    regenerateLineAudio: async () => ({ persisted: true }),
+  });
+  const entries = log.element.querySelectorAll('.adv-log-entry');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].querySelector('.adv-log-replay-btn'), null);
+  assert.equal(entries[0].querySelector('.adv-log-regenerate-btn'), null);
+  log.destroy();
+});
 
 test('LOG replay of line voice, legacy voice, and user recording keeps an in-flight line regeneration alive while preserving explicit cancel and LOG close', async (t) => {
   const prev = {
