@@ -15,6 +15,7 @@ import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createReplyIdeas } from './reply_ideas.js';
 import { createIdleOpening } from './idle_opening.js';
+import { createTabTitle } from './tab_title.js';
 import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
@@ -809,6 +810,7 @@ export function mountAdv(dom, deps) {
   const idleOpening = createIdleOpening({ doc, clock, getMessages: () => deps.getSession()?.messages,
     isReady: () => !demoMode && player.state === 'input' && !player.hidden && !isOverlayOpen() && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.(),
     speak: text => { choiceOverlay.clear(); controller.send(text, null); } });
+  if (!demoMode) disposers.push(createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
   disposers.push(idleOpening.destroy, player.on('state', idleOpening.restart));
   listen(stage.stage, 'keydown', onChoiceKey);
   listen(doc, 'keydown', e => { if (!e?.defaultPrevented && !stage.stage.contains?.(e?.target)) onChoiceKey(e); });
@@ -1252,10 +1254,7 @@ export function mountAdv(dom, deps) {
       relayoutLine = currentLine;
       return;
     }
-    if (resizeRafId !== null) {
-      resizeTrailing = true;
-      return;
-    }
+    if (resizeRafId !== null) { resizeTrailing = true; return; }
     relayout();
     resizeRafId = raf(() => {
       resizeRafId = null;
