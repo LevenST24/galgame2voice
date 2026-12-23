@@ -59,6 +59,8 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   background: rgba(14, 16, 28, .96); color: #fff;
   box-shadow: 0 24px 70px rgba(0, 0, 0, .5); overflow: auto; user-select: text;
 }
+@media (min-width: 1600px) and (min-height: 900px) { .adv-drawer { zoom: 1.2; } }
+@media (min-width: 2300px) and (min-height: 1200px) { .adv-drawer { zoom: 1.5; } }
 .adv-drawer > button { align-self: flex-end; flex: none; padding: 7px 16px; border: 1px solid rgba(255, 255, 255, .22); color: var(--text-2); }
 .adv-drawer .sidebar { visibility: visible; position: static; width: 100%; height: auto; flex: 1; min-height: 0; overflow-y: auto; }
 

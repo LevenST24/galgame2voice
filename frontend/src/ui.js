@@ -102,7 +102,7 @@ let disarmPending = () => {};
 
 const MAX_SESSION_TITLE_LEN = 120;
 
-export function renderSessionList(container, { sessions, activeId, onSelect, onDelete, onRename }) {
+export function renderSessionList(container, { sessions, activeId, onSelect, onDelete, onRename, characterName = _session => '' }) {
   disarmPending();
   // The redraw removes the focused row, and focus would fall to <body>, out of reach of
   // the drawer's Esc and Tab. Put it back on the same row (or its 删除/重命名), else a neighbour.
@@ -149,6 +149,13 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
     titleEl.textContent = s.title;
     titleEl.title = s.title;
     /** @type {HTMLElement} */ (item.querySelector('.si-preview')).textContent = preview;
+    const name = characterName(s);
+    if (name) {
+      const who = document.createElement('span');
+      who.className = 'si-who';
+      who.textContent = name;
+      item.querySelector('.si-time')?.before(who);
+    }
 
     item.addEventListener('click', () => {
       if (titleEl.querySelector('.si-rename-input')) return;
