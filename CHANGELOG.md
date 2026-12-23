@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.22.0] - 2026-12-23
 ### Added
 - 聊天时可以放背景音乐：打开「背景」，点「＋ 添加音乐」选电脑或手机里的音乐文件，可以循环一首或轮流放，也可以给某个地方单独配一首，剧情走到那里就换过去。角色说话时音乐自动调低，用麦克风说话时静音，回到首页就停。音乐放在 `audio/music` 文件夹，直接把文件拷进去也行；程序不自带音乐（`#1803`）。
 - 听到喜欢的台词可以当场收藏：点角色名字旁的 ☆，这句文字和语音就留下了，不用打开「记录」去找（`#1802`）。
@@ -953,7 +955,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.22.0...HEAD
+[3.22.0]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...v3.22.0
 [3.21.0]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...v3.21.0
 [3.20.0]: https://github.com/LevenST24/galgame2voice/compare/v3.19.0...v3.20.0
 [3.19.0]: https://github.com/LevenST24/galgame2voice/compare/v3.18.0...v3.19.0
