@@ -5,6 +5,7 @@
 
 import { useTextSize } from './text_size.js';
 import { createPicturePick, PICTURE_ONLY } from './picture_pick.js';
+import { createKeyboardFit } from './keyboard_fit.js';
 import { createStagePicture } from './stage_picture.js';
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
@@ -315,6 +316,8 @@ export function createTextbox(container, opts = {}) {
     isOpen: () => !inputWrapEl.classList.contains('is-hidden') && !isOverlayBlocked(),
     onChange: () => { setQueued(false); opts.onAction?.('player_edit'); textareaEl.focus?.({ preventScroll: true }); },
   });
+
+  createKeyboardFit({ field: textareaEl, root: rootEl, listen });
 
   playerControlsEl.appendChild(micBtn);
   playerControlsEl.appendChild(picture.button);
