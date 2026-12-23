@@ -177,6 +177,9 @@ try {
   );
 
   if (SCENARIO === 'portrait_390') {
+    const stage = demoRoot.querySelector('.adv-stage').getBoundingClientRect();
+    state.stageFillsWindow = Math.abs(stage.width - innerWidth) < 1 && Math.abs(stage.height - innerHeight) < 1;
+    state.lineFontPx = parseFloat(getComputedStyle(demoRoot.querySelector('.adv-primary-text')).fontSize);
     state.ok = state.endButtonsFitViewport && state.endButtonLabels.length === 4;
   } else if (SCENARIO === 'unconfigured') {
     clickEl(endBtns[0], 'chat_shiori');
@@ -324,3 +327,5 @@ def test_demo_end_four_buttons_fit_portrait_390px_without_overflow(tmp_path):
     assert data["ok"] is True, data
     assert data["endButtonLabels"] == ["和栞继续聊天", "再看一遍", "导入我的角色", "返回首页"]
     assert data["endButtonsFitViewport"] is True, data
+    assert data["stageFillsWindow"] is True, data
+    assert data["lineFontPx"] >= 16, data

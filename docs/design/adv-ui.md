@@ -148,6 +148,10 @@ Use CSS dimensions, including font sizes; never scale the stage with a transform
 
 At 1920×1080, `--u = 1px`; at 1366×768 it is about `0.7111px`.
 Center the stage and letterbox unused viewport space in black.
+In a portrait window (`orientation: portrait`, in `app.css`) the stage fills the window instead, because a 16:9
+strip would leave lines about 8px tall. There the sprite and FX layers take `--u` from the window height and stay
+centered (站位 moves are not applied), the text, menu and overlay layers take it from the width, and the face
+window is not shown.
 Inputs and IME candidate geometry must use their actual layout coordinates.
 The shell owns letterbox hit testing; clicks there do not advance the dialogue.
 Fullscreen recomputes the same rule; resizing preserves line/page/input state.
