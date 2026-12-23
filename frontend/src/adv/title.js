@@ -310,7 +310,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       pane.appendChild(el('p', 'home-label', '继续这一页'));
       const meta = el('p', 'home-meta');
       add(meta, el('b', '', session?.characterName || session?.title || '新对话'));
-      if (chatTitle(session)) meta.appendChild(el('span', 'home-chat-title', ` · ${chatTitle(session)}`));
+      if (chatTitle(session) && !titleIsLine(session)) meta.appendChild(el('span', 'home-chat-title', ` · ${chatTitle(session)}`));
       meta.appendChild(el('span', 'home-time', session ? ` · ${formatHomeTime(session.updatedAt, now())}` : ''));
       pane.appendChild(meta);
       const excerpt = (session?.excerpt?.zh || session?.excerpt?.ja) ? session.excerpt : { zh: '从这一刻，开始你们的故事。' };
@@ -454,6 +454,8 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   // With a character bound the name says who, and the title says which of their chats.
   // A placeholder title such as 新对话 tells the chats apart no better than nothing.
   const chatTitle = session => (session?.characterName && !isPlaceholderTitle(session.title) && session.title) || '';
+  // A new chat is named after its first message, which 「你：…」 right below already shows.
+  const titleIsLine = session => String(session.excerpt?.user || '').startsWith(session.title.replace(/…$/, ''));
   // The first whole character: slice(0, 1) cut an emoji title such as 🌸花火大会 in half.
   const avatarInitial = session => splitGraphemes(session.characterName || session.title)[0] || '';
   function clearImages(container) {

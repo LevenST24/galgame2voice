@@ -136,6 +136,14 @@ test('home left open past midnight moves 今天 to 昨天 on the next poll for t
   assert.doesNotMatch(textTree(recent), /昨天/);
   assert.match(textTree(recent), /周/);
 });
+test('a chat still named after its first message does not show that message twice', async t => {
+  const excerpt = { user: '今天好累啊', zh: '还好啦。', messageId: 'm' };
+  const h = await fixture(t, { sessions: [{ ...snapshot('a'), title: '今天好累啊', excerpt }] });
+  assert.equal(h.q('.home-chat-title'), null);
+  assert.equal(h.q('.home-you').textContent, '你：今天好累啊');
+  h.sessions[0].excerpt = { ...excerpt, user: '那明天呢？' }; await h.ui.refresh();
+  assert.equal(h.q('.home-chat-title').textContent, ' · 今天好累啊');
+});
 test('legacy content and full portable greeting remain in the DOM; missing user/Japanese hidden', async t => {
   const greeting = '你好！我是你的 AI 助手，支持语音输入与朗读回复。\n请随时和我聊天。';
   const excerpt = homeExcerpt([{ role: 'assistant', content: greeting }]);
