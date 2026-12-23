@@ -239,3 +239,35 @@ parent.document.body.append(output);
     data = render_engine_case(tmp_path, width, height, script, 5000)
     assert "error" not in data and data["selectWidth"] >= data["rowWidth"] * 0.9 > 0, data
     assert data["firstOption"] == "不指定（沿用语音服务当前的声音）"
+
+
+@pytest.mark.requires_piped_subprocess
+@pytest.mark.parametrize("width,height", [(1280, 900)])
+def test_closing_with_an_unsaved_persona_offers_to_go_on_editing(tmp_path, width, height):
+    script = NAVIGATION_SCRIPT.split("const state={};")[0] + """
+const state={left:0,right:innerWidth,viewport:innerWidth,overflow:0};
+try {
+  await wait();await wait();
+  const center=document.getElementById('globalModal'),system=document.getElementById('sSystem');
+  const offers=()=>[...document.querySelectorAll('.toast-action-btn')].map(el=>el.textContent);
+  const escape=async()=>{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait();};
+  click('.home-gear');await wait();click('#gOpenCharacterSettings');await wait();await wait();
+  await escape();
+  state.untouched=offers();
+  click('.home-gear');await wait();click('#gOpenCharacterSettings');await wait();await wait();
+  system.value='写了很久的人设';
+  await escape();
+  state.closed=!visible(center);
+  state.edited=offers();
+  document.querySelector('.toast-action-btn').click();await wait();await wait();
+  state.reopened=visible(center) && visible(document.getElementById('sessionModal'));
+  state.text=system.value;
+} catch(error) {state.error=error.stack;}
+const output=document.createElement('pre');output.id='engine-result';output.hidden=true;
+output.textContent=JSON.stringify(state);parent.document.body.append(output);
+"""
+    data = render_engine_case(tmp_path, width, height, script, 7000)
+    assert "error" not in data, data
+    assert data["untouched"] == [] and data["edited"] == ["继续编辑"], data
+    assert data["closed"] and data["reopened"], data
+    assert data["text"] == "写了很久的人设"

@@ -125,3 +125,27 @@ for (const asynchronous of [false, true]) {
     assert.match(h.document.getElementById('cfg-global-error').textContent, /未能确认/);
   });
 }
+
+test('closing with unsaved experience edits hands back a way to save only those edits', async t => {
+  const writes = [];
+  const h = setup(t, values => { writes.push(values); });
+  assert.equal(h.panel.close({ revert: true }), null, 'nothing was edited');
+
+  h.panel.open();
+  h.panel.controls.advPlayerName.value = '小雨';
+  const save = h.panel.close({ revert: true });
+  assert.deepEqual(writes, [], 'closing alone still saves nothing');
+  assert.equal(await save(), true);
+  assert.deepEqual(writes, [{ advPlayerName: '小雨' }]);
+});
+
+test('dropped experience edits are not saved into another chat, and a failure is reported', async t => {
+  const h = setup(t, () => { throw new Error('连接中断'); });
+  h.panel.controls.advPlayerName.value = '小雨';
+  const save = h.panel.close({ revert: true });
+  assert.equal(await save(), null);
+  assert.equal(h.errors.length, 1);
+  h.switchSession();
+  assert.equal(await save(), false);
+  assert.equal(h.errors.length, 1);
+});

@@ -572,6 +572,12 @@ export function getVoiceProfiles() {
   return catalog.getVoiceProfiles();
 }
 
+/** The persona text that has been edited but not saved, with the character it was written for. */
+export function unsavedPersona() {
+  const text = shared.dom?.sSystem?.value || '';
+  return text.trim() === shared.promptBaseline.trim() ? null : { text, voice: shared.promptSelection };
+}
+
 export function cancelSessionSettingsLoad() {
   shared.editorRevision += 1;
   audition?.stop();

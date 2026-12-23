@@ -77,6 +77,8 @@ export function showToast(message, type = 'info', options = null) {
     btn.type = 'button';
     btn.className = 'toast-action-btn';
     btn.textContent = action.label;
+    // The button goes away once clicked; focus stays where it was, or the stage shortcuts stop working.
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       clearTimeout(el._timer);
