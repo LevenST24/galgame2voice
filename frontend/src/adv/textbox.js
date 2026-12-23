@@ -218,7 +218,10 @@ export function createTextbox(container, opts = {}) {
   textareaEl.className = 'adv-player-textarea';
   textareaEl.rows = 2;
   textareaEl.maxLength = 4000;
-  const INPUT_PLACEHOLDER = '请输入你的回答（Enter 发送，Shift+Enter 换行）';
+  // A phone keyboard has no Shift+Enter, and the note would fill the short box there.
+  const touch = Boolean((opts.matchMedia || (query => globalThis.matchMedia?.(query)))('(pointer: coarse)')?.matches);
+  const INPUT_PLACEHOLDER = touch ? '请输入你的回答' : '请输入你的回答（Enter 发送，Shift+Enter 换行）';
+  textareaEl.setAttribute('enterkeyhint', 'send');
   // The reply text is all in, while its last voice lines are still being made:
   // the player can send right away to skip the remaining tail voice, or keep writing.
   const VOICE_INTERRUPT_PLACEHOLDER = '语音还在准备，可直接发送下一句（发送将跳过剩余语音）';
