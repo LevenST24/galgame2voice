@@ -27,7 +27,7 @@ from galgame2voice.middleware import (
     SelectiveGZipMiddleware,
     StaticCacheControlMiddleware,
 )
-from galgame2voice.routers import chat, config, health, voice, characters, metrics, music, saved_lines, system, backgrounds
+from galgame2voice.routers import chat, config, diary, health, voice, characters, metrics, music, saved_lines, system, backgrounds
 from galgame2voice.security.auth import is_local_only_host, require_auth
 from galgame2voice.security.rate_limit import RateLimitMiddleware
 from galgame2voice.services.engine_supervisor import DefaultEngineSupervisor, EngineSupervisor
@@ -446,6 +446,7 @@ def create_app(*, engine_supervisor: EngineSupervisor | None = None) -> FastAPI:
     app.include_router(backgrounds.router, dependencies=auth_deps)
     app.include_router(chat.router, dependencies=auth_deps)
     app.include_router(saved_lines.router, dependencies=auth_deps)
+    app.include_router(diary.router, dependencies=auth_deps)
     app.include_router(music.router, dependencies=auth_deps)
     app.include_router(metrics.router, dependencies=auth_deps)
     app.include_router(system.router, dependencies=auth_deps)
