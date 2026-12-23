@@ -1,5 +1,6 @@
 // @ts-check
 import { isStarterGreeting } from './store.js';
+import { createListAvatar } from './adv/avatar.js';
 import { splitGraphemes } from './adv/graphemes.js';
 // Shared session drawer and toast rendering.
 function timeLabel(ts) {
@@ -103,7 +104,7 @@ let disarmPending = () => {};
 
 const MAX_SESSION_TITLE_LEN = 120;
 
-export function renderSessionList(container, { sessions, activeId, onSelect, onDelete, onRename, characterName = _session => '' }) {
+export function renderSessionList(container, { sessions, activeId, onSelect, onDelete, onRename, characterName = _session => '', getAvatar = /** @type {((session: any) => any) | undefined} */ (undefined) }) {
   disarmPending();
   // The redraw removes the focused row, and focus would fall to <body>, out of reach of
   // the drawer's Esc and Tab. Put it back on the same row (or its 删除/重命名), else a neighbour.
@@ -113,6 +114,7 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
   const focusedOnDelete = Boolean(focused?.classList.contains('si-del'));
   const focusedOnRename = Boolean(focused?.classList.contains('si-rename'));
   const oldIds = focusedId ? [...container.querySelectorAll('.session-item')].map(item => item.dataset.id) : [];
+  const oldAvatars = new Map(getAvatar ? [...container.querySelectorAll('.session-item')].map(item => [item.dataset.id, item.querySelector('.home-avatar')]) : []);
   container.innerHTML = '';
   const frag = document.createDocumentFragment();
   sessions.forEach((s, idx) => {
@@ -156,6 +158,16 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
       who.className = 'si-who';
       who.textContent = name;
       item.querySelector('.si-time')?.before(who);
+    }
+    if (getAvatar) {
+      item.style.gridTemplateColumns = 'auto 1fr auto';
+      item.style.columnGap = '10px';
+      item.prepend(createListAvatar({
+        initial: splitGraphemes(name || s.title)[0] || '',
+        who: JSON.stringify([name, s.settings?.voiceProfileId, s.settings?.advOutfit]),
+        previous: oldAvatars.get(s.id),
+        load: () => getAvatar(s),
+      }));
     }
 
     item.addEventListener('click', () => {

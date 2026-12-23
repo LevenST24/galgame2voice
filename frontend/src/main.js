@@ -431,7 +431,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
 
   function renderSidebar() {
     if (dom.sessionList) {
-      renderSessionList(dom.sessionList, { sessions: sessionsByRecent(state.sessions), activeId: state.activeId, onSelect: switchSession, onDelete: handleDelete, onRename: handleRename, characterName: s => getVoiceProfiles().find(p => p.id === s.settings?.voiceProfileId)?.name || s.characterName });
+      renderSessionList(dom.sessionList, { sessions: sessionsByRecent(state.sessions), activeId: state.activeId, onSelect: switchSession, onDelete: handleDelete, onRename: handleRename, characterName: s => getVoiceProfiles().find(p => p.id === s.settings?.voiceProfileId)?.name || s.characterName, getAvatar: s => portraits.avatar(s) });
     }
     if (dom.sessionCount) dom.sessionCount.textContent = state.sessions.length;
   }
