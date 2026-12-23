@@ -758,6 +758,16 @@ test('manifest-backed avatars reuse stage v2/v3 normalization and layer planning
   assert.deepEqual(layeredAvatar.layers.map(l => l.file), ['/fake-body.webp', '/fake-face.webp']);
 });
 
+test('a character made of plain pictures gets a head crop, and none without a picture size', async () => {
+  const pack = sprite => ({ enabled: true, defaultCostume: 'default', costumes: [{ id: 'default' }],
+    sprites: { default: { calm: sprite } }, faces: { calm: { primary: 'gentle' } }, expressionSets: { gentle: [{ id: 'calm' }] } });
+  const cache = createPortraitCache(async id => pack({ file: '/fake.webp', ...[, { width: 832, height: 1248 }, { width: 1000, height: 1250 }, {}][id] }));
+  const crop = async id => (await cache.avatar({ settings: { voiceProfileId: id } }))?.rect ?? null;
+  assert.deepEqual(await crop(1), { x: 104, y: 62, width: 624, height: 624 });
+  assert.deepEqual(await crop(2), { x: 188, y: 63, width: 625, height: 625 });
+  assert.equal(await crop(3), null);
+});
+
 test('title screen presents latest Japanese-only reply with audio preview and without duplicate ja line', async t => {
   const audio = { status: 'ready', chunks: [{ audio_url: '/tadaima.wav' }] };
   const sessionMessages = [

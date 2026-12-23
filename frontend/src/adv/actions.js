@@ -2,12 +2,21 @@
 // Filled by main at initialization; also exported by adv_app for home integration.
 export const advActions = {};
 
+/**
+ * The line to quote a reply by: its last one with words in it, so a trailing 「……」 does not stand for all of it.
+ * @param {any} lines
+ */
+export function lastSpokenLine(lines) {
+  const texts = (Array.isArray(lines) ? lines : []).filter(line => String(line?.zh || line?.ja || '').trim());
+  return texts.findLast(line => /[\p{L}\p{N}]/u.test(line.zh || line.ja)) || texts.at(-1);
+}
+
 /** Last textual assistant turn, with the user turn immediately preceding it. */
 export function homeExcerpt(messages = []) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (msg.role !== 'assistant') continue;
-    const line = msg.lines?.findLast(item => String(item.zh || item.ja || '').trim());
+    const line = lastSpokenLine(msg.lines);
     const zh = line?.zh || msg.content || '';
     const ja = line?.ja || (!line ? msg.japanese : '') || '';
     if (!String(zh).trim() && !String(ja).trim()) continue;

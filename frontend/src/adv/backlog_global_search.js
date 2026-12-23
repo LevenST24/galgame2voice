@@ -6,6 +6,7 @@
  * to render search snippets, session titles, and <mark> highlights.
  */
 import { isStarterGreeting } from '../store.js';
+import { lastSpokenLine } from './actions.js';
 
 export const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
 export const GLOBAL_SEARCH_EMPTY_PROMPT = '输入关键词搜索全部会话记录';
@@ -362,7 +363,7 @@ export function resolveHistoryHitLine(messages, hit = null) {
     const matched = needle
       ? valid.find((l) => String(l.zh || '').includes(needle) || String(l.ja || '').includes(needle))
       : null;
-    const chosen = matched || valid[valid.length - 1];
+    const chosen = matched || lastSpokenLine(valid);
     if (chosen) line = { zh: String(chosen.zh || ''), ja: String(chosen.ja || ''), emotion: chosen.emotion || 'gentle', act: chosen.act || {} };
   }
   if (!line && target) {

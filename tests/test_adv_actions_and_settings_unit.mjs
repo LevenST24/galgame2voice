@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { homeExcerpt, createTitleActions } from '../frontend/src/adv/actions.js';
+import { lastCharacterLine } from '../frontend/src/adv/backlog_global_search.js';
 import { ADV_LABELS, validateAdvField, validateAdvLanguages } from '../frontend/src/adv/settings.js';
 
 describe('adv/actions.js: homeExcerpt', () => {
@@ -39,6 +40,15 @@ describe('adv/actions.js: homeExcerpt', () => {
     assert.equal(res.user, 'hi');
     assert.deepEqual(res.line, line);
     assert.notEqual(res.line, line);
+  });
+
+  it('quotes the last line with words, not a trailing silence', () => {
+    const lines = [{ zh: '电车已经开走了。', ja: '電車、行っちゃったね。' }, { zh: '……', ja: '……' }];
+    const messages = [{ role: 'assistant', id: 'm3', ts: 1, lines }];
+    assert.equal(homeExcerpt(messages).zh, '电车已经开走了。');
+    assert.equal(lastCharacterLine(messages).line.zh, '电车已经开走了。');
+    // A reply that is nothing but silence is still that.
+    assert.equal(homeExcerpt([{ role: 'assistant', lines: [lines[1]] }]).zh, '……');
   });
 
   it('handles ja-only line without falling back to msg.japanese', () => {
