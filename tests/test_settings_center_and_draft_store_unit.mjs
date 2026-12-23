@@ -165,6 +165,7 @@ function createFakeElement(tag = 'div', id = '') {
     getAttribute: (k) => attrs.get(k) ?? null,
     appendChild: (child) => { children.push(child); return child; },
     append: (...nodes) => children.push(...nodes),
+    prepend: (...nodes) => children.unshift(...nodes),
     addEventListener: (type, fn) => {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);

@@ -413,7 +413,7 @@ a.btn { text-decoration: none; }
 :is(#globalModal, #sessionModal) :is(.btn.ghost.danger, #sVoiceDelete):hover:not(:disabled) {
   background: var(--danger-soft); border-color: rgba(255, 155, 155, .55); color: #ffb3b3;
 }
-#globalModal #gResetBtn { border-color: transparent; padding-inline: 6px; }
+#globalModal :is(#gResetBtn, #sReset) { border-color: transparent; padding-inline: 6px; }
 
 /* ============ Toast ============ */
 .toast-root {

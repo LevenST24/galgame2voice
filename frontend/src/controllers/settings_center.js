@@ -19,10 +19,8 @@ export function createSettingsCenter({
   session.querySelector('.modal-head').hidden = true;
   session.querySelector('.modal-foot').hidden = true;
 
-  const sessionActions = document.createElement('div');
-  sessionActions.className = 'settings-page-actions';
-  sessionActions.append(dom.sReset, dom.sSave);
-  footer.appendChild(sessionActions);
+  footer.prepend(dom.sReset);
+  footer.append(dom.sSave);
   const experienceSave = document.createElement('button');
   experienceSave.type = 'button';
   experienceSave.className = 'btn primary';
@@ -58,7 +56,7 @@ export function createSettingsCenter({
     sessionLoadedFor = null;
     switching = false;
   };
-  sessionActions.hidden = experienceSave.hidden = dom.gResetBtn.hidden = dom.gTgSave.hidden = true;
+  dom.sReset.hidden = dom.sSave.hidden = experienceSave.hidden = dom.gResetBtn.hidden = dom.gTgSave.hidden = true;
   onModalChange(() => { if (!visible()) closePage(); });
 
   return {
@@ -71,7 +69,7 @@ export function createSettingsCenter({
       if (page === 'session' && !loadedSession) cancelSession();
       page = name;
       showSession(name === 'session');
-      sessionActions.hidden = name !== 'session';
+      dom.sReset.hidden = dom.sSave.hidden = name !== 'session';
       experienceSave.hidden = name !== 'experience';
       dom.gResetBtn.hidden = name !== 'inference';
       dom.gTgSave.hidden = name !== 'inference';

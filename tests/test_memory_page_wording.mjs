@@ -11,10 +11,11 @@ function slice(startMark, endMark) {
   return html.slice(start, end);
 }
 
-test('memory page intro matches character-wide persona scope from 角色与会话', () => {
+test('memory page persona note matches character-wide persona scope from 角色与会话', () => {
   const memory = slice('id="gp-memory"', 'id="gp-update"');
-  const intro = memory.match(/<div class="settings-intro"><h3>角色与记忆<\/h3><p>([^<]*)<\/p><\/div>/);
-  assert.ok(intro, 'memory page intro paragraph missing');
+  const intro = memory.match(/<p class="modal-note">(人设[^<]*)<\/p>/);
+  assert.ok(intro, 'memory page persona note missing');
+  assert.match(memory, /<h3>长期记忆<\/h3>/, 'the page title must match its tab name');
   const sentence = intro[1];
 
   const session = slice('id="sessionModal"', 'id="tokenModal"');
