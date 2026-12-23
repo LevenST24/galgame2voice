@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import aiosqlite
 
-from galgame2voice.services.chat_pipelines.special_day import day_is_young, month_days
+from galgame2voice.services.chat_pipelines.special_day import day_is_young, fact_text, month_days
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 
 _WEEKDAYS = {name: index for index, name in enumerate("一二三四五六日")} | {"天": 6, "末": 5}
@@ -69,7 +69,7 @@ async def build_due_plan_hint(
     due: list[tuple[int, str]] = []
     for key, value, saved_at in rows:
         said_at = parse_said_at(saved_at)
-        fact = " ".join(f"{key}：{value}".split()).replace("【", "「").replace("】", "」")[:80]
+        fact = fact_text(str(key), str(value))
         said_on = said_at.astimezone(zone).date() if said_at else now.date()
         day = plan_date(fact, said_on)
         # What was said today is still fresh in the chat itself.

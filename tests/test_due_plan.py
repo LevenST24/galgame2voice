@@ -5,8 +5,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from galgame2voice.database.session import get_db
-from galgame2voice.services.chat_pipelines import due_plan
+from galgame2voice.services.chat_pipelines import due_plan, special_day
 from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint, plan_date
+from galgame2voice.services.memory_service import MemoryService
 
 WEDNESDAY = date(2027, 3, 3)
 
@@ -83,3 +84,18 @@ async def test_it_is_brought_up_on_the_day_or_at_the_next_talk(temp_db_path, mon
 ])
 async def test_it_is_left_alone(temp_db_path, monkeypatch, case):
     assert await _hint(temp_db_path, monkeypatch, **case) is None
+
+
+async def test_a_plan_kept_from_a_real_reply_reads_as_the_player_said_it(temp_db_path, monkeypatch):
+    """Notes are stored under keys of their own, which are nothing to show the model."""
+    monkeypatch.setattr(due_plan, "datetime", _Clock)
+    said = "明天下午面试，还有我生日是3月5号"
+    kept = await MemoryService(temp_db_path).save_reply_notes("default_user", 1, {"面试": "明天下午", "生日": "3月5号"}, said)
+    assert len(kept) == 2
+    async with get_db(temp_db_path) as conn:
+        await conn.execute("UPDATE user_memories SET updated_at = '2027-03-04 10:00:00'")
+        plan = await build_due_plan_hint(conn, "s", "default_user", 1, 480)
+        monkeypatch.setattr(special_day, "datetime", _Clock)
+        birthday = await special_day.build_special_day_hint(conn, "s", "default_user", 1, 480)
+    assert "【玩家说过的安排】「面试：今天下午」。" in plan
+    assert "玩家告诉过你的「生日：3月5号」" in birthday
