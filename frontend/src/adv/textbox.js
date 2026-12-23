@@ -98,6 +98,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => void} [opts.onAdvance]
  * @param {(text: string, voice?: null) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
+ * @param {{ has: (line: any) => boolean | null, toggle: (line: any) => void, refresh: () => void }} [opts.star] Keeps the line on screen
  * @param {() => void} [opts.onIdeas] The player wants a few lines to choose from
  * @param {(message: string) => void} [opts.onNotice]
  * @param {() => boolean} [opts.canFollowOn] Whether words sent early still make sense, now that the turn has ended.
@@ -165,6 +166,11 @@ export function createTextbox(container, opts = {}) {
   const recallEl = document.createElement('span');
   recallEl.className = 'adv-name-recall is-hidden';
   namePlateEl.appendChild(recallEl);
+
+  const starEl = document.createElement('button');
+  starEl.type = 'button';
+  starEl.className = 'adv-name-star';
+  namePlateEl.appendChild(starEl);
 
   // 4. Text column
   const textColumnEl = document.createElement('div');
@@ -474,8 +480,25 @@ export function createTextbox(container, opts = {}) {
     setRecall(last?.line, last?.speaker);
   }
 
+  function syncStar() {
+    const starred = opts.star?.has(currentLine) ?? null;
+    starEl.hidden = starred === null || inputHeld || currentSpeaker.mode !== 'character';
+    starEl.textContent = starred ? '★' : '☆';
+    starEl.setAttribute('aria-pressed', String(Boolean(starred)));
+    starEl.title = starred ? '取消收藏这句' : '收藏这句（连同语音）';
+    starEl.setAttribute('aria-label', starEl.title);
+  }
+  listen(starEl, 'click', (e) => {
+    e.stopPropagation();
+    opts.star?.toggle(currentLine);
+    syncStar();
+    // As in the quick menu: after a click, Space and Enter go on with the story.
+    if (e.detail > 0) /** @type {HTMLElement | null} */ (rootEl.closest('.adv-stage'))?.focus?.({ preventScroll: true });
+  });
+
   function updateSpeakerUI() {
     const { mode, name } = inputHeld ? { mode: 'player', name: '' } : currentSpeaker;
+    syncStar();
     recallEl.classList.toggle('is-hidden', mode !== 'player' || !recallEl.textContent);
 
     if (mode === 'narration') {
@@ -694,6 +717,7 @@ export function createTextbox(container, opts = {}) {
   function activate(line, { skipping = false, reducedMotion = false } = {}) {
     currentLine = line;
     if (!inputHeld) setRecall(null);
+    syncStar();
     pageRevealed = false;
     currentPageIndex = 0;
     currentFullPageText = '';
@@ -1101,6 +1125,8 @@ export function createTextbox(container, opts = {}) {
   function setHidden(bool) {
     isHidden = !!bool;
     rootEl.classList.toggle('is-hidden', isHidden);
+    opts.star?.refresh(); // LOG may have been open since.
+    syncStar();
   }
 
   function swapLanguages() {
@@ -1215,6 +1241,7 @@ export function createTextbox(container, opts = {}) {
     clearDemoEnd,
     clearAnnouncement() { liveRegionEl.textContent = ''; },
     setHidden,
+    syncStar,
     swapLanguages,
     reflow,
     refreshSettings() { applyWindowOpacity(); updateSpeakerUI(); },

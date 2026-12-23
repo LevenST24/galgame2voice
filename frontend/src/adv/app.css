@@ -124,7 +124,8 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   color: rgba(255, 255, 255, .85); font-size: max(12px, calc(18*var(--u)));
   display: inline-flex; align-items: center; gap: calc(4*var(--u)); transition: all .15s;
 }
-.adv-log-fav { padding: calc(5*var(--u)) calc(12*var(--u)); }
+.adv-name-star { pointer-events: auto; padding: 8px calc(20*var(--u)); font-size: max(20px, 1em); }
+.adv-name-star[aria-pressed="true"] { color: var(--brand); }
 .adv-log-more-btn { align-self: center; margin-bottom: calc(8*var(--u)); }
 :is(.adv-log-entry-controls button, .adv-log-more-btn, .adv-log-tools button):hover:not(:disabled) {
   border-color: rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .08); color: #fff;
