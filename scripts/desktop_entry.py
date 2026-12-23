@@ -104,14 +104,17 @@ def main() -> int:
             if old and not (root / "data" / "galgame2voice.db").exists():
                 print(
                     f"[无法启动] 新版被解压到了旧版的 Galgame2Voice 文件夹里面（现在这个文件夹是 {root}），"
-                    "所以读不到旧版的聊天记录和设置。请关闭这个窗口，把这个文件夹整个移到旧版文件夹外面（例如桌面），"
-                    "再把旧版文件夹里的 data、audio、characters、backgrounds 文件夹复制进去，然后双击它里面的「启动.bat」。"
+                    "所以读不到旧版的聊天记录和设置。请关闭这个窗口，把这个文件夹整个移到旧版文件夹外面，"
+                    "和旧版文件夹并排放在一起，再双击它里面的「启动.bat」，到时会问你要不要把旧版的数据复制过来。"
                 )
                 return 1
             no_browser = "--no-browser" in sys.argv or os.environ.get("GALGAME_NO_BROWSER", "").lower() in ("1", "true", "yes")
             with single_instance_guard(root, no_browser=no_browser) as acquired:
                 if not acquired:
                     return 0
+                from scripts.old_install import offer_old_install
+                if not offer_old_install(root):
+                    return 1
                 from scripts.run_server import main as run
                 run()
             return 0

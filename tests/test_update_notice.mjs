@@ -92,7 +92,7 @@ test('formatUpdateStatus covers all 5 notice states in Chinese', () => {
     [version('source', { has_update: true, latest_version: '9.9.0' }), { tagText: '发现新版本 v9.9.0', title: '发现新版本 v9.9.0', desc: SOURCE_UPDATE_DESC }],
     [version('portable', { has_update: true, latest_version: '9.9.0' }), {
       tagText: '发现新版本 v9.9.0',
-      desc: '当前版本为 v3.1.2。更新方法：先点「前往下载页」，下载文件名带 windows-x64 的 .zip 新版便携包（不要下 Source code），然后关闭当前程序的启动窗口；把新包解压到一个新文件夹，再把旧文件夹里的 data、audio、characters、backgrounds（以及自己改过的 .env）复制到新版的 Galgame2Voice 文件夹里，然后启动新版。如果新版提示找不到语音引擎，到「设置中心 → 语音服务」重新选择「本机 GPT-SoVITS 引擎文件夹」并保存。',
+      desc: '当前版本为 v3.1.2。更新方法：先点「前往下载页」，下载文件名带 windows-x64 的 .zip 新版便携包（不要下 Source code），然后关闭当前程序的启动窗口；把新包解压到旧文件夹旁边（不要解压到旧文件夹里面），双击新版的「启动.bat」，窗口里会问要不要把旧版的聊天、角色和设置复制过来，按回车就行。如果新版提示找不到语音引擎，到「设置中心 → 语音服务」重新选择「本机 GPT-SoVITS 引擎文件夹」并保存。',
     }],
     [version('source', { latest_version: '3.1.2' }), { tagText: '已是最新', title: '当前已是最新版本', desc: '当前版本 v3.1.2 已是最新正式版（远端最新 v3.1.2）。' }],
     [version('portable', { latest_version: null }), {
@@ -185,7 +185,7 @@ test('update panel shows the local version, then the GitHub Releases result with
     await checkNow({ ...remotePayload, current_branch: 'portable', latest_version: '9.9.0', release_url: `${RELEASES_URL}/tag/v9.9.0`, has_update: true });
     assert.equal(dom.gCurrentBranch.textContent, '便携版');
     assert.match(dom.gUpdateNoticeDesc.textContent, /关闭当前程序/);
-    assert.match(dom.gUpdateNoticeDesc.textContent, /data、audio、characters、backgrounds/);
+    assert.match(dom.gUpdateNoticeDesc.textContent, /解压到旧文件夹旁边.*「启动.bat」.*复制过来/);
     assert.match(dom.gUpdateNoticeDesc.textContent, /本机 GPT-SoVITS 引擎文件夹/);
 
     // 6. A GitHub error keeps the download link usable, and a link outside this repository is ignored.
