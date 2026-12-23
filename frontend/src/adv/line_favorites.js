@@ -81,8 +81,9 @@ function defaultStorage() {
 /**
  * Creates a FIFO-bounded favorite-line key store backed by Storage with safe in-memory fallback.
  * @param {Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>> | null} [storage]
+ * @param {number} [limit]
  */
-export function createLineFavoritesStore(storage = defaultStorage()) {
+export function createLineFavoritesStore(storage = defaultStorage(), limit = MAX_LINE_FAVORITES) {
   /** @type {Set<string>} */
   const items = new Set();
 
@@ -103,7 +104,7 @@ export function createLineFavoritesStore(storage = defaultStorage()) {
         seen.add(key);
         valid.push(key);
       }
-      const kept = valid.length > MAX_LINE_FAVORITES ? valid.slice(valid.length - MAX_LINE_FAVORITES) : valid;
+      const kept = valid.length > limit ? valid.slice(valid.length - limit) : valid;
       for (const key of kept) items.add(key);
     } catch {
       // Ignore corrupt or inaccessible storage; stay operational in memory.
@@ -137,7 +138,7 @@ export function createLineFavoritesStore(storage = defaultStorage()) {
         return false;
       }
       items.add(normalized);
-      while (items.size > MAX_LINE_FAVORITES) {
+      while (items.size > limit) {
         const oldest = items.values().next().value;
         if (oldest !== undefined) items.delete(oldest);
       }
@@ -154,6 +155,9 @@ export function createLineFavoritesStore(storage = defaultStorage()) {
       items.add(to);
       persist();
       return true;
+    },
+    keys() {
+      return [...items];
     },
     count() {
       return items.size;

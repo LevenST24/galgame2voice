@@ -422,6 +422,7 @@ def _scan_models_sync() -> dict[str, Any]:
     excluded_cache_dirs: set[Path] = set()
     for p in (
         settings.audio_dir / "cache",
+        settings.audio_dir / "favorites",
         settings.data_dir / "engine_cache",
         settings.data_dir / "deleted_characters",
         # Backups of overwritten packs; the next overwrite of that pack deletes them.
