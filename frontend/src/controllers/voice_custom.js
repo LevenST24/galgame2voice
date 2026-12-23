@@ -339,11 +339,6 @@ export function createVoiceCustom(shared, catalog) {
       showToast('请先在下拉框中选择要删除的音色', 'error');
       return;
     }
-    const activeSession = getActive();
-    if (catalog.isActiveSwitchInUse(id, activeSession)) {
-      showToast('该音色正在被引擎加载，请先把会话切换到其他音色再删除', 'error');
-      return;
-    }
     const p = catalog.getVoiceProfiles().find((x) => x.id === id);
     if (isBuiltinCharacter(p)) {
       showToast('内置角色不能删除', 'info');
