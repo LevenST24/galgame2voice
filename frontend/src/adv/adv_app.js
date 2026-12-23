@@ -261,7 +261,7 @@ export function mountAdv(dom, deps) {
     ]
     : [
       ['会话', 'sessions', '会话', ''],
-      ['输入', 'input', '输入', ''],
+      ['输入', 'input', '输入', '打字说话 (T)'],
       ['语音开关', 'voice_mode', '语音开关', ''],
       ['停止', 'stop', '停止', ''],
     ];

@@ -48,6 +48,10 @@ test('shortcuts decide: §3.4 table standard keys outside input', () => {
   // Hide window: H
   assert.equal(decide({ type: 'keydown', key: 'h' }, ctx), 'toggle_hide');
   assert.equal(decide({ type: 'keydown', key: 'H' }, ctx), 'toggle_hide');
+  assert.equal(decide({ type: 'keydown', key: 't' }, ctx), 'input');
+  assert.equal(decide({ type: 'keydown', key: 't' }, { ...ctx, hidden: true }), null);
+  assert.equal(decide({ type: 'keydown', key: 't' }, { ...ctx, inInput: true }), null);
+  assert.equal(decide({ type: 'keydown', key: 't', ctrlKey: true }, ctx), null);
 
   // Settings: F8
   assert.equal(decide({ type: 'keydown', key: 'F8' }, ctx), 'settings');
