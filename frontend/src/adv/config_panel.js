@@ -16,6 +16,7 @@ import { ADV_LABELS, validateAdvField, validateAdvLanguages } from './settings.j
 import { pickSettings, validAdvSetting } from '../session_data.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { splitGraphemes } from './graphemes.js';
+import { createVoiceVolume, VOICE_VOLUME } from './voice_volume.js';
 
 export const CONFIG_PANEL_FIELDS = [
   'advPlayerName',
@@ -467,6 +468,22 @@ export function createConfigPanel(container, {
   const rowVoiceMode = makeRow('voiceMode', '自动播放语音（全局）', '开启后角色回复自动播放合成配音', voiceModeBtn, { valSuffix: undefined, hasError: false });
   groupPlay.appendChild(rowVoiceMode);
 
+  // Kept by character in this browser, not in the chat's settings; saved and dropped with the rest of the page.
+  const voiceVolume = createVoiceVolume({ getCharacter: () => getCharacter?.(), getSession: () => getSession?.() });
+  disposers.push(() => voiceVolume.destroy());
+  const volumeInput = doc.createElement('input');
+  volumeInput.type = 'range';
+  volumeInput.id = 'cfg-voiceVolume';
+  volumeInput.className = 'adv-config-slider';
+  volumeInput.min = String(VOICE_VOLUME.min);
+  volumeInput.max = String(VOICE_VOLUME.max);
+  volumeInput.step = String(VOICE_VOLUME.step);
+  controls.voiceVolume = volumeInput;
+  const rowVolume = makeRow('voiceVolume', '角色音量', '只调现在这个角色，100% 是原声。聊过之后，松手会把上一句念给你听', volumeInput, { valSuffix: '%', hasError: false });
+  groupPlay.appendChild(rowVolume);
+  listen(volumeInput, 'input', () => showSliderValue('voiceVolume', volumeInput.value, '%'));
+  listen(volumeInput, 'change', () => { voiceVolume.sample(Number(volumeInput.value)); });
+
   body.appendChild(groupPlay);
 
   // --- Group 4: 高级与外部设定 ---
@@ -789,6 +806,9 @@ export function createConfigPanel(container, {
     showSliderValue('advAutoPerCharMs', values.advAutoPerCharMs, ' ms');
 
     setSwitch(voiceModeBtn, draftVoiceMode);
+    rowVolume.hidden = Boolean(getCharacter?.()?.textOnly);
+    volumeInput.value = String(voiceVolume.get());
+    showSliderValue('voiceVolume', voiceVolume.get(), '%');
 
     startSampleTypewriter(values.advTextIntervalMs);
   }
@@ -858,7 +878,7 @@ export function createConfigPanel(container, {
     if (!embedded) focusFirstControl();
   }
 
-  const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode]);
+  const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode, volumeInput.value]);
 
   // The edits a closing panel would drop, as a function that saves them after all. Null when there are none.
   function unsavedEdits() {
@@ -868,8 +888,10 @@ export function createConfigPanel(container, {
     const patch = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key]));
     const origin = getSession?.();
     const voiceMode = draftVoiceMode !== baselineVoiceMode ? draftVoiceMode : null;
+    const volume = Number(volumeInput.value);
     return async () => {
       if (getSession?.() !== origin) return false;
+      voiceVolume.set(volume);
       if (voiceMode !== null && voiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       try {
         if (Object.keys(patch).length && await saveSettings?.(patch) === false) throw new Error('未能确认设置已保存');
@@ -902,6 +924,7 @@ export function createConfigPanel(container, {
     overlay.hidden = true;
     overlay.setAttribute('hidden', '');
     isOpen = false;
+    voiceVolume.stopSample();
     onClose?.();
 
     if (!embedded && savedFocus?.isConnected && typeof savedFocus.focus === 'function') {
@@ -978,6 +1001,7 @@ export function createConfigPanel(container, {
       // Closing during confirmation must not revert those submitted values.
       baseline = pickSettings(origin?.settings, DEFAULT_SESSION_SETTINGS);
       if (draftVoiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
+      voiceVolume.set(Number(volumeInput.value));
       baselineVoiceMode = Boolean(voiceEnabled?.());
       loadedSnapshot = submitted;
       if (!result || typeof result.then !== 'function') return confirmed(result);
