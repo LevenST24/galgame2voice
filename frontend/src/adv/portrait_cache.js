@@ -2,6 +2,17 @@
 import { normalizePortrait, resolveSpriteState } from '../sprite_state.js';
 import { planLayers } from './sprite.js';
 
+/**
+ * Where the head is in a standing picture that does not say: a character made in the app has only its pictures.
+ * Wide enough for a waist-up picture, narrower as the picture gets taller and the head smaller.
+ * @param {number} [width] @param {number} [height]
+ */
+function guessedFaceRect(width, height) {
+  if (!width || !height) return null;
+  const size = Math.round(Math.min(width * .8, height * .5));
+  return { x: Math.round((width - size) / 2), y: Math.round(height * .05), width: size, height: size };
+}
+
 /** Share the stage's signed manifests with home avatars; refresh stale URLs. */
 export function createPortraitCache(load, now = () => Date.now()) {
   const cache = new Map();
@@ -43,9 +54,10 @@ export function createPortraitCache(load, now = () => Date.now()) {
           .sort((a, b) => a.rank - b.rank)
           .map(item => ({ file: item.file, rect: item.rect, opacity: item.opacity })) };
     }
-    if (!costume?.faceRect) return null;
     const sprite = /** @type {NonNullable<typeof model>} */ (model).sprites?.[frame.state.outfit]?.[frame.state.face];
-    return { rect: costume.faceRect, layers: [{ file: frame.faceUrl, width: sprite?.width, height: sprite?.height }] };
+    const rect = costume?.faceRect || guessedFaceRect(sprite?.width, sprite?.height);
+    if (!rect) return null;
+    return { rect, layers: [{ file: frame.faceUrl, width: sprite?.width, height: sprite?.height }] };
   }
   /**
    * Drop cached manifests after a pack changed on disk: the given ids, or all of them.
