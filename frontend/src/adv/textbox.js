@@ -99,6 +99,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {(text: string, voice?: null) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
  * @param {(message: string) => void} [opts.onNotice]
+ * @param {() => boolean} [opts.canFollowOn] Whether words sent early still make sense, now that the turn has ended.
  * @param {(action: string, data?: any) => void} [opts.onAction]
  * @param {any} [opts.clock]
  * @param {(query: string) => any} [opts.matchMedia]
@@ -373,6 +374,8 @@ export function createTextbox(container, opts = {}) {
   let isHidden = false;
   let canSendInput = false;
   let voicePendingInput = false;
+  // Sent while a reply was still on its way: goes out by itself once it can, unless it is edited first.
+  let queued = false;
   /** @type {'none' | 'wait' | 'interrupt'} */
   let voiceNoteMode = 'none';
   // The player opened the input box over a line still on stage. Lines go on underneath
@@ -535,6 +538,7 @@ export function createTextbox(container, opts = {}) {
   });
 
   listen(textareaEl, 'input', () => {
+    setQueued(false);
     opts.onAction?.('player_edit');
   });
 
@@ -547,14 +551,39 @@ export function createTextbox(container, opts = {}) {
     }
   });
 
+  /** @param {boolean} value */
+  function setQueued(value) {
+    queued = value;
+    sendBtn.classList.toggle('is-queued', value);
+    syncSendButton();
+  }
+
+  function syncSendButton() {
+    sendBtn.disabled = !canSendInput && (queued || !textareaEl.value.trim());
+  }
+
+  // Runs after the turn has settled, so that a failed reply can call it off.
+  function sendQueued() {
+    if (!queued || !canSendInput || isComposing) return;
+    setQueued(false);
+    if (opts.canFollowOn?.() !== false) trySend();
+  }
+
   function trySend() {
-    if (isComposing || justComposed || !canSendInput) return;
+    if (isComposing || justComposed) return;
     const text = textareaEl.value.trim();
     if (!text) return;
+    if (!canSendInput) {
+      if (!queued) opts.onNotice?.('等这条回复写完就自动发出');
+      setQueued(true);
+      return;
+    }
+    setQueued(false);
     if (opts.onSend?.(text) !== true) return;
     clearJustComposed();
     opts.onAction?.('send', text);
     textareaEl.value = '';
+    syncSendButton();
   }
 
   listen(textareaEl, 'keydown', (e) => {
@@ -989,7 +1018,8 @@ export function createTextbox(container, opts = {}) {
     if (options && 'voicePending' in options) {
       voicePendingInput = Boolean(options.voicePending);
     }
-    sendBtn.disabled = !canSendInput;
+    syncSendButton();
+    if (queued && canSendInput) clock.setTimeout(sendQueued, 0);
     silentBtn.disabled = !canSendInput;
     /** @type {'none' | 'wait' | 'interrupt'} */
     const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
@@ -1082,6 +1112,7 @@ export function createTextbox(container, opts = {}) {
   }
 
   function destroy() {
+    queued = false;
     clearError();
     clearDemoEnd();
     for (const off of eventDisposers.splice(0)) off();
@@ -1138,7 +1169,7 @@ export function createTextbox(container, opts = {}) {
     get currentSubText() { return currentSubText; },
     get isHidden() { return isHidden; },
     get draft() { return textareaEl.value; },
-    setDraft(text) { textareaEl.value = text; },
+    setDraft(text) { textareaEl.value = text; setQueued(false); },
     get inputElement() { return textareaEl; },
     get composing() { return isComposing || justComposed; },
     get micButton() { return micBtn; },
