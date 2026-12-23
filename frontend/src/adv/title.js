@@ -569,7 +569,12 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       meta.appendChild(el('b', '', session.title));
       if (session.characterName) meta.appendChild(el('span', 'adv-title-slot-title', session.characterName));
       add(meta, el('span', 'adv-title-slot-line', session.lastLine), el('span', 'adv-title-slot-date', formatHomeTime(session.updatedAt, now())));
-      slot.appendChild(meta); grid.appendChild(slot);
+      const avatar = el('span', 'home-avatar', avatarInitial(session));
+      avatar.setAttribute('aria-hidden', 'true');
+      Object.assign(avatar.style, { position: 'absolute', right: 'calc(20 * var(--u))', bottom: 'calc(20 * var(--u))' });
+      meta.style.paddingRight = 'calc(112 * var(--u))';
+      slot.appendChild(meta); slot.appendChild(avatar); grid.appendChild(slot);
+      updateAvatar(avatar, session);
     }
     if (!sessions.length) grid.appendChild(el('p', '', '还没有会话'));
     const count = Math.max(1, Math.ceil(sessions.length / PAGE_SIZE));
