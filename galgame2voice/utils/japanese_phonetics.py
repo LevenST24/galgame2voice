@@ -42,6 +42,7 @@ from .japanese_tts_readings import (
 
 from galgame2voice.utils.custom_readings import apply_custom_readings
 from galgame2voice.utils.japanese_common_readings import read_common_words
+from galgame2voice.utils.japanese_hanzi import write_japanese_forms
 from galgame2voice.utils.japanese_marks import drop_quote_marks, read_middle_dots, read_wave_dash
 from galgame2voice.utils.japanese_numbers import spell_out_japanese_numbers
 
@@ -350,6 +351,9 @@ def normalize_japanese_for_tts(text: str) -> str:
     s = normalize_japanese_furigana(s)
     # 3. Stage cues & bracket cleaner
     s = clean_japanese_parentheses(s)
+    # Only now: the step above tells a Chinese gloss in brackets by its characters.
+    if not in_chinese:
+        s = write_japanese_forms(s)
     # 4. Canonical name phonetics
     s = normalize_galgame_names_and_readings(s)
     if not in_chinese:
