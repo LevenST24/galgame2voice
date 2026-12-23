@@ -46,6 +46,7 @@ function fixture(t, { saveGate = null, failFirstSave = false, refuseFullWidthCol
   const dom = {
     globalModal: element(),
     gParamSovitsUrl: element(),
+    gVoiceKeep: element(),
     gAudioRetention: element(),
     gPrecision: element('auto'),
     gResetBtn: element(),
@@ -258,4 +259,16 @@ test('the engine folder saves itself after typing or picking one', async () => {
   putGate = null; releasePut(); await Promise.all([dup, pick]);
   assert.deepEqual(puts, ['D:/typed', 'D:/picked', 'D:/unsaved', 'D:/after']);
   directory.dispose();
+});
+
+test('「聊天语音保留多久」 shows the stored period and saves only itself', async (t) => {
+  const s = fixture(t);
+  await loadGlobalConfig();
+  assert.equal(s.dom.gVoiceKeep.value, '7');
+  s.stored.voice_keep_days = 0;
+  await loadGlobalConfig();
+  assert.equal(s.dom.gVoiceKeep.value, '0');
+  await s.edit('gVoiceKeep', '90');
+  await settle();
+  assert.deepEqual(s.writes, [{ voice_keep_days: 90 }]);
 });

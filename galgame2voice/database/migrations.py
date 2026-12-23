@@ -499,7 +499,7 @@ async def run_schema_migrations(
     await _ensure_table_columns(
         conn,
         "settings",
-        [("voice_readings", "TEXT NOT NULL DEFAULT '[]'")],
+        [("voice_readings", "TEXT NOT NULL DEFAULT '[]'"), ("voice_keep_days", "INTEGER NOT NULL DEFAULT 7")],
         column_cache=column_cache,
     )
     # Up to 3.2.11 a Chinese or English reference clip also set the lines' language;

@@ -213,7 +213,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gProviderTest: $('gProviderTest'),
     gProviderActivate: $('gProviderActivate'),
     gPrecision: $('gPrecision'),
-    gAudioRetention: $('gAudioRetention'),
+    gAudioRetention: $('gAudioRetention'), gVoiceKeep: $('gVoiceKeep'),
     gTgSave: $('gTgSave'),
     gTabs: $('gTabs'),
     gDashSovitsBadge: $('gDashSovitsBadge'),
