@@ -190,6 +190,17 @@ async def _init_database_and_characters(settings) -> None:
         logger.debug("Startup character packages sync skipped: %s", exc)
 
 
+async def _load_voice_readings(settings) -> None:
+    """Puts the player's saved word readings into use before the first line is voiced."""
+    from galgame2voice.services.voice_readings import load_voice_readings
+    from galgame2voice.utils.custom_readings import set_custom_readings
+    try:
+        async with get_db(settings.db_path) as conn:
+            set_custom_readings(await load_voice_readings(conn))
+    except Exception as exc:
+        logger.warning("Saved word readings could not be loaded: %s", exc)
+
+
 async def _init_gpt_sovits_client(settings) -> None:
     """Initialize the endpoint and queue warm-up without inventing loaded state."""
     try:
@@ -331,6 +342,7 @@ async def lifespan(app: FastAPI):
     # No import can be running yet, so whatever a crash left behind can go.
     await asyncio.to_thread(sweep_import_leftovers, settings.data_dir, older_than=None)
     await _init_database_and_characters(settings)
+    await _load_voice_readings(settings)
     await _announce_console_token(settings)
     await _init_gpt_sovits_client(settings)
 

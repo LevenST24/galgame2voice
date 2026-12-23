@@ -41,6 +41,7 @@ from galgame2voice.services.character_voice_catalog import (
 )
 from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.routers.line_audio import router as line_audio_router
+from galgame2voice.routers.voice_readings import router as voice_readings_router
 from galgame2voice.utils.logger import describe_database_write_error, sanitize_error_detail
 from galgame2voice.utils.path_guard import (
     discover_gpt_sovits_roots,
@@ -50,6 +51,7 @@ from galgame2voice.utils.path_guard import (
 logger = logging.getLogger("galgame2voice.routers.voice")
 router = APIRouter(prefix="/api/voice", tags=["Voice Profiles & TTS"])
 router.include_router(line_audio_router)
+router.include_router(voice_readings_router)
 
 
 # ============================================================================

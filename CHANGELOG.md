@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- 可以纠正语音里念错的词：在「设置中心 → 语音服务 → 念错的词」里写上你的名字、角色名或地名的正确读音，可以填假名，也可以填日语罗马音（「小雨」填 kosame）。之后生成的语音都按这个读音念，比角色自己标的读音和内置读音优先（`#1768`）。
 
 ## [3.19.0] - 2026-12-23
 ### Added

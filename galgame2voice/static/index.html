@@ -7,8 +7,8 @@
   <title>Gal2Voice · AI 多会话聊天</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%236c7ce0'/%3E%3Cpath d='M16 5l6 8.2c.9 1.2.7 2.6-.3 3.6L16 27l-5.7-10.2c-1-1-1.2-2.4-.3-3.6L16 5z' fill='%23ffffff'/%3E%3C/svg%3E" />
 
-  <script type="module" crossorigin src="/static/assets/index-BCaE-uxV.js"></script>
-  <link rel="stylesheet" crossorigin href="/static/assets/index-ChKPze9Z.css">
+  <script type="module" crossorigin src="/static/assets/index-DU8_ACr4.js"></script>
+  <link rel="stylesheet" crossorigin href="/static/assets/index-Cv94kdL0.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -325,6 +325,14 @@
             <strong>语速与语气跟随当前会话</strong>
             <p>在「角色与会话」中选择自动调节或固定参数。角色和音色也在那里绑定，每段聊天可以使用不同的角色。</p>
           </div>
+
+          <section class="set-card" id="gVoiceReadings">
+          <h4>念错的词</h4>
+          <small>角色把你的名字、角色名或地名念错时，在这里写上正确的读音。读音可以填假名，也可以填日语罗马音，例如「小雨」填 kosame。填好自动保存，之后生成的语音都会这样念；可以到「角色与会话」的试听台里先听一下。</small>
+          <div class="field reading-rows" id="gVoiceReadingRows"></div>
+          <div class="btn-row"><button type="button" class="btn ghost" id="gVoiceReadingAdd">＋ 添加一个词</button></div>
+          <small id="gVoiceReadingStatus" role="status" aria-live="polite"></small>
+          </section>
 
           <section class="set-card">
           <div class="field">
