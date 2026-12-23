@@ -108,6 +108,7 @@
   font-weight: 700;
   letter-spacing: calc(1 * var(--u));
   color: var(--brand);
+  margin-bottom: 8px;
 }
 .adv-bg-section-head { gap: calc(10 * var(--u)); }
 

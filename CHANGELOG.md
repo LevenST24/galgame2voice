@@ -5,6 +5,8 @@ All notable changes to galgame2voice are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- 「对话记录」「会话」「背景」面板打开时，后面的台词和菜单不再透出来；「对话记录」每句旁边的按钮排成一行，平时只显示文字，鼠标移上去才显示边框（`#1779`）。
 
 ## [3.20.0] - 2026-12-23
 ### Added
