@@ -1,11 +1,13 @@
 // @ts-check
 /** Home is a transparent overlay on the active session's real ADV stage. */
+import { GEAR_ICON } from './quick_menu.js';
 import { canReplayLine } from './replay.js';
 import { formatDisplayQuote } from './textbox.js';
 import { splitGraphemes } from './graphemes.js';
 import { isPlaceholderTitle } from '../store.js';
 
 const PAGE_SIZE = 6;
+const TICK_ICON = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const DEMO_SPRITE_URL = '/static/demo/sprites/gentle.webp';
 const DEMO_SHOWCASE_QUOTE = '「初次见面！我是澄川栞，欢迎来到 Galgame2Voice。」';
 export function formatHomeTime(value, now = new Date()) {
@@ -66,7 +68,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   const demoTopBtn = btn('home-demo-btn', '离线体验', () => launchDemo(demoTopBtn), '离线体验演示');
   demoTopBtn.hidden = true;
   tools.appendChild(demoTopBtn);
-  tools.appendChild(btn('home-gear', '⚙', () => { stopListen(); actions.openSettings?.(); }, '设置中心'));
+  const gear = btn('home-gear', '', () => { stopListen(); actions.openSettings?.(); }, '设置中心');
+  gear.innerHTML = GEAR_ICON;
+  tools.appendChild(gear);
   screen.appendChild(top);
   const pane = el('section', 'home-excerpt'); screen.appendChild(pane);
   const showcase = el('aside', 'home-demo-showcase');
@@ -372,7 +376,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       const row = el('div', `home-step${done[i] ? ' is-done' : ''}`);
       const copy = el('div', 'home-step-copy');
       add(copy, el('b', '', label), el('p', '', descriptions[i]));
-      add(row, el('span', 'home-step-mark', done[i] ? '✓' : ''), copy);
+      const mark = el('span', 'home-step-mark');
+      if (done[i]) mark.innerHTML = TICK_ICON;
+      add(row, mark, copy);
       // Stays visible while text only is on, even once the engine is ready: a second click turns voice back on.
       if (i === 1 && (status.engine?.state !== 'ready' || isTextOnly())) row.appendChild(
         btn('home-link home-text-only', isTextOnly() ? '✓ 暂时只用文字' : '暂时只用文字', () => {

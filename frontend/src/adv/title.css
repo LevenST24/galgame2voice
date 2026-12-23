@@ -19,6 +19,7 @@
 .adv-title-screen .home-pill, .adv-title-screen .home-gear, .adv-title-screen .home-demo-btn { display: flex; align-items: center; gap: calc(10 * var(--u)); height: max(32px, calc(44 * var(--u))); padding: 0 calc(16 * var(--u)); border: 1px solid #ffffff47; border-radius: 999px; background: #0c0e188c; font-size: max(12px, calc(22 * var(--u))); white-space: nowrap; }
 .adv-title-screen .home-demo-btn { border-color: rgba(255, 157, 135, .55); color: #ffe5de; }
 .home-demo-btn:hover { border-color: var(--home-accent); background: rgba(255, 157, 135, .18); color: #fff; }
+.home-gear svg, .home-step-mark svg { width: 1em; height: 1em; }
 .adv-title-screen .home-gear { justify-content: center; width: max(32px, calc(44 * var(--u))); padding: 0; font-size: max(16px, calc(29 * var(--u))); }
 .home-dot { width: calc(11 * var(--u)); height: calc(11 * var(--u)); border-radius: 50%; flex: none; background: #ff6b6b; }
 .home-dot.ok { background: #5fe3a1; box-shadow: 0 0 calc(8 * var(--u)) #5fe3a155; }
