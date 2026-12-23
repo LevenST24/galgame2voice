@@ -195,7 +195,7 @@ export function mountAdv(dom, deps) {
       currentLine = line;
       bgController?.applyLineScene(line, options);
       if (line.role === 'user') { // 「重温」 shows the player's own words too
-        textbox.setSpeaker({ name: '', mode: 'player' }); textbox.activate(line, options);
+        textbox.setSpeaker({ name: '', mode: 'player' }); textbox.showPicture(line.picture); textbox.activate(line, options);
         sprite.listen(line.zh, { reducedMotion }); return;
       }
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
@@ -1107,7 +1107,7 @@ export function mountAdv(dom, deps) {
     idleTurn = null; idleErrorShown = false;
     if (!demoMode && !event.retryOf) sprite.listen(event.userMessage?.content, { reducedMotion });
     turnTelemetry.startTurn(clock.now());
-    textbox.releaseInput();
+    textbox.releaseInput(); textbox.showPicture(event.userMessage?.picture);
     if (!event.retryOf) textbox.setDraft('');
     textbox.clearError();
     textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });

@@ -34,7 +34,7 @@ test('the script holds both sides of the chat, opens at the place of that time a
   assert.deepEqual(messages, before);
 });
 
-function mount(t, { playLine } = {}) {
+function mount(t, { playLine, picture } = {}) {
   const doc = fakeDocument();
   const previous = { document: globalThis.document, fetch: globalThis.fetch };
   globalThis.document = doc;
@@ -52,6 +52,7 @@ function mount(t, { playLine } = {}) {
     playLine: (index, chunks) => { played.push(chunks[0].audio_url); return playLine ? playLine() : Promise.resolve('ended'); },
   };
   const session = { id: 's1', title: '海', settings: { advPrimaryLanguage: 'zh', advSubtitleLanguage: 'none', advTextCps: 0 }, messages: chat() };
+  if (picture) session.messages[2].picture = picture;
   const before = structuredClone(session);
   const saved = [], exits = [], restarted = [];
   const handle = startRecall({
@@ -96,6 +97,19 @@ test('it acts the stretch out line by line with the stored voice, and leaves the
   // 记录 goes back to the chat's own record, which is still open underneath.
   env.restarted[0].adv.action('log');
   assert.deepEqual(env.exits, ['exit']);
+});
+
+test('a picture shown back then stands on the stage again until the next thing the player says', async (t) => {
+  const env = mount(t, { picture: 'abc.jpg' });
+  const adv = await env.handle.ready;
+  const card = () => env.root.querySelector('.adv-stage-picture');
+  assert.equal(card()?.querySelector('img').src, '/audio/pictures/abc.jpg');
+  adv.action('advance'); adv.action('advance');
+  assert.ok(card(), 'it stays while the character answers');
+  card().onclick({ stopPropagation() {} });
+  assert.equal(card(), null);
+  adv.textbox.showPicture('abc.jpg'); adv.textbox.showPicture('');
+  assert.equal(card(), null);
 });
 
 test('记录 offers 「重温」 where an exchange begins, and hands over only what was already read', (t) => {
