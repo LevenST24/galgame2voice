@@ -28,6 +28,7 @@ from galgame2voice.adapters.base import (
     stream_request_timeout,
     validate_stream_completion,
 )
+from galgame2voice.services.pictures import read_picture
 from galgame2voice.utils.error_diagnostics import WebpageEndpointError, format_provider_error
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client, is_local_or_lan_url
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -106,6 +107,17 @@ def _failed_test_result(
         diagnostic=diag_guide,
         status_code=status if status is not None else fallback_status,
     )
+
+
+def _message_content(message: ChatMessage) -> str | list[dict[str, Any]]:
+    """The text alone, or the picture followed by the text."""
+    picture = read_picture(message.picture) if message.picture else None
+    if picture is None:
+        return message.content
+    return [
+        {"type": "image_url", "image_url": {"url": f"data:{picture[0]};base64,{picture[1]}"}},
+        {"type": "text", "text": message.content},
+    ]
 
 
 class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
@@ -196,7 +208,7 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
             "messages": [
                 {
                     "role": m.get("role") if isinstance(m, dict) else m.role,
-                    "content": m.get("content") if isinstance(m, dict) else m.content,
+                    "content": m.get("content") if isinstance(m, dict) else _message_content(m),
                 }
                 for m in messages
             ],

@@ -3,6 +3,7 @@
  * textbox.js - ADV message window component and line_player render adapter.
  */
 
+import { createPicturePick, PICTURE_ONLY } from './picture_pick.js';
 import { splitGraphemes, countGraphemes } from './graphemes.js';
 import { paginate as purePaginate, pairSubtitle, pairToFit } from './paginate.js';
 
@@ -96,7 +97,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => any} [opts.getSettings]
  * @param {() => boolean} [opts.isOverlayOpen]
  * @param {() => void} [opts.onAdvance]
- * @param {(text: string, voice?: null) => boolean} [opts.onSend] Return true only after accepting the send.
+ * @param {(text: string, voice?: null, picture?: string) => boolean} [opts.onSend] Return true only after accepting the send.
  * @param {() => void} [opts.onMic]
  * @param {{ has: (line: any) => boolean | null, toggle: (line: any) => void, refresh: () => void }} [opts.star] Keeps the line on screen
  * @param {() => void} [opts.onIdeas] The player wants a few lines to choose from
@@ -302,7 +303,15 @@ export function createTextbox(container, opts = {}) {
   ideasBtn.setAttribute('aria-label', '帮我想几句');
   ideasBtn.innerHTML = '<svg viewBox="0 0 24 24" class="adv-icon"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19a7 7 0 00-4 12.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26A7 7 0 0012 2z" fill="currentColor"/></svg>';
 
+  const picture = createPicturePick({
+    root: rootEl, listen, onNotice: message => opts.onNotice?.(message),
+    isOpen: () => !inputWrapEl.classList.contains('is-hidden') && !isOverlayBlocked(),
+    onChange: () => { setQueued(false); opts.onAction?.('player_edit'); textareaEl.focus?.({ preventScroll: true }); },
+  });
+
   playerControlsEl.appendChild(micBtn);
+  playerControlsEl.appendChild(picture.button);
+  playerControlsEl.appendChild(picture.input);
   playerControlsEl.appendChild(ideasBtn);
   playerControlsEl.appendChild(silentBtn);
   playerControlsEl.appendChild(sendBtn);
@@ -605,6 +614,7 @@ export function createTextbox(container, opts = {}) {
 
   // maxLength makes the browser drop whatever a paste brings past the limit without a word.
   listen(textareaEl, 'paste', (e) => {
+    if (picture.paste(e)) return;
     const pasted = String(e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
     const selected = Math.max(0, (textareaEl.selectionEnd ?? 0) - (textareaEl.selectionStart ?? 0));
     if (textareaEl.value.length - selected + pasted.length > textareaEl.maxLength) {
@@ -620,7 +630,7 @@ export function createTextbox(container, opts = {}) {
   }
 
   function syncSendButton() {
-    sendBtn.disabled = !canSendInput && (queued || !textareaEl.value.trim());
+    sendBtn.disabled = !canSendInput && (queued || !(textareaEl.value.trim() || picture.name));
   }
 
   // Runs after the turn has settled, so that a failed reply can call it off.
@@ -632,15 +642,17 @@ export function createTextbox(container, opts = {}) {
 
   function trySend() {
     if (isComposing || justComposed) return;
-    const text = textareaEl.value.trim();
-    if (!text) return;
+    const text = textareaEl.value.trim() || (picture.name && PICTURE_ONLY);
+    if (picture.loading) opts.onNotice?.('照片还在处理，好了再发送');
+    if (!text || picture.loading) return;
     if (!canSendInput) {
       if (!queued) opts.onNotice?.('等这条回复写完就自动发出');
       setQueued(true);
       return;
     }
     setQueued(false);
-    if (opts.onSend?.(text) !== true) return;
+    if ((picture.name ? opts.onSend?.(text, undefined, picture.name) : opts.onSend?.(text)) !== true) return;
+    picture.clear();
     clearJustComposed();
     opts.onAction?.('send', text);
     textareaEl.value = '';
@@ -1262,6 +1274,7 @@ export function createTextbox(container, opts = {}) {
     get isHidden() { return isHidden; },
     get draft() { return textareaEl.value; },
     setDraft(text) { textareaEl.value = text; setQueued(false); },
+    clearPicture: picture.clear,
     get inputElement() { return textareaEl; },
     get composing() { return isComposing || justComposed; },
     get micButton() { return micBtn; },

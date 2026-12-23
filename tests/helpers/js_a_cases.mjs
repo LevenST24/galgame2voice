@@ -19,8 +19,8 @@ export function conversationHarness({ voiceMode = false, takePendingVoice, fetch
   const conversation = createConversation({
     state, getActive: () => session, getSession: id => id === session.id ? session : null,
     uid: prefix => `${prefix}_${++sequence}`, saveState,
-    addMessage(role, content) {
-      const message = { id: `m_${++sequence}`, role, content, ts: Date.now() };
+    addMessage(role, content, _sessionId, extra) {
+      const message = { id: `m_${++sequence}`, role, content, ts: Date.now(), ...extra };
       session.messages.push(message); session.title = content; saveState(); return message;
     },
     persistSession: async s => persisted.push(s.id), isSessionDeleting: () => deleting,

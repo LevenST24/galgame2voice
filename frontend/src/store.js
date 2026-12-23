@@ -633,12 +633,13 @@ export function autoTitle(session) {
  * @param {ChatMessage['role']} role
  * @param {string} content
  * @param {string | null} [sessionId]
+ * @param {Record<string, any>} [extra]
  * @returns {ChatMessage | null}
  */
-export function addMessage(role, content, sessionId = state.activeId) {
+export function addMessage(role, content, sessionId = state.activeId, extra = {}) {
   const s = getSession(sessionId);
   if (!s) return null;
-  const msg = { id: uid('m'), role, content, ts: now() };
+  const msg = { id: uid('m'), role, content, ts: now(), ...extra };
   s.messages.push(msg);
   s.updatedAt = now();
   autoTitle(s);

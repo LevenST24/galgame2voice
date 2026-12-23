@@ -136,6 +136,15 @@ def choose_context_length(messages: list[dict[str, Any]], info: dict[str, Any], 
     return None if own is not None and int(own.group(1)) >= size else size
 
 
+def _native_message(message: dict[str, Any]) -> dict[str, Any]:
+    """``/api/chat`` takes a message's pictures beside its text."""
+    if not isinstance(message["content"], list):
+        return message
+    text = "".join(part["text"] for part in message["content"] if part["type"] == "text")
+    pictures = [part["image_url"]["url"].partition(",")[2] for part in message["content"] if part["type"] == "image_url"]
+    return {**message, "content": text, "images": pictures}
+
+
 def build_ollama_payload(root: str, openai_payload: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     """Rewrites a chat completions payload for ``/api/chat``."""
     capabilities = info.get("capabilities")
@@ -147,11 +156,12 @@ def build_ollama_payload(root: str, openai_payload: dict[str, Any], info: dict[s
         if openai_payload.get(name) is not None:
             options[option] = openai_payload[name]
     reserve = openai_payload.get("max_tokens") or REPLY_TOKENS + (THINKING_TOKENS if may_think and effort != "none" else 0)
-    num_ctx = choose_context_length(openai_payload["messages"], info, reserve=reserve)
+    messages = [_native_message(message) for message in openai_payload["messages"]]
+    num_ctx = choose_context_length(messages, info, reserve=reserve)
     if num_ctx is not None and (root, openai_payload["model"]) not in _default_context_only:
         options["num_ctx"] = num_ctx
     payload: dict[str, Any] = {
-        "model": openai_payload["model"], "messages": openai_payload["messages"], "stream": True, "options": options,
+        "model": openai_payload["model"], "messages": messages, "stream": True, "options": options,
     }
     # A model that cannot think refuses any level, and an Ollama too old to know "think" ignores false.
     if effort == "none":

@@ -14,6 +14,7 @@ from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.reply_contract import format_lines_turn
+from galgame2voice.services.pictures import PICTURE_ROWS, picture_path
 
 
 class SessionTurn(BaseModel):
@@ -27,6 +28,7 @@ class SessionTurn(BaseModel):
     audio_url: str = Field(default="")
     latency_ms: int = Field(default=0)
     lines: list[dict] | None = None
+    picture: str = Field(default="")
 
 
 def render_system_template(tpl: str, character_name: str) -> str:
@@ -58,6 +60,7 @@ class SessionManager:
         self.system_template = default_system_template or self.DEFAULT_SYSTEM_TEMPLATE
         self._table_name: str | None = None
         self._messages_has_lines: bool | None = None
+        self._messages_has_picture = False
 
     def estimate_tokens(self, text: str) -> int:
         """
@@ -95,6 +98,7 @@ class SessionManager:
                 if self._messages_has_lines is None:
                     cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
                     self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
+                    self._messages_has_picture = any(c[1] == "picture" for c in cols)
 
                 if self._messages_has_lines:
                     await db.execute("""
@@ -138,8 +142,9 @@ class SessionManager:
 
     def _history_query(self) -> str:
         lines_col = "lines_json" if self._messages_has_lines else "NULL as lines_json"
+        picture_col = "picture" if self._messages_has_picture else "'' as picture"
         return f"""
-            SELECT role, content_chinese, content_japanese, '' as raw_content, audio_url, latency_ms, {lines_col}
+            SELECT role, content_chinese, content_japanese, '' as raw_content, audio_url, latency_ms, {lines_col}, {picture_col}
             FROM messages
             WHERE session_id = ?
             ORDER BY id DESC
@@ -156,6 +161,7 @@ class SessionManager:
         if self._messages_has_lines is None:
             cols = await (await db.execute("PRAGMA table_info(messages);")).fetchall()
             self._messages_has_lines = any(c[1] == "lines_json" for c in cols)
+            self._messages_has_picture = any(c[1] == "picture" for c in cols)
         return self._table_name
 
     async def _get_history_on_conn(
@@ -242,7 +248,7 @@ class SessionManager:
 
         messages = [{"role": "system", "content": system_content}]
 
-        for turn in history:
+        for position, turn in enumerate(history):
             # Only user/assistant turns are dialogue. A "system" row can only
             # come from an imported backup file; replaying it would promote
             # untrusted file text to a system-level instruction.
@@ -258,7 +264,13 @@ class SessionManager:
                 )
             else:
                 content = turn.content_chinese or turn.raw_content or ""
-            messages.append({"role": turn.role, "content": content})
+            message = {"role": turn.role, "content": content}
+            if turn.picture:
+                if len(history) - position <= PICTURE_ROWS and picture_path(turn.picture) is not None:
+                    message["picture"] = turn.picture
+                else:
+                    message["content"] = f"（这句话当时附了一张照片）{content}"
+            messages.append(message)
 
         # Append new_user_prompt only if it is not already the last message in history
         if new_user_prompt:
@@ -308,7 +320,7 @@ class SessionManager:
             system_template=custom_system_prompt,
             memory_prompt_block=memory_prompt_block,
         )
-        return [ChatMessage(role=m["role"], content=m["content"]) for m in dict_msgs]
+        return [ChatMessage(role=m["role"], content=m["content"], picture=m.get("picture", "")) for m in dict_msgs]
 
     async def _earlier_chat(
         self, session_id: str, skip: int, character_name: str, conn: aiosqlite.Connection | None

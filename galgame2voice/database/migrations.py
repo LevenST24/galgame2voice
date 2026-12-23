@@ -475,6 +475,7 @@ async def run_schema_migrations(
         [
             ("lines_json", "TEXT DEFAULT NULL"),
             ("reply_to_message_id", "INTEGER DEFAULT NULL"),
+            ("picture", "TEXT NOT NULL DEFAULT ''"),
         ],
         column_cache=column_cache,
     )

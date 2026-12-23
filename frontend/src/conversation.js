@@ -157,9 +157,9 @@ export function createConversation({
   /**
    * @param {string} [rawText]
    * @param {any} [voiceMeta]
-   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null, editOf?: Record<string, any> | null }} [options]
+   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null, editOf?: Record<string, any> | null, picture?: string }} [options]
    */
-  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null, editOf = null } = {}) {
+  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null, editOf = null, picture = '' } = {}) {
     const text = rawText.trim();
     const interruptingTail = isVoiceTailInterruptible();
     // An empty or busy send must not drop a recording already claimed by the previous message.
@@ -223,7 +223,7 @@ export function createConversation({
       saveState();
     } else {
       const prevTitle = session.title;
-      userMessage = addMessage('user', text);
+      userMessage = addMessage('user', text, undefined, picture ? { picture } : undefined);
       // addMessage 已经写过本地。另一网页改过记录时，本页内存是旧的，不能提交整份会话。
       if (session.title !== prevTitle && !storageChangedByAnotherPage()) persistSession(session).catch(() => {});
       if (voiceMeta && userMessage) attachVoice(userMessage, voiceMeta);
@@ -254,7 +254,7 @@ export function createConversation({
     if (!busy || turn !== current) return true;
     const askedId = redoOf ? null : retryOf?.serverQuestionId;
     const startStream = () => streamChat({
-      prompt: text, sessionId: session.id, settings: session.settings,
+      prompt: text, picture: userMessage?.picture, sessionId: session.id, settings: session.settings,
       preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf), redoEdited: Boolean(editOf),
       resend: !redoOf && canReuseServerQuestion(session.messages, retryOf, text),
       interruptVoiceTail: interruptVoiceTailForSession, fetch: fetchRequest,
@@ -600,7 +600,9 @@ export function createConversation({
     // A recording, a failure and the server's id for the question all belong to the old words.
     const { id, role, ts, serverMessageId } = message;
     const reply = getActive().messages.at(-1);
-    const changed = { id, role, ts, content: text.trim(), ...(serverMessageId && reply !== message ? { serverMessageId } : {}) };
+    // A picture the model would not take is left out, so that the words can still be sent.
+    const picture = message.failed?.code === 'PICTURE_UNSUPPORTED' ? '' : message.picture;
+    const changed = { id, role, ts, content: text.trim(), ...(picture ? { picture } : {}), ...(serverMessageId && reply !== message ? { serverMessageId } : {}) };
     return send(text, null, { retryOf: changed, redoOf: reply === message ? null : reply, editOf: message });
   }
 

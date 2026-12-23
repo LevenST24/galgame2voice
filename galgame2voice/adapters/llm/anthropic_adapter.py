@@ -28,6 +28,7 @@ from galgame2voice.adapters.base import (
     stream_request_timeout,
     validate_stream_completion,
 )
+from galgame2voice.services.pictures import read_picture
 from galgame2voice.utils.error_diagnostics import format_provider_error
 from galgame2voice.utils.http_client import create_async_client, get_shared_async_client
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -65,10 +66,14 @@ def _extract_content_text(data: dict[str, Any]) -> str:
     )
 
 
-def _normalize_anthropic_messages(messages: list[ChatMessage]) -> tuple[str, list[dict[str, str]]]:
+def _blocks(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return content if isinstance(content, list) else [{"type": "text", "text": content}]
+
+
+def _normalize_anthropic_messages(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]]]:
     """Separates system prompt and normalizes alternating non-empty user/assistant turns."""
     system_parts: list[str] = []
-    merged_msgs: list[dict[str, str]] = []
+    merged_msgs: list[dict[str, Any]] = []
 
     for m in messages:
         role = m.get("role") if isinstance(m, dict) else m.role
@@ -78,9 +83,17 @@ def _normalize_anthropic_messages(messages: list[ChatMessage]) -> tuple[str, lis
                 system_parts.append(str(raw_content))
             continue
         norm_role = "user" if role == "user" else "assistant"
-        content = str(raw_content or "").strip() or "..."
+        content: str | list[dict[str, Any]] = str(raw_content or "").strip() or "..."
+        picture = None if isinstance(m, dict) or not m.picture else read_picture(m.picture)
+        if picture is not None:
+            source = {"type": "base64", "media_type": picture[0], "data": picture[1]}
+            content = [{"type": "image", "source": source}, *_blocks(content)]
         if merged_msgs and merged_msgs[-1]["role"] == norm_role:
-            merged_msgs[-1]["content"] += "\n\n" + content
+            before = merged_msgs[-1]["content"]
+            if isinstance(before, str) and isinstance(content, str):
+                merged_msgs[-1]["content"] = f"{before}\n\n{content}"
+            else:
+                merged_msgs[-1]["content"] = [*_blocks(before), *_blocks(content)]
         else:
             merged_msgs.append({"role": norm_role, "content": content})
 

@@ -5,6 +5,7 @@
  */
 
 import { makeLineFavoriteKey } from './line_favorites.js';
+import { pictureUrl } from './picture_pick.js';
 
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // A double-click's second hit lands on the button that just became「取消生成」.
@@ -959,6 +960,19 @@ export function renderUserEntry(msg, settings, ctx) {
   contentEl.className = 'adv-log-primary';
   contentEl.textContent = msg.content || '';
   textWrap.appendChild(contentEl);
+  if (msg.picture) {
+    const link = doc.createElement('a');
+    link.href = pictureUrl(msg.picture);
+    link.target = '_blank';
+    const image = doc.createElement('img');
+    image.src = link.href;
+    image.alt = '发出去的照片';
+    image.loading = 'lazy';
+    image.style.cssText = 'display:block;height:120px;max-width:100%;margin-top:8px;border-radius:8px';
+    image.onerror = () => link.remove();
+    link.appendChild(image);
+    textWrap.appendChild(link);
+  }
   const buttons = [createEditButton(msg, contentEl, ctx), createRecallButton(msg, ctx)].filter(Boolean);
   if (buttons.length) {
     const controls = doc.createElement('div');

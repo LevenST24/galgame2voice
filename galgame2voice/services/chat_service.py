@@ -384,6 +384,7 @@ class ChatService:
         character_name: str | None,
         require_existing_session: bool = False,
         resend: bool = False,
+        picture: str = "",
     ) -> tuple[Any, Any, Any | None, str, int | None]:
         """Atomically initializes session, records user message, and resolves voice profile & user identifiers."""
         # The caller holds an immediate transaction, so deletion cannot race this check and insertion.
@@ -397,7 +398,8 @@ class ChatService:
         # 「重新发送」 of that question answers the row instead of adding a copy; a new
         # send with the same text (「继续」) is a new question even after a crash.
         last = await crud.get_recent_messages(conn, session_id, limit=1) if resend else []
-        if last and last[0].role == "user" and last[0].content_chinese == prompt:
+        asked = (last[0].role, last[0].content_chinese, last[0].picture) if last else None
+        if asked == ("user", prompt, picture):
             user_msg = last[0]
         else:
             user_msg = await crud.add_message(conn, MessageCreate(
@@ -407,6 +409,7 @@ class ChatService:
                 content_japanese="",
                 audio_url="",
                 latency_ms=0,
+                picture=picture,
             ))
 
         active_prof = await self._resolve_voice_profile(
@@ -444,6 +447,7 @@ class ChatService:
         redo_edited: bool = False,
         interrupt_voice_tail: bool = False,
         utc_offset_minutes: int | None = None,
+        picture: str = "",
         _require_existing_session: bool = False,
         _on_voice_tail: Callable[[], None] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
@@ -492,6 +496,8 @@ class ChatService:
                         ) = await self._init_turn_session_and_message(
                             conn, session_id, prompt, voice_profile_id, tts_options, character_name,
                             _require_existing_session, resend or replaced is not None,
+                            # A question answered again keeps the picture it was sent with.
+                            replaced.question["picture"] if replaced else picture,
                         )
 
                     (

@@ -65,7 +65,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, redoReplyId = /** @type {number | null} */ (null), redoEdited = false, interruptVoiceTail = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, picture = '', sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, redoReplyId = /** @type {number | null} */ (null), redoEdited = false, interruptVoiceTail = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -232,6 +232,7 @@ export function streamChat({ prompt, sessionId, settings, preset, retryOfMessage
     if (Object.keys(ttsOpts).length) body.tts_options = ttsOpts;
   }
   if (preset) body.preset = preset;
+  if (picture) body.picture = picture;
   // 只有「重新发送」才让服务端回答那条没有回复的提问；同样文字的新消息是新提问。
   if (resend) body.resend = true;
   // 「换个回答」：服务端拿到新回复后才替换这一条，没拿到就放回去。
