@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBacklog } from '../frontend/src/adv/backlog.js';
 import { createLineFavoritesStore } from '../frontend/src/adv/line_favorites.js';
-import { createSavedLines, SAVED_LINES_KNOWN_KEY } from '../frontend/src/adv/saved_lines.js';
+import { createSavedLines, createSavedLinesView, SAVED_LINES_KNOWN_KEY } from '../frontend/src/adv/saved_lines.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 
 const memory = (entries = {}) => {
@@ -139,4 +139,19 @@ test('LOG: an empty collection says how to star, and a failure says why', async 
   await settle();
   h2.tab('favorites'); await settle();
   assert.equal(h2.log.element.querySelector('.adv-log-empty').textContent, '收藏没有打开：连不上');
+});
+
+test('LOG: a line starred while it is still being said shows up in 已收藏 once it is stored', async () => {
+  const s = server(), store = createLineFavoritesStore(memory());
+  const doc = fakeDocument(), listEl = doc.createElement('div'), countEl = doc.createElement('div');
+  const saved = createSavedLines({ store, request: s.request, storage: memory() });
+  const view = createSavedLinesView({ doc, listEl, countEl, saved, getSettings: () => ({}), voiceEnabled: () => true, onOpen() {}, replay: {} });
+  saved.favorites.toggle('loc:s:m:0:x');
+  await view.show('');
+  assert.match(listEl.querySelector('.adv-log-empty').textContent, /等角色把话说完/);
+  saved.favorites.replaceKey('loc:s:m:0:x', 'srv:8:0'); await settle();
+  assert.equal(listEl.querySelector('.adv-log-primary').textContent, '新8');
+  view.hide(); listEl.replaceChildren();
+  saved.favorites.toggle('srv:9:0'); await settle();
+  assert.equal(listEl.children.length, 0, 'a list that is not on screen is left alone');
 });

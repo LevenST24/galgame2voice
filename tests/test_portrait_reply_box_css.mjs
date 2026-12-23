@@ -36,3 +36,10 @@ test('the name, the picked picture and the suggested lines stay clear of the rep
   assert.ok(column + controls + pixels(ROOT, '--pic-y') >= name + 28);
   assert.match(readFileSync(new URL('../frontend/src/adv/picture_pick.js', import.meta.url), 'utf8'), /var\(--pic-y,\s*10px\)/);
 });
+
+test('「全部会话」 lies over the home page\'s top bar, whose buttons would cover 返回', () => {
+  const title = readFileSync(new URL('../frontend/src/adv/title.css', import.meta.url), 'utf8');
+  const phone = title.slice(title.indexOf('@media (orientation: portrait)'));
+  const above = Number(/\.adv-title-load \{[^}]*z-index:\s*(\d+)/.exec(phone)?.[1]);
+  assert.ok(above > Number(/\.home-topbar \{[^}]*z-index:\s*(\d+)/.exec(title)[1]));
+});
