@@ -21,7 +21,8 @@ import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
 import { createTurnTelemetryTracker, formatTurnTimelineEntry } from './turn_telemetry.js';
-import { buildDemoEndActions, buildDemoTools, syncVoiceModeButton } from './shiori_chat.js';
+import { buildDemoEndActions, syncVoiceModeButton } from './shiori_chat.js';
+import { createStageTools } from './stage_tools.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
@@ -251,33 +252,7 @@ export function mountAdv(dom, deps) {
     return true;
   }
   const quickMenu = createQuickMenu(stage.quickmenu, { onAction: action, demoMode: Boolean(demoMode) });
-  const tools = doc.createElement('div'); tools.className = 'adv-app-tools';
-  let voiceModeButton;
-  stage.stage.appendChild(tools);
-  listen(tools, 'click', event => event.stopPropagation());
-  // As in the quick menu: after a mouse click the next Enter or Space should advance, not press 语音开关 again.
-  const focusStageAfterPointer = (event, button) => {
-    if (event?.detail > 0 && doc.activeElement === button) stage.stage.focus?.({ preventScroll: true });
-  };
-  const toolDefs = demoMode ? buildDemoTools(demoMode)
-    : [
-      ['会话', 'sessions', '会话', ''],
-      ['输入', 'input', '输入', '打字说话 (T)'],
-      ['语音开关', 'voice_mode', '语音开关', ''],
-      ['停止', 'stop', '停止', ''],
-    ];
-  for (const [label, name, ariaLabel, title] of toolDefs) {
-    const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
-    button.setAttribute('aria-label', ariaLabel); button.dataset.action = name;
-    if (title) button.title = title;
-    if (name === 'voice_mode') voiceModeButton = button;
-    listen(button, 'click', event => { focusStageAfterPointer(event, button); action(name); }); tools.appendChild(button);
-  }
-  if (!demoMode && deps.onHome) {
-    const button = doc.createElement('button'); button.type = 'button'; button.textContent = '首页';
-    button.dataset.action = 'home'; button.setAttribute('aria-label', '返回首页');
-    listen(button, 'click', () => action('home')); tools.appendChild(button);
-  }
+  const { tools, voiceModeButton } = createStageTools({ doc, stage: stage.stage, action, demoMode, home: Boolean(deps.onHome), listen });
 
   const configPanel = createConfigPanel(deps.readingSettingsContainer || stage.overlay, {
     embedded: Boolean(deps.readingSettingsContainer),
