@@ -6,6 +6,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
 from galgame2voice.services.chat_pipelines.old_chat_lookup import find_exchanges, topic_words
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.pictures import PICTURE_ONLY
 
 RAMEN = ("车站后面新开了一家拉面店，豚骨汤很浓", "那下次带我去呀")
 
@@ -102,3 +103,18 @@ def test_the_best_three_exchanges_are_kept_in_order():
 def test_small_talk_and_grammar_are_not_topics():
     assert topic_words("你今天过得怎么样，我有点累了，想早点休息") == set()
     assert topic_words("Steam 上的星空观测") == {"steam", "星空", "空观", "观测"}
+
+
+async def test_each_picture_shown_without_a_word_is_its_own_match(temp_db_path):
+    async with get_db(temp_db_path) as conn:
+        natsume = await _profile(conn, "夏目")
+        await _chat(
+            conn, "old", natsume, *_filler(20), PICTURE_ONLY, "这只橘猫好胖呀", *_filler(4), PICTURE_ONLY, "又是橘猫，这次在屋顶", *_filler(4),
+            "好看吗", "很适合你",
+        )
+        await conn.execute("UPDATE messages SET picture = 'a.png' WHERE content_chinese IN (?, '好看吗')", (PICTURE_ONLY,))
+        await _chat(conn, "now", natsume, *_filler(12))
+        cats = await _system(temp_db_path, conn, "还记得那只橘猫吗")
+        assert f"玩家：{PICTURE_ONLY}\n夏目：这只橘猫好胖呀" in cats and f"玩家：{PICTURE_ONLY}\n夏目：又是橘猫" in cats
+        # A line sent with a picture is found by asking for the picture.
+        assert "玩家：（这句话当时附了一张照片）好看吗\n夏目：很适合你" in await _system(temp_db_path, conn, "上次那张照片呢")

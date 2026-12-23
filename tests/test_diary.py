@@ -16,6 +16,7 @@ from galgame2voice.services import diary as diary_service
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.diary import build_diary_messages, clean_diary, day_of, parse_reading
+from galgame2voice.services.pictures import PICTURE_ONLY
 
 BEIJING = 480
 
@@ -132,6 +133,17 @@ async def test_an_entry_covers_the_newest_day_of_every_chat_with_the_character(c
     after = (await client.read()).json()
     assert [entry["day"] for entry in after["entries"]] == ["2026-12-22"] and (after["last_day"], after["writable_day"]) == ("2026-12-22", None)
     assert (await client.read(voice_profile_id=client.other)).json()["entries"] == []
+
+
+async def test_a_picture_shown_that_day_is_mentioned(client):
+    await client.say("a", client.shiori, "2026-12-22 10:00:00", "好看吗")
+    await client.say("a", client.shiori, "2026-12-22 10:01:00", PICTURE_ONLY)
+    async with get_db(client.db) as conn:
+        await conn.execute("UPDATE messages SET picture = 'a.png' WHERE role = 'user'")
+        await conn.commit()
+    await client.write()
+    asked = client.model.asked[1].content
+    assert "对方：（这句话当时附了一张照片）好看吗" in asked and f"对方：{PICTURE_ONLY}" in asked
 
 
 async def test_writing_again_replaces_that_day_and_a_new_day_adds_one(client):

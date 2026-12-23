@@ -9,6 +9,7 @@ import aiosqlite
 
 from galgame2voice.services.chat_pipelines.earlier_chat import format_earlier_chat
 from galgame2voice.services.chat_pipelines.story_clock import describe_break, parse_said_at
+from galgame2voice.services.pictures import with_picture_note
 
 # A new chat soon has a story of its own; the old one is only for its opening.
 _OPENING_MESSAGES = 8
@@ -58,7 +59,7 @@ async def build_last_chat_block(
     if last is None:
         return ""
     async with conn.execute(
-        "SELECT role, content_chinese, created_at FROM messages WHERE session_id = ? AND (? IS NULL OR id < ?) "
+        "SELECT role, content_chinese, created_at, picture FROM messages WHERE session_id = ? AND (? IS NULL OR id < ?) "
         "ORDER BY id DESC LIMIT ?",
         (last[0], first_id, first_id, _LAST_ROWS),
     ) as cursor:
@@ -67,4 +68,4 @@ async def build_last_chat_block(
     said_at = parse_said_at(rows[0][2])
     if said_at and utc_offset_minutes is not None:
         ago = describe_break(said_at, datetime.now(timezone(timedelta(minutes=utc_offset_minutes))))
-    return format_earlier_chat(((r[0], r[1]) for r in rows), character_name, estimate_tokens, _header(ago))
+    return format_earlier_chat(((r[0], with_picture_note(r[1] or "", r[3])) for r in rows), character_name, estimate_tokens, _header(ago))

@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -209,3 +210,8 @@ async def test_a_backup_names_the_picture_and_brings_it_back(chat, folder, monke
         assert await restore("s_import_a") == (1, [name, ""])
         (folder / name).unlink()
         assert await restore("s_import_b") == (None, ["", ""])
+
+
+def test_the_page_and_the_server_agree_on_what_a_picture_without_words_says():
+    page = Path(__file__).parents[1] / "frontend/src/adv/picture_pick.js"
+    assert f"PICTURE_ONLY = '{pictures.PICTURE_ONLY}'" in page.read_text(encoding="utf-8")

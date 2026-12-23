@@ -14,6 +14,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
+from galgame2voice.services.pictures import with_picture_note
 from galgame2voice.services.session_manager import render_system_template
 
 IDEAS = 3
@@ -94,7 +95,8 @@ async def think_of_replies(
         adapter, model, *_ = await service._get_active_llm_adapter(conn=conn)
     name = profile.name if profile else "对方"
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), name) if profile else ""
-    messages = build_ideas_messages(name, persona, [(m.role, m.content_chinese or "") for m in recent], avoid)
+    said = [(m.role, with_picture_note(m.content_chinese or "", m.picture)) for m in recent]
+    messages = build_ideas_messages(name, persona, said, avoid)
     pipeline = LlmStreamPipeline(adapter, messages, model, reasoning_effort=configured_reasoning_effort(adapter))
 
     async def answer() -> str:

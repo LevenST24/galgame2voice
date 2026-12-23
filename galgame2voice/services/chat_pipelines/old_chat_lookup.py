@@ -16,6 +16,7 @@ import aiosqlite
 
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.story_clock import describe_break, parse_said_at
+from galgame2voice.services.pictures import PICTURE_ONLY, with_picture_note
 
 _SCANNED_ROWS = 4000
 _EXCHANGES = 3
@@ -66,7 +67,8 @@ def find_exchanges(prompt: str, rows: Sequence[tuple[str, str, str]]) -> list[li
     points_back = bool(_RE_POINTS_BACK.search(prompt))
 
     # By the question's text, so the same words said many times take one place, the latest.
-    exchanges: dict[str, tuple[int, float, int, list[int]]] = {}
+    # Pictures shown without a word all have the same text, but each is a different one.
+    exchanges: dict[str | int, tuple[int, float, int, list[int]]] = {}
     for index, words in enumerate(matched):
         telling = [word for word in words if seen_in[word] <= usual]
         if not telling:
@@ -79,7 +81,8 @@ def find_exchanges(prompt: str, rows: Sequence[tuple[str, str, str]]) -> list[li
             members.append(start + 1)
         together = {word for member in members for word in matched[member] if seen_in[word] <= usual}
         score = sum(math.log(1 + len(rows) / seen_in[word]) for word in together)
-        exchanges[rows[start][2]] = (len(together), score, start, members)
+        said = rows[start][2]
+        exchanges[start if said == PICTURE_ONLY else said] = (len(together), score, start, members)
     best = sorted(exchanges.values(), key=lambda found: found[1:3], reverse=True)[:_EXCHANGES]
     if not points_back:
         # A single shared word is a weak sign: only the best such match, and only when nothing better is there.
@@ -107,7 +110,7 @@ async def build_old_chat_block(
     # Only the same player, on the same channel, with the same character.
     async with conn.execute(
         """
-        SELECT m.session_id, m.role, m.content_chinese, m.created_at FROM messages m
+        SELECT m.session_id, m.role, m.content_chinese, m.created_at, m.picture FROM messages m
         JOIN sessions s ON s.id = m.session_id
         JOIN sessions mine ON mine.id = ?
         WHERE s.user_id = mine.user_id AND s.channel = mine.channel AND (s.voice_profile_id = ? OR s.id = mine.id)
@@ -118,14 +121,14 @@ async def build_old_chat_block(
         """,
         (session_id, profile_id, max(0, shown_rows - 1), _SCANNED_ROWS),
     ) as cursor:
-        found = [tuple(row) for row in await cursor.fetchall()]
+        found = [(row[0], row[1], with_picture_note(row[2] or "", row[4]), row[3]) for row in await cursor.fetchall()]
     names = {"user": "玩家", "assistant": shorten_line(character_name)}
     shown_lines = set(shown_text.splitlines())
-    found = [row for row in found if f"{names[row[1]]}：{shorten_line(row[2] or '')}" not in shown_lines]
+    found = [row for row in found if f"{names[row[1]]}：{shorten_line(row[2])}" not in shown_lines]
     # Chats can overlap in time; keep each one's messages together so a reply stays next to its question.
     found.reverse()
     found.sort(key=lambda row: row[0])
-    exchanges = find_exchanges(user_prompt, [(row[0], row[1], row[2] or "") for row in found])
+    exchanges = find_exchanges(user_prompt, [row[:3] for row in found])
     if not exchanges:
         return ""
     now = None if utc_offset_minutes is None else datetime.now(timezone(timedelta(minutes=utc_offset_minutes)))
@@ -134,6 +137,6 @@ async def build_old_chat_block(
         first = found[members[0]]
         said_at = parse_said_at(first[3])
         ago = describe_break(said_at, now) if said_at and now else ""
-        lines = [f"{names[found[i][1]]}：{shorten_line(found[i][2] or '')}" for i in members]
+        lines = [f"{names[found[i][1]]}：{shorten_line(found[i][2])}" for i in members]
         said.append((str(first[3]), "\n".join([f"（{ago}）" if ago else "（更早的时候）", *lines])))
     return "\n".join([_HEADER, *(text for _, text in sorted(said))])

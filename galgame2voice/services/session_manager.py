@@ -14,7 +14,7 @@ from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.reply_contract import format_lines_turn
-from galgame2voice.services.pictures import PICTURE_ROWS, picture_path
+from galgame2voice.services.pictures import PICTURE_ROWS, picture_path, with_picture_note
 
 
 class SessionTurn(BaseModel):
@@ -269,7 +269,7 @@ class SessionManager:
                 if len(history) - position <= PICTURE_ROWS and picture_path(turn.picture) is not None:
                     message["picture"] = turn.picture
                 else:
-                    message["content"] = f"（这句话当时附了一张照片）{content}"
+                    message["content"] = with_picture_note(content, turn.picture)
             messages.append(message)
 
         # Append new_user_prompt only if it is not already the last message in history

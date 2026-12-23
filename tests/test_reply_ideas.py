@@ -96,6 +96,15 @@ async def test_the_model_sees_the_chat_and_nothing_is_saved(client):
         assert [m.content_chinese for m in await crud.get_recent_messages(conn, "s")] == ["今天好累", "要不要喝杯茶？"]
 
 
+async def test_a_picture_just_shown_is_mentioned(client):
+    async with get_db(client.db) as conn:
+        await crud.get_or_create_session(conn, "s")
+        await crud.add_message(conn, MessageCreate(session_id="s", role="user", content_chinese="好看吗", picture="a.png"))
+        await conn.commit()
+    await client.ask()
+    assert "玩家：（这句话当时附了一张照片）好看吗" in client.model.asked[1].content
+
+
 async def test_a_chat_that_has_not_started_gets_an_opener_and_is_not_created(client):
     assert (await client.ask()).status_code == 200
     assert "还没有开始聊" in client.model.asked[1].content

@@ -6,6 +6,9 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- 给角色看过的照片不会再从她的记忆里漏掉：写日记、回忆上次聊天、翻找以前聊过的事和「帮我想几句」时，都会知道你当时发了照片；只发照片没写字的几次也会分开记住，问起「上次那张照片」能找回来（`#1833`）。
+
 ## [3.23.0] - 2026-12-24
 
 ### Added

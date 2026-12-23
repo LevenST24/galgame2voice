@@ -84,3 +84,12 @@ async def test_a_deleted_chat_is_not_remembered(temp_db_path):
         await conn.commit()
         await crud.delete_session(conn, "last")
         assert LAST_WORDS not in await _system(temp_db_path, conn, "new")
+
+
+async def test_a_picture_shown_at_the_end_of_the_last_chat_is_known(temp_db_path):
+    async with get_db(temp_db_path) as conn:
+        natsume = await _profile(conn, "夏目")
+        await _chat(conn, "last", natsume, "好看吗", "很适合你")
+        await conn.execute("UPDATE messages SET picture = 'a.png' WHERE role = 'user'")
+        await _chat(conn, "new", natsume, "我回来了")
+        assert "玩家：（这句话当时附了一张照片）好看吗\n夏目：很适合你" in await _system(temp_db_path, conn, "new")
