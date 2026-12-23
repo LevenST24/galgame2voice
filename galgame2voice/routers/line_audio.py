@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,6 +24,7 @@ from galgame2voice.services.voice_manager import get_voice_manager
 from galgame2voice.services.voice_resources import InsufficientMemoryError
 from galgame2voice.services.audio_artifacts import REPAIR_AUDIO_PREFIX, discard_repair_audio
 from galgame2voice.services.builtin_characters import is_builtin_profile, is_text_only_profile
+from galgame2voice.services.saved_lines import refresh_saved_voice
 from galgame2voice.utils.async_tasks import cancel_and_drain
 from galgame2voice.services.engine_supervisor import get_engine_supervisor
 from galgame2voice.utils.audio_spec import describe_silent_audio_error
@@ -120,6 +122,15 @@ async def _synthesize_connected(request: Request, service, text, options):
         finally:
             if not returned and synthesis.done() and not synthesis.cancelled() and synthesis.exception() is None:
                 await discard_repair_audio(service.audio_dir, synthesis.result()[1])
+
+
+async def _keep_for_star(db_path, audio_dir, message_id: int, line_index: int) -> None:
+    """The line already has its new voice; a star that cannot take it over must not turn that into a failure."""
+    try:
+        async with get_db(db_path) as conn:
+            await refresh_saved_voice(conn, Path(audio_dir), message_id, line_index)
+    except Exception as exc:
+        logger.warning("Could not update a starred line's voice: %s", type(exc).__name__)
 
 
 @router.post("/regenerate-line", summary="Regenerate one line with an explicitly selected voice")
@@ -253,6 +264,8 @@ async def regenerate_line(req: LineAudioRequest, request: Request, manager: Anno
                                            (json.dumps(lines, ensure_ascii=False), req.message_id, req.session_id))
                     after_commit(conn, mark_published)
         published = True
+        if req.message_id is not None:
+            await _keep_for_star(db_path, service.audio_dir, req.message_id, req.line_index)
         return {"session_id": req.session_id, "message_id": req.message_id, "line_index": req.line_index,
                 "voice_profile_id": req.voice_profile_id, "audio": audio, "persisted": req.message_id is not None}
     except HTTPException:

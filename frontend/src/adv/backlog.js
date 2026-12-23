@@ -17,6 +17,7 @@ import {
 } from './backlog_render.js';
 import { createGlobalSearchController } from './backlog_global_search.js';
 import { exportDialogueScript } from './script_export.js';
+import { createSavedLines, createSavedLinesView } from './saved_lines.js';
 import { isStarterGreeting } from '../store.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -121,7 +122,12 @@ export function createBacklog(container, deps = {}) {
   /** @type {'all' | 'assistant' | 'voiced' | 'favorites'} */
   let logFilter = 'all';
   let globalMode = false;
-  const favorites = deps.favoritesStore || createLineFavoritesStore();
+  // A store of its own (the demo's) stays in the browser; the player's stars live on the server.
+  const saved = deps.favoritesStore ? null : createSavedLines({
+    store: createLineFavoritesStore(undefined, Infinity), onToast: deps.onToast, ...deps.savedLines,
+    onChange: () => listEl.querySelectorAll('.adv-log-fav').forEach(star => star._sync?.()),
+  });
+  const favorites = saved?.favorites || deps.favoritesStore;
 
   let loadingOlder = false;
   /** @type {any} */
@@ -218,7 +224,7 @@ export function createBacklog(container, deps = {}) {
     for (const button of filterButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.logFilter === logFilter));
     }
-    globalBtn.setAttribute('aria-pressed', String(globalMode));
+    globalBtn.setAttribute('aria-pressed', String(globalMode && !inSaved()));
   }
 
   const globalSearch = createGlobalSearchController({
@@ -228,13 +234,27 @@ export function createBacklog(container, deps = {}) {
     searchChatMessages: deps.searchChatMessages || defaultSearchChatMessages,
     getRoleFilter: () => (logFilter === 'assistant' ? 'assistant' : null),
     getPlayerName: () => deps.getSettings?.()?.advPlayerName || '我',
-    onSelectHit: (hit) => {
-      if (state.destroyed) return;
-      handleClose();
-      deps.onJumpSession?.(hit?.session_id, hit);
-    },
+    onSelectHit: jumpTo,
     ...(deps.globalSearchDebounceMs !== undefined ? { debounceMs: deps.globalSearchDebounceMs } : {}),
   });
+
+  function jumpTo(hit) {
+    if (state.destroyed) return;
+    handleClose();
+    deps.onJumpSession?.(hit?.session_id, hit);
+  }
+
+  const savedView = saved && createSavedLinesView({
+    doc, listEl, countEl, saved, getSettings: () => deps.getSettings?.() || {}, voiceEnabled: isVoiceEnabled,
+    replay: { state, stop: stopReplay, audio: deps.audio },
+    onOpen: line => jumpTo({ session_id: line.session_id, message_id: line.message_id, role: 'assistant', snippet: line.zh }),
+  });
+  const inSaved = () => Boolean(savedView) && logFilter === 'favorites';
+
+  /** Fills the list with lines of every chat: the starred ones, or those that match the search. */
+  function showEveryChat() {
+    if (inSaved()) { globalSearch.deactivate(); savedView?.show(searchInput.value); } else { savedView?.hide(); globalSearch.activate(searchInput.value); }
+  }
 
   function registerRenderedEntry(entryEl) {
     if (!entryEl?.classList?.contains('is-assistant')) return;
@@ -277,10 +297,7 @@ export function createBacklog(container, deps = {}) {
 
     const sessionMessages = session?.messages || [];
     const storedMessages = new Set(sessionMessages);
-    const messageIds = new Set();
-    for (const msg of sessionMessages) {
-      messageIds.add(msg?.id);
-    }
+    const messageIds = new Set(sessionMessages.map(msg => msg?.id));
     const messages = sessionMessages.filter(msg => sessionMessages.length === 1 || !isStarterGreeting(msg)); // Not the character's words.
     const live = deps.getLiveMessage?.();
     if (live && !messageIds.has(live.id)) messages.push(live);
@@ -291,11 +308,8 @@ export function createBacklog(container, deps = {}) {
         appendNode(entry);
       }
     }
-    if (fragment) {
-      listEl.replaceChildren(fragment);
-    } else {
-      listEl.replaceChildren(.../** @type {any[]} */ (nodes));
-    }
+    if (fragment) listEl.replaceChildren(fragment);
+    else listEl.replaceChildren(.../** @type {any[]} */ (nodes));
     applyFilter();
     // The list itself stays in place; only a focused entry inside it is gone.
     if (hadFocus && doc.activeElement !== listEl) closeBtn.focus();
@@ -312,10 +326,7 @@ export function createBacklog(container, deps = {}) {
   function applyFilter() {
     if (state.destroyed) return;
     syncFilterButtons();
-    if (globalMode) {
-      globalSearch.runQuery(searchInput.value);
-      return;
-    }
+    if (globalMode) return showEveryChat();
     const active = filtering();
     countEl.hidden = !active;
     if (!active && !filterApplied) return;
@@ -337,14 +348,12 @@ export function createBacklog(container, deps = {}) {
     if (next === globalMode) return;
     globalMode = next;
     if (globalMode) {
-      if (logFilter === 'voiced' || logFilter === 'favorites') {
-        logFilter = 'all';
-      }
+      if (logFilter === 'voiced') logFilter = 'all';
       filterApplied = false;
       syncFilterButtons();
-      globalSearch.activate(searchInput.value);
+      showEveryChat();
     } else {
-      globalSearch.deactivate();
+      globalSearch.deactivate(); savedView?.hide();
       syncFilterButtons();
       renderAll();
       listEl.scrollTop = listEl.scrollHeight;
@@ -357,44 +366,35 @@ export function createBacklog(container, deps = {}) {
     searchInput.value = '';
     logFilter = 'all';
     globalMode = false;
-    globalSearch.deactivate();
+    globalSearch.deactivate(); savedView?.hide();
     syncFilterButtons();
-    if (wasGlobal) {
-      renderAll();
-    } else {
-      applyFilter();
-    }
+    if (wasGlobal) renderAll(); else applyFilter();
   }
 
   searchInput.addEventListener?.('input', () => {
     searchQuery = String(searchInput.value || '').trim().toLocaleLowerCase();
-    if (globalMode) {
-      globalSearch.runQuery(searchInput.value);
-    } else {
-      applyFilter();
-    }
+    applyFilter();
   });
 
   for (const button of filterButtons) {
     button.onclick = event => {
       event.stopPropagation();
       const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites'} */ (button.dataset.logFilter);
+      const wasSaved = inSaved();
       logFilter = nextFilter;
-      if (globalMode && (nextFilter === 'voiced' || nextFilter === 'favorites')) {
-        setGlobalMode(false);
-        return;
-      }
-      applyFilter();
+      const everyChat = inSaved() || (globalMode && !wasSaved && nextFilter !== 'voiced');
+      if (everyChat !== globalMode) setGlobalMode(everyChat); else applyFilter();
     };
   }
 
   globalBtn.onclick = event => {
     event.stopPropagation();
-    setGlobalMode(!globalMode);
+    if (!inSaved()) return setGlobalMode(!globalMode);
+    logFilter = 'all';
+    applyFilter();
   };
 
-  exportScriptBtn.onclick = event => {
-    event.stopPropagation();
+  exportScriptBtn.onclick = event => { event.stopPropagation();
     if (!state.destroyed) exportDialogueScript({ doc, session: deps.getSession?.(), liveMessage: deps.getLiveMessage?.(), settings: deps.getSettings?.() || {}, character: deps.getCharacter?.(), favorites, exportedAt: getNow(), onToast: deps.onToast });
   };
 
@@ -611,11 +611,10 @@ export function createBacklog(container, deps = {}) {
 
   // Initial render
   renderAll();
+  saved?.load().catch(() => {}); // Offline, the browser's own stars still show.
 
   // Mount
-  if (container) {
-    container.appendChild(overlayEl);
-  }
+  if (container) container.appendChild(overlayEl);
 
   // Open at the newest entry
   listEl.scrollTop = listEl.scrollHeight;

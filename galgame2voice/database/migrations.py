@@ -511,6 +511,21 @@ async def run_schema_migrations(
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS deleted_sessions (id TEXT PRIMARY KEY, deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);"
     )
+    # Lines the player starred. Text and voice are copies, so they outlive the chat and the voice cache.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS saved_lines (
+            message_id INTEGER NOT NULL,
+            line_index INTEGER NOT NULL,
+            session_id TEXT NOT NULL,
+            character_name TEXT NOT NULL DEFAULT '',
+            zh TEXT NOT NULL DEFAULT '',
+            ja TEXT NOT NULL DEFAULT '',
+            audio_file TEXT NOT NULL DEFAULT '',
+            said_at TIMESTAMP,
+            saved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (message_id, line_index)
+        );
+    """)
     try:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_reply_to ON messages(session_id, reply_to_message_id);")
     except Exception as exc:

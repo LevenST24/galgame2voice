@@ -285,6 +285,7 @@ export function bindRegenerateControl({
  */
 export function createFavoriteButton(favKey, ctx) {
   const { doc, favorites, state } = ctx;
+  /** @type {any} */
   const favBtn = doc.createElement('button');
   favBtn.type = 'button';
   favBtn.className = 'adv-log-fav';
@@ -296,6 +297,7 @@ export function createFavoriteButton(favKey, ctx) {
     favBtn.setAttribute('aria-label', favBtn.title);
   };
   syncFav();
+  favBtn._sync = syncFav;
   favBtn.onclick = (e) => {
     e.stopPropagation();
     if (state.destroyed) return;
