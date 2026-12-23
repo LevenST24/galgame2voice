@@ -11,7 +11,7 @@
  * - Hold Ctrl -> skip-hold-start / skip-hold-end (Ctrl alone for CTRL_SKIP_DELAY_MS; a Ctrl chord or
  *   Ctrl+wheel, such as browser zoom, cancels it)
  * - F5 -> LOG only when stageFocused; otherwise native reload
- * - Letter shortcuts (A, F, R, H, X) suppressed in input/composing
+ * - Letter shortcuts (A, F, R, H, T, X) suppressed in input/composing
  * - Function keys (F6, F7, F9) suppressed in input
  */
 
@@ -35,7 +35,7 @@ function isInteractive(el) {
 // the window or auto mode, and holding Esc to close the LOG does not then stop the reply.
 const ONCE_PER_PRESS = new Set([
   'toggle_auto', 'toggle_skip', 'toggle_hide', 'unhide', 'swap_languages', 'replay_voice',
-  'log', 'settings', 'close_overlay', 'stop',
+  'log', 'settings', 'close_overlay', 'stop', 'input',
 ]);
 
 /**
@@ -192,6 +192,8 @@ function decideAction(event, context) {
         return 'log';
       case 'h':
         return 'toggle_hide';
+      case 't':
+        return hidden ? null : 'input';
       case 'x':
         if (subtitleNone) return null;
         return 'swap_languages';
