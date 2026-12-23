@@ -24,16 +24,23 @@ _LUNAR = {
     **{day - timedelta(days=1): "除夕" for day in _SPRING_FESTIVAL},
     **{day: "中秋节" for day in _MID_AUTUMN},
 }
+# How a holiday is said when it is a plan's day; the first one found counts.
+_CALLED = {
+    "跨年": (12, 31), "元旦": (1, 1), "情人节": (2, 14), "劳动节": (5, 1), "五一": (5, 1), "儿童节": (6, 1), "国庆": (10, 1),
+    "十一假期": (10, 1), "万圣": (10, 31), "平安夜": (12, 24), "圣诞": (12, 25), "除夕": "除夕", "年三十": "除夕", "春节": "春节",
+    "过年": "春节", "中秋": "中秋节",
+}
 _KEPT_DAYS = ("生日", "纪念日")
-_NUM = r"\d{1,2}|[一二三四五六七八九十]{1,3}"
-_RE_MONTH_DAY = re.compile(rf"(?<!\d)({_NUM})\s*(?:月\s*({_NUM})(?!\d)|[-/.]\s*(\d{{1,2}})(?![\d月/.-]))")
+NUMBER = r"\d{1,2}|[一二三四五六七八九十]{1,3}"
+_RE_MONTH_DAY = re.compile(rf"(?<!\d)({NUMBER})\s*(?:月\s*({NUMBER})(?!\d)|[-/.]\s*(\d{{1,2}})(?![\d月/.-]))")
 _RE_STORE_KEY = re.compile(r"[A-Za-z]+(?:_|$)")
 _DIGITS = {digit: value for value, digit in enumerate("一二三四五六七八九", 1)}
 # After this many of the player's messages in a day the character has had its chance to bring it up.
 _FIRST_MESSAGES = 3
 
 
-def _number(text: str) -> int:
+def day_number(text: str) -> int:
+    """12, 十二 or 二十八 as a number."""
     if text.isdigit():
         return int(text)
     tens, ten, ones = text.rpartition("十")
@@ -48,7 +55,20 @@ def fact_text(key: str, value: str) -> str:
 
 def month_days(text: str) -> list[tuple[int, int]]:
     """Every (month, day) written in ``text``, such as 3月5号, 三月五日 or 3/5; not checked against a calendar."""
-    return [(_number(month), _number(day or marked)) for month, day, marked in _RE_MONTH_DAY.findall(text)]
+    return [(day_number(month), day_number(day or marked)) for month, day, marked in _RE_MONTH_DAY.findall(text)]
+
+
+def holiday_after(text: str, start: date) -> date | None:
+    """The next day of the holiday named in ``text``; None when it names none, or one that has only just passed."""
+    called = next((day for name, day in _CALLED.items() if name in text), None)
+    if called is None:
+        return None
+    if isinstance(called, str):
+        days = sorted(day for day, name in _LUNAR.items() if name == called)
+    else:
+        days = [date(start.year, *called), date(start.year + 1, *called)]
+    coming = next((day for day in days if day >= start), None)
+    return coming if coming and (coming - start).days < 300 else None
 
 
 async def day_is_young(conn: aiosqlite.Connection, session_id: str, now: datetime) -> bool:

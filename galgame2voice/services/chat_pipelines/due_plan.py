@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import calendar
 import re
 from datetime import date, datetime, timedelta, timezone
 
 import aiosqlite
 
-from galgame2voice.services.chat_pipelines.special_day import day_is_young, fact_text, month_days
+from galgame2voice.services.chat_pipelines.special_day import NUMBER, day_is_young, day_number, fact_text, holiday_after, month_days
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 
 _WEEKDAYS = {name: index for index, name in enumerate("一二三四五六日")} | {"天": 6, "末": 5}
@@ -15,9 +16,34 @@ _RE_WEEKDAY = re.compile(r"(?<![一二两三四五六七八九十几\d])(下{0,2
 _DAYS_AHEAD = (("大后天", 3), ("后天", 2), ("明天", 1), ("明晚", 1), ("明早", 1), ("明日", 1))
 # A habit or a day kept every year is no plan, and what is over was never one.
 _NO_PLAN = ("每", "生日", "纪念日", "昨天", "前天", "上周", "上星期", "上礼拜", "上个", "农历", "取消", "不去了")
+# 「25号」, 「下个月3号」; not 3号楼, 10号线 or a number in a longer one.
+_RE_DAY_OF_MONTH = re.compile(rf"(?<![\d月一二三四五六七八九十第])(?:([这本下])个?月的?)?({NUMBER})\s*[号日](?![楼线店院门机码桌房馆球位车厅])")
+_RE_DAYS_LATER = re.compile(rf"(?<![\d一二三四五六七八九十])(两|{NUMBER})(天|个?星期|个?礼拜|周)(?:之?后|以后)")
+_RE_MONTH_END = re.compile("(下)?个?月底")
+_RE_OVER = re.compile("了|完|刚|过(?!年)")
 _LONGEST_AGO = 14
 _AGO = {0: "今天", 1: "昨天", 2: "前天"}
-_RE_RELATIVE_DAY = re.compile(rf"大?后天|明[天日]|明(?=[早晚])|[这本]?个?{_RE_WEEKDAY.pattern}")
+_RE_RELATIVE_DAY = re.compile(rf"大?后天|明[天日]|明(?=[早晚])|[这本]?个?{_RE_WEEKDAY.pattern}|{_RE_DAYS_LATER.pattern}")
+
+
+def _in_month(said_on: date, months: int, day: int | None) -> date | None:
+    """The ``day`` of the month ``months`` after ``said_on``'s, its last day for None; None when it has no such day."""
+    year, month = divmod(said_on.year * 12 + said_on.month - 1 + months, 12)
+    last = calendar.monthrange(year, month + 1)[1]
+    return date(year, month + 1, day or last) if (day or last) <= last else None
+
+
+def _day_without_month(text: str, said_on: date) -> date | None:
+    """「25号」 is the next one to come, unless the text tells of something over."""
+    found = _RE_DAY_OF_MONTH.search(text)
+    if found is None or _RE_OVER.search(text):
+        return None
+    which, day = found[1], day_number(found[2])
+    if not day:
+        return None
+    months = 1 if which == "下" or (not which and day < said_on.day) else 0
+    planned = _in_month(said_on, months, day)
+    return planned if planned and planned >= said_on else None
 
 
 def plan_date(text: str, said_on: date) -> date | None:
@@ -36,9 +62,18 @@ def plan_date(text: str, said_on: date) -> date | None:
             if found >= said_on:
                 # A date most of a year ahead was one that had just passed.
                 return found if (found - said_on).days < 300 else None
+    later = _RE_DAYS_LATER.search(text)
+    if later:
+        return said_on + timedelta(days=(2 if later[1] == "两" else day_number(later[1])) * (1 if later[2] == "天" else 7))
+    planned = _day_without_month(text, said_on)
+    if planned:
+        return planned
+    month_end = _RE_MONTH_END.search(text)
+    if month_end:
+        return _in_month(said_on, 1 if month_end[1] else 0, None)
     weekday = _RE_WEEKDAY.search(text)
     if weekday is None:
-        return None
+        return None if _RE_OVER.search(text) else holiday_after(text, said_on)
     weeks, name = len(weekday[1]), _WEEKDAYS[weekday[2]]
     if weeks:
         return said_on + timedelta(days=7 * weeks + name - said_on.weekday())
