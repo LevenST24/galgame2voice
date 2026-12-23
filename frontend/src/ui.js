@@ -1,4 +1,5 @@
 // @ts-check
+import { isStarterGreeting } from './store.js';
 import { splitGraphemes } from './adv/graphemes.js';
 // Shared session drawer and toast rendering.
 function timeLabel(ts) {
@@ -122,7 +123,7 @@ export function renderSessionList(container, { sessions, activeId, onSelect, onD
     item.tabIndex = 0;
     item.setAttribute('role', 'button');
 
-    const last = s.messages[s.messages.length - 1];
+    const last = s.messages.findLast(message => !isStarterGreeting(message));
     const lastLine = last?.lines?.findLast(item => String(item.zh || item.ja || '').trim());
     const lastText = last && (last.content || lastLine?.zh || lastLine?.ja || last.japanese);
     // Cut by whole characters so an emoji at the 26th place is not split in half.
