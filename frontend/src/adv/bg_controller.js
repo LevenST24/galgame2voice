@@ -110,6 +110,9 @@ export function createBackgroundController({
     onLoadFailed: () => { renewBackgroundsIfExpiring(); },
   });
 
+  // The offline demo keeps its one background; 「重温」 follows the story's places.
+  const fixedScene = Boolean(demoMode && !demoMode.scenes);
+
   const storedBackground = () => {
     const s = getSettings() || {};
     return normalizeBackgroundSelection({
@@ -138,7 +141,7 @@ export function createBackgroundController({
   const shownBackground = (selection) => {
     const work = getCharacter?.()?.work || null;
     const { list } = effectiveLists(work);
-    if (!demoMode && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
+    if (!fixedScene && isAutoBackgroundSelection(selection.id) && activeSceneBackground) {
       const sceneKey = resolveSceneBackgroundKey(activeSceneBackground, {
         list,
         work,
@@ -157,7 +160,7 @@ export function createBackgroundController({
   // Reopening a chat resumes where its story last went: the latest act.scene still installed,
   // which is also the place the server tells the character it is in.
   function restoreStoryScene() {
-    if (demoMode || !backgroundsLoaded || activeSceneBackground) return;
+    if (fixedScene || !backgroundsLoaded || activeSceneBackground) return;
     if (!isAutoBackgroundSelection(storedBackground().id)) return;
     const work = getCharacter?.()?.work || null;
     const { list } = effectiveLists(work);
@@ -181,7 +184,7 @@ export function createBackgroundController({
   }
 
   function applyLineScene(line, { skipping = false } = {}) {
-    if (demoMode) return;
+    if (fixedScene) return;
     const scene = typeof line?.act?.scene === 'string' ? line.act.scene.trim() : '';
     const place = typeof line?.act?.place === 'string' ? line.act.place.trim() : '';
     if (!scene && !place) return;
@@ -285,7 +288,7 @@ export function createBackgroundController({
     backgroundsLoaded = true;
     works = workList;
     const settings = getSettings();
-    if (!demoMode && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
+    if (!fixedScene && pendingSceneBackground && settings && isAutoBackgroundSelection(storedBackground().id)) {
       const work = getCharacter?.()?.work || null;
       const pendingKey = resolveSceneBackgroundKey(pendingSceneBackground, { list: effectiveLists(work).list, work });
       if (pendingKey) activeSceneBackground = pendingKey;
@@ -324,7 +327,7 @@ export function createBackgroundController({
   }
 
   function restoreTurnStartSceneIfDraftReplaced() {
-    if (!demoMode && isAutoBackgroundSelection(storedBackground().id) && activeSceneBackground !== turnStartSceneBackground) {
+    if (!fixedScene && isAutoBackgroundSelection(storedBackground().id) && activeSceneBackground !== turnStartSceneBackground) {
       activeSceneBackground = turnStartSceneBackground;
       pendingSceneBackground = null;
       syncBackground();

@@ -20,7 +20,7 @@ import { createConfigPanel } from './config_panel.js';
 import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
 import { createTurnTelemetryTracker, formatTurnTimelineEntry } from './turn_telemetry.js';
-import { buildDemoEndActions, syncVoiceModeButton } from './shiori_chat.js';
+import { buildDemoEndActions, buildDemoTools, syncVoiceModeButton } from './shiori_chat.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
@@ -194,6 +194,10 @@ export function mountAdv(dom, deps) {
     activate(line, options) {
       currentLine = line;
       bgController?.applyLineScene(line, options);
+      if (line.role === 'user') { // 「重温」 shows the player's own words too
+        textbox.setSpeaker({ name: '', mode: 'player' }); textbox.activate(line, options);
+        sprite.listen(line.zh, { reducedMotion }); return;
+      }
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);
@@ -255,12 +259,7 @@ export function mountAdv(dom, deps) {
   const focusStageAfterPointer = (event, button) => {
     if (event?.detail > 0 && doc.activeElement === button) stage.stage.focus?.({ preventScroll: true });
   };
-  const toolDefs = demoMode
-    ? [
-      ['语音开关', 'voice_mode', '语音开关', ''],
-      ['重播', 'demo_replay', '重播整段演示', '从头重播演示'],
-      ['退出体验', 'demo_exit', '退出体验', '退出体验 (Esc)'],
-    ]
+  const toolDefs = demoMode ? buildDemoTools(demoMode)
     : [
       ['会话', 'sessions', '会话', ''],
       ['输入', 'input', '输入', '打字说话 (T)'],
@@ -466,7 +465,7 @@ export function mountAdv(dom, deps) {
   }
   function preloadNextLine() {
     if (!model || !currentLine) return;
-    const next = turnLines.filter(line => line.index > currentLine.index)
+    const next = turnLines.filter(line => line.index > currentLine.index && line.role !== 'user')
       .sort((a, b) => a.index - b.index)[0];
     if (!next) return;
     const preview = resolveSpriteState(model, resolved, next, { costume: settings.advOutfit || model.defaultCostume, affectionLevel });
@@ -621,7 +620,7 @@ export function mountAdv(dom, deps) {
       onSettings: openErrorSettings,
       onClose: closeLog,
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
-      onForkFromMessage: deps.onForkFromMessage,
+      onForkFromMessage: deps.onForkFromMessage, onRecall: deps.onRecall && (request => deps.onRecall({ ...request, stage: deps })),
       onToast: (message, type) => showToast(message, type || 'info'), ...deps.logOptions,
     });
     backlogRenderKey = computeBacklogRenderKey();
@@ -698,7 +697,7 @@ export function mountAdv(dom, deps) {
         }
         break;
       case 'unhide': unhide(); break;
-      case 'log': openLog(); break;
+      case 'log': (demoMode?.onLog || openLog)(); break;
       case 'background': if (!demoMode) bgController?.openBgPanel(); break;
       case 'sessions': if (!demoMode) openDrawer('sessions'); break;
       case 'close_overlay':

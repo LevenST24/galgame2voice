@@ -421,6 +421,39 @@ function createEditButton(msg, contentEl, { doc, deps, state }) {
 }
 
 /**
+ * 「重温」 where an exchange begins: acts the chat out again from there, on a stage of its own.
+ * @param {any} msg
+ * @param {any} ctx
+ */
+function createRecallButton(msg, { doc, deps, state, isHiddenLine }) {
+  if (!deps.onRecall) return null;
+  /** @returns {any[]} */
+  const stored = () => deps.getSession?.()?.messages || [];
+  const at = stored().indexOf(msg);
+  const answered = msg.role === 'user' ? !msg.failed && stored()[at + 1]?.role === 'assistant' : stored()[at - 1]?.role !== 'user';
+  if (at < 0 || !answered) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'adv-log-fork';
+  button.textContent = '重温';
+  button.title = '从这里开始，把后面的对话在画面上重演一遍';
+  button.setAttribute('aria-label', '从这里开始重温');
+  button.onclick = (/** @type {Event} */ event) => {
+    event.stopPropagation();
+    const from = stored().indexOf(msg);
+    if (state.destroyed || from < 0) return;
+    // Lines the player has not reached yet stay unseen here too.
+    const messages = stored().flatMap(item => {
+      if (!Array.isArray(item.lines) || !item.lines.length) return [item];
+      const lines = item.lines.filter((/** @type {any} */ line) => !isHiddenLine(item, line));
+      return lines.length ? [{ ...item, lines }] : [];
+    });
+    deps.onRecall({ messages, from, trigger: button });
+  };
+  return button;
+}
+
+/**
  * Creates a compact "branch from here" button for a persisted LOG entry.
  * @param {any} msg
  * @param {any} ctx
@@ -590,12 +623,14 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const forkBtn = isLastLine ? createForkButton(msg, ctx) : null;
   const redoBtn = isLastLine ? createRedoButton(msg, ctx) : null;
   const swapBtn = isLastLine ? createSwapButton(msg, ctx) : null;
+  const recallBtn = !Array.isArray(msg.lines) || msg.lines[0] === line ? createRecallButton(msg, ctx) : null;
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
   if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
+  if (recallBtn) rightControls.appendChild(recallBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
     rightControls.appendChild(regenerateBtn);
@@ -809,12 +844,14 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
   const forkBtn = createForkButton(msg, ctx);
   const redoBtn = createRedoButton(msg, ctx);
   const swapBtn = createSwapButton(msg, ctx);
+  const recallBtn = createRecallButton(msg, ctx);
 
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
   if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
+  if (recallBtn) rightControls.appendChild(recallBtn);
   if (hasVoice) {
     rightControls.appendChild(replayBtn);
     rightControls.appendChild(regenerateBtn);
@@ -922,11 +959,11 @@ export function renderUserEntry(msg, settings, ctx) {
   contentEl.className = 'adv-log-primary';
   contentEl.textContent = msg.content || '';
   textWrap.appendChild(contentEl);
-  const editBtn = createEditButton(msg, contentEl, ctx);
-  if (editBtn) {
+  const buttons = [createEditButton(msg, contentEl, ctx), createRecallButton(msg, ctx)].filter(Boolean);
+  if (buttons.length) {
     const controls = doc.createElement('div');
     controls.className = 'adv-log-entry-controls';
-    controls.appendChild(editBtn);
+    controls.append(...buttons);
     header.appendChild(controls);
   }
 

@@ -417,7 +417,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         onHome: () => returnHome(),
         onNewSession: newChat,
         onJumpSession: async (sessionId, hit = null) => Boolean(sessionId && await switchSession(sessionId, { focusInput: false }) !== false && state.activeId === sessionId && (advApp?.showHistoryMessage?.(hit), true)),
-        onForkFromMessage: handleForkSession,
+        onForkFromMessage: handleForkSession, onRecall: request => startDemo.recall(request),
         loadOlderHistory: session => loadOlderSessionHistory(session),
         playUserVoice,
         regenerateLineAudio,
