@@ -137,26 +137,37 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-log-hit-meta { color: var(--text-3); font-size: max(12px, calc(18*var(--u))); }
 .adv-log-hit-title { color: var(--brand); font-size: max(12px, calc(19*var(--u))); margin-bottom: calc(4*var(--u)); }
 .adv-log-hit mark { background: rgba(255, 157, 135, .28); color: #fff; border-radius: 3px; padding: 0 2px; }
+/* Upright phones and narrow half-screen windows: a 16:9 picture would be a strip with 8px lines, so the
+   stage takes the whole window. The character is sized by its height, the lines and menus by its width. */
 @media (orientation: portrait) {
-  .adv-app-tools { top: 4px; left: 8px; gap: 2px; }
-  .adv-app-tools button { padding: 3px 8px; font-size: 12px; }
-  .adv-stage-notice { top: 28px; max-width: calc(100% - 16px); padding: 3px 10px; font-size: 11px; }
-  .adv-choices { bottom: 76px; gap: 3px; }
-  .adv-choice-btn { padding: 4px 10px; font-size: 11.5px; line-height: 1.25; }
-  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-text-column { top: auto; bottom: 24px; left: 24px; width: calc(100% - 48px); }
-  .adv-textbox-root:has(.adv-player-input-wrap:not(.is-hidden)) .adv-name-plate { top: auto; bottom: 58px; left: 24px; height: 14px; font-size: 11px; }
-  .adv-textbox-root:has(.adv-error-wrap:not(.is-hidden), .adv-demo-end:not(.is-hidden)) .adv-text-column { top: auto; bottom: 24px; left: 16px; width: calc(100% - 32px); }
-  .adv-textbox-root:has(.adv-error-wrap:not(.is-hidden)) .adv-name-plate { top: auto; bottom: 72px; left: 16px; height: 14px; font-size: 11px; }
-  .adv-textbox-root:has(.adv-demo-end:not(.is-hidden)) .adv-name-plate { display: none; }
-  .adv-demo-end { gap: 4px; padding: 0; }
-  .adv-demo-end-message { font-size: 12px; }
-  .adv-demo-end-actions { gap: 5px; }
-  .adv-demo-end-btn { padding: 3px 9px; font-size: 11px; }
-  .adv-error-wrap { gap: 6px; padding: 5px 8px; font-size: 11.5px; }
-  .adv-error-btn { padding: 3px 8px; font-size: 11px; }
-  .adv-click-glyph, .adv-voice-display { top: auto; bottom: 24px; }
-  .adv-player-textarea { height: 32px; font-size: 12px; line-height: 20px; padding: 5px 8px; }
-  .adv-player-mic-btn, .adv-player-send-btn { width: 28px; height: 28px; }
+  .adv-stage { --stage-vh: 1vh; width: 100vw; height: 100vh; }
+  @supports (height: 100dvh) { .adv-stage { --stage-vh: 1dvh; height: 100dvh; } }
+  .adv-layer-textbox, .adv-layer-quickmenu, .adv-layer-overlay { --u: min(calc(100vw / 760), .62px); }
+  .adv-layer-sprite, .adv-layer-fx {
+    --u: calc(var(--stage-vh) * 100 / 1250);
+    inset: auto auto 0 calc(50% - var(--sprite-cx, 1100) * var(--u)); width: calc(1920 * var(--u)); height: calc(1080 * var(--u));
+  }
+  .adv-stage .adv-sprite-staging { transform: none !important; }
+  .adv-app-tools { top: 6px; left: 6px; }
+  .adv-app-tools button { padding: 8px 10px; font-size: 14px; }
+  .adv-stage-notice { top: 48px; max-width: calc(100% - 16px); }
+  .adv-choices { bottom: 176px; }
+  .adv-band { height: 250px; }
+  .adv-face-slot { display: none; }
+  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-text-column { top: auto; bottom: 68px; left: 28px; width: calc(100% - 48px); }
+  .adv-text-column::before { left: -14px; }
+  .adv-shell .adv-stage .adv-layer-textbox .adv-textbox-root .adv-name-plate { top: auto; bottom: calc(72px + 136 * var(--u)); left: 28px; width: calc(100% - 48px); }
+  .adv-textbox-root:has(.adv-error-wrap:not(.is-hidden), .adv-demo-end:not(.is-hidden)) .adv-name-plate { display: none; }
+  .adv-error-wrap { flex-wrap: wrap; }
+  .adv-click-glyph { top: auto; bottom: 48px; left: auto; right: 14px; }
+  .adv-voice-display { top: auto; bottom: 46px; left: auto; right: 44px; width: auto; }
+  .adv-voice-label, .adv-voice-progress { font-size: 11px; }
+  .adv-quick-menu-strip { height: 44px; }
+  .adv-quick-menu { height: 40px; padding: 0 4px; opacity: .85; }
+  .adv-qm-track { padding: 0; margin: auto; }
+  .adv-qm-btn { padding: 8px 6px; font-size: 13px; }
+  .adv-qm-status { margin-left: 4px; padding: 0 8px; max-width: 100px; }
+  .adv-qm-btn .adv-qm-icon { display: none; }
   .adv-log-overlay { --u: min(calc(100vw / 760), 1.2px); position: fixed; inset: 0; z-index: 90; padding: 0 14px; }
   .adv-log-header, .adv-log-tools, .adv-log-list { width: 100%; }
   .adv-log-header { padding: 14px 0 10px; }
