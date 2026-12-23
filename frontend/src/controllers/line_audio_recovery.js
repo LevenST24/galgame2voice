@@ -7,6 +7,20 @@ import { resolveTurnReplyIdentity } from './turn_reply_identity.js';
 // Match the chat TTS job budget: model preparation, inference and queue/IO allowance.
 const REPAIR_TIMEOUT_MS = 600000;
 
+/** The player's voice settings, as `/api/voice/regenerate-line` takes them. @param {any} settings @returns {any} */
+export function voiceChoices(settings) {
+  if (settings.aiAdaptiveVoice !== false) return { ai_adaptive_voice: true };
+  return {
+    ai_adaptive_voice: false,
+    options: {
+      speed_factor: settings.ttsSpeed ?? 1,
+      temperature: settings.ttsTemperature ?? 1,
+      top_k: settings.ttsTopK ?? 15,
+      top_p: settings.ttsTopP ?? 1,
+    },
+  };
+}
+
 /**
  * One explicit click sends one synthesis request; never replay a lost POST.
  * @param {object} deps
@@ -108,16 +122,8 @@ export function createLineAudioRecovery({
     const emotion = (isLegacy ? 'neutral' : line.emotion) || 'neutral';
     const body = {
       session_id: session.id, message_id: serverId, line_index: lineIndex, text,
-      voice_profile_id: profileId, emotion, ai_adaptive_voice: settings.aiAdaptiveVoice !== false,
+      voice_profile_id: profileId, emotion, ...voiceChoices(settings),
     };
-    if (settings.aiAdaptiveVoice === false) {
-      body.options = {
-        speed_factor: settings.ttsSpeed ?? 1,
-        temperature: settings.ttsTemperature ?? 1,
-        top_k: settings.ttsTopK ?? 15,
-        top_p: settings.ttsTopP ?? 1,
-      };
-    }
     const validateAudio = (candidateAudio) => {
       const sampleLine = isLegacy
         ? { index: 0, zh: message.content || '', ja: text, emotion: 'neutral', act: {}, audio: candidateAudio }

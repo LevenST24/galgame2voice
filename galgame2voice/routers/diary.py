@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 
 from galgame2voice.routers.chat import get_chat_service
 from galgame2voice.routers.chat_schemas import SESSION_ID_MAX_LENGTH
-from galgame2voice.services.diary import NoDiaryError, NothingToWriteError, delete_diary, list_diary, write_diary
+from galgame2voice.services.diary import (
+    NoDiaryError,
+    NoEntryError,
+    NothingToWriteError,
+    TextOnlyCharacterError,
+    delete_diary,
+    list_diary,
+    read_diary,
+    write_diary,
+)
 from galgame2voice.utils.error_diagnostics import chat_error_payload
 from galgame2voice.utils.logger import sanitize_error_detail
 
@@ -34,27 +43,43 @@ async def get_diary(req: Annotated[DiaryRequest, Query()]) -> dict[str, Any]:
     return await list_diary(get_chat_service(), req.session_id, req.voice_profile_id, req.utc_offset_minutes)
 
 
+def _model_failure(exc: Exception, what: str) -> HTTPException:
+    if isinstance(exc, NoDiaryError):
+        return HTTPException(status.HTTP_502_BAD_GATEWAY, f"这次{what}，再点一次试试。")
+    if isinstance(exc, asyncio.TimeoutError):
+        return HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "模型写得太久了，稍后再试一次。")
+    logger.warning("The model could not work on a diary: %s", sanitize_error_detail(exc))
+    payload = chat_error_payload(exc)
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, f"{what}：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}")
+
+
 @router.post("", summary="Have the character write about the newest day of chatting")
 async def post_diary(req: DiaryRequest) -> dict[str, Any]:
     try:
         return await write_diary(get_chat_service(), req.session_id, req.voice_profile_id, req.utc_offset_minutes)
     except NothingToWriteError:
         raise HTTPException(status.HTTP_409_CONFLICT, "还没有聊过天，先聊几句再来写日记。") from None
-    except NoDiaryError:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "这次没写出来，再点一次试试。") from None
-    except asyncio.TimeoutError:
-        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "模型写得太久了，稍后再试一次。") from None
     except Exception as exc:
-        logger.warning("Could not write a diary entry: %s", sanitize_error_detail(exc))
-        payload = chat_error_payload(exc)
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, f"没能写出来：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}"
-        ) from None
+        raise _model_failure(exc, "没写出来") from None
+
+
+ProfileId = Annotated[int, PathParam(ge=1)]
+Day = Annotated[str, PathParam(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+
+
+@router.post("/{voice_profile_id}/{day}/reading", summary="The Japanese lines with which the character reads an entry aloud")
+async def post_reading(voice_profile_id: ProfileId, day: Day) -> dict[str, Any]:
+    try:
+        return {"lines": await read_diary(get_chat_service(), voice_profile_id, day)}
+    except NoEntryError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "这篇日记已经不在了，请重新打开「日记」。") from None
+    except TextOnlyCharacterError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"「{exc}」没有语音，不能念日记。") from None
+    except Exception as exc:
+        raise _model_failure(exc, "没准备好要念的话") from None
 
 
 @router.delete("/{voice_profile_id}/{day}", summary="Delete a diary entry")
-async def remove_diary(
-    voice_profile_id: Annotated[int, PathParam(ge=1)], day: Annotated[str, PathParam(pattern=r"^\d{4}-\d{2}-\d{2}$")]
-) -> dict[str, str]:
+async def remove_diary(voice_profile_id: ProfileId, day: Day) -> dict[str, str]:
     await delete_diary(get_chat_service().db_path, voice_profile_id, day)
     return {"status": "ok"}

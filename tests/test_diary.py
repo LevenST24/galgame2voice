@@ -12,9 +12,10 @@ from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.routers import diary as diary_router
+from galgame2voice.services import diary as diary_service
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.chat_service import ChatService
-from galgame2voice.services.diary import build_diary_messages, clean_diary, day_of
+from galgame2voice.services.diary import build_diary_messages, clean_diary, day_of, parse_reading
 
 BEIJING = 480
 
@@ -190,3 +191,38 @@ async def test_a_failure_keeps_the_old_entry_and_says_what_to_do(client):
     refused = await client.write()
     assert refused.status_code == 502 and "密钥" in refused.json()["detail"] and "sk-secret" not in refused.text
     assert len((await client.read()).json()["entries"]) == 1
+
+
+def test_only_japanese_lines_are_read_aloud():
+    answer = "```\nshy|今日は、少し寒かったね。\n【happy】｜またね。\nweird|いい日だった。\n你今天很累。\nおやすみ。\n```"
+    assert parse_reading(answer) == [
+        {"emotion": "shy", "ja": "今日は、少し寒かったね。"}, {"emotion": "happy", "ja": "またね。"},
+        {"emotion": "gentle", "ja": "いい日だった。"}, {"emotion": "gentle", "ja": "おやすみ。"},
+    ]
+
+
+async def test_an_entry_is_put_into_japanese_once_and_again_after_a_rewrite(client):
+    await client.say("a", client.shiori, "2026-12-21 10:00:00", "在吗")
+    await client.write()
+    where = f"/api/diary/{client.shiori}/2026-12-21/reading"
+    client.model.answer = "shy|疲れてたね。"
+    first = await client.post(where)
+    assert (first.status_code, first.json()) == (200, {"lines": [{"emotion": "shy", "ja": "疲れてたね。"}]})
+    assert "你说今天很累。" in client.model.asked[1].content and "栞的人设" in client.model.asked[1].content
+    client.model.answer = RuntimeError("must not be asked again")
+    assert (await client.post(where)).json() == first.json()
+
+    client.model.answer = "重写的一篇。"
+    await client.write()
+    failed = await client.post(where)
+    assert (failed.status_code, failed.json()["detail"]) == (502, "这次没准备好要念的话，再点一次试试。")
+    assert (await client.post(f"/api/diary/{client.shiori}/2020-01-01/reading")).status_code == 404
+
+
+async def test_a_character_without_a_voice_says_so_before_asking_the_model(client, monkeypatch):
+    await client.say("a", client.shiori, "2026-12-21 10:00:00", "在吗")
+    await client.write()
+    monkeypatch.setattr(diary_service, "is_text_only_profile", lambda _profile: True)
+    client.model.asked = []
+    answer = await client.post(f"/api/diary/{client.shiori}/2026-12-21/reading")
+    assert (answer.status_code, answer.json()["detail"], client.model.asked) == (409, "「栞」没有语音，不能念日记。", [])
