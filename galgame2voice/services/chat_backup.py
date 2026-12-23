@@ -24,6 +24,7 @@ from galgame2voice.services.character_identity import (
     identity_key,
     resolve_profile_for_query,
 )
+from galgame2voice.services.diary import MAX_BACKUP_ENTRIES, list_backup_entries, restore_backup_entry
 from galgame2voice.services.saved_lines import list_star_marks
 
 MAX_SESSIONS = 10000
@@ -232,7 +233,7 @@ def validate_companion_payload_bounds(companion: dict[str, Any] | None) -> int:
         raise ValueError("备份中的记忆与好感数据格式无效，当前记录未修改。") from exc
     if len(encoded) > MAX_COMPANION_TEXT:
         raise ValueError("备份中的记忆与好感数据过大，请拆分后导入，当前记录未修改。")
-    if not memories and not affection and len(encoded) <= _COMPANION_WRAPPER_OVERHEAD:
+    if not memories and not affection and not companion.get("diary") and len(encoded) <= _COMPANION_WRAPPER_OVERHEAD:
         return 0
     return len(encoded)
 
@@ -349,11 +350,22 @@ async def _export_companion_snapshot(
         entries_size += entry_cost
         affection.append(aff_entry)
 
+    diary: list[dict[str, str]] = []
+    for diary_entry in await list_backup_entries(conn):
+        entry_cost = len(json.dumps(diary_entry, ensure_ascii=False)) + 2
+        if entries_size + entry_cost > entry_budget:
+            truncated = True
+            break
+        entries_size += entry_cost
+        diary.append(diary_entry)
+
     companion: dict[str, Any] = {
         "version": 1,
         "memories": memories,
         "affection": affection,
     }
+    if diary:
+        companion["diary"] = diary
     if truncated:
         companion["truncated"] = True
     return companion
@@ -365,7 +377,7 @@ async def restore_companion_backup(
     *,
     profile_rows: Sequence[Any] | None = None,
 ) -> dict[str, int]:
-    """Restores portable companion memories and affection into an active DB transaction.
+    """Restores portable companion memories, affection and diaries into an active DB transaction.
 
     Resolves characters by exact trimmed profile name, then normalized ``identity_key``,
     then character pack alias fallback. Missing or ambiguous characters and malformed
@@ -765,12 +777,23 @@ async def restore_companion_backup(
                 (nick_val, existing_row["id"]),
             )
 
-    return {
+    restored_diary = 0
+    raw_diary = companion.get("diary")
+    for entry in raw_diary[:MAX_BACKUP_ENTRIES] if isinstance(raw_diary, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("character_name"), str):
+            character_id = await _resolve_char_id(entry["character_name"]) or 0
+            if character_id > 0:
+                restored_diary += await restore_backup_entry(conn, character_id, entry)
+
+    result = {
         "restored_memories": len(restored_memory_keys),
         "skipped_memories": skipped_memories,
         "restored_affection": len(restored_affection_keys),
         "skipped_affection": skipped_affection,
     }
+    if restored_diary:
+        result["restored_diary"] = restored_diary
+    return result
 
 
 async def export_chat_backup() -> dict[str, Any]:

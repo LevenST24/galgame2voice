@@ -29,6 +29,9 @@ _MAX_LINE_CHARS = 160
 _MAX_PERSONA_CHARS = 1500
 _TIMEOUT_S = 80.0
 _DEFAULT_PLAYER_NAMES = {"", "我", "玩家"}
+# Years of daily entries for several characters.
+MAX_BACKUP_ENTRIES = 5000
+_RE_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _RE_FENCE = re.compile(r"^\s*```.*$", re.M)
 _RE_DATE_LINE = re.compile(r"^[\s#*【\[]*(?:日记|\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[-/.]\d{1,2})[^。！？…，]{0,20}$")
 
@@ -191,3 +194,30 @@ async def delete_diary(db_path: Any, voice_profile_id: int, day: str) -> None:
     async with get_db(db_path) as conn:
         await conn.execute("DELETE FROM diary_entries WHERE voice_profile_id = ? AND day = ?", (voice_profile_id, day))
         await conn.commit()
+
+
+async def list_backup_entries(conn: aiosqlite.Connection) -> list[dict[str, str]]:
+    """Every entry for a chat backup, newest first. Ids differ between installations, so characters go by name."""
+    async with conn.execute(
+        "SELECT vp.name AS character_name, d.day, d.text, d.written_at FROM diary_entries d "
+        "JOIN voice_profiles vp ON vp.id = d.voice_profile_id WHERE TRIM(vp.name) != '' "
+        "ORDER BY d.day DESC, d.voice_profile_id LIMIT ?",
+        (MAX_BACKUP_ENTRIES,),
+    ) as cursor:
+        return [{"character_name": row[0].strip(), "day": row[1], "text": row[2], "written_at": str(row[3])}
+                for row in await cursor.fetchall()]
+
+
+async def restore_backup_entry(conn: aiosqlite.Connection, voice_profile_id: int, entry: dict[str, Any]) -> int:
+    """Puts one entry back, returning 1; a day that already has an entry here keeps it."""
+    name, day, text, written_at = (entry.get(key) for key in ("character_name", "day", "text", "written_at"))
+    if not isinstance(day, str) or not _RE_DAY.fullmatch(day) or not isinstance(text, str) or not text.strip():
+        return 0
+    moment = parse_said_at(written_at) if isinstance(written_at, str) else None
+    cursor = await conn.execute(
+        "INSERT INTO diary_entries (voice_profile_id, day, character_name, text, written_at) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(voice_profile_id, day) DO NOTHING",
+        (voice_profile_id, day, name, text.strip()[:MAX_DIARY_CHARS],
+         (moment or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    return max(0, cursor.rowcount)
