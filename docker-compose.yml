@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: galgame2voice:3.20.0
+    image: galgame2voice:3.21.0
     container_name: galgame2voice
     restart: unless-stopped
     ports:
