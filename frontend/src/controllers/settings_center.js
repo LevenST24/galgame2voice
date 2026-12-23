@@ -2,6 +2,8 @@
 // One dialog owns navigation, focus, and exit; existing editors retain their
 // validation and persistence. Switching pages discards experience previews only.
 import { openModal, closeModal, onModalChange } from '../settings_ui.js';
+import { showToast } from '../ui.js';
+import { unsavedPersona } from './voice_settings.js';
 
 export function createSettingsCenter({
   dom, openCenter, getExperience, getSession, loadSession, cancelSession, ensureSessionVoiceSelect,
@@ -47,9 +49,41 @@ export function createSettingsCenter({
     session.hidden = !on;
     session.classList.toggle('hidden', !on);
   };
+  const closeExperience = () => {
+    const saveDropped = getExperience()?.close({ revert: true });
+    if (typeof saveDropped !== 'function') return;
+    showToast('刚才改的「聊天体验」没有保存。', 'info', {
+      actionLabel: '保存',
+      onAction: async () => {
+        const saved = await saveDropped();
+        if (saved) showToast('设置已保存。', 'success');
+        else if (saved === false) showToast('已经换到别的聊天，刚才的修改没有保存。', 'info');
+      },
+    });
+  };
+  const offerPersona = () => {
+    // A save still running reports its own result.
+    const draft = sessionLoadedFor === null || dom.sSave.disabled ? null : unsavedPersona();
+    if (!draft) return;
+    const sessionId = sessionLoadedFor;
+    showToast('刚才改的人设没有保存。', 'info', {
+      actionLabel: '继续编辑',
+      onAction: () => {
+        if (getSession()?.id !== sessionId) {
+          showToast('已经换到别的聊天，刚才改的人设没有保存。', 'info');
+          return;
+        }
+        // The editor still holds the draft unless it was loaded again in the meantime.
+        if (page !== 'session') sessionLoadedFor = sessionId;
+        openCenter('session');
+        if (dom.sVoice.value === draft.voice) dom.sSystem.value = draft.text;
+      },
+    });
+  };
   const closePage = () => {
     switching = true;
-    getExperience()?.close({ revert: true });
+    closeExperience();
+    offerPersona();
     cancelSession();
     showSession(false);
     page = null;
@@ -63,7 +97,7 @@ export function createSettingsCenter({
     select(name) {
       if (page === name) return;
       switching = true;
-      getExperience()?.close({ revert: true });
+      closeExperience();
       // A direct character entry has already started loading its voice list.
       // Cancel only the page being left, never the incoming editor's own read.
       if (page === 'session' && !loadedSession) cancelSession();

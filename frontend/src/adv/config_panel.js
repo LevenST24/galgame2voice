@@ -91,6 +91,7 @@ export function createConfigPanel(container, {
   let savedFocus = null;
   let baseline = { ...DEFAULT_SESSION_SETTINGS };
   let baselineVoiceMode = true;
+  let loadedSnapshot = '';
   let draftVoiceMode = true;
   let sampleTimer = null;
   let saving = null;
@@ -848,6 +849,7 @@ export function createConfigPanel(container, {
 
     clearAllErrors();
     load(baseline);
+    loadedSnapshot = snapshot();
 
     overlay.hidden = false;
     overlay.removeAttribute('hidden');
@@ -856,8 +858,33 @@ export function createConfigPanel(container, {
     if (!embedded) focusFirstControl();
   }
 
+  const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode]);
+
+  // The edits a closing panel would drop, as a function that saves them after all. Null when there are none.
+  function unsavedEdits() {
+    if (saving || snapshot() === loadedSnapshot) return null;
+    let values;
+    try { values = read(); } catch { return null; }
+    const patch = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key]));
+    const origin = getSession?.();
+    const voiceMode = draftVoiceMode !== baselineVoiceMode ? draftVoiceMode : null;
+    return async () => {
+      if (getSession?.() !== origin) return false;
+      if (voiceMode !== null && voiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
+      try {
+        if (Object.keys(patch).length && await saveSettings?.(patch) === false) throw new Error('未能确认设置已保存');
+        return true;
+      } catch (error) {
+        onSaveError?.(error, origin);
+        return null;
+      }
+    };
+  }
+
+  /** @returns {(() => Promise<boolean | null>) | null} saves the dropped edits; resolves false in another chat, null on failure */
   function close({ revert = false } = {}) {
-    if (!isOpen) return;
+    if (!isOpen) return null;
+    const dropped = revert ? unsavedEdits() : null;
     editorRevision++;
 
     if (sampleTimer !== null) {
@@ -880,6 +907,7 @@ export function createConfigPanel(container, {
     if (!embedded && savedFocus?.isConnected && typeof savedFocus.focus === 'function') {
       savedFocus.focus();
     }
+    return dropped;
   }
 
   function save() {
@@ -922,7 +950,6 @@ export function createConfigPanel(container, {
     const origin = getSession?.();
     const revision = editorRevision;
     const ownsEditor = () => isOpen && revision === editorRevision && getSession?.() === origin;
-    const snapshot = () => JSON.stringify([CONFIG_PANEL_FIELDS.map(key => controls[key].value), draftVoiceMode]);
     const submitted = snapshot();
     const status = (message, info = false) => {
       globalError.hidden = false;
@@ -952,6 +979,7 @@ export function createConfigPanel(container, {
       baseline = pickSettings(origin?.settings, DEFAULT_SESSION_SETTINGS);
       if (draftVoiceMode !== Boolean(voiceEnabled?.())) toggleVoice?.();
       baselineVoiceMode = Boolean(voiceEnabled?.());
+      loadedSnapshot = submitted;
       if (!result || typeof result.then !== 'function') return confirmed(result);
       btnSave.disabled = true;
       btnSave.textContent = '正在保存…';
