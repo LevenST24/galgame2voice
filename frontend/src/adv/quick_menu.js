@@ -105,7 +105,7 @@ export function createQuickMenu(container, { onAction, demoMode = false } = {}) 
   const btnVoice = makeButton({ id: 'voice', action: 'replay_voice', label: '重播', title: '语音重播 (F9)', isToggle: false, iconSvg: icons.voice });
   const btnHide = makeButton({ id: 'hide', action: 'hide', label: '隐藏', title: '隐藏窗口 (H / 右键)', isToggle: false, iconSvg: icons.hide });
   const btnConfig = makeButton({ id: 'config', action: 'config', label: '设置', title: '设置中心 (F8)', isToggle: false, iconSvg: icons.config });
-  const btnBackground = makeButton({ id: 'background', action: 'background', label: '背景', title: '舞台背景与时间', isToggle: false, iconSvg: icons.background });
+  const btnBackground = makeButton({ id: 'background', action: 'background', label: '背景', title: '舞台背景、时间与音乐', isToggle: false, iconSvg: icons.background });
 
   // Model status indicator point
   const statusBtn = document.createElement('button');
