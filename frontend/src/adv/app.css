@@ -62,6 +62,10 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-drawer > button { align-self: flex-end; flex: none; padding: 7px 16px; border: 1px solid rgba(255, 255, 255, .22); color: var(--text-2); }
 .adv-drawer .sidebar { visibility: visible; position: static; width: 100%; height: auto; flex: 1; min-height: 0; overflow-y: auto; }
 
+/* A panel over the stage reads badly with the line and the menus showing through it. */
+.adv-stage :is(.adv-layer-textbox, .adv-layer-quickmenu, .adv-app-tools) { transition: opacity .15s; }
+.adv-stage:has(.adv-drawer, .adv-log-overlay, .adv-bg-overlay) :is(.adv-layer-textbox, .adv-layer-quickmenu, .adv-app-tools) { opacity: 0; }
+
 /* Dedicated ADV LOG Overlay: a script, not a stack of cards */
 .adv-log-overlay {
   inset: 0; display: flex; flex-direction: column; align-items: center; z-index: 60;
@@ -95,14 +99,14 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   scrollbar-color: rgba(255, 255, 255, .18) transparent;
 }
 .adv-log-entry {
-  display: grid; grid-template-columns: calc(230*var(--u)) minmax(0, 1fr); column-gap: calc(40*var(--u));
+  display: grid; grid-template-columns: max(calc(330*var(--u)), 210px) minmax(0, 1fr); column-gap: calc(40*var(--u));
   flex: none; padding: calc(26*var(--u)) 0;
 }
 .adv-log-entry + .adv-log-entry { border-top: 1px solid rgba(255, 255, 255, .07); }
 .adv-log-entry-header { grid-column: 1; display: flex; flex-direction: column; align-items: flex-end; gap: calc(12*var(--u)); text-align: right; }
 .adv-log-speaker { color: var(--brand); font-size: max(13px, calc(22*var(--u))); font-weight: 700; letter-spacing: calc(2*var(--u)); }
 .adv-log-entry.is-user .adv-log-speaker { color: var(--text-3); }
-.adv-log-entry-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; align-items: center; gap: calc(8*var(--u)); }
+.adv-log-entry-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: calc(2*var(--u)); margin-right: calc(-12*var(--u)); }
 .adv-log-text-wrap { grid-column: 2; min-width: 0; }
 .adv-log-edit textarea { width: 100%; height: auto; font-size: max(16px, calc(24*var(--u))); line-height: 1.5; }
 .adv-log-primary { color: #fff; font-family: var(--night-serif); font-size: max(16px, calc(31*var(--u))); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
@@ -118,7 +122,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 :is(.adv-log-entry-controls button, .adv-log-more-btn, .adv-log-tools button):hover:not(:disabled) {
   border-color: rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .08); color: #fff;
 }
-.adv-log-regenerate-btn { border-color: transparent; color: var(--text-3); }
+.adv-log-entry-controls button { padding-inline: calc(12*var(--u)); border-color: transparent; color: rgba(255, 255, 255, .66); }
 :is(.adv-log-replay-btn, .adv-log-user-recording-btn).is-playing,
 .adv-log-tools button[aria-pressed="true"],
 .adv-log-fav[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); background: rgba(255, 157, 135, .1); }
