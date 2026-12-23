@@ -46,6 +46,17 @@ def test_a_line_said_twice_stays_only_where_it_was_said_last():
     assert _said(without_repeats(history)) == [["早。"], ["嗯。"], [line[0]]]
 
 
+def test_nearly_the_same_line_in_three_replies_stays_only_where_it_was_said_last():
+    ways = ["今天也辛苦了，要好好休息哦。", "今天也辛苦了，记得好好休息哦。", "今天也辛苦啦，要好好休息呀！"]
+    history = [_reply((f"第{'一二三'[i]}件事。", "はい。"), (way, "おつかれさま。")) for i, way in enumerate(ways)]
+    assert _said(without_repeats(history)) == [["第一件事。"], ["第二件事。"], ["第三件事。", ways[2]]]
+    back = [*history, _reply(("嗯。", "うん。"), (ways[0], "おつかれさま。"))]
+    assert _said(without_repeats(back))[2:] == [["第三件事。"], ["嗯。", ways[0]]], "the newest stays although it was said before"
+    # Twice may be a changed plan, which has to stay as it was told.
+    plans = [_reply(("明天早上八点见吧。", "八時ね。")), _reply(("明天早上九点见吧。", "九時ね。"))]
+    assert without_repeats(plans) == plans
+
+
 def test_old_replies_and_unreadable_ones_are_not_touched():
     old = [_reply(("呵呵，早。", "ふふ、おはよう。"))] * 3
     fresh = [_reply((f"第{i}件事说完了", f"{i}つ目の話はおしまい")) for i in range(5)]
