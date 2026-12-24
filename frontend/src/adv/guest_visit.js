@@ -66,7 +66,7 @@ export function createGuestVisit({ overlay, getSession, listCharacters, save, se
     /** The button for it; none when there is nobody else to ask. */
     tools() {
       const guest = here();
-      if (guest) return [{ label: `让${guest.name}先走`, run: () => change(null, `${guest.name.trim()}先走了`) }];
+      if (guest) return [{ label: '听你们聊', run: () => { overlay.clear(); send('【我先不说话，听你们聊】'); } }, { label: `让${guest.name}先走`, run: () => change(null, `${guest.name.trim()}先走了`) }];
       const everyone = others();
       return everyone.length ? [{ label: everyone.length === 1 ? `请${everyone[0].name}来` : '请人来', run: () => ask() }] : [];
     },
