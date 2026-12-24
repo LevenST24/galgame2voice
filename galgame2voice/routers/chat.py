@@ -21,7 +21,7 @@ from galgame2voice.services.builtin_characters import (
 )
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
-from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_replies
+from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_ideas
 from galgame2voice.services.chat_pipelines.reply_redo import swap_reply
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
@@ -492,15 +492,26 @@ async def swap_chat_reply(session_id: str, req: ReplySwapRequest) -> dict[str, A
 @router.post("/api/chat/sessions/{session_id}/reply-ideas", summary="Suggest lines the player could say next")
 async def suggest_replies(session_id: str, req: ReplyIdeasRequest) -> dict[str, Any]:
     """「帮我想几句」. Nothing is saved, and the chat may not have started yet."""
+    return await _suggest(session_id, req, "这次没想出合适的话，再点一次试试。")
+
+
+@router.post("/api/chat/sessions/{session_id}/opening-ideas", summary="Suggest situations that suit the character")
+async def suggest_openings(session_id: str, req: ReplyIdeasRequest) -> dict[str, Any]:
+    """「设个开场 → 按角色想几个」. Nothing is saved."""
+    return await _suggest(session_id, req, "这次没想出合适的情景，再点一次试试。", for_opening=True)
+
+
+async def _suggest(session_id: str, req: ReplyIdeasRequest, nothing: str, *, for_opening: bool = False) -> dict[str, Any]:
     clean_id = _validate_non_empty_session_id(session_id)
     try:
-        ideas = await think_of_replies(get_chat_service(), clean_id, req.voice_profile_id, req.avoid)
+        ideas = await think_of_ideas(
+            get_chat_service(), clean_id, req.voice_profile_id, req.avoid, for_opening=for_opening)
     except NoIdeasError:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "这次没想出合适的话，再点一次试试。") from None
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, nothing) from None
     except asyncio.TimeoutError:
         raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "模型想得太久了，稍后再试一次。") from None
     except Exception as exc:
-        logger.warning("Could not suggest replies for session %s: %s", clean_id, sanitize_error_detail(exc))
+        logger.warning("Could not think of ideas for session %s: %s", clean_id, sanitize_error_detail(exc))
         payload = chat_error_payload(exc)
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"没能想出来：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}"

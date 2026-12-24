@@ -47,7 +47,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   text-align: left; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
   transition: border-color .15s, background-color .15s;
 }
-.adv-choice-tools { display: flex; justify-content: center; gap: calc(12*var(--u)); }
+.adv-choice-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(12*var(--u)); }
 .adv-choice-tools button {
   padding: max(6px, calc(8*var(--u))) calc(24*var(--u)); border-radius: 999px;
   background: rgba(12, 14, 24, .7); color: #fff; font-size: max(13px, calc(21*var(--u)));

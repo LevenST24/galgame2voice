@@ -178,7 +178,7 @@ class ReplySwapRequest(BaseModel):
 
 
 class ReplyIdeasRequest(BaseModel):
-    """「帮我想几句」: who the chat is with, and the lines already offered that the player does not want."""
+    """「帮我想几句」: who the chat is with, and what was already offered that the player does not want."""
 
     voice_profile_id: int | None = Field(default=None, ge=1)
     avoid: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=12)
