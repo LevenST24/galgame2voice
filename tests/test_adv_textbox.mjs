@@ -244,6 +244,19 @@ test('the input box shows the line it answers, but not one still waiting for its
   }
 });
 
+test('a chat nobody has spoken in offers to let the character begin', () => {
+  let opener = '菲莉';
+  const h = box({ getOpener: () => opener }), offer = h.q('.adv-name-opener'), offered = () => !h.hidden('.adv-name-opener');
+  h.tb.enterInput({ canSend: true });
+  assert.deepEqual([offer.textContent, offered()], ['让菲莉先开口', true]);
+  offer.click(); h.tb.setCanSend(false); offer.click();
+  assert.deepEqual(h.sent, ['……'], 'once, not while a reply is on its way');
+  h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
+  assert.equal(offered(), false);
+  opener = ''; h.tb.enterInput({ canSend: true });
+  assert.equal(offered(), false, 'the player has spoken');
+});
+
 const key = (name, extra = {}) => ({ type: 'keydown', key: name, ...extra });
 const click = { type: 'click', button: 0 }, rightClick = { type: 'contextmenu' };
 const wheelUp = { type: 'wheel', deltaY: -100 };
