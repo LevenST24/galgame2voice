@@ -362,13 +362,15 @@ test('the text-only choice on the first-use page can be undone, also once the en
 test('first use sends a user with no characters to import one, and offers a choice once one is installed', async t => {
   const status = { modelLoaded: true, hasModel: false, model: { state: 'error', label: '未配置对话模型' }, engine: { state: 'unavailable' } };
   const session = snapshot('a'); session.settings.voiceProfileId = null;
-  const characters = [];
-  const h = await fixture(t, { status, sessions: [session], actions: { listCharacters: () => characters } });
+  const characters = []; let made = 0;
+  const h = await fixture(t, { status, sessions: [session], actions: { listCharacters: () => characters, makeCharacter: () => { made += 1; } } });
   const row = () => textTree(h.ui.element.querySelectorAll('.home-step')[2]);
   const button = () => textTree(h.ui.element.querySelectorAll('.home-step-button')[2]);
   assert.match(row(), /选一个角色（可选）/);
   assert.match(row(), /还没有角色.*之后再/); assert.equal(button(), '去导入');
+  h.q('.home-make-character').click(); assert.equal(made, 1);
   characters.push({ id: 7, name: '角色甲' }); h.notify(); await microtasks();
+  assert.equal(h.q('.home-make-character'), null);
   assert.match(row(), /选一个角色（可选）/);
   assert.match(row(), /从已安装的角色里挑一位.*之后再/); assert.equal(button(), '选择');
 });

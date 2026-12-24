@@ -167,7 +167,8 @@ test('formatCharacterOptionLabel and syncVoiceModeButton distinguish unweighted 
 
   syncVoiceModeButton(btn, { voiceOn: true, textOnly: true, isBuiltin: false });
   assert.equal(btn.disabled, true);
-  assert.equal(btn.textContent, '文字角色（未配置权重）');
+  assert.equal(btn.textContent, '文字角色');
+  assert.match(btn.title, /未配置/, 'the reason is in the tooltip');
 });
 
 test('角色音色 notice shows only when an unweighted character pack is selected', async (t) => {
