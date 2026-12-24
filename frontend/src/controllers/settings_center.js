@@ -3,6 +3,7 @@
 // validation and persistence. Switching pages discards experience previews only.
 import { openModal, closeModal, onModalChange } from '../settings_ui.js';
 import { showToast } from '../ui.js';
+import { createSettingsSearch } from './settings_search.js';
 import { unsavedPersona, unsavedProfileFields } from './voice_settings.js';
 
 export function createSettingsCenter({
@@ -20,6 +21,8 @@ export function createSettingsCenter({
   for (const attribute of ['role', 'aria-modal', 'aria-label']) oldDialog.removeAttribute(attribute);
   session.querySelector('.modal-head').hidden = true;
   session.querySelector('.modal-foot').hidden = true;
+
+  createSettingsSearch(root);
 
   footer.prepend(dom.sReset);
   footer.append(dom.sSave);
