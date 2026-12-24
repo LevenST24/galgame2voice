@@ -228,7 +228,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     gDashHardwareVal: $('gDashHardwareVal'),
     gDashUptimeVal: $('gDashUptimeVal'),
     gDashPerfSummary: $('g-dash-perf-summary'),
-    gDashCacheVal: $('gDashCacheVal'),
+    gDashCacheVal: $('gDashCacheVal'), gDashChatCount: $('gDashChatCount'), gDashChatSpeed: $('gDashChatSpeed'), gDashChatTokens: $('gDashChatTokens'),
     gBtnClearCache: $('gBtnClearCache'),
     gBtnRefreshStatus: $('gBtnRefreshStatus'),
     gParamSovitsUrl: $('gParamSovitsUrl'),

@@ -74,6 +74,7 @@ function defaultRoutes(server) {
     'GET /api/system/engine-status': () => server.engine,
     'GET /api/system/status': () => server.status,
     'GET /api/cache/stats': () => server.cache,
+    'GET /api/metrics/chat': () => server.chats || { replies_30_days: 0 },
     'POST /api/system/restart_sovits': body => {
       if (body.precision) server.config.inference_precision = body.precision;
       server.engine = READY;

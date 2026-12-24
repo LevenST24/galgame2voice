@@ -6,6 +6,21 @@ import { onModalChange } from '../settings_ui.js';
 
 export const UNCONFIRMED_RESTART_MESSAGE = '重启请求结果未确认；当前引擎已在线。计算方式以「启动计算方式」显示的状态为准。';
 
+/** @param {number} count */
+const roughly = count => (count < 1000 ? '不到 1000' : count < 10000 ? `约 ${Math.round(count / 1000) * 1000}` : `约 ${Number((count / 10000).toFixed(count < 100000 ? 1 : 0))} 万`);
+
+/** The texts of the 「最近的聊天」 card. @param {any} data */
+export function describeChats(data) {
+  if (!data.replies_30_days) return { count: '近 30 天还没有聊过', speed: '', tokens: '近 30 天用量：-' };
+  const seconds = (/** @type {number | null} */ ms) => ms && `${(ms / 1000).toFixed(1)} 秒`;
+  const text = seconds(data.first_text_ms), voice = seconds(data.first_voice_ms);
+  return {
+    count: `今天 ${data.replies_today} 回 · 近 30 天 ${data.replies_30_days} 回`,
+    speed: [text && `发出后一般 ${text}开始回复`, voice && `${voice}出声`].filter(Boolean).join('，'),
+    tokens: `近 30 天用量：${roughly(data.tokens_30_days)} token`,
+  };
+}
+
 class TelemetrySettingsController {
   constructor(dom = {}, coordinator = {}) {
     this.dom = dom || {};
@@ -341,6 +356,13 @@ class TelemetrySettingsController {
           this.dom.gDashCacheVal.textContent = `${data.total_entries || 0} 个文件 · ${(data.total_size_mb || 0).toFixed(1)} MB`;
         }
       });
+      const chatRead = requestJson(`/api/metrics/chat?utc_offset_minutes=${0 - new Date().getTimezoneOffset()}`, options, { timeoutMs: 15000 }).catch(() => null).then((data) => {
+        if (!current() || !data || !this.dom.gDashChatCount) return;
+        const { count, speed, tokens } = describeChats(data);
+        this.dom.gDashChatCount.textContent = count;
+        this.dom.gDashChatSpeed.textContent = speed;
+        this.dom.gDashChatTokens.textContent = tokens;
+      });
       const engineRead = requestJson('/api/system/engine-status', options, { timeoutMs: 10000 }).catch(() => null).then((data) => {
         engineRes = data;
         const isRestarting = this.coordinator.isRestarting ? this.coordinator.isRestarting() : false;
@@ -349,7 +371,7 @@ class TelemetrySettingsController {
         }
       });
 
-      await Promise.all([statusRead, cacheRead, engineRead]);
+      await Promise.all([statusRead, cacheRead, chatRead, engineRead]);
       const isRestarting = this.coordinator.isRestarting ? this.coordinator.isRestarting() : false;
       if (current() && !isRestarting) {
         if (engineRes?.state) {
