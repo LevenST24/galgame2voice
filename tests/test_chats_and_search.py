@@ -11,6 +11,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.models import MessageCreate, VoiceProfileCreate
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.main import create_app
+from galgame2voice.services import save_slots
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.tts_service import TtsService
 
@@ -182,6 +183,46 @@ async def test_branch_copies_the_chat_up_to_the_chosen_line(client):
     for url, body in (("s_gone", {}), ("s_1", {"up_to_message_id": other})):
         assert (await client.post(f"/api/chat/sessions/{url}/fork", json=body)).status_code == 404
     assert set(await drawer(client)) == before
+
+
+async def test_a_save_opens_the_chat_as_it_was(client):
+    [voice] = await voices("夏目")
+    settings = {"voiceProfileId": voice, "advWeather": "rain"}
+    await save(client, "s_1", title="雨天", voice_profile_id=voice, settings=settings)
+    empty = await client.post("/api/saves", json={"session_id": "s_1"})
+    assert empty.status_code == 409 and "还没有开始" in empty.json()["detail"]
+    ask = await say("s_1", "user", "去喝茶吗？")
+    await say("s_1", "assistant", "走吧。", "行こう。", lines=spoken("走吧。", "行こう。"), reply_to_message_id=ask)
+    picture = "data:image/jpeg;base64,/9j/"
+    made = (await client.post("/api/saves", json={"session_id": "s_1", "picture": picture})).json()["id"]
+    assert (await client.post("/api/saves", json={"session_id": "s_1", "picture": "javascript:x"})).status_code == 422
+    await say("s_1", "user", "算了")
+    await client.delete("/api/chat/sessions/s_1")
+    [shown] = (await client.get("/api/saves")).json()["saves"]
+    assert (shown["character_name"], shown["title"], shown["last_line"], shown["picture"], shown["message_count"]) == (
+        "夏目", "雨天", "走吧。", picture, 2)
+    assert await drawer(client) == {}, "a save is not a chat"
+    for _ in range(2):
+        loaded = (await client.post(f"/api/saves/{made}/load")).json()
+        chat = loaded["session"]
+        assert (chat["title"], chat["voice_profile_id"], chat["settings"]) == ("雨天 · 读档", voice, settings)
+        question, answer = (await history(client, chat["id"]))["messages"]
+        assert (answer["id"], answer["reply_to_message_id"]) == (loaded["last_message_id"], question["id"])
+        assert answer["lines"] == spoken("走吧。", "行こう。")
+    assert len(await drawer(client)) == 2
+    await execute("DELETE FROM voice_profiles WHERE id = ?", voice)
+    gone = await client.post(f"/api/saves/{made}/load")
+    assert gone.status_code == 409 and "重新导入" in gone.json()["detail"]
+    await client.delete(f"/api/saves/{made}")
+    assert (await client.get("/api/saves")).json()["saves"] == []
+    assert (await client.post(f"/api/saves/{made}/load")).status_code == 404
+
+
+async def test_saves_have_a_limit(client, monkeypatch):
+    monkeypatch.setattr(save_slots, "MAX_SAVES", 1)
+    await say("s_1", "user", "你好")
+    codes = [(await client.post("/api/saves", json={"session_id": "s_1"})).status_code for _ in range(2)]
+    assert codes == [200, 409]
 
 
 async def find(client, query, status=200, **params):

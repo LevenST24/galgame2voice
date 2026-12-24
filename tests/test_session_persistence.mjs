@@ -316,6 +316,23 @@ test('a branch opens at the message it was made from', async t => {
     '创建分支失败：切换到分支会话失败']);
 });
 
+test('a save opens as a new chat at its last line', async t => {
+  const calls = server(t), steps = [], toasts = [];
+  const open = api.createSessionForker({
+    insertSession: session => steps.push(session.id) && session, switchSession: async id => steps.push(id),
+    showHistoryMessage: hit => steps.push(hit), showToast: text => toasts.push(text),
+  });
+  const opening = open({ saveId: 4 });
+  assert.deepEqual([calls[0].method, calls[0].url], ['POST', '/api/saves/4/load']);
+  await calls[0].answer({ session: { id: 's_new' }, last_message_id: 9 });
+  await opening;
+  assert.deepEqual(steps, ['s_new', 's_new', { message_id: 9 }]);
+  const refused = open({ saveId: 5 });
+  await calls[1].answer({ detail: '这个存档已经删掉了。' }, 404);
+  assert.equal(await refused, null);
+  assert.deepEqual(toasts, ['已回到存档的那一刻，原来的对话还在', '没有读成：这个存档已经删掉了。']);
+});
+
 test('the chat list and older messages are read page by page', async t => {
   const calls = server(t), deletedIds = new Set();
   const all = api.fetchAllSessions({ deletedIds });

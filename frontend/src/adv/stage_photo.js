@@ -59,9 +59,10 @@ const ready = image => Boolean(image?.getAttribute?.('src')) && image.naturalWid
 
 /**
  * @param {HTMLElement} stage
+ * @param {{ words?: boolean }} [options] `words`: with the line being said.
  * @returns {HTMLCanvasElement}
  */
-export function drawStage(stage) {
+export function drawStage(stage, { words: withWords = true } = {}) {
   const doc = stage.ownerDocument, view = /** @type {Window} */ (doc.defaultView);
   const frame = stage.getBoundingClientRect();
   const scale = Math.max(1, LONG_EDGE / Math.max(frame.width, frame.height));
@@ -116,7 +117,7 @@ export function drawStage(stage) {
   // While the player types, the picture is of the character alone.
   const speech = stage.querySelector('.adv-speech-view');
   const words = stage.querySelector('.adv-primary-text');
-  if (!speech || speech.classList.contains('is-hidden') || !words?.textContent) return canvas;
+  if (!withWords || !speech || speech.classList.contains('is-hidden') || !words?.textContent) return canvas;
   const band = stage.querySelector('.adv-band');
   if (band) paintGradients(ctx, style(band).backgroundImage, box(band));
   const face = stage.querySelector('.adv-face-slot:not(.is-hidden) .adv-face-buffer.is-visible');

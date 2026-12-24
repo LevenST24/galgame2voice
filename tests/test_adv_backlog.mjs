@@ -297,6 +297,12 @@ test('加载更早的记录 keeps the place and the focus', async t => {
   assert.equal(h.doc.activeElement, more, 'the next Enter loads the next page');
 });
 
+test('Esc still closes the log when the button that was pressed is gone', async t => {
+  const h = open(t, [said('a', [line(0, '海边', '海辺')])]);
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: h.doc.body });
+  assert.equal(h.calls.closed, 1);
+});
+
 test('search and filters narrow the list down, and Esc clears them before it closes the log', async t => {
   const h = open(t, [asked('u', '今天的红茶很好喝', { voiceKey: 'rec' }),
     said('a', [line(0, '海边咖啡馆', '海辺のカフェ'), line(1, '抹茶', 'まっちゃ', FAILED)]), old({ audioUrls: ['/old.wav'] })],

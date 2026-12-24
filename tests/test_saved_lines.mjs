@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createSavesView } from '../frontend/src/adv/save_slots.js';
 import { createDiaryView, dayLabel } from '../frontend/src/adv/diary.js';
 import {
   createLineFavoritesStore, makeLineFavoriteKey, migrateFavoriteMessageKeys,
@@ -351,4 +352,42 @@ test('日记 is a page of 记录', async t => {
     await microtasks();
     assert.deepEqual(h.texts(), shown);
   }
+});
+
+test('a moment is saved, opened and deleted after a second click', async () => {
+  const doc = fakeDocument(), listEl = doc.createElement('div'), countEl = doc.createElement('span');
+  const asked = [], opened = [];
+  let saves = [], busy = true, fail = '';
+  const view = createSavesView({ doc, listEl, countEl, getSession: () => ({ id: 'chat' }), isBusy: () => busy,
+    takePicture: () => 'pic', onLoad: id => opened.push(id), request: async (url, { method = 'GET', body } = {}) => {
+      if (method === 'GET') return { saves };
+      asked.push([method, url, body && JSON.parse(body)]);
+      if (fail) throw new Error(fail);
+      saves = method === 'POST' ? [{ id: 3, character_name: '栞', title: '雨天', last_line: '走吧。', picture: 'pic', message_count: 2,
+        saved_at: '2026-12-24 06:00:00' }, ...saves] : [];
+    } });
+  const contents = selector => listEl.querySelectorAll(selector).map(el => el.textContent);
+  const press = async text => {
+    listEl.querySelectorAll('button').find(b => b.textContent === text).click();
+    await microtasks();
+    await microtasks();
+  };
+  await view.show('');
+  await press('存下现在这一刻');
+  assert.deepEqual([contents('.adv-log-empty'), asked], [['角色还在回答，等说完再存。'], []]);
+  busy = false;
+  await press('存下现在这一刻');
+  assert.deepEqual(asked.splice(0), [['POST', '/api/saves', { session_id: 'chat', picture: 'pic' }]]);
+  assert.deepEqual([contents('button'), contents('.adv-log-primary'), countEl.textContent],
+    [['存下现在这一刻', '读档', '删除'], ['走吧。'], '共 1 个']);
+  await press('读档');
+  assert.deepEqual(opened, [3]);
+  await press('删除');
+  assert.deepEqual(asked, []);
+  fail = '断网';
+  await press('再点一次删除');
+  assert.deepEqual([contents('.adv-log-primary'), contents('.adv-log-empty')], [['走吧。'], ['没有删掉：断网']]);
+  await view.show('没有的');
+  assert.equal(countEl.textContent, '匹配 0 / 1');
+  view.hide();
 });

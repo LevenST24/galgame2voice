@@ -86,7 +86,11 @@ def read_picture(name: str) -> tuple[str, str] | None:
 
 
 async def pictures_in_use(conn: aiosqlite.Connection) -> set[str]:
-    cursor = await conn.execute("SELECT DISTINCT picture FROM messages WHERE picture <> '';")
+    cursor = await conn.execute(
+        "SELECT picture FROM messages WHERE picture <> '' UNION "
+        "SELECT json_extract(m.value, '$.picture') FROM save_slots, json_each(chat_json, '$.messages') m "
+        "WHERE json_extract(m.value, '$.picture') <> '';"
+    )
     return {row[0] for row in await cursor.fetchall()}
 
 
