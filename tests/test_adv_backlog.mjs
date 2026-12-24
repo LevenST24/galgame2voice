@@ -510,6 +510,25 @@ test('the log offers each change once, where it belongs, and shows the reply tha
   assert.deepEqual([h.calls.jumps, forks], [[['s', undefined]], [['s', 2]]]);
 });
 
+test('the player can say how the new answer should be', t => {
+  const messages = exchange(), asked = [];
+  let running = true;
+  const h = openLog(t, { id: 's', messages }, { controller: {
+    canRedo: msg => msg === messages[3], redo: (msg, wish) => { asked.push([msg.id, wish]); return !running; } } });
+  h.button('提个要求').click();
+  const key = name => h.one('textarea').onkeydown({ key: name, preventDefault() {}, stopPropagation() {} });
+  key('Enter');
+  assert.deepEqual(asked, [], 'nothing was asked for yet');
+  h.one('textarea').value = ' 先逗我 ';
+  key('Enter');
+  assert.deepEqual([asked, h.calls.closed, h.one('textarea').value], [[['m_4', '先逗我']], 0, ' 先逗我 '], 'kept while a reply is running');
+  key('Escape');
+  assert.equal(h.all('textarea').length, 0);
+  running = false;
+  h.button('提个要求').click(); h.button('说短一点').click();
+  assert.deepEqual([asked.at(-1), h.calls.closed], [['m_4', '说短一点'], 1]);
+});
+
 test('the log opens the last question for editing in place', t => {
   const messages = exchange(), sent = [];
   const h = openLog(t, { id: 's', messages }, {

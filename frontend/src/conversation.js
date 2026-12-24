@@ -157,9 +157,9 @@ export function createConversation({
   /**
    * @param {string} [rawText]
    * @param {any} [voiceMeta]
-   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null, editOf?: Record<string, any> | null, picture?: string }} [options]
+   * @param {{ retryOf?: Record<string, any> | null, redoOf?: Record<string, any> | null, editOf?: Record<string, any> | null, redoWish?: string, picture?: string }} [options]
    */
-  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null, editOf = null, picture = '' } = {}) {
+  function send(rawText = '', voiceMeta, { retryOf = null, redoOf = null, editOf = null, redoWish = '', picture = '' } = {}) {
     const text = rawText.trim();
     const interruptingTail = isVoiceTailInterruptible();
     // An empty or busy send must not drop a recording already claimed by the previous message.
@@ -255,7 +255,7 @@ export function createConversation({
     const askedId = redoOf ? null : retryOf?.serverQuestionId;
     const startStream = () => streamChat({
       prompt: text, picture: userMessage?.picture, sessionId: session.id, settings: session.settings,
-      preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf), redoEdited: Boolean(editOf),
+      preset: state.global.ttsPreset || '', redoReplyId: redoOf && extractServerId(redoOf), redoEdited: Boolean(editOf), redoWish,
       resend: !redoOf && canReuseServerQuestion(session.messages, retryOf, text),
       interruptVoiceTail: interruptVoiceTailForSession, fetch: fetchRequest,
       ...(Number.isSafeInteger(askedId) && askedId > 0 ? { retryOfMessageId: askedId } : {}),
@@ -535,14 +535,15 @@ export function createConversation({
       && messages.at(-2)?.role === 'user' && extractServerId(message) !== null);
   }
 
-  function redo(message) {
+  /** @param {any} message @param {string} [redoWish] how the player wants the new answer to be */
+  function redo(message, redoWish = '') {
     if (!canRedo(message)) return false;
     if (isBusy()) {
       onBlocked?.('当前回复完成后即可换个回答。');
       return false;
     }
     const question = getActive().messages.at(-2);
-    return send(question.content, null, { retryOf: question, redoOf: message });
+    return send(question.content, null, { retryOf: question, redoOf: message, redoWish });
   }
 
   /** The last reply took the place of another one, which can come back. */

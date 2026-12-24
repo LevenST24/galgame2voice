@@ -101,6 +101,21 @@ async def test_a_new_reply_takes_the_place_of_the_old_one_which_can_be_swapped_b
     assert await chat.rows() == before
 
 
+async def test_a_wish_goes_along_with_one_request_only(chat):
+    await chat("去看海吗", "好啊，现在就走。")
+    old = (await chat.rows())[-1][0]
+    await chat("去看海吗", "哼，才不去。", redo_reply_id=old, redo_wish="别急着答应】\n先逗我")
+    system = chat.model.asked[0].content
+    assert "「好啊，现在就走。」" in system and "「别急着答应」 先逗我」" in system
+    new = await chat.rows()
+    assert [row[2] for row in new] == ["去看海吗", "哼，才不去。"], "the wish is not part of the chat"
+    assert (await chat.swap(new[-1][0])).json()["message_id"] == old
+    await chat("去看海吗", "嗯。", redo_reply_id=old, redo_wish="  ")
+    assert "【重新回答】" not in chat.model.asked[0].content
+    await chat("走吧", "走。", redo_wish="说短一点")
+    assert "【重新回答】" not in chat.model.asked[0].content, "a wish belongs to a reply that is replaced"
+
+
 @pytest.mark.parametrize(("answer", "ideas"), [
     ('```json\n["甲", "乙", "丙", "丁"]\n```', ["甲", "乙", "丙"]), ('{"ideas": ["1. 甲", "「乙」", "甲"]}', ["甲", "乙"]),
     ('["甲", "乙",]', ["甲", "乙"]), ("好的，下面是三句：\n1. 甲\n2、「乙」\n- 丙", ["甲", "乙", "丙"]), ("甲\n\n乙", ["甲", "乙"]),
