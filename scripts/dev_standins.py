@@ -143,6 +143,11 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
             if "【旁白】" in asked:
                 head, end, tail = text.rpartition("}]}")
                 text = f"{head}}},{encode(ASIDE)}]}}{tail}" if end else text
+            guest = re.search(r"【在场的另一个人】(.+?)现在也在这里", asked)
+            if guest:
+                said = {"by": guest[1], "zh": "打扰啦，我也来坐一会儿。", "ja": "お邪魔します、少しだけ。", "emotion": "happy"}
+                head, end, tail = text.rpartition("}]}")
+                text = f"{head}}},{encode(said)}]}}{tail}" if end else text
             if "只用中文，不要写日语" in asked:
                 text = re.sub(r',"ja":"(?:[^"\\]|\\.)*"', "", text)
         pieces = split_pieces(text, rng)

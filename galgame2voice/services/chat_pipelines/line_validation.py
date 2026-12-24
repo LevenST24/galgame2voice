@@ -31,8 +31,12 @@ _RE_ACT_PLACE_NAME = re.compile(r"""^(?=.*[^\x00-\x7f])[^\\/<>{}\[\]"'\x00-\x1f]
 
 
 def shown_text(zh: str, act: Any) -> str:
-    """A line's words where a reply is kept as one text: narration stands in brackets there."""
-    return f"（{zh}）" if zh and isinstance(act, dict) and act.get("aside") is True else zh
+    """A line's words where a reply is kept as one text: narration and a guest's words stand in brackets there."""
+    if not zh or not isinstance(act, dict):
+        return zh
+    if act.get("by"):
+        return f"（{act['by']}：{zh}）"
+    return f"（{zh}）" if act.get("aside") is True else zh
 
 
 @dataclass
@@ -268,6 +272,8 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     for key in ("face", "pose", "motion"):
         if key not in act and obj.get(key) is not None:
             _validate_act_entry(key, obj[key], act, issues)
+    if isinstance(obj.get("by"), str) and obj["by"].strip():
+        act["by"] = obj["by"].strip()
     line = ScannedLine(
         ordinal=ordinal,
         zh=zh,

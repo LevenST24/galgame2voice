@@ -87,14 +87,15 @@ async def _spoken_text(service: Any, session_id: str, lines: list[dict[str, Any]
     """What the voice says for ``zh``: the same, or its Japanese from the chat model."""
     async with get_db(service.db_path) as conn:
         session = await crud.get_session(conn, session_id)
-        profile = await service._resolve_voice_profile(conn, None, None, session, None)
+        by = line["act"].get("by")
+        profile = await service._resolve_voice_profile(conn, None, None, None if by else session, by)
         if speaks_chinese(profile):
             return zh
         adapter, model, *_ = await service._get_active_llm_adapter(conn=conn)
     name = profile.name if profile else "对方"
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), name) if profile else ""
     # The old wording comes last: most edits change a word or two of it.
-    others = [item for item in lines if item is not line and has_kana(item["ja"])][: _MAX_SAMPLES - 1]
+    others = [item for item in lines if item is not line and item["act"].get("by") == by and has_kana(item["ja"])][: _MAX_SAMPLES - 1]
     samples = [*others, *([line] if has_kana(line["ja"]) else [])]
     pipeline = LlmStreamPipeline(
         adapter, build_translation_messages(name, persona, samples, zh), model,

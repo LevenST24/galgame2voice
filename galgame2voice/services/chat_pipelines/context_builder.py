@@ -30,6 +30,7 @@ from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_bloc
 from galgame2voice.services.chat_pipelines.lore import build_lore_block
 from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat_block
 from galgame2voice.services.chat_pipelines.narration import build_narration_hint, wants_narration, without_narration
+from galgame2voice.services.chat_pipelines.guest import build_guest_block, build_guest_moment_hint, is_guest_moment, load_guest
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
@@ -80,6 +81,7 @@ class BuiltContext(list):
         behavior_config: CharacterBehaviorConfig | None = None,
         pending_once_story_event: tuple[str, int, str] | None = None,
         full_rows: int = 10,
+        guest: Any | None = None,
     ):
         super().__init__(messages or [])
         self.menu: dict | None = menu
@@ -88,6 +90,8 @@ class BuiltContext(list):
         self.pending_once_story_event: tuple[str, int, str] | None = pending_once_story_event
         # How many of the newest messages the model gets in full.
         self.full_rows = full_rows
+        # The profile of a second character in this chat (see guest.py).
+        self.guest = guest
 
 
 async def _resolve_context_voice_profile(
@@ -636,6 +640,10 @@ async def build_chat_context(
         f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract
     )
 
+    guest = await load_guest(conn, session, active_profile)
+    if guest is not None:
+        system_prompt = f"{system_prompt.rstrip()}\n\n{build_guest_block(guest, char_name)}"
+
     if max_history_override:
         max_history = max_history_override
     else:
@@ -732,6 +740,7 @@ async def build_chat_context(
         conn, session_id, user_prompt)
     beginning = not any(m.role == "assistant" for m in history)
     can_name_place = bool(menu and menu.get("scenes")) and pinned_name is None
+    guest_moment = build_guest_moment_hint(history, user_prompt, guest, char_name)
     hints = [
         build_story_opening_hint(
             session, beginning=beginning, can_name_place=can_name_place,
@@ -753,7 +762,8 @@ async def build_chat_context(
             returning="…" in user_prompt and back_after_break,
         ),
         build_player_action_hint(user_prompt),
-        build_time_skip_hint(user_prompt, can_name_place=can_name_place),
+        guest_moment,
+        None if is_guest_moment(user_prompt, guest_moment) else build_time_skip_hint(user_prompt, can_name_place=can_name_place),
         build_narration_hint(session, char_name, chinese_voice=speaks_chinese(active_profile)),
         build_reply_length_hint(session),
     ]
@@ -774,4 +784,5 @@ async def build_chat_context(
         behavior_config=behavior_config,
         pending_once_story_event=turn_meta.get("pending_once_story_event"),
         full_rows=max_history,
+        guest=guest,
     )

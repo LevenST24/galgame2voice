@@ -13,7 +13,8 @@ import { createStageStar } from './stage_star.js';
 import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
-import { createReplyIdeas } from './reply_ideas.js'; import { createTimeSkip } from './time_skip.js'; import { createPlayerActions } from './player_actions.js';
+import { createReplyIdeas } from './reply_ideas.js'; import { createGuestVisit, speakerOf } from './guest_visit.js';
+import { createTimeSkip } from './time_skip.js'; import { createPlayerActions } from './player_actions.js';
 import { createStageRedo } from './stage_redo.js';
 import { createStoryOpening } from './story_opening.js';
 import { createHandsFree } from './hands_free.js';
@@ -149,6 +150,8 @@ export function mountAdv(dom, deps) {
   });
   const timeSkip = createTimeSkip({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, focusInput: () => textbox.inputElement?.focus(), send: text => { if (canSendNow()) controller.send(text); },
     setTime: advBgTime => deps.saveSettings?.({ advBgTime }, { confirm: true }), pass: caption => bgController?.passTime(caption, update) });
+  const guestVisit = createGuestVisit({ overlay: choiceOverlay, getSession: deps.getSession, listCharacters: () => deps.listCharacters?.() || [], onNotice: showToast,
+    save: advGuest => deps.saveSettings?.({ advGuest }, { confirm: true }), focusInput: () => textbox.inputElement?.focus(), send: text => { if (canSendNow()) controller.send(text); } });
   const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
   const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face'), onSkip: timeSkip.ask, isFree: () => !demoMode && player.state === 'input' && !player.hidden && !historyPreviewPages && !stage.stage.classList.contains('is-home') && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.() });
   const sprite = createSpriteView({
@@ -166,9 +169,9 @@ export function mountAdv(dom, deps) {
     /**
      * @param {number} index
      * @param {any} chunks
-     * @param {{ onStart?: () => void, replay?: boolean }} [opts] A replay the player asked for is not the reply's first audio.
+     * @param {{ onStart?: () => void, replay?: boolean, by?: string }} [opts] A replay the player asked for is not the reply's first audio.
      */
-    async play(index, chunks, { onStart, replay = false } = {}) {
+    async play(index, chunks, { onStart, replay = false, by = currentLine?.act?.by } = {}) {
       deps.stopOtherVoice?.();
       const key = turnId;
       const sequence = ++voiceSequence;
@@ -178,14 +181,14 @@ export function mountAdv(dom, deps) {
         onStart?.();
       };
       textbox.setVoice({ active: true });
-      const lipSync = sprite.startLipSync({ audioPlayer: audio, characterVoice: true });
+      const lipSync = by ? null : sprite.startLipSync({ audioPlayer: audio, characterVoice: true });
       let result;
       // playLine resumes a suspended context itself and gives up after a bounded wait.
       try { result = await audio.playLine(index, chunks, { msgId: key, onStart: handleStart }); }
       catch { result = 'failed'; }
       if (!destroyed && key === turnId && sequence === voiceSequence) textbox.setVoice({ active: false });
       // A later line may own the mouth by now; this line's token cannot stop it.
-      sprite.stopLipSync(lipSync);
+      if (lipSync !== null) sprite.stopLipSync(lipSync);
       return result;
     },
     stop(options) { ++voiceSequence; audio.stopLine(destroyed ? { fadeMs: 0 } : options); textbox.setVoice({ active: false }); sprite.stopLipSync(); },
@@ -212,6 +215,9 @@ export function mountAdv(dom, deps) {
       }
       if (line.act?.aside) { // 旁白: nobody speaks, and the character stays as they are
         textbox.setSpeaker({ name: '', mode: 'narration' }); textbox.activate(line, options); preloadNextLine(); return;
+      }
+      if (line.act?.by) { // 「请人来」: the guest speaks, and the character listens as they are
+        textbox.setSpeaker({ name: line.act.by, mode: 'character' }); textbox.activate(line, options); preloadNextLine(); return;
       }
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
@@ -454,7 +460,7 @@ export function mountAdv(dom, deps) {
   }
   function preloadNextLine() {
     if (!model || !currentLine) return;
-    const next = turnLines.filter(line => line.index > currentLine.index && line.role !== 'user')
+    const next = turnLines.filter(line => line.index > currentLine.index && line.role !== 'user' && !line.act?.by)
       .sort((a, b) => a.index - b.index)[0];
     if (!next) return;
     const preview = resolveSpriteState(model, resolved, next, { costume: settings.advOutfit || model.defaultCostume, affectionLevel });
@@ -609,7 +615,7 @@ export function mountAdv(dom, deps) {
       playUserVoice: (msg, ctl) => (deps.playUserVoice || deps.playVoice)?.(msg, ctl),
       stopOtherVoice: () => deps.stopOtherVoice?.(),
       regenerateLineAudio, onLineEdited: adoptEditedLine,
-      getRecoveryVoice: () => deps.getRecoveryVoice?.(),
+      getRecoveryVoice: line => deps.getRecoveryVoice?.(line),
       onChooseVoice: () => { closeLog(); deps.onSettings?.(); },
       wallNow: () => deps.wallNow?.() ?? Date.now(),
       onSettings: openErrorSettings,
@@ -767,7 +773,7 @@ export function mountAdv(dom, deps) {
           const key = turnId, token = ++replayToken;
           stageReplaying = true;
           player.replay();
-          voice.play(line.index, line.audio.chunks, { replay: true }).then(result => {
+          voice.play(line.index, line.audio.chunks, { replay: true, by: line.act?.by || '' }).then(result => {
             if (!destroyed && key === turnId && token === replayToken) {
               stageReplaying = false;
               // Only an ended or interrupted line has played any of its sound.
@@ -810,7 +816,7 @@ export function mountAdv(dom, deps) {
   const idleOpening = createIdleOpening({ doc, clock, getMessages: () => deps.getSession()?.messages,
     isReady: () => !demoMode && player.state === 'input' && !player.hidden && !isOverlayOpen() && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.(),
     speak: text => { choiceOverlay.clear(); controller.send(text, null); } });
-  const playerActions = demoMode ? null : createPlayerActions({ stage: stage.stage, overlay: choiceOverlay, hit: sprite.hit, input: textbox, now: () => clock.now(), onSkip: timeSkip.ask, send: text => { if (canSendNow()) controller.send(text); },
+  const playerActions = demoMode ? null : createPlayerActions({ stage: stage.stage, overlay: choiceOverlay, hit: sprite.hit, input: textbox, now: () => clock.now(), onSkip: timeSkip.ask, moreTools: guestVisit.tools, send: text => { if (canSendNow()) controller.send(text); },
     isReady: () => player.state === 'input' && !historyPreviewPages && !player.hidden && !isOverlayOpen() && canSendNow() && !deps.isMicActive?.() });
   if (playerActions) disposers.push(playerActions.destroy, createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
   const handsFree = createHandsFree({ clock, player, input: textbox.inputElement, getSession: () => deps.getSession(), notice: text => showToast(text, 'info'), isListening: () => Boolean(deps.isMicActive?.()),
@@ -1291,7 +1297,7 @@ export function mountAdv(dom, deps) {
     choiceOverlay.clear();
     currentLine = line;
     textbox.releaseInput();
-    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' }  : line.act?.aside ? { name: '', mode: 'narration' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
+    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' }  : line.act?.aside ? { name: '', mode: 'narration' } : { name: speakerOf(line, deps.getCharacter?.()?.name || '角色'), mode: 'character' });
     textbox.activate(line, { skipping: true, reducedMotion: true });
     const primary = settings.advPrimaryLanguage === 'ja' ? (line.ja || line.zh) : (line.zh || line.ja);
     const pages = textbox.paginate(line, primary);

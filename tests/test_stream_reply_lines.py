@@ -419,3 +419,24 @@ async def test_the_character_keeps_the_pose_unless_a_face_needs_another(coordina
     events = await collect(coordinator)
     assert [line["act"] for line in data_of(events, "line")][-2:] == expected
     assert [line["act"] for line in events[-1]["data"]["lines"]] == expected
+
+
+async def test_a_guest_speaks_with_their_own_voice(coordinator_factory):
+    host = SimpleNamespace(id=1, name="栞", voice_lang="ja", gpt_weights_path="a", sovits_weights_path="b")
+    guest = SimpleNamespace(id=2, name="夏目", voice_lang="zh", gpt_weights_path="c", sovits_weights_path="d")
+    lines = [
+        {"zh": "你来啦。", "ja": "来たんだ。", "emotion": "happy", "act": {}},
+        {"by": "夏目", "zh": "打扰了。", "emotion": "cool"},
+        {"zh": "夏目：坐哪儿？", "ja": "", "emotion": "gentle", "act": {"face": "smile"}},
+        {"by": "栞", "zh": "坐这里吧。", "ja": "ここに座って。", "emotion": "gentle"},
+    ]
+    messages = type("Messages", (list,), {"guest": guest})()
+    coordinator, tts, database = coordinator_factory(
+        tokens=tokens_of(json.dumps({"lines": lines}, ensure_ascii=False), size=8), active_prof=host, messages=messages,
+        tts_options={"voice_profile_id": 1, "character_name": "栞"})
+    shown, _ = assert_lifecycle(await collect(coordinator))
+    assert [line["act"].get("by") for line in shown] == [None, "夏目", "夏目", None]
+    read = [(call.args[0], call.kwargs["options"]["voice_profile_id"], call.kwargs["options"].get("text_lang"))
+            for call in tts.synthesize_to_file.await_args_list]
+    assert read == [("来たんだ。", 1, None), ("打扰了。", 2, "zh"), ("坐哪儿？", 2, "zh"), ("ここに座って。", 1, None)]
+    assert (await saved_reply(database)).content_chinese == "你来啦。（夏目：打扰了。）（夏目：坐哪儿？）坐这里吧。"

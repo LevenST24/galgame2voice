@@ -55,7 +55,7 @@ async def _read_line(conn: aiosqlite.Connection, message_id: int, line_index: in
         if line is None:
             raise LineGoneError
         audio = line.get("audio") if isinstance(line.get("audio"), dict) else {}
-        zh, ja, name = line.get("zh"), line.get("ja"), name or audio.get("voice_name")
+        zh, ja, name = line.get("zh"), line.get("ja"), (line.get("act") or {}).get("by") or name or audio.get("voice_name")
         chunks = audio.get("chunks") if audio.get("status") == "ready" else None
         urls = [chunk.get("audio_url") for chunk in chunks or [] if isinstance(chunk, dict)]
     elif line_index != WHOLE_REPLY:

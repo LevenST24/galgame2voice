@@ -76,11 +76,11 @@ function isFavoriteKey(favorites, key) {
  * Extracts normalized dialogue entries from session messages.
  * @param {ReadonlyArray<any> | null | undefined} messages
  * @param {string | number | null | undefined} sessionId
- * @returns {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string }>}
+ * @returns {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string, by?: string }>}
  */
 function collectDialogueEntries(messages, sessionId) {
   if (!Array.isArray(messages)) return [];
-  /** @type {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string }>} */
+  /** @type {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string, by?: string }>} */
   const entries = [];
   for (const msg of messages) {
     if (!msg || typeof msg !== 'object') continue;
@@ -109,7 +109,7 @@ function collectDialogueEntries(messages, sessionId) {
             zh: line.zh,
             ja: line.ja,
           });
-          entries.push(line.act?.aside ? { role: 'narration', primary, secondary: '', favKey: '' } : { role: 'assistant', primary, secondary, favKey });
+          entries.push(line.act?.aside ? { role: 'narration', primary, secondary: '', favKey: '' } : { role: 'assistant', primary, secondary, favKey, by: line.act?.by });
         }
       } else {
         const rawZh = msg.content ?? msg.zh;
@@ -182,7 +182,7 @@ export function formatDialogueScriptMarkdown({
       blocks.push(`*${entry.primary.replace(/\n+/g, ' ')}*`);
     } else {
       const star = isFavoriteKey(favorites, entry.favKey) ? ' ★' : '';
-      const head = `**${speaker}**${star}: ${entry.primary}`;
+      const head = `**${entry.by ? sanitizeDialogueText(entry.by) : speaker}**${star}: ${entry.primary}`;
       blocks.push(entry.secondary ? `${head}\n${formatSecondaryQuote(entry.secondary)}` : head);
     }
   }

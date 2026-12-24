@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChoiceOverlay } from '../frontend/src/adv/choice_overlay.js';
+import { createGuestVisit } from '../frontend/src/adv/guest_visit.js';
 import { createTimeSkip, timeOfDay } from '../frontend/src/adv/time_skip.js';
 import { createReplyIdeas } from '../frontend/src/adv/reply_ideas.js';
 import { createPlayerActions } from '../frontend/src/adv/player_actions.js';
@@ -354,4 +355,26 @@ test('换个回答: as it comes, with a wish picked or written, and never for a 
   assert.deepEqual([redone.length, redo.can()], [3, false]);
   redo.ask();
   assert.equal(overlay.isVisible(), false);
+});
+
+test('请人来: who comes is stored before anyone is told, and the one here can leave', async () => {
+  const doc = fakeDocument(), done = [];
+  const overlay = createChoiceOverlay(doc.body.appendChild(doc.createElement('div')));
+  const session = { settings: { voiceProfileId: 1, advGuest: null } };
+  let characters = [{ id: 1, name: '栞' }], fail = false;
+  const visit = createGuestVisit({ overlay, getSession: () => session, listCharacters: () => characters, focusInput() {},
+    save: async id => { if (fail) throw new Error('断网'); session.settings.advGuest = id; done.push(id); },
+    send: text => done.push(text), onNotice: text => done.push(text) });
+  const press = async label => { visit.tools().find(tool => tool.label === label).run(); await microtasks(); };
+  assert.deepEqual(visit.tools(), [], 'nobody else to ask');
+  characters = [...characters, { id: 2, name: '夏目' }];
+  await press('请夏目来'); await press('让夏目先走');
+  assert.deepEqual(done.splice(0), [2, '【夏目来了】', null, '【夏目先走了】']);
+  characters = [...characters, ...['宁宁', '芳乃', '丛雨', '茉子'].map((name, i) => ({ id: 3 + i, name }))];
+  await press('请人来');
+  assert.deepEqual(overlay.choices, ['夏目', '宁宁', '芳乃', '丛雨']);
+  const box = overlay.element.querySelector('textarea');
+  box.value = '茉'; fail = true;
+  box.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {}, stopPropagation() {} }); await microtasks();
+  assert.deepEqual([done, session.settings.advGuest], [['没有成功：断网'], null]);
 });

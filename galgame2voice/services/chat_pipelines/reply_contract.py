@@ -319,6 +319,10 @@ def format_lines_turn(
             scene = {"act": {"scene": act["scene"]}} if act.get("scene") else {}
             replayed.append({"zh": line.get("zh") or "", "ja": "", "aside": True, **scene})
             continue
+        if isinstance(act, dict) and act.get("by"):
+            replayed.append({"by": act["by"], "zh": line.get("zh") or "", "ja": line.get("ja") or "",
+                             "emotion": line.get("emotion") or fallback_emotion})
+            continue
         replayed.append({
             "zh": line.get("zh") or "",
             "ja": line.get("ja") or "",

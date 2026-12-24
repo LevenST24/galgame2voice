@@ -29,8 +29,9 @@ class TextSegmentationPipeline:
         *,
         speaker_name: str | None = None,
         chinese_voice: bool = False,
+        guest: Any | None = None,
     ) -> None:
-        self.parser = parser or StreamingBilingualParser(speaker_name=speaker_name, chinese_voice=chinese_voice)
+        self.parser = parser or StreamingBilingualParser(speaker_name=speaker_name, chinese_voice=chinese_voice, guest=guest)
 
     def feed_token(self, token: str) -> tuple[str, list[str], str | None]:
         """

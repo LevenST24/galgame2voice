@@ -34,15 +34,17 @@ test('line → voice → typewriter → click completes the text → click goes 
   assert.deepEqual([...now(), h.q('.adv-qm-btn-auto').disabled], ['input', '我', true]);
 });
 
-test('narration has no name or quotes, and what was said last stays beside the input box', t => {
+test('narration has no name or quotes, a guest has their own, and what was said last stays beside the input box', t => {
   const h = setupStage(t), now = () => [h.text(), h.hidden('.adv-name-plate')];
-  h.start(); h.line(0, { ja: '' }); h.line(1, { zh: '她笑了。', ja: '', act: { aside: true } });
+  h.start(); h.line(0, { ja: '' }); h.line(1, { zh: '她笑了。', ja: '', act: { aside: true } }); h.line(2, { zh: '打扰了。', ja: '', act: { by: '宁宁' } }); h.voiced(2, 'skipped');
   h.voiced(0, 'skipped'); h.voiced(1, 'skipped'); h.clock.tick(3000);
   assert.deepEqual(now(), ['「你好世界。」', false]);
   h.app.action('advance'); h.clock.tick(3000);
   assert.deepEqual(now(), ['她笑了。', true]);
+  h.app.action('advance'); h.clock.tick(3000);
+  assert.deepEqual([...now(), h.q('.adv-name-text').textContent], ['「打扰了。」', false, '宁宁']);
   h.done(); h.app.action('advance');
-  assert.deepEqual([h.app.player.state, h.q('.adv-name-recall').textContent], ['input', '夏目：你好世界。']);
+  assert.deepEqual([h.app.player.state, h.q('.adv-name-recall').textContent], ['input', '宁宁：打扰了。']);
 });
 
 test('late audio plays only on the line it belongs to, never for a line passed or an earlier reply', async t => {

@@ -54,7 +54,7 @@ export function createLineEditButton(msg, line, textEl, ctx) {
     if (state.destroyed || deps.getSession?.()?.id !== sessionId) return;
     ctx.rerender?.();
     // Without a voice to read it, the button offers to pick one; that is the player's to press.
-    if (!deps.getRecoveryVoice?.()) return;
+    if (!deps.getRecoveryVoice?.(line)) return;
     const entry = ctx.assistantLineEntries?.get(`${msg.id}:${line.index}`);
     const read = entry?.querySelector?.('.adv-log-regenerate-btn');
     if (read && !read.hidden && !read.disabled) read.click();
