@@ -148,7 +148,7 @@ export function mountAdv(dom, deps) {
     begin: () => { if (canSendNow()) controller.send(SILENCE, null); },
   });
   const timeSkip = createTimeSkip({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, focusInput: () => textbox.inputElement?.focus(), send: text => { if (canSendNow()) controller.send(text); },
-    setTime: async advBgTime => { await deps.saveSettings?.({ advBgTime }, { confirm: true }); update(); } });
+    setTime: advBgTime => deps.saveSettings?.({ advBgTime }, { confirm: true }), pass: caption => bgController?.passTime(caption, update) });
   const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
   const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face'), onSkip: timeSkip.ask, isFree: () => !demoMode && player.state === 'input' && !player.hidden && !historyPreviewPages && !stage.stage.classList.contains('is-home') && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.() });
   const sprite = createSpriteView({
