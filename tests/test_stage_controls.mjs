@@ -368,8 +368,8 @@ test('请人来: who comes is stored before anyone is told, and the one here can
   const press = async label => { visit.tools().find(tool => tool.label === label).run(); await microtasks(); };
   assert.deepEqual(visit.tools(), [], 'nobody else to ask');
   characters = [...characters, { id: 2, name: '夏目' }];
-  await press('请夏目来'); await press('让夏目先走');
-  assert.deepEqual(done.splice(0), [2, '【夏目来了】', null, '【夏目先走了】']);
+  await press('请夏目来'); await press('听你们聊'); await press('让夏目先走');
+  assert.deepEqual(done.splice(0), [2, '【夏目来了】', '【我先不说话，听你们聊】', null, '【夏目先走了】']);
   characters = [...characters, ...['宁宁', '芳乃', '丛雨', '茉子'].map((name, i) => ({ id: 3 + i, name }))];
   await press('请人来');
   assert.deepEqual(overlay.choices, ['夏目', '宁宁', '芳乃', '丛雨']);

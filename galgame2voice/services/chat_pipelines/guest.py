@@ -17,6 +17,8 @@ from galgame2voice.services.session_manager import render_system_template
 
 MAX_GUEST_LINES = 2
 MAX_PERSONA_CHARS = 1500
+# 「听你们聊」 (adv/guest_visit.js)
+LISTENING = "【我先不说话，听你们聊】"
 
 
 async def load_guest(conn: Any, session: Any | None, host: Any | None) -> Any | None:
@@ -65,12 +67,19 @@ def _written_by_others(messages: list[ChatMessage]) -> list[str]:
 
 
 def build_guest_moment_hint(messages: list[ChatMessage], user_prompt: str, guest: Any | None, host_name: str) -> str | None:
-    """The guest has just come, or someone who spoke earlier is not here any more."""
+    """The guest has just come, the player only listens, or someone who spoke earlier is not here any more."""
     said = user_prompt.strip()
     if guest is not None and said == f"【{guest.name.strip()}来了】":
         return (
             f"【有人来了】{guest.name.strip()}刚刚来到你们这里。先由{host_name}注意到 TA 并开口，再让 TA 打招呼。"
             "两个人原本认不认识、是什么关系，以各自的设定为准；设定里没写就当第一次见面。不要复述这句话。"
+        )
+    if guest is not None and said == LISTENING:
+        name = guest.name.strip()
+        return (
+            f"【你们俩聊】玩家这一次不说话，只在旁边听。{host_name}先开口，再和{name}轮流说，一共写 4 到 6 行，"
+            f"{name}这一次可以说到 3 行。接着刚才的话题，或者聊两个人都在意的事；每句都是说给对方听的，要接住对方刚说的话，"
+            "不要问玩家，也不要停下来等玩家回答。不要复述这句话。"
         )
     gone = [name for name in _written_by_others(messages) if guest is None or name != guest.name.strip()]
     if not gone:
@@ -82,8 +91,8 @@ def build_guest_moment_hint(messages: list[ChatMessage], user_prompt: str, guest
 
 
 def is_guest_moment(user_prompt: str, hint: str | None) -> bool:
-    """Whether 【…】 in the player's message was the guest coming or going, not a jump in time."""
-    return bool(hint) and hint.startswith(("【有人来了】", "【有人走了】")) and user_prompt.lstrip().startswith("【")
+    """Whether 【…】 in the player's message was about the guest, not a jump in time."""
+    return bool(hint) and hint.startswith(("【有人来了】", "【你们俩聊】", "【有人走了】")) and user_prompt.lstrip().startswith("【")
 
 
-__all__ = ["build_guest_block", "build_guest_moment_hint", "is_guest_moment", "load_guest"]
+__all__ = ["LISTENING", "build_guest_block", "build_guest_moment_hint", "is_guest_moment", "load_guest"]

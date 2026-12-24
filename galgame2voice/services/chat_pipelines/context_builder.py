@@ -30,7 +30,7 @@ from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_bloc
 from galgame2voice.services.chat_pipelines.lore import build_lore_block
 from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat_block
 from galgame2voice.services.chat_pipelines.narration import build_narration_hint, wants_narration, without_narration
-from galgame2voice.services.chat_pipelines.guest import build_guest_block, build_guest_moment_hint, is_guest_moment, load_guest
+from galgame2voice.services.chat_pipelines.guest import LISTENING, build_guest_block, build_guest_moment_hint, is_guest_moment, load_guest
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
@@ -765,7 +765,7 @@ async def build_chat_context(
         guest_moment,
         None if is_guest_moment(user_prompt, guest_moment) else build_time_skip_hint(user_prompt, can_name_place=can_name_place),
         build_narration_hint(session, char_name, chinese_voice=speaks_chinese(active_profile)),
-        build_reply_length_hint(session),
+        None if guest is not None and user_prompt.strip() == LISTENING else build_reply_length_hint(session),
     ]
     for hint in filter(None, hints):
         if raw_messages and raw_messages[0].role == "system":
