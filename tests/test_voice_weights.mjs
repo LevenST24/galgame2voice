@@ -108,6 +108,20 @@ test('a text-only package gets its weights from the page', async (t) => {
   assert.equal(h.dom.sVoiceLightPackNote.classList.contains('hidden'), true);
 });
 
+test('a character made without audio is told what is still missing', async (t) => {
+  const h = await setup(t);
+  h.profiles[1].ref_audio_path = '';
+  await h.mod.fetchVoiceProfiles({ silent: true });
+  await h.pick(2);
+  h.gpt().value = SCAN.gpt_weights[0].path;
+  h.gpt().dispatchEvent({ type: 'change' });
+  h.sovits().value = SCAN.sovits_weights[1].path;
+  h.sovits().dispatchEvent({ type: 'change' });
+  h.save().click();
+  await settle();
+  assert.match(h.dom.toastRoot.children.map((toast) => toast.dataset.msg).join(), /还差参考音频.*试听台/);
+});
+
 test('a voiced character keeps the section closed, scans only when opened and sends only what changed', async (t) => {
   const h = await setup(t);
   await h.pick(3);

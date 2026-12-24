@@ -739,3 +739,36 @@ test('step 3 rejects two emotions selecting the same audio file by name, size, a
   findButtonByText(panel, '下一步').click();
   assert.equal(panel.getAttribute('data-maker-step'), '4');
 });
+
+test('a character can be made without audio, and still have faces', async (t) => {
+  let body = null;
+  const { toggleBtn, panel } = setupMaker(t, {
+    fetchImpl: async (_url, init) => {
+      body = init.body;
+      return { ok: true, status: 200, json: async () => ({ character_id: 7, name: '小夜', folder: '小夜', check: { ok: true, issues: [] } }) };
+    },
+  });
+  toggleBtn.click();
+  fillStep1(panel, { name: '小夜', characterId: '', work: '', description: '', systemPrompt: '你是小夜。' });
+  findButtonByText(panel, '下一步').click();
+  const portrait = findByAttr(panel, 'data-maker-field', 'portraitDefault');
+  portrait.files = [makeFakeFile('default.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  portrait.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+
+  const silent = findByAttr(panel, 'data-maker-field', 'textOnly');
+  silent.checked = true;
+  silent.dispatchEvent({ type: 'change' });
+  assert.equal(findByAttr(panel, 'data-maker-audio', '0'), null);
+  const face = findByAttr(panel, 'data-maker-portrait-emo', '0');
+  face.files = [makeFakeFile('smile.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'image/png')];
+  face.dispatchEvent({ type: 'change' });
+  findButtonByText(panel, '下一步').click();
+  assert.equal(panel.getAttribute('data-maker-step'), '4');
+  findButtonByText(panel, '生成角色包').click();
+  await microtasks(15);
+  assert.equal(body.get('text_only'), '1');
+  assert.ok(body.get('portrait_emotion_0'));
+  assert.equal(body.get('emotion_audio_0'), null);
+  assert.match(collectText(panel), /现在就可以用文字聊天/);
+});

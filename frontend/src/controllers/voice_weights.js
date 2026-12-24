@@ -258,7 +258,10 @@ export function createVoiceWeights(shared, catalog, scanModels) {
       return false;
     }
     saving = false;
-    showToast(`「${profile.name}」的语音权重已保存`, 'success');
+    // A character made without a voice has no clip yet, and the engine needs one to speak.
+    const needsClip = !(updates.ref_audio_path || profile.ref_audio_path);
+    showToast(needsClip ? `「${profile.name}」的语音权重已保存，还差参考音频：点「试听台」，给一个情绪添加 3–10 秒的音频`
+      : `「${profile.name}」的语音权重已保存`, needsClip ? 'info' : 'success');
     try {
       await catalog.loadSessionVoiceSelect(getActive(), { preserveDraft: true });
     } catch (e) {
