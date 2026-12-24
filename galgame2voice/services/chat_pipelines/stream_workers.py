@@ -12,7 +12,9 @@ from typing import Any, Callable
 
 from galgame2voice.adapters.base import (
     bind_stream_progress_hook,
+    bind_stream_usage,
     reset_stream_progress_hook,
+    reset_stream_usage,
 )
 from galgame2voice.services.emotion_classifier import detect_emotion_cue
 from galgame2voice.utils.error_diagnostics import chat_error_payload
@@ -697,6 +699,7 @@ async def run_llm_producer(coordinator: Any, run: _StreamRun) -> None:
         coordinator._note_reply_progress(run, stage)
 
     hook_token = bind_stream_progress_hook(note_progress)
+    usage_token = bind_stream_usage(run.usage)
     try:
         async for token in llm_pipe.stream_tokens():
             if cancel_event and cancel_event.is_set():
@@ -826,5 +829,6 @@ async def run_llm_producer(coordinator: Any, run: _StreamRun) -> None:
             )
     finally:
         reset_stream_progress_hook(hook_token)
+        reset_stream_usage(usage_token)
         await coordinator._put_with_cancel(tts_queue, None, cancel_event, run.shutdown_event)
         await coordinator._put_with_cancel(event_queue, _SENTINEL, cancel_event, run.shutdown_event)

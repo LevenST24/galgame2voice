@@ -559,6 +559,9 @@ async def run_schema_migrations(
         await _add_column_if_missing(conn, table, "player_role", "TEXT NOT NULL DEFAULT ''")
         # The language the player wants this character voiced in: ja or zh. text_lang belongs to the voice files.
         await _add_column_if_missing(conn, table, "voice_lang", "TEXT NOT NULL DEFAULT 'ja'")
+    # Whether the token counts came from the provider, and how many it read from its cache (NULL: not told).
+    await _add_column_if_missing(conn, "token_usage_metrics", "usage_reported", "INTEGER NOT NULL DEFAULT 0")
+    await _add_column_if_missing(conn, "token_usage_metrics", "cached_tokens", "INTEGER")
     # The Japanese lines with which the character reads the entry aloud, once asked for.
     await _add_column_if_missing(conn, "diary_entries", "reading_json", "TEXT")
     try:

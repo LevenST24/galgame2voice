@@ -11,13 +11,15 @@ const roughly = count => (count < 1000 ? '不到 1000' : count < 10000 ? `约 ${
 
 /** The texts of the 「最近的聊天」 card. @param {any} data */
 export function describeChats(data) {
-  if (!data.replies_30_days) return { count: '近 30 天还没有聊过', speed: '', tokens: '近 30 天用量：-' };
+  if (!data.replies_30_days) return { count: '近 30 天还没有聊过', speed: '', tokens: '近 30 天用量：-', source: '' };
   const seconds = (/** @type {number | null} */ ms) => ms && `${(ms / 1000).toFixed(1)} 秒`;
   const text = seconds(data.first_text_ms), voice = seconds(data.first_voice_ms);
   return {
     count: `今天 ${data.replies_today} 回 · 近 30 天 ${data.replies_30_days} 回`,
     speed: [text && `发出后一般 ${text}开始回复`, voice && `${voice}出声`].filter(Boolean).join('，'),
-    tokens: `近 30 天用量：${roughly(data.tokens_30_days)} token`,
+    // Read from the provider's cache, the unchanging start of the prompt costs a fraction and answers sooner.
+    tokens: `近 30 天用量：${roughly(data.tokens_30_days)} token${data.cached_tokens_30_days ? `，其中${roughly(data.cached_tokens_30_days)} 读自缓存` : ''}`,
+    source: `${data.tokens_reported ? '按模型服务报告的用量' : '模型服务没有报告用量的回复按字数估算'}，只算聊天回复；费用以模型服务的账单为准`,
   };
 }
 
@@ -358,10 +360,11 @@ class TelemetrySettingsController {
       });
       const chatRead = requestJson(`/api/metrics/chat?utc_offset_minutes=${0 - new Date().getTimezoneOffset()}`, options, { timeoutMs: 15000 }).catch(() => null).then((data) => {
         if (!current() || !data || !this.dom.gDashChatCount) return;
-        const { count, speed, tokens } = describeChats(data);
+        const { count, speed, tokens, source } = describeChats(data);
         this.dom.gDashChatCount.textContent = count;
         this.dom.gDashChatSpeed.textContent = speed;
         this.dom.gDashChatTokens.textContent = tokens;
+        this.dom.gDashChatTokens.title = source;
       });
       const engineRead = requestJson('/api/system/engine-status', options, { timeoutMs: 10000 }).catch(() => null).then((data) => {
         engineRes = data;

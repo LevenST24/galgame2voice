@@ -162,6 +162,7 @@ async def finalize_success(
         messages=coordinator.messages,
         chinese=full_chinese,
         japanese=full_japanese,
+        usage=run.usage,
         ttft_ms=ttft_ms,
         tts_first_chunk_ms=tts_first_chunk_ms,
         total_latency_ms=float(total_latency),

@@ -89,7 +89,7 @@ export function createSettingsSearch(root) {
   const place = root.querySelector('.modal-head > div') || root.querySelector('.modal-head')?.children?.[0];
   if (!place) return null;
   // The words of the window give way to the search, not the other way round.
-  place.style.flex = '1';
+  Object.assign(place.style, { flex: '1', alignItems: 'center' });
   const box = doc.createElement('div');
   box.style.cssText = 'position:relative;flex:0 1 270px;min-width:0;align-self:center';
   const input = doc.createElement('input');

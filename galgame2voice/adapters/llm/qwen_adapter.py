@@ -25,6 +25,10 @@ class QwenLLMAdapter(OpenAICompatibleLLMAdapter):
             **kwargs,
         )
 
+    @property
+    def _usage_on_request(self) -> bool:
+        return True
+
     def _build_payload(
         self, messages: list[ChatMessage], model: str, temperature: float = 1.0,
         stream: bool = False, extra: dict[str, Any] | None = None,

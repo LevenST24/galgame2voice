@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import socket
 import time
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from galgame2voice.adapters import base
 from galgame2voice.adapters.llm.anthropic_adapter import AnthropicAdapter
 from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
+from galgame2voice.database import crud
 from galgame2voice.security import url_guard
 from tests.llm_support import HI, PAGE, RELAY, REPLY, SSE, app, chat, only, save_active, slept, sse, upstream
 
@@ -64,6 +66,42 @@ async def test_a_finished_answer_is_a_full_reply(app, upstream, kind, answer):
     [done] = only(events, "done")
     assert (done["truncated"], done["chinese"], done["japanese"]) == (False, "你好呀", "こんにちは")
     assert only(events, "error") == []
+
+
+@pytest.mark.parametrize(("kind", "chunks", "expected"), [
+    # OpenAI, Qwen and Gemini: a last chunk without choices. DeepSeek: with the finish reason, its own cache field.
+    ("openai", [{"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 40,
+                                          "prompt_tokens_details": {"cached_tokens": 1024}}}], (1200, 40, 1024, 1)),
+    ("openai", [{"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {
+        "prompt_tokens": 900, "completion_tokens": 30, "prompt_cache_hit_tokens": 0}}], (900, 30, 0, 1)),
+    # Kimi: inside the choice. SiliconFlow: a growing count with every chunk, without a word about a cache.
+    ("openai", [{"choices": [{"delta": {}, "finish_reason": "stop", "usage": {
+        "prompt_tokens": 500, "completion_tokens": 20, "cached_tokens": 256}}]}], (500, 20, 256, 1)),
+    ("openai", [{"choices": [], "usage": {"prompt_tokens": 500, "completion_tokens": n}} for n in (1, 9)], (500, 9, None, 1)),
+    # Claude: the prompt at the start, without its cached part, and the reply at the end.
+    ("anthropic", [{"type": "message_start", "message": {"usage": {
+        "input_tokens": 50, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 100, "output_tokens": 1}}},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 33}}], (950, 33, 800, 1)),
+    ("openai", [{"choices": [], "usage": None}, {"choices": [], "usage": {"prompt_tokens": "many"}}], (None, None, None, 0)),
+])
+async def test_the_tokens_a_provider_reports_are_what_is_counted(app, upstream, monkeypatch, kind, chunks, expected):
+    monkeypatch.setattr(crud, "insert_token_metric", saved := AsyncMock())
+    await save_active(app, PROVIDER[kind])
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    reply = sse(kind, REPLY)
+    if kind == "anthropic":  # message_start comes before the text
+        first, rest = body.split("\n\n", 1)
+        text = first + "\n\n" + reply.text.replace("event: message_stop", rest + "event: message_stop")
+    else:
+        text = reply.text.replace("data: [DONE]", body + "data: [DONE]")
+    upstream.answer(httpx.Response(200, text=text, headers=SSE))
+    only(await chat(app), "done")
+    kept = saved.await_args.kwargs
+    row = tuple(kept[name] for name in ("prompt_tokens", "completion_tokens", "cached_tokens", "usage_reported"))
+    if expected[0] is None:
+        assert row[0] > 0 and row[1] > 0 and row[2:] == (None, 0), "estimated instead"
+    else:
+        assert row == expected
 
 
 @pytest.mark.parametrize(("kind", "finish", "end", "code"), [

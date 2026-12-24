@@ -252,7 +252,8 @@ async def test_the_dashboard_shows_how_much_was_chatted_and_how_fast_replies_beg
             return await crud.summarize_token_metrics(conn, minutes)
 
     assert await summary() == {
-        "replies_today": 0, "replies_30_days": 0, "tokens_30_days": 0, "first_text_ms": None, "first_voice_ms": None}
+        "replies_today": 0, "replies_30_days": 0, "tokens_30_days": 0, "tokens_reported": False,
+        "cached_tokens_30_days": None, "first_text_ms": None, "first_voice_ms": None}
     usage = MetricsCollector(db_path=temp_db_path)
     # The second waited for the voice model to load, the fourth had no voice, the fifth took it from the cache.
     for text, voice, made in ((900, 2000, 1), (1000, 45000, 2), (1100, 2200, 1), (1000, 0, 0), (1000, 30, 0)):
@@ -262,7 +263,15 @@ async def test_the_dashboard_shows_how_much_was_chatted_and_how_fast_replies_beg
         await conn.execute("UPDATE token_usage_metrics SET timestamp = datetime('now', '-31 days') WHERE id = 5")
         await conn.commit()
     assert await summary(480) == {
-        "replies_today": 3, "replies_30_days": 4, "tokens_30_days": 4000, "first_text_ms": 1000, "first_voice_ms": 2200}
+        "replies_today": 3, "replies_30_days": 4, "tokens_30_days": 4000, "tokens_reported": False,
+        "cached_tokens_30_days": None, "first_text_ms": 1000, "first_voice_ms": 2200}
+    async with get_db(temp_db_path) as conn:
+        await conn.execute("DELETE FROM token_usage_metrics")
+        await conn.commit()
+    for cached in (700, None):
+        await usage.record_metric(prompt_tokens=900, completion_tokens=100, usage_reported=True, cached_tokens=cached)
+    told = await summary()
+    assert (told["tokens_30_days"], told["tokens_reported"], told["cached_tokens_30_days"]) == (2000, True, 700)
 
 
 @pytest.mark.parametrize("outcome,status,hint", [
