@@ -226,3 +226,38 @@ def test_unfinished_or_unreadable_line_is_not_reported(text: str) -> None:
 ])
 def test_a_long_line_can_be_cut_into_two_natural_clauses(clauses: list[str]) -> None:
     assert split_lead_voice_clauses("".join(clauses)) == clauses
+
+
+async def test_character_voiced_in_chinese_says_the_chinese_line(tmp_path: Path) -> None:
+    engine = _Engine(tmp_path)
+    languages: list[str | None] = []
+    synthesize = engine.synthesize_to_file
+
+    async def recorded(sentence, options=None, **kwargs):
+        languages.append((options or {}).get("text_lang"))
+        return await synthesize(sentence, options, **kwargs)
+
+    engine.synthesize_to_file = recorded
+    started_before_act: list[bool] = []
+
+    async def tokens(*_args, **_kwargs):
+        yield '{"lines": [{"zh": "栞：早上好。", "emotion": "happy",'
+        try:
+            await asyncio.wait_for(engine.started.wait(), timeout=2)
+        except asyncio.TimeoutError:
+            pass
+        started_before_act.append(engine.started.is_set())
+        # The Japanese of a model that writes it anyway is not used.
+        yield ACT[1:] + ', {"zh": "她看向窗外。", "aside": true}, {"zh": "走吧。", "ja": "行こう。", "emotion": "gentle"}]}'
+
+    voice = SimpleNamespace(id=1, name="栞", voice_lang="zh", gpt_weights_path="a", sovits_weights_path="b")
+    events = [event async for event in await _coordinator(tmp_path, engine, tokens, active_prof=voice)]
+
+    assert started_before_act == [True], "it does not wait for Japanese"
+    assert engine.calls == [("早上好。", "happy"), ("走吧。", "gentle")]
+    assert languages == ["zh", "zh"], "neither line shows by itself that it is Chinese"
+    async with get_db(tmp_path / "early.db") as conn:
+        row = await (await conn.execute("SELECT lines_json FROM messages WHERE role = 'assistant'")).fetchone()
+    assert [(line["zh"], line["ja"]) for line in json.loads(row[0])] == [
+        ("早上好。", "早上好。"), ("她看向窗外。", ""), ("走吧。", "走吧。")]
+    assert _ready(events) == [0, 2]

@@ -16,7 +16,6 @@ from galgame2voice.adapters.base import (
 )
 from galgame2voice.services.emotion_classifier import detect_emotion_cue
 from galgame2voice.utils.error_diagnostics import chat_error_payload
-from galgame2voice.utils.japanese_phonetics import is_chinese_voice_text
 from galgame2voice.utils.logger import sanitize_error_detail
 from galgame2voice.utils.text_splitter import split_lead_voice_clauses
 
@@ -28,6 +27,7 @@ from .line_scanner import strip_speaker_label
 from .stream_finalizer import _StreamRun
 from .stream_lifecycle import _SENTINEL
 from .stream_snapshot import build_line_audio_event, new_line_audio_state
+from .voice_language import is_line_in_chinese
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_workers")
 
@@ -300,6 +300,7 @@ def plan_line_tts_jobs(
     raw_ja: str,
     *,
     enable_clause_split: bool | None = None,
+    chinese: bool = False,
 ) -> tuple[list[tuple[str, bool, str | None]], bool]:
     """Plans TTS jobs for one structured line: splits only the first voiced line when long.
 
@@ -313,7 +314,7 @@ def plan_line_tts_jobs(
 
     split_enabled = ENABLE_LEAD_CLAUSE_SPLIT if enable_clause_split is None else enable_clause_split
     if not split_enabled:
-        cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+        cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja, chinese=chinese)
         if cleaned is not None:
             run.lead_voice_queued = True
             return [(raw_ja, True, cleaned)], True
@@ -321,8 +322,8 @@ def plan_line_tts_jobs(
 
     candidate_clauses = split_lead_voice_clauses(raw_ja)
     if len(candidate_clauses) == 2:
-        norm_head = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[0])
-        norm_tail = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[1])
+        norm_head = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[0], chinese=chinese)
+        norm_tail = run.tts_pipe.normalize_vocal_sentence(candidate_clauses[1], chinese=chinese)
         if norm_head is not None and norm_tail is not None:
             run.lead_voice_queued = True
             return [
@@ -333,13 +334,13 @@ def plan_line_tts_jobs(
             # One half stripped down to non-vocal content (e.g. long stage cue); keep whole line single-chunk.
             run.lead_voice_queued = True
             return [(raw_ja, False, None)], True
-        whole_norm = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+        whole_norm = run.tts_pipe.normalize_vocal_sentence(raw_ja, chinese=chinese)
         if whole_norm is not None:
             run.lead_voice_queued = True
             return [(raw_ja, True, whole_norm)], True
         return [(raw_ja, True, None)], False
 
-    cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja)
+    cleaned = run.tts_pipe.normalize_vocal_sentence(raw_ja, chinese=chinese)
     if cleaned is not None:
         run.lead_voice_queued = True
         return [(raw_ja, True, cleaned)], True
@@ -390,13 +391,14 @@ def start_lead_voice_early(coordinator: Any, run: _StreamRun) -> None:
     line = run.parser.line_scanner.take_open_line()
     if line is None:
         return
-    normalized = run.tts_pipe.normalize_vocal_sentence(line.ja)
+    chinese = is_line_in_chinese(line.zh, line.ja, chinese_voice=getattr(coordinator, "chinese_voice", False))
+    normalized = run.tts_pipe.normalize_vocal_sentence(line.ja, chinese=chinese)
     if normalized is None:
         return
     options = line_chunk_options(
         coordinator, run, run.chunk_counter, line.ja, normalized,
         emotion=line.emotion,
-        text_lang="zh" if is_chinese_voice_text(line.ja) else None,
+        text_lang="zh" if chinese else None,
         is_lead_line=True,
     )
     run.tts_pipe.start_early_voice(line.ja, run.chunk_counter, options)
@@ -418,7 +420,8 @@ async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
             run.profiler.record_first_sentence()
             await coordinator._try_emit_line_audio(run)
             continue
-        planned_jobs, is_lead_line = coordinator._plan_line_tts_jobs(run, line["ja"])
+        chinese = is_line_in_chinese(line["zh"], line["ja"], chinese_voice=getattr(coordinator, "chinese_voice", False))
+        planned_jobs, is_lead_line = coordinator._plan_line_tts_jobs(run, line["ja"], chinese=chinese)
         state = coordinator._line_audio_state(run, index)
         # Reserve before publishing: the worker may finish a previous line
         # while the producer is waiting for event-queue space.
@@ -437,7 +440,6 @@ async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
             }
         await coordinator._publish_line(run, line)
         run.profiler.record_first_sentence()
-        line_text_lang = "zh" if is_chinese_voice_text(line["ja"]) else None
         enqueued_at = time.perf_counter()
         for clause_text, has_normalized, normalized_text in planned_jobs:
             item: dict[str, Any] = {
@@ -450,9 +452,9 @@ async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
             }
             if has_normalized:
                 item["normalized_text"] = normalized_text
-            if line_text_lang:
-                # The model wrote Chinese into ja; read it as Chinese, as plain replies are.
-                item["text_lang"] = line_text_lang
+            if chinese:
+                # The voice speaks Chinese, or the model wrote Chinese into ja; plain replies do the same.
+                item["text_lang"] = "zh"
             if not await coordinator._put_with_cancel(
                 run.tts_queue, item, run.cancel_event, run.shutdown_event,
             ):

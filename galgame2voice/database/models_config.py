@@ -161,6 +161,7 @@ class VoiceProfileUpdate(BaseModel):
     text_lang: str | None = None
     system_prompt: str | None = None
     player_role: str | None = Field(default=None, max_length=1000)
+    voice_lang: Literal["ja", "zh"] | None = None
     is_default: bool | None = None
 
     @model_validator(mode="before")
@@ -186,6 +187,7 @@ class VoiceProfileInDB(VoiceProfileBase):
     id: int
     package_id: str | None = None
     player_role: str = ""
+    voice_lang: str = "ja"
     created_at: str | None = None
     updated_at: str | None = None
     model_config = ConfigDict(from_attributes=True)

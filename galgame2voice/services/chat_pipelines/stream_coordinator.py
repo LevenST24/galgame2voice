@@ -64,6 +64,7 @@ from .stream_workers import (
 from .text_pipeline import TextSegmentationPipeline
 from .tts_pipeline import TtsStreamPipeline
 from .turn_persistence import TurnUnavailableError
+from .voice_language import speaks_chinese
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_coordinator")
 
@@ -131,6 +132,7 @@ class StreamCoordinator:
         self.profile_id = profile_id
         self.active_prof = active_prof
         self.tts_disabled = is_text_only_profile(active_prof)
+        self.chinese_voice = speaks_chinese(active_prof)
         self.tts_service = tts_service
         self.db_path = db_path
         self.metrics_collector = metrics_collector
@@ -205,7 +207,7 @@ class StreamCoordinator:
     def _init_stream_run(self) -> _StreamRun:
         """Initializes a new per-stream context object holding state, pipelines, and queues."""
         stream_gen_id = f"chat_{uuid.uuid4().hex[:8]}"
-        text_pipe = TextSegmentationPipeline(speaker_name=self.character_name)
+        text_pipe = TextSegmentationPipeline(speaker_name=self.character_name, chinese_voice=self.chinese_voice)
         tts_pipe = TtsStreamPipeline(self.tts_service, stream_gen_id)
         llm_pipe = LlmStreamPipeline(
             self.adapter,
@@ -308,8 +310,9 @@ class StreamCoordinator:
     def _plan_line_tts_jobs(
         run: _StreamRun,
         raw_ja: str,
+        chinese: bool = False,
     ) -> tuple[list[tuple[str, bool, str | None]], bool]:
-        return plan_line_tts_jobs(run, raw_ja)
+        return plan_line_tts_jobs(run, raw_ja, chinese=chinese)
 
     async def _queue_lines(self, run: _StreamRun) -> None:
         await queue_lines(self, run)

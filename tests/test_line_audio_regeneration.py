@@ -297,3 +297,12 @@ async def test_line_is_read_in_the_language_it_was_written_in(repair, zh, ja, em
         response = await _post(repair, body)
         assert response.status_code == 200, response.text
         assert repair.engine.calls[-1][1]["text_lang"] == lang
+
+
+@pytest.mark.parametrize("zh,ja,lang", [("早上好。", "早上好。", "zh"), ("明白了。", "了解。", "ja"), ("早。", "おはよう。", "ja")])
+async def test_voice_set_to_chinese_reads_its_chinese_lines_and_the_older_japanese_ones(repair, zh, ja, lang):
+    await _execute(repair, "UPDATE voice_profiles SET voice_lang = 'zh'")
+    lines = [{"index": 0, "zh": zh, "ja": ja, "emotion": "gentle", "act": {}, "audio": {"status": "failed", "chunks": []}}]
+    response = await _post(repair, await _add_message(repair, zh, ja, lines_json=json.dumps(lines)))
+    assert response.status_code == 200, response.text
+    assert repair.engine.calls[-1][1]["text_lang"] == lang

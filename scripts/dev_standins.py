@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import signal
 import socket
 import sys
@@ -142,6 +143,8 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
             if "【旁白】" in asked:
                 head, end, tail = text.rpartition("}]}")
                 text = f"{head}}},{encode(ASIDE)}]}}{tail}" if end else text
+            if "只用中文，不要写日语" in asked:
+                text = re.sub(r',"ja":"(?:[^"\\]|\\.)*"', "", text)
         pieces = split_pieces(text, rng)
         base = {"id": f"chatcmpl-standin-{replies.turn}", "created": 0, "model": "standin"}
 

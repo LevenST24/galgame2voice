@@ -3,7 +3,7 @@
 // validation and persistence. Switching pages discards experience previews only.
 import { openModal, closeModal, onModalChange } from '../settings_ui.js';
 import { showToast } from '../ui.js';
-import { unsavedPersona, unsavedPlayerRole } from './voice_settings.js';
+import { unsavedPersona, unsavedProfileFields } from './voice_settings.js';
 
 export function createSettingsCenter({
   dom, openCenter, getExperience, getSession, loadSession, cancelSession, ensureSessionVoiceSelect,
@@ -65,8 +65,9 @@ export function createSettingsCenter({
     // A save still running reports its own result.
     if (sessionLoadedFor === null || dom.sSave.disabled) return;
     const draft = unsavedPersona();
-    if (!draft && !unsavedPlayerRole()) return;
-    const what = draft ? '刚才改的人设' : '刚才写的「你在故事里是谁」';
+    const fields = unsavedProfileFields();
+    if (!draft && !fields.length) return;
+    const what = draft ? '刚才改的人设' : `刚才改的「${fields.join('」和「')}」`;
     const sessionId = sessionLoadedFor;
     showToast(`${what}没有保存。`, 'info', {
       actionLabel: '继续编辑',

@@ -152,19 +152,39 @@ test('who the player is belongs to each character and waits for 保存', async (
   await enter(role, '我是你的主人', 'input');
   await h.pick(1);
   assert.deepEqual([h.asked.length, role.value], [0, '我是你的同学'], 'nothing typed is lost, so nothing is asked');
-  assert.equal(h.voice.unsavedPlayerRole(), true);
+  assert.deepEqual(h.voice.unsavedProfileFields(), ['你在故事里是谁']);
   await h.save();
   assert.match(h.toast().msg, /没有保存：磁盘满了。$/);
   assert.deepEqual([h.closed, h.sent(SAVE).length], [0, 0]);
   refuse = false;
   await h.save();
   assert.deepEqual([h.sent(ROLE_1), h.sent(ROLE_2).at(-1)], [[{ player_role: '我是你的同学' }], { player_role: '我是你的主人' }]);
-  assert.deepEqual([h.closed, h.voice.unsavedPlayerRole()], [1, false]);
+  assert.deepEqual([h.closed, h.voice.unsavedProfileFields()], [1, []]);
   await enter(role, '', 'input');
   await h.save();
   assert.deepEqual(h.sent(ROLE_1).at(-1), { player_role: '' }, 'emptied, the character forgets it');
   await h.pick('');
   assert.deepEqual([role.disabled, role.value], [true, '']);
+});
+
+test('「配音语言」 belongs to each character and is saved with what else was changed', async (t) => {
+  const PUT = 'PUT /api/voice/profiles/1';
+  const h = await openPanel(t, { voices: [cast()[0], { ...cast()[1], voice_lang: 'zh' }], bound: 1 });
+  const { sVoiceLang: lang, sVoiceLangHint: hint, sPlayerRole: role } = h.dom;
+  assert.equal(lang.value, 'ja');
+  await enter(lang, 'zh');
+  assert.match(hint.textContent, /不用再写一份日语.*保存/);
+  await enter(lang, 'ja');
+  assert.deepEqual(h.voice.unsavedProfileFields(), [], 'changed back, nothing is left to save');
+  await enter(lang, 'zh');
+  await enter(role, '我是你的邻居', 'input');
+  await h.pick(2);
+  assert.equal(lang.value, 'zh');
+  assert.doesNotMatch(hint.textContent, /保存/);
+  await h.pick(1);
+  await h.save();
+  assert.deepEqual(h.sent(PUT), [{ voice_lang: 'zh', player_role: '我是你的邻居' }]);
+  assert.deepEqual([h.closed, h.voice.unsavedProfileFields()], [1, []]);
 });
 
 test('changing character with an unsaved persona asks first', async (t) => {

@@ -130,7 +130,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     globalModal: $('globalModal'),
     sessionModal: $('sessionModal'),
     sTitle: $('sTitle'),
-    sSystem: $('sSystem'), sPlayerRole: $('sPlayerRole'), sPlayerRoleHint: $('sPlayerRoleHint'),
+    sSystem: $('sSystem'), sVoiceLang: $('sVoiceLang'), sVoiceLangHint: $('sVoiceLangHint'), sPlayerRole: $('sPlayerRole'), sPlayerRoleHint: $('sPlayerRoleHint'),
     sVoice: $('sVoice'),
     sVoiceActive: $('sVoiceActive'),
     sVoiceRescan: $('sVoiceRescan'),

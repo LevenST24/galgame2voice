@@ -311,8 +311,9 @@ class LineScanner:
     lines from streaming LLM responses in O(total length) without regex.
     """
 
-    def __init__(self, *, speaker_name: str | None = None) -> None:
+    def __init__(self, *, speaker_name: str | None = None, chinese_voice: bool = False) -> None:
         self._speaker_name: str | None = speaker_name
+        self._chinese_voice = chinese_voice
         self.orphan_resets: int = 0
         self._reset_state()
 
@@ -393,9 +394,14 @@ class LineScanner:
         self._other_obj_depth: int = 0
         self._other_arr_depth: int = 0
 
-    def _record_line(self, line: ScannedLine, emitted_lines: list[ScannedLine] | None) -> None:
+    def _settle_text(self, line: ScannedLine) -> None:
         if self._speaker_name:
             line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+        if self._chinese_voice and line.zh and not line.act.get("aside"):
+            line.ja = line.zh
+
+    def _record_line(self, line: ScannedLine, emitted_lines: list[ScannedLine] | None) -> None:
+        self._settle_text(line)
         self.lines.append(line)
         if emitted_lines is not None:
             emitted_lines.append(line)
@@ -812,14 +818,14 @@ class LineScanner:
         end, self._elem_fields_end = self._elem_fields_end, 0
         if not end or not self._in_line_elem:
             return None
+        needed = {"zh", "emotion"} if self._chinese_voice else {"zh", "ja", "emotion"}
         parsed, obj = _try_parse_strict_line("".join(self._elem_chars[:end]) + "}")
-        if not parsed or not isinstance(obj, dict) or not {"zh", "ja", "emotion"} <= obj.keys():
+        if not parsed or not isinstance(obj, dict) or not needed <= obj.keys():
             return None
         line, _ = validate_line(obj, ordinal=self._line_ordinal)
         if line is None or line.emotion is None:
             return None
-        if self._speaker_name:
-            line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
+        self._settle_text(line)
         return line
 
     def _finish_non_obj_elem(self) -> None:
