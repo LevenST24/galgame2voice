@@ -113,7 +113,7 @@ GALGAME_PHONETIC_REPLACEMENTS: list[tuple[re.Pattern, str]] = [
 
     # --- Sanoba Witch (サノバウィッチ) ---
     # 綾地寧々 (Ayachi Nene) - MeCab reads 綾地 as アヤジ
-    (re.compile(r'[綾绫]地[寧宁][々宁]'), 'あやちねね'),
+    (re.compile(r'[綾绫]地[寧宁][々宁寧]'), 'あやちねね'),
     (re.compile(r'[綾绫]地'), 'あやち'),
     # 椎葉紬 (Shiiba Tsumugi)
     (re.compile(r'椎[葉叶]紬'), 'しいばつむぎ'),

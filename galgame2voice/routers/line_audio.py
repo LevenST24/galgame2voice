@@ -17,7 +17,7 @@ from galgame2voice.database.commit_hooks import after_commit
 from galgame2voice.database.models import ReplyLineRecord, TtsOptions
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 from galgame2voice.services.gpt_sovits_client import describe_tts_synthesis_error, normalize_japanese_for_tts
-from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text, is_chinese_voice_text
+from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text, is_chinese_voice_text, normalize_chinese_for_tts
 from galgame2voice.services.tts_service import VoiceModelMissingError, VoiceReferenceMissingError
 from galgame2voice.services.voice_resolver import VoiceContextUnavailableError
 from galgame2voice.services.voice_manager import get_voice_manager
@@ -169,6 +169,7 @@ async def regenerate_line(req: LineAudioRequest, request: Request, manager: Anno
     if (is_legacy_line and line["zh"] == line["ja"] and not has_kana(line["ja"])) or is_chinese_voice_text(req.text):
         # A plain-Chinese reply saved its Chinese as the voiced text; read it as Chinese.
         options["text_lang"] = "zh"
+        text = options["_normalized_text"] = normalize_chinese_for_tts(req.text)
     try:
         url, path, size = await _synthesize_connected(request, service, text, options)
     except HTTPException:

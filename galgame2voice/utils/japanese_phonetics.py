@@ -118,15 +118,19 @@ def has_kana(text: str | None) -> bool:
     return bool(text and _RE_HAS_KANA.search(text))
 
 
+_RE_HANZI = re.compile(r"[\u4e00-\u9fff]")
+
+
 def is_chinese_voice_text(text: str | None) -> bool:
     """True for spoken text with no kana and a hanzi Japanese never writes (outside JIS, like 你 or 吗).
 
     Weaker models copy the Chinese into the Japanese slot; the Japanese front-end garbles it.
     Silent stage cues, glosses, kaomoji, and think blocks are stripped first so a Chinese cue on
     kanji-only Japanese (（叹气）本当？) stays Japanese and a kaomoji kana does not hide Chinese.
+    A line that only calls a known name (乃爱？) stays Japanese too: its reading is known.
     """
     spoken = clean_japanese_parentheses(text) if text else ""
-    if not spoken or has_kana(spoken):
+    if not spoken or has_kana(spoken) or not _RE_HANZI.search(normalize_galgame_names_and_readings(spoken)):
         return False
     for ch in spoken:
         if "\u4e00" <= ch <= "\u9fff":
@@ -333,15 +337,24 @@ def normalize_japanese_for_tts(text: str) -> str:
     2. Replaces inline furigana brackets 漢字（ふりがな） with phonetic kana.
     3. Strips stage cues and bracketed action directions via clean_japanese_parentheses.
     4. Substitutes known Galgame proper names and vocatives with canonical kana.
+    A line that is_chinese_voice_text recognizes is prepared as normalize_chinese_for_tts does.
     """
-    if not text:
-        return ""
     s = strip_reasoning_tags(text)
+    return _normalize_for_tts(s, in_chinese=is_chinese_voice_text(s))
+
+
+def normalize_chinese_for_tts(text: str) -> str:
+    """Same clean-up for a line the caller voices with text_lang zh, which 四季夏目，早上好。 alone does not show.
+
+    Its names and words stay in hanzi: the engine's Chinese front end has no kana.
+    """
+    return _normalize_for_tts(strip_reasoning_tags(text), in_chinese=True)
+
+
+def _normalize_for_tts(s: str, *, in_chinese: bool) -> str:
     if not s:
         return ""
-    # The player's own readings win over the model's and the built-in ones. A line that will be
-    # spoken in Chinese keeps its hanzi.
-    in_chinese = is_chinese_voice_text(s)
+    # The player's own readings win over the model's and the built-in ones.
     if not in_chinese:
         s = apply_custom_readings(s)
     # The engine's Japanese front end only knows full-width kana.
@@ -354,16 +367,15 @@ def normalize_japanese_for_tts(text: str) -> str:
     # Only now: the step above tells a Chinese gloss in brackets by its characters.
     if not in_chinese:
         s = write_japanese_forms(s)
-    # 4. Canonical name phonetics
-    s = normalize_galgame_names_and_readings(s)
-    if not in_chinese:
+        # 4. Canonical name phonetics
+        s = normalize_galgame_names_and_readings(s)
         s = read_common_words(s)
     # 5. Symbols nobody reads aloud
     before_decor = s
     s = _drop_unspoken_decoration(s)
     s = _strip_japanese_laugh_w(s)
     s = _RE_MULTI_SPACE.sub(" ", s)
-    if s != before_decor:
+    if s != before_decor and not in_chinese:
         s = normalize_galgame_names_and_readings(s)
     s = read_wave_dash(s)
     s = drop_quote_marks(s)
@@ -388,6 +400,7 @@ __all__ = [
     "strip_reasoning_tags",
     "clean_japanese_parentheses",
     "extract_stage_directions_and_emotion",
+    "normalize_chinese_for_tts",
     "normalize_japanese_furigana",
     "normalize_galgame_names_and_readings",
     "normalize_japanese_for_tts",
