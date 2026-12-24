@@ -39,6 +39,7 @@ from galgame2voice.services.chat_pipelines.special_day import build_special_day_
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break, is_hours_ago, parse_said_at
 from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
+from galgame2voice.services.chat_pipelines.voice_language import replay_for_voice, speaks_chinese
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -626,7 +627,8 @@ async def build_chat_context(
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
     system_prompt = "\n\n".join(filter(None, [system_prompt.rstrip(), build_player_role_block(active_profile, session)]))
-    contract = render_lines_contract(menu)
+    chinese_voice = speaks_chinese(active_profile)
+    contract = render_lines_contract(menu, chinese_voice=chinese_voice)
     system_prompt = (
         f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract
     )
@@ -745,7 +747,7 @@ async def build_chat_context(
             staged=bool(get_story_opening(session)),
             returning="…" in user_prompt and back_after_break,
         ),
-        build_narration_hint(session, char_name),
+        build_narration_hint(session, char_name, chinese_voice=speaks_chinese(active_profile)),
         build_reply_length_hint(session),
     ]
     for hint in filter(None, hints):
@@ -757,8 +759,9 @@ async def build_chat_context(
     # The persona and the reply format come first and are the same every turn; the notes after them are not.
     if raw_messages and raw_messages[0].role == "system" and raw_messages[0].content.startswith(system_prompt):
         raw_messages[0].stable_chars = len(system_prompt)
+    replayed = without_repeats(raw_messages if wants_narration(session) else without_narration(raw_messages))
     return BuiltContext(
-        without_repeats(raw_messages if wants_narration(session) else without_narration(raw_messages)),
+        replay_for_voice(replayed, chinese_voice=chinese_voice),
         menu=menu,
         story_event=turn_meta.get("story_event"),
         behavior_config=behavior_config,

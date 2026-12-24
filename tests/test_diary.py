@@ -130,6 +130,15 @@ async def test_an_entry_is_put_into_japanese_once_and_again_after_a_rewrite(clie
     client.model.reply = RuntimeError("must not be asked again")
     assert (await client.post(where)).json() == first.json()
 
+    async with get_db(client.db) as conn:
+        await conn.execute("UPDATE voice_profiles SET voice_lang = 'zh'")
+        await conn.commit()
+    own = (await client.post(where)).json()["lines"]
+    assert [line["ja"] for line in own][:1] == ["你说今天很累。"], "voiced in Chinese, it reads the entry itself"
+    async with get_db(client.db) as conn:
+        await conn.execute("UPDATE voice_profiles SET voice_lang = 'ja'")
+        await conn.commit()
+
     client.model.reply = "重写的一篇。"
     await client.write()
     failed = await client.post(where)

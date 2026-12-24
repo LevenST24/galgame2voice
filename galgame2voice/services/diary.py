@@ -20,11 +20,12 @@ from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.player_role import get_player_name, get_player_role
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
-from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
+from galgame2voice.services.emotion_classifier import VALID_EMOTIONS, classify_emotion
 from galgame2voice.services.chat_pipelines.story_recap import get_recap
+from galgame2voice.services.chat_pipelines.voice_language import speaks_chinese
 from galgame2voice.services.pictures import picture_path, with_picture_note
 from galgame2voice.services.session_manager import render_system_template
-from galgame2voice.utils.japanese_phonetics import has_kana
+from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text
 
 MAX_DIARY_CHARS = 1200
 # A chat that runs past midnight still belongs to the evening it began in.
@@ -252,8 +253,18 @@ def parse_reading(answer: str) -> list[dict[str, str]]:
     return sentences[:_MAX_SENTENCES]
 
 
+def split_reading(text: str) -> list[dict[str, str]]:
+    """The entry itself as sentences, for a character voiced in Chinese."""
+    parts = (part.strip() for part in re.findall(r"[^。！？!?…\n]+[。！？!?…]*[」』”）)]*", text))
+    sentences = [part[:_MAX_SENTENCE_CHARS] for part in parts if has_vocal_text(part)]
+    return [{"emotion": classify_emotion(part, ""), "ja": part} for part in sentences[:_MAX_SENTENCES]]
+
+
 async def read_diary(service: Any, voice_profile_id: int, day: str) -> list[dict[str, str]]:
-    """What the character says to read an entry aloud. Asked of the chat model once per entry, then kept with it."""
+    """What the character says to read an entry aloud.
+
+    The Japanese is asked of the chat model once per entry, then kept with it.
+    """
     async with get_db(service.db_path) as conn:
         profile = await crud.get_voice_profile(conn, voice_profile_id)
         async with conn.execute(
@@ -265,6 +276,8 @@ async def read_diary(service: Any, voice_profile_id: int, day: str) -> list[dict
         if is_text_only_profile(profile):
             raise TextOnlyCharacterError(profile.name)
         text, stored = row
+        if speaks_chinese(profile):
+            return split_reading(text)
         if stored:
             return json.loads(stored)
         adapter, model, *_ = await service._get_active_llm_adapter(conn=conn)

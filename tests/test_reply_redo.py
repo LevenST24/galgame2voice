@@ -11,7 +11,7 @@ from galgame2voice.routers import chat as chat_router
 from galgame2voice.services.chat_pipelines import reply_ideas
 from galgame2voice.services.chat_pipelines.line_edit import parse_japanese
 from galgame2voice.services.chat_pipelines.reply_ideas import parse_ideas
-from tests.companion_support import ScriptedModel, add_chat, browser, done, reply, service_with
+from tests.companion_support import ScriptedModel, add_chat, add_voice, browser, done, reply, service_with
 
 
 @pytest.fixture
@@ -230,6 +230,15 @@ async def test_a_reworded_line_gets_new_japanese_and_the_model_remembers_the_new
     await chat("再说一遍", "我是小红。")
     history = "".join(message.content for message in chat.model.asked)
     assert "小红" in history and "小明" not in history
+
+    async with get_db(chat.db) as conn:
+        voice = await add_voice(conn, "夏目")
+        await conn.execute("UPDATE voice_profiles SET voice_lang = 'zh'")
+        await conn.execute("UPDATE sessions SET voice_profile_id = ?", (voice,))
+        await conn.commit()
+    chat.model.asked = []
+    assert (await edit(1, "我是小红。", "我是小蓝。")).json()["line"]["ja"] == "我是小蓝。"
+    assert chat.model.asked == [], "voiced in Chinese, it needs no Japanese"
 
 
 @pytest.mark.parametrize(("answer", "japanese"), [

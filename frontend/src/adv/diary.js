@@ -111,10 +111,11 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     render();
     if (!mine) return;
     const at = where(), profileId = diary.voice_profile_id, settings = getSession()?.settings || {};
-    const key = `${profileId}|${item.day}|${item.written_at}`;
     const on = () => mine === reading && stillReading();
     try {
       const { lines } = await request(`${ADDRESS}/${profileId}/${item.day}/reading`, { method: 'POST' }, { timeoutMs: 90_000 });
+      // The first sentence tells which language it is read in.
+      const key = `${profileId}|${item.day}|${item.written_at}|${lines[0]?.ja}`;
       const made = voices.get(key) || [];
       voices.set(key, made);
       /** @param {number} place */

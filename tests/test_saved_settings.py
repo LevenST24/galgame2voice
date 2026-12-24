@@ -135,7 +135,7 @@ async def test_character_that_comes_back_gets_its_old_chats_again(conn):
     other = (await crud.create_voice_profile(conn, voice("B"))).id
     for session, settings in (("s_1", f'{{"voiceProfileId": "{first}"}}'), ("s_2", "{bad"), ("s_moved", None)):
         await crud.upsert_session(conn, session, voice_profile_id=first, settings_json=settings)
-    await crud.update_voice_profile(conn, first, VoiceProfileUpdate(player_role="我是你的邻居"))
+    await crud.update_voice_profile(conn, first, VoiceProfileUpdate(player_role="我是你的邻居", voice_lang="zh"))
     await crud.delete_voice_profile(conn, first)
     await crud.upsert_session(conn, "s_moved", voice_profile_id=other)
     assert await voice_profiles.find_deleted_profile_id(conn, "A") == first
@@ -145,7 +145,8 @@ async def test_character_that_comes_back_gets_its_old_chats_again(conn):
     assert [tuple(row) for row in rows] == [
         ("s_1", first, f'{{"voiceProfileId":{first}}}'), ("s_2", first, "{bad"), ("s_moved", other, None)]
     assert await voice_profiles.find_deleted_profile_id(conn, "A") is None
-    assert (await crud.get_voice_profile(conn, first)).player_role == "我是你的邻居"
+    back = await crud.get_voice_profile(conn, first)
+    assert (back.player_role, back.voice_lang) == ("我是你的邻居", "zh")
 
 
 async def test_console_token_is_masked_kept_replaced_and_cleared(conn):

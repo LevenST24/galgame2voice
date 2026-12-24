@@ -17,6 +17,7 @@ from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
 from galgame2voice.services.chat_pipelines.special_day import special_days
 from galgame2voice.services.chat_pipelines.story_clock import format_story_clock
+from galgame2voice.services.chat_pipelines.voice_language import JAPANESE_AGAIN_HINT
 from galgame2voice.services.diary import build_diary_messages
 from galgame2voice.services.pictures import PICTURE_ONLY
 from tests.companion_support import add_chat, add_voice, asked_model
@@ -70,6 +71,37 @@ async def test_the_character_knows_who_the_player_is(chats):
         assert ("玩家叫「" in await chats.system()) is told
     with pytest.raises(ValueError):
         VoiceProfileUpdate(player_role="长" * 1001)
+
+
+async def test_a_character_voiced_in_chinese_is_not_asked_for_japanese(chats):
+    await chats.add("now", "早", "早上好。", "吃了吗", "吃过了。")
+    voice = lambda lang: crud.update_voice_profile(chats.db, chats.me, VoiceProfileUpdate(voice_lang=lang))  # noqa: E731
+    store = lambda *texts: chats.db.execute(  # noqa: E731
+        "UPDATE messages SET lines_json = ? WHERE content_chinese = '吃过了。'",
+        (json.dumps([{"index": i, "zh": zh, "ja": ja, "emotion": "gentle", "act": {}, "audio": {"status": "skipped", "chunks": []}}
+                     for i, (zh, ja) in enumerate(texts)]),))
+
+    def replayed(messages):
+        return [json.loads(m.content)["lines"] for m in messages if m.role == "assistant"][-1]
+
+    await store(("吃过了。", "食べたよ。"))
+    assert '"ja"' in await chats.system() and replayed(await chats.asked())[0]["ja"] == "食べたよ。"
+    await voice("zh")
+    asked = await chats.asked()
+    assert not any('"ja"' in m.content or "日语台词" in m.content for m in asked)
+    assert "zh 不超过 12 个字" in asked[0].content
+
+    # Switched back, a reply voiced in Chinese is no example any more, and the character is told why.
+    await voice("ja")
+    assert JAPANESE_AGAIN_HINT not in await chats.system()
+    await store(("吃过了。", "吃过了。"), ("你呢？", "你呢？"))
+    asked = await chats.asked()
+    assert asked[0].content.endswith(JAPANESE_AGAIN_HINT)
+    assert not any("ja" in line for line in replayed(asked))
+    await store(("宁宁？", "宁宁？"), ("你呢？", "あなたは？"))
+    assert JAPANESE_AGAIN_HINT not in await chats.system(), "a name is the same in both"
+    with pytest.raises(ValueError):
+        VoiceProfileUpdate(voice_lang="en")
 
 
 def test_ideas_openings_and_the_diary_know_it_too():

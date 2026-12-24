@@ -24,6 +24,7 @@ from galgame2voice.services.chat_pipelines.reply_contract import own_readings_no
 from galgame2voice.services.saved_lines import reword_saved_line
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.utils.error_types import ConfigurationSelectionError
+from galgame2voice.services.chat_pipelines.voice_language import speaks_chinese
 from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text, is_chinese_voice_text
 
 MAX_LINE_CHARS = 500
@@ -82,10 +83,13 @@ def _spoken_in_chinese(line: dict[str, Any]) -> bool:
     return not ja or is_chinese_voice_text(ja) or (ja == line["zh"] and not has_kana(ja))
 
 
-async def _translate(service: Any, session_id: str, lines: list[dict[str, Any]], line: dict[str, Any], zh: str) -> str:
+async def _spoken_text(service: Any, session_id: str, lines: list[dict[str, Any]], line: dict[str, Any], zh: str) -> str:
+    """What the voice says for ``zh``: the same, or its Japanese from the chat model."""
     async with get_db(service.db_path) as conn:
         session = await crud.get_session(conn, session_id)
         profile = await service._resolve_voice_profile(conn, None, None, session, None)
+        if speaks_chinese(profile):
+            return zh
         adapter, model, *_ = await service._get_active_llm_adapter(conn=conn)
     name = profile.name if profile else "对方"
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), name) if profile else ""
@@ -141,7 +145,7 @@ async def edit_line(
     if not has_vocal_text(zh) or _spoken_in_chinese(line):
         ja = zh if line["ja"] else ""
     else:
-        ja = await _translate(service, session_id, lines, line, zh)
+        ja = await _spoken_text(service, session_id, lines, line, zh)
     async with get_db(service.db_path) as conn, immediate_transaction(conn):
         row, lines, line = await _read_reply(conn, session_id, message_id, line_index, old_zh)
         texts = {}
