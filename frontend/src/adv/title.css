@@ -90,6 +90,7 @@
 /* Home places the character by its framing alone: a chat's 站位 (left, right, closeup) would push the sprite under
    the excerpt or off the edge. Leaving home moves it back to where the chat left it. */
 .adv-stage.is-home .adv-sprite-staging { transform: none !important; }
+.is-home .adv-sprite-guest { display: none; }
 .adv-stage .adv-layer-textbox, .adv-stage .adv-layer-quickmenu { transition: opacity 300ms; }
 .adv-stage.is-home .adv-layer-textbox, .adv-stage.is-home .adv-layer-quickmenu,
 .adv-stage.is-home .adv-app-tools, .adv-stage.is-home .adv-art-status, .adv-stage.is-home .adv-stage-notice, .adv-stage.is-home .adv-choices,

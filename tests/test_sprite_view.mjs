@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createSpriteView } from '../frontend/src/adv/sprite.js';
 import { edgeStyle } from '../frontend/src/adv/sprite_edges.js';
 import { createPortraitCache } from '../frontend/src/adv/portrait_cache.js';
+import { createStageGuest } from '../frontend/src/adv/stage_guest.js';
 import { createSpriteTransition, createTravelCurtain } from '../frontend/src/adv/transitions.js';
 import { normalizePortrait } from '../frontend/src/sprite_state.js';
 import { Element, fakeClock, fakeDocument, fakeFades, microtasks } from './helpers/adv_dom.mjs';
@@ -445,4 +446,22 @@ test('a point of the window is on the face, on the body or beside the character,
   const at = (x, y) => h.view.hit(100 + (centerX + x) / 2, y / 2);
   assert.deepEqual([at(0, headY + 10), at(150, faceBottom - 10), at(0, faceBottom + 50)], ['face', 'face', 'body']);
   assert.deepEqual([at(0, headY - 20), at(220, headY + 10), at(-300, faceBottom + 50)], [null, null, null]);
+});
+
+test('two on stage: whoever speaks is lit, a phone held upright shows only them, and leaving frees the place', async () => {
+  const h = setup();
+  let narrow = false, light;
+  const guest = createStageGuest({ layer: h.spriteLayer, host: { setLight: level => { light = level; } },
+    view: { documentObj: h.doc, ImageClass: Element, clock: h.clock, now: h.clock.now, random: () => 0, raf: fn => fn(), cancelRaf() {} },
+    loadPortrait: async () => layeredPack(), isNarrow: () => narrow, onChange() {} });
+  const [drawn] = h.spriteLayer.querySelector('.adv-sprite-guest').children[0].children;
+  const lights = line => { guest.show(line); return [light, drawn.style.opacity === '0' ? 0 : Number(drawn.style.filter.match(/[\d.]+/)?.[0] ?? 1)]; };
+  const own = { emotion: 'gentle', act: {} }, theirs = { emotion: 'gentle', act: { by: '夏' } };
+  guest.set({ id: 2, name: '夏' }); await microtasks();
+  assert.deepEqual([lights(own), lights(theirs), lights(null)], [[1, 0.62], [0.62, 1], [1, 1]]);
+  assert.ok(guest.beside({ x: 0, depth: 1 }).x < -1);
+  narrow = true;
+  assert.deepEqual([lights(own), lights(theirs), lights(null)], [[1, 0], [0, 1], [1, 0]]);
+  guest.set(null);
+  assert.deepEqual([lights(theirs), guest.mouth('夏'), guest.beside({ x: 0, depth: 1 }).x], [[1, 0], null, 0]);
 });

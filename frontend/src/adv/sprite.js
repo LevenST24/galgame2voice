@@ -352,6 +352,11 @@ export function createSpriteView({
     }
   }
 
+  /** How lit the character is: 1, less while someone else speaks, or 0 for not there. @param {number} level */
+  function setLight(level) {
+    Object.assign(motionWrapper.style, { transition: 'filter 300ms, opacity 300ms', filter: level > 0 && level < 1 ? `brightness(${level})` : '', opacity: level > 0 ? '' : '0' });
+  }
+
   // The home layout uses the character framing centre to position the sprite.
   function setPortraitCenter(centerX) {
     if (!Number.isFinite(centerX)) return;
@@ -591,7 +596,7 @@ export function createSpriteView({
   }
 
   return {
-    hit, setModel, apply, listen, clear, suspend, destroy, setStaging,
+    hit, setModel, apply, listen, clear, suspend, destroy, setStaging, setLight,
     startLipSync: animator.startLipSync,
     stopLipSync: animator.stopLipSync,
     setAnimationOptions,

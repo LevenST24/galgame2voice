@@ -109,7 +109,9 @@ export function drawStage(stage, { words: withWords = true } = {}) {
     if (/** @type {HTMLElement} */ (buffer).style.maskImage) softenEdges(own.ctx, area);
     ctx.drawImage(own.canvas, 0, 0, frame.width, frame.height);
   };
-  paintCharacter(stage.querySelector('.adv-sprite-buffer.is-visible'));
+  for (const buffer of stage.querySelectorAll('.adv-sprite-buffer.is-visible')) {
+    if (/** @type {HTMLElement | null} */ (buffer.parentElement)?.style.opacity !== '0') paintCharacter(buffer);
+  }
 
   const weather = /** @type {any} */ (stage.querySelector('.adv-weather'));
   if (weather?.width) ctx.drawImage(weather, 0, 0, frame.width, frame.height);
