@@ -71,7 +71,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 
 /* A panel over the stage reads badly with the line and the menus showing through it. */
 .adv-stage :is(.adv-layer-textbox, .adv-layer-quickmenu, .adv-app-tools) { transition: opacity .15s; }
-.adv-stage:has(:is(.adv-drawer, .adv-log-overlay, .adv-bg-overlay):not([hidden])) :is(.adv-layer-textbox, .adv-layer-quickmenu, .adv-app-tools) { opacity: 0; }
+.adv-stage:has(:is(.adv-drawer, .adv-log-overlay, .adv-bg-overlay):not([hidden])) :is(.adv-layer-textbox, .adv-layer-quickmenu, .adv-app-tools, .adv-choices) { opacity: 0; }
 
 /* Dedicated ADV LOG Overlay: a script, not a stack of cards */
 .adv-log-overlay {
