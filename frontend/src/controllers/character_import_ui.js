@@ -512,11 +512,17 @@ export function createCharacterImportUi(shared, catalog) {
     }
   }
 
+  /** @param {File} file A package, or a SillyTavern character card, which opens 「新建角色」 filled in. */
+  async function importPickedFile(file) {
+    if (/\.(png|json)$/i.test(file.name || '')) await shared.openCard?.(file);
+    else await importCharacterArchive(file, file.name || 'character_package.zip');
+  }
+
   async function handleZipInputChange() {
     const input = shared.dom.sVoiceImportZipInput;
     const file = input?.files?.[0];
     if (input) input.value = '';
-    if (file) await importCharacterArchive(file, file.name || 'character_package.zip');
+    if (file) await importPickedFile(file);
   }
 
   async function handleFolderInputChange() {
@@ -567,7 +573,7 @@ export function createCharacterImportUi(shared, catalog) {
         try {
           if (entries.length === 1 && entries[0].isFile) {
             const file = await new Promise((res, rej) => entries[0].file(res, rej));
-            return await importCharacterArchive(file, file.name || entries[0].name || 'character_package');
+            return await importPickedFile(file);
           }
           if (entries.some((e) => e.isFile && /\.(zip|tar|7z|rar)$/i.test(e.name || ''))) {
             return showToast('请一次拖入一个压缩包，或拖入包含多个角色包的文件夹。', 'error');

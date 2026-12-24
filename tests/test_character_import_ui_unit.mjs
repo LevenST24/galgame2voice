@@ -214,3 +214,21 @@ test('createCharacterImportUi: drag/drop overlay gating and multi-archive / empt
   });
   assert.equal(ui.isBusy(), false);
 });
+
+test('createCharacterImportUi: a character card opens the maker, whether picked or dropped', async (t) => {
+  withFakeDocument(t);
+  const opened = [];
+  const shared = createSharedMock({ isSessionModalOpen: () => true, openCard: async (file) => { opened.push(file.name); } });
+  const importer = createCharacterImportUi(shared, {});
+  const listeners = new Map();
+  importer.bindListeners((el, type, fn) => { if (el) listeners.set(`${type}:${el === shared.dom.sVoiceImportZipInput ? 'zip' : ''}`, fn); });
+  shared.dom.sVoiceImportZipInput.files = [{ name: 'Luna.PNG' }];
+  await listeners.get('change:zip')();
+  const file = { name: 'b.json' };
+  const entry = { isFile: true, name: 'b.json', file: (done) => done(file) };
+  await listeners.get('drop:')({
+    preventDefault() {}, stopPropagation() {},
+    dataTransfer: { types: ['Files'], items: [{ webkitGetAsEntry: () => entry }] },
+  });
+  assert.deepEqual(opened, ['Luna.PNG', 'b.json']);
+});
