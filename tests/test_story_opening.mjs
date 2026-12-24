@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createChoiceOverlay } from '../frontend/src/adv/choice_overlay.js';
+import { createStoryOpening, OPENINGS } from '../frontend/src/adv/story_opening.js';
+import { MAX_OPENING_CHARS, pickSettings } from '../frontend/src/session_data.js';
+import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
+
+function setup({ opening = '', save } = {}) {
+  const doc = fakeDocument(), stage = doc.createElement('div');
+  doc.body.appendChild(stage);
+  const sent = [], log = [], notices = [];
+  const overlay = createChoiceOverlay(stage, { onSelect: text => sent.push(text) });
+  const h = { session: { id: 'a', settings: { advOpening: opening }, messages: [] } };
+  const story = createStoryOpening({
+    overlay, getSession: () => h.session, onNotice: (...notice) => notices.push(notice),
+    save: save || (async text => { log.push(`save ${text}`); }),
+    begin: () => log.push('begin'), focusInput: () => log.push('focus'),
+  });
+  const click = label => overlay.element.querySelectorAll('button').find(b => b.textContent.includes(label)).onclick({ stopPropagation() {} });
+  return Object.assign(h, { overlay, story, sent, log, notices, click, box: () => overlay.element.querySelector('textarea') });
+}
+
+test('story opening: picking one stores it before the character speaks, and says nothing as the player', async () => {
+  const h = setup();
+  h.story.ask();
+  h.click(OPENINGS[1]); await microtasks();
+  assert.deepEqual(h.log, [`save ${OPENINGS[1]}`, 'begin']);
+  assert.deepEqual([h.sent, h.overlay.isVisible()], [[], false]);
+  h.overlay.show(['甲', '乙']); h.click('甲');
+  assert.deepEqual(h.sent, ['甲'], 'ordinary choices are still said');
+});
+
+test('story opening: the player writes one and speaks first, or takes it back', async () => {
+  const h = setup({ opening: '旧的' });
+  h.story.ask();
+  assert.equal(h.box().value, '旧的');
+  h.box().value = ' 在天台 '; h.click('我先说'); await microtasks();
+  assert.deepEqual(h.log, ['save 在天台', 'focus']);
+  h.story.ask(); h.box().value = ''; h.click('从这里开始'); await microtasks();
+  assert.equal(h.log.length, 2, 'nothing to begin with');
+  h.click('我先说'); await microtasks();
+  assert.deepEqual(h.log.slice(2), ['save ', 'focus']);
+});
+
+test('story opening: a failed save or another chat does not start anything', async () => {
+  const failed = setup({ save: async () => { throw new Error('断网了'); } });
+  failed.story.ask(); failed.click(OPENINGS[0]); await microtasks();
+  assert.match(failed.notices[0][0], /断网了/);
+  let stored;
+  const moved = setup({ save: () => new Promise(resolve => { stored = resolve; }) });
+  moved.story.ask(); moved.click(OPENINGS[0]);
+  moved.session = { id: 'b', settings: {}, messages: [] };
+  stored(); await microtasks();
+  assert.deepEqual([failed.log, moved.log], [[], []]);
+});
+
+test('story opening: it is a setting of the chat with a bounded length', () => {
+  const pick = advOpening => pickSettings({ advOpening }, { advOpening: '' }).advOpening;
+  assert.deepEqual([pick('在躲雨'), pick(3), pick('雨'.repeat(MAX_OPENING_CHARS + 1))], ['在躲雨', '', '']);
+});

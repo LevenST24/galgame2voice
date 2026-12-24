@@ -1,7 +1,7 @@
 // @ts-check
 import { createStage } from './stage.js';
 import { createSpriteTransition } from './transitions.js';
-import { createTextbox } from './textbox.js';
+import { createTextbox, SILENCE } from './textbox.js';
 import { createDraftStore } from './draft_store.js';
 import { createQuickMenu } from './quick_menu.js';
 import { createShortcuts } from './shortcuts.js';
@@ -14,6 +14,7 @@ import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_searc
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createReplyIdeas } from './reply_ideas.js';
+import { createStoryOpening } from './story_opening.js';
 import { createHandsFree } from './hands_free.js';
 import { createIdleOpening } from './idle_opening.js';
 import { createTabTitle } from './tab_title.js';
@@ -124,7 +125,7 @@ export function mountAdv(dom, deps) {
     getOpener: () => (demoMode || (deps.getSession?.()?.messages || []).some(m => m.role === 'user') ? '' : deps.getCharacter?.()?.name || ''),
     onAdvance: () => action('advance'),
     onSend: (text, voice, picture) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice, picture && { picture })),
-    onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
+    onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), onOpening: () => storyOpening.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
     onMic: () => handsFree.pressed(openMic()),
     onAction: (actionName, data) => {
       if (actionName === 'player_edit') { controller.prepare?.(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
@@ -140,6 +141,11 @@ export function mountAdv(dom, deps) {
   stage.stage.appendChild(status);
   const stageNotice = createStageNotice(stage.stage, { clock });
   const choiceOverlay = createChoiceOverlay(stage.stage, { onSelect: text => { if (!demoMode && canSendNow()) controller.send(text); } });
+  const storyOpening = createStoryOpening({
+    overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, focusInput: () => textbox.inputElement?.focus(),
+    save: advOpening => deps.saveSettings?.({ advOpening }, { confirm: true }),
+    begin: () => { if (canSendNow()) controller.send(SILENCE, null); },
+  });
   const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,

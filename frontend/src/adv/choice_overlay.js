@@ -59,6 +59,7 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
   let pendingChoices = null;
   let visible = false;
   let waiting = false;
+  let pick = onSelect;
   let disposed = false;
 
   const stopClick = (/** @type {any} */ event) => { event?.stopPropagation?.(); };
@@ -136,15 +137,16 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
     if (disposed || !visible || index < 0 || index >= currentChoices.length) return false;
     const text = currentChoices[index];
     clear();
-    onSelect?.(text);
+    pick?.(text);
     return true;
   }
 
   /**
    * @param {unknown} rawChoices
    * @param {{ label: string, run: () => void }[]} [tools] buttons under the choices
+   * @param {(choiceText: string) => void} [onPick] what picking one does, when it is not saying it
    */
-  function show(rawChoices, tools = []) {
+  function show(rawChoices, tools = [], onPick = onSelect) {
     if (disposed) return false;
     const choices = normalizeTurnChoices(rawChoices);
     if (choices.length < MIN_TURN_CHOICES) {
@@ -152,6 +154,7 @@ export function createChoiceOverlay(stageEl, { onSelect } = {}) {
       return false;
     }
     currentChoices = choices;
+    pick = onPick;
     visible = true;
     waiting = false;
     const container = ensureElement();

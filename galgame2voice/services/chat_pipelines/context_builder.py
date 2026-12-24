@@ -36,6 +36,7 @@ from galgame2voice.services.chat_pipelines.diary_recall import build_diary_block
 from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break, is_hours_ago, parse_said_at
+from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -718,7 +719,10 @@ async def build_chat_context(
     # Pages say what time it is for the player; other callers have no use for the look-up.
     back_after_break = (utc_offset_minutes is not None or "…" in user_prompt) and await is_back_after_break(
         conn, session_id, user_prompt)
+    beginning = not any(m.role == "assistant" for m in history)
     hints = [
+        build_story_opening_hint(
+            session, beginning=beginning, can_name_place=bool(menu and menu.get("scenes")) and pinned_name is None),
         build_lore_block(behavior_config.lore, [*(m.content for m in history), user_prompt]),
         old_chat,
         own_diary,
@@ -730,7 +734,8 @@ async def build_chat_context(
         format_move_hint(proposal) if proposal else None,
         build_silent_turn_hint(
             user_prompt,
-            opening=not any(m.role == "assistant" for m in history),
+            opening=beginning,
+            staged=bool(get_story_opening(session)),
             returning="…" in user_prompt and back_after_break,
         ),
         build_reply_length_hint(session),

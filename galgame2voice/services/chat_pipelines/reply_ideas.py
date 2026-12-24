@@ -14,6 +14,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
+from galgame2voice.services.chat_pipelines.story_opening import get_story_opening
 from galgame2voice.services.pictures import with_picture_note
 from galgame2voice.services.session_manager import render_system_template
 
@@ -33,7 +34,8 @@ class NoIdeasError(ValueError):
 
 
 def build_ideas_messages(
-    character_name: str, persona: str, rows: Sequence[tuple[str, str]], avoid: Sequence[str] = ()
+    character_name: str, persona: str, rows: Sequence[tuple[str, str]], avoid: Sequence[str] = (),
+    opening: str = "",
 ) -> list[ChatMessage]:
     """``rows`` are ``(role, Chinese text)``, oldest first."""
     name = shorten_line(character_name)
@@ -56,6 +58,8 @@ def build_ideas_messages(
     blocks = []
     if persona.strip():
         blocks.append(f"【{name}的资料】\n{persona.strip()[:_MAX_PERSONA_CHARS]}")
+    if opening:
+        blocks.append(f"【这段聊天的开场情景】（「我」是玩家，「你」是{name}）\n{opening}")
     blocks.append("【刚才的对话】\n" + ("\n".join(said) if said else "（还没有开始聊）"))
     if avoid:
         blocks.append("【玩家不想用的，换别的意思】\n" + "\n".join(shorten_line(text) for text in avoid))
@@ -96,7 +100,7 @@ async def think_of_replies(
     name = profile.name if profile else "对方"
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), name) if profile else ""
     said = [(m.role, with_picture_note(m.content_chinese or "", m.picture)) for m in recent]
-    messages = build_ideas_messages(name, persona, said, avoid)
+    messages = build_ideas_messages(name, persona, said, avoid, get_story_opening(session))
     pipeline = LlmStreamPipeline(adapter, messages, model, reasoning_effort=configured_reasoning_effort(adapter))
 
     async def answer() -> str:
