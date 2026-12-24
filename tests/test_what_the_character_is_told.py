@@ -75,6 +75,20 @@ async def test_a_guest_is_in_the_prompt_until_they_leave(chats):
     assert "【不在场】宁宁" in await chats.system("好安静")
 
 
+async def test_a_guest_remembers_the_visit_in_their_own_chat(chats):
+    await chats.add("hers", "在吗", "在呀", voice=chats.other)
+    await chats.add("mine", "一起做蛋糕吧", "好啊。（宁宁：我来打蛋！）", "真香")
+    assert "【你去做客的事】" not in await chats.system(sid="hers"), "only someone's words, not a visit"
+    await chats.db.execute("""UPDATE messages SET lines_json = '[{"act": {"by": "宁宁"}}]' WHERE content_chinese LIKE '好啊%'""")
+    system = await chats.system(sid="hers")
+    assert "玩家：一起做蛋糕吧\n夏目：好啊。（宁宁：我来打蛋！）" in system and "真香" not in system
+    await chats.add("hers", *_filler(8), voice=chats.other)
+    assert "【你去做客的事】" not in await chats.system(sid="hers")
+    assert "我来打蛋" in await chats.system("夏目最近怎么样", sid="hers")
+    await chats.add("someone", voice=chats.other, user="别人")
+    assert "【你去做客的事】" not in await chats.system(sid="someone")
+
+
 async def test_the_character_knows_who_the_player_is(chats):
     await chats.add("now")
     assert "【玩家是谁】" not in await chats.system()

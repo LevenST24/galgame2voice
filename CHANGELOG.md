@@ -7,6 +7,7 @@ All notable changes to galgame2voice are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- 请来做过客的角色会记得这件事：之后去找 TA 聊天，TA 知道去过谁那里、最后聊了什么，会自然地提起，也接得上你的话（`#1891`）。
 - 「记录」里多了「相册」：每次「留影」都会自动留一张在这里，手机和电脑看到的是同一本，点开看大图，不要的可以删掉（`#1890`）。
 
 ## [3.25.0] - 2026-12-24
