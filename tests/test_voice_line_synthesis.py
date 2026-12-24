@@ -125,6 +125,27 @@ async def test_engine_that_was_lost_or_replaced_by_another_address_gets_the_voic
     assert voiced_by(app) == ["a", "a"]
 
 
+async def test_engine_that_is_not_running_is_asked_only_once(app):
+    asked = []
+
+    async def refuse(method, path, *args, **kwargs):
+        asked.append(path)
+        raise httpx.ConnectError("All connection attempts failed") from ConnectionRefusedError(10061, "refused")
+
+    app.engine.handle_request = refuse
+    with pytest.raises(httpx.ConnectError):  # each more try costs the player about 2 s on Windows
+        await app.client.synthesize(LINE)
+    assert asked == ["/tts"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 4])
+def test_one_part_at_a_time_skips_the_slower_batch_decoder(size):
+    sent = build_tts_payload("今日は静かな夜だね。雨が止むまで、もう少し話そう。",
+                             {"ref_audio_path": "a.wav", "text_split_method": "cut5", "batch_size": size},
+                             resolve_ref_audio=lambda ref, profile_resolved=False: ref)
+    assert (sent["batch_size"], sent["parallel_infer"]) == (size, size > 1)
+
+
 @pytest.mark.parametrize("answer", [httpx.ReadTimeout, httpx.PoolTimeout, 503, "one stale connection"])
 async def test_busy_engine_keeps_its_loaded_models(app, answer):
     handle, asked = app.engine.handle_request, []

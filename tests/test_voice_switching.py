@@ -1,6 +1,7 @@
 """Switching voices: what the engine has loaded, what is saved and what the player is told always agree."""
 
 import asyncio
+import re
 from unittest.mock import AsyncMock
 
 import httpx
@@ -295,3 +296,9 @@ async def test_memory_that_the_engine_does_not_need_never_blocks_a_switch(app, m
     monkeypatch.delenv("GALGAME2VOICE_SKIP_MEM_CHECK")
     app.client.base_url = "http://192.168.1.50:9880"
     assert (await switch(app.http, app.new)).status_code == 200
+
+
+def test_warm_up_line_loads_what_the_engine_needs_for_kanji():
+    # Without kanji the engine loads its dictionaries during the first real line, about half a second late.
+    assert len(WARMUP_PROBE_TEXT) <= 12
+    assert re.search("[\u4e00-\u9fff]", WARMUP_PROBE_TEXT) and re.search("[\u3040-\u30ff]", WARMUP_PROBE_TEXT)

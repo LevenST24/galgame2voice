@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setup as setupMain } from './helpers/adv_main.mjs';
-import { microtasks } from './helpers/adv_dom.mjs';
+import { Element, microtasks } from './helpers/adv_dom.mjs';
 import { tick } from './helpers/chat_stream.mjs';
 import { setupStage, wideGlyphs } from './helpers/stage.mjs';
 
@@ -117,6 +117,8 @@ test('a reply that failed offers another try and the settings; a reply cut half-
     h.start(code); h.fail('没有回复', code); press(h, '去设置');
   }
   assert.equal(h.calls.models, 2, 'a model error opens the model settings');
+  h.start('deleted'); h.fail('对话已被删除或清空，本次回复未保存。', 'turn_unavailable'); press(h, '去设置');
+  assert.equal(h.calls.models, 2, 'a deleted chat is not a problem of the model');
   type(h, '下一句'); h.start('turn_2', { retryOf: user });
   assert.equal(h.app.textbox.draft, '下一句', 'trying again keeps what was typed since');
   h.line(); h.fail();
@@ -273,4 +275,16 @@ test('lines that arrived before the length limit cut the reply are still read an
   assert.deepEqual(h.audio.played, ['/audio/0.wav', '/audio/1.wav']);
   await h.readOn();
   assert.equal(h.adv.player.state, 'input');
+});
+
+test('a reply that ends does not pull the keyboard into 聊天体验 while the settings center shows it', t => {
+  const page = new Element('div');
+  const h = setupStage(t, { deps: { readingSettingsContainer: page } });
+  h.doc.body.appendChild(page);
+  h.start(); h.line(); h.overlay(true);
+  h.app.configPanel.open();
+  const save = h.doc.body.appendChild(h.doc.createElement('button'));
+  save.focus();
+  h.done();
+  assert.ok(h.doc.activeElement === save);
 });

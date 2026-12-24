@@ -56,6 +56,8 @@ let packExport = null;
 let maker = null;
 
 const shared = {
+  /** @type {((file: File) => Promise<void>) | null} A character card dropped on the window. */
+  openCard: null,
   /** @type {Record<string, any>} */
   dom: {},
   /** @type {Record<string, any>} */
@@ -501,6 +503,7 @@ export function initVoiceSettings(dom, callbacks = {}) {
       onCreated: handleCharacterCreated,
       showToast,
     });
+    shared.openCard = maker.fillFromCard;
   }
 
   if (dom.sSystem?.parentNode) {

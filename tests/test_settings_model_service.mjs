@@ -55,6 +55,12 @@ test('the list starts with the service in use, and each service shows its own ke
   assert.match(dom.gProviderDesc.textContent, /Google Gemini 官方/);
   await choose(p, 'custom');
   assert.equal(dom.gBaseUrl.value, 'http://127.0.0.1:11434/v1');
+  const own = () => dom.gProvider.children.map(option => option.value).filter(value => value.includes('custom'));
+  assert.deepEqual(own(), ['custom']);
+  p.server.providers = [{ id: 'custom', name: '我的 Ollama', chat_model: 'qwen3:8b', is_active: true }];
+  await p.close();
+  await p.open();
+  assert.deepEqual(own(), ['custom'], 'the own service is listed once, also when it is the one in use');
 });
 
 test('a service in use without a usable key is marked, and an unreadable key explains why', async t => {

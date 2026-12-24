@@ -395,7 +395,7 @@ test('the file lists keep a choice, never swap a missing file silently, and read
 });
 
 test('deleting a voice asks first, unbinds its chats in place and says where the pack folder went', async (t) => {
-  const h = await openPanel(t, { voices: [...cast(), { id: 5, name: '栞', is_builtin: true, text_only: true }], bound: 2,
+  const h = await openPanel(t, { voices: [...cast(), { id: 5, name: '栞', is_builtin: true, text_only: true }], bound: 2, active: 2,
     settings: { advOutfit: 'casual' }, routes: { [DELETE_2]: () => reply(500, { detail: 'disk I/O error' }) } });
   for (const [id, ...state] of [['', true, false], ['__custom__', true, false], [5, true, true], [2, false, false]]) {
     await h.pick(id);

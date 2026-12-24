@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import sqlite3
@@ -51,6 +51,14 @@ def test_snapshot_includes_messages_still_in_the_write_ahead_log(database):
         snapshot = backups.create_database_backup(database, required=True)
     assert read(snapshot, "SELECT content FROM messages") == [("restore me",), ("latest",)]
     assert read(snapshot, "PRAGMA quick_check") == [("ok",)]
+
+
+def test_two_snapshots_within_one_tick_of_a_coarse_clock_are_both_kept(database, monkeypatch):
+    tick = datetime(2026, 10, 22, 4, 25, 22, 880826)
+    readings = iter([tick] * 4 + [tick + timedelta(milliseconds=2)] * 4)
+    monkeypatch.setattr(backups, "datetime", type("Clock", (datetime,), {"now": lambda *_: next(readings)}))
+    first, second = (backups.create_database_backup(database, required=True) for _ in range(2))
+    assert backups.list_database_backups(database) == [second, first] and first != second
 
 
 def test_one_snapshot_a_day_plus_upgrade_snapshots_and_only_five_are_kept(tmp_path, database):

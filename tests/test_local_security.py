@@ -10,11 +10,13 @@ import re
 import socket
 import sqlite3
 import time
+from urllib.parse import urlsplit
 
 from httpx import ASGITransport, AsyncClient
 import pytest
 from starlette.responses import Response
 
+from galgame2voice.adapters.registry import PROVIDER_PRESETS
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, init_db
@@ -319,10 +321,19 @@ def test_name_that_leads_to_a_private_address_is_refused(resolve):
         asyncio.run(url_guard.assert_llm_url_safe(url))
 
 
+@pytest.mark.parametrize("enabled,status", [("false", 404), ("true", 200)])
+async def test_list_of_endpoints_is_public_only_with_the_docs_turned_on(monkeypatch, enabled, status):
+    async with browse(monkeypatch, ENABLE_DOCS=enabled) as page:
+        assert [(await page.get(path)).status_code for path in ("/docs", "/openapi.json")] == [status, status]
+
+
 def test_official_services_need_https():
     assert url_guard.validate_llm_base_url("http://93.184.216.34:8000/v1") == (True, "")  # a rented server
     for start, allowed in (("https", True), ("http", False)):
-        assert url_guard.validate_llm_base_url(f"{start}://api.deepseek.com/v1")[0] is allowed
+        for name, preset in PROVIDER_PRESETS.items():
+            if name != "custom":
+                url = f"{start}://{urlsplit(preset['default_base_url']).hostname}/v1"
+                assert url_guard.validate_llm_base_url(url)[0] is allowed, url
 
 
 @pytest.mark.parametrize("url,hint", [

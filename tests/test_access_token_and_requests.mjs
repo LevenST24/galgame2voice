@@ -54,7 +54,7 @@ test('the token goes only to this server, cleaned of what an input method or a c
 test('a refused token is cleared and asked for again, until it works or the player cancels', async t => {
   const page = openPage(t, { token: 'old', accepts: auth => auth === 'Bearer good' });
   page.answers.push('wrong', 'good');
-  assert.equal((await fetch('/api/config', { method: 'POST' })).status, 200);
+  assert.equal((await fetch('/api/providers/test', { method: 'POST' })).status, 200);
   assert.deepEqual([page.sent, getConsoleToken()], [['Bearer old', 'Bearer wrong', 'Bearer good'], 'good']);
   assert.match(page.prompts[0], /令牌不对.*console_token/);
   const other = openPage(t, { accepts: () => false });

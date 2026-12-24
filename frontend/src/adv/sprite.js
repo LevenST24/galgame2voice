@@ -10,6 +10,7 @@
  */
 
 import { createListener } from './listening.js';
+import { edgeStyle } from './sprite_edges.js';
 import { stagingTransform } from './staging.js';
 import { createFxElement, FX_TYPES } from './sprite_fx.js';
 import { fadeOut } from './transitions.js';
@@ -460,7 +461,7 @@ export function createSpriteView({
         prepareBackBuffer(faceBack);
         stageBack.src = faceUrl;
         faceBack.src = faceUrl;
-        Object.assign(stageBack.style, stageStyle);
+        Object.assign(stageBack.style, stageStyle, edgeStyle(decoded, faceUrl, documentObj));
         setPortraitCenter(centerX);
         if (faceStyle) Object.assign(faceBack.style, faceStyle);
         faceBack.style.display = faceStyle ? '' : 'none';
@@ -468,7 +469,6 @@ export function createSpriteView({
         lastCommitted = { state, faceUrl, costume: currentCostume, revision: rev };
         onStage = { layered: false, faceUrl, costume: currentCostume, anchor, faceShown: Boolean(faceStyle), sourceFx: null };
         if (frame) clearLayers();
-
         startActing(state, options, anchor, null);
         request.finish({ stale: false, revision: rev });
         preloadUpcomingFaces(currentCostume, state?.face);

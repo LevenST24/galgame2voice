@@ -1,5 +1,6 @@
 """The doctor report, the log file, the health check and the update notice."""
 
+import asyncio
 from contextlib import closing
 import errno
 import io
@@ -7,15 +8,17 @@ import json
 import logging
 import logging.handlers
 import sqlite3
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from starlette.requests import Request
 
 import galgame2voice
 from galgame2voice import doctor
 from galgame2voice.config import get_settings
 from galgame2voice.main import create_app
-from galgame2voice.routers import system
+from galgame2voice.routers import health, system
 from galgame2voice.utils.logger import resolve_log_level, setup_logger
 
 KEY = "sk-live-abcdefgh12345678"
@@ -179,6 +182,28 @@ async def test_health_is_open_and_the_status_page_needs_the_token(api, monkeypat
             assert (await api.get(path, headers=sent)).status_code == 200
     assert (await api.get("/audio/line.wav")).status_code == 401 and (await api.get("/docs")).status_code == 404
     assert (await api.post("/api/system/restart_sovits")).status_code == 401
+
+
+@pytest.mark.parametrize("steps", range(4))
+async def test_status_ends_even_when_its_disconnect_check_swallows_the_cancel(monkeypatch, steps):
+    async def collect(_request, _owner):
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        return "status"
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(health, "_collect_system_status", collect)
+    app = SimpleNamespace(state=SimpleNamespace(telemetry_jobs=object()))
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": app}, receive)
+    status = asyncio.create_task(health.system_status(request))
+    done, _ = await asyncio.wait({status}, timeout=2)
+    if not done:  # let the stuck watcher go, so that a failure does not hang the whole run
+        for task in asyncio.all_tasks() - {asyncio.current_task(), status}:
+            task.cancel()
+        await asyncio.wait({status}, timeout=2)
+    assert done and status.result() == "status"
 
 
 RELEASES = "https://github.com/LevenST24/galgame2voice/releases"

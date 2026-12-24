@@ -29,6 +29,9 @@ try {
   click('.adv-log-close-btn');
   await until(()=>!document.querySelector('.adv-log-overlay'));
   state.closed=!document.querySelector('.adv-log-overlay');
+  const stage=document.querySelector('.adv-stage'),tall=document.createElement('div');
+  tall.style.cssText='position:absolute;top:0;width:1px;height:300%';stage.append(tall);
+  stage.scrollTop=200;state.stageScroll=stage.scrollTop;tall.remove();
   state.overflow=document.documentElement.scrollWidth-innerWidth;
 } catch(error) {state.error=String(error.stack||error);}
 const output=document.createElement('pre');output.id='engine-result';output.hidden=true;
@@ -45,6 +48,7 @@ def test_history_is_readable_and_can_be_closed(tmp_path, motion):
     assert state["title"] == "对话记录"
     assert len(state["entries"]) == 2
     assert state["panelVisible"] and state["closed"] and state["overflow"] == 0
+    assert state["stageScroll"] == 0, "a sprite taller than the stage must not let the stage scroll away"
     assert len(state["textWidths"]) == 2 and all(0 < w <= 840 for w in state["textWidths"])
 
 
