@@ -191,6 +191,20 @@ test('a new work brings its backgrounds; without the list the sky and the panel 
   assert.equal(await bg(slow), '/bg/beach/day.png', 'a place named before the list was there');
   const shiori = withBackgrounds(t, { character: { id: 1, name: '澄川 栞', work: 'builtin_shiori' } });
   assert.match(await bg(shiori), /demo\/bg/, 'the built-in character has her own');
+  // With no pictures installed anyone stands in front of hers, until the player adds some or picks another.
+  known = { works: [], backgrounds: [] };
+  const bare = withBackgrounds(t, { backgrounds: () => known });
+  assert.match(await bg(bare), /demo\/bg/);
+  open(bare);
+  assert.deepEqual(tiles(bare), ['', 'none', 'builtin_shiori/seaside_sunset']);
+  pick(bare, 'none');
+  assert.equal(await bg(bare), '');
+  pick(bare, 'builtin_shiori/seaside_sunset');
+  known = { works: WORKS, backgrounds: LIST };
+  bare.app.reloadCharacters([7]); await microtasks();
+  assert.match(await bg(bare), /demo\/bg/, 'one picked by hand is kept');
+  pick(bare, '');
+  assert.equal(await bg(bare), '/bg/hall/day.png');
   const offline = withBackgrounds(t, { backgrounds: () => { throw new Error('无法连接本机服务。'); } });
   assert.equal(await bg(offline), '');
   open(offline);

@@ -99,7 +99,7 @@ async def test_every_persona_reaches_the_model_with_one_reply_format(tmp_path):
             messages = await service._prepare_messages(conn=conn, session_id=name, user_prompt="你好", session=session)
             system = messages[0].content
             assert system.startswith(strip_old_format_block(prompt) + "\n\n"), name
-            assert system.count(render_lines_contract(None)) == 1 and '"chinese"' not in system
+            assert system.count(render_lines_contract(messages.menu)) == 1 and '"chinese"' not in system
     # A page left open during an update still asks for the old format.
     assert ChatRequest(prompt="hi", reply_format="old").reply_format == "old"
 

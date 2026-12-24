@@ -36,7 +36,7 @@ RIN = {
     "story_events": [
         {"id": "stars", "title": "星空约定", "min_level": 2, "keywords": ["曲奇"], "prompt_hint": "约定去天台\n看星星。",
          "choices": ["答应她", "再想想"]},
-        {"id": "sea", "title": "潮声", "min_level": 2, "keywords": ["曲奇"], "scene": "seaside", "prompt_hint": "哼起旧歌。",
+        {"id": "sea", "title": "潮声", "min_level": 2, "keywords": ["曲奇"], "scene": "seaside_sunset", "prompt_hint": "哼起旧歌。",
          "once": False},
     ],
 }
@@ -154,7 +154,7 @@ async def test_a_reply_reports_the_level_the_secret_and_the_story_event_once(wor
     model = ScriptedModel()
     service = service_with(model, world.db)
     async with get_db(world.db) as conn:
-        await add_chat(conn, "s", 1, user="u")
+        await add_chat(conn, "s", 1, user="u", settings='{"advBackground": "none"}')
     await world.state(affection_score=18)
 
     async def says(prompt, **more):
@@ -177,7 +177,7 @@ async def test_a_reply_reports_the_level_the_secret_and_the_story_event_once(wor
 
     async with get_db(world.db) as conn:
         for sid, user, place, title in (
-            ("sea", "u", "x/seaside", "潮声"), ("sky", "u", "none", None), ("new", "friend", "none", "星空约定")):
+            ("sea", "u", "", "潮声"), ("sky", "u", "none", None), ("new", "friend", "none", "星空约定")):
             await add_chat(conn, sid, 1, user=user, settings=json.dumps({"advBackground": place}))
             await crud.update_character_affection(conn, user, 1, CharacterAffectionUpdate(affection_score=25))
             lines = [line for line in (await system_prompt(world.db, conn, sid, "曲奇")).splitlines() if "【触发剧情" in line]
@@ -196,7 +196,9 @@ async def test_a_voice_that_only_shares_an_alias_gets_nothing_of_the_pack(world)
                 "expression_sets": {"gentle": [{"id": "01"}]}}), encoding="utf-8")
             assert (await asked_model(world.db, conn, "own", "你好")).menu["faces"] == [face]
         alike = await asked_model(world.db, conn, "alike", "星尘曲奇")
-    assert alike.menu is None and "阶段一" in alike[0].content
+    # Only the place that comes with the app, none of the pack's faces.
+    assert alike.menu["scenes"] == ["builtin_shiori/seaside_sunset"] and not alike.menu["faces"]
+    assert "阶段一" in alike[0].content
     assert not any(words in alike[0].content for words in ("保持礼貌距离", "天台", "曲奇是自己"))
 
 

@@ -83,6 +83,8 @@ export function createBackgroundController({
   /** @type {any[]} */
   let backgrounds = [];
   let backgroundsLoaded = false;
+  // False while it is unknown whether the player has artwork of their own.
+  let libraryRead = false;
   /** @type {any[]} */
   let works = [];
   /** @type {{ id: string, time: string } | null} */
@@ -122,7 +124,11 @@ export function createBackgroundController({
   };
 
   const effectiveLists = (work = getCharacter?.()?.work || null) => {
-    if (work !== BUILTIN_SHIORI_WORK) return { list: backgrounds, workList: works };
+    // The bundled background is for its own character, for an app with no artwork of the player's
+    // own, and for a chat that keeps it by choice.
+    const lendsBundled = libraryRead
+      && (!backgrounds.length || storedBackground().id === BUILTIN_SHIORI_BACKGROUND.key);
+    if (work !== BUILTIN_SHIORI_WORK && !lendsBundled) return { list: backgrounds, workList: works };
     const hasBg = backgrounds.some((item) => item?.key === BUILTIN_SHIORI_BACKGROUND.key);
     const hasWork = works.some((entry) => entry?.id === BUILTIN_SHIORI_WORK);
     return {
@@ -276,7 +282,8 @@ export function createBackgroundController({
     let workList = [];
     try {
       const data = await fetchBackgrounds();
-      list = Array.isArray(data?.backgrounds) ? data.backgrounds : [];
+      libraryRead = Array.isArray(data?.backgrounds);
+      list = libraryRead ? data.backgrounds : [];
       workList = Array.isArray(data?.works) ? data.works : [];
     } catch {
       if (keepOnError) return;

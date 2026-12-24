@@ -1,6 +1,7 @@
 """The faces, poses and places the model may act with, and how the stage follows its words and the player's."""
 
 import json
+import shutil
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -316,3 +317,15 @@ async def test_a_character_without_a_work_starts_nowhere_and_the_built_in_one_at
     monkeypatch.setattr(context_builder, "_build_acting_menu", lambda *_: {**MENU, "poses": ["a", "b"]})
     await told.says("嗯。", pose="a")
     assert (await told()).menu["pose_rest"] == {"turns": 1, "emotion": "happy"}, "so the pose changes after a while"
+
+
+async def test_with_no_backgrounds_installed_everyone_is_at_the_seaside_that_comes_with_the_app(told, tmp_path):
+    shutil.rmtree(tmp_path / "backgrounds")
+    for who in ("夏目", "旅人"):
+        opening = await told(who=who)
+        assert opening.menu["scenes"] == ["builtin_shiori/seaside_sunset"]
+        assert "你和玩家现在在「海边黄昏」" in opening[0].content
+    plain = await told(advBackground="none")
+    assert "【当前地点】" not in plain[0].content and "scenes" not in plain.menu
+    await told.says("到了。", place="教室")
+    assert "你和玩家现在在「教室」" in (await told())[0].content, "the story can still leave"
