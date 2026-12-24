@@ -36,14 +36,18 @@ async def list_saves(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in await cursor.fetchall()]
 
 
+async def count_saves(conn: aiosqlite.Connection) -> int:
+    [[count]] = await conn.execute_fetchall("SELECT COUNT(*) FROM save_slots")
+    return count
+
+
 async def save_chat(conn: aiosqlite.Connection, session_id: str, picture: str) -> int:
     """``picture``: the stage as a data URL, or empty."""
     async with immediate_transaction(conn):
         copy = await read_session_copy(conn, session_id)
         if copy is None or not copy["messages"]:
             raise SaveSlotError("这段聊天还没有开始，聊几句再存吧。")
-        [[used]] = await conn.execute_fetchall("SELECT COUNT(*) FROM save_slots")
-        if used >= MAX_SAVES:
+        if await count_saves(conn) >= MAX_SAVES:
             raise SaveSlotError(f"存档已经有 {MAX_SAVES} 个了，先删掉几个不要的。")
         names = await conn.execute_fetchall(
             "SELECT name FROM voice_profiles WHERE id = ?", (copy["session"]["voice_profile_id"],)

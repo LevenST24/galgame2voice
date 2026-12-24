@@ -696,6 +696,7 @@ export function mountAdv(dom, deps) {
         break;
       case 'unhide': unhide(); break;
       case 'log': (demoMode?.onLog || openLog)(); break;
+      case 'saves': openLog(); backlog?.element.querySelector('[data-log-filter="saves"]')?.click(); break;
       case 'background': if (!demoMode) bgController?.openBgPanel(); break;
       case 'sessions': if (!demoMode) openDrawer('sessions'); break;
       case 'close_overlay':

@@ -17,7 +17,7 @@ export function showTitle(actions, { documentObj = document, matchMedia = query 
   if (motion?.addEventListener) motion.addEventListener('change', motionChange);
   else motion?.addListener?.(motionChange);
   const wrapped = { ...actions };
-  for (const name of ['startNew', 'startNewWith', 'continueLatest', 'loadSession']) {
+  for (const name of ['startNew', 'startNewWith', 'continueLatest', 'loadSession', 'openSaves']) {
     wrapped[name] = (...args) => {
       const element = screen.element;
       const token = ++revision;

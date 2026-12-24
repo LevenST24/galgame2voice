@@ -13,6 +13,7 @@ from galgame2voice.routers.chat_schemas import SESSION_ID_MAX_LENGTH
 from galgame2voice.services.save_slots import (
     SaveGoneError,
     SaveSlotError,
+    count_saves,
     delete_save,
     list_saves,
     load_save,
@@ -36,6 +37,12 @@ class SaveRequest(BaseModel):
 async def get_saves() -> dict[str, Any]:
     async with get_db(get_database_path()) as conn:
         return {"saves": await list_saves(conn)}
+
+
+@router.get("/count", summary="Whether there is anything to load, without the pictures")
+async def get_count() -> dict[str, int]:
+    async with get_db(get_database_path()) as conn:
+        return {"count": await count_saves(conn)}
 
 
 @router.post("", summary="Save a chat as it is now")

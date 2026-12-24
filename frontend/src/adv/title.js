@@ -103,6 +103,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   let opened = false, destroyed = false, paused = false, mode = 'home', page = 0, sessions = [], mainId = null;
   let recentOrder = [];
   let status = createInitialStatus(), textOnly = false, draft = null;
+  let hasSaves = false;
   const isTextOnly = () => (typeof actions.setVoiceEnabled === 'function' && typeof actions.voiceEnabled === 'function'
     ? !actions.voiceEnabled() : textOnly);
   let popup = null, popupButton = null, dropdown = null, dropdownButton = null;
@@ -296,7 +297,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const signature = mode === 'new'
       ? JSON.stringify([mode, characters.map(p => [p.id, p.name, p.work]), (actions.getBackgrounds?.() || []).map(b => [b.key, b.name, b.work])])
       : JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
-      isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone,
+      isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone, hasSaves,
       canReplayLine(session?.excerpt?.line, session?.excerpt, actions.voiceEnabled?.() ?? true, now().getTime())]);
     if (!force && rendered === signature) {
       // Same page: only the time label moves on (今天 becomes 昨天 after midnight).
@@ -346,6 +347,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
           row.appendChild(listenButton);
         }
         row.appendChild(btn('home-link home-new', '另开一段对话', openNew));
+        if (hasSaves && mainId != null) row.appendChild(btn('home-link home-load', '读档', () => { const id = mainId; close(); actions.openSaves?.(id); }));
       }
       pane.appendChild(row);
     }
@@ -672,6 +674,10 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     // or the character list since the stage last rendered.
     if (mainId != null) preview(mainId);
     refresh().catch(() => {}); schedule();
+    actions.countSaves?.().then((/** @type {number} */ count) => {
+      hasSaves = count > 0;
+      if (opened && mode === 'home') renderPane();
+    }, () => {});
     unsubscribe = actions.subscribeSettings?.(open => { if (open) stopListen(); else refresh().catch(() => {}); });
   }
   function close() {

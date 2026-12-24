@@ -223,6 +223,7 @@ async def test_saves_have_a_limit(client, monkeypatch):
     await say("s_1", "user", "你好")
     codes = [(await client.post("/api/saves", json={"session_id": "s_1"})).status_code for _ in range(2)]
     assert codes == [200, 409]
+    assert (await client.get("/api/saves/count")).json() == {"count": 1}
 
 
 async def find(client, query, status=200, **params):
