@@ -47,6 +47,33 @@ function isTypingElement(node) {
 }
 
 /**
+ * Adds a box for the player's own words between the choices on show and the buttons under them.
+ * @param {any} overlay
+ * @param {{ label: string, placeholder: string, maxLength: number, value?: string, onEnter: () => void, onEscape: () => void }} options
+ * @returns {any} the textarea, or null when no choices are on show
+ */
+export function addChoiceBox(overlay, { label, placeholder, maxLength, value = '', onEnter, onEscape }) {
+  const element = overlay.element;
+  if (!element || !overlay.isVisible()) return null;
+  const box = element.ownerDocument.createElement('textarea');
+  box.className = 'adv-choice-btn';
+  box.rows = 2;
+  box.maxLength = maxLength;
+  box.placeholder = placeholder;
+  box.setAttribute('aria-label', label);
+  box.value = value;
+  Object.assign(box.style, { resize: 'none', userSelect: 'text' });
+  box.addEventListener('keydown', (/** @type {any} */ event) => {
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') { overlay.clear(); onEscape(); }
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); onEnter(); }
+  });
+  element.insertBefore(box, element.lastElementChild);
+  return box;
+}
+
+/**
  * @param {HTMLElement | null | undefined} stageEl
  * @param {{ onSelect?: (choiceText: string) => void }} [options]
  */

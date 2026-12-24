@@ -5,6 +5,7 @@
  */
 import { requestJson } from '../request.js';
 import { MAX_OPENING_CHARS } from '../session_data.js';
+import { addChoiceBox } from './choice_overlay.js';
 
 // 「我」 is the player and 「你」 the character, as the server tells the model.
 export const OPENINGS = [
@@ -111,23 +112,11 @@ export function createStoryOpening({ overlay, getSession, save, begin, focusInpu
       { label: openings === OPENINGS ? '按角色想几个' : '换几个', run: () => think(openings, String(box?.value || '')) },
       { label: '不用了', run: () => overlay.clear() },
     ], (/** @type {string} */ text) => start(text, true));
-    const element = overlay.element;
-    if (!shown || !element) return shown;
-    box = element.ownerDocument.createElement('textarea');
-    box.className = 'adv-choice-btn';
-    box.rows = 2;
-    box.maxLength = MAX_OPENING_CHARS;
-    box.placeholder = '或者自己写：在哪里，发生了什么。「我」是你自己，「你」是对方';
-    box.setAttribute('aria-label', '自己写开场');
-    box.value = written;
-    Object.assign(box.style, { resize: 'none', userSelect: 'text' });
-    box.addEventListener('keydown', (/** @type {any} */ event) => {
-      event.stopPropagation();
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') { overlay.clear(); focusInput(); }
-      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); useOwn(true); }
+    if (!shown) return false;
+    box = addChoiceBox(overlay, {
+      label: '自己写开场', placeholder: '或者自己写：在哪里，发生了什么。「我」是你自己，「你」是对方',
+      maxLength: MAX_OPENING_CHARS, value: written, onEnter: () => useOwn(true), onEscape: focusInput,
     });
-    element.insertBefore(box, element.lastElementChild);
     return true;
   }
 

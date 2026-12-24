@@ -113,6 +113,8 @@ export function formatDisplayQuote(text, mode) {
  * @param {() => any} [opts.getPlayer]
  * @param {() => { line: any, speaker?: string } | null} [opts.getLastLine] What the character said last
  * @param {() => void} [opts.onOpening] The player wants to choose what a new chat begins with
+ * @param {() => boolean} [opts.canRedo] Whether the last reply can be answered anew
+ * @param {() => void} [opts.onRedo] The player wants another answer
  * @param {() => string} [opts.getOpener] Who could speak first in a chat nobody has spoken in yet, else ''
  * @param {(candidate: string) => boolean} [opts.fits]
  * @param {(candidate: string) => boolean} [opts.fitsSubtitle]
@@ -179,13 +181,16 @@ export function createTextbox(container, opts = {}) {
   // A new chat is an empty stage with an empty box, so the same row offers to let the character begin.
   const openerBtn = document.createElement('button');
   const openingBtn = document.createElement('button');
+  const redoBtn = document.createElement('button');
+  redoBtn.textContent = '换个回答';
+  redoBtn.title = '让角色重新回答上一句，可以说说想要什么样的';
   openingBtn.textContent = '设个开场';
   openingBtn.title = '选一个情景，从那里开始聊';
-  for (const button of [openerBtn, openingBtn]) {
+  for (const button of [openerBtn, openingBtn, redoBtn]) {
     button.type = 'button';
     button.className = 'adv-name-recall adv-name-opener is-hidden';
     Object.assign(button.style, {
-      padding: '.15em .8em', border: '1px solid currentColor', borderRadius: '9em', background: 'none', cursor: 'pointer', pointerEvents: 'auto',
+      padding: '.15em .8em', border: '1px solid currentColor', borderRadius: '9em', background: 'none', cursor: 'pointer', pointerEvents: 'auto', flex: 'none',
     });
     namePlateEl.appendChild(button);
   }
@@ -539,6 +544,7 @@ export function createTextbox(container, opts = {}) {
     openerBtn.textContent = opener ? `让${opener}先开口` : '';
     openerBtn.classList.toggle('is-hidden', !opener);
     openingBtn.classList.toggle('is-hidden', !opener || !opts.onOpening);
+    redoBtn.classList.toggle('is-hidden', mode !== 'player' || !recallEl.textContent || !opts.canRedo?.());
 
     if (mode === 'narration') {
       faceSlot.classList.add('is-hidden');
@@ -725,6 +731,11 @@ export function createTextbox(container, opts = {}) {
   listen(openingBtn, 'click', (e) => {
     e.stopPropagation();
     if (canSendInput) opts.onOpening?.();
+  });
+
+  listen(redoBtn, 'click', (e) => {
+    e.stopPropagation();
+    if (canSendInput) opts.onRedo?.();
   });
 
   listen(ideasBtn, 'click', (e) => {
@@ -1153,7 +1164,7 @@ export function createTextbox(container, opts = {}) {
     }
     syncSendButton();
     if (queued && canSendInput) clock.setTimeout(sendQueued, 0);
-    openerBtn.disabled = openingBtn.disabled = silentBtn.disabled = ideasBtn.disabled = !canSendInput;
+    openerBtn.disabled = openingBtn.disabled = redoBtn.disabled = silentBtn.disabled = ideasBtn.disabled = !canSendInput;
     /** @type {'none' | 'wait' | 'interrupt'} */
     const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
     if (nextMode === voiceNoteMode) return;
