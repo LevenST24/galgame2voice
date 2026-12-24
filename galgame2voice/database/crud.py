@@ -75,6 +75,7 @@ from galgame2voice.database.crud_modules.settings_cache import (
     get_tts_cache_entry,
     get_tts_cache_stats,
     insert_token_metric,
+    summarize_token_metrics,
     batch_touch_tts_cache_entries,
     update_settings,
     upsert_tts_cache_entry,
@@ -198,6 +199,7 @@ __all__ = [
     "get_tts_cache_stats",
     "clear_all_tts_cache_entries",
     "insert_token_metric",
+    "summarize_token_metrics",
     # Module logger
     "logger",
 ]

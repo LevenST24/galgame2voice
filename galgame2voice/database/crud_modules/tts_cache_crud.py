@@ -2,6 +2,7 @@
 TTS Cache metadata and token-metric CRUD operations for SQLite in galgame2voice.
 """
 
+from statistics import median
 from typing import Any
 
 import aiosqlite
@@ -18,6 +19,7 @@ __all__ = [
     "get_tts_cache_stats",
     "clear_all_tts_cache_entries",
     "insert_token_metric",
+    "summarize_token_metrics",
 ]
 
 
@@ -160,3 +162,30 @@ async def insert_token_metric(
         ))
         new_id = cursor.lastrowid
     return new_id
+
+
+async def summarize_token_metrics(conn: aiosqlite.Connection, utc_offset_minutes: int = 0) -> dict[str, Any]:
+    """How much was chatted today and in 30 days, and how long the last replies took to begin.
+
+    Medians over the newest replies: one that waited for the voice model to load does not count for all.
+    """
+    local = f"{utc_offset_minutes:+d} minutes"
+    async with conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(date(timestamp, ?1) = date('now', ?1)), 0), COALESCE(SUM(total_tokens), 0) "
+        "FROM token_usage_metrics WHERE timestamp >= datetime('now', '-30 days');", (local,)
+    ) as cursor:
+        month, today, tokens = await cursor.fetchone()
+
+    async def usual(column: str, condition: str) -> float | None:
+        async with conn.execute(
+            f"SELECT {column} FROM token_usage_metrics WHERE {column} > 0 AND {condition} ORDER BY id DESC LIMIT 20;"
+        ) as cursor:
+            values = [row[0] for row in await cursor.fetchall()]
+        return round(median(values)) if values else None
+
+    return {
+        "replies_today": today, "replies_30_days": month, "tokens_30_days": tokens,
+        "first_text_ms": await usual("ttft_ms", "1"),
+        # A voice from the cache says nothing about the engine.
+        "first_voice_ms": await usual("tts_first_chunk_ms", "tts_generated_chunks > 0"),
+    }

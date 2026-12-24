@@ -182,6 +182,20 @@ test('memory, uptime and cache are shown, and the cache is cleared only after a 
   assert.deepEqual([p.toasts().at(-1), dom.gBtnClearCache.disabled], ['error: 清空缓存失败: 文件正被占用', false]);
 });
 
+test('the chat card tells how much was chatted and how fast replies begin', async t => {
+  const { dom, server, ...p } = await dashboard(t);
+  const card = () => p.text('gDashChatCount', 'gDashChatSpeed', 'gDashChatTokens');
+  assert.deepEqual(card(), ['近 30 天还没有聊过', '', '近 30 天用量：-']);
+  for (const [tokens, text, voice, shown] of [
+    [1234567, 1040, 2260, ['发出后一般 1.0 秒开始回复，2.3 秒出声', '约 123 万']], [34560, 1040, null, ['发出后一般 1.0 秒开始回复', '约 3.5 万']],
+    [800, null, null, ['', '不到 1000']], [6700, null, null, ['', '约 7000']],
+  ]) {
+    server.chats = { replies_today: 3, replies_30_days: 40, tokens_30_days: tokens, first_text_ms: text, first_voice_ms: voice };
+    await p.click('gBtnRefreshStatus');
+    assert.deepEqual(card(), ['今天 3 回 · 近 30 天 40 回', shown[0], `近 30 天用量：${shown[1]} token`]);
+  }
+});
+
 test('the open page follows the engine every 5 seconds and stops when it is not looked at', async t => {
   const { dom, server, doc, ...p } = await dashboard(t, { engine: STARTING });
   const reads = () => server.sent(ENGINE).length;

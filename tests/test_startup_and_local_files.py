@@ -233,6 +233,25 @@ async def test_usage_is_estimated_priced_and_never_breaks_a_chat():
     assert (await usage.record_metric(ttft_ms=123.456))["ttft_ms"] == 123.5
 
 
+async def test_the_dashboard_shows_how_much_was_chatted_and_how_fast_replies_began(temp_db_path, monkeypatch):
+    async def summary(minutes=0):
+        async with get_db(temp_db_path) as conn:
+            return await crud.summarize_token_metrics(conn, minutes)
+
+    assert await summary() == {
+        "replies_today": 0, "replies_30_days": 0, "tokens_30_days": 0, "first_text_ms": None, "first_voice_ms": None}
+    usage = MetricsCollector(db_path=temp_db_path)
+    # The second waited for the voice model to load, the fourth had no voice, the fifth took it from the cache.
+    for text, voice, made in ((900, 2000, 1), (1000, 45000, 2), (1100, 2200, 1), (1000, 0, 0), (1000, 30, 0)):
+        await usage.record_metric(prompt_tokens=900, completion_tokens=100, ttft_ms=text, tts_first_chunk_ms=voice, tts_generated_chunks=made)
+    async with get_db(temp_db_path) as conn:
+        await conn.execute("UPDATE token_usage_metrics SET timestamp = datetime('now', '-2 days') WHERE id = 1")
+        await conn.execute("UPDATE token_usage_metrics SET timestamp = datetime('now', '-31 days') WHERE id = 5")
+        await conn.commit()
+    assert await summary(480) == {
+        "replies_today": 3, "replies_30_days": 4, "tokens_30_days": 4000, "first_text_ms": 1000, "first_voice_ms": 2200}
+
+
 @pytest.mark.parametrize("outcome,status,hint", [
     (VoiceProfileRemoved(3), 404, "重新选择音色"), (InsufficientMemoryError("内存不足"), 503, "内存不足"),
     (ActiveVoicePersistenceError(3), 500, "voice_profile_id"), (False, 502, "语音模型尚未加载"),

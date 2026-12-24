@@ -18,6 +18,7 @@ from galgame2voice.database.crud_modules.tts_cache_crud import (
     get_tts_cache_entry,
     get_tts_cache_stats,
     insert_token_metric,
+    summarize_token_metrics,
     upsert_tts_cache_entry,
 )
 from galgame2voice.database.migrations import init_schema_and_seeds
@@ -44,6 +45,7 @@ __all__ = [
     "get_tts_cache_stats",
     "clear_all_tts_cache_entries",
     "insert_token_metric",
+    "summarize_token_metrics",
 ]
 
 
