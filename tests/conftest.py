@@ -111,9 +111,10 @@ _MARKER_PROBES = (
 
 
 def pytest_make_parametrize_id(val, argname):
-    # pytest puts the test's name in an environment variable, and Windows refuses one that holds a whole archive.
-    if isinstance(val, (str, bytes)) and len(val) > 200:
-        return f"{argname}-{len(val)}-long"
+    # The test's name goes into an environment variable, and Windows refuses one that holds a whole archive.
+    # An archive also holds the time it was made, so each xdist worker would name the test differently.
+    if isinstance(val, bytes) or isinstance(val, str) and len(val) > 200:
+        return argname
 
 
 def pytest_collection_modifyitems(config, items):

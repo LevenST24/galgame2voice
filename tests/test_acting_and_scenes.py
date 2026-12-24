@@ -204,6 +204,7 @@ def _target(text, *before, current="cafe/hall"):
     ("去神社参道看看吧", "cafe/approach"), ("走吧，去车站", "cafe/station"), ("游乐园到了！", "cafe/amusement_park"), ("我们去水族馆吧", "水族馆"),
     ("你上次去游乐园是什么时候？", None), ("下周末想去游乐园，你觉得呢？", None), ("我们聊聊游乐园吧", None), ("不想去游乐园", None),
     ("你一个人去商场吧", None), ("我们别去游乐园了", None), ("今天我和朋友去了游乐园", None), ("我去学校了，咱们晚点聊", None),
+    ("我们去吃饭吧", None),
 ])
 def test_a_proposal_names_the_place(text, target):
     assert _target(text) == target

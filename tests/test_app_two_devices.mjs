@@ -139,6 +139,7 @@ for (const [name, act] of [
   ['sending the first message', page => page.app.sendMessage('你好')],
   ['saving display settings', async page => assert.equal(await setOpacity(page, '50').save(), false)],
   ['coming back to it', page => page.away()],
+  ['starting a new chat', page => { page.app.actions.startNew(); }],
 ]) {
   test(`${name} in a stale tab does not overwrite what another tab saved`, async t => {
     const [server, page] = await unnamedChat(t);

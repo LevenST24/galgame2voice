@@ -41,7 +41,7 @@ async def test_every_api_route_needs_the_token(monkeypatch):
     async with get_db() as conn:
         await conn.execute("UPDATE settings SET console_token = ?", (crypto.encrypt_secret(TOKEN),))
         await conn.commit()
-    async with browse(monkeypatch, AUTH_DISABLED="0") as client:
+    async with browse(monkeypatch, AUTH_DISABLED="0", RATE_LIMIT_DISABLED="1") as client:
         paths = client._transport.app.openapi()["paths"]
         calls = [(method, re.sub(r"\{[^}]*\}", "1", path)) for path in paths for method in paths[path]
                  if path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/media/")]
@@ -320,6 +320,7 @@ def test_name_that_leads_to_a_private_address_is_refused(resolve):
 
 
 def test_official_services_need_https():
+    assert url_guard.validate_llm_base_url("http://93.184.216.34:8000/v1") == (True, "")  # a rented server
     for start, allowed in (("https", True), ("http", False)):
         assert url_guard.validate_llm_base_url(f"{start}://api.deepseek.com/v1")[0] is allowed
 
