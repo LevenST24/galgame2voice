@@ -7,6 +7,7 @@ import { getErrorMessage } from '../request.js';
 import { formatEmotionLabel } from './behavior_schema.js';
 import { normalizePackCheckReport, renderPackCheckPanel } from './pack_check.js';
 import { createPersonaWriter } from './persona_writer.js';
+import { readTavernCard } from './tavern_card.js';
 import {
   LANG_OPTIONS,
   MAX_REF_AUDIO_S,
@@ -124,6 +125,7 @@ export function createCharacterMaker(options) {
   let step = 1;
   let submitting = false;
   let errorMessage = '';
+  let cardNote = '';
   /** @type {any} */
   let createdResult = null;
   let draft = createEmptyMakerDraft();
@@ -148,6 +150,7 @@ export function createCharacterMaker(options) {
     invalidateAllRowProbes();
     step = 1;
     errorMessage = '';
+    cardNote = '';
     createdResult = null;
     draft = createEmptyMakerDraft();
   }
@@ -219,6 +222,42 @@ export function createCharacterMaker(options) {
     }
     errorMessage = '';
     onDone();
+  }
+
+  /** @param {File} file */
+  async function fillFromCard(file) {
+    if (createdResult) resetDraft();
+    const target = draft;
+    let card;
+    try {
+      card = await readTavernCard(file);
+    } catch (error) {
+      showToast(/** @type {Error} */ (error).message, 'error');
+      return;
+    }
+    if (disposed || draft !== target) return;
+    const typed = draft.systemPrompt.trim();
+    if (typed && typed !== card.persona && !globalThis.confirm('用角色卡里的内容替换已经填写的角色名和人设？')) return;
+    draft.name = card.name;
+    draft.systemPrompt = card.persona;
+    draft.textOnly = true; // A card never comes with a voice.
+    const filename = file.name || 'card.png';
+    const usable = Boolean(card.picture) && !validateImageFile(card.picture, filename, '默认立绘');
+    if (usable) {
+      revokeUrl(draft.defaultPortraitUrl);
+      draft.defaultPortraitFile = card.picture;
+      draft.defaultPortraitName = filename;
+      draft.defaultPortraitUrl = makeObjectUrl(/** @type {Blob} */ (card.picture));
+    }
+    errorMessage = '';
+    isOpen = true;
+    step = 1;
+    cardNote = [
+      `已读入角色卡「${card.name}」${usable ? '，卡片图片会用作立绘' : '，立绘在下一步选'}。看看人设有没有要改的，再点「下一步」。`,
+      card.skippedLore ? `有 ${card.skippedLore} 条世界书没有放进来（靠关键词触发、只管排版或太长的），需要的话可以自己加进人设。` : '',
+      card.shortened ? '原卡太长，人设后面的部分被截掉了。' : '',
+    ].filter(Boolean).join('');
+    render();
   }
 
   /** @param {number} idx @param {any} input */
@@ -350,7 +389,16 @@ export function createCharacterMaker(options) {
 
   function renderStep1() {
     const body = makeEl(doc, 'div');
-    const row = makeEl(doc, 'div', 'field-row-2');
+    const cardInput = makeEl(doc, 'input');
+    cardInput.type = 'file';
+    cardInput.accept = '.png,.json,image/png,application/json';
+    cardInput.setAttribute('data-maker-field', 'card');
+    cardInput.addEventListener('change', () => {
+      const file = cardInput.files?.[0];
+      cardInput.value = '';
+      if (file) void fillFromCard(file);
+    });
+    const row = style(makeEl(doc, 'div', 'field-row-2'), { marginTop: '12px' });
     row.append(
       renderField('角色名（必填）', makeInput('text', draft.name, '例如：星野 凛', 'data-maker-field', 'name', (v) => { draft.name = v; })),
       renderField('角色 ID（可选）', makeInput('text', draft.characterId, '留空时按角色名自动生成', 'data-maker-field', 'characterId', (v) => { draft.characterId = v; })),
@@ -359,6 +407,7 @@ export function createCharacterMaker(options) {
     const personaField = renderField('人设文字（必填）', persona);
     personaField.appendChild(createPersonaWriter({ textarea: persona, getName: () => draft.name.trim(), showToast, doc }).element);
     body.append(
+      renderField('有酒馆（SillyTavern）角色卡？选 PNG 或 JSON，自动填好下面的内容（可选）', cardInput, cardNote),
       row,
       personaField,
       renderField('作品 ID（可选）', makeInput('text', draft.work, '可选，英文字母/数字/下划线/短横线，如 my_story', 'data-maker-field', 'work', (v) => { draft.work = v; })),
@@ -654,6 +703,7 @@ export function createCharacterMaker(options) {
   return {
     isOpen: () => isOpen,
     open: () => { isOpen = true; render(); },
+    fillFromCard,
     close: () => { isOpen = false; syncToggleState(); },
     reset: () => { resetDraft(); render(); },
     dispose: () => {
