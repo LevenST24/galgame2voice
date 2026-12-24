@@ -57,10 +57,10 @@ MAX_CREATE_REQUEST_BYTES = 128 * 1024 * 1024  # 128 MiB
 MAX_PORTRAIT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_AUDIO_FILE_BYTES = 32 * 1024 * 1024  # 32 MiB
 MAX_EMOTIONS = 50
-# 9 text fields (name, character_id, work, description, system_prompt,
-# default_emotion, emotions, text_only, lore) + 1 default portrait + up to 2 files per emotion
+# 10 text fields (name, character_id, work, description, system_prompt,
+# default_emotion, emotions, text_only, lore, openings) + 1 default portrait + up to 2 files per emotion
 # (reference audio + optional emotion portrait).
-MAX_CREATE_MULTIPART_PARTS = 9 + 1 + 2 * MAX_EMOTIONS  # 110
+MAX_CREATE_MULTIPART_PARTS = 10 + 1 + 2 * MAX_EMOTIONS  # 111
 MAX_SYSTEM_PROMPT_CHARS = 20_000
 MAX_DESCRIPTION_CHARS = 2_000
 
@@ -199,17 +199,22 @@ def _find_emotion_audio(payload: MultipartPayload, index: int, emo_name: str) ->
     return payload.files.get(f"emotion_audio_{index}") or payload.files.get(f"audio_{emo_name}")
 
 
-def _parse_lore_field(raw_json: str) -> CharacterBehaviorConfig | None:
-    """The world book of a character card, kept in the pack's behavior.json."""
-    if not raw_json.strip():
-        return None
-    try:
-        config = CharacterBehaviorConfig(lore=json.loads(raw_json))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(422, "设定资料格式错误，应为 JSON 数组") from exc
-    except ValidationError as exc:
-        raise HTTPException(422, f"设定资料无效：{format_behavior_validation_error(exc)}") from exc
-    return config if config.lore else None
+def _parse_card_extras(fields: dict[str, str]) -> CharacterBehaviorConfig | None:
+    """The world book and the openings of a character card, kept in the pack's behavior.json."""
+    found: dict[str, Any] = {}
+    for key, label in (("lore", "设定资料"), ("openings", "开场")):
+        raw_json = fields.get(key, "")
+        if not raw_json.strip():
+            continue
+        try:
+            entries = getattr(CharacterBehaviorConfig(**{key: json.loads(raw_json)}), key)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(422, f"{label}格式错误，应为 JSON 数组") from exc
+        except ValidationError as exc:
+            raise HTTPException(422, f"{label}无效：{format_behavior_validation_error(exc)}") from exc
+        if entries:
+            found[key] = entries
+    return CharacterBehaviorConfig(**found) if found else None
 
 
 def _find_emotion_portrait(payload: MultipartPayload, index: int, emo_name: str) -> UploadedPart | None:
@@ -230,7 +235,7 @@ def _assemble_package(
     default_emotion: str,
     emotion_rows: list[dict[str, str]],
     text_only: bool = False,
-    lore: CharacterBehaviorConfig | None = None,
+    behavior: CharacterBehaviorConfig | None = None,
 ) -> None:
     refs_dir = pkg_dir / "refs"
     costume_dir = pkg_dir / "portrait" / "default"
@@ -346,8 +351,8 @@ def _assemble_package(
         encoding="utf-8",
     )
 
-    if lore is not None:
-        save_character_behavior(pkg_dir, lore)
+    if behavior is not None:
+        save_character_behavior(pkg_dir, behavior)
 
     # 5. Pack into a .tar archive with top-level <folder_name>/ directory for import reuse
     with tarfile.open(tar_path, "w") as tf:
@@ -391,7 +396,7 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
 
         text_only = payload.fields.get("text_only", "") == "1"
         emotion_rows = _parse_emotions_field(payload.fields.get("emotions", ""), text_only=text_only)
-        lore = _parse_lore_field(payload.fields.get("lore", ""))
+        behavior = _parse_card_extras(payload.fields)
         emo_map = {row["name"]: row for row in emotion_rows}
         raw_default = payload.fields.get("default_emotion", "").strip()
         if not raw_default:
@@ -420,7 +425,7 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
             default_emotion=matched_default,
             emotion_rows=emotion_rows,
             text_only=text_only,
-            lore=lore,
+            behavior=behavior,
         )
 
         import_result = await import_character_archive_file(

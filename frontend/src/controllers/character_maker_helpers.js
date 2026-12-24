@@ -56,6 +56,7 @@ export const LANG_OPTIONS = Object.freeze([
  *   defaultEmotionIndex: number,
  *   textOnly: boolean,
  *   lore: Array<{ keywords: string[], content: string }>,
+ *   openings: Array<{ title: string, text: string }>,
  *   emotions: MakerEmotionRow[],
  * }} MakerDraft
  */
@@ -93,6 +94,7 @@ export function createEmptyMakerDraft() {
     defaultEmotionIndex: 0,
     textOnly: false,
     lore: [],
+    openings: [],
     emotions: [createEmptyEmotionRow(WIZARD_EMOTION_OPTIONS[0][0])],
   };
 }
@@ -344,6 +346,7 @@ export function buildCreateCharacterFormData(draft) {
   form.append('emotions', JSON.stringify(emotionsMeta));
   if (draft.textOnly) form.append('text_only', '1');
   if (draft.lore.length) form.append('lore', JSON.stringify(draft.lore));
+  if (draft.openings.length) form.append('openings', JSON.stringify(draft.openings));
 
   if (draft.defaultPortraitFile) {
     form.append('portrait_default', draft.defaultPortraitFile, draft.defaultPortraitName || 'default.png');

@@ -138,7 +138,7 @@ async def think_of_ideas(
         messages = build_opening_messages(name, persona, avoid, role)
     else:
         said = [(m.role, with_picture_note(m.content_chinese or "", m.picture)) for m in recent]
-        messages = build_ideas_messages(name, persona, said, avoid, get_story_opening(session), role)
+        messages = build_ideas_messages(name, persona, said, avoid, get_story_opening(session)[:300], role)
     pipeline = LlmStreamPipeline(adapter, messages, model, reasoning_effort=configured_reasoning_effort(adapter))
 
     async def answer() -> str:

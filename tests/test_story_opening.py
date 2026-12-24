@@ -6,6 +6,7 @@ import pytest
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
+from galgame2voice.schemas.character_behavior import CharacterBehaviorConfig
 from galgame2voice.services.chat_backup import validate_adv_settings
 from galgame2voice.services.chat_pipelines.reply_ideas import build_ideas_messages
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
@@ -45,12 +46,22 @@ def test_the_place_is_asked_for_only_when_the_picture_can_change():
     assert ["scene" in hint for hint in hints] == [True, False]
 
 
+def test_one_from_the_pack_is_told_as_the_characters_own_scene():
+    text = "下雨了。\n「你也没带伞？」" + "雨越下越大。" * 100
+    session = type("Session", (), {"settings_json": json.dumps({"advOpening": text})})()
+    pack = CharacterBehaviorConfig(openings=[{"title": "雨天", "text": f" {text} "}]).openings
+    first, later = (build_story_opening_hint(session, beginning=b, can_name_place=False, written=pack) for b in (True, False))
+    assert "作者替你写好的第一幕" in first and "「我」是玩家" not in first and "雨越下越大。" * 100 in first
+    assert "不要倒回去重演" in later and len(later) < 700
+    assert "「我」是玩家" in build_story_opening_hint(session, beginning=True, can_name_place=False)
+
+
 def test_an_ordinary_silent_opening_still_says_hello():
     assert "自然地打个招呼" in build_silent_turn_hint("……", opening=True)
 
 
 def test_backups_carry_it_and_reply_ideas_know_it():
     assert validate_adv_settings({"advOpening": "在躲雨"}) == {"advOpening": "在躲雨"}
-    assert validate_adv_settings({"advOpening": "雨" * 301}) == {} == validate_adv_settings({"advOpening": None})
+    assert validate_adv_settings({"advOpening": "雨" * 1501}) == {} == validate_adv_settings({"advOpening": None})
     assert "在躲雨" in build_ideas_messages("夏目", "", [], opening="在躲雨")[1].content
     assert "开场情景" not in build_ideas_messages("夏目", "", [])[1].content

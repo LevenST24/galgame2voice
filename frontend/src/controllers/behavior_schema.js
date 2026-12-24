@@ -17,6 +17,9 @@ export const MAX_LORE_ENTRIES = 200;
 export const MAX_LORE_KEYWORDS = 32;
 export const MAX_LORE_KEYWORD_CHARS = 64;
 export const MAX_LORE_CONTENT_CHARS = 4000;
+export const MAX_OPENINGS = 20;
+export const MAX_OPENING_TITLE_CHARS = 40;
+export const MAX_OPENING_TEXT_CHARS = 1500;
 
 /** @type {Record<string, { label: string, pillClass: string }>} */
 export const BEHAVIOR_SOURCE_META = {
@@ -279,6 +282,13 @@ export function normalizeDraftConfig(raw) {
       content: typeof entry.content === 'string' ? entry.content : '',
     }))
     : [];
+  base.openings = Array.isArray(base.openings)
+    ? base.openings.filter(isPlainObject).map((entry) => ({
+      ...entry,
+      title: typeof entry.title === 'string' ? entry.title : '',
+      text: typeof entry.text === 'string' ? entry.text : '',
+    }))
+    : [];
   base.story_events = Array.isArray(base.story_events)
     ? base.story_events.filter(isPlainObject).map((ev) => {
       const next = {
@@ -379,6 +389,9 @@ export function buildGuidedPayload(draftConfig) {
   base.lore = base.lore
     .map((entry) => ({ ...entry, keywords: entry.keywords.map((k) => k.trim()).filter(Boolean), content: entry.content.trim() }))
     .filter((entry) => entry.keywords.length || entry.content);
+  base.openings = base.openings
+    .map((entry) => ({ ...entry, title: entry.title.trim(), text: entry.text.trim() }))
+    .filter((entry) => entry.title || entry.text);
   return base;
 }
 
@@ -517,8 +530,36 @@ export function validateBehaviorDraft(config) {
       issues,
     };
   }
-  const loreError = validateLore(config.lore);
-  return loreError ? { ok: false, error: loreError } : { ok: true, config };
+  const problem = validateLore(config.lore) || validateOpenings(config.openings);
+  return problem ? { ok: false, error: problem } : { ok: true, config };
+}
+
+/**
+ * What an opening is called where one is picked: its name, or how it begins.
+ * @param {{ title?: string, text?: string }} entry
+ */
+export function openingLabel(entry) {
+  const title = (entry.title || '').trim();
+  if (title) return title;
+  const text = [...(entry.text || '').replace(/[*_~#]+/g, '').replace(/\s+/g, ' ').trim()];
+  return text.length > MAX_OPENING_TITLE_CHARS ? `${text.slice(0, MAX_OPENING_TITLE_CHARS).join('')}…` : text.join('');
+}
+
+/**
+ * @param {unknown} openings
+ * @returns {string} what has to be fixed first, or ''
+ */
+export function validateOpenings(openings) {
+  if (!Array.isArray(openings)) return '';
+  if (openings.length > MAX_OPENINGS) return `开场最多 ${MAX_OPENINGS} 个（当前 ${openings.length} 个）。`;
+  for (let i = 0; i < openings.length; i += 1) {
+    const { title = '', text = '' } = openings[i] || {};
+    const label = `第 ${i + 1} 个开场`;
+    if (!String(text).trim()) return `${label}还没有内容。`;
+    if (String(title).length > MAX_OPENING_TITLE_CHARS) return `${label}的名字不能超过 ${MAX_OPENING_TITLE_CHARS} 个字符。`;
+    if (String(text).length > MAX_OPENING_TEXT_CHARS) return `${label}的内容不能超过 ${MAX_OPENING_TEXT_CHARS} 个字符。`;
+  }
+  return '';
 }
 
 /**

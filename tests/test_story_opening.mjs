@@ -78,6 +78,34 @@ test('story opening: the model thinks of some for this character, and others whe
   assert.deepEqual(h.log, ['save 在车站', 'begin']);
 });
 
+test('story opening: those in the character pack come first, and are stored whole', async () => {
+  const first = '放学后下起了雨。我抱着书包站在天台门口，看见玩家也没带伞，忍不住笑了。「……你也被困住了？真是没办法呢。」'.repeat(8);
+  const pack = [{ title: '', text: first }, { title: '海边', text: '海风很大。' }];
+  let answer = async () => ({ config: { openings: pack } });
+  const h = setup({ request: async url => (h.asked = url, answer()) });
+  h.session.settings.voiceProfileId = 7;
+  await h.story.ask();
+  assert.equal(h.asked, '/api/characters/7/behavior');
+  assert.deepEqual(h.overlay.choices, [`${[...first].slice(0, 40).join('')}…`, '海边', ...OPENINGS.slice(0, 2)]);
+  h.box().value = '写了一半';
+  h.click('看别的');
+  assert.deepEqual([h.overlay.choices, h.box().value], [OPENINGS.slice(2), '写了一半']);
+  h.click('看别的');
+  h.click('放学后'); await microtasks();
+  assert.deepEqual(h.log, [`save ${first}`, 'begin']);
+  h.session.settings.advOpening = first;
+  await h.story.ask();
+  assert.equal(h.box().value, '', 'a whole scene is not put in the small box');
+
+  answer = async () => { throw new Error('断网了'); };
+  await h.story.ask();
+  assert.deepEqual([h.overlay.choices, h.notices], [OPENINGS, []]);
+  answer = async () => { h.session = { id: 'b', settings: {}, messages: [] }; return { config: {} }; };
+  h.overlay.clear();
+  await h.story.ask();
+  assert.equal(h.overlay.isVisible(), false, 'another chat was opened meanwhile');
+});
+
 test('story opening: ideas that arrive after leaving are dropped', async () => {
   let arrive;
   const h = setup({ request: () => new Promise(resolve => { arrive = resolve; }) });

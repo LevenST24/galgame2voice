@@ -4,7 +4,7 @@
  * card, or a bare JSON file) into a name and a persona. Runs in the page; nothing is uploaded.
  */
 import {
-  MAX_LORE_CONTENT_CHARS, MAX_LORE_ENTRIES, MAX_LORE_KEYWORD_CHARS, MAX_LORE_KEYWORDS,
+  MAX_LORE_CONTENT_CHARS, MAX_LORE_ENTRIES, MAX_LORE_KEYWORD_CHARS, MAX_LORE_KEYWORDS, MAX_OPENING_TEXT_CHARS, MAX_OPENINGS,
 } from './behavior_schema.js';
 
 export const MAX_CARD_BYTES = 30 * 1024 * 1024;
@@ -98,11 +98,22 @@ function keywordsOf(entry, name) {
   return [...new Set(keys)].slice(0, MAX_LORE_KEYWORDS);
 }
 
+/** The first message and the other ones to begin with. @param {any} data @param {string} name */
+function openingsOf(data, name) {
+  const all = [data.first_mes, ...(Array.isArray(data.alternate_greetings) ? data.alternate_greetings : [])]
+    // One that draws its own page is no use as a scene to act.
+    .filter((text) => typeof text === 'string' && !/```|<%|<(?:style|script|html|div|table)\b/i.test(text))
+    .map((text) => shorten(clean(text, name), MAX_OPENING_TEXT_CHARS))
+    .filter(Boolean);
+  return [...new Set(all)].slice(0, MAX_OPENINGS).map((text) => ({ title: '', text }));
+}
+
 /**
  * @typedef {{ keywords: string[], content: string }} LoreEntry
+ * @typedef {{ title: string, text: string }} Opening
  *
  * @param {string} json
- * @returns {{ name: string, persona: string, lore: LoreEntry[], skippedLore: number, shortened: boolean } | null} null when it is not a character card
+ * @returns {{ name: string, persona: string, openings: Opening[], lore: LoreEntry[], skippedLore: number, shortened: boolean } | null} null when it is not a character card
  */
 export function parseCard(json) {
   let card;
@@ -156,6 +167,7 @@ export function parseCard(json) {
   return {
     name,
     persona: persona.slice(0, MAX_PERSONA_CHARS).trim(),
+    openings: openingsOf(data, name),
     lore,
     skippedLore,
     shortened: persona.length > MAX_PERSONA_CHARS,
@@ -164,7 +176,7 @@ export function parseCard(json) {
 
 /**
  * @param {File | Blob} file
- * @returns {Promise<{ name: string, persona: string, lore: LoreEntry[], skippedLore: number, shortened: boolean, picture: File | Blob | null }>}
+ * @returns {Promise<{ name: string, persona: string, openings: Opening[], lore: LoreEntry[], skippedLore: number, shortened: boolean, picture: File | Blob | null }>}
  */
 export async function readTavernCard(file) {
   if (file.size > MAX_CARD_BYTES) throw new Error('这个文件超过 30 MB，不像是角色卡。');

@@ -139,6 +139,25 @@ class LoreEntry(_BehaviorModel):
         return cleaned
 
 
+class OpeningEntry(_BehaviorModel):
+    """A situation the author wrote for a new chat to begin with, seen through the character's eyes."""
+
+    title: str = Field(default="", max_length=40)
+    text: str = Field(..., min_length=1, max_length=1500)
+
+    @field_validator("title", "text")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
 class PositiveKeywordRule(_BehaviorModel):
     """Custom positive affection trigger rule with delta, cooldown, and daily cap bounds."""
 
