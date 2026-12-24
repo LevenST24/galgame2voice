@@ -41,6 +41,7 @@ from galgame2voice.services.chat_pipelines.player_action import build_player_act
 from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
 from galgame2voice.services.chat_pipelines.voice_language import replay_for_voice, speaks_chinese
+from galgame2voice.services.chat_pipelines.time_skip import build_time_skip_hint
 from galgame2voice.services.chat_pipelines.weather import build_weather_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
@@ -730,9 +731,10 @@ async def build_chat_context(
     back_after_break = (utc_offset_minutes is not None or "…" in user_prompt) and await is_back_after_break(
         conn, session_id, user_prompt)
     beginning = not any(m.role == "assistant" for m in history)
+    can_name_place = bool(menu and menu.get("scenes")) and pinned_name is None
     hints = [
         build_story_opening_hint(
-            session, beginning=beginning, can_name_place=bool(menu and menu.get("scenes")) and pinned_name is None,
+            session, beginning=beginning, can_name_place=can_name_place,
             written=behavior_config.openings),
         build_lore_block(behavior_config.lore, [*(m.content for m in history), user_prompt]),
         old_chat,
@@ -751,6 +753,7 @@ async def build_chat_context(
             returning="…" in user_prompt and back_after_break,
         ),
         build_player_action_hint(user_prompt),
+        build_time_skip_hint(user_prompt, can_name_place=can_name_place),
         build_narration_hint(session, char_name, chinese_voice=speaks_chinese(active_profile)),
         build_reply_length_hint(session),
     ]

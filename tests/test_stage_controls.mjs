@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChoiceOverlay } from '../frontend/src/adv/choice_overlay.js';
+import { createTimeSkip, timeOfDay } from '../frontend/src/adv/time_skip.js';
 import { createReplyIdeas } from '../frontend/src/adv/reply_ideas.js';
 import { createPlayerActions } from '../frontend/src/adv/player_actions.js';
 import { createStageRedo } from '../frontend/src/adv/stage_redo.js';
@@ -304,6 +305,30 @@ test('做个动作: a click on the character offers things to do, but not while 
   assert.equal(tap(1000, { pointerType: 'mouse' }), true);
   overlay.clear(); actions.destroy();
   assert.equal(tap(), false);
+});
+
+test('跳到之后: the stage takes the time of day first, then the words go out', async () => {
+  const doc = fakeDocument(), done = [];
+  const overlay = createChoiceOverlay(doc.body.appendChild(doc.createElement('div')));
+  let session = {}, fail = false;
+  const skip = createTimeSkip({ overlay, getSession: () => session, focusInput() {}, send: text => done.push(text),
+    setTime: async time => { if (fail) throw new Error('断网'); done.push(time); }, onNotice: text => done.push(text) });
+  const click = async label => {
+    overlay.element.querySelectorAll('button').find(b => b.textContent.includes(label)).onclick({ stopPropagation() {} });
+    await microtasks();
+  };
+  const write = async text => { skip.ask(); overlay.element.querySelector('textarea').value = text; await click('跳到我写的时候'); };
+  skip.ask(); await click('第二天早上');
+  skip.ask(); await click('过了一会儿');
+  await write('  ');
+  assert.equal(overlay.isVisible(), true, 'nothing was written yet');
+  await write('【三天后的放学路上】');
+  assert.deepEqual(done.splice(0), ['day', '【第二天早上】', '【过了一会儿】', 'evening', '【三天后的放学路上】']);
+  fail = true; skip.ask(); await click('当天夜里');
+  assert.deepEqual(done.splice(0), ['没有跳过去：断网']);
+  fail = false; skip.ask(); const leaving = click('当天夜里'); session = {}; await leaving;
+  assert.deepEqual(done, ['night'], 'another chat was opened meanwhile');
+  assert.deepEqual(['凌晨两点', '第二天早晨', '夕阳西下', '一年后'].map(timeOfDay), ['night', 'day', 'evening', '']);
 });
 
 test('换个回答: as it comes, with a wish picked or written, and never for a reply that is no longer the last', async () => {
