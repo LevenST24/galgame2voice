@@ -507,6 +507,23 @@ test('textbox: the input box keeps the line it answers in the name row', () => {
   h.tb.releaseInput(); assert.equal(h.hidden('.adv-name-recall'), true);
 });
 
+test('textbox: a chat nobody has spoken in offers to let the character begin', () => {
+  let opener = '菲莉'; let last = null; const sent = [];
+  const h = box({ getOpener: () => opener, getLastLine: () => last, onSend: (...args) => { sent.push(args); return true; } });
+  h.tb.enterInput({ canSend: true });
+  assert.equal(h.q('.adv-name-opener').textContent, '让菲莉先开口');
+  assert.equal(h.hidden('.adv-name-opener'), false);
+  h.q('.adv-name-opener').click();
+  assert.deepEqual(sent, [['……', null]], 'the same as the 「…」 button');
+  h.tb.setCanSend(false); h.q('.adv-name-opener').click();
+  assert.equal(sent.length, 1, 'not while a reply is on its way');
+  h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
+  assert.equal(h.hidden('.adv-name-opener'), true);
+  opener = ''; last = { line: { zh: '你来啦。' }, speaker: '菲莉' };
+  h.tb.enterInput({ canSend: true });
+  assert.equal(h.hidden('.adv-name-opener'), true);
+});
+
 test('the line above the input is read again once the character list has loaded', () => {
   let speaker = '角色';
   const h = box({ settings: { primary: 'zh', subtitle: 'ja' }, getLastLine: () => ({ line: { zh: '早点休息吧。', ja: '早く休んで。' }, speaker }) });

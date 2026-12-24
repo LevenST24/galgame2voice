@@ -112,6 +112,7 @@ export function formatDisplayQuote(text, mode) {
  * @param {any} [opts.player]
  * @param {() => any} [opts.getPlayer]
  * @param {() => { line: any, speaker?: string } | null} [opts.getLastLine] What the character said last
+ * @param {() => string} [opts.getOpener] Who could speak first in a chat nobody has spoken in yet, else ''
  * @param {(candidate: string) => boolean} [opts.fits]
  * @param {(candidate: string) => boolean} [opts.fitsSubtitle]
  * @returns {object} line_player render adapter + extras
@@ -173,6 +174,15 @@ export function createTextbox(container, opts = {}) {
   const recallEl = document.createElement('span');
   recallEl.className = 'adv-name-recall is-hidden';
   namePlateEl.appendChild(recallEl);
+
+  // A new chat is an empty stage with an empty box, so the same row offers to let the character begin.
+  const openerBtn = document.createElement('button');
+  openerBtn.type = 'button';
+  openerBtn.className = 'adv-name-recall adv-name-opener is-hidden';
+  Object.assign(openerBtn.style, {
+    padding: '.15em .8em', border: '1px solid currentColor', borderRadius: '9em', background: 'none', cursor: 'pointer', pointerEvents: 'auto',
+  });
+  namePlateEl.appendChild(openerBtn);
 
   const starEl = document.createElement('button');
   starEl.type = 'button';
@@ -519,6 +529,9 @@ export function createTextbox(container, opts = {}) {
     const { mode, name } = inputHeld ? { mode: 'player', name: '' } : currentSpeaker;
     syncStar();
     recallEl.classList.toggle('is-hidden', mode !== 'player' || !recallEl.textContent);
+    const opener = mode === 'player' && !recallEl.textContent && opts.getOpener?.();
+    openerBtn.textContent = opener ? `让${opener}先开口` : '';
+    openerBtn.classList.toggle('is-hidden', !opener);
 
     if (mode === 'narration') {
       faceSlot.classList.add('is-hidden');
@@ -694,11 +707,13 @@ export function createTextbox(container, opts = {}) {
     opts.onAction?.('mic');
   });
 
-  listen(silentBtn, 'click', (e) => {
-    e.stopPropagation();
-    // A half-written line stays in the box for the next turn; a recording is not part of the silence.
-    if (canSendInput && opts.onSend?.(SILENCE, null) === true) opts.onAction?.('send', SILENCE);
-  });
+  for (const button of [silentBtn, openerBtn]) {
+    listen(button, 'click', (e) => {
+      e.stopPropagation();
+      // A half-written line stays in the box for the next turn; a recording is not part of the silence.
+      if (canSendInput && opts.onSend?.(SILENCE, null) === true) opts.onAction?.('send', SILENCE);
+    });
+  }
 
   listen(ideasBtn, 'click', (e) => {
     e.stopPropagation();
@@ -1126,7 +1141,7 @@ export function createTextbox(container, opts = {}) {
     }
     syncSendButton();
     if (queued && canSendInput) clock.setTimeout(sendQueued, 0);
-    silentBtn.disabled = ideasBtn.disabled = !canSendInput;
+    openerBtn.disabled = silentBtn.disabled = ideasBtn.disabled = !canSendInput;
     /** @type {'none' | 'wait' | 'interrupt'} */
     const nextMode = !voicePendingInput ? 'none' : (canSendInput ? 'interrupt' : 'wait');
     if (nextMode === voiceNoteMode) return;
