@@ -183,7 +183,8 @@ async def test_new_choice_replaces_a_running_warmup(app):
     superseded = app.manager.schedule_profile_warmup(app.default)
     assert (await asyncio.wait_for(switch(app.http, app.new), 5)).status_code == 200
     results = await asyncio.gather(warmup, superseded, return_exceptions=True)
-    assert [type(result) for result in results] == [asyncio.CancelledError] * 2
+    # Python 3.10's wait_for can swallow a cancel that lands as its work ends; the warm-up then reports False.
+    assert all(result is False or isinstance(result, asyncio.CancelledError) for result in results), results
     await settle(app.manager)
     await assert_enabled(app, app.new, "new")
     assert "weights/default.ckpt" not in app.engine.loads()

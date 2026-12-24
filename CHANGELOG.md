@@ -6,6 +6,8 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-24
+
 ### Added
 - 换个回答不用再打开「记录」：轮到你说话时，输入框上方那句台词旁边就有「换个回答」，可以随便换一个，也可以选或写想要什么样的，还能「换回上一个」（`#1857`）。
 - 对回答不满意时可以「提个要求」：在「记录」里最后一条回答上点它，选「说短一点」「温柔一点」等，或者自己写想要什么样的，角色照着重新回答这一句；不喜欢还能「换回上一个」（`#1856`）。
@@ -1022,7 +1024,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.23.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.24.0...HEAD
+[3.24.0]: https://github.com/LevenST24/galgame2voice/compare/v3.23.0...v3.24.0
 [3.23.0]: https://github.com/LevenST24/galgame2voice/compare/v3.22.0...v3.23.0
 [3.22.0]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...v3.22.0
 [3.21.0]: https://github.com/LevenST24/galgame2voice/compare/v3.20.0...v3.21.0
