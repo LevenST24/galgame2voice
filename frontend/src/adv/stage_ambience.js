@@ -186,6 +186,7 @@ function browserStorage() {
  *   atHome?: () => boolean,
  *   getPlace?: () => { id: string, name: string } | null,
  *   getTime?: () => string,
+ *   getWeather?: () => string,
  *   createContext?: () => any,
  *   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
  *   every?: (run: () => void, ms: number) => () => void,
@@ -199,6 +200,7 @@ export function createStageAmbience({
   atHome = () => false,
   getPlace = () => null,
   getTime = () => 'day',
+  getWeather = () => 'none',
   createContext = () => new AudioContext(),
   storage = browserStorage(),
   every = (run, ms) => { const timer = setInterval(run, ms); return () => clearInterval(timer); },
@@ -221,7 +223,7 @@ export function createStageAmbience({
     if (LEVELS.some(([id]) => id === saved?.level)) level = saved.level;
   } catch { /* starts silent */ }
 
-  const wanted = () => (choice === FOLLOW ? soundOf(getPlace(), getTime()) : choice);
+  const wanted = () => (choice === FOLLOW ? getWeather() === 'rain' ? 'rain' : soundOf(getPlace(), getTime()) : choice);
 
   function fade(/** @type {any} */ gain, /** @type {number} */ to) {
     gain.gain.cancelScheduledValues(ctx.currentTime);

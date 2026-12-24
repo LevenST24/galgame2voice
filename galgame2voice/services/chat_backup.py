@@ -56,7 +56,7 @@ SESSION_SETTINGS = frozenset({
     "advWindowOpacity", "advTextIntervalMs", "advInterruptVoice", "advAutoBaseMs",
     "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advNarration", "advOfferIdeas", "advIdleOpening", "advOpening",
     "advOutfit", "advBlink", "advLipSync",
-    "advBackground", "advBgTime",
+    "advBackground", "advBgTime", "advWeather",
 })
 
 _ADV_ENUMS = {
@@ -65,6 +65,7 @@ _ADV_ENUMS = {
     "advReplyLength": {"auto", "short", "medium", "long"},
     "advIdleOpening": {"off", "2", "5", "10"},
     "advBgTime": {"auto", "day", "evening", "night"},
+    "advWeather": {"none", "rain", "snow", "petals", "fireflies"},
 }
 _ADV_RANGES = {"advWindowOpacity": 100, "advTextIntervalMs": 100, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200}
 # ECMAScript trim (pickSettings), which differs from Python str.strip for BOM/NEL.

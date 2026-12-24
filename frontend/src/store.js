@@ -104,6 +104,7 @@ export const DEFAULT_SESSION_SETTINGS = {
   advOutfit: '',
   advBackground: '',
   advBgTime: 'auto',
+  advWeather: 'none',
   advBlink: true,
   advLipSync: true,
 };

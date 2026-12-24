@@ -10,6 +10,7 @@
 
 import { createAmbienceSection } from './stage_ambience.js';
 import { createMusicSection } from './stage_music.js';
+import { createWeatherSection } from './stage_weather.js';
 import { BG_AUTO, BG_NONE, effectiveBackgroundKey, normalizeBackgroundSelection, resolveVariant, timeOfDay } from './background.js';
 
 const TIMES = [['auto', '自动（跟随时间）'], ['day', '白天'], ['evening', '傍晚'], ['night', '夜晚']];
@@ -31,6 +32,7 @@ const AUTO_NAME = '自动（跟随剧情）';
  * @param {() => void} [options.onClose]
  * @param {ReturnType<typeof import('./stage_music.js').createStageMusic> | null} [options.music]
  * @param {ReturnType<typeof import('./stage_ambience.js').createStageAmbience> | null} [options.ambience]
+ * @param {Parameters<typeof createWeatherSection>[1] | null} [options.weather]
  * @param {() => Date} [options.now]
  * @param {Document} [options.documentObj]
  */
@@ -45,6 +47,7 @@ export function createBgPanel(container, {
   onClose,
   music = null,
   ambience = null,
+  weather = null,
   now = () => new Date(),
   documentObj,
 } = {}) {
@@ -122,8 +125,11 @@ export function createBgPanel(container, {
   timeSection.appendChild(timeRow);
   body.appendChild(timeSection);
   const musicSection = music && createMusicSection(doc, music);
+  const weatherSection = weather && createWeatherSection(doc, {
+    ...weather, set: next => { weather.set(next); ambienceSection?.refresh(); }, // 「跟着场景」 follows the rain too
+  });
   const ambienceSection = ambience && createAmbienceSection(doc, ambience);
-  for (const element of [...(musicSection?.elements || []), ...(ambienceSection?.elements || [])]) body.appendChild(element);
+  for (const element of [...(weatherSection?.elements || []), ...(musicSection?.elements || []), ...(ambienceSection?.elements || [])]) body.appendChild(element);
 
   const timeButtons = TIMES.map(([value, label]) => {
     const button = doc.createElement('button');
@@ -330,6 +336,7 @@ export function createBgPanel(container, {
     refresh();
     musicSection?.refresh();
     ambienceSection?.refresh();
+    weatherSection?.refresh();
   }
 
   listen(dialog, 'keydown', event => {
@@ -373,6 +380,7 @@ export function createBgPanel(container, {
     refresh();
     musicSection?.open();
     ambienceSection?.refresh();
+    weatherSection?.refresh();
     overlay.hidden = false;
     overlay.removeAttribute('hidden');
     onOpen?.();

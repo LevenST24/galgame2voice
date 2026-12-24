@@ -110,6 +110,9 @@ export function drawStage(stage) {
   };
   paintCharacter(stage.querySelector('.adv-sprite-buffer.is-visible'));
 
+  const weather = /** @type {any} */ (stage.querySelector('.adv-weather'));
+  if (weather?.width) ctx.drawImage(weather, 0, 0, frame.width, frame.height);
+
   // While the player types, the picture is of the character alone.
   const speech = stage.querySelector('.adv-speech-view');
   const words = stage.querySelector('.adv-primary-text');

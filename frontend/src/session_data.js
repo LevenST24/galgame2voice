@@ -70,6 +70,7 @@
  * @property {string} advOutfit
  * @property {string} advBackground
  * @property {'auto' | 'day' | 'evening' | 'night' | string} advBgTime
+ * @property {'none' | 'rain' | 'snow' | 'petals' | 'fireflies' | string} advWeather
  * @property {boolean} advBlink
  * @property {boolean} advLipSync
  */
@@ -173,6 +174,7 @@ const advEnums = {
   advReplyLength: ['auto', 'short', 'medium', 'long'],
   advIdleOpening: ['off', '2', '5', '10'],
   advBgTime: ['auto', 'day', 'evening', 'night'],
+  advWeather: ['none', 'rain', 'snow', 'petals', 'fireflies'],
 };
 /** @type {Record<string, number>} */
 const advRanges = { advWindowOpacity: 100, advTextIntervalMs: 100, advAutoBaseMs: 6000, advAutoPerCharMs: 200 };
