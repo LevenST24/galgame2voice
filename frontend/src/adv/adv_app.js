@@ -14,6 +14,7 @@ import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_searc
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createReplyIdeas } from './reply_ideas.js';
+import { createStageRedo } from './stage_redo.js';
 import { createStoryOpening } from './story_opening.js';
 import { createHandsFree } from './hands_free.js';
 import { createIdleOpening } from './idle_opening.js';
@@ -125,7 +126,7 @@ export function mountAdv(dom, deps) {
     getOpener: () => (demoMode || (deps.getSession?.()?.messages || []).some(m => m.role === 'user') ? '' : deps.getCharacter?.()?.name || ''),
     onAdvance: () => action('advance'),
     onSend: (text, voice, picture) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice, picture && { picture })),
-    onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), onOpening: () => storyOpening.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
+    onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), onOpening: () => storyOpening.ask(), canRedo: () => !demoMode && stageRedo.can(), onRedo: () => stageRedo.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
     onMic: () => handsFree.pressed(openMic()),
     onAction: (actionName, data) => {
       if (actionName === 'player_edit') { controller.prepare?.(); deps.disarmMicAutoSend?.(); player.beginPlayerEdit(); stopStageReplay(); sprite.suspend(); syncControls(); }
@@ -146,6 +147,7 @@ export function mountAdv(dom, deps) {
     save: advOpening => deps.saveSettings?.({ advOpening }, { confirm: true }),
     begin: () => { if (canSendNow()) controller.send(SILENCE, null); },
   });
+  const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
   const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
@@ -774,7 +776,7 @@ export function mountAdv(dom, deps) {
     getContext: () => ({ stage: stage.stage, hidden: player.hidden,
       overlayOpen: isOverlayOpen(),
       subtitleNone: settings.advSubtitleLanguage === 'none',
-      playerInput: player.state === 'input',
+      playerInput: player.state === 'input' && !historyPreviewPages, // a line shown again is read on like any other
       composing: textbox.composing }),
     onAction: action,
   });

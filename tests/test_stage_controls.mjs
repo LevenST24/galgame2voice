@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChoiceOverlay } from '../frontend/src/adv/choice_overlay.js';
 import { createReplyIdeas } from '../frontend/src/adv/reply_ideas.js';
+import { createStageRedo } from '../frontend/src/adv/stage_redo.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { setupStage, wideGlyphs } from './helpers/stage.mjs';
 
@@ -232,4 +233,28 @@ test('想话题: one tap says a line, 换一批 asks for others, 自己写 and m
   ideas.ask(); await answer(['只有一句']);
   assert.deepEqual(notices, ['密钥无效。', '这次没想出合适的话，再点一次试试。']);
   assert.deepEqual([overlay.isWaiting(), overlay.element.hidden], [false, true]);
+});
+
+test('换个回答: as it comes, with a wish picked or written, and never for a reply that is no longer the last', async () => {
+  const doc = fakeDocument(), said = [], redone = [], shown = [];
+  let replaced = false;
+  const overlay = createChoiceOverlay(doc.body.appendChild(doc.createElement('div')), { onSelect: text => said.push(text) });
+  const session = { id: 's', messages: [{ role: 'user' }, { role: 'assistant' }] };
+  const redo = createStageRedo({ overlay, getSession: () => session, focusInput() {}, showSession: id => shown.push(id),
+    controller: { canSwap: () => replaced, swap: async msg => msg, canRedo: msg => msg?.role === 'assistant', redo: (msg, wish) => redone.push([session.messages.indexOf(msg), wish]) } });
+  const click = label => overlay.element.querySelectorAll('button').find(b => b.textContent.includes(label)).onclick({ stopPropagation() {} });
+  redo.ask(); click('随便换一个');
+  redo.ask(); click('温柔一点');
+  redo.ask(); click('照我写的');
+  assert.equal(overlay.isVisible(), true, 'nothing was written yet');
+  overlay.element.querySelector('textarea').value = ' 先逗我 '; click('照我写的');
+  assert.deepEqual([redone, said, overlay.isVisible()], [[[1, ''], [1, '温柔一点'], [1, '先逗我']], [], false]);
+  const labels = () => overlay.element.querySelectorAll('button').map(b => b.textContent);
+  redo.ask(); assert.equal(labels().includes('换回上一个'), false);
+  replaced = true; redo.ask(); click('换回上一个'); await microtasks();
+  assert.deepEqual([shown, overlay.isVisible()], [['s'], false]);
+  redo.ask(); session.messages.push({ role: 'user' }); click('说短一点');
+  assert.deepEqual([redone.length, redo.can()], [3, false]);
+  redo.ask();
+  assert.equal(overlay.isVisible(), false);
 });

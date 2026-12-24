@@ -244,6 +244,20 @@ test('the input box shows the line it answers, but not one still waiting for its
   }
 });
 
+test('the input box offers another answer only for a reply it shows, and not while one is on its way', () => {
+  let can = true, asked = 0;
+  const h = box({ getLastLine: () => ({ line: { zh: '早点休息吧。' }, speaker: '栞' }), canRedo: () => can, onRedo: () => { asked += 1; } });
+  const button = h.q('.adv-name-plate').querySelectorAll('button').find(b => b.textContent === '换个回答');
+  const offered = () => !button.classList.contains('is-hidden');
+  h.tb.enterInput({ canSend: true }); button.click();
+  h.tb.setCanSend(false); button.click();
+  assert.deepEqual([offered(), asked], [true, 1]);
+  h.tb.setSpeaker({ name: '栞', mode: 'character' });
+  assert.equal(offered(), false);
+  can = false; h.tb.enterInput({ canSend: true });
+  assert.equal(offered(), false);
+});
+
 test('a chat nobody has spoken in offers to let the character begin', () => {
   let opener = '菲莉', asked = 0;
   const h = box({ getOpener: () => opener, onOpening: () => { asked += 1; } }), offer = h.q('.adv-name-opener'), offered = () => !h.hidden('.adv-name-opener');

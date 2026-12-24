@@ -217,9 +217,10 @@ test('a long line turns its pages with the voice; a replay and a search hit star
   h.done(); h.app.action('advance');
   assert.equal(h.app.showHistoryMessage({ message_id: 'm_turn_0', snippet: '散步' }), true);
   const pages = [last(), h.q('.adv-name-text').textContent];
-  h.app.action('advance');
+  const enter = () => h.stage.dispatchEvent({ type: 'keydown', key: 'Enter' });
+  h.stage.focus(); enter();
   assert.deepEqual([...pages, last()], [false, '夏目', true]);
-  h.app.action('advance');
+  enter();
   assert.equal(h.hidden('.adv-player-input-wrap'), false);
 });
 
