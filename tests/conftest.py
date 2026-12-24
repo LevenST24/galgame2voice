@@ -110,6 +110,12 @@ _MARKER_PROBES = (
 )
 
 
+def pytest_make_parametrize_id(val, argname):
+    # pytest puts the test's name in an environment variable, and Windows refuses one that holds a whole archive.
+    if isinstance(val, (str, bytes)) and len(val) > 200:
+        return f"{argname}-{len(val)}-long"
+
+
 def pytest_collection_modifyitems(config, items):
     """Turns capability markers into skips when the host lacks the capability."""
     # A wall-clock assertion and a coverage run cannot both be honest: tracing
