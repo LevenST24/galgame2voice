@@ -53,6 +53,10 @@ def _resolve_stage_guidance(score: int) -> str:
 # list cannot flood memory.
 _MAX_FACTS_PER_PATTERN = 5
 _MAX_NOTES = 3
+# The longest memory the settings page takes.
+MAX_FACT_CHARS = 200
+# Written by the player on the settings page, not learned from a chat.
+TOLD_KEY_PREFIX = "told_"
 _SAID_SHARE = 0.34
 
 
@@ -458,7 +462,7 @@ class MemoryService:
         layered_entries: dict[str, list[str]] = {layer_id: [] for layer_id in MEMORY_LAYER_ORDER}
         for m in memories:
             raw_val = str(getattr(m, "fact_value", "") or "")
-            val = self.sanitize_fact_value(raw_val, max_len=50) or raw_val[:50]
+            val = self.sanitize_fact_value(raw_val, max_len=MAX_FACT_CHARS) or raw_val[:MAX_FACT_CHARS]
             val = _RE_DELIMITERS_TAGS.sub(" ", val).strip()
             cat = _RE_DELIMITERS_TAGS.sub("", str(getattr(m, "category", "memory"))).strip()
 
@@ -467,6 +471,8 @@ class MemoryService:
 
             m_cat = getattr(m, "category", None)
             m_key = getattr(m, "fact_key", None)
+            if str(m_key or "").startswith(TOLD_KEY_PREFIX):
+                val = f"「{val}」（玩家自己写的，「我」是玩家，「你」是你）"
             layer = classify_memory_layer(m_cat, m_key)
 
             # Fulfilled promises no longer appear under the active "未完成约定" reminder section.

@@ -154,6 +154,32 @@ test('a memory can be corrected in place', async t => {
   assert.deepEqual(p.rows(), ['喜欢：红茶']);
 });
 
+test('the player can write a memory down', async t => {
+  const { server, ...p } = await memoryPage(t, [], relation());
+  const POST = 'POST /api/characters/2/memories';
+  const input = () => p.one('.memory-add-input');
+  await p.press('.memory-add');
+  assert.equal(server.sent(POST).length, 0, 'nothing written, nothing sent');
+  input().value = ' 周末去看海 ';
+  p.one('.memory-add-kind').value = 'promise';
+  server.on[POST] = () => refuse('数据库忙，请稍后重试', 500);
+  await p.press('.memory-add');
+  assert.deepEqual([p.error(), input().value, input().disabled], ['数据库忙，请稍后重试', ' 周末去看海 ', false]);
+  const added = { ...PROMISE, id: 9, fact_value: '周末去看海' };
+  server.on[POST] = () => ({ ...added });
+  input().dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true });
+  for (const _twice of [1, 2]) {
+    input().value = '周末去看海';
+    input().dispatchEvent({ type: 'keydown', key: 'Enter' });
+    await flush();
+    assert.deepEqual([p.rows(), input().value, p.error()], [['约定：周末去看海'], '', '']);
+    assert.equal(p.all('.rel-stat')[1].textContent, '约定 2 待完成 / 1 已完成');
+  }
+  assert.deepEqual(server.sent(POST).at(-1), { category: 'promise', fact_value: '周末去看海' });
+  assert.equal(server.sent(POST).length, 3);
+  assert.equal(p.doc.activeElement, input(), 'ready for the next one');
+});
+
 test('a promise can be marked done and undone, and the counts follow', async t => {
   const { server, ...p } = await memoryPage(t, [NAME, PROMISE], relation());
   const PATCH = one('PATCH', 3);
@@ -190,7 +216,7 @@ test('the card shows how close the two are, and the player can choose the level'
   assert.deepEqual([text('.rel-mile'), text('.is-on')], [['Lv.1 初识', 'Lv.4 信赖'], ['Lv.1 初识']]);
   const PUT = 'PUT /api/characters/2/relationship';
   const picker = () => p.one('.rel-level');
-  assert.deepEqual([picker().value, text('option').at(-1)], ['3', 'Lv.5 挚爱']);
+  assert.deepEqual([picker().value, picker().children.at(-1).textContent], ['3', 'Lv.5 挚爱']);
   const pick = async level => { picker().value = level; picker().dispatchEvent({ type: 'change' }); await flush(); };
   const affection = { level: 5, stage_name: '挚爱', next_level_score: null, progress_percent: 140 };
   server.on[PUT] = () => relation({ affection });

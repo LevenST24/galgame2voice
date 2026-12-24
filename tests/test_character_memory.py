@@ -165,6 +165,24 @@ async def test_the_memory_tab_lists_and_deletes_what_this_character_knows(memory
     assert await memory.known(2) == {"like_抹茶": "抹茶"}
 
 
+async def test_the_player_can_write_down_what_to_remember(memory):
+    async def add(value, category="fact"):
+        return await memory.http.post("/api/characters/1/memories", params={"session_id": "s1"},
+                                      json={"category": category, "fact_value": value})
+
+    long = "我们小时候在海边捡过一只猫，" + "后来一直养着它，" * 8 + "它叫团子"
+    nuts = (await add(" 我对花生过敏 ")).json()
+    assert (nuts["fact_value"], nuts["layer"], nuts["fulfilled"]) == ("我对花生过敏", "profile", False)
+    assert (await add(long, "shared_event")).json()["layer"] == "shared_event"
+    assert (await add("我对花生过敏", "relationship")).json()["id"] == nuts["id"], "the same words stay one memory"
+    prompt = await memory.prompt("吃什么好呢")
+    assert "角色关系：「我对花生过敏」（玩家自己写的，「我」是玩家，「你」是你）" in prompt and long in prompt
+    assert "花生" not in await memory.prompt("吃什么好呢", sid="s2"), "another character was not told"
+    for refused in (await add("  "), await add("长" * 201), await add("小路", "nickname")):
+        assert refused.status_code == 422
+    assert len(await memory.known()) == 2
+
+
 async def test_a_chat_without_a_character_keeps_its_memories_to_itself(isolate_test_database):
     db = isolate_test_database
     async with get_db(db) as conn:
