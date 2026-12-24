@@ -11,7 +11,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 
 /* Top-left stage tools & artwork status pill */
 .adv-app-tools, .adv-art-status, .adv-stage-notice, .adv-choices, .adv-drawer, .adv-log-overlay { position: absolute; }
-.adv-app-tools button, .adv-art-status, .adv-stage-notice, .adv-drawer > button, #advLogSearch, .adv-log-close-btn { border-radius: 999px; }
+.adv-app-tools button, .adv-art-status, .adv-stage-notice, .adv-drawer > button, #advLogSearch, .adv-log-header button { border-radius: 999px; }
 .adv-app-tools { top: calc(34*var(--u)); left: calc(130*var(--u)); z-index: 50; display: flex; align-items: center; gap: calc(4*var(--u)); }
 .adv-stage:not(.is-home) .adv-app-tools { visibility: visible; }
 .adv-app-tools button {
@@ -95,9 +95,9 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 }
 #advLogFilterCount { margin-left: auto; color: var(--text-3); font-size: max(12px, calc(18*var(--u))); }
 .adv-log-empty { padding: calc(48*var(--u)) 0; text-align: center; color: var(--text-3); font-size: max(14px, calc(22*var(--u))); }
-.adv-log-title { color: var(--brand); font-size: max(13px, calc(22*var(--u))); font-weight: 700; letter-spacing: .32em; }
+.adv-log-tabs button { padding: 6px min(8px, 1.6vw); color: var(--text-3); font-size: max(14px, calc(22*var(--u))); }
+.adv-log-tabs [aria-pressed="true"] { color: var(--brand); font-weight: 700; }
 .adv-log-close-btn { padding: calc(8*var(--u)) calc(24*var(--u)); border: 1px solid rgba(255, 255, 255, .3); color: #fff; font-size: max(13px, calc(20*var(--u))); transition: background-color .15s; }
-.adv-log-close-btn:hover { background: var(--line); }
 
 .adv-log-list {
   flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain;
@@ -126,7 +126,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 .adv-name-star { pointer-events: auto; padding: 8px calc(20*var(--u)); font-size: max(20px, 1em); }
 .adv-name-star[aria-pressed="true"] { color: var(--brand); }
 .adv-log-more-btn { align-self: center; margin-bottom: calc(8*var(--u)); }
-:is(.adv-log-entry-controls button, .adv-log-more-btn, .adv-log-tools button):hover:not(:disabled) {
+.adv-log-overlay button:hover:not(:disabled) {
   border-color: rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .08); color: #fff;
 }
 .adv-log-entry-controls button { padding-inline: calc(12*var(--u)); border-color: transparent; color: rgba(255, 255, 255, .66); }
@@ -187,6 +187,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   .adv-log-entry { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 0; }
   .adv-log-entry-header { flex-direction: row; align-items: center; justify-content: space-between; text-align: left; }
   .adv-log-speaker { flex: none; max-width: 40%; }
+  .adv-log-entry-controls { margin-right: 0; }
   .adv-log-text-wrap { grid-column: 1; }
 }
 @media (max-width: 720px) {

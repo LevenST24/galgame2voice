@@ -340,11 +340,11 @@ test('the keyboard scrolls the list and never leaves the open log', t => {
   assert.ok(tops[0] < 800 && tops[1] < tops[0] - 100 && tops[2] > tops[1] && tops[3] > tops[2] + 100, String(tops));
   assert.deepEqual(tops.slice(4), [0, 0, 800, 800]);
   assert.equal(press('Home', searchInput), false, 'left to the text being typed');
-  const recording = h.part(0, '.adv-log-user-recording-btn');
+  const recording = h.part(0, '.adv-log-user-recording-btn'), first = h.one('.adv-log-title');
   h.search('红茶');
-  for (const [from, shiftKey, to] of [[close, true, recording], [recording, false, close], [list, true, close]]) {
+  for (const [from, shiftKey, to] of [[first, true, recording], [recording, false, first], [list, true, first]]) {
     from.focus();
-    assert.deepEqual([press('Tab', from, { shiftKey }), h.doc.activeElement], [true, to]);
+    assert.deepEqual([press('Tab', from, { shiftKey }), h.doc.activeElement === to], [true, true]);
   }
 });
 
@@ -514,6 +514,11 @@ test('the log offers each change once, where it belongs, and shows the reply tha
   }
   assert.deepEqual(closed, [0, 0, 1, 2, 3], 'the log stays open while a reply is running');
   assert.deepEqual([h.calls.jumps, forks], [[['s', undefined]], [['s', 2]]]);
+  const fork = h.all('button').filter(button => button.textContent === '分支')[1], more = fork.closest('.adv-log-entry').querySelector('.adv-log-line-more');
+  const seen = () => [fork.parentNode.hidden, more.textContent];
+  assert.deepEqual(seen(), [true, '更多'], 'what is seldom needed waits behind one button');
+  more.click();
+  assert.deepEqual(seen(), [false, '收起']);
 });
 
 test('taking a message back needs a second click and leaves the log', async t => {
