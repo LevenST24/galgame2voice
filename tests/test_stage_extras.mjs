@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createTitleActions, homeExcerpt } from '../frontend/src/adv/actions.js';
 import { createDraftStore } from '../frontend/src/adv/draft_store.js';
 import { createFullScreenButton } from '../frontend/src/adv/full_screen.js';
+import { createScreenAwake, HOLD_MS } from '../frontend/src/adv/screen_awake.js';
 import { createHandsFree, getHandsFree, setHandsFree, SILENCE_NOTICE } from '../frontend/src/adv/hands_free.js';
 import { createKeyboardFit } from '../frontend/src/adv/keyboard_fit.js';
 import { createPicturePick } from '../frontend/src/adv/picture_pick.js';
@@ -389,4 +390,24 @@ test('「存档」 on the stage stores the chat once per press, and not while a 
   answer = async () => { throw new Error('满了'); };
   await press();
   assert.deepEqual([sent, toasts], [['s', 's'], ['存好了，', '角色还在', '没有存好']]);
+});
+
+test('the screen stays on while the talk goes on, and may sleep once nothing happens', async () => {
+  const timers = [], held = [];
+  const clock = { setTimeout: (run, ms) => { timers.push({ run, ms }); return timers.length - 1; }, clearTimeout: id => { timers[id].run = null; } };
+  const wakeLock = { request: async () => { const lock = { released: false, release: async () => { lock.released = true; } }; held.push(lock); return lock; } };
+  const screen = createScreenAwake({ clock, wakeLock });
+  await screen.hold();
+  await screen.hold();
+  assert.deepEqual([held.length, timers.filter(timer => timer.run).map(timer => timer.ms)], [1, [HOLD_MS]]);
+  held[0].released = true; // the browser let go while the page was hidden
+  await screen.hold();
+  assert.deepEqual([held.length, held[1].released], [2, false]);
+  timers.at(-1).run();
+  assert.equal(held[1].released, true);
+  const late = screen.hold();
+  screen.release();
+  await late;
+  assert.equal(held[2].released, true, 'left while the browser was still deciding');
+  await createScreenAwake({ clock, wakeLock: undefined }).hold();
 });

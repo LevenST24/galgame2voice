@@ -13,6 +13,7 @@ import { createStageStar } from './stage_star.js';
 import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
+import { createScreenAwake } from './screen_awake.js';
 import { createReplyIdeas } from './reply_ideas.js'; import { createGuestVisit, speakerOf } from './guest_visit.js';
 import { createStageGuest } from './stage_guest.js';
 import { createTimeSkip } from './time_skip.js'; import { createPlayerActions } from './player_actions.js';
@@ -825,7 +826,8 @@ export function mountAdv(dom, deps) {
   if (playerActions) disposers.push(playerActions.destroy, createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
   const handsFree = createHandsFree({ clock, player, input: textbox.inputElement, getSession: () => deps.getSession(), notice: text => showToast(text, 'info'), isListening: () => Boolean(deps.isMicActive?.()),
     mayListen: () => !controller.busy && !audio?.isPlaying, isAway: () => player.hidden || isOverlayOpen() || doc.visibilityState === 'hidden', listen: openMic });
-  disposers.push(handsFree.destroy, idleOpening.destroy, player.on('state', idleOpening.restart));
+  const screenAwake = createScreenAwake({ clock });
+  disposers.push(handsFree.destroy, idleOpening.destroy, player.on('state', idleOpening.restart), screenAwake.release, player.on('state', state => { if (state === 'idle' || state === 'suspended') screenAwake.release(); else void screenAwake.hold(); }));
   listen(stage.stage, 'keydown', onChoiceKey);
   listen(doc, 'keydown', e => { if (!e?.defaultPrevented && !stage.stage.contains?.(e?.target)) onChoiceKey(e); });
   // Trap focus in the temporary drawer, including its existing playback controls.
