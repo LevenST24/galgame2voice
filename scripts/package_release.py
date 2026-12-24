@@ -44,6 +44,8 @@ EXCLUDE_DIRS = {
 }
 PUBLIC_ASSET_TYPES = {".js", ".css", ".svg", ".woff", ".woff2"}
 DEMO_ASSET_TYPES = {".json", ".webp", ".mp3", ".txt"}
+# The icon and name of the page when it is installed as an app.
+APP_FILES = {"manifest.json", "icon-192.png", "icon-512.png", "icon-full.png", "touch-icon.png"}
 CODE_TYPES = {".py", ".js", ".mjs", ".css", ".html", ".md"}
 SCRIPT_SUPPORT_FILES = {
     ("dev_standins_replies.json",),
@@ -86,7 +88,8 @@ def should_include(rel_path: Path) -> bool:
         if len(parts) > 2 and parts[1] == "static":
             return (parts[2:] == ("index.html",)
                     or (parts[2] == "assets" and suffix in PUBLIC_ASSET_TYPES)
-                    or (parts[2] == "demo" and suffix in DEMO_ASSET_TYPES))
+                    or (parts[2] == "demo" and suffix in DEMO_ASSET_TYPES)
+                    or (parts[2] == "app" and len(parts) == 4 and filename in APP_FILES))
         return suffix == ".py"
     if root == "scripts":
         return suffix == ".py" or parts[1:] in SCRIPT_SUPPORT_FILES
@@ -96,7 +99,8 @@ def should_include(rel_path: Path) -> bool:
         return (suffix in CODE_TYPES
                 or (len(parts) == 2 and filename in ("package.json", "package-lock.json", "jsconfig.json"))
                 or (parts[1] == "src" and suffix in PUBLIC_ASSET_TYPES)
-                or (len(parts) > 3 and parts[1:3] == ("public", "demo") and suffix in DEMO_ASSET_TYPES))
+                or (len(parts) > 3 and parts[1:3] == ("public", "demo") and suffix in DEMO_ASSET_TYPES)
+                or (len(parts) == 4 and parts[1:3] == ("public", "app") and filename in APP_FILES))
     return suffix in {".py", ".js", ".mjs", ".json"}
 
 

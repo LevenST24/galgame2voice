@@ -154,6 +154,19 @@ async def test_page_is_checked_each_time_and_its_parts_are_cached():
         assert (moved.status_code, moved.headers["location"]) == (307, "/?settings=1&tab=voice")
 
 
+async def test_page_can_be_installed_as_an_app_with_its_icons():
+    async with serve() as client:
+        page = (await client.get("/")).text
+        manifest = (await client.get(page.partition('rel="manifest" href="')[2].partition('"')[0])).json()
+        assert (manifest["start_url"], manifest["scope"], manifest["display"]) == ("/", "/", "standalone")
+        icons = {icon["src"]: icon["sizes"] for icon in manifest["icons"]}
+        icons[page.partition('rel="apple-touch-icon" href="')[2].partition('"')[0]] = "180x180"
+        for src, sizes in icons.items():
+            picture = (await client.get(src)).content
+            assert picture.startswith(b"\x89PNG")
+            assert "x".join(str(int.from_bytes(picture[at:at + 4], "big")) for at in (16, 20)) == sizes
+
+
 @pytest.mark.parametrize("privacy", [False, True])
 async def test_sounds_are_sent_unchanged_and_kept_only_outside_privacy_mode(monkeypatch, privacy):
     monkeypatch.setattr(get_settings(), "privacy_mode", privacy)

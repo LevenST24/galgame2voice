@@ -25,7 +25,8 @@ PUBLIC = [
     "README.md", "LICENSE", "SECURITY.md", ".env.example", "requirements.txt", "启动.bat", "galgame2voice/main.py",
     "galgame2voice/static/index.html", "galgame2voice/static/assets/index-public.js",
     "galgame2voice/static/demo/audio/hello.mp3", "frontend/package.json", "frontend/src/main.js",
-    "frontend/public/demo/portrait.webp", "scripts/run_server.py", "scripts/g2v_dist/README.md",
+    "frontend/public/demo/portrait.webp", "frontend/public/app/manifest.json", "galgame2voice/static/app/icon-512.png",
+    "scripts/run_server.py", "scripts/g2v_dist/README.md",
     "tests/test_example.py", "docs/WINDOWS_PORTABLE.md", "docs/licenses/FFmpeg-LICENSE.txt",
 ]
 PRIVATE = [
@@ -34,7 +35,7 @@ PRIVATE = [
     "characters/Demo/manifest.json", "characters/Demo/portrait.webp", "characters/Demo/tiny.ckpt", "models/tiny.pth",
     "audio/references/Demo/voice.ogg", "skins/Demo/theme.json", "backgrounds/Demo/background.webp", "logs/output.txt",
     "galgame2voice/static/characters/Demo/manifest.json", "galgame2voice/static/assets/characters/Demo/portrait.webp",
-    "galgame2voice/static/old-page.js", "galgame2voice/static/assets/photo.webp", "frontend/public/photo.webp",
+    "galgame2voice/static/old-page.js", "frontend/public/app/photo.png", "galgame2voice/static/assets/photo.webp", "frontend/public/photo.webp",
     "docs/notes.txt", "frontend/.env.local", "frontend/node_modules/demo/index.js", "frontend/dist/assets/old.js",
     "scripts/local-config.json", "scripts/debug_notes.py", "tests/.env.production", "docs/draft.docx",
 ]

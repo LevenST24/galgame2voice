@@ -61,9 +61,9 @@ def verify_archive(
         built = project_root / "frontend" / "dist"
         expected = {"index.html"}
         expected.update(path.relative_to(static).as_posix() for path in (static / "assets").rglob("*") if path.is_file())
-        if (static / "demo").is_dir():
+        for folder in ("demo", "app"):
             expected.update(
-                path.relative_to(static).as_posix() for path in (static / "demo").rglob("*") if path.is_file()
+                path.relative_to(static).as_posix() for path in (static / folder).rglob("*") if path.is_file()
             )
         shipped = {name.removeprefix(PREFIX + "galgame2voice/static/") for name in files
                    if name.startswith(PREFIX + "galgame2voice/static/")}
