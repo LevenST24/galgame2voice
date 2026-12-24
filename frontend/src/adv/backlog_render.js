@@ -423,6 +423,35 @@ function createEditButton(msg, contentEl, { doc, deps, state }) {
 }
 
 /**
+ * 「收回」 on the player's last message: a second click removes it and its reply for good.
+ * @param {any} msg
+ * @param {any} ctx
+ */
+function createTakeBackButton(msg, { doc, deps, state }) {
+  if (!deps.controller?.canTakeBack?.(msg)) return null;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'adv-log-edit-btn';
+  button.textContent = '收回';
+  button.title = '删掉这句话和对方的回答，当作没说过';
+  let sure = false;
+  button.onblur = () => { sure = false; button.textContent = '收回'; };
+  button.onclick = async (/** @type {Event} */ event) => {
+    event.stopPropagation();
+    if (state.destroyed || button.disabled) return;
+    if (!sure) { sure = true; button.textContent = '确定收回？'; return; }
+    button.disabled = true;
+    const sessionId = deps.getSession?.()?.id;
+    const taken = await deps.controller.takeBack(msg);
+    button.disabled = false;
+    if (!taken || deps.getSession?.()?.id !== sessionId) return;
+    if (!state.destroyed) deps.onClose?.();
+    deps.onTakenBack?.(msg);
+  };
+  return button;
+}
+
+/**
  * 「重温」 where an exchange begins: acts the chat out again from there, on a stage of its own.
  * @param {any} msg
  * @param {any} ctx
@@ -978,7 +1007,7 @@ export function renderUserEntry(msg, settings, ctx) {
     link.appendChild(image);
     textWrap.appendChild(link);
   }
-  const buttons = [createEditButton(msg, contentEl, ctx), createRecallButton(msg, ctx)].filter(Boolean);
+  const buttons = [createEditButton(msg, contentEl, ctx), createTakeBackButton(msg, ctx), createRecallButton(msg, ctx)].filter(Boolean);
   if (buttons.length) {
     const controls = doc.createElement('div');
     controls.className = 'adv-log-entry-controls';

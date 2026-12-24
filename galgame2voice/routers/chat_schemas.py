@@ -173,7 +173,7 @@ class SessionRenameRequest(BaseModel):
 
 
 class ReplySwapRequest(BaseModel):
-    """「换回上一个」: the last reply's ID, which gives its place back to the reply it replaced."""
+    """「换回上一个」 and 「收回」: the ID of the chat's last reply, so that a stale page changes nothing."""
 
     reply_id: int = Field(ge=1)
 

@@ -22,7 +22,7 @@ from galgame2voice.services.builtin_characters import (
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_ideas
-from galgame2voice.services.chat_pipelines.reply_redo import swap_reply
+from galgame2voice.services.chat_pipelines.reply_redo import swap_reply, take_back_exchange
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
 from galgame2voice.services.chat_pipelines.tts_pipeline import TTS_JOB_TIMEOUT_SECONDS
 from galgame2voice.services.chat_backup import (
@@ -488,6 +488,17 @@ async def swap_chat_reply(session_id: str, req: ReplySwapRequest) -> dict[str, A
     except ConfigurationSelectionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     return {"status": "ok", "message_id": message_id}
+
+
+@router.post("/api/chat/sessions/{session_id}/take-back", summary="Remove the last message and its reply")
+async def take_back_last_exchange(session_id: str, req: ReplySwapRequest) -> dict[str, Any]:
+    """「收回」. What the character learned from the message is forgotten too."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    try:
+        await take_back_exchange(get_chat_service().db_path, clean_id, req.reply_id)
+    except ConfigurationSelectionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return {"status": "ok"}
 
 
 @router.post("/api/chat/sessions/{session_id}/reply-ideas", summary="Suggest lines the player could say next")

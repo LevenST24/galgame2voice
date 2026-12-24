@@ -259,6 +259,22 @@ test('voices are fetched one at a time in line order, and dropped when they are 
   assert.deepEqual([started.slice(2), aborted.slice(1)], [['/audio/1.wav'], ['/audio/1.wav']]);
 });
 
+test('the last message is taken back with its reply once the server has removed both', async () => {
+  const app = ask();
+  app.session.messages.push({ id: 'm_1', role: 'user', content: '早' }, { id: 'm_2', role: 'assistant', content: '早安' },
+    { id: 'm_3', role: 'user', content: '说错了' }, { id: 'm_4', role: 'assistant', content: '嗯？' });
+  const wrong = app.session.messages[2];
+  assert.deepEqual(app.session.messages.map(m => app.conversation.canTakeBack(m)), [false, false, true, false]);
+  for (const [status, taken, left] of [[409, false, 4], [200, true, 2]]) {
+    const going = app.conversation.takeBack(wrong);
+    assert.match(app.swaps.at(-1).url, /take-back$/);
+    app.swaps.at(-1).answer(status, {});
+    assert.deepEqual([await going, app.session.messages.length], [taken, left]);
+  }
+  assert.match(app.blocked.join(), /刷新页面/);
+  assert.equal(await app.conversation.takeBack(wrong), false);
+});
+
 // The player asks for another answer to the last question, or writes the question anew.
 for (const [name, start, prompt, edited, wish] of [
   ['another answer', app => app.conversation.redo(app.session.messages[1]), '吃什么', undefined],
