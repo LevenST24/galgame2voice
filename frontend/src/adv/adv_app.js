@@ -121,6 +121,7 @@ export function mountAdv(dom, deps) {
   const textbox = createTextbox(stage.textbox, {
     star: demoMode ? undefined : stageStar, clock, matchMedia, getSettings: playerSettings,
     isOverlayOpen, getLastLine: () => (demoMode ? null : lastCharacterLine(deps.getSession?.()?.messages, deps.getCharacter?.()?.name)),
+    getOpener: () => (demoMode || (deps.getSession?.()?.messages || []).some(m => m.role === 'user') ? '' : deps.getCharacter?.()?.name || ''),
     onAdvance: () => action('advance'),
     onSend: (text, voice, picture) => canSendNow() && (choiceOverlay.clear(), controller.send(text, voice, picture && { picture })),
     onNotice: message => showToast(message, 'info'), onIdeas: () => replyIdeas.ask(), canFollowOn: () => !deps.getSession()?.messages?.at(-1)?.failed,
