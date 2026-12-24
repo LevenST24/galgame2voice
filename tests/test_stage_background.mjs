@@ -21,7 +21,7 @@ const open = h => { h.app.action('background'); return h.app.bgPanel; };
 const tiles = h => h.all('.adv-bg-tile').map(tile => tile.dataset.background);
 const pressed = button => button.getAttribute('aria-pressed') === 'true';
 const chosen = h => [h.all('.adv-bg-tile').find(pressed).dataset.background,
-  h.all('.adv-bg-time').find(pressed).dataset.time];
+  h.all('.adv-bg-time').find(button => button.dataset.time && pressed(button)).dataset.time];
 const pick = (h, key) => h.all('.adv-bg-tile').find(tile => tile.dataset.background === key).click();
 const pickTime = (h, time) => h.all('.adv-bg-time').find(button => button.dataset.time === time).click();
 
@@ -81,11 +81,11 @@ test('the panel lists the character\'s work first; 显示其他作品 adds the o
   assert.equal(tiles(h).length, 4);
   pickTime(h, 'evening');
   assert.equal(h.all('.adv-bg-thumb').at(-1).src, '/bg/beach/day.png');
-  const buttons = panel.dialog.querySelectorAll('button').filter(node => !node.disabled && node.tabIndex >= 0);
+  const buttons = [h.all('.adv-bg-time')[0], ...h.all('.adv-bg-tile')];
   buttons.at(-1).focus();
   for (const [shiftKey, index] of [[false, 0], [true, -1]]) {
     panel.dialog.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey });
-    assert.equal(h.doc.activeElement, buttons.at(index));
+    assert.ok(h.doc.activeElement === buttons.at(index));
   }
   h.q('.adv-bg-backdrop').click();
   assert.equal(panel.isOpen, false);
@@ -222,6 +222,22 @@ test('天气 is saved with the chat, shown on the stage and chosen in the panel'
   assert.ok(h.q('.adv-weather'), 'outside it snows');
   h.app.action('close_overlay'); h.switchSession(1);
   assert.equal(h.q('.adv-weather'), null, 'another chat has its own weather');
+});
+
+test('the panel has a page for pictures and one for sounds, and opens on the pictures', async t => {
+  const h = withBackgrounds(t); await bg(h);
+  const panel = open(h);
+  const press = label => h.all('.adv-bg-time').find(button => button.textContent === label);
+  const page = node => { let at = node; while (at.parentNode.className !== 'adv-bg-body') at = at.parentNode; return at.style.display; };
+  const shown = () => [page(h.q('.adv-bg-grid')), page(press('雨声'))];
+  assert.deepEqual(shown(), ['contents', 'none']);
+  press('声音').click();
+  assert.deepEqual([shown(), pressed(press('声音'))], [['none', 'contents'], true]);
+  press('画面').focus();
+  panel.dialog.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey: true });
+  assert.equal(h.doc.activeElement.textContent, '炉火', 'Tab stays on what is shown');
+  h.app.action('close_overlay'); open(h);
+  assert.deepEqual(shown(), ['contents', 'none']);
 });
 
 test('天气: everything stays around the stage, at rest away from it, and still for those who want no motion', () => {
