@@ -554,6 +554,9 @@ async def run_schema_migrations(
             text TEXT NOT NULL
         );
     """)
+    # Who the player is to this character, in the player's words.
+    for table in ("voice_profiles", "deleted_profiles"):
+        await _add_column_if_missing(conn, table, "player_role", "TEXT NOT NULL DEFAULT ''")
     # The Japanese lines with which the character reads the entry aloud, once asked for.
     await _add_column_if_missing(conn, "diary_entries", "reading_json", "TEXT")
     try:

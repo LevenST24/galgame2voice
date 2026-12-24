@@ -3,7 +3,7 @@
 // validation and persistence. Switching pages discards experience previews only.
 import { openModal, closeModal, onModalChange } from '../settings_ui.js';
 import { showToast } from '../ui.js';
-import { unsavedPersona } from './voice_settings.js';
+import { unsavedPersona, unsavedPlayerRole } from './voice_settings.js';
 
 export function createSettingsCenter({
   dom, openCenter, getExperience, getSession, loadSession, cancelSession, ensureSessionVoiceSelect,
@@ -63,20 +63,22 @@ export function createSettingsCenter({
   };
   const offerPersona = () => {
     // A save still running reports its own result.
-    const draft = sessionLoadedFor === null || dom.sSave.disabled ? null : unsavedPersona();
-    if (!draft) return;
+    if (sessionLoadedFor === null || dom.sSave.disabled) return;
+    const draft = unsavedPersona();
+    if (!draft && !unsavedPlayerRole()) return;
+    const what = draft ? '刚才改的人设' : '刚才写的「你在故事里是谁」';
     const sessionId = sessionLoadedFor;
-    showToast('刚才改的人设没有保存。', 'info', {
+    showToast(`${what}没有保存。`, 'info', {
       actionLabel: '继续编辑',
       onAction: () => {
         if (getSession()?.id !== sessionId) {
-          showToast('已经换到别的聊天，刚才改的人设没有保存。', 'info');
+          showToast(`已经换到别的聊天，${what}没有保存。`, 'info');
           return;
         }
         // The editor still holds the draft unless it was loaded again in the meantime.
         if (page !== 'session') sessionLoadedFor = sessionId;
         openCenter('session');
-        if (dom.sVoice.value === draft.voice) dom.sSystem.value = draft.text;
+        if (draft && dom.sVoice.value === draft.voice) dom.sSystem.value = draft.text;
       },
     });
   };

@@ -36,6 +36,7 @@ from galgame2voice.services.chat_pipelines.diary_recall import build_diary_block
 from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break, is_hours_ago, parse_said_at
+from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
@@ -623,6 +624,7 @@ async def build_chat_context(
         menu = {**menu, "other_scenes": await asyncio.to_thread(_load_other_scenes, menu)}
     # Fill in the persona before the reply contract joins it.
     system_prompt = render_system_template(strip_old_format_block(system_prompt), char_name)
+    system_prompt = "\n\n".join(filter(None, [system_prompt.rstrip(), build_player_role_block(active_profile, session)]))
     contract = render_lines_contract(menu)
     system_prompt = (
         f"{system_prompt.rstrip()}\n\n{PERSONA_FORMAT_OVERRIDE}\n{contract}" if system_prompt.strip() else contract

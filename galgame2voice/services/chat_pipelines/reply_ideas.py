@@ -16,6 +16,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
+from galgame2voice.services.chat_pipelines.player_role import get_player_role
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_opening import get_story_opening
 from galgame2voice.services.pictures import with_picture_note
@@ -37,9 +38,13 @@ class NoIdeasError(ValueError):
     """The model answered, but not with anything the player could pick."""
 
 
+def _role_block(name: str, player_role: str) -> str:
+    return f"【玩家是谁】（「我」是玩家，「你」是{name}）\n{player_role}"
+
+
 def build_ideas_messages(
     character_name: str, persona: str, rows: Sequence[tuple[str, str]], avoid: Sequence[str] = (),
-    opening: str = "",
+    opening: str = "", player_role: str = "",
 ) -> list[ChatMessage]:
     """``rows`` are ``(role, Chinese text)``, oldest first."""
     name = shorten_line(character_name)
@@ -62,6 +67,8 @@ def build_ideas_messages(
     blocks = []
     if persona.strip():
         blocks.append(f"【{name}的资料】\n{persona.strip()[:_MAX_PERSONA_CHARS]}")
+    if player_role:
+        blocks.append(_role_block(name, player_role))
     if opening:
         blocks.append(f"【这段聊天的开场情景】（「我」是玩家，「你」是{name}）\n{opening}")
     blocks.append("【刚才的对话】\n" + ("\n".join(said) if said else "（还没有开始聊）"))
@@ -70,7 +77,9 @@ def build_ideas_messages(
     return [ChatMessage(role="system", content=system), ChatMessage(role="user", content="\n\n".join(blocks))]
 
 
-def build_opening_messages(character_name: str, persona: str, avoid: Sequence[str] = ()) -> list[ChatMessage]:
+def build_opening_messages(
+    character_name: str, persona: str, avoid: Sequence[str] = (), player_role: str = "",
+) -> list[ChatMessage]:
     """Asks for situations in the words of 「设个开场」: 「我」 is the player, 「你」 the character."""
     name = shorten_line(character_name)
     system = (
@@ -83,6 +92,8 @@ def build_opening_messages(character_name: str, persona: str, avoid: Sequence[st
         f"只输出一个 JSON 数组，里面是 {OPENING_IDEAS} 个字符串，不要输出别的内容。"
     )
     blocks = [f"【{name}的资料】\n{persona.strip()[:_MAX_PERSONA_CHARS] or '（没有）'}"]
+    if player_role:
+        blocks.append(_role_block(name, player_role))
     if avoid:
         blocks.append("【玩家不想用的，换别的情景】\n" + "\n".join(shorten_line(text) for text in avoid))
     return [ChatMessage(role="system", content=system), ChatMessage(role="user", content="\n\n".join(blocks))]
@@ -122,11 +133,12 @@ async def think_of_ideas(
         adapter, model, *_ = await service._get_active_llm_adapter(conn=conn)
     name = profile.name if profile else "对方"
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), name) if profile else ""
+    role = get_player_role(profile)
     if for_opening:
-        messages = build_opening_messages(name, persona, avoid)
+        messages = build_opening_messages(name, persona, avoid, role)
     else:
         said = [(m.role, with_picture_note(m.content_chinese or "", m.picture)) for m in recent]
-        messages = build_ideas_messages(name, persona, said, avoid, get_story_opening(session))
+        messages = build_ideas_messages(name, persona, said, avoid, get_story_opening(session), role)
     pipeline = LlmStreamPipeline(adapter, messages, model, reasoning_effort=configured_reasoning_effort(adapter))
 
     async def answer() -> str:
