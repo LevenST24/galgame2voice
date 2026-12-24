@@ -18,6 +18,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.models import decode_lines
 from galgame2voice.database.session import get_db, immediate_transaction
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
+from galgame2voice.services.chat_pipelines.line_validation import shown_text
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import own_readings_note, strip_old_format_block
 from galgame2voice.services.saved_lines import reword_saved_line
@@ -77,7 +78,8 @@ def parse_japanese(answer: str) -> str:
 
 def _spoken_in_chinese(line: dict[str, Any]) -> bool:
     ja = line["ja"]
-    return is_chinese_voice_text(ja) or (ja == line["zh"] and not has_kana(ja))
+    # Narration has no Japanese and gets none.
+    return not ja or is_chinese_voice_text(ja) or (ja == line["zh"] and not has_kana(ja))
 
 
 async def _translate(service: Any, session_id: str, lines: list[dict[str, Any]], line: dict[str, Any], zh: str) -> str:
@@ -117,6 +119,10 @@ async def _read_reply(
     return rows[0], lines, line
 
 
+def _texts(lines: list[dict[str, Any]]) -> dict[str, list[str]]:
+    return {"zh": [shown_text(line["zh"], line["act"]) for line in lines], "ja": [line["ja"] for line in lines]}
+
+
 def _reply_text(before: str, old: list[str], new: list[str]) -> str:
     """The reply's whole text, put together the way it was before."""
     joiner = next((mark for mark in ("", "\n", " ") if mark.join(old) == before), "")
@@ -133,16 +139,16 @@ async def edit_line(
     async with get_db(service.db_path) as conn:
         _, lines, line = await _read_reply(conn, session_id, message_id, line_index, old_zh)
     if not has_vocal_text(zh) or _spoken_in_chinese(line):
-        ja = zh
+        ja = zh if line["ja"] else ""
     else:
         ja = await _translate(service, session_id, lines, line, zh)
     async with get_db(service.db_path) as conn, immediate_transaction(conn):
         row, lines, line = await _read_reply(conn, session_id, message_id, line_index, old_zh)
         texts = {}
-        old = {key: [item[key] for item in lines] for key in ("zh", "ja")}
+        old = _texts(lines)
         line.update(zh=zh, ja=ja, audio={"status": "skipped", "chunks": []})
         for key, column in (("zh", "content_chinese"), ("ja", "content_japanese")):
-            texts[column] = _reply_text(row[column], old[key], [item[key] for item in lines])
+            texts[column] = _reply_text(row[column], old[key], _texts(lines)[key])
         await conn.execute(
             "UPDATE messages SET content_chinese = ?, content_japanese = ?, lines_json = ?, audio_url = '' WHERE id = ?;",
             (*texts.values(), json.dumps(lines, ensure_ascii=False), message_id),

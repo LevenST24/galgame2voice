@@ -27,7 +27,7 @@ export function createStageStar({ getTurn, onToast, onChange, savedLines }) {
   /** @param {any} line */
   function keyOf(line) {
     const { sessionId, turnId } = getTurn();
-    if (!line || turnId == null) return '';
+    if (!line || line.act?.aside || turnId == null) return '';
     const message = stored && storedFor === turnId ? stored : null;
     return makeLineFavoriteKey({
       sessionId, serverId: message?.serverMessageId, messageId: message?.id ?? turnId,

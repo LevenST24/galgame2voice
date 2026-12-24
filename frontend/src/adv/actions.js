@@ -9,7 +9,7 @@ export const advActions = {};
  * @param {any} lines
  */
 export function lastSpokenLine(lines) {
-  const texts = (Array.isArray(lines) ? lines : []).filter(line => String(line?.zh || line?.ja || '').trim());
+  const texts = (Array.isArray(lines) ? lines : []).filter(line => !line?.act?.aside && String(line?.zh || line?.ja || '').trim());
   return texts.findLast(line => /[\p{L}\p{N}]/u.test(line.zh || line.ja)) || texts.at(-1);
 }
 

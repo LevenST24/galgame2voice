@@ -9,7 +9,7 @@ from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVE
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.acting_menu")
 
-ACT_FIELDS = ("face", "pose", "motion", "blush", "fx", "move", "scene")
+ACT_FIELDS = ("face", "pose", "motion", "blush", "fx", "move", "scene", "aside")
 
 
 def match_scene_name(text: str, names: dict[str, str]) -> str | None:
@@ -183,6 +183,9 @@ def sanitize_act(
                     _log_drop(character, line_index, "scene", val, "scene not in menu")
             else:
                 _log_drop(character, line_index, "scene", val, "scene not in menu")
+
+    if act.get("aside") is True:
+        clean["aside"] = True
 
     # 6. Log unsupported act keys
     for field, value in act.items():

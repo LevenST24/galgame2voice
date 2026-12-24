@@ -208,6 +208,9 @@ export function mountAdv(dom, deps) {
         textbox.setSpeaker({ name: '', mode: 'player' }); textbox.showPicture(line.picture); textbox.activate(line, options);
         sprite.listen(line.zh, { reducedMotion }); return;
       }
+      if (line.act?.aside) { // 旁白: nobody speaks, and the character stays as they are
+        textbox.setSpeaker({ name: '', mode: 'narration' }); textbox.activate(line, options); preloadNextLine(); return;
+      }
       sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);
@@ -1283,7 +1286,7 @@ export function mountAdv(dom, deps) {
     choiceOverlay.clear();
     currentLine = line;
     textbox.releaseInput();
-    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
+    textbox.setSpeaker(role === 'user' ? { name: settings.advPlayerName || '我', mode: 'player' }  : line.act?.aside ? { name: '', mode: 'narration' } : { name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
     textbox.activate(line, { skipping: true, reducedMotion: true });
     const primary = settings.advPrimaryLanguage === 'ja' ? (line.ja || line.zh) : (line.zh || line.ja);
     const pages = textbox.paginate(line, primary);

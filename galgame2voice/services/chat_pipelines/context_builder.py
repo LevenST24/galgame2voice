@@ -29,6 +29,7 @@ from galgame2voice.services.chat_pipelines.emotion_continuity import build_emoti
 from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_block
 from galgame2voice.services.chat_pipelines.lore import build_lore_block
 from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat_block
+from galgame2voice.services.chat_pipelines.narration import build_narration_hint, wants_narration, without_narration
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
@@ -744,6 +745,7 @@ async def build_chat_context(
             staged=bool(get_story_opening(session)),
             returning="…" in user_prompt and back_after_break,
         ),
+        build_narration_hint(session, char_name),
         build_reply_length_hint(session),
     ]
     for hint in filter(None, hints):
@@ -756,7 +758,7 @@ async def build_chat_context(
     if raw_messages and raw_messages[0].role == "system" and raw_messages[0].content.startswith(system_prompt):
         raw_messages[0].stable_chars = len(system_prompt)
     return BuiltContext(
-        without_repeats(raw_messages),
+        without_repeats(raw_messages if wants_narration(session) else without_narration(raw_messages)),
         menu=menu,
         story_event=turn_meta.get("story_event"),
         behavior_config=behavior_config,

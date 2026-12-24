@@ -30,6 +30,7 @@ export const CONFIG_PANEL_FIELDS = [
   'advAutoPerCharMs',
   'advAutoMode',
   'advReplyLength',
+  'advNarration',
   'advIdleOpening',
   'advInterruptVoice',
   'advOutfit',
@@ -414,6 +415,11 @@ export function createConfigPanel(container, {
   }
   controls.advReplyLength = replyLengthSelect;
   groupText.appendChild(makeRow('advReplyLength', '每次说多少', '角色每次回复大约几句，从下一条回复开始；说得越少，说完越快、用量越少', replyLengthSelect, { valSuffix: undefined }));
+
+  // advNarration
+  const narrationSwitch = makeSwitch('cfg-advNarration');
+  controls.advNarration = narrationSwitch;
+  groupText.appendChild(makeRow('advNarration', '旁白', '台词之间偶尔插一行旁白，写角色的动作、神情和周围发生的事，只显示不配音。从下一条回复开始', narrationSwitch, { valSuffix: undefined }));
 
   // advIdleOpening
   const idleOpeningSelect = doc.createElement('select');
@@ -818,6 +824,7 @@ export function createConfigPanel(container, {
     controls.advAutoMode.value = String(values.advAutoMode);
     controls.advReplyLength.value = String(values.advReplyLength);
     controls.advIdleOpening.value = String(values.advIdleOpening);
+    setSwitch(controls.advNarration, values.advNarration);
     setSwitch(controls.advInterruptVoice, values.advInterruptVoice);
     setSwitch(controls.advBlink, values.advBlink);
     setSwitch(controls.advLipSync, values.advLipSync);
