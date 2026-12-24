@@ -289,6 +289,48 @@ test('text-only Shiori UI helpers: stage pill, dropdown label, hidden LOG regene
   bgCtrl.dispose();
 });
 
+test('with no artwork installed, any character stands in front of the bundled background', async () => {
+  const doc = fakeDocument();
+  class FakeImage extends Element {
+    constructor() { super('img', doc); }
+    decode() { return Promise.resolve(); }
+  }
+  const bundled = BUILTIN_SHIORI_BACKGROUND.variants.evening;
+  const open = async (fetchBackgrounds, advBackground = '') => {
+    const controller = createBackgroundController({
+      layer: doc.createElement('div'),
+      overlay: doc.createElement('div'),
+      doc,
+      ImageClass: FakeImage,
+      getSettings: () => ({ advBackground, advBgTime: 'auto' }),
+      getCharacter: () => ({ id: 9, name: '小夜', work: 'mine' }),
+      fetchBackgrounds,
+    });
+    await controller.loadBackgrounds();
+    return controller;
+  };
+  const none = await open(async () => ({ works: [], backgrounds: [] }));
+  assert.equal(none.backgroundUrl('', 'auto', 'mine'), bundled);
+  assert.equal(none.backgroundUrl('', 'auto', null), bundled, 'also for a character with no work');
+  assert.equal(none.backgroundUrl('none', 'auto', 'mine'), '', 'the plain sky stays a choice');
+  none.dispose();
+
+  const unread = await open(async () => { throw new Error('offline'); });
+  assert.equal(unread.backgroundUrl('', 'auto', 'mine'), '', 'not while the list could not be read');
+  unread.dispose();
+
+  const artwork = async () => ({
+    works: [{ id: 'other', name: '别的作品' }],
+    backgrounds: [{ key: 'other/park', work: 'other', id: 'park', name: '公园', variants: { day: '/park.png' } }],
+  });
+  const own = await open(artwork);
+  assert.equal(own.backgroundUrl('', 'auto', 'mine'), '', 'the player has artwork of their own');
+  own.dispose();
+  const kept = await open(artwork, BUILTIN_SHIORI_BACKGROUND.key);
+  assert.equal(kept.backgroundUrl(BUILTIN_SHIORI_BACKGROUND.key, 'auto', 'mine'), bundled, 'a chosen one is kept');
+  kept.dispose();
+});
+
 test('initApp wiring: demo end 「和栞继续聊天」 opens model settings when unconfigured and starts fresh Shiori session when configured', async (t) => {
   const doc = fakeDocument();
   doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);

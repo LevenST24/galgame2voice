@@ -377,6 +377,12 @@ def _load_available_scenes(character_name: str | None) -> list[Any]:
         return []
 
 
+def with_bundled_scene(menu: dict | None) -> dict | None:
+    """With no artwork installed the stage shows the bundled background behind any character."""
+    menu = attach_scenes_to_menu(menu, [BUILTIN_SHIORI_SCENE])
+    return {**menu, "default_scene": BUILTIN_SHIORI_SCENE[0]} if menu is not None else None
+
+
 def _own_default_scene(character_name: str, scenes: list[Any]) -> str | None:
     """The scene the stage opens on: the first one of the character's own work, else None (plain sky)."""
     try:
@@ -599,6 +605,8 @@ async def build_chat_context(
             if menu is not None and default_scene:
                 menu = {**menu, "default_scene": default_scene}
             behavior_config = await asyncio.to_thread(resolve_character_behavior, char_name)
+        if not scenes:
+            menu = with_bundled_scene(menu)
     # A background the player chose by hand stays put, so the character is not offered other places.
     pinned_scene = _stored_background(session)
     pinned_name = None

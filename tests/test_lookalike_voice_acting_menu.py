@@ -56,5 +56,7 @@ async def test_custom_voice_named_like_a_package_alias_gets_no_package_acting_me
     ctx = await _context_for(isolate_test_database, mine)
     system = ctx[0].content
     assert "我自己的角色" in system
-    assert ctx.menu is None, f"custom voice 'Anna' is given 安娜's acting menu: {ctx.menu}"
+    # Only the bundled background's place, none of the package's faces or poses.
+    assert ctx.menu["scenes"] == ["builtin_shiori/seaside_sunset"]
+    assert not ctx.menu["faces"] and not ctx.menu["poses"], f"custom voice 'Anna' is given 安娜's acting menu: {ctx.menu}"
     assert "笑" not in system
