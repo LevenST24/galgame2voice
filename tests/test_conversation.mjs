@@ -260,8 +260,9 @@ test('voices are fetched one at a time in line order, and dropped when they are 
 });
 
 // The player asks for another answer to the last question, or writes the question anew.
-for (const [name, start, prompt, edited] of [
+for (const [name, start, prompt, edited, wish] of [
   ['another answer', app => app.conversation.redo(app.session.messages[1]), '吃什么', undefined],
+  ['an answer as the player wants it', app => app.conversation.redo(app.session.messages[1], '说短一点'), '吃什么', undefined, '说短一点'],
   ['another question', app => app.conversation.edit(app.session.messages[0], ' 喝什么 '), '喝什么', true],
 ]) {
   test(`${name} replaces the last one only when its reply is there, and the old reply can come back`, async () => {
@@ -274,6 +275,7 @@ for (const [name, start, prompt, edited] of [
       const request = app.stream.requests.at(-1);
       assert.deepEqual([request.prompt, request.redo_reply_id, request.redo_edited, request.resend, request.picture],
         [prompt, 2, edited, undefined, 'a.jpg']);
+      assert.equal(request.redo_wish, wish);
       await end(request);
       assert.deepEqual(app.session.messages, pair);
       assert.equal(app.conversation.editText(pair[0]), prompt, 'the new words are not lost');

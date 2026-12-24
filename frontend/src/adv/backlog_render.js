@@ -6,6 +6,7 @@
 
 import { makeLineFavoriteKey } from './line_favorites.js';
 import { showStoredPicture } from './picture_pick.js';
+import { createRedoWishButton } from './redo_wish.js';
 
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // A double-click's second hit lands on the button that just became「取消生成」.
@@ -626,9 +627,15 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const swapBtn = isLastLine ? createSwapButton(msg, ctx) : null;
   const recallBtn = !Array.isArray(msg.lines) || msg.lines[0] === line ? createRecallButton(msg, ctx) : null;
 
+  const textWrap = doc.createElement('div');
+  textWrap.className = 'adv-log-text-wrap';
+
+  const wishBtn = isLastLine ? createRedoWishButton(msg, textWrap, ctx) : null;
+
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
+  if (wishBtn) rightControls.appendChild(wishBtn);
   if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (recallBtn) rightControls.appendChild(recallBtn);
@@ -637,9 +644,6 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
     rightControls.appendChild(regenerateBtn);
   }
   header.appendChild(rightControls);
-
-  const textWrap = doc.createElement('div');
-  textWrap.className = 'adv-log-text-wrap';
 
   const { primary, subtitle } = resolveLogTexts(line, settings);
 
@@ -847,9 +851,15 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
   const swapBtn = createSwapButton(msg, ctx);
   const recallBtn = createRecallButton(msg, ctx);
 
+  const textWrap = doc.createElement('div');
+  textWrap.className = 'adv-log-text-wrap';
+
+  const wishBtn = createRedoWishButton(msg, textWrap, ctx);
+
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
+  if (wishBtn) rightControls.appendChild(wishBtn);
   if (swapBtn) rightControls.appendChild(swapBtn);
   if (forkBtn) rightControls.appendChild(forkBtn);
   if (recallBtn) rightControls.appendChild(recallBtn);
@@ -858,9 +868,6 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
     rightControls.appendChild(regenerateBtn);
   }
   header.appendChild(rightControls);
-
-  const textWrap = doc.createElement('div');
-  textWrap.className = 'adv-log-text-wrap';
 
   const legacyLine = { zh: msg.content || '', ja: msg.japanese || '' };
   const { primary, subtitle } = resolveLogTexts(legacyLine, settings);

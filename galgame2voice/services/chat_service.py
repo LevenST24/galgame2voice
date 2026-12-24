@@ -66,6 +66,7 @@ from galgame2voice.services.chat_pipelines.context_builder import build_chat_con
 from galgame2voice.services.chat_pipelines.reply_contract import extract_reply_notes
 from galgame2voice.services.chat_pipelines.reply_redo import (
     TakenBack,
+    build_redo_wish_hint,
     keep_replaced_reply,
     put_back_reply,
     take_back_reply,
@@ -459,6 +460,7 @@ class ChatService:
         resend: bool = False,
         redo_reply_id: int | None = None,
         redo_edited: bool = False,
+        redo_wish: str = "",
         interrupt_voice_tail: bool = False,
         utc_offset_minutes: int | None = None,
         picture: str = "",
@@ -532,6 +534,8 @@ class ChatService:
                         outfit=outfit,
                         utc_offset_minutes=utc_offset_minutes,
                     )
+                    if replaced and (wish_hint := build_redo_wish_hint(replaced, redo_wish)):
+                        messages[0].content += f"\n\n{wish_hint}"
 
             if existing_reply is not None:
                 yield {

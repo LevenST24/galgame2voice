@@ -65,7 +65,7 @@ function isReplyProgress(event, data) {
  * 流式请求本地后端
  * @returns {() => void} cancel
  */
-export function streamChat({ prompt, picture = '', sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, redoReplyId = /** @type {number | null} */ (null), redoEdited = false, interruptVoiceTail = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
+export function streamChat({ prompt, picture = '', sessionId, settings, preset, retryOfMessageId = /** @type {number | null | undefined} */ (undefined), resend = false, redoReplyId = /** @type {number | null} */ (null), redoEdited = false, redoWish = '', interruptVoiceTail = false, onChunk, onAudio, onEnd, onEvent, fetch: fetchRequest = globalThis.fetch, idleTimeoutMs = 120000 }) {
   const controller = new AbortController();
   let acc = '';
   const audioUrls = [];
@@ -239,6 +239,8 @@ export function streamChat({ prompt, picture = '', sessionId, settings, preset, 
   if (redoReplyId) body.redo_reply_id = redoReplyId;
   // 「改这句」：提问也换成新写的这句。
   if (redoReplyId && redoEdited) body.redo_edited = true;
+  // 「提个要求」：玩家说了新回答该是什么样。
+  if (redoReplyId && redoWish) body.redo_wish = redoWish;
   // 上一轮正文已完整生成、仅剩尾句语音时，通知后端收束上一轮尾句合成再衔接本轮。
   if (interruptVoiceTail) body.interrupt_voice_tail = true;
 

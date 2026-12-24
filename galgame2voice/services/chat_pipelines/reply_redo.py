@@ -16,7 +16,10 @@ import aiosqlite
 
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, immediate_transaction
+from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.utils.error_types import ConfigurationSelectionError
+
+_MAX_SHOWN_REPLY_CHARS = 600
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.reply_redo")
 
@@ -101,6 +104,18 @@ async def take_back_reply(
     return TakenBack(rows[1], rows[0], rows[2] if len(rows) > 2 else None, memories, edited)
 
 
+def build_redo_wish_hint(taken: TakenBack, wish: str) -> str:
+    """「提个要求」: the reply being replaced and what the player wants instead. Empty without a wish."""
+    if not (wish := shorten_line(wish)):
+        return ""
+    reply = shorten_line(taken.reply["content_chinese"] or "", _MAX_SHOWN_REPLY_CHARS)
+    return (
+        f"【重新回答】对玩家的最后一句话，你原来的回答是「{reply}」，玩家想换一个，要求是：「{wish}」。"
+        "照这个要求重新回答那句话，说出不一样的内容；和前面关于长短、语气的要求冲突时以它为准，人设和回复格式不变。"
+        "原来的回答就当没说过，不要提到它，也不要提到这个要求。"
+    )
+
+
 async def _insert_missing(conn: aiosqlite.Connection, table: str, rows: Iterable[dict[str, Any]]) -> None:
     for row in rows:
         await conn.execute(
@@ -130,4 +145,4 @@ async def put_back_reply(db_path: str | Path, session_id: str, taken: TakenBack)
         logger.warning("Could not restore the previous reply of session %s: %s", session_id, exc)
 
 
-__all__ = ["TakenBack", "keep_replaced_reply", "put_back_reply", "swap_reply", "take_back_reply"]
+__all__ = ["TakenBack", "build_redo_wish_hint", "keep_replaced_reply", "put_back_reply", "swap_reply", "take_back_reply"]
