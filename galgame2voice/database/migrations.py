@@ -546,6 +546,14 @@ async def run_schema_migrations(
             PRIMARY KEY (voice_profile_id, day)
         );
     """)
+    # What happened in a long chat before the part the model still reads, up to and with message upto_id.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS story_recaps (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+            upto_id INTEGER NOT NULL,
+            text TEXT NOT NULL
+        );
+    """)
     # The Japanese lines with which the character reads the entry aloud, once asked for.
     await _add_column_if_missing(conn, "diary_entries", "reading_json", "TEXT")
     try:

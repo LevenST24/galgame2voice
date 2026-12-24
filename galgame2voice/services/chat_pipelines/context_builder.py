@@ -73,12 +73,15 @@ class BuiltContext(list):
         story_event: dict[str, Any] | None = None,
         behavior_config: CharacterBehaviorConfig | None = None,
         pending_once_story_event: tuple[str, int, str] | None = None,
+        full_rows: int = 10,
     ):
         super().__init__(messages or [])
         self.menu: dict | None = menu
         self.story_event: dict[str, Any] | None = story_event
         self.behavior_config: CharacterBehaviorConfig | None = behavior_config
         self.pending_once_story_event: tuple[str, int, str] | None = pending_once_story_event
+        # How many of the newest messages the model gets in full.
+        self.full_rows = full_rows
 
 
 async def _resolve_context_voice_profile(
@@ -755,4 +758,5 @@ async def build_chat_context(
         story_event=turn_meta.get("story_event"),
         behavior_config=behavior_config,
         pending_once_story_event=turn_meta.get("pending_once_story_event"),
+        full_rows=max_history,
     )

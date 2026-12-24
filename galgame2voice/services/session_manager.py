@@ -12,6 +12,7 @@ from galgame2voice.database.session import get_database_path, get_db, immediate_
 from galgame2voice.database.models import decode_lines
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
+from galgame2voice.services.chat_pipelines.story_recap import build_recap_block
 from galgame2voice.services.chat_pipelines.line_builder import build_lines
 from galgame2voice.services.chat_pipelines.reply_contract import format_lines_turn
 from galgame2voice.services.pictures import PICTURE_ROWS, picture_path, with_picture_note
@@ -336,9 +337,11 @@ class SessionManager:
             rows = await cursor.fetchall()
         async with conn.execute("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)) as cursor:
             total = (await cursor.fetchone())[0] - skip
-        return format_earlier_chat(
+        recap = await build_recap_block(conn, session_id)
+        transcript = format_earlier_chat(
             ((row[0], row[1]) for row in rows), character_name, self.estimate_tokens, total=total
         )
+        return "\n\n".join(filter(None, [recap, transcript]))
 
     async def aclose(self) -> None:
         """Gracefully release any cached state or resources held by SessionManager."""

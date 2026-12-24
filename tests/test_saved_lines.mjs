@@ -316,6 +316,33 @@ test('the character reads an entry aloud, making the next sentence while one is 
   assert.equal(heard.length, 4, 'leaving the page stops it');
 });
 
+test('the recap of a long chat stands on top of the diary and can be corrected', async () => {
+  const { request: get } = diaryServer(), saved = [];
+  let fail = '断网了';
+  const h = openDiary({ request: async (url, options = {}) => {
+    if (options.method !== 'PUT') return { ...await get(url, options), recap: '说好了去看海。' };
+    saved.push([url, JSON.parse(options.body)]);
+    if (fail) throw new Error(fail);
+    return { recap: '说好了去爬山。' };
+  } });
+  const box = () => h.listEl.querySelector('textarea');
+  await h.view.show('');
+  assert.deepEqual(h.texts(), ['说好了去看海。']);
+  await h.press('修改');
+  assert.equal(box().value, '说好了去看海。');
+  box().value = ' 说好了去爬山。';
+  box().dispatchEvent({ type: 'input' });
+  await h.press('保存');
+  assert.match(h.empty()[0], /断网了/);
+  assert.equal(box().value, ' 说好了去爬山。', 'what was typed is still there');
+  fail = '';
+  await h.press('保存');
+  assert.deepEqual(saved.at(-1), ['/api/diary/recap', { session_id: 'chat', text: '说好了去爬山。' }]);
+  assert.deepEqual(h.texts(), ['说好了去爬山。']);
+  await h.view.show('山');
+  assert.deepEqual(h.texts(), [], 'searching looks through the diary only');
+});
+
 test('日记 is a page of 记录', async t => {
   const { request } = diaryServer([{ day: '2026-12-23', text: '今天的事' }]);
   const h = openLog(t, { id: 'chat', messages: [] }, { diary: { request } });

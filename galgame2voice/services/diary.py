@@ -20,6 +20,7 @@ from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
+from galgame2voice.services.chat_pipelines.story_recap import get_recap
 from galgame2voice.services.pictures import picture_path, with_picture_note
 from galgame2voice.services.session_manager import render_system_template
 from galgame2voice.utils.japanese_phonetics import has_kana
@@ -144,7 +145,8 @@ async def list_diary(
         session = await crud.get_session(conn, session_id)
         profile = await service._resolve_voice_profile(conn, voice_profile_id, None, session, None)
         if profile is None:
-            return {"character_name": "", "voice_profile_id": None, "entries": [], "today": None, "last_day": None, "writable_day": None}
+            return {"character_name": "", "voice_profile_id": None, "entries": [], "today": None, "last_day": None, "writable_day": None,
+                    "recap": await get_recap(conn, session_id)}
         async with conn.execute(
             "SELECT day, text, written_at FROM diary_entries WHERE voice_profile_id = ? ORDER BY day DESC", (profile.id,)
         ) as cursor:
@@ -154,6 +156,7 @@ async def list_diary(
             for entry in entries:
                 entry["pictures"] = pictures.get(entry["day"], [])
         last = await _last_day(conn, profile.id, session_id, zone)
+        recap = await get_recap(conn, session_id)
     writable = last[0].isoformat() if last else None
     if last and any(entry["day"] == writable and (parse_said_at(entry["written_at"]) or last[1]) >= last[1] for entry in entries):
         writable = None
@@ -161,6 +164,7 @@ async def list_diary(
         "character_name": profile.name, "voice_profile_id": profile.id, "entries": entries,
         "today": day_of(datetime.now(timezone.utc), zone).isoformat(),
         "last_day": last[0].isoformat() if last else None, "writable_day": writable,
+        "recap": recap,
     }
 
 
