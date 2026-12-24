@@ -421,7 +421,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
         loadOlderHistory: session => loadOlderSessionHistory(session),
         playUserVoice,
         regenerateLineAudio,
-        getRecoveryVoice: () => { const p = getVoiceProfiles().find(profile => profile.id === getActive()?.settings?.voiceProfileId); return p && !isTextOnlyCharacter(p) ? p : null; },
+        listCharacters: getVoiceProfiles,
+        getRecoveryVoice: line => { const by = line?.act?.by, p = getVoiceProfiles().find(profile => by ? profile.name?.trim() === by : profile.id === getActive()?.settings?.voiceProfileId); return p && !isTextOnlyCharacter(p) ? p : null; },
         subscribeOverlay: onModalChange,
         closeOverlay: () => /** @type {HTMLElement | null} */ (document.querySelector('.overlay.active [data-close]'))?.click(),
       });

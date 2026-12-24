@@ -18,7 +18,7 @@ export function homeExcerpt(messages = []) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (msg.role !== 'assistant' || isStarterGreeting(msg)) continue; // How-to text is not something the character said.
-    const line = lastSpokenLine(msg.lines);
+    const line = lastSpokenLine(msg.lines?.filter((/** @type {any} */ item) => !item?.act?.by)); // The page shows the chat's own character.
     const zh = line?.zh || msg.content || '';
     const ja = line?.ja || (!line ? msg.japanese : '') || '';
     if (!String(zh).trim() && !String(ja).trim()) continue;

@@ -63,6 +63,7 @@ class ReplyLineAct(BaseModel):
     scene: str | None = None
     place: str | None = Field(default=None, max_length=20)
     aside: bool = False  # Narration, not the character speaking
+    by: str = Field(default="", max_length=200)  # The guest who says this line, when it is not the character
 
 
 class ReplyLineChunk(BaseModel):

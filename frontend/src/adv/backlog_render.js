@@ -4,6 +4,7 @@
  * and DOM entry rendering helpers for the ADV LOG (backlog) overlay.
  */
 
+import { speakerOf } from './guest_visit.js';
 import { makeLineFavoriteKey } from './line_favorites.js';
 import { createLineEditButton } from './line_edit.js';
 import { showStoredPicture } from './picture_pick.js';
@@ -194,16 +195,18 @@ export function bindRegenerateControl({
 }, ctx) {
   const { deps, state, regenerationFeedback } = ctx;
   const lineKey = regenerationKey(msg.id, lineIndex);
+  const line = Array.isArray(msg.lines) ? msg.lines.find((/** @type {any} */ item) => item.index === lineIndex) : null;
 
   /** @param {Set<any>} [storedMessages] */
   function refreshRepairButton(storedMessages) {
     const generating = state.activeRegeneration?.key === lineKey;
     const isExplicitEmpty = Array.isArray(msg.lines) && msg.lines.length === 0;
     const status = getStatus();
-    const textOnlyChar = Boolean(deps.getCharacter?.()?.textOnly);
+    const voice = deps.getRecoveryVoice?.(line);
+    // A guest who is gone or has no voice cannot be given one here.
+    const textOnlyChar = line?.act?.by ? !voice : Boolean(deps.getCharacter?.()?.textOnly);
     const needsRepair = !textOnlyChar && !isExplicitEmpty && status !== 'pending'
       && (replayBtn.disabled || status === 'failed') && ctx.isVoiceEnabled();
-    const voice = deps.getRecoveryVoice?.();
     // The engine reads each take differently, so a line that came out badly can simply be read again.
     const canRetake = !needsRepair && !textOnlyChar && !isExplicitEmpty && Boolean(voice)
       && status === 'ready' && !replayBtn.disabled;
@@ -239,7 +242,7 @@ export function bindRegenerateControl({
     }
     refreshRepairButton();
     if (regenerateBtn.disabled || regenerateBtn.hidden) return;
-    if (!deps.getRecoveryVoice?.()) { deps.onChooseVoice?.(); return; }
+    if (!deps.getRecoveryVoice?.(line)) { deps.onChooseVoice?.(); return; }
     const retake = !replayBtn.disabled && getStatus() === 'ready';
     let playNow = false;
     ctx.cancelRegeneration();
@@ -535,7 +538,7 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
 
   const speakerEl = doc.createElement('span');
   speakerEl.className = 'adv-log-speaker';
-  speakerEl.textContent = deps.getCharacter?.()?.name || '角色';
+  speakerEl.textContent = speakerOf(line, deps.getCharacter?.()?.name || '角色');
 
   const rightControls = doc.createElement('div');
   rightControls.className = 'adv-log-entry-controls';

@@ -25,9 +25,10 @@ export const asAction = text => `（${text.trim().replace(/^[（(]+|[）)]+$/g, 
  *   send: (text: string) => void,
  *   now: () => number,
  *   onSkip?: () => void,
+ *   moreTools?: () => { label: string, run: () => void }[],
  * }} options
  */
-export function createPlayerActions({ stage, overlay, hit, isReady, input, send, now, onSkip }) {
+export function createPlayerActions({ stage, overlay, hit, isReady, input, send, now, onSkip, moreTools = () => [] }) {
   let lastClick = -Infinity;
   let wasTyping = false;
 
@@ -52,6 +53,7 @@ export function createPlayerActions({ stage, overlay, hit, isReady, input, send,
     overlay.show(where === 'face' ? FACE_ACTIONS : BODY_ACTIONS, [
       { label: '照我写的做', run: own },
       ...(onSkip ? [{ label: '跳到之后', run: onSkip }] : []),
+      ...moreTools(),
       { label: '算了', run: () => overlay.clear() },
     ], act);
     box = addChoiceBox(overlay, {

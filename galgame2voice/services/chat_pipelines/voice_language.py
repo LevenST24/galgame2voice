@@ -49,11 +49,11 @@ def _change_lines(message: ChatMessage, change: Any) -> ChatMessage:
 
 
 def _drop_japanese(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{key: value for key, value in line.items() if key != "ja"} for line in lines]
+    return [{key: value for key, value in line.items() if key != "ja" or line.get("by")} for line in lines]
 
 
 def _drop_chinese_voice(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    spoken = [line for line in lines if not line.get("aside") and _RE_HANZI.search(line["zh"])]
+    spoken = [line for line in lines if not line.get("aside") and not line.get("by") and _RE_HANZI.search(line["zh"])]
     # One line alike on both sides can be a name; a whole reply was voiced in Chinese.
     if not spoken or any(line.get("ja") != line["zh"] or has_kana(line["zh"]) for line in spoken):
         return lines

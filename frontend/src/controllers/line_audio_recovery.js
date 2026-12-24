@@ -69,8 +69,12 @@ export function createLineAudioRecovery({
       previousAudio = line.audio;
     }
 
-    const profileId = session?.settings?.voiceProfileId;
-    const profile = getVoiceProfiles().find(item => item.id === profileId);
+    const hostId = session?.settings?.voiceProfileId;
+    // A guest's line is read by the guest (adv/guest_visit.js).
+    const guestName = line?.act?.by;
+    const profile = getVoiceProfiles().find(item => guestName ? item.name?.trim() === guestName : item.id === hostId);
+    const profileId = profile?.id;
+    if (!profile && guestName) throw new Error(`「${guestName}」已经不在角色列表里，无法重新生成这句语音。`);
     if (!profile) throw new Error('请先在角色与会话中选择当前音色，再重新生成这句语音。');
     if (isTextOnlyCharacter(profile)) {
       throw new Error(
@@ -95,7 +99,7 @@ export function createLineAudioRecovery({
         ? message.content === originalContent && message.japanese === originalJapanese
           && message.audioUrls === originalAudioUrls && message.audioChunks === originalAudioChunks
         : message.lines.includes(line) && line.ja === text && line.audio === previousAudio)
-      && session.settings.voiceProfileId === profileId
+      && session.settings.voiceProfileId === hostId
       && (message.serverUserMessageId ?? null) === turnUserId && Boolean(message.turnConflict) === turnConflict
       && (Number.isSafeInteger(message.serverMessageId) && message.serverMessageId > 0 ? message.serverMessageId : null) === serverId;
     const checkCurrent = () => { if (!current()) throw new DOMException('操作已取消', 'AbortError'); };

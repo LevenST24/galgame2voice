@@ -53,6 +53,14 @@ test('one line is voiced again, once, and nothing else of the reply changes', as
   assert.equal(f.saves, 1);
 });
 
+test('a guest\'s line is voiced by the guest, or not at all once they are gone', async () => {
+  const lines = [failedLine(0), { ...failedLine(1), act: { by: '夏目' } }], settings = { voiceProfileId: 9 };
+  const f = setup({ message: { lines }, settings, profiles: [{ id: 9, name: '栞' }, { id: 7, name: '夏目' }] });
+  await f.recover();
+  assert.equal(f.calls[0].sent.voice_profile_id, 7);
+  await assert.rejects(setup({ message: { lines }, settings, profiles: [{ id: 9, name: '栞' }] }).recover(), /「夏目」已经不在/);
+});
+
 test('an old reply without lines is voiced whole, with the fixed voice settings, and becomes line 0', async () => {
   const f = setup({ legacy: true, saved: false,
     settings: { aiAdaptiveVoice: false, ttsSpeed: 1.25, ttsTemperature: 0.85, ttsTopK: 22, ttsTopP: 0.92 } });

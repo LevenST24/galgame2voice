@@ -101,6 +101,7 @@ export const DEFAULT_SESSION_SETTINGS = {
   advOfferIdeas: false,
   advIdleOpening: 'off',
   advOpening: '',
+  advGuest: null,
   advOutfit: '',
   advBackground: '',
   advBgTime: 'auto',

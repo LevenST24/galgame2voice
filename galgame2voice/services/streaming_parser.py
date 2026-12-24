@@ -62,10 +62,10 @@ class StreamingBilingualParser:
     immediate Chinese delta text, emotion state, and completed Japanese sentence chunks.
     """
 
-    def __init__(self, *, speaker_name: str | None = None, chinese_voice: bool = False):
+    def __init__(self, *, speaker_name: str | None = None, chinese_voice: bool = False, guest: Any | None = None):
         from galgame2voice.services.chat_pipelines.line_scanner import LineScanner
 
-        self.line_scanner = LineScanner(speaker_name=speaker_name, chinese_voice=chinese_voice)
+        self.line_scanner = LineScanner(speaker_name=speaker_name, chinese_voice=chinese_voice, guest=guest)
         self._chinese_voice = chinese_voice
         self._lines_started = False
         self.lines_truncated = False

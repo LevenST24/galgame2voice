@@ -133,6 +133,8 @@ class StreamCoordinator:
         self.active_prof = active_prof
         self.tts_disabled = is_text_only_profile(active_prof)
         self.chinese_voice = speaks_chinese(active_prof)
+        # A second character who also speaks in this reply (see guest.py).
+        self.guest = getattr(messages, "guest", None)
         self.tts_service = tts_service
         self.db_path = db_path
         self.metrics_collector = metrics_collector
@@ -207,7 +209,7 @@ class StreamCoordinator:
     def _init_stream_run(self) -> _StreamRun:
         """Initializes a new per-stream context object holding state, pipelines, and queues."""
         stream_gen_id = f"chat_{uuid.uuid4().hex[:8]}"
-        text_pipe = TextSegmentationPipeline(speaker_name=self.character_name, chinese_voice=self.chinese_voice)
+        text_pipe = TextSegmentationPipeline(speaker_name=self.character_name, chinese_voice=self.chinese_voice, guest=self.guest)
         tts_pipe = TtsStreamPipeline(self.tts_service, stream_gen_id)
         llm_pipe = LlmStreamPipeline(
             self.adapter,

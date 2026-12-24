@@ -382,5 +382,5 @@ export function resolveHistoryHitLine(messages, hit = null) {
  */
 export function lastCharacterLine(messages, speaker = '') {
   const last = resolveHistoryHitLine(Array.isArray(messages) ? messages.filter(m => !isStarterGreeting(m)) : []);
-  return last?.role === 'assistant' ? { line: last.line, speaker } : null;
+  return last?.role === 'assistant' ? { line: last.line, speaker: last.line?.act?.by || speaker } : null;
 }

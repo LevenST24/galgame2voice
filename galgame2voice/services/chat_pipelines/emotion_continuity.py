@@ -84,7 +84,7 @@ def _extract_turn_emotions(message: Any) -> list[str]:
                 raw_lines = payload.get("lines")
                 if isinstance(raw_lines, list):
                     for line in raw_lines:
-                        if isinstance(line, dict):
+                        if isinstance(line, dict) and not line.get("by"):
                             emo = _normalize_emotion(line.get("emotion"))
                             if emo is not None:
                                 emotions.append(emo)

@@ -53,6 +53,26 @@ async def chats(temp_db_path):
         yield _Chats(temp_db_path, conn, await add_voice(conn, "夏目"), await add_voice(conn, "宁宁"))
 
 
+async def test_a_guest_is_in_the_prompt_until_they_leave(chats):
+    await crud.update_voice_profile(chats.db, chats.other, VoiceProfileUpdate(system_prompt="你是宁宁，爱喝茶。"))
+    await chats.add("now", "在吗", settings=json.dumps({"advGuest": chats.other}))
+    arriving = await chats.asked("【宁宁来了】")
+    system = arriving[0].content
+    assert arriving.guest.id == chats.other and "爱喝茶" in system[:arriving[0].stable_chars] and '{"by": "宁宁"' in system
+    assert "【有人来了】" in system and "【时间跳过】" not in system
+    assert "【有人来了】" not in await chats.system("吃饭了吗") and "【时间跳过】" in await chats.system("【第二天早上】")
+
+    said = [{"index": i, "zh": zh, "ja": "", "emotion": "happy", "act": act, "audio": {"status": "skipped", "chunks": []}}
+            for i, (zh, act) in enumerate((("来啦", {}), ("打扰了", {"by": "宁宁"})))]
+    await chats.db.execute("INSERT INTO messages(session_id, role, content_chinese, lines_json) VALUES('now', 'assistant', 'x', ?)",
+                           (json.dumps(said),))
+    for settings in ('{"advGuest": null}', json.dumps({"advGuest": chats.me}), '{"advGuest": 999}'):
+        await chats.db.execute("UPDATE sessions SET settings_json = ? WHERE id = 'now'", (settings,))
+        messages = await chats.asked("【宁宁先走了】")
+        assert messages.guest is None and "爱喝茶" not in messages[0].content and "【有人走了】" in messages[0].content
+    assert "【不在场】宁宁" in await chats.system("好安静")
+
+
 async def test_the_character_knows_who_the_player_is(chats):
     await chats.add("now")
     assert "【玩家是谁】" not in await chats.system()

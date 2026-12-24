@@ -9,6 +9,7 @@ import json
 import re
 from typing import Any
 
+from .voice_language import speaks_chinese
 from .line_validation import (
     EMOTIONS as EMOTIONS,
     FX as FX,
@@ -311,9 +312,11 @@ class LineScanner:
     lines from streaming LLM responses in O(total length) without regex.
     """
 
-    def __init__(self, *, speaker_name: str | None = None, chinese_voice: bool = False) -> None:
+    def __init__(self, *, speaker_name: str | None = None, chinese_voice: bool = False, guest: Any | None = None) -> None:
         self._speaker_name: str | None = speaker_name
         self._chinese_voice = chinese_voice
+        self._guest_name: str = guest.name.strip() if guest else ""
+        self._guest_chinese = speaks_chinese(guest)
         self.orphan_resets: int = 0
         self._reset_state()
 
@@ -394,7 +397,23 @@ class LineScanner:
         self._other_obj_depth: int = 0
         self._other_arr_depth: int = 0
 
+    def _settle_speaker(self, line: ScannedLine) -> bool:
+        """Keeps ``by`` only for the guest (see guest.py); returns whether the guest says this line."""
+        by = line.act.pop("by", "")
+        if not self._guest_name or line.act.get("aside") or by == self._speaker_name:
+            return False
+        zh, ja = strip_speaker_label(line.zh, line.ja, self._guest_name)
+        # Some models write 夏目：…… before the words instead of the field.
+        if not by and zh == line.zh:
+            return False
+        line.zh, line.ja, line.act = zh, ja, {"by": self._guest_name}
+        if self._guest_chinese and line.zh:
+            line.ja = line.zh
+        return True
+
     def _settle_text(self, line: ScannedLine) -> None:
+        if self._settle_speaker(line):
+            return
         if self._speaker_name:
             line.zh, line.ja = strip_speaker_label(line.zh, line.ja, self._speaker_name)
         if self._chinese_voice and line.zh and not line.act.get("aside"):
@@ -818,9 +837,11 @@ class LineScanner:
         end, self._elem_fields_end = self._elem_fields_end, 0
         if not end or not self._in_line_elem:
             return None
-        needed = {"zh", "emotion"} if self._chinese_voice else {"zh", "ja", "emotion"}
         parsed, obj = _try_parse_strict_line("".join(self._elem_chars[:end]) + "}")
-        if not parsed or not isinstance(obj, dict) or not needed <= obj.keys():
+        if not parsed or not isinstance(obj, dict):
+            return None
+        chinese = self._guest_chinese if obj.get("by") and self._guest_name else self._chinese_voice
+        if not ({"zh", "emotion"} if chinese else {"zh", "ja", "emotion"}) <= obj.keys():
             return None
         line, _ = validate_line(obj, ordinal=self._line_ordinal)
         if line is None or line.emotion is None:

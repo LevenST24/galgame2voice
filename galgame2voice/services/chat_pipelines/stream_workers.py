@@ -16,6 +16,7 @@ from galgame2voice.adapters.base import (
     reset_stream_progress_hook,
     reset_stream_usage,
 )
+from galgame2voice.services.builtin_characters import is_text_only_profile
 from galgame2voice.services.emotion_classifier import detect_emotion_cue
 from galgame2voice.utils.error_diagnostics import chat_error_payload
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -29,7 +30,7 @@ from .line_scanner import strip_speaker_label
 from .stream_finalizer import _StreamRun
 from .stream_lifecycle import _SENTINEL
 from .stream_snapshot import build_line_audio_event, new_line_audio_state
-from .voice_language import is_line_in_chinese
+from .voice_language import is_line_in_chinese, speaks_chinese
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_workers")
 
@@ -185,7 +186,7 @@ async def publish_line(
     *,
     sanitize_act_fn: Callable[..., Any] = sanitize_act,
 ) -> bool:
-    if "act" in line:
+    if "act" in line and not line["act"].get("by"):
         line["act"] = sanitize_act_fn(
             line["act"],
             coordinator.acting_menu,
@@ -349,6 +350,18 @@ def plan_line_tts_jobs(
     return [(raw_ja, True, None)], False
 
 
+def line_speaker(coordinator: Any, act: dict[str, Any] | None) -> Any | None:
+    """The profile whose voice says a line: the guest's for the guest's lines, else the character's."""
+    guest = getattr(coordinator, "guest", None)
+    return guest if guest is not None and (act or {}).get("by") else coordinator.active_prof
+
+
+def _has_no_voice(coordinator: Any, speaker: Any | None) -> bool:
+    if speaker is coordinator.active_prof:
+        return bool(getattr(coordinator, "tts_disabled", False))
+    return is_text_only_profile(speaker)
+
+
 def line_chunk_options(
     coordinator: Any,
     run: _StreamRun,
@@ -359,6 +372,7 @@ def line_chunk_options(
     emotion: str | None,
     text_lang: str | None,
     is_lead_line: bool | None,
+    speaker: Any | None = None,
 ) -> dict[str, Any]:
     """Synthesis options for one sentence; ``emotion`` is the line's own, or None in a plain reply."""
     options = run.text_pipe.get_dynamic_tts_options(
@@ -372,9 +386,12 @@ def line_chunk_options(
         options["emotion"] = emotion
     if text_lang:
         options["text_lang"] = text_lang
+    if speaker is not None and speaker is not coordinator.active_prof:
+        options.pop("voice_profile_id", None)
+        options.pop("character_name", None)
     return run.tts_pipe.prepare_chunk_options(
         options,
-        coordinator.active_prof,
+        speaker or coordinator.active_prof,
         chunk_index,
         sentence,
         normalized_text=normalized_text,
@@ -388,12 +405,15 @@ def start_lead_voice_early(coordinator: Any, run: _StreamRun) -> None:
     The model still has the line's act (face, pose, motion) to write, which the voice does
     not need. The line is published and queued as usual once it closes.
     """
-    if run.lead_voice_queued or ENABLE_LEAD_CLAUSE_SPLIT or getattr(coordinator, "tts_disabled", False):
+    if run.lead_voice_queued or ENABLE_LEAD_CLAUSE_SPLIT:
         return
     line = run.parser.line_scanner.take_open_line()
     if line is None:
         return
-    chinese = is_line_in_chinese(line.zh, line.ja, chinese_voice=getattr(coordinator, "chinese_voice", False))
+    speaker = line_speaker(coordinator, line.act)
+    if _has_no_voice(coordinator, speaker):
+        return
+    chinese = is_line_in_chinese(line.zh, line.ja, chinese_voice=speaks_chinese(speaker))
     normalized = run.tts_pipe.normalize_vocal_sentence(line.ja, chinese=chinese)
     if normalized is None:
         return
@@ -402,6 +422,7 @@ def start_lead_voice_early(coordinator: Any, run: _StreamRun) -> None:
         emotion=line.emotion,
         text_lang="zh" if chinese else None,
         is_lead_line=True,
+        speaker=speaker,
     )
     run.tts_pipe.start_early_voice(line.ja, run.chunk_counter, options)
 
@@ -409,11 +430,11 @@ def start_lead_voice_early(coordinator: Any, run: _StreamRun) -> None:
 async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
     """Publish completed lines before queueing synthesis jobs (splitting long lead lines into 2 clauses)."""
     await coordinator._adopt_reply_generation(run)
-    tts_disabled = bool(getattr(coordinator, "tts_disabled", False))
     for line in run.parser.normalized_lines(start_index=len(run.lines)):
         index = line["index"]
         generation = run.parser.reply_generation
-        if tts_disabled:
+        speaker = line_speaker(coordinator, line["act"])
+        if _has_no_voice(coordinator, speaker):
             state = coordinator._line_audio_state(run, index)
             state["generation"] = generation
             state["pending"] = 0
@@ -422,7 +443,7 @@ async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
             run.profiler.record_first_sentence()
             await coordinator._try_emit_line_audio(run)
             continue
-        chinese = is_line_in_chinese(line["zh"], line["ja"], chinese_voice=getattr(coordinator, "chinese_voice", False))
+        chinese = is_line_in_chinese(line["zh"], line["ja"], chinese_voice=speaks_chinese(speaker))
         planned_jobs, is_lead_line = coordinator._plan_line_tts_jobs(run, line["ja"], chinese=chinese)
         state = coordinator._line_audio_state(run, index)
         # Reserve before publishing: the worker may finish a previous line
@@ -451,6 +472,7 @@ async def queue_lines(coordinator: Any, run: _StreamRun) -> None:
                 "generation": generation,
                 "enqueued_at": enqueued_at,
                 "is_lead_line": is_lead_line,
+                "speaker": speaker,
             }
             if has_normalized:
                 item["normalized_text"] = normalized_text
@@ -600,6 +622,7 @@ async def run_tts_worker(coordinator: Any, run: _StreamRun) -> None:
                     emotion=line_item["emotion"] if line_item is not None else None,
                     text_lang=text_lang,
                     is_lead_line=line_item.get("is_lead_line") if line_item is not None else None,
+                    speaker=line_item.get("speaker") if line_item is not None else None,
                 )
                 if not await coordinator._put_with_cancel(event_queue, {
                     "event": "voice_job", "data": {"index": chunk_index, "status": "started"},

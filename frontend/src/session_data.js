@@ -66,6 +66,7 @@
  * @property {'normal' | 'voice-priority' | string} advAutoMode
  * @property {'auto' | 'short' | 'medium' | 'long' | string} advReplyLength
  * @property {'off' | '2' | '5' | '10' | string} advIdleOpening
+ * @property {number | null} advGuest A second character in this chat, by id
  * @property {string} advOpening The situation this chat begins with
  * @property {string} advOutfit
  * @property {string} advBackground
@@ -194,6 +195,7 @@ export function validAdvSetting(key, value) {
       ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length : [...value].length;
     return count <= 40;
   }
+  if (key === 'advGuest') return value === null || (Number.isInteger(value) && value > 0);
   if (key === 'advOpening') return typeof value === 'string' && [...value].length <= MAX_OPENING_CHARS;
   // Outfit IDs are manifest keys, never paths: the same rule the portrait loader uses,
   // so any outfit a pack lists can be picked. Missing installed IDs remain portable.
