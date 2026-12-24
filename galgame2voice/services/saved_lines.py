@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import aiosqlite
 
+from galgame2voice.database.commit_hooks import after_commit
 from galgame2voice.database.session import immediate_transaction
 from galgame2voice.utils.audio_concat import concat_wav_files
 
@@ -148,6 +149,23 @@ async def refresh_saved_voice(conn: aiosqlite.Connection, audio_dir: Path, messa
         starred = [row[0] for row in await cursor.fetchall()]
     for index in starred:
         await save_line(conn, audio_dir, message_id, index)
+
+
+async def reword_saved_line(
+    conn: aiosqlite.Connection, audio_dir: Path, message_id: int, line_index: int, zh: str, ja: str
+) -> None:
+    """After 「改台词」: a starred line takes the new words, and lets go of the voice that says the old ones.
+
+    The caller holds the transaction.
+    """
+    voice = await _saved_voice(conn, message_id, line_index)
+    if voice is None:
+        return
+    await conn.execute(
+        "UPDATE saved_lines SET zh = ?, ja = ?, audio_file = '' WHERE message_id = ? AND line_index = ?",
+        (zh, ja, message_id, line_index),
+    )
+    after_commit(conn, lambda: _delete_voice(audio_dir, voice))
 
 
 async def list_star_marks(conn: aiosqlite.Connection) -> list[dict[str, Any]]:

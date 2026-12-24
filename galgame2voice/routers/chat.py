@@ -21,6 +21,7 @@ from galgame2voice.services.builtin_characters import (
 )
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.chat_pipelines.line_edit import NoJapaneseError, edit_line
 from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_ideas
 from galgame2voice.services.chat_pipelines.reply_redo import swap_reply, take_back_exchange
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
@@ -38,6 +39,7 @@ from galgame2voice.database.crud_modules.sessions import CHARACTER_NAME_HINT
 from galgame2voice.database.crud_modules.session_search import InvalidSearchCursorError
 from galgame2voice.database.session import get_db, get_database_path, immediate_transaction
 
+from galgame2voice.config import get_settings
 from galgame2voice.utils.error_diagnostics import chat_error_payload
 from galgame2voice.utils.error_types import ConfigurationSelectionError
 from galgame2voice.utils.logger import sanitize_error_detail
@@ -46,6 +48,7 @@ from galgame2voice.routers.chat_schemas import (
     ChatImportRequest,
     ChatRequest,
     ChatStreamingResponse,
+    LineEditRequest,
     ReplyIdeasRequest,
     ReplySwapRequest,
     ImportedLine as ImportedLine,
@@ -499,6 +502,29 @@ async def take_back_last_exchange(session_id: str, req: ReplySwapRequest) -> dic
     except ConfigurationSelectionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     return {"status": "ok"}
+
+
+@router.post(
+    "/api/chat/sessions/{session_id}/messages/{message_id}/lines/{line_index}", summary="Rewrite one line of a reply")
+async def edit_reply_line(session_id: str, message_id: int, line_index: int, req: LineEditRequest) -> dict[str, Any]:
+    """「改台词」. The Japanese is translated again; the line has no voice until it is read anew."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    try:
+        return await edit_line(
+            get_chat_service(), get_settings().audio_dir, clean_id, message_id, line_index, req.old_text, req.text)
+    except ConfigurationSelectionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    except NoJapaneseError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "模型没有给出能用的日语，台词没有改，再试一次。") from None
+    except asyncio.TimeoutError:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, "模型想得太久了，台词没有改，稍后再试一次。") from None
+    except Exception as exc:
+        logger.warning("Could not rewrite a line of session %s: %s", clean_id, sanitize_error_detail(exc))
+        payload = chat_error_payload(exc)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"台词没有改：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}",
+        ) from None
 
 
 @router.post("/api/chat/sessions/{session_id}/reply-ideas", summary="Suggest lines the player could say next")

@@ -619,6 +619,42 @@ export function createConversation({
     }
   }
 
+  /** Any stored reply that is kept line by line can have a line reworded. */
+  function canEditLine(message) {
+    return message?.role === 'assistant' && Boolean(message.lines?.length) && extractServerId(message) !== null
+      && Boolean(getActive()?.messages.includes(message));
+  }
+
+  /**
+   * Gives a line of a stored reply other words; the server has the Japanese follow. Its voice is gone with the old words.
+   * @returns {Promise<any | null>} the new line, or null
+   */
+  async function editLine(message, lineIndex, text) {
+    const session = getActive(), line = message?.lines?.find(item => item.index === lineIndex);
+    if (!canEditLine(message) || !line) return null;
+    if (isBusy()) {
+      onBlocked?.('当前回复完成后即可改台词。');
+      return null;
+    }
+    try {
+      const res = await fetchRequest(`/api/chat/sessions/${encodeURIComponent(session.id)}/messages/${extractServerId(message)}/lines/${lineIndex}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_text: line.zh, text }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '');
+      message.lines = message.lines.map(item => (item.index === lineIndex ? result.line : item));
+      message.content = result.content_chinese;
+      message.japanese = result.content_japanese;
+      message.audioChunks = (message.audioChunks || []).filter(chunk => chunk.line !== lineIndex).map((chunk, index) => ({ ...chunk, index }));
+      message.audioUrls = message.audioChunks.map(chunk => chunk.url);
+      saveState();
+      return result.line;
+    } catch (error) {
+      onBlocked?.(/** @type {Error} */ (error).message || '台词没有改，请检查服务后再试。');
+      return null;
+    }
+  }
+
   /** The player's last message: answered by a reply that can be redone, or left without one. */
   function canEdit(message) {
     if (message?.role !== 'user') return false;
@@ -642,7 +678,7 @@ export function createConversation({
   }
 
   return {
-    on, send, stop, retry, canRetry, redo, canRedo, swap, canSwap, edit, canEdit, takeBack, canTakeBack, prepare,
+    on, send, stop, retry, canRetry, redo, canRedo, swap, canSwap, edit, canEdit, takeBack, canTakeBack, editLine, canEditLine, prepare,
     /** What to start an edit from: the last try that got no reply, or the message itself. */
     editText: message => unsentEdits.get(message) ?? message.content,
     get busy() { return isBusy(); },

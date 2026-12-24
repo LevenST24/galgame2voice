@@ -215,7 +215,7 @@ export function createBacklog(container, deps = {}) {
     isHiddenLine,
     getLogFilter: () => logFilter,
     applyFilter: () => applyFilter(),
-    refreshAllAudioStates,
+    refreshAllAudioStates, rerender: () => renderAll(),
     cancelRegeneration,
     stopReplay,
   };
