@@ -85,6 +85,12 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
       advBackground: settings.advBackground, advBgTime: settings.advBgTime }),
     continueLatest: () => { const latest = listSessions()[0]; return latest ? loadSession(latest.id) : startNew(); },
     loadSession: id => loadSession(id), previewSession: id => previewSession(id),
+    makeCharacter: async () => {
+      await openCharacters();
+      const toggle = globalThis.document?.getElementById?.('sVoiceCreate');
+      if (toggle?.getAttribute('aria-expanded') !== 'true') toggle?.click();
+      globalThis.document?.getElementById?.('sVoiceCreatePanel')?.scrollIntoView?.({ block: 'start' });
+    },
     openCharacters: () => openCharacters(), openSettings: page => openSettings(page),
     listSessions, getActiveId, getStatus, getBackgrounds,
     listCharacters: () => getProfiles().map(({ id, name, work, is_builtin, text_only, package_id }) => {
