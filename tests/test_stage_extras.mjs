@@ -347,7 +347,7 @@ test('a stage photo is cut and shaded as the browser shows the stage', () => {
 });
 
 test('a stage photo is saved under the line said, shared on an iPhone, and a failure is told', async () => {
-  const doc = fakeDocument(), stage = doc.body.appendChild(doc.createElement('div')), toasts = [], shared = [], saved = [];
+  const doc = fakeDocument(), stage = doc.body.appendChild(doc.createElement('div')), toasts = [], shared = [], saved = [], kept = [];
   for (const [name, text] of [['adv-speech-view', ''], ['adv-name-text', '菲莉'], ['adv-primary-text', '「早上好？」']]) {
     Object.assign(stage.appendChild(doc.createElement('div')), { className: name, textContent: text });
   }
@@ -356,13 +356,15 @@ test('a stage photo is saved under the line said, shared on an iPhone, and a fai
   doc.defaultView = view;
   const create = doc.createElement.bind(doc);
   doc.createElement = tag => { const el = create(tag); if (tag === 'a') el.click = () => saved.push(el.download); return el; };
-  const take = (blob = {}) => takeStagePhoto(stage, { onToast: text => toasts.push(text), draw: () => ({ toBlob: done => done(blob) }) });
+  const take = (blob = {}) => takeStagePhoto(stage, { onToast: text => toasts.push(text), draw: () => ({ toBlob: (done, type) => done(blob && { type }) }),
+    keep: async photo => { kept.push(photo.type); throw new Error('no room'); } });
   await take();
   view.navigator = { userAgent: 'iPhone', canShare: () => true, share: async ({ files }) => { shared.push(files[0].name); } };
   await take();
   view.navigator.share = async () => { throw Object.assign(new Error(), { name: 'AbortError' }); };
   await take(); await take(null);
   assert.deepEqual([saved, shared], [['菲莉 早上好？.png'], ['菲莉 早上好？.png']]);
+  assert.deepEqual(kept, Array(3).fill('image/jpeg'), 'the album gets a copy, and its failure stops nothing');
   assert.deepEqual(toasts, ['这一幕已存成图片', '这一幕没有存成图片，请再试一次'], 'closing the share sheet is no failure');
 });
 

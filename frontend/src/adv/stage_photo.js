@@ -3,6 +3,7 @@
  * stage_photo.js - 「留影」: saves what is on the stage (place, character, the line being said) as a
  * picture, without the buttons around it. Drawn from the elements on screen, so it always matches them.
  */
+import { requestJson } from '../request.js';
 import { voiceFilename } from './voice_file.js';
 
 const LONG_EDGE = 1920;
@@ -171,15 +172,18 @@ const isApplePhone = view => /iPad|iPhone|iPod/.test(view.navigator?.userAgent |
 
 /**
  * @param {HTMLElement} stage
- * @param {{ onToast: (message: string, kind?: string) => void, draw?: (stage: HTMLElement) => HTMLCanvasElement }} options
+ * @param {{ onToast: (message: string, kind?: string) => void, draw?: (stage: HTMLElement) => HTMLCanvasElement,
+ *   keep?: (photo: Blob) => Promise<any> }} options `keep` puts a copy in 「相册」
  */
-export async function takeStagePhoto(stage, { onToast, draw = drawStage }) {
+export async function takeStagePhoto(stage, { onToast, draw = drawStage, keep = photo => requestJson('/api/album', { method: 'POST', body: photo }) }) {
   const doc = stage.ownerDocument, view = /** @type {any} */ (doc.defaultView);
   try {
     const canvas = draw(stage);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('empty picture');
     const name = photoFilename(stage);
+    const kept = new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9)).then(keep)
+      .then(() => true, error => { console.warn('The photo is not in the album:', error); return false; });
     if (isApplePhone(view)) {
       const files = [new view.File([blob], name, { type: 'image/png' })];
       if (view.navigator.canShare?.({ files })) { await view.navigator.share({ files }); return; }
@@ -191,7 +195,7 @@ export async function takeStagePhoto(stage, { onToast, draw = drawStage }) {
     link.click();
     link.remove();
     view.setTimeout(() => view.URL.revokeObjectURL(url), 30000);
-    onToast('这一幕已存成图片', 'success');
+    onToast(await kept ? '这一幕已存成图片，「记录」的相册里也有一张' : '这一幕已存成图片', 'success');
   } catch (error) {
     if (/** @type {any} */ (error)?.name === 'AbortError') return; // The share sheet was closed.
     onToast('这一幕没有存成图片，请再试一次', 'error');

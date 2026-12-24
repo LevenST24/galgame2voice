@@ -141,3 +141,19 @@ async def test_a_backup_names_the_picture_and_brings_it_back(chat, http, folder)
         assert response.status_code == 200 and response.json().get("restored_pictures") == restored
         assert await chat.shown(new_id) == shown
         (folder / name).unlink(missing_ok=True)
+
+
+async def test_photos_of_the_stage_stay_in_the_album_until_they_are_deleted(folder, monkeypatch):
+    monkeypatch.setattr(pictures, "album_folder", lambda: folder.parent / "album")
+    async with browser() as client:
+        assert (await client.get("/api/album")).json() == {"photos": []}
+        names = []
+        for now in (1_700_000_000, 1_700_000_001):
+            monkeypatch.setattr(pictures.time, "time", lambda now=now: now)
+            names.append((await client.post("/api/album", content=JPEG)).json()["name"])
+        assert (await client.post("/api/album", content=b"<svg/>")).status_code == 415
+        (folder.parent / "album" / "notes.txt").write_text("mine")
+        assert [p["name"] for p in (await client.get("/api/album")).json()["photos"]] == names[::-1]
+        await client.delete(f"/api/album/{names[0]}")
+        await client.delete("/api/album/notes.txt")
+        assert sorted(f.name for f in (folder.parent / "album").iterdir()) == [names[1], "notes.txt"]

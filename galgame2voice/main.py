@@ -449,6 +449,7 @@ def create_app(*, engine_supervisor: EngineSupervisor | None = None) -> FastAPI:
     app.include_router(save_slots.router, dependencies=auth_deps)
     app.include_router(diary.router, dependencies=auth_deps)
     app.include_router(pictures.router, dependencies=auth_deps)
+    app.include_router(pictures.album_router, dependencies=auth_deps)
     app.include_router(music.router, dependencies=auth_deps)
     app.include_router(metrics.router, dependencies=auth_deps)
     app.include_router(system.router, dependencies=auth_deps)

@@ -38,10 +38,10 @@ function fetchPicture(name, url) {
  * Shows a stored picture. An <img> cannot send the access token another device needs, so there it is fetched first.
  * @param {HTMLImageElement} image
  * @param {string} name
- * @param {{ onGone?: () => void, link?: HTMLAnchorElement }} [options] `link` opens the picture on its own
+ * @param {{ onGone?: () => void, link?: HTMLAnchorElement, folder?: 'pictures' | 'album' }} [options] `link` opens the picture on its own
  */
-export function showStoredPicture(image, name, { onGone, link } = {}) {
-  const url = `/audio/pictures/${encodeURIComponent(name)}`;
+export function showStoredPicture(image, name, { onGone, link, folder = 'pictures' } = {}) {
+  const url = `/audio/${folder}/${encodeURIComponent(name)}`;
   const use = (/** @type {string} */ address) => {
     image.src = address;
     if (link) link.href = address;

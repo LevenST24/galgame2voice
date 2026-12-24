@@ -6,6 +6,9 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- 「记录」里多了「相册」：每次「留影」都会自动留一张在这里，手机和电脑看到的是同一本，点开看大图，不要的可以删掉（`#1890`）。
+
 ## [3.25.0] - 2026-12-24
 
 ### Changed
