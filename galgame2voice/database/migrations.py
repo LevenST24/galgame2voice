@@ -554,6 +554,19 @@ async def run_schema_migrations(
             text TEXT NOT NULL
         );
     """)
+    # Moments the player saved. Each holds a copy of the whole chat, so it outlives changes to it.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS save_slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_name TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            last_line TEXT NOT NULL DEFAULT '',
+            picture TEXT NOT NULL DEFAULT '',
+            message_count INTEGER NOT NULL,
+            chat_json TEXT NOT NULL,
+            saved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
     # Who the player is to this character, in the player's words.
     for table in ("voice_profiles", "deleted_profiles"):
         await _add_column_if_missing(conn, table, "player_role", "TEXT NOT NULL DEFAULT ''")

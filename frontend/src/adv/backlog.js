@@ -19,12 +19,13 @@ import { createGlobalSearchController } from './backlog_global_search.js';
 import { exportDialogueScript } from './script_export.js';
 import { createSavedLines, createSavedLinesView } from './saved_lines.js';
 import { createDiaryView } from './diary.js';
+import { createSavesView } from './save_slots.js';
 import { isStarterGreeting } from '../store.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
-/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary', string]>} */
-const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记']];
+/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves', string]>} */
+const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记'], ['saves', '存档']];
 
 export function createBacklog(container, deps = {}) {
   const doc = container?.ownerDocument || globalThis.document;
@@ -64,7 +65,7 @@ export function createBacklog(container, deps = {}) {
   toolsEl.appendChild(searchInput);
 
   /** @type {Array<any>} */
-  const filterButtons = LOG_FILTERS.filter(([value]) => value !== 'diary' || !deps.favoritesStore).map(([value, label]) => {
+  const filterButtons = LOG_FILTERS.filter(([value]) => !['diary', 'saves'].includes(value) || !deps.favoritesStore).map(([value, label]) => {
     const button = doc.createElement('button');
     button.type = 'button';
     button.dataset.logFilter = value;
@@ -119,7 +120,7 @@ export function createBacklog(container, deps = {}) {
   overlayEl.appendChild(listEl);
 
   let searchQuery = '';
-  /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary'} */
+  /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves'} */
   let logFilter = 'all';
   let globalMode = false;
   // A store of its own (the demo's) stays in the browser; the player's stars live on the server.
@@ -246,7 +247,10 @@ export function createBacklog(container, deps = {}) {
 
   const replay = { state, stop: stopReplay, audio: deps.audio };
   /** Filters that show something else than this chat. @type {Record<string, any>} */
-  const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), voiceEnabled: isVoiceEnabled, replay, ...deps.diary }), favorites: createSavedLinesView({
+  const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), voiceEnabled: isVoiceEnabled, replay, ...deps.diary }), saves: createSavesView({
+    doc, listEl, countEl, getSession: () => deps.getSession?.(), isBusy: () => Boolean(deps.controller?.busy),
+    onLoad: saveId => { handleClose(); deps.onForkFromMessage?.({ saveId }); }, ...deps.saves,
+  }), favorites: createSavedLinesView({
     doc, listEl, countEl, saved, getSettings: () => deps.getSettings?.() || {}, voiceEnabled: isVoiceEnabled,
     replay,
     onOpen: line => jumpTo({ session_id: line.session_id, message_id: line.message_id, role: 'assistant', snippet: line.zh }),
@@ -383,7 +387,7 @@ export function createBacklog(container, deps = {}) {
   for (const button of filterButtons) {
     button.onclick = event => {
       event.stopPropagation();
-      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary'} */ (button.dataset.logFilter);
+      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves'} */ (button.dataset.logFilter);
       const wasPage = onPage();
       logFilter = nextFilter;
       const everyChat = onPage() || (globalMode && !wasPage && nextFilter !== 'voiced');
@@ -512,6 +516,10 @@ export function createBacklog(container, deps = {}) {
 
   overlayEl.addEventListener('keydown', handleKeydown);
   disposers.push(() => overlayEl.removeEventListener('keydown', handleKeydown));
+  // A button that redraws the list is gone with the focus it had; the keys then go to the page itself.
+  const handleLostKey = e => { if (e.target === doc.body) handleKeydown(e); };
+  doc.addEventListener?.('keydown', handleLostKey);
+  disposers.push(() => doc.removeEventListener?.('keydown', handleLostKey));
   const stopPointer = e => e.stopPropagation();
   overlayEl.addEventListener('pointerdown', stopPointer);
   disposers.push(() => overlayEl.removeEventListener('pointerdown', stopPointer));

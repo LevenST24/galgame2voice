@@ -38,12 +38,21 @@ logger = logging.getLogger("galgame2voice.database.crud_modules.sessions")
 # The browser never sends it, so a settings save carries it over until the session is bound.
 CHARACTER_NAME_HINT = "characterName"
 
+_COPIED_SESSION_COLUMNS = (
+    "channel", "user_id", "voice_profile_id", "custom_system_prompt", "title", "settings_json", "token_budget")
+_COPIED_MESSAGE_COLUMNS = (
+    "role", "content_chinese", "content_japanese", "audio_url", "latency_ms", "created_at", "lines_json",
+    "reply_to_message_id", "picture")
+
 __all__ = [
     "DEFAULT_TOKEN_BUDGET",
     "get_or_create_session",
     "get_session",
     "upsert_session",
     "rename_session",
+    "read_session_copy",
+    "insert_session_copy",
+    "copied_title",
     "fork_session",
     "list_sessions",
     "list_sessions_overview",
@@ -252,6 +261,110 @@ async def rename_session(
     return SessionResponse(**dict(row)).model_dump()
 
 
+async def read_session_copy(
+    conn: aiosqlite.Connection, session_id: str, up_to_message_id: int | None = None
+) -> dict[str, Any] | None:
+    """Everything needed to open the chat again as it is now, or as it was up to ``up_to_message_id``.
+
+    Returns ``None`` if the session does not exist, and raises ``LookupError`` if
+    ``up_to_message_id`` is provided but does not belong to it.
+    """
+    conn.row_factory = aiosqlite.Row
+    cur = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (session_id,))
+    source = await cur.fetchone()
+    if not source:
+        return None
+    if up_to_message_id is not None:
+        anchor_cur = await conn.execute(
+            "SELECT id FROM messages WHERE session_id = ? AND id = ?;", (session_id, up_to_message_id)
+        )
+        if await anchor_cur.fetchone() is None:
+            raise LookupError(f"Message {up_to_message_id} not found in session '{session_id}'")
+    msg_cur = await conn.execute(
+        "SELECT * FROM messages WHERE session_id = ? AND (? IS NULL OR id <= ?) ORDER BY id ASC;",
+        (session_id, up_to_message_id, up_to_message_id),
+    )
+    return {
+        "session": {key: source[key] for key in _COPIED_SESSION_COLUMNS},
+        "messages": [{key: row[key] for key in ("id", *_COPIED_MESSAGE_COLUMNS)} for row in await msg_cur.fetchall()],
+    }
+
+
+async def insert_session_copy(
+    conn: aiosqlite.Connection, copy: dict[str, Any], *, title: str, new_session_id: str | None = None
+) -> tuple[dict[str, Any], dict[int, int]]:
+    """Opens a copy from ``read_session_copy`` as a new chat, inside the caller's transaction.
+
+    Returns the new chat and where each old message ID went.
+    """
+    conn.row_factory = aiosqlite.Row
+    source = copy["session"]
+    target_id = (new_session_id or "").strip() or f"s_{int(time.time()):x}_{uuid.uuid4().hex[:6]}"
+    await conn.execute(
+        """
+        INSERT INTO sessions (
+            id, channel, user_id, voice_profile_id,
+            custom_system_prompt, title, settings_json, token_budget
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            target_id,
+            source["channel"] or "web",
+            source["user_id"] or "",
+            source["voice_profile_id"],
+            source["custom_system_prompt"],
+            title,
+            source["settings_json"],
+            source["token_budget"] or DEFAULT_TOKEN_BUDGET,
+        ),
+    )
+
+    id_map: dict[int, int] = {}
+    columns = ", ".join(("session_id", *_COPIED_MESSAGE_COLUMNS))
+    places = ", ".join("?" * (1 + len(_COPIED_MESSAGE_COLUMNS)))
+    for message in copy["messages"]:
+        reply_to = message["reply_to_message_id"]
+        values = {**message, "reply_to_message_id": id_map.get(int(reply_to)) if reply_to is not None else None}
+        ins = await conn.execute(
+            f"INSERT INTO messages ({columns}) VALUES ({places});",
+            (target_id, *(values[key] for key in _COPIED_MESSAGE_COLUMNS)),
+        )
+        if ins.lastrowid is not None:
+            id_map[int(message["id"])] = int(ins.lastrowid)
+
+    new_cur = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (target_id,))
+    new_row = await new_cur.fetchone()
+    if not new_row:
+        raise RuntimeError(f"Failed to retrieve copied session '{target_id}'")
+
+    settings_dict: dict[str, Any] = {}
+    if new_row["settings_json"]:
+        try:
+            parsed = json.loads(new_row["settings_json"])
+            if isinstance(parsed, dict):
+                settings_dict = parsed
+        except (json.JSONDecodeError, TypeError, ValueError):
+            settings_dict = {}
+    if "voiceProfileId" in settings_dict:
+        settings_dict["voiceProfileId"] = new_row["voice_profile_id"]
+    settings_dict.pop(CHARACTER_NAME_HINT, None)
+    return {
+        "id": new_row["id"],
+        "title": new_row["title"] or "新对话",
+        "voice_profile_id": new_row["voice_profile_id"],
+        "custom_system_prompt": new_row["custom_system_prompt"],
+        "created_at": new_row["created_at"],
+        "updated_at": new_row["updated_at"],
+        "message_count": len(copy["messages"]),
+        "settings": settings_dict,
+    }, id_map
+
+
+def copied_title(title: str | None, suffix: str) -> str:
+    base = (title or "").strip() or "新对话"
+    return f"{base[:max(1, 120 - len(suffix))]}{suffix}"
+
+
 async def fork_session(
     conn: aiosqlite.Connection,
     source_session_id: str,
@@ -265,121 +378,19 @@ async def fork_session(
     Returns ``None`` if ``source_session_id`` does not exist, and raises ``LookupError`` if
     ``up_to_message_id`` is provided but does not belong to ``source_session_id``.
     """
-    conn.row_factory = aiosqlite.Row
     async with immediate_transaction(conn):
-        cur = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (source_session_id,))
-        source = await cur.fetchone()
-        if not source:
+        copy = await read_session_copy(conn, source_session_id, up_to_message_id)
+        if copy is None:
             return None
-
-        if up_to_message_id is not None:
-            anchor_cur = await conn.execute(
-                "SELECT id FROM messages WHERE session_id = ? AND id = ?;",
-                (source_session_id, up_to_message_id),
-            )
-            if await anchor_cur.fetchone() is None:
-                raise LookupError(f"Message {up_to_message_id} not found in session '{source_session_id}'")
-            msg_cur = await conn.execute(
-                "SELECT * FROM messages WHERE session_id = ? AND id <= ? ORDER BY id ASC;",
-                (source_session_id, up_to_message_id),
-            )
-        else:
-            msg_cur = await conn.execute(
-                "SELECT * FROM messages WHERE session_id = ? ORDER BY id ASC;",
-                (source_session_id,),
-            )
-        source_messages = await msg_cur.fetchall()
-
-        if title is not None:
-            fork_title = title.strip()
-        else:
-            base_title = (source["title"] or "").strip() or "新对话"
-            suffix = " · 分支"
-            max_base = max(1, 120 - len(suffix))
-            fork_title = f"{base_title[:max_base]}{suffix}"
-
-        target_id = (new_session_id or "").strip() or f"s_{int(time.time()):x}_{uuid.uuid4().hex[:6]}"
-        await conn.execute(
-            """
-            INSERT INTO sessions (
-                id, channel, user_id, voice_profile_id,
-                custom_system_prompt, title, settings_json, token_budget
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-            (
-                target_id,
-                source["channel"] or "web",
-                source["user_id"] or "",
-                source["voice_profile_id"],
-                source["custom_system_prompt"],
-                fork_title,
-                source["settings_json"],
-                source["token_budget"] or DEFAULT_TOKEN_BUDGET,
-            ),
-        )
-
-        id_map: dict[int, int] = {}
-        for row in source_messages:
-            old_id = int(row["id"])
-            old_reply_to = row["reply_to_message_id"]
-            mapped_reply_to = id_map.get(int(old_reply_to)) if old_reply_to is not None else None
-            ins = await conn.execute(
-                """
-                INSERT INTO messages (
-                    session_id, role, content_chinese, content_japanese,
-                    audio_url, latency_ms, created_at, lines_json, reply_to_message_id, picture
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                """,
-                (
-                    target_id,
-                    row["role"],
-                    row["content_chinese"],
-                    row["content_japanese"],
-                    row["audio_url"],
-                    row["latency_ms"],
-                    row["created_at"],
-                    row["lines_json"],
-                    mapped_reply_to,
-                    row["picture"],
-                ),
-            )
-            if ins.lastrowid is not None:
-                id_map[old_id] = int(ins.lastrowid)
-
-        new_cur = await conn.execute("SELECT * FROM sessions WHERE id = ?;", (target_id,))
-        new_row = await new_cur.fetchone()
-
-    if not new_row:
-        raise RuntimeError(f"Failed to retrieve forked session '{target_id}'")
-
-    settings_dict: dict[str, Any] = {}
-    if new_row["settings_json"]:
-        try:
-            parsed = json.loads(new_row["settings_json"])
-            if isinstance(parsed, dict):
-                settings_dict = parsed
-        except (json.JSONDecodeError, TypeError, ValueError):
-            settings_dict = {}
-    if "voiceProfileId" in settings_dict:
-        settings_dict["voiceProfileId"] = new_row["voice_profile_id"]
-    settings_dict.pop(CHARACTER_NAME_HINT, None)
-
+        fork_title = title.strip() if title is not None else copied_title(copy["session"]["title"], " · 分支")
+        session, id_map = await insert_session_copy(conn, copy, title=fork_title, new_session_id=new_session_id)
     return {
         "status": "ok",
         "source_session_id": source_session_id,
         "up_to_message_id": up_to_message_id,
-        "copied_messages": len(source_messages),
+        "copied_messages": len(copy["messages"]),
         "message_id_map": id_map,
-        "session": {
-            "id": new_row["id"],
-            "title": new_row["title"] or "新对话",
-            "voice_profile_id": new_row["voice_profile_id"],
-            "custom_system_prompt": new_row["custom_system_prompt"],
-            "created_at": new_row["created_at"],
-            "updated_at": new_row["updated_at"],
-            "message_count": len(source_messages),
-            "settings": settings_dict,
-        },
+        "session": session,
     }
 
 

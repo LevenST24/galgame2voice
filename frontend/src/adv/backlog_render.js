@@ -101,7 +101,7 @@ export function extractLegacyChunks(msg) {
 /**
  * Checks whether a rendered local LOG entry matches the active filter & search query.
  * @param {any} entry
- * @param {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary'} logFilter
+ * @param {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves'} logFilter
  * @param {string} searchQuery
  */
 export function entryMatches(entry, logFilter, searchQuery) {

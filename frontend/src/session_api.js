@@ -162,8 +162,11 @@ export function forkPersistedSession(id, { upToMessageId = null, title = null } 
   return pending ? pending.catch(() => {}).then(run) : run();
 }
 
+/** Opens a saved moment (「读档」) as a new chat. @param {number} saveId */
+const loadSavedMoment = saveId => requestJson(`/api/saves/${saveId}/load`, { method: 'POST' });
+
 /**
- * Creates a guarded UI fork handler that branches a session, inserts it locally,
+ * Creates a guarded UI fork handler that branches a session, or opens a save (`saveId`), inserts it locally,
  * switches into it, and synchronizes the stage to the forked anchor message.
  * @param {{
  *   insertSession: (backendSession: any) => any,
@@ -174,28 +177,33 @@ export function forkPersistedSession(id, { upToMessageId = null, title = null } 
  */
 export function createSessionForker({ insertSession, switchSession, showHistoryMessage, showToast }) {
   let forking = false;
-  /** @param {{ sessionId?: string, messageId?: number | null, title?: string | null }} [opts] */
-  return async function forkFromMessage({ sessionId, messageId = null, title = null } = {}) {
-    if (!sessionId || forking) return null;
-    if (isSessionDeleting(sessionId) || isSessionImporting(sessionId)) {
+  /** @param {{ sessionId?: string, messageId?: number | null, title?: string | null, saveId?: number }} [opts] */
+  return async function forkFromMessage({ sessionId, messageId = null, title = null, saveId = 0 } = {}) {
+    if (!(sessionId || saveId) || forking) return null;
+    if (sessionId && (isSessionDeleting(sessionId) || isSessionImporting(sessionId))) {
       if (isSessionImporting(sessionId)) showToast('该对话正在导入中，请稍后重试。', 'info');
       return null;
     }
     forking = true;
     try {
-      const result = await forkPersistedSession(sessionId, { upToMessageId: messageId, title });
+      const result = saveId ? await loadSavedMoment(saveId) : await forkPersistedSession(sessionId || '', { upToMessageId: messageId, title });
       const created = result?.session;
       if (!created?.id) throw new Error('服务端未返回分支会话信息');
       const localSess = insertSession(created);
       const switched = await switchSession(created.id, { focusInput: false });
-      if (switched === false) throw new Error('切换到分支会话失败');
+      if (switched === false) throw new Error(saveId ? '没有切换过去' : '切换到分支会话失败');
+      if (saveId) {
+        showHistoryMessage?.({ message_id: result.last_message_id });
+        showToast('已回到存档的那一刻，原来的对话还在', 'success');
+        return result;
+      }
       const mappedId = messageId != null ? result?.message_id_map?.[String(messageId)] ?? result?.message_id_map?.[messageId] : null;
       if (mappedId) showHistoryMessage?.({ message_id: Number(mappedId) });
       else showHistoryMessage?.(null);
       showToast(`已创建分支会话「${localSess?.title || created.title || '新分支'}」`, 'success');
       return result;
     } catch (error) {
-      showToast(`创建分支失败：${error?.message || error}`, 'error');
+      showToast(`${saveId ? '没有读成' : '创建分支失败'}：${error?.message || error}`, 'error');
       return null;
     } finally {
       forking = false;

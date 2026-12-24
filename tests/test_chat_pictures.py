@@ -99,12 +99,17 @@ async def test_the_chat_goes_on_when_the_new_model_takes_no_pictures(chat):
 async def test_pictures_leave_with_their_chat(chat, folder, tmp_path, monkeypatch):
     kept, unused, new = (pictures.save_picture(JPEG + tail) for tail in (b"1", b"2", b"3"))
     await chat("好看吗", picture=kept)
+    in_a_save = pictures.save_picture(JPEG + b"4")
+    async with get_db(chat.db) as conn:
+        await conn.execute("INSERT INTO save_slots (message_count, chat_json) VALUES (1, ?)",
+                           (json.dumps({"messages": [{"picture": in_a_save}, {"picture": ""}]}),))
+        await conn.commit()
     old = time.time() - 3 * 86400
-    for name in (kept, unused):
+    for name in (kept, unused, in_a_save):
         os.utime(folder / name, (old, old))
     monkeypatch.setattr(audio_cleaner, "_resolve_get_db", lambda: lambda: get_db(chat.db))
     await audio_cleaner._run_audio_cleanup_cycle(tmp_path)
-    assert {file.name for file in folder.iterdir()} == {kept, new}
+    assert {file.name for file in folder.iterdir()} == {kept, new, in_a_save}
 
 
 @pytest.fixture
