@@ -62,6 +62,7 @@ class ReplyLineAct(BaseModel):
     fx: Literal["sweat", "anger", "heart", "sparkle", "question", "exclamation"] | None = None
     scene: str | None = None
     place: str | None = Field(default=None, max_length=20)
+    aside: bool = False  # Narration, not the character speaking
 
 
 class ReplyLineChunk(BaseModel):

@@ -54,7 +54,7 @@ SESSION_SETTINGS = frozenset({
     "ttsTopK", "ttsTopP", "ttsTemperature",
     "advPlayerName", "advPrimaryLanguage", "advSubtitleLanguage",
     "advWindowOpacity", "advTextIntervalMs", "advInterruptVoice", "advAutoBaseMs",
-    "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advIdleOpening", "advOpening",
+    "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advNarration", "advIdleOpening", "advOpening",
     "advOutfit", "advBlink", "advLipSync",
     "advBackground", "advBgTime",
 })
@@ -90,7 +90,7 @@ def is_valid_outfit_id(value: object) -> bool:
 
 
 def _valid_adv_setting(key: str, value: Any) -> bool:
-    if key in {"advInterruptVoice", "advBlink", "advLipSync"}:
+    if key in {"advInterruptVoice", "advNarration", "advBlink", "advLipSync"}:
         return type(value) is bool
     if key in _ADV_ENUMS:
         return isinstance(value, str) and value in _ADV_ENUMS[key]

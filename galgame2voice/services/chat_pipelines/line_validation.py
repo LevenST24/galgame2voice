@@ -30,6 +30,11 @@ _RE_ACT_SCENE = re.compile(r"^[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64})?$")
 _RE_ACT_PLACE_NAME = re.compile(r"""^(?=.*[^\x00-\x7f])[^\\/<>{}\[\]"'\x00-\x1f]{1,20}$""")
 
 
+def shown_text(zh: str, act: Any) -> str:
+    """A line's words where a reply is kept as one text: narration stands in brackets there."""
+    return f"（{zh}）" if zh and isinstance(act, dict) and act.get("aside") is True else zh
+
+
 @dataclass
 class ScannedLine:
     ordinal: int
@@ -216,6 +221,20 @@ def _validate_act(raw_act: Any, issues: list[str]) -> dict[str, Any]:
     return act
 
 
+def _validate_aside(obj: dict[str, Any], ordinal: int, issues: list[str]) -> ScannedLine | None:
+    """Narration (see narration.py). It has no voice and no face of its own, but may lead somewhere else."""
+    aside = obj["aside"]
+    zh = _normalize_line_text(obj.get("zh") or (aside if isinstance(aside, str) else None), "zh", issues)
+    if len(zh) > 2 and zh[0] in "（(" and zh[-1] in "）)" and not re.search(r"[（(）)]", zh[1:-1]):
+        zh = zh[1:-1].strip()
+    if not zh:
+        issues.append(f"empty narration at ordinal {ordinal} skipped")
+        return None
+    act = _validate_act(obj.get("act"), issues)
+    act = {"aside": True, **{key: act[key] for key in ("scene",) if key in act}}
+    return ScannedLine(ordinal=ordinal, zh=zh, ja="", emotion=None, act=act, issues=list(issues))
+
+
 def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[str]]:
     """
     Validates a single line object.
@@ -225,6 +244,9 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
     if not isinstance(obj, dict):
         issues.append(f"non-object element at ordinal {ordinal} skipped: {type(obj).__name__}")
         return None, issues
+
+    if obj.get("aside") is True or (isinstance(obj.get("aside"), str) and not obj.get("ja")):
+        return _validate_aside(obj, ordinal, issues), issues
 
     # Some models keep the legacy field names inside a line; read them rather than drop the line.
     raw_zh = obj.get("zh") if obj.get("zh") is not None else obj.get("chinese")
@@ -259,7 +281,7 @@ def validate_line(obj: Any, ordinal: int = 0) -> tuple[ScannedLine | None, list[
 
 def aggregate(lines: list[ScannedLine]) -> tuple[str, str]:
     """Joins zh and ja from lines with empty string."""
-    return "".join(line.zh for line in lines), "".join(line.ja for line in lines)
+    return "".join(shown_text(line.zh, line.act) for line in lines), "".join(line.ja for line in lines)
 
 
 # A short name label opening a line: 芳乃：, 【芳乃】, 【芳乃】：, [芳乃] or [芳乃]：.

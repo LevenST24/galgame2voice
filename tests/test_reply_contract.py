@@ -5,11 +5,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.database import crud
 from galgame2voice.database.models import VoiceProfileCreate
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.routers.chat import ChatRequest
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
+from galgame2voice.services.chat_pipelines.acting_sanitizer import sanitize_act
+from galgame2voice.services.chat_pipelines.narration import without_narration
 from galgame2voice.services.chat_pipelines.reply_contract import (
     extract_reply_choices,
     extract_reply_notes,
@@ -209,3 +212,31 @@ def test_the_mood_of_the_last_replies_carries_over(history, parts):
 ])
 def test_a_calm_or_unknown_mood_adds_no_hint(history):
     assert build_emotion_continuity_hint(history) is None
+
+
+def test_narration_is_shown_but_never_voiced_and_goes_back_the_way_it_was_written():
+    aside = {"zh": "她笑了笑。", "ja": "", "aside": True}
+    spoken = {"zh": "走吧。", "ja": "行こう。", "emotion": "happy", "act": {}}
+    parser = StreamingBilingualParser()
+    raw = json.dumps({"lines": [
+        spoken, {**aside, "zh": "（她笑了笑。）", "ja": "笑った", "act": {"face": "微笑", "scene": "公园"}}, {"aside": "风停了。"},
+        {"zh": " ", "aside": True}, {"zh": "到了。", "ja": "着いた。", "emotion": "gentle", "act": {}, "aside": False},
+    ]}, ensure_ascii=False)
+    voiced = []
+    for start in range(0, len(raw), 7):
+        voiced += parser.feed_chunk(raw[start:start + 7])[1]
+    parser.finalize()
+    lines = parser.normalized_lines()
+    assert [(line["zh"], line["ja"], line["emotion"], line["act"]) for line in lines] == [
+        ("走吧。", "行こう。", "happy", {}), ("她笑了笑。", "", "happy", {"aside": True, "scene": "公园"}),
+        ("风停了。", "", "happy", {"aside": True}), ("到了。", "着いた。", "gentle", {}),
+    ]
+    assert parser.chinese_extracted == "走吧。（她笑了笑。）（风停了。）到了。" and parser.japanese_extracted == "行こう。着いた。"
+    assert sanitize_act({"aside": True, "face": "x"}, None, line_index=0, character="栞") == {"aside": True}
+    replayed = format_lines_turn(lines[:3], chinese="", japanese="", emotion=None)
+    assert json.loads(replayed)["lines"] == [spoken, {**aside, "act": {"scene": "公园"}}, {**aside, "zh": "风停了。"}]
+    only = format_lines_turn(lines[1:2], chinese="", japanese="", emotion=None)
+    history = [ChatMessage(role="assistant", content=text) for text in (replayed, only)]
+    without = without_narration(history)
+    assert json.loads(without[0].content)["lines"] == [spoken]
+    assert without[1].content == only, "a reply is never emptied"

@@ -40,20 +40,20 @@ function open(t, messages, deps) {
 test('the log lists all that was said, by whom, in the chosen languages, with markup shown as text', t => {
   const settings = {}, greeting = said('g', null, { content: GREETING, noVoice: true });
   const h = open(t, [greeting, asked('u1', '早', { picture: 'abc.jpg' }),
-    said('a1', [line(0, '早安', 'おはよう'), line(1, evil, `${evil}ja`, NONE), line(2, '嗯', ' ', NONE, { noVoice: true })]),
+    said('a1', [line(0, '早安', 'おはよう'), line(1, evil, `${evil}ja`, NONE), line(2, '嗯', ' ', NONE, { noVoice: true }), line(3, '她笑了。', '', NONE, { act: { aside: true } })]),
     old(), asked('u2', evil, { failed: { error: '连接超时' } }),
   ], { getSettings: () => settings });
   const seen = () => h.all('.adv-log-entry').map(entry => ['.adv-log-speaker', '.adv-log-primary', '.adv-log-subtitle']
     .map(selector => entry.querySelector(selector)?.textContent));
   assert.deepEqual(seen(), [['我', '早', undefined], ['栞', '早安', 'おはよう'], ['栞', evil, `${evil}ja`],
-    ['栞', '嗯', undefined], ['栞', '旧台词', 'Legacy Voice'], ['我', evil, undefined]]);
+    ['栞', '嗯', undefined], ['旁白', '她笑了。', undefined], ['栞', '旧台词', 'Legacy Voice'], ['我', evil, undefined]]);
   assert.ok(h.all('div').every(element => !element.innerHTML));
   assert.equal(h.part(0, 'img').src, '/audio/pictures/abc.jpg');
-  assert.equal(h.part(5, '.adv-log-failure').textContent, '未收到回复：连接超时');
-  assert.deepEqual([h.replay(3), h.remake(3)], [null, null], 'a line that never had a voice offers none');
+  assert.equal(h.part(6, '.adv-log-failure').textContent, '未收到回复：连接超时');
+  assert.deepEqual([h.replay(3), h.remake(3), h.replay(4), h.part(4, '.adv-log-fav')], [null, null, null, null], 'a line that never had a voice offers none');
   Object.assign(settings, { advPlayerName: '旅人', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'none' });
   h.log.renderAll();
-  assert.deepEqual(seen().map(entry => entry[1]), ['早', 'おはよう', `${evil}ja`, '嗯', 'Legacy Voice', evil]);
+  assert.deepEqual(seen().map(entry => entry[1]), ['早', 'おはよう', `${evil}ja`, '嗯', '她笑了。', 'Legacy Voice', evil]);
   assert.deepEqual([seen()[0][0], open(t, [greeting]).texts()], ['旅人', [GREETING]], 'a new chat shows the how-to');
 });
 

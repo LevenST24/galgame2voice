@@ -217,7 +217,9 @@ class StreamingBilingualParser:
             self.chinese_extracted = ""
             self.japanese_extracted = ""
             self.is_plain_text_fallback = False
-        delta = "".join(line.zh for line in completed_lines)
+        from galgame2voice.services.chat_pipelines.line_validation import shown_text
+
+        delta = "".join(shown_text(line.zh, line.act) for line in completed_lines)
         self.chinese_extracted += delta
         self.japanese_extracted += "".join(line.ja for line in completed_lines)
         if self.line_scanner.tts is not None:
@@ -515,6 +517,11 @@ class StreamingBilingualParser:
         result = []
         for index in range(start_index, len(self.line_scanner.lines)):
             line = self.line_scanner.lines[index]
+            if line.act.get("aside"):
+                # What happens around the character does not change how they feel.
+                line.emotion = next((
+                    before.emotion for before in reversed(self.line_scanner.lines[:index]) if before.emotion
+                ), None) or self.tts_emotion or "gentle"
             emotion = line.emotion or detect_emotion_cue(line.zh, line.ja) or self.tts_emotion or "gentle"
             record = {
                 "index": index, "zh": line.zh, "ja": line.ja,

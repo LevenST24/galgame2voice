@@ -48,6 +48,9 @@ IDEAS = (
 )
 
 
+ASIDE = {"zh": "她把被风吹乱的头发别到耳后，往你这边看了一眼。", "ja": "", "aside": True}
+
+
 def encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -136,6 +139,9 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
             text = "書き直したセリフだよ。"
         else:
             text = replies.next()
+            if "【旁白】" in asked:
+                head, end, tail = text.rpartition("}]}")
+                text = f"{head}}},{encode(ASIDE)}]}}{tail}" if end else text
         pieces = split_pieces(text, rng)
         base = {"id": f"chatcmpl-standin-{replies.turn}", "created": 0, "model": "standin"}
 

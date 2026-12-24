@@ -524,6 +524,7 @@ export function createForkButton(msg, ctx) {
  */
 export function renderAssistantLineEntry(line, msg, settings, storedMessages, ctx) {
   const { doc, deps, state, favorites, failedAudio, loadNotes, regenerationFeedback } = ctx;
+  const aside = Boolean(line.act?.aside);
   const entryEl = doc.createElement('div');
   entryEl.className = 'adv-log-entry is-assistant';
   entryEl.dataset.lineIndex = String(line.index);
@@ -551,7 +552,8 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const regenerateBtn = doc.createElement('button');
   regenerateBtn.type = 'button';
   regenerateBtn.className = 'adv-log-regenerate-btn';
-  const hasVoice = !msg.noVoice && !line.noVoice;
+  if (aside) speakerEl.textContent = '旁白';
+  const hasVoice = !msg.noVoice && !line.noVoice && !aside;
 
   /** @param {Set<any>} [nextStoredMessages] */
   function refreshAudioState(nextStoredMessages) {
@@ -667,7 +669,7 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const editBtn = createLineEditButton(msg, line, primaryEl, ctx);
 
   header.appendChild(speakerEl);
-  rightControls.appendChild(favBtn);
+  if (!aside) rightControls.appendChild(favBtn);
   if (editBtn) rightControls.appendChild(editBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
   if (wishBtn) rightControls.appendChild(wishBtn);

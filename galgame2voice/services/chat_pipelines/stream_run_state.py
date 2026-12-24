@@ -11,6 +11,7 @@ from typing import Any, Mapping
 from galgame2voice.utils.profiler import ChatTurnProfiler
 
 from .line_scanner import strip_speaker_label
+from .line_validation import shown_text
 from .llm_pipeline import LlmStreamPipeline
 from .reply_contract import extract_reply_choices, normalize_reply_choices
 from .text_pipeline import TextSegmentationPipeline
@@ -130,7 +131,7 @@ def effective_partial_text(
     ):
         kept = getattr(run, "announced_lines", None) or getattr(run, "lines", None) or ()
         if kept:
-            partial_ch = "".join(line.get("zh") or "" for line in kept)
+            partial_ch = "".join(shown_text(line.get("zh") or "", line.get("act")) for line in kept)
             partial_ja = "".join(line.get("ja") or "" for line in kept)
     elif (
         (partial_ch or partial_ja)

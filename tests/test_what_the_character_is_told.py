@@ -304,6 +304,12 @@ async def test_the_chosen_length_reaches_the_model(chats, length, rule):
     assert ("【这次说多少】" in system) is (rule is not None) and (rule is None or rule in system)
 
 
+@pytest.mark.parametrize(("setting", "told"), [(True, True), (False, False), ("true", False)])
+async def test_the_model_is_asked_for_narration_only_when_it_is_switched_on(chats, setting, told):
+    await chats.add("now", settings=json.dumps({"advNarration": setting}))
+    assert ("【旁白】" in await chats.system()) is told
+
+
 def _said(*lines: tuple[str, str]) -> ChatMessage:
     return ChatMessage(role="assistant", content=json.dumps(
         {"lines": [{"zh": zh, "ja": ja, "emotion": "gentle", "act": {}} for zh, ja in lines]}, ensure_ascii=False))

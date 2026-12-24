@@ -76,11 +76,11 @@ function isFavoriteKey(favorites, key) {
  * Extracts normalized dialogue entries from session messages.
  * @param {ReadonlyArray<any> | null | undefined} messages
  * @param {string | number | null | undefined} sessionId
- * @returns {Array<{ role: 'user' | 'assistant', primary: string, secondary: string, favKey: string }>}
+ * @returns {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string }>}
  */
 function collectDialogueEntries(messages, sessionId) {
   if (!Array.isArray(messages)) return [];
-  /** @type {Array<{ role: 'user' | 'assistant', primary: string, secondary: string, favKey: string }>} */
+  /** @type {Array<{ role: 'user' | 'assistant' | 'narration', primary: string, secondary: string, favKey: string }>} */
   const entries = [];
   for (const msg of messages) {
     if (!msg || typeof msg !== 'object') continue;
@@ -109,7 +109,7 @@ function collectDialogueEntries(messages, sessionId) {
             zh: line.zh,
             ja: line.ja,
           });
-          entries.push({ role: 'assistant', primary, secondary, favKey });
+          entries.push(line.act?.aside ? { role: 'narration', primary, secondary: '', favKey: '' } : { role: 'assistant', primary, secondary, favKey });
         }
       } else {
         const rawZh = msg.content ?? msg.zh;
@@ -178,6 +178,8 @@ export function formatDialogueScriptMarkdown({
   for (const entry of entries) {
     if (entry.role === 'user') {
       blocks.push(`**${player}**: ${entry.primary}`);
+    } else if (entry.role === 'narration') {
+      blocks.push(`*${entry.primary.replace(/\n+/g, ' ')}*`);
     } else {
       const star = isFavoriteKey(favorites, entry.favKey) ? ' ★' : '';
       const head = `**${speaker}**${star}: ${entry.primary}`;

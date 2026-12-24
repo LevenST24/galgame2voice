@@ -225,7 +225,7 @@ class SessionForkRequest(BaseModel):
         return trimmed
 
 
-ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx", "scene", "place"})
+ALLOWED_ACT_KEYS = frozenset({"face", "pose", "motion", "move", "blush", "fx", "scene", "place", "aside"})
 _ALLOWED_ACT_MOTIONS = frozenset(MOTIONS)
 _ALLOWED_ACT_MOVES = frozenset(MOVES)
 _ALLOWED_ACT_FX = frozenset(FX)
@@ -242,7 +242,7 @@ def _valid_imported_act_item(key: Any, val: Any) -> bool:
         return isinstance(val, str) and val in _ALLOWED_ACT_MOVES
     if key == "fx":
         return isinstance(val, str) and val in _ALLOWED_ACT_FX
-    if key == "blush":
+    if key in ("blush", "aside"):
         return isinstance(val, bool)
     return False
 
