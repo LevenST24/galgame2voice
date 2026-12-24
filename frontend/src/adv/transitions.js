@@ -58,7 +58,8 @@ export function createTravelCurtain(stage, doc) {
   curtain.className = 'adv-travel-curtain';
   curtain.setAttribute('aria-hidden', 'true');
   // Above the sprite and its marks (20, 30), below the text box (40).
-  Object.assign(curtain.style, { position: 'absolute', inset: '0', zIndex: '35', background: '#050d1a', opacity: '0', pointerEvents: 'none' });
+  Object.assign(curtain.style, { position: 'absolute', inset: '0', zIndex: '35', background: '#050d1a', opacity: '0', pointerEvents: 'none',
+    display: 'grid', placeItems: 'center', padding: '0 12% 18%', textAlign: 'center', boxSizing: 'border-box', color: '#fff', font: '500 max(20px, calc(40*var(--u))) var(--night-serif)', letterSpacing: '.2em' });
   stage?.appendChild(curtain);
   let revision = 0;
   /** @type {any} */
@@ -71,12 +72,15 @@ export function createTravelCurtain(stage, doc) {
   };
   return {
     get usable() { return Boolean(stage) && typeof curtain.animate === 'function' && !doc.hidden; },
-    /** @param {() => void} swap */
-    async travel(swap) {
+    /** @param {() => void} swap @param {string} [caption] held in the dark for a moment, such as 「第二天早上」 */
+    async travel(swap, caption = '') {
       const token = ++revision;
+      curtain.textContent = caption;
       await run(0, 1, 350);
       if (token !== revision) return;
       swap();
+      if (caption) await run(1, 1, 1100);
+      if (token !== revision) return;
       await run(1, 0, 500);
       if (token === revision) { animation?.cancel(); animation = null; }
     },

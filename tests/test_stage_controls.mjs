@@ -311,7 +311,7 @@ test('跳到之后: the stage takes the time of day first, then the words go out
   const doc = fakeDocument(), done = [];
   const overlay = createChoiceOverlay(doc.body.appendChild(doc.createElement('div')));
   let session = {}, fail = false;
-  const skip = createTimeSkip({ overlay, getSession: () => session, focusInput() {}, send: text => done.push(text),
+  const skip = createTimeSkip({ overlay, getSession: () => session, focusInput() {}, send: text => done.push(text), pass: text => done.push(`→${text}`),
     setTime: async time => { if (fail) throw new Error('断网'); done.push(time); }, onNotice: text => done.push(text) });
   const click = async label => {
     overlay.element.querySelectorAll('button').find(b => b.textContent.includes(label)).onclick({ stopPropagation() {} });
@@ -323,7 +323,8 @@ test('跳到之后: the stage takes the time of day first, then the words go out
   await write('  ');
   assert.equal(overlay.isVisible(), true, 'nothing was written yet');
   await write('【三天后的放学路上】');
-  assert.deepEqual(done.splice(0), ['day', '【第二天早上】', '【过了一会儿】', 'evening', '【三天后的放学路上】']);
+  assert.deepEqual(done.splice(0), ['day', '→第二天早上', '【第二天早上】', '→过了一会儿', '【过了一会儿】', 'evening', '→三天后的放学路上',
+    '【三天后的放学路上】']);
   fail = true; skip.ask(); await click('当天夜里');
   assert.deepEqual(done.splice(0), ['没有跳过去：断网']);
   fail = false; skip.ask(); const leaving = click('当天夜里'); session = {}; await leaving;

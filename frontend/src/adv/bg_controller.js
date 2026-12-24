@@ -373,6 +373,12 @@ export function createBackgroundController({
     return backgrounds.map(({ key, name, work }) => ({ key, name, work }));
   }
 
+  /** The story goes on later: 「第二天早上」 on a dark stage, behind which it changes. @param {string} caption @param {() => void} change */
+  function passTime(caption, change) {
+    if (curtain.usable && !matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) curtain.travel(change, caption);
+    else change();
+  }
+
   function dispose() {
     if (destroyed) return;
     destroyed = true;
@@ -389,6 +395,7 @@ export function createBackgroundController({
   return {
     view,
     panel,
+    passTime,
     get isOpen() { return Boolean(panel?.isOpen); },
     earliestExpiry,
     syncBackground,

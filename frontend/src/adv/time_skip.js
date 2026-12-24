@@ -22,12 +22,13 @@ const asSkip = text => text.trim().replace(/[【】\n]+/g, ' ').trim();
  *   overlay: any,
  *   getSession: () => any,
  *   setTime: (time: string) => any,
+ *   pass: (caption: string) => void,
  *   send: (text: string) => void,
  *   focusInput: () => void,
  *   onNotice: (message: string, kind: 'info' | 'error') => void,
- * }} options `setTime` settles once the server knows the time of day.
+ * }} options `setTime` settles once the server knows the time of day; `pass` shows the stage going there.
  */
-export function createTimeSkip({ overlay, getSession, setTime, send, focusInput, onNotice }) {
+export function createTimeSkip({ overlay, getSession, setTime, pass, send, focusInput, onNotice }) {
   let leaving = false;
 
   /** @param {string} text */
@@ -40,7 +41,9 @@ export function createTimeSkip({ overlay, getSession, setTime, send, focusInput,
       const time = timeOfDay(text);
       if (time) await setTime(time);
       // Another chat may have been opened meanwhile.
-      if (getSession() === session) send(`【${text}】`);
+      if (getSession() !== session) return;
+      pass(text);
+      send(`【${text}】`);
     } catch (error) {
       onNotice(`没有跳过去：${/** @type {Error} */ (error).message}`, 'error');
     } finally {

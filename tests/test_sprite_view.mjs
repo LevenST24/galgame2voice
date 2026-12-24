@@ -391,6 +391,9 @@ test('a costume or place changes only while it is dark; a newer change or leavin
   const sprite = stage.appendChild(doc.createElement('div'));
   for (const element of stage.children) element.animate = animate;
   const costume = createSpriteTransition(sprite);
+  curtain.travel(() => {}, '第二天早上');
+  for (let i = 0; i < 3; i += 1) { animations.at(-1).finish(); await microtasks(); }
+  assert.deepEqual([animations.map(animation => animation.step), stage.children[0].textContent], [['0>1', '1>1', '1>0'], '第二天早上']);
   for (const [change, leave, dark, light] of [[curtain.travel, curtain.destroy, '0>1', '1>0'],
     [costume.change, costume.destroy, '1>0', '0>1']]) {
     const swaps = [];
