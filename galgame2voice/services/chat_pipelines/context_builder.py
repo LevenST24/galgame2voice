@@ -41,6 +41,7 @@ from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_
 from galgame2voice.services.chat_pipelines.player_action import build_player_action_hint
 from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
+from galgame2voice.services.chat_pipelines.visit_memory import build_visit_block
 from galgame2voice.services.chat_pipelines.voice_language import replay_for_voice, speaks_chinese
 from galgame2voice.services.chat_pipelines.time_skip import build_time_skip_hint
 from galgame2voice.services.chat_pipelines.weather import build_weather_hint
@@ -726,12 +727,13 @@ async def build_chat_context(
         menu = {**menu, "move_proposal": proposal, "current_scene": current}
     if menu is not None and len(menu.get("poses") or ()) >= 2:
         menu = {**menu, "pose_rest": pose_rest(history)}
-    old_chat = own_diary = None
+    old_chat = own_diary = visit = None
     if recall_earlier and active_profile is not None:
         old_chat = await build_old_chat_block(
             conn, session_id, active_profile.id, char_name, user_prompt,
             shown_rows=max_history, shown_text=raw_messages[0].content, utc_offset_minutes=utc_offset_minutes,
         )
+        visit = await build_visit_block(conn, session_id, active_profile.id, char_name, user_prompt, utc_offset_minutes)
         # Also the message before, so that a follow-up such as 「真的吗」 still has it.
         said = [m.content for m in history if m.role == "user"][-1:] + [user_prompt]
         own_diary = await build_diary_block(conn, session, active_profile.id, said, utc_offset_minutes)
@@ -747,6 +749,7 @@ async def build_chat_context(
             written=behavior_config.openings),
         build_lore_block(behavior_config.lore, [*(m.content for m in history), user_prompt]),
         old_chat,
+        visit,
         own_diary,
         await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),
         await build_special_day_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
