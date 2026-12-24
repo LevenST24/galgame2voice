@@ -104,6 +104,9 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   let recentOrder = [];
   let status = createInitialStatus(), textOnly = false, draft = null;
   let hasSaves = false;
+  /** 「前情提要」 by chat, read once each time the page opens. @type {Map<any, string>} */
+  const recaps = new Map();
+  let recapShown = false;
   const isTextOnly = () => (typeof actions.setVoiceEnabled === 'function' && typeof actions.voiceEnabled === 'function'
     ? !actions.voiceEnabled() : textOnly);
   let popup = null, popupButton = null, dropdown = null, dropdownButton = null;
@@ -277,6 +280,14 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     playing = false; listenButton.children[0].textContent = '▶ 试听这句'; listenButton.setAttribute('aria-pressed', 'false');
     if (result === 'failed') { failedAudio.add(JSON.stringify(excerpt)); renderPane(true); }
   }
+  function loadRecap(session) {
+    if (!actions.getRecap || !session?.hasUserMessages || recaps.has(session.id)) return;
+    recaps.set(session.id, '');
+    actions.getRecap(session.id).then((/** @type {string} */ text) => {
+      recaps.set(session.id, text || '');
+      if (opened && mode === 'home') renderPane();
+    }, () => {});
+  }
   function isCheckingState() {
     const anySessionHasMessages = sessions.some(s => Boolean(s?.hasUserMessages));
     const enginePending = chatOK() && !anySessionHasMessages && !isTextOnly() && !status.engineLoaded;
@@ -284,6 +295,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
   }
   function renderPane(force = false) {
     const session = main();
+    if (mode === 'home') loadRecap(session);
     const characters = actions.listCharacters?.() || [];
     const modelReady = chatOK();
     const voiceStepDone = status.engine?.state === 'ready' || isTextOnly();
@@ -297,7 +309,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const signature = mode === 'new'
       ? JSON.stringify([mode, characters.map(p => [p.id, p.name, p.work]), (actions.getBackgrounds?.() || []).map(b => [b.key, b.name, b.work])])
       : JSON.stringify([mode, session, status.modelLoaded, status.engineLoaded, firstUse, modelReady, Boolean(status.model?.apiKeyUnreadable), status.engine?.state,
-      isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone, hasSaves,
+      isTextOnly(), anySessionHasMessages, characters.map(p => p.id), characterStepDone, hasSaves, recaps.get(session?.id),
       canReplayLine(session?.excerpt?.line, session?.excerpt, actions.voiceEnabled?.() ?? true, now().getTime())]);
     if (!force && rendered === signature) {
       // Same page: only the time label moves on (今天 becomes 昨天 after midnight).
@@ -329,10 +341,18 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
       meta.appendChild(el('span', 'home-time', session ? ` · ${formatHomeTime(session.updatedAt, now())}` : ''));
       pane.appendChild(meta);
       const excerpt = (session?.excerpt?.zh || session?.excerpt?.ja) ? session.excerpt : { zh: '从这一刻，开始你们的故事。' };
-      if (excerpt.user) pane.appendChild(el('p', 'home-you', `你：${excerpt.user}`));
-      const quote = excerpt.zh || excerpt.ja || '';
-      pane.appendChild(el('blockquote', 'home-quote', formatDisplayQuote(String(quote), 'character')));
-      if (excerpt.zh && excerpt.ja && excerpt.zh !== excerpt.ja) pane.appendChild(el('p', 'home-ja', excerpt.ja));
+      const recap = recaps.get(session?.id);
+      if (recap && recapShown) {
+        const story = el('p', 'home-recap', recap);
+        story.tabIndex = 0; // so that the keyboard can scroll a long one
+        story.style.cssText = 'font-size: max(15px, calc(26 * var(--u))); max-height: 38vh; overflow-y: auto; margin-bottom: 1em; line-height: 1.9; white-space: pre-wrap; text-shadow: 0 1px 8px #000a;';
+        pane.appendChild(story);
+      } else {
+        if (excerpt.user) pane.appendChild(el('p', 'home-you', `你：${excerpt.user}`));
+        const quote = excerpt.zh || excerpt.ja || '';
+        pane.appendChild(el('blockquote', 'home-quote', formatDisplayQuote(String(quote), 'character')));
+        if (excerpt.zh && excerpt.ja && excerpt.zh !== excerpt.ja) pane.appendChild(el('p', 'home-ja', excerpt.ja));
+      }
       const row = el('div', 'home-actions');
       if (checking) row.appendChild(el('p', 'home-checking', '正在检查设置…'));
       else {
@@ -345,6 +365,13 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
           listenButton = btn('home-link home-listen', '▶ 试听这句', () => toggleListen(excerpt));
           listenButton.setAttribute('aria-pressed', 'false');
           row.appendChild(listenButton);
+        }
+        if (recap) {
+          const toggle = btn('home-link home-recap-toggle', recapShown ? '收起提要' : '前情提要', () => {
+            recapShown = !recapShown; renderPane(true); focus(pane.querySelector('.home-recap-toggle'));
+          });
+          toggle.setAttribute('aria-expanded', String(recapShown));
+          row.appendChild(toggle);
         }
         row.appendChild(btn('home-link home-new', '另开一段对话', openNew));
         if (hasSaves && mainId != null) row.appendChild(btn('home-link home-load', '读档', () => { const id = mainId; close(); actions.openSaves?.(id); }));
@@ -668,7 +695,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     opened = true; paused = false; ++revision; screen.hidden = false; screen.removeAttribute('hidden');
     mode = 'home'; pane.hidden = false; load.hidden = true; textOnly = false;
     status = createInitialStatus();
-    setStageHome(true); readSessions(); recentOrder = [];
+    setStageHome(true); readSessions(); recentOrder = []; recaps.clear(); recapShown = false;
     renderStatus(); renderPane(true); renderRecents(); focusPrimary();
     // Reconcile even a matching id: startup sync may have changed its settings
     // or the character list since the stage last rendered.

@@ -51,6 +51,7 @@ export function homeExcerpt(messages = []) {
  * @param {(enabled: boolean) => any} [deps.setVoiceEnabled]
  * @param {(id?: any) => boolean} [deps.isBehindServer]
  * @param {() => Promise<number>} [deps.countSaves]
+ * @param {(id: string) => Promise<string>} [deps.getRecap] what happened earlier in a chat, empty while it is short
  * @param {() => void} [deps.showSaves] opens 「存档」 of the chat on stage
  * @param {(options?: any) => any} [deps.startDemo]
  * @param {(options?: any) => any} [deps.chatWithShiori]
@@ -60,7 +61,7 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
   getBackgroundUrl = () => '', getStatus = () => ({}), getBackgrounds = () => [],
   getAvatar = async () => null, playExcerpt = async () => 'ended', stopExcerpt = () => {},
   subscribeSettings = () => () => {}, voiceEnabled = () => true, setVoiceEnabled = () => {},
-  isBehindServer = () => false, countSaves = async () => 0, showSaves = () => {}, startDemo = () => null, chatWithShiori = () => null }) {
+  isBehindServer = () => false, countSaves = async () => 0, showSaves = () => {}, getRecap = async () => '', startDemo = () => null, chatWithShiori = () => null }) {
   function listSessions() {
     const profiles = getProfiles();
     return [...getSessions()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(session => {
@@ -87,7 +88,7 @@ export function createTitleActions({ getSessions, getProfiles, getActiveId = () 
       advBackground: settings.advBackground, advBgTime: settings.advBgTime }),
     continueLatest: () => { const latest = listSessions()[0]; return latest ? loadSession(latest.id) : startNew(); },
     loadSession: id => loadSession(id), previewSession: id => previewSession(id),
-    countSaves: () => countSaves(),
+    countSaves: () => countSaves(), getRecap: id => getRecap(id),
     openSaves: async id => { if (await loadSession(id) !== false) showSaves(); },
     makeCharacter: async () => {
       await openCharacters();

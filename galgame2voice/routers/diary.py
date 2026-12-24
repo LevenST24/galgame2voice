@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from galgame2voice.routers.chat import get_chat_service
 from galgame2voice.routers.chat_schemas import SESSION_ID_MAX_LENGTH
 from galgame2voice.database.session import get_db
-from galgame2voice.services.chat_pipelines.story_recap import MAX_RECAP_CHARS, change_recap
+from galgame2voice.services.chat_pipelines.story_recap import MAX_RECAP_CHARS, change_recap, get_recap
 from galgame2voice.services.diary import (
     NoDiaryError,
     NoEntryError,
@@ -68,6 +68,12 @@ async def post_diary(req: DiaryRequest) -> dict[str, Any]:
 class RecapRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH)
     text: str = Field(max_length=MAX_RECAP_CHARS)
+
+
+@router.get("/recap", summary="What happened earlier in a long chat, empty while it is short")
+async def read_recap(session_id: Annotated[str, Query(min_length=1, max_length=SESSION_ID_MAX_LENGTH)]) -> dict[str, str]:
+    async with get_db(get_chat_service().db_path) as conn:
+        return {"recap": await get_recap(conn, session_id)}
 
 
 @router.put("/recap", summary="Change what a character remembers of the earlier part of a long chat")
