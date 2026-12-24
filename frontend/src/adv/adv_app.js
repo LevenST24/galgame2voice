@@ -26,7 +26,7 @@ import { isAutoBackgroundSelection } from './background.js';
 import { createBackgroundController, earliestExpiry } from './bg_controller.js';
 import { createTurnTelemetryTracker, formatTurnTimelineEntry } from './turn_telemetry.js';
 import { buildDemoEndActions, syncVoiceModeButton } from './shiori_chat.js';
-import { createStageTools } from './stage_tools.js';
+import { createStageTools } from './stage_tools.js'; import { saveMoment } from './save_slots.js';
 import { normalizePortrait, resolveSpriteState, storedPose } from '../sprite_state.js';
 import { DEFAULT_SESSION_SETTINGS } from '../store.js';
 import { pickSettings } from '../session_data.js';
@@ -707,7 +707,8 @@ export function mountAdv(dom, deps) {
         break;
       case 'unhide': unhide(); break;
       case 'log': (demoMode?.onLog || openLog)(); break;
-      case 'saves': openLog(); backlog?.element.querySelector('[data-log-filter="saves"]')?.click(); break;
+      case 'save_moment': if (!demoMode) saveMoment({ stage: stage.stage, session: deps.getSession?.(), busy: Boolean(controller.busy), onToast: showToast }); break;
+      case 'saves': if (demoMode) break; openLog(); backlog?.element.querySelector('[data-log-filter="saves"]')?.click(); break;
       case 'background': if (!demoMode) bgController?.openBgPanel(); break;
       case 'sessions': if (!demoMode) openDrawer('sessions'); break;
       case 'close_overlay':

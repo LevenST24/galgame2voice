@@ -8,6 +8,7 @@ import { createHandsFree, getHandsFree, setHandsFree, SILENCE_NOTICE } from '../
 import { createKeyboardFit } from '../frontend/src/adv/keyboard_fit.js';
 import { createPicturePick } from '../frontend/src/adv/picture_pick.js';
 import { coverCrop, paintGradients, takeStagePhoto } from '../frontend/src/adv/stage_photo.js';
+import { saveMoment } from '../frontend/src/adv/save_slots.js';
 import { createTabTitle } from '../frontend/src/adv/tab_title.js';
 import { createThinkingTip } from '../frontend/src/adv/thinking_tip.js';
 import { createVoiceVolume } from '../frontend/src/adv/voice_volume.js';
@@ -377,4 +378,15 @@ test('每次给我选项 asks after each finished reply only when it is on and t
     h.reply(1); h.done(meta); await microtasks();
     assert.equal(asked.length, requests, JSON.stringify([on, meta]));
   }
+});
+
+test('「存档」 on the stage stores the chat once per press, and not while a reply is being written', async () => {
+  const sent = [], toasts = [];
+  let answer = async () => ({ id: 1 });
+  const press = (busy = false) => saveMoment({ stage: null, session: { id: 's' }, busy, onToast: text => toasts.push(text.slice(0, 4)),
+    request: (url, { body }) => { sent.push(JSON.parse(body).session_id); return answer(); } });
+  await Promise.all([press(), press()]); await press(true);
+  answer = async () => { throw new Error('满了'); };
+  await press();
+  assert.deepEqual([sent, toasts], [['s', 's'], ['存好了，', '角色还在', '没有存好']]);
 });
