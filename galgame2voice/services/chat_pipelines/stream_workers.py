@@ -579,7 +579,7 @@ async def run_tts_worker(coordinator: Any, run: _StreamRun) -> None:
                 if line_item is not None and "normalized_text" in line_item:
                     cleaned_sentence = line_item["normalized_text"]
                 else:
-                    cleaned_sentence = tts_pipe.normalize_vocal_sentence(sentence)
+                    cleaned_sentence = tts_pipe.normalize_vocal_sentence(sentence, chinese=text_lang == "zh")
                 if cleaned_sentence is None:
                     logger.debug("Skipping non-vocal sentence chunk: '%s'", sentence)
                     async with run.line_audio_lock:

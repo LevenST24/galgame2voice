@@ -45,7 +45,7 @@ from galgame2voice.services.voice_resources import InsufficientMemoryError
 from galgame2voice.utils.async_tasks import cancel_and_drain
 from galgame2voice.utils.audio_spec import describe_silent_audio_error
 from galgame2voice.utils.error_diagnostics import refused_by_local_service
-from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text, is_chinese_voice_text
+from galgame2voice.utils.japanese_phonetics import has_kana, has_vocal_text, is_chinese_voice_text, normalize_chinese_for_tts
 from galgame2voice.utils.logger import describe_storage_error
 
 logger = logging.getLogger("galgame2voice.services.voice_audition")
@@ -246,6 +246,8 @@ async def synthesize_character_audition(
             "text_lang": text_lang,
             "_priority": 0,
         }
+        if text_lang == "zh":
+            options["_normalized_text"] = normalize_chinese_for_tts(clean_text)
         if entry.get("_resolved_audio_path"):
             options["ref_audio_path"] = entry["_resolved_audio_path"]
             options["prompt_text"] = entry["text"]
