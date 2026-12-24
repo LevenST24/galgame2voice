@@ -303,7 +303,7 @@ export function createConfigPanel(container, {
   playerNameInput.maxLength = 40;
   controls.advPlayerName = playerNameInput;
 
-  const rowPlayerName = makeRow('advPlayerName', '玩家名字', '对话框显示的玩家名称（最多40字）', playerNameInput, { valSuffix: undefined });
+  const rowPlayerName = makeRow('advPlayerName', '玩家名字', '对话框显示的名字，角色也会知道（最多40字）', playerNameInput, { valSuffix: undefined });
   groupText.appendChild(rowPlayerName);
 
   // advPrimaryLanguage & advSubtitleLanguage

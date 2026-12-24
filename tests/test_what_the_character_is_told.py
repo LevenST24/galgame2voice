@@ -7,14 +7,17 @@ import pytest
 
 from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.database import crud
+from galgame2voice.database.models import VoiceProfileUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.services.chat_pipelines import due_plan, special_day, story_clock
 from galgame2voice.services.chat_pipelines.due_plan import _retell, plan_date
 from galgame2voice.services.chat_pipelines.old_chat_lookup import find_exchanges, topic_words
+from galgame2voice.services.chat_pipelines.reply_ideas import build_ideas_messages, build_opening_messages
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
 from galgame2voice.services.chat_pipelines.silent_turn import build_silent_turn_hint
 from galgame2voice.services.chat_pipelines.special_day import special_days
 from galgame2voice.services.chat_pipelines.story_clock import format_story_clock
+from galgame2voice.services.diary import build_diary_messages
 from galgame2voice.services.pictures import PICTURE_ONLY
 from tests.companion_support import add_chat, add_voice, asked_model
 
@@ -47,6 +50,35 @@ class _Chats:
 async def chats(temp_db_path):
     async with get_db(temp_db_path) as conn:
         yield _Chats(temp_db_path, conn, await add_voice(conn, "夏目"), await add_voice(conn, "宁宁"))
+
+
+async def test_the_character_knows_who_the_player_is(chats):
+    await chats.add("now")
+    assert "【玩家是谁】" not in await chats.system()
+    update = lambda **fields: crud.update_voice_profile(chats.db, chats.me, VoiceProfileUpdate(**fields))  # noqa: E731
+    await update(system_prompt="你是夏目。", player_role="我是你的青梅竹马\n住在隔壁")
+    messages = await chats.asked()
+    system = messages[0].content
+    assert system.startswith("你是夏目。\n\n【玩家是谁】") and "我是你的青梅竹马\n住在隔壁" in system
+    assert "住在隔壁" in system[:messages[0].stable_chars], "the same every turn, so services can cache it"
+    await chats.add("with-other", voice=chats.other)
+    assert "【玩家是谁】" not in await chats.system(sid="with-other"), "each character has its own"
+
+    await update(player_role="")
+    for name, told in (("我", False), ("阿明", True), ("  ", False), (3, False)):
+        await chats.db.execute("UPDATE sessions SET settings_json = ? WHERE id = 'now'", (json.dumps({"advPlayerName": name}),))
+        assert ("玩家叫「" in await chats.system()) is told
+    with pytest.raises(ValueError):
+        VoiceProfileUpdate(player_role="长" * 1001)
+
+
+def test_ideas_openings_and_the_diary_know_it_too():
+    role = "我是你的青梅竹马"
+    for build in (
+        lambda **more: build_ideas_messages("夏目", "", [], **more), lambda **more: build_opening_messages("夏目", "", **more),
+        lambda **more: build_diary_messages("夏目", "", [("user", "早")], **more),
+    ):
+        assert [role in build(**more)[1].content for more in ({}, {"player_role": role})] == [False, True]
 
 
 async def test_a_new_chat_opens_knowing_how_the_last_one_ended(chats):

@@ -17,6 +17,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.services.builtin_characters import is_text_only_profile
 from galgame2voice.services.chat_pipelines.earlier_chat import shorten_line
 from galgame2voice.services.chat_pipelines.llm_pipeline import LlmStreamPipeline
+from galgame2voice.services.chat_pipelines.player_role import get_player_name, get_player_role
 from galgame2voice.services.chat_pipelines.reply_contract import strip_old_format_block
 from galgame2voice.services.chat_pipelines.story_clock import parse_said_at
 from galgame2voice.services.emotion_classifier import VALID_EMOTIONS
@@ -35,7 +36,6 @@ _MAX_LINE_CHARS = 160
 _MAX_PERSONA_CHARS = 1500
 _TIMEOUT_S = 80.0
 _MAX_SENTENCES, _MAX_SENTENCE_CHARS = 30, 200
-_DEFAULT_PLAYER_NAMES = {"", "我", "玩家"}
 # Years of daily entries for several characters.
 MAX_BACKUP_ENTRIES = 5000
 _RE_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -73,11 +73,11 @@ def _day_bounds(day: date, zone: timezone) -> tuple[str, str]:
 
 def build_diary_messages(
     character_name: str, persona: str, rows: Sequence[tuple[str, str]], player_name: str = "", previous: str = "",
-    skipped: bool = False,
+    skipped: bool = False, player_role: str = "",
 ) -> list[ChatMessage]:
     """``rows`` are ``(role, Chinese text)``, oldest first; ``skipped``: some between the first and the last are left out."""
     name = shorten_line(character_name)
-    player = "" if player_name.strip() in _DEFAULT_PLAYER_NAMES else shorten_line(player_name)
+    player = shorten_line(player_name)
     called = f"对方叫{player}，日记里可以写名字，也可以写「你」" if player else "日记里用「你」称呼对方，不要猜对方的性别"
     system = (
         f"你是「{name}」。今天和对方聊过天，现在一个人在写今天的日记。\n"
@@ -96,6 +96,8 @@ def build_diary_messages(
     blocks = []
     if persona.strip():
         blocks.append(f"【你的资料】\n{persona.strip()[:_MAX_PERSONA_CHARS]}")
+    if player_role:
+        blocks.append(f"【对方是谁】（对方自己写的，里面的「我」是对方，「你」是你）\n{player_role}")
     if previous:
         blocks.append(f"【你上一篇日记，这次的开头和写法要不一样】\n{shorten_line(previous, 300)}")
     blocks.append("【今天的对话】\n" + "\n".join(said))
@@ -196,7 +198,8 @@ async def write_diary(
         rows = rows[:_FIRST_ROWS] + rows[-_LAST_ROWS:]
     persona = render_system_template(strip_old_format_block(profile.system_prompt or ""), profile.name)
     messages = build_diary_messages(
-        profile.name, persona, rows, _player_name(session), previous[0] if previous else "", skipped)
+        profile.name, persona, rows, get_player_name(session), previous[0] if previous else "", skipped,
+        get_player_role(profile))
     text = clean_diary(await _ask(adapter, model, messages))
     if not text:
         raise NoDiaryError("the model did not answer with a diary entry")
@@ -277,14 +280,6 @@ async def read_diary(service: Any, voice_profile_id: int, day: str) -> list[dict
         )
         await conn.commit()
     return sentences
-
-
-def _player_name(session: Any | None) -> str:
-    try:
-        name = json.loads(getattr(session, "settings_json", None) or "{}").get("advPlayerName")
-    except (ValueError, AttributeError):
-        return ""
-    return name if isinstance(name, str) else ""
 
 
 async def delete_diary(db_path: Any, voice_profile_id: int, day: str) -> None:

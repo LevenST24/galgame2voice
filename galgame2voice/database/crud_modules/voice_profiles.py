@@ -21,7 +21,7 @@ logger = logging.getLogger("galgame2voice.database.crud_modules.voice_profiles")
 
 _UPDATE_COLUMNS = frozenset({
     "name", "description", "gpt_weights_path", "sovits_weights_path", "ref_audio_path",
-    "prompt_text", "prompt_lang", "text_lang", "system_prompt", "is_default",
+    "prompt_text", "prompt_lang", "text_lang", "system_prompt", "player_role", "is_default",
 })
 
 __all__ = [
@@ -182,6 +182,11 @@ async def reclaim_deleted_profile(conn: aiosqlite.Connection, profile_id: int) -
         "(SELECT value FROM deleted_profiles, json_each(session_ids) WHERE profile_id = ?1);",
         (profile_id,),
     )
+    await conn.execute(
+        "UPDATE voice_profiles SET player_role = COALESCE((SELECT player_role FROM deleted_profiles WHERE profile_id = ?1), '') "
+        "WHERE id = ?1 AND player_role = '';",
+        (profile_id,),
+    )
     await conn.execute("DELETE FROM deleted_profiles WHERE profile_id = ?;", (profile_id,))
 
 
@@ -265,7 +270,7 @@ async def delete_voice_profile(conn: aiosqlite.Connection, profile_id: int) -> b
     """
     async with immediate_transaction(conn):
         await conn.execute(
-            "INSERT OR REPLACE INTO deleted_profiles (profile_id, name, session_ids) SELECT id, name, "
+            "INSERT OR REPLACE INTO deleted_profiles (profile_id, name, player_role, session_ids) SELECT id, name, player_role, "
             "(SELECT json_group_array(s.id) FROM sessions s WHERE s.voice_profile_id = v.id) FROM voice_profiles v WHERE id = ?;",
             (profile_id,),
         )

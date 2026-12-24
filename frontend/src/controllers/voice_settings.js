@@ -27,6 +27,7 @@ import { createVoiceAudition } from './voice_audition.js';
 import { createVoiceExport } from './voice_export.js';
 import { createCharacterMaker } from './character_maker.js';
 import { createPersonaWriter } from './persona_writer.js';
+import { createPlayerRole } from './player_role.js';
 
 export { FIRST_USE_VOICE_HINT, askOwnVoiceSameName, formatRedeemProgress };
 
@@ -34,7 +35,7 @@ const ADAPTIVE_VOICE_AUTO_HINT = '当前为自动模式，下方参数不生效�
 const ADAPTIVE_VOICE_FIXED_HINT = '当前为固定参数模式，合成时使用下方参数。';
 
 const EDITOR_FIELDS = [
-  'sTitle', 'sVoice', 'sSystem', 'sTemp', 'sTopP', 'sMaxTokens', 'sFreq', 'sPres', 'sCtx',
+  'sTitle', 'sVoice', 'sSystem', 'sPlayerRole', 'sTemp', 'sTopP', 'sMaxTokens', 'sFreq', 'sPres', 'sCtx',
   'sAiAdaptiveVoice', 'sTtsSpeed', 'sTtsTopK', 'sTtsTopP', 'sTtsTemp',
   'sCvName', 'sCvGpt', 'sCvSovits', 'sCvRef', 'sCvPromptText', 'sCvLang',
 ];
@@ -84,6 +85,7 @@ const catalog = createVoiceCatalog(shared);
 const custom = createVoiceCustom(shared, catalog);
 const weights = createVoiceWeights(shared, catalog, custom.scanModels);
 const importer = createCharacterImportUi(shared, catalog);
+const playerRole = createPlayerRole({ shared, catalog, showToast });
 
 /**
  * @param {any} el
@@ -144,6 +146,7 @@ function applyProfilePromptToField(profileId, { isCustomNew = false } = {}) {
   shared.promptBaseline = text;
   shared.promptOwnerId = profileId ?? null;
   shared.promptSelection = isCustomNew ? '__custom__' : profileId == null ? '' : String(profileId);
+  playerRole.show(isCustomNew ? null : shared.promptOwnerId);
   if (dom.sSystem) {
     dom.sSystem.value = text;
     dom.sSystem.disabled = !prof && !isCustomNew;
@@ -227,6 +230,7 @@ async function handleSaveSessionSettings() {
     }
     // Closing the panel would drop weight files that were picked but not saved with their own button.
     if (weights.hasPending() && !(await weights.saveWeights())) return;
+    if (playerRole.hasPending() && !(await playerRole.save())) return;
     if (!state.sessions.includes(s)) return;
     callbacks.invalidateSessionSync?.();
     const voiceListUnavailable = dom.sVoice.value === VOICE_LIST_UNAVAILABLE;
@@ -408,6 +412,7 @@ export function disposeVoiceSettings() {
   importer.reset();
   custom.reset();
   weights.reset();
+  playerRole.reset();
   catalog.reset();
   shared.promptBaseline = '';
   shared.promptOwnerId = null;
@@ -519,6 +524,7 @@ export function initVoiceSettings(dom, callbacks = {}) {
   }
 
   listen(dom.sVoice, 'change', handleVoiceSelectionChange);
+  listen(dom.sPlayerRole, 'input', playerRole.onInput);
   importer.bindListeners(listen);
   listen(dom.sVoiceRescan, 'click', catalog.handleRescanCharacters);
   listen(dom.sVoiceDelete, 'click', custom.deleteVoiceProfile);
@@ -593,6 +599,9 @@ export function unsavedPersona() {
   const text = shared.dom?.sSystem?.value || '';
   return text.trim() === shared.promptBaseline.trim() ? null : { text, voice: shared.promptSelection };
 }
+
+/** Whether 「你在故事里是谁」 holds something not saved yet; it is still there when the panel opens again. */
+export const unsavedPlayerRole = () => playerRole.hasPending();
 
 export function cancelSessionSettingsLoad() {
   shared.editorRevision += 1;

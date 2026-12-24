@@ -138,6 +138,35 @@ test('an edited persona is written to its own character, and refusals say what w
   assert.deepEqual([h.sent(SAVE).length, h.closed], [3, 1], 'the panel only closes when everything was saved');
 });
 
+test('who the player is belongs to each character and waits for 保存', async (t) => {
+  const ROLE_1 = 'PUT /api/voice/profiles/1', ROLE_2 = 'PUT /api/voice/profiles/2';
+  let refuse = true;
+  const h = await openPanel(t, { voices: [{ ...cast()[0], player_role: '我是你的邻居' }, cast()[1]], bound: 1,
+    routes: { [ROLE_2]: () => (refuse ? reply(500, { detail: '磁盘满了' }) : {}) } });
+  const role = h.dom.sPlayerRole;
+  assert.equal(role.value, '我是你的邻居');
+  await enter(role, '我是你的同学', 'input');
+  assert.match(h.dom.sPlayerRoleHint.textContent, /保存/);
+  await h.pick(2);
+  assert.equal(role.value, '');
+  await enter(role, '我是你的主人', 'input');
+  await h.pick(1);
+  assert.deepEqual([h.asked.length, role.value], [0, '我是你的同学'], 'nothing typed is lost, so nothing is asked');
+  assert.equal(h.voice.unsavedPlayerRole(), true);
+  await h.save();
+  assert.match(h.toast().msg, /没有保存：磁盘满了。$/);
+  assert.deepEqual([h.closed, h.sent(SAVE).length], [0, 0]);
+  refuse = false;
+  await h.save();
+  assert.deepEqual([h.sent(ROLE_1), h.sent(ROLE_2).at(-1)], [[{ player_role: '我是你的同学' }], { player_role: '我是你的主人' }]);
+  assert.deepEqual([h.closed, h.voice.unsavedPlayerRole()], [1, false]);
+  await enter(role, '', 'input');
+  await h.save();
+  assert.deepEqual(h.sent(ROLE_1).at(-1), { player_role: '' }, 'emptied, the character forgets it');
+  await h.pick('');
+  assert.deepEqual([role.disabled, role.value], [true, '']);
+});
+
 test('changing character with an unsaved persona asks first', async (t) => {
   const h = await openPanel(t, { voices: cast(), bound: 1 });
   await h.pick(2);
