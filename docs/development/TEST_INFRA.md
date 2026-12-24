@@ -1,18 +1,41 @@
 # Galgame2Voice Test Infrastructure & 4-Tier Opaque-Box Strategy
 
+## Where the tests are
+
+The suite was consolidated in December 2026: about 80% of the test lines were
+removed by merging overlapping files and dropping checks of source text, names
+and private helpers. Older documents still name files that were merged; look
+for the behaviour here instead. New behaviour belongs in the file of its area,
+preferably as a row or an assertion there, not in a new file.
+
+| Area | Files in `tests/` |
+| :--- | :--- |
+| Chat stream, stop, disconnect, turns | `test_chat_stream_http.py`, `test_stream_*.py`, `test_chat_turns_and_sessions.py`, `test_chat_line_voice.py` |
+| Reply parsing, spoken Japanese | `test_streamed_reply_parsing.py`, `test_line_fields_and_emotion.py`, `test_reply_contract.py`, `test_voiced_japanese.py` |
+| Memory, affection, prompt | `test_character_memory.py`, `test_affection_and_story.py`, `test_acting_and_scenes.py`, `test_what_the_character_is_told.py`, `test_diary.py` |
+| Database, backup, settings, security | `test_database_recovery.py`, `test_chat_backup.py`, `test_chats_and_search.py`, `test_saved_settings.py`, `test_local_security.py` |
+| Model providers | `test_llm_*.py` |
+| Speech and audio files | `test_tts_*.py`, `test_audio_*.py`, `test_voice_audio_identity.py`, `test_line_audio_regeneration.py` |
+| Voices and engine | `test_voice_switching.py`, `test_voice_line_synthesis.py`, `test_voice_management_api.py`, `test_engine_*.py`, `test_sovits_endpoint.py` |
+| Characters, packs, portraits | `test_character_*.py`, `test_portrait_*.py`, `test_backgrounds.py`, `test_package_redeem.py`, `test_persona_writer.py` |
+| Launcher, release, status page | `test_launcher_startup.py`, `test_desktop_app.py`, `test_release_packages.py`, `test_diagnostics_and_updates.py` |
+| Real browser (CI only) | `test_*_browser.py`, `test_smoke_windows_*.py` |
+| Page: conversation and history | `test_conversation.mjs`, `test_stream_progress.mjs`, `test_session_*.mjs`, `test_line_audio_recovery.mjs` |
+| Page: stage, LOG, home | `test_stage_*.mjs`, `test_adv_*.mjs`, `test_line_player.mjs`, `test_app_*.mjs`, `test_home_screen.mjs` |
+| Page: pictures, sound, microphone | `test_sprite_*.mjs`, `test_line_voice_playback.mjs`, `test_microphone_and_recordings.mjs` |
+| Page: settings, characters | `test_settings_*.mjs`, `test_session_panel*.mjs`, `test_behavior_editor.mjs`, `test_character_import_flow.mjs`, `test_persona_writer.mjs`, `test_tavern_card.mjs` |
+
 Committed voice cache/transaction ownership and the isolated regression cases are
 documented in [VOICE_CONTEXTS.md](VOICE_CONTEXTS.md).
 
 Audio file/model identity and engine-state recovery are documented in
 [AUDIO_IDENTITY.md](AUDIO_IDENTITY.md). Runtime fixtures close both local and
 global VoiceManager background-job owners before closing their scheduler, then
-flush every database/cache scope. `tests/test_runtime_service_cleanup.py` verifies
-local ownership in a separate pytest process; process exit alone is not counted
-as an explicit service cleanup.
+flush every database/cache scope.
 
 Character identity and reconciliation rules, including the isolated synthetic
 regression suite, are documented in [CHARACTER_IDENTITY.md](CHARACTER_IDENTITY.md).
-Run `uv run pytest -q tests/test_character_identity.py tests/test_character_rescan.py`
+Run `uv run pytest -q tests/test_character_identity.py`
 for the focused check. These tests do not require installed character assets;
 asset-dependent skips do not verify real portraits or GPU synthesis.
 
@@ -26,8 +49,8 @@ Use `isolate_test_database` for both HTTP routes and their `VoiceManager`; a
 second `temp_db_path` is suitable only when the test intentionally covers a
 separate database. Persistence-error tests assert `VOICE_PROFILE_SAVE_FAILED`,
 the target profile ID and actionable Chinese guidance rather than a former
-English message. See `tests/test_deployment_boundaries.py` and
-`tests/test_active_voice_persistence.py` for initialized, shared-database cases.
+English message. See `tests/test_voice_switching.py` for initialized,
+shared-database cases.
 
 ## 1. Executive Summary & Testing Philosophy
 
@@ -266,7 +289,7 @@ python -m pytest --cov=galgame2voice --cov-report=term-missing
 - **Zero Fixed Sleeps**: All asynchronous wait states utilize `asyncio.Event`, `asyncio.wait_for`, or bounded polling loops.
 - **Isolated SQLite Instances**: Every test run uses isolated SQLite in-memory or temporary disk databases (`tmp_path`).
 - **Settings Cache Reset**: `tests/conftest.py` clears the `lru_cache`d `get_settings()` before and after every test. Without that, a test that redirects configuration through the environment leaves the next test reading a settings object resolved from someone else's values.
-- **Hermetic Proxy Environment**: the suite strips bracketed IPv6 entries from `no_proxy`/`NO_PROXY` at import. A malformed entry (e.g. `[::1]`) makes httpx itself unable to construct a client (`InvalidURL: Invalid port: ':1]'`); that is a *production* defect, fixed at the source in `galgame2voice/utils/http_client.py` and covered by `tests/test_http_client_resilience.py`, which sets the broken environment itself.
+- **Hermetic Proxy Environment**: the suite strips bracketed IPv6 entries from `no_proxy`/`NO_PROXY` at import. A malformed entry (e.g. `[::1]`) makes httpx itself unable to construct a client (`InvalidURL: Invalid port: ':1]'`); that is a *production* defect, fixed at the source in `galgame2voice/utils/http_client.py` and covered by `tests/test_llm_connections.py`, which sets the broken environment itself.
 - **Deterministic Time Mocking**: High-precision timers (`time.perf_counter()`, `time.monotonic()`) are used for microsecond benchmarking.
 
 ### Host Capability Markers:
@@ -279,9 +302,7 @@ never skips anything:
 | Marker | Requirement | Symptom without the guard |
 | :--- | :--- | :--- |
 | `requires_piped_subprocess` | `asyncio.create_subprocess_exec(..., stdout=PIPE)` works | `PermissionError: [WinError 5]` from `asyncio/windows_utils.py` — on Windows piped stdio needs a named pipe |
-| `requires_writable_temp_dir` | a `tempfile.mkdtemp()` directory can be written into | `PermissionError` on every path under the temp directory |
 | `requires_process_termination` | the suite may terminate a process it started (`taskkill`) | `taskkill failed: ERROR: Access denied` |
-| `requires_character_assets` | `characters/` contains an installed package (git-ignored user assets) | asset-not-found failures |
 | `wall_clock` | nothing — it asserts a wall-clock budget, so it is skipped whenever `--cov` is active | `Average latency 0.0095ms exceeds target 0.005ms` on an otherwise identical machine |
 
 `wall_clock` deserves its own note: coverage tracing multiplies the cost of every
@@ -292,8 +313,9 @@ inert and the benchmark runs normally.
 
 The coverage guard checks whether `cov_source` is non-empty and `--no-cov` is
 absent. pytest-cov may return an empty list when no coverage was requested;
-checking only for `None` incorrectly skips every timing case. This is covered by
-`tests/test_test_markers.py`, including plain pytest, `--cov`, and `--no-cov`.
+checking only for `None` incorrectly skips every timing case. One test carries
+`wall_clock` and `serial`: `test_a_repeated_line_is_ready_at_once`. Keep at least
+one `serial` test: the Windows 3.10 job fails when `-m serial` finds none.
 
 ### Unit tests must not reach the real ffmpeg
 

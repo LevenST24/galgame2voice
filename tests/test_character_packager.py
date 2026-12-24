@@ -1,90 +1,86 @@
-"""The character packager CLI keeps installs inside --target-dir and packs without its own output zip."""
+"""The packager command: check, zip and install a character folder, never outside the target folder."""
 
 import json
+import sys
 import zipfile
 
 import pytest
 
-from scripts.tools.character_packager import cmd_install, cmd_pack, cmd_validate
+from scripts.tools import character_packager
 from tests.helpers.audio import write_test_wav
 
-
-def _wav(path, seconds=4):
-    write_test_wav(path, duration_sec=seconds, sample_rate=8000, amplitude=1)
+BEHAVIOR = {"positive_keywords": [{"id": "p", "keywords": ["海边"], "delta": 3, "reason": "scene"}]}
 
 
-def _package(root, name):
+def _package(root, name="Ann", behavior=None, encoding="utf-8"):
     pkg = root / "src"
-    pkg.mkdir()
-    _wav(pkg / "gentle.wav")
-    (pkg / "manifest.json").write_text(json.dumps({
-        "id": "pkg", "name": name,
-        "emotions": {"gentle": {"audio": "gentle.wav", "text": "x", "lang": "ja"}},
-    }), encoding="utf-8")
+    write_test_wav(pkg / "gentle.wav", duration_sec=4, sample_rate=8000, amplitude=1)
+    data = {"id": "pkg", "name": name, "emotions": {"gentle": {"audio": "gentle.wav", "text": "x", "lang": "ja"}}}
+    (pkg / "manifest.json").write_text(json.dumps(data, ensure_ascii=False), encoding=encoding)
+    if behavior is not None:
+        (pkg / "Behavior.JSON").write_text(json.dumps(behavior, ensure_ascii=False), encoding="utf-8")
     return pkg
 
 
-@pytest.mark.parametrize("name,folder", [
-    ("../../escaped", "escaped"),
-    ("a:b", "a_b"),
-    ("..", "character_package"),
-])
-def test_install_puts_the_package_in_one_folder_inside_the_target(tmp_path, name, folder):
-    out = tmp_path / "dist" / "pkg.zip"
-    assert cmd_pack(_package(tmp_path, name), out) == 0
-    target = tmp_path / "a" / "b" / "characters"
+@pytest.fixture
+def run(monkeypatch):
+    def run(*args) -> int:
+        monkeypatch.setattr(sys, "argv", ["character_packager.py", *map(str, args)])
+        return character_packager.main()
 
-    assert cmd_install(out, target) == 0
-    assert (target / folder / "manifest.json").is_file()
-    assert sorted(p.name for p in target.iterdir()) == [folder]
-    assert not (tmp_path / "escaped").exists()
+    return run
 
 
-def test_packing_into_the_package_folder_leaves_the_zip_out(tmp_path):
-    pkg = _package(tmp_path, "Ann")
-    out = pkg / "ann.zip"
-    for _ in range(2):  # a second pack over the first must not nest it either
-        assert cmd_pack(pkg, out) == 0
-        assert sorted(zipfile.ZipFile(out).namelist()) == ["gentle.wav", "manifest.json"]
+@pytest.mark.parametrize(("name", "folder"), [("../../out", "out"), ("a:b", "a_b"), ("..", "character_package")])
+def test_pack_and_install_keep_to_one_folder_inside_the_target(tmp_path, run, name, folder):
+    pkg = _package(tmp_path, name, BEHAVIOR)
+    for junk in ("__pycache__/x.pyc", "note.tmp", ".git/HEAD", "Thumbs.db"):
+        (pkg / junk).parent.mkdir(exist_ok=True)
+        (pkg / junk).write_bytes(b"x")
+    out, target = pkg / "out.zip", tmp_path / "a" / "b" / "characters"
+    for _ in range(2):  # the zip lies in the package folder: a second pack must not nest the first
+        assert run("pack", pkg, "-o", out) == 0
+        assert sorted(zipfile.ZipFile(out).namelist()) == ["behavior.json", "gentle.wav", "manifest.json"]
+        assert run("install", out, "-t", target) == 0
+    assert [p.name for p in target.iterdir()] == [folder]
+    assert sorted(p.name for p in (target / folder).iterdir()) == ["behavior.json", "gentle.wav", "manifest.json"]
+    assert not (tmp_path / "out").exists()
 
 
-def test_validate_rejects_a_package_the_app_would_reject(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
-    pkg = _package(tmp_path, "pkg")
+def test_validate_accepts_a_manifest_saved_as_gbk(tmp_path, run, capsys):
+    assert run("validate", _package(tmp_path, "爱丽丝", BEHAVIOR, encoding="gbk")) == 0
+    assert "角色名称: 爱丽丝" in capsys.readouterr().out
+
+
+def test_a_package_the_app_would_refuse_is_only_packed_and_installed_by_force(tmp_path, run, capsys):
+    out, target = tmp_path / "dist" / "pkg.zip", tmp_path / "characters"
+    pkg = _package(tmp_path, behavior={"positive_keywords": "wrong"})
     (pkg / "happy.wav").write_bytes((pkg / "gentle.wav").read_bytes())
-    manifest = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
-    manifest["emotions"]["happy"] = {"audio": "happy.wav", "text": "y", "lang": "ja"}
-    (pkg / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    data = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+    data["emotions"]["happy"] = {"audio": "happy.wav", "text": "y", "lang": "ja"}
+    (pkg / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+    assert run("validate", pkg) == 1
+    err = capsys.readouterr().err
+    assert "内容重复" in err and "行为配置 (Behavior.JSON)" in err
+    assert run("pack", pkg, "-o", out) == 1 and not out.exists()
+    assert run("pack", pkg, "-o", out, "--force") == 0
+    assert run("install", out, "-t", target) == 1 and list(target.iterdir()) == []
+    assert run("install", out, "-t", target, "--force") == 0 and (target / "Ann" / "manifest.json").is_file()
 
-    assert cmd_validate(pkg) == 1
-    assert "内容重复" in capsys.readouterr().err
-    assert cmd_pack(pkg, tmp_path / "dist" / "pkg.zip") == 1
 
-
-@pytest.mark.parametrize("audio_rel,place_in_audio_dir", [
-    ("gentle.wav", True),
-    ("characters/pkg/gentle.wav", False),
+@pytest.mark.parametrize(("entries", "expected"), [
+    ({"../evil.txt": b"x", "manifest.json": b"{}"}, "非法路径"),
+    ({"readme.txt": b"hi"}, "缺少根目录 manifest.json"),
+    ({"manifest.json": b'{"name": "\x81\xff"}'}, "UTF-8"),
+    (None, "不存在"),
 ])
-def test_validate_rejects_audio_outside_the_package_folder(
-    tmp_path, monkeypatch, capsys, audio_rel, place_in_audio_dir
-):
-    from galgame2voice.config import get_settings
-
-    monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
-    get_settings.cache_clear()
-    pkg = tmp_path / "characters" / "pkg"
-    pkg.mkdir(parents=True)
-    if place_in_audio_dir:
-        audio_dir = get_settings().audio_dir
-        audio_dir.mkdir(parents=True, exist_ok=True)
-        _wav(audio_dir / "gentle.wav")
-    else:
-        _wav(pkg / "gentle.wav")
-    (pkg / "manifest.json").write_text(json.dumps({
-        "id": "pkg", "name": "Pkg",
-        "emotions": {"gentle": {"audio": audio_rel, "text": "x", "lang": "ja"}},
-    }), encoding="utf-8")
-
-    assert cmd_validate(pkg) == 1
-    assert "参考音频不存在" in capsys.readouterr().err
-    assert cmd_pack(pkg, tmp_path / "dist" / "pkg.zip") == 1
+def test_install_refuses_unsafe_or_unreadable_zips(tmp_path, run, capsys, entries, expected):
+    archive = tmp_path / "bad.zip"
+    if entries is not None:
+        with zipfile.ZipFile(archive, "w") as zf:
+            for name, content in entries.items():
+                zf.writestr(name, content)
+    assert run("install", archive, "-t", tmp_path / "characters", "--force") == 1
+    assert expected in capsys.readouterr().err
+    assert list((tmp_path / "characters").glob("*")) == [] and not (tmp_path / "evil.txt").exists()
+    assert run("validate", tmp_path / "gone") == 1

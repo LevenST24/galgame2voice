@@ -1,12 +1,8 @@
-"""
-Comprehensive Test Fixtures and Mocks for galgame2voice E2E Test Suite.
-Includes Mock GPT-SoVITS Server, Mock LLM/STT Providers, In-Memory SQLite DB, and Test Clients.
-"""
+"""Shared fixtures: every test gets its own database, folders and services, and never reaches the real host."""
 
 import asyncio
 import atexit
 from contextlib import closing
-import json
 import os
 from pathlib import Path
 import re
@@ -41,10 +37,6 @@ def pytest_configure(config):
     # folder of it. A fresh checkout (every CI run) has no .local/cache yet.
     if config.option.basetemp:
         Path(config.option.basetemp).absolute().parent.mkdir(parents=True, exist_ok=True)
-    config.addinivalue_line(
-        "markers",
-        "requires_character_assets: mark test as requiring installed character assets in characters/",
-    )
     for line in _CAPABILITY_MARKER_DESCRIPTIONS:
         config.addinivalue_line("markers", line)
     config.addinivalue_line(
@@ -55,22 +47,11 @@ def pytest_configure(config):
     )
 
 
-# ---------------------------------------------------------------------------
-# Host capability probes
-# ---------------------------------------------------------------------------
-# A few tests genuinely need OS facilities that locked-down hosts withhold: a
-# private temp directory the process can actually write into, and subprocesses
-# with piped stdio (on Windows those need a named pipe, which some sandboxes and
-# endpoint-security products refuse to create). On such a host those tests used
-# to fail with a bare PermissionError, which reads like a product regression.
-#
-# They are marked instead, and the marker is turned into a skip with an explicit
-# reason only when the capability is really missing. Each probe performs the
-# operation it claims to test, so a host that can do the work never skips.
+# A few tests need OS facilities that locked-down hosts withhold. They are marked, and skipped with a reason
+# only where a probe that does the same work really fails, so such a host does not look like a broken product.
 
 _CAPABILITY_MARKER_DESCRIPTIONS = (
     "requires_piped_subprocess: needs subprocesses with piped stdio (real ffmpeg / audio conversion)",
-    "requires_writable_temp_dir: needs a private temp directory the process can write into",
     "requires_process_termination: needs permission to terminate a child process it started",
     "wall_clock: asserts an absolute wall-clock budget, so it is skipped under coverage instrumentation",
     "serial: runs sequentially outside pytest-xdist workers when host resources or timing budgets cannot be shared",
@@ -78,10 +59,6 @@ _CAPABILITY_MARKER_DESCRIPTIONS = (
 
 _PROBE_SUBPROCESS_TIMEOUT_SECONDS = 60.0
 
-WRITABLE_TEMP_DIR_SKIP_REASON = (
-    "host does not provide a private temp directory the process can write into "
-    "(tempfile.mkdtemp() returns an unusable directory here)"
-)
 PIPED_SUBPROCESS_SKIP_REASON = (
     "host cannot spawn subprocesses with piped stdio, which on Windows requires "
     "a named pipe (real ffmpeg/audio-conversion paths cannot run here)"
@@ -92,56 +69,14 @@ PROCESS_TERMINATION_SKIP_REASON = (
 )
 
 
-def _probe_writable_private_temp_dir() -> bool:
-    """True when a tempfile.mkdtemp() directory can be written into.
-
-    Only the directory this probe created is removed afterwards, whatever the result.
-    """
-    try:
-        path = tempfile.mkdtemp(prefix="g2v_cap_")
-    except OSError:
-        return False
-    try:
-        with open(os.path.join(path, "probe.txt"), "w", encoding="utf-8") as handle:
-            handle.write("ok")
-        os.makedirs(os.path.join(path, "sub"), exist_ok=True)
-        return True
-    except OSError:
-        return False
-    finally:
-        shutil.rmtree(path, ignore_errors=True)
-
-
 def _probe_piped_subprocess() -> bool:
-    """True when asyncio can spawn a subprocess with piped stdio."""
-    async def _run() -> bool:
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-c",
-                "print('ok')",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except (OSError, NotImplementedError):
-            return False
-        try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=_PROBE_SUBPROCESS_TIMEOUT_SECONDS
-            )
-        except (OSError, asyncio.TimeoutError):
-            proc.kill()
-            return False
-        return proc.returncode == 0 and b"ok" in (stdout or b"")
-
-    probe = _run()
+    """True when a subprocess with piped stdio can be started."""
     try:
-        return asyncio.run(probe)
-    except Exception:
-        # A secondary import of conftest from an async test can happen while a
-        # loop is running. asyncio.run then rejects the still-unstarted probe.
-        probe.close()
+        result = subprocess.run(
+            [sys.executable, "-c", "print('ok')"], capture_output=True, timeout=_PROBE_SUBPROCESS_TIMEOUT_SECONDS)
+    except (OSError, NotImplementedError, subprocess.TimeoutExpired):
         return False
+    return result.returncode == 0 and b"ok" in result.stdout
 
 
 def _probe_process_termination() -> bool:
@@ -169,36 +104,17 @@ def _probe_process_termination() -> bool:
             pass
 
 
-_CAPABILITY_PROBE_NAMES = {
-    "HOST_SUPPORTS_WRITABLE_TEMP_DIR": "_probe_writable_private_temp_dir",
-    "HOST_SUPPORTS_PIPED_SUBPROCESS": "_probe_piped_subprocess",
-    "HOST_SUPPORTS_PROCESS_TERMINATION": "_probe_process_termination",
-}
-_CAPABILITY_CACHE: Dict[str, bool] = {}
-
-_MARKER_CAPABILITY_SPECS = (
-    ("requires_piped_subprocess", "HOST_SUPPORTS_PIPED_SUBPROCESS", PIPED_SUBPROCESS_SKIP_REASON),
-    ("requires_writable_temp_dir", "HOST_SUPPORTS_WRITABLE_TEMP_DIR", WRITABLE_TEMP_DIR_SKIP_REASON),
-    ("requires_process_termination", "HOST_SUPPORTS_PROCESS_TERMINATION", PROCESS_TERMINATION_SKIP_REASON),
+_MARKER_PROBES = (
+    ("requires_piped_subprocess", _probe_piped_subprocess, PIPED_SUBPROCESS_SKIP_REASON),
+    ("requires_process_termination", _probe_process_termination, PROCESS_TERMINATION_SKIP_REASON),
 )
 
 
-def _host_supports(capability_name: str) -> bool:
-    """Lazily evaluate and cache a host capability probe on first need."""
-    if capability_name in globals():
-        return bool(globals()[capability_name])
-    cached = _CAPABILITY_CACHE.get(capability_name)
-    if cached is None:
-        probe = globals()[_CAPABILITY_PROBE_NAMES[capability_name]]
-        cached = bool(probe())
-        _CAPABILITY_CACHE[capability_name] = cached
-    return cached
-
-
-def __getattr__(name: str) -> Any:
-    if name in _CAPABILITY_PROBE_NAMES:
-        return _host_supports(name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+def pytest_make_parametrize_id(val, argname):
+    # The test's name goes into an environment variable, and Windows refuses one that holds a whole archive.
+    # An archive also holds the time it was made, so each xdist worker would name the test differently.
+    if isinstance(val, bytes) or isinstance(val, str) and len(val) > 200:
+        return argname
 
 
 def pytest_collection_modifyitems(config, items):
@@ -215,12 +131,11 @@ def pytest_collection_modifyitems(config, items):
                     reason="wall-clock assertion is meaningless under coverage instrumentation"
                 ))
 
-    for marker_name, capability_name, skip_reason in _MARKER_CAPABILITY_SPECS:
+    for marker_name, probe, skip_reason in _MARKER_PROBES:
         matching = [item for item in items if marker_name in item.keywords]
-        if matching and not _host_supports(capability_name):
+        if matching and not probe():
             for item in matching:
                 item.add_marker(pytest.mark.skip(reason=skip_reason))
-
 
 
 def _filter_aiosqlite_teardown_race(args: threading.ExceptHookArgs) -> None:
@@ -249,242 +164,49 @@ _original_thread_excepthook = threading.excepthook
 threading.excepthook = _filter_aiosqlite_teardown_race
 
 
-def mask_secret(secret: str) -> str:
-    """Helper to mask API keys and bot tokens (e.g. sk-****cdef)."""
-    if not secret:
-        return ""
-    if len(secret) <= 8:
-        return "********"
-    if secret.startswith("sk-") and len(secret) > 8:
-        return f"sk-****{secret[-4:]}"
-    prefix = secret[:3]
-    suffix = secret[-4:]
-    return f"{prefix}****{suffix}"
-
-
-# ============================================================================
-# 1. Mock GPT-SoVITS Backend Simulator
-# ============================================================================
-
 class MockGptSovitsServer:
-    """
-    Simulates GPT-SoVITS FastAPI/Uvicorn backend (default port 9880).
-    Implements /set_gpt_weights, /set_sovits_weights, /set_refer_audio, /tts, and health check.
-    Supports simulated network errors, latency, and step-specific rollback triggers.
-    """
+    """Stands in for the GPT-SoVITS engine: loads weights and reference audio, speaks, and fails when told to."""
+
     def __init__(self, base_url: str = "http://127.0.0.1:9880"):
         self.base_url = base_url
-        self.is_online: bool = True
-        self.current_gpt_weights: str = "weights/default.ckpt"
-        self.current_sovits_weights: str = "weights/default.pth"
-        self.current_refer_audio: str = "ref/default.wav"
-        self.current_refer_text: str = "デフォルトの音声テキストです。"
-        self.current_refer_language: str = "ja"
-        
-        # Diagnostics & Call Tracking
+        self.current_gpt_weights = "weights/default.ckpt"
+        self.current_sovits_weights = "weights/default.pth"
+        self.current_refer_audio = "ref/default.wav"
+        self.current_refer_text = "デフォルトの音声テキストです。"
         self.call_history: List[Dict[str, Any]] = []
         self.failure_step: Optional[str] = None
-        self.simulate_latency_s: float = 0.0
-        self.concurrent_requests_count: int = 0
-        self.max_concurrent_seen: int = 0
-
-    def record_call(self, endpoint: str, payload: Dict[str, Any]):
-        self.call_history.append({"endpoint": endpoint, "payload": payload})
 
     def fail_on_step(self, step_name: Optional[str]):
-        """Forces failure on a specific step: 'set_gpt_weights', 'set_sovits_weights', 'set_refer_audio', 'tts'"""
+        """Makes one step fail: 'set_gpt_weights', 'set_sovits_weights', 'set_refer_audio' or 'tts'."""
         self.failure_step = step_name
 
-    def set_online(self, status: bool):
-        self.is_online = status
+    async def handle_request(self, method: str, path: str, json_data: Optional[Dict[str, Any]] = None,
+                             params: Optional[Dict[str, Any]] = None) -> httpx.Response:
+        data = json_data or params or {}
+        self.call_history.append({"endpoint": path, "payload": data})
+        if path in ("/control", "/health", "/"):
+            return httpx.Response(200, json={"status": "running", "version": "v2", "service": "GPT-SoVITS"})
+        needed = {"/set_gpt_weights": "weights_path", "/set_sovits_weights": "weights_path",
+                  "/set_refer_audio": "refer_audio_path", "/tts": "text"}.get(path)
+        if needed is None:
+            return httpx.Response(404, json={"error": f"Endpoint {path} not found"})
+        if self.failure_step == path[1:]:
+            return httpx.Response(500, json={"code": 1, "message": f"Mocked {path[1:]} error"})
+        value = data.get(needed)
+        if not value or (path != "/tts" and "invalid" in str(value)):
+            return httpx.Response(400, json={"code": 1, "message": f"Invalid {needed}"})
+        if path == "/tts":
+            # About as long as the line takes to say, as from a real engine
+            audio = make_test_wav_bytes(duration_sec=0.3 + 0.2 * len(value), amplitude=32512)
+            return httpx.Response(200, content=audio, headers={"Content-Type": "audio/wav"})
+        if path == "/set_gpt_weights":
+            self.current_gpt_weights = str(value)
+        elif path == "/set_sovits_weights":
+            self.current_sovits_weights = str(value)
+        else:
+            self.current_refer_audio, self.current_refer_text = str(value), data.get("refer_text", "")
+        return httpx.Response(200, json={"code": 0, "message": "success"})
 
-    async def handle_request(self, method: str, path: str, json_data: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> httpx.Response:
-        if not self.is_online:
-            return httpx.Response(status_code=503, json={"error": "GPT-SoVITS backend service is offline"})
-
-        if self.simulate_latency_s > 0:
-            await asyncio.sleep(self.simulate_latency_s)
-
-        self.concurrent_requests_count += 1
-        self.max_concurrent_seen = max(self.max_concurrent_seen, self.concurrent_requests_count)
-
-        try:
-            self.record_call(path, json_data or params or {})
-
-            if path in ("/control", "/health", "/"):
-                return httpx.Response(status_code=200, json={"status": "running", "version": "v2", "service": "GPT-SoVITS"})
-
-            if path == "/set_gpt_weights":
-                if self.failure_step == "set_gpt_weights":
-                    return httpx.Response(status_code=500, json={"code": 1, "message": "Mocked GPT weights load error"})
-                weights_path = (json_data or {}).get("weights_path") or (params or {}).get("weights_path")
-                if not weights_path or "invalid" in str(weights_path):
-                    return httpx.Response(status_code=400, json={"code": 1, "message": "Invalid GPT weights path"})
-                self.current_gpt_weights = str(weights_path)
-                return httpx.Response(status_code=200, json={"code": 0, "message": "GPT weights updated successfully"})
-
-            elif path == "/set_sovits_weights":
-                if self.failure_step == "set_sovits_weights":
-                    return httpx.Response(status_code=500, json={"code": 1, "message": "Mocked SoVITS weights load error"})
-                weights_path = (json_data or {}).get("weights_path") or (params or {}).get("weights_path")
-                if not weights_path or "invalid" in str(weights_path):
-                    return httpx.Response(status_code=400, json={"code": 1, "message": "Invalid SoVITS weights path"})
-                self.current_sovits_weights = str(weights_path)
-                return httpx.Response(status_code=200, json={"code": 0, "message": "SoVITS weights updated successfully"})
-
-            elif path == "/set_refer_audio":
-                if self.failure_step == "set_refer_audio":
-                    return httpx.Response(status_code=500, json={"code": 1, "message": "Mocked Refer Audio load error"})
-                data = json_data or params or {}
-                refer_path = data.get("refer_audio_path")
-                if not refer_path or "invalid" in str(refer_path):
-                    return httpx.Response(status_code=400, json={"code": 1, "message": "Invalid refer audio path"})
-                self.current_refer_audio = str(refer_path)
-                self.current_refer_text = data.get("refer_text", "")
-                self.current_refer_language = data.get("refer_language", "ja")
-                return httpx.Response(status_code=200, json={"code": 0, "message": "Refer audio updated successfully"})
-
-            elif path == "/tts":
-                if self.failure_step == "tts":
-                    return httpx.Response(status_code=500, json={"code": 1, "message": "Mocked TTS synthesis failed"})
-                data = json_data or params or {}
-                text = data.get("text", "")
-                if not text:
-                    return httpx.Response(status_code=400, json={"code": 1, "message": "Empty text for TTS"})
-                
-                # About as long as the line takes to say, as from a real engine
-                mock_audio_bytes = make_test_wav_bytes(duration_sec=0.3 + 0.2 * len(text), amplitude=32512)
-                return httpx.Response(
-                    status_code=200,
-                    content=mock_audio_bytes,
-                    headers={"Content-Type": "audio/wav"}
-                )
-
-            return httpx.Response(status_code=404, json={"error": f"Endpoint {path} not found"})
-        finally:
-            self.concurrent_requests_count -= 1
-
-
-# ============================================================================
-# 2. Mock LLM and STT Provider Server
-# ============================================================================
-
-class MockLLMServer:
-    """
-    Simulates OpenAI-compatible REST API (/v1/chat/completions, /v1/models, /v1/audio/transcriptions).
-    Supports streaming Server-Sent Events, bilingual output generation, and error modes.
-    """
-    def __init__(self, api_key: str = "sk-test-mock-key-12345"):
-        self.api_key = api_key
-        self.simulated_models = ["gpt-4o", "gpt-4o-mini", "deepseek-chat", "qwen-max", "glm-4-flash"]
-        self.force_error_code: Optional[int] = None
-        self.force_error_message: str = "Mocked LLM API Error"
-        self.default_chinese_reply: str = "你好！很高兴见到你，今天想聊些什么呢？"
-        self.default_japanese_reply: str = "こんにちは！お会いできて嬉しいです、今日は何をお話ししましょうか？"
-
-    def set_error(self, code: Optional[int], message: str = "Mocked LLM API Error"):
-        self.force_error_code = code
-        self.force_error_message = message
-
-    def generate_bilingual_json(self, chinese: Optional[str] = None, japanese: Optional[str] = None) -> str:
-        payload = {
-            "chinese": chinese or self.default_chinese_reply,
-            "japanese": japanese or self.default_japanese_reply
-        }
-        return json.dumps(payload, ensure_ascii=False)
-
-    def generate_streaming_chunks(self, full_text: str) -> List[str]:
-        """Splits full_text into small incremental token chunks formatted as SSE data: lines"""
-        chunks = []
-        chunk_size = max(1, len(full_text) // 10)
-        for i in range(0, len(full_text), chunk_size):
-            token = full_text[i:i + chunk_size]
-            sse_obj = {
-                "id": "chatcmpl-mock-123",
-                "object": "chat.completion.chunk",
-                "created": 1700000000,
-                "model": "gpt-4o",
-                "choices": [{
-                    "index": 0,
-                    "delta": {"content": token},
-                    "finish_reason": None
-                }]
-            }
-            chunks.append(f"data: {json.dumps(sse_obj, ensure_ascii=False)}\n\n")
-        
-        # Terminal chunk
-        done_obj = {
-            "id": "chatcmpl-mock-123",
-            "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
-        }
-        chunks.append(f"data: {json.dumps(done_obj)}\n\n")
-        chunks.append("data: [DONE]\n\n")
-        return chunks
-
-    async def handle_chat_completion(self, json_data: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> httpx.Response:
-        auth_header = (headers or {}).get("authorization", "")
-        if not auth_header or not auth_header.startswith("Bearer "):
-            return httpx.Response(status_code=401, json={"error": {"message": "Invalid or missing API key", "type": "invalid_request_error"}})
-
-        if self.force_error_code:
-            return httpx.Response(status_code=self.force_error_code, json={"error": {"message": self.force_error_message}})
-
-        messages = json_data.get("messages", [])
-        is_stream = json_data.get("stream", False)
-        model = json_data.get("model", "gpt-4o")
-
-        # Check last message content
-        if messages:
-            messages[-1].get("content", "")
-
-        json_content = self.generate_bilingual_json()
-
-        if is_stream:
-            chunks = self.generate_streaming_chunks(json_content)
-            async def event_generator():
-                for c in chunks:
-                    yield c.encode("utf-8")
-            return httpx.Response(
-                status_code=200,
-                headers={"Content-Type": "text/event-stream"},
-                content="".join(chunks).encode("utf-8")
-            )
-
-        return httpx.Response(
-            status_code=200,
-            json={
-                "id": "chatcmpl-mock-sync-123",
-                "object": "chat.completion",
-                "created": 1700000000,
-                "model": model,
-                "choices": [{
-                    "index": 0,
-                    "message": {
-                        "role": "assistant",
-                        "content": json_content
-                    },
-                    "finish_reason": "stop"
-                }],
-                "usage": {"prompt_tokens": 50, "completion_tokens": 60, "total_tokens": 110}
-            }
-        )
-
-    async def handle_models_list(self) -> httpx.Response:
-        if self.force_error_code:
-            return httpx.Response(status_code=self.force_error_code, json={"error": {"message": self.force_error_message}})
-        data = [{"id": m, "object": "model", "owned_by": "mock"} for m in self.simulated_models]
-        return httpx.Response(status_code=200, json={"object": "list", "data": data})
-
-    async def handle_transcription(self, files: Any = None, data: Any = None) -> httpx.Response:
-        if self.force_error_code:
-            return httpx.Response(status_code=self.force_error_code, json={"error": {"message": self.force_error_message}})
-        return httpx.Response(status_code=200, json={"text": "おはようございます。今日も一日頑張りましょう！"})
-
-
-# ============================================================================
-# 3. Temporary SQLite Database Fixtures & Real Migration Template Helper
-# ============================================================================
 
 _MIGRATED_TEMPLATE_DIR: Optional[Path] = None
 _TEMPLATE_SIDECAR_FILES = (".master_key", ".console_token")
@@ -570,12 +292,6 @@ async def configured_voice(tmp_path):
         ))
         assert await crud.set_active_voice_profile(conn, profile.id)
     return profile
-
-
-@pytest.fixture
-def mock_llm_server():
-    """Provides a fresh instance of MockLLMServer."""
-    return MockLLMServer()
 
 
 @pytest.fixture(autouse=True)
@@ -804,26 +520,6 @@ def hermetic_dns_for_official_hosts(monkeypatch):
     monkeypatch.setattr("galgame2voice.security.url_guard._resolve_host", wrapper)
 
 
-@pytest.fixture(autouse=True)
-def require_character_assets_guard(request):
-    """当测试带有 requires_character_assets marker 且 characters/ 下没有任何有效角色包时自动 skip。"""
-    marker = request.node.get_closest_marker("requires_character_assets")
-    if marker is not None:
-        characters_dir = Path(__file__).resolve().parent.parent / "characters"
-        has_valid_package = (
-            characters_dir.is_dir()
-            and any(
-                (subdir / "manifest.json").is_file()
-                for subdir in characters_dir.iterdir()
-                if subdir.is_dir()
-            )
-        )
-        if not has_valid_package:
-            pytest.skip(
-                "character asset packages not installed (characters/ is empty; git-ignored user assets)"
-            )
-
-
 @pytest.fixture
 def temp_db_path():
     """Creates a temporary sqlite database file initialized via real schema migrations."""
@@ -840,49 +536,3 @@ def temp_db_path():
                 os.remove(db_file)
             except OSError:
                 pass
-
-
-@pytest.fixture
-def sample_voice_profile():
-    return {
-        "name": "Arona",
-        "gpt_weights_path": "weights/arona-e15.ckpt",
-        "sovits_weights_path": "weights/arona_e24_s1200.pth",
-        "ref_audio_path": "ref/arona_greeting.wav",
-        "prompt_text": "先生、今日もよろしくお願いしますね！",
-        "prompt_lang": "ja",
-        "text_lang": "ja",
-        "is_default": 1,
-    }
-
-
-@pytest.fixture
-def sample_provider_config():
-    return {
-        "id": "openai_primary",
-        "name": "OpenAI Primary",
-        "api_base_url": "https://api.openai.com/v1",
-        "api_key": "sk-1234567890abcdef1234567890abcdef",
-        "chat_model": "gpt-4o",
-        "stt_model": "whisper-1",
-        "is_active": 1,
-        "custom_headers": json.dumps({"X-Title": "galgame2voice"}),
-    }
-
-
-@pytest.fixture
-def sample_streaming_chunks():
-    """Returns sample token chunks of a bilingual JSON LLM response."""
-    return [
-        '{"chinese": "',
-        '你好，',
-        '指挥官！',
-        '今天的天气',
-        '很适合出海呢。',
-        '", "japanese": "',
-        'こんにちは、',
-        '指揮官！',
-        '今日の天気は',
-        '出海にぴったりですね。',
-        '"}'
-    ]

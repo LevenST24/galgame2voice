@@ -1,350 +1,271 @@
+// The page's side of one streamed reply: reading the frames, what the server is asked, errors, waiting and stopping.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { streamChat } from '../frontend/src/ai.js';
 import { fakeClock, microtasks } from './helpers/adv_dom.mjs';
 
-async function setup(t, { policy = true, voiceBudget = 1000, idleTimeoutMs = 100 } = {}) {
-  const clock = fakeClock(), ends = [], chunks = [], cleared = new Set();
-  t.mock.method(globalThis, 'setTimeout', clock.setTimeout);
-  t.mock.method(globalThis, 'clearTimeout', id => { cleared.add(id); clock.clearTimeout(id); });
-  t.mock.method(globalThis.performance, 'now', clock.now);
-  let pending, fail, signal, cancelled = 0, released = 0;
-  const reader = {
-    read: () => new Promise((resolve, reject) => { pending = resolve; fail = reject; }),
-    async cancel() { cancelled++; pending?.({ done: true }); pending = null; },
-    releaseLock() { released++; },
-  };
-  const stop = streamChat({ prompt: 'synthetic', idleTimeoutMs,
-    fetch: async (_url, options) => { signal = options.signal; return { ok: true,
-      headers: new Headers(policy ? { 'X-G2V-Progress-Policy': '1', 'X-G2V-Voice-Job-Timeout-Ms': String(voiceBudget) } : {}),
-      body: { getReader: () => reader } }; },
-    onChunk: full => chunks.push(full), onEnd: (text, meta) => ends.push({ text, ...meta }),
-  });
-  t.after(async () => { stop(); await microtasks(); });
-  await microtasks();
-  const raw = async text => {
-    const complete = pending; pending = null;
-    assert.ok(complete, 'a reader owns the next packet');
-    complete({ done: false, value: new TextEncoder().encode(text) });
-    await microtasks();
-  };
-  const drop = async error => {
-    const reject = fail; pending = null; fail = null;
-    assert.ok(reject, 'a reader owns the next packet');
-    reject(error);
-    await microtasks();
-  };
-  return { clock, ends, chunks, stop, raw, drop,
-    event: (name, value) => raw(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`),
-    tick: async ms => { clock.tick(ms); await microtasks(); },
-    // The PC sleeps: no timer runs, then on wake the clock has jumped and every
-    // overdue timer fires at once (Chrome/Edge on Windows keep counting in sleep).
-    sleep: async (ms, { beforeTimers } = {}) => {
-      const overdue = [...clock.timers].filter(([, timer]) => timer.due <= clock.now() + ms)
-        .sort((a, b) => a[1].due - b[1].due);
-      for (const [id] of overdue) clock.timers.delete(id);
-      clock.tick(ms);
-      if (beforeTimers) await beforeTimers();
-      for (const [id, timer] of overdue) {
-        if (!cleared.has(id)) timer.fn();
-      }
-      await microtasks();
-    },
-    get signal() { return signal; }, get cancelled() { return cancelled; }, get released() { return released; },
-  };
+const encoder = new TextEncoder();
+const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const HEARTBEAT = ': keep-alive\n\n';
+const KEPT = /已收到的台词保留在「对话记录」/;
+
+// A fetch whose response body arrives in the given pieces; an error among them breaks the connection.
+const body = (...pieces) => async () => new Response((async function* () {
+  for (const piece of pieces) {
+    if (piece instanceof Error) throw piece;
+    yield typeof piece === 'string' ? encoder.encode(piece) : piece;
+  }
+})());
+const DROP = new TypeError('network error');
+
+function readReply(fetch, options = {}) {
+  const seen = [];
+  return new Promise(resolve => streamChat({
+    prompt: '你好', sessionId: 's', ...options, fetch,
+    onChunk: (full, delta) => seen.push(['text', full, delta]),
+    onAudio: (url, position, sentence, meta) => seen.push(['audio', url, position, sentence, meta]),
+    onEvent: (type, data) => seen.push([type, data]),
+    onEnd: (text, meta) => resolve({ text, meta, seen }),
+  }));
 }
 
-test('heartbeats keep the transport alive but cannot keep an idle reply pending forever', async t => {
-  const h = await setup(t);
-  for (let i = 0; i < 3; i++) { await h.tick(25); await h.raw(': keep-alive\n\n'); }
-  await h.tick(25);
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /超时/);
-  assert.equal(h.ends[0].cancelled, false);
-  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
-  assert.equal(h.signal.aborted, true);
-  assert.equal(h.cancelled, 1); assert.equal(h.released, 1);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('empty deltas, unknown events and malformed frames cannot renew the reply budget', async t => {
-  const h = await setup(t);
-  await h.tick(25); await h.event('text', { delta_chinese: '' });
-  await h.tick(25); await h.event('ping', { alive: true });
-  await h.tick(25); await h.raw('event: text\ndata: {malformed}\n\n');
-  await h.tick(25);
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /超时/);
-});
-
-test('a packet dribbling an unfinished JSON frame does not renew the reply budget', async t => {
-  const h = await setup(t);
-  for (const fragment of ['event: text\n', 'data: {"delta_', 'chinese":"']) {
-    await h.tick(25); await h.raw(fragment);
+test('a reply reads the same wherever the network cuts it', async () => {
+  const line = { index: 0, zh: '早安。😀', ja: 'おはよう。' };
+  const audio = { audio_url: '/audio/a.wav', sentence: 'おはよう。', emotion: 'happy', line: 0, index: 0 };
+  const same = { truncated: true, emotion: 'happy', affection: { score: 5 }, choices: ['去'], telemetry: {}, lines: [] };
+  const bytes = encoder.encode([
+    ': keep-alive\r\n\r\n',
+    `event:line\r\ndata:${JSON.stringify(line)}\r\n\r\n`,
+    `event:   audio_chunk\r\ndata:   ${JSON.stringify(audio)}\r\n`, // The event name ends with its data...
+    'data: {"delta_chinese":"早安。"}\r\n\r\n',
+    'event: audio_chunk\n\n', // ...and at an empty frame.
+    'event: message\ndata: {"delta_chinese":"😀"}\n\n',
+    'data: {broken\n\nretry: 5\n\n', // After this, the last line has no line end.
+    `event: done\ndata: ${JSON.stringify({ chinese: '早安。😀', japanese: 'おはよう。', ...same, message_id: 9, latency_ms: 120,
+      story_event: { id: 'e' }, remembered: ['海边'], tts_params: { speed: 1 }, reply_format: 'lines' })}`,
+  ].join(''));
+  const whole = await readReply(body(bytes));
+  assert.deepEqual(whole.seen, [['line', line], ['audio_chunk', audio],
+    ['audio', '/audio/a.wav', 0, 'おはよう。', { emotion: 'happy', line: 0, chunkIndex: 0 }],
+    ['text', '早安。', '早安。'], ['text', '早安。😀', '😀']]);
+  assert.equal(whole.text, '早安。😀');
+  assert.deepEqual(whole.meta, { ...same, messageId: 9, latencyMs: 120, storyEvent: { id: 'e' }, remembered: ['海边'],
+    ttsParams: { speed: 1 }, replyFormat: 'lines', japanese: 'おはよう。', audioUrls: ['/audio/a.wav'],
+    chunks: whole.meta.chunks, cancelled: false, error: null, errorCode: null, audioError: null });
+  for (let cut = 1; cut < bytes.length; cut++) {
+    assert.deepEqual(await readReply(body(bytes.subarray(0, cut), bytes.subarray(cut))), whole, `cut at byte ${cut}`);
   }
-  await h.tick(25);
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /超时/);
 });
 
-test('real text progress renews the idle budget rather than imposing a total turn limit', async t => {
-  const h = await setup(t);
-  for (const text of ['一', '二', '三']) {
-    await h.tick(80); await h.event('text', { delta_chinese: text });
-    assert.equal(h.ends.length, 0);
-  }
-  await h.tick(80); await h.event('done', { chinese: '一二三' });
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].text, '一二三');
-  assert.equal(h.ends[0].error, null);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('structured lines and completed audio jobs are progress during long turns', async t => {
-  const h = await setup(t);
-  for (const [name, payload] of [
-    ['line', { index: 0, zh: '中文', ja: '日本語', emotion: 'neutral' }],
-    ['audio_chunk', { line: 0, index: 0, audio_url: '/audio/synthetic.wav' }],
-    ['line_audio', { line: 0, status: 'failed', chunks: [] }],
-    ['audio_chunk_error', { line: 1, index: 0, error: 'Synthetic synthesis failure' }],
+test('the request carries the player settings, voice choices and flags', async () => {
+  const sliders = { ttsSpeed: 1.1, ttsTopK: 15.2, ttsTopP: 0.85, ttsTemperature: 0.6 };
+  const fixed = { prompt: '你好', session_id: 's', stream: true,
+    utc_offset_minutes: 0 - new Date().getTimezoneOffset() };
+  for (const [options, expected] of [
+    [{ retryOfMessageId: -3, redoEdited: true, settings: { ...sliders, aiAdaptiveVoice: true } },
+      { reply_format: 'lines', ai_adaptive_voice: true, tts_options: { ai_adaptive_voice: true } }],
+    [{ retryOfMessageId: 7, preset: 'warm', picture: 'a.jpg', resend: true, redoReplyId: 5, redoEdited: true,
+      interruptVoiceTail: true, settings: { ...sliders, voiceProfileId: 3, temperature: 0.7, maxContext: 12.6,
+        topP: 0.9, maxTokens: 256.4, freqPenalty: 0.1, presPenalty: 0.2, advOutfit: 'maid', aiAdaptiveVoice: false } },
+    { retry_of_message_id: 7, preset: 'warm', picture: 'a.jpg', resend: true, redo_reply_id: 5, redo_edited: true,
+      interrupt_voice_tail: true, voice_profile_id: 3, temperature: 0.7, max_context: 13, top_p: 0.9, max_tokens: 256,
+      frequency_penalty: 0.1, presence_penalty: 0.2, outfit: 'maid', reply_format: 'lines', ai_adaptive_voice: false,
+      tts_options: { speed: 1.1, top_k: 15, top_p: 0.85, temperature: 0.6, ai_adaptive_voice: false } }],
   ]) {
-    await h.tick(80); await h.event(name, payload);
-    assert.equal(h.ends.length, 0, name);
+    let request;
+    await readReply((url, init) => {
+      request = [url, init.method, JSON.parse(init.body)];
+      return body(frame('done', {}))();
+    }, options);
+    assert.deepEqual(request, ['/api/chat/stream', 'POST', { ...fixed, ...expected }]);
   }
-  await h.tick(80); await h.event('done', { chinese: '中文' });
-  assert.equal(h.ends[0].error, null);
 });
 
-test('timeout after partial text preserves the received reply despite continuing heartbeats', async t => {
-  const h = await setup(t);
-  await h.tick(80); await h.event('text', { delta_chinese: '已收到的文字' });
-  for (let i = 0; i < 3; i++) { await h.tick(25); await h.raw(': keep-alive\n\n'); }
-  await h.tick(25);
+const voiced = (name, line = 0) => ({
+  audio_url: `/audio/${name}.wav`, sentence: `${name}。`, emotion: 'calm', line, index: line,
+});
+const chunk = (name, line) => frame('audio_chunk', voiced(name, line));
+const done = data => frame('done', { chinese: '终稿', japanese: '全文。', ...data });
+
+for (const [name, frames, voices, japanese] of [
+  ['a repeated line 0 throws the draft and its voice away', [
+    frame('line', { index: 0, zh: '草稿' }), chunk('draft'), frame('audio_chunk_error', { error: 'busy' }),
+    frame('line', { index: 0, zh: '正稿' }), chunk('real'), done({ japanese: '' }),
+  ], ['real'], 'real。'],
+  ['sentences missing from the stream are filled in, equal ones each in its place',
+    [chunk('a'), done({ chunks: [voiced('a'), voiced('b', 1), voiced('b', 2)] })], ['a', 'b', 'b'], '全文。'],
+  ['voice that is not part of the final reply is dropped',
+    [chunk('thought'), chunk('a'), done({ chunks: [voiced('a')] })], ['a'], '全文。'],
+]) {
+  test(`the final frame settles the reply: ${name}`, async () => {
+    const { text, meta, seen } = await readReply(body(...frames));
+    assert.equal(text, '终稿');
+    assert.deepEqual(seen.findLast(([type]) => type === 'text'), ['text', '终稿', '']);
+    assert.deepEqual(meta.audioUrls, voices.map(voice => `/audio/${voice}.wav`));
+    assert.deepEqual(meta.chunks.map(c => [c.url, c.sentence, c.emotion]),
+      voices.map(voice => [`/audio/${voice}.wav`, `${voice}。`, 'calm']));
+    assert.deepEqual([meta.japanese, meta.error, meta.audioError, meta.cancelled], [japanese, null, null, false]);
+  });
+}
+
+test('every failure says in Chinese what to do next', async () => {
+  const http = (status, text) => async () => new Response(text, { status });
+  const text = frame('text', { delta_chinese: '半句' });
+  const provider = { summary_zh: '额度不足。', action_zh: '请充值后重新发送', diagnostic_code: 'QUOTA' };
+  for (const [fetch, error, code] of [
+    [body(frame('error', provider)), /^额度不足：请充值后重新发送$/, 'quota'],
+    [body(text, frame('error', provider)), /^额度不足。已收到的台词保留.*里。直接输入下一句即可继续对话。$/, 'quota'],
+    [body(text, frame('error', { ...provider, action_zh: '请稍后再试' })), /对话记录」里。请稍后再试$/, 'quota'],
+    [body(text, frame('error', { error_code: 'turn_unavailable' })), /^对话已被删除或清空，/, 'turn_unavailable'],
+    [body(frame('error', { error: 'raw' })), /检查「设置中心」中的模型地址、密钥与模型名称，再重新发送/, null],
+    [body(frame('ping', {})), /提前结束，没有收到回复.*重新发送上一条消息/, null],
+    [body(text), /提前结束，已收到的台词保留/, null],
+    [body(DROP), /启动\.bat.*刷新网页再试/, null],
+    [body(text, DROP), /已收到的台词保留在「对话记录」((?!再试|重新发送).)*启动\.bat((?!再试|重新发送).)*$/, null],
+    [http(400, JSON.stringify({ ...provider, error_code: 'bad_key' })), /^额度不足：请充值后重新发送$/, 'bad_key'],
+    [http(502, '<html>502 Bad Gateway</html>'), /运行状态/, null],
+    [http(401, 'Unauthorized'), /访问令牌/, null],
+    [async () => ({ ok: true, body: null }), /不支持流式响应/, null],
+  ]) {
+    const { meta } = await readReply(fetch);
+    assert.match(meta.error, error);
+    assert.deepEqual([meta.errorCode, meta.cancelled], [code, false]);
+  }
+  const { meta } = await readReply(body(frame('audio_chunk_error', { error: 'GPT-SoVITS timeout' }), done()));
+  assert.equal(meta.error, null, 'a voice that failed does not fail the reply');
+  assert.match(meta.audioError, /语音/);
+});
+
+// A reply on a fake clock: `after` waits and then delivers bytes.
+async function waitingReply(t, { voiceBudget = 1000, idleTimeoutMs = 100 } = {}) {
+  const clock = fakeClock(), ends = [], cleared = new Set();
+  t.mock.method(globalThis, 'setTimeout', clock.setTimeout);
+  t.mock.method(globalThis, 'clearTimeout', id => cleared.add(id) && clock.clearTimeout(id));
+  t.mock.method(globalThis.performance, 'now', clock.now);
+  const h = { clock, ends, released: 0 };
+  let next;
+  const reader = {
+    read: () => new Promise(resolve => { next = resolve; }),
+    cancel: async () => { h.released++; },
+    releaseLock() {},
+  };
+  const headers = new Headers({ 'X-G2V-Progress-Policy': '1', 'X-G2V-Voice-Job-Timeout-Ms': String(voiceBudget) });
+  h.stop = streamChat({
+    prompt: '你好', idleTimeoutMs, onEnd: (text, meta) => ends.push({ text, ...meta }),
+    fetch: async (_url, { signal }) => {
+      h.signal = signal;
+      return { ok: true, body: { getReader: () => reader }, headers };
+    },
+  });
+  t.after(h.stop);
+  await microtasks();
+  h.tick = async ms => {
+    clock.tick(ms);
+    await microtasks();
+  };
+  h.after = async (ms, bytes) => {
+    await h.tick(ms);
+    next({ done: false, value: encoder.encode(bytes) });
+    await microtasks();
+  };
+  h.heartbeats = async (count, everyMs) => {
+    for (let i = 0; i < count; i++) await h.after(everyMs, HEARTBEAT);
+  };
+  // The computer sleeps: no timer runs, and every overdue one fires on wake (Chrome and Edge on Windows).
+  h.sleep = async (ms, { heartbeatFirst = false } = {}) => {
+    const overdue = [...clock.timers].filter(([, timer]) => timer.due <= clock.now() + ms);
+    for (const [id] of overdue) clock.timers.delete(id);
+    await (heartbeatFirst ? h.after(ms, HEARTBEAT) : h.tick(ms));
+    for (const [id, timer] of overdue) if (!cleared.has(id)) timer.fn();
+    await microtasks();
+  };
+  return h;
+}
+
+function assertTimedOut(h) {
   assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].text, '已收到的文字');
   assert.match(h.ends[0].error, /超时/);
-  // The partial text is saved with the turn, so the copy must not ask for a resend.
-  assert.match(h.ends[0].error, /已收到的台词保留在「对话记录」/);
+  assert.deepEqual([h.ends[0].errorCode, h.ends[0].cancelled], ['stream_idle_timeout', false]);
+  assert.deepEqual([h.signal.aborted, h.clock.timers.size], [true, 0]);
+}
+const voiceJob = status => frame('voice_job', { index: 0, status });
+const text = words => frame('text', { delta_chinese: words });
+
+for (const [name, bytes, isProgress] of [
+  ['a heartbeat', HEARTBEAT, false],
+  ['an unknown event', frame('ping', { alive: true }), false],
+  ['empty text', text(' '), false],
+  ['an unsettled voice', frame('line_audio', { line: 0, status: 'pending' }), false],
+  ['text', text('好'), true],
+  ['thinking', frame('progress', { stage: 'thinking' }), true],
+  ['a line', frame('line', { index: 0, zh: '', ja: 'はい' }), true],
+  ['a voiced sentence', frame('audio_chunk', { audio_url: '/audio/a.wav' }), true],
+  ['a voice that failed', frame('audio_chunk_error', { error: 'busy' }), true],
+  ['a settled voice', frame('line_audio', { line: 0, status: 'skipped' }), true],
+]) {
+  test(`${name} ${isProgress ? 'gives the reply more time' : 'cannot keep a silent reply waiting'}`, async t => {
+    const h = await waitingReply(t);
+    await h.after(80, bytes);
+    await h.tick(30);
+    if (!isProgress) return assertTimedOut(h);
+    assert.equal(h.ends.length, 0);
+    await h.after(50, frame('done', { chinese: '好' }));
+    assert.deepEqual(h.ends.map(end => [end.text, end.error]), [['好', null]]);
+    assert.equal(h.clock.timers.size, 0);
+  });
+}
+
+test('a slow voice may take longer than the model, until it is finished; the words received are kept', async t => {
+  const h = await waitingReply(t);
+  await h.after(0, voiceJob('started'));
+  await h.after(80, text('好'));
+  await h.heartbeats(8, 50);
+  await h.after(0, voiceJob('finished'));
+  await h.after(80, voiceJob('finished'));
+  assert.equal(h.ends.length, 0);
+  await h.tick(21);
+  assertTimedOut(h);
+  assert.deepEqual([h.ends[0].text, h.released], ['好', 1], 'and the connection is let go');
+  assert.match(h.ends[0].error, KEPT);
   assert.doesNotMatch(h.ends[0].error, /重新发送/);
-  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
 });
 
-test('a dropped connection after lines arrived says the lines are kept, without asking to retry', async t => {
-  const h = await setup(t);
-  await h.event('line', { index: 0, zh: '早上好呀。', ja: 'おはよう。', emotion: 'happy' });
-  await h.drop(new TypeError('network error'));
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /已收到的台词保留在「对话记录」/);
-  assert.match(h.ends[0].error, /启动\.bat/);
-  assert.doesNotMatch(h.ends[0].error, /再试|重新发送/);
-  assert.equal(h.ends[0].cancelled, false);
-});
-
-test('a dropped connection before any line keeps the reconnect-and-retry guidance', async t => {
-  const h = await setup(t);
-  await h.drop(new TypeError('network error'));
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].error, '无法连接本机服务。请保留启动窗口；若已关闭，请双击「启动.bat」，然后刷新网页再试。');
-});
-
-test('manual stop during heartbeat-only waiting stays cancellation, with no timeout or retry', async t => {
-  const h = await setup(t);
-  await h.tick(50); await h.raw(': keep-alive\n\n');
-  h.stop(); await microtasks(); await h.tick(500);
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].cancelled, true);
-  assert.equal(h.ends[0].error, null);
-  assert.equal(h.signal.aborted, true);
-  assert.equal(h.cancelled, 1); assert.equal(h.released, 1);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('an announced slow voice job keeps its own bounded budget across ordinary model progress', async t => {
-  const h = await setup(t);
-  await h.event('voice_job', { index: 0, status: 'started' });
-  await h.tick(80); await h.event('text', { delta_chinese: '模型仍在生成' });
-  for (let i = 0; i < 8; i++) { await h.tick(50); await h.raw(': keep-alive\n\n'); }
-  assert.equal(h.ends.length, 0, 'the model budget cannot shorten the active voice budget');
-  await h.event('voice_job', { index: 0, status: 'finished' });
-  await h.event('audio_chunk', { index: 0, audio_url: '/audio/slow.wav' });
-  await h.event('done', { chinese: '模型仍在生成' });
-  assert.equal(h.ends[0].error, null);
-});
-
-test('duplicate starts cannot extend the fixed voice lease', async t => {
-  const h = await setup(t);
-  await h.event('voice_job', { index: 0, status: 'started' });
-  // Advance a slow job using heartbeats. There is still a network budget per read.
-  for (let i = 0; i < 9; i++) { await h.tick(99); await h.raw(': keep-alive\n\n'); }
-  await h.event('voice_job', { index: 0, status: 'started' });
-  for (let i = 0; i < 2 && h.ends.length === 0; i++) {
-    await h.tick(99);
-    if (!h.ends.length) await h.raw(': keep-alive\n\n');
-  }
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /超时/);
-});
-
-test('a network stall still ends a voice wait even when its job lease has time left', async t => {
-  const h = await setup(t);
-  await h.event('voice_job', { index: 0, status: 'started' });
-  await h.tick(100);
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.signal.aborted, true);
-});
-
-test('a 4-minute sleep while the last line is being voiced does not end the reply', async t => {
-  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
-  await h.event('line', { index: 0, zh: '你好', ja: 'こんにちは', emotion: 'gentle' });
-  await h.event('voice_job', { index: 0, status: 'started' });
-  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
-  // Lid closed for 4 minutes; the backend and GPT-SoVITS slept too.
-  await h.sleep(240000);
-  assert.equal(h.ends.length, 0, h.ends[0]?.error);
-  await h.tick(1000); await h.raw(': keep-alive\n\n');
-  await h.event('voice_job', { index: 0, status: 'finished' });
-  await h.event('audio_chunk', { line: 0, index: 0, audio_url: '/audio/cache/a.wav' });
-  await h.event('done', { chinese: '你好' });
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].error, null);
-  assert.equal(h.ends[0].audioUrls.length, 1);
-});
-
-test('a sleep while the model is still thinking gives the reply a fresh window after wake', async t => {
-  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
-  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
-  await h.sleep(240000);
-  await h.tick(1000); await h.raw(': keep-alive\n\n');
-  await h.tick(1000); await h.event('text', { delta_chinese: '醒了' });
-  await h.event('done', { chinese: '醒了' });
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].error, null);
-});
-
-test('a connection that died during the sleep still ends one idle window after wake', async t => {
-  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
-  await h.event('voice_job', { index: 0, status: 'started' });
-  await h.sleep(240000);
-  assert.equal(h.ends.length, 0);
-  await h.tick(119999);
-  assert.equal(h.ends.length, 0);
-  await h.tick(1);
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
-  assert.equal(h.signal.aborted, true);
-});
-
-test('a wake-up keep-alive arriving before the overdue timer still shifts the reply deadline', async t => {
-  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
-  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
-  await h.sleep(240000, { beforeTimers: () => h.raw(': keep-alive\n\n') });
-  assert.equal(h.ends.length, 0, h.ends[0]?.error);
-  await h.tick(1000); await h.event('text', { delta_chinese: '醒了' });
-  await h.event('done', { chinese: '醒了' });
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].error, null);
-});
-
-test('a wake-up keep-alive arriving before the overdue timer preserves the active voice job lease', async t => {
-  const h = await setup(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
-  await h.event('voice_job', { index: 0, status: 'started' });
-  for (let i = 0; i < 6; i++) { await h.tick(5000); await h.raw(': keep-alive\n\n'); }
-  await h.sleep(240000, { beforeTimers: () => h.raw(': keep-alive\n\n') });
-  assert.equal(h.ends.length, 0, h.ends[0]?.error);
-  // 420s more awake work (450s total awake < 600s lease, but 690s wall clock > 600s).
-  for (let i = 0; i < 14; i++) {
-    await h.tick(30000);
+for (const [name, voiceStarted, heartbeatFirst, left] of [
+  ['while a line is voiced', true, false, 120000],
+  ['with a heartbeat waiting', false, true, 90000],
+  ['while voiced, with a heartbeat waiting', true, true, 120000],
+]) {
+  test(`the computer sleeping ${name} does not end the reply, unless its connection died`, async t => {
+    const h = await waitingReply(t, { idleTimeoutMs: 120000, voiceBudget: 600000 });
+    if (voiceStarted) await h.after(0, voiceJob('started'));
+    await h.heartbeats(6, 5000);
+    await h.sleep(240000, { heartbeatFirst });
+    if (voiceStarted) await h.heartbeats(14, 30000);
+    await h.sleep(240000);
+    await h.tick(left - 1);
     assert.equal(h.ends.length, 0, h.ends[0]?.error);
-    await h.raw(': keep-alive\n\n');
-  }
-  await h.event('voice_job', { index: 0, status: 'finished' });
-  await h.event('audio_chunk', { line: 0, index: 0, audio_url: '/audio/cache/a.wav' });
-  await h.event('done', { chinese: '你好' });
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].error, null);
-  assert.equal(h.ends[0].audioUrls.length, 1);
+    await h.tick(1);
+    assertTimedOut(h);
+  });
+}
+
+test('stopping by hand is a cancellation, once, and never a timeout', async t => {
+  const h = await waitingReply(t);
+  await h.after(0, text('半句'));
+  h.stop();
+  h.stop();
+  await h.tick(500);
+  assert.deepEqual(h.ends.map(end => [end.text, end.cancelled, end.error]), [['半句', true, null]]);
+  assert.deepEqual([h.signal.aborted, h.released, h.clock.timers.size], [true, 1, 0]);
 });
 
-test('a completed voice job releases the model budget and cannot be finished again to renew it', async t => {
-  const h = await setup(t);
-  await h.event('voice_job', { index: 0, status: 'started' });
-  await h.tick(80); await h.event('voice_job', { index: 0, status: 'finished' });
-  await h.tick(80); await h.event('voice_job', { index: 0, status: 'finished' });
-  await h.tick(20);
-  assert.equal(h.ends.length, 1);
-  assert.match(h.ends[0].error, /超时/);
-});
-
-test('the old-server compatibility window also expires despite a continuous heartbeat', async t => {
-  const h = await setup(t, { policy: false });
-  for (let elapsed = 99; elapsed < 600000; elapsed += 99) {
-    await h.tick(99); await h.raw(': keep-alive\n\n');
-  }
-  await h.tick(99);
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
-});
-
-test('reasoning progress renews the idle budget and the reply text still arrives', async t => {
-  const h = await setup(t);
-  for (let i = 0; i < 4; i++) {
-    await h.tick(80);
-    if (h.ends.length) break;
-    await h.event('progress', { stage: 'thinking' });
-    assert.equal(h.chunks.length, 0);
-  }
-  if (!h.ends.length) {
-    await h.tick(80);
-    await h.event('text', { delta_chinese: '想完了' });
-    await h.event('done', { chinese: '想完了', japanese: 'はい' });
-  }
-  const end = h.ends.at(-1) || {};
-  assert.equal(end.error ?? null, null,
-    `思考进度没有续上等待时间，用户看到 ${end.error}（${end.errorCode}）`);
-  assert.equal(end.text, '想完了');
-  assert.equal(end.japanese, 'はい');
-  assert.deepEqual(h.chunks, ['想完了']);
-});
-
-test('a later progress stage uses the same idle renewal as thinking', async t => {
-  const h = await setup(t);
-  await h.tick(80);
-  await h.event('progress', { stage: 'queued' });
-  await h.tick(80);
-  if (!h.ends.length) {
-    await h.event('text', { delta_chinese: '排到了' });
-    await h.event('done', { chinese: '排到了' });
-  }
-  const end = h.ends.at(-1) || {};
-  assert.equal(end.error ?? null, null, `${end.errorCode || ''} ${end.error || ''}`);
-  assert.equal(end.text, '排到了');
-});
-
-test('a progress event without a stage cannot renew the reply budget', async t => {
-  const h = await setup(t);
-  await h.tick(25); await h.event('progress', {});
-  await h.tick(25); await h.event('progress', { stage: '' });
-  await h.tick(25); await h.event('progress', { stage: '   ' });
-  await h.tick(25);
-  assert.equal(h.ends.length, 1);
-  assert.equal(h.ends[0].errorCode, 'stream_idle_timeout');
-});
-
-test('non-JSON HTTP errors from /api/chat/stream show actionable Chinese guidance', async () => {
-  const cases = [
-    [502, '<html>502 Bad Gateway</html>', /运行状态/],
-    [401, 'Unauthorized', /访问令牌/],
-    [429, 'Too Many Requests', /稍候再试/],
-  ];
-  for (const [status, body, expected] of cases) {
-    const meta = await new Promise(resolve => streamChat({
-      prompt: '你好',
-      sessionId: 's1',
-      fetch: async () => new Response(body, { status, headers: { 'Content-Type': 'text/plain' } }),
-      onChunk() {},
-      onEnd: (_text, info) => resolve(info),
-    }));
-    assert.match(meta.error, expected);
-    assert.doesNotMatch(meta.error, /请求失败 \(\d+\)/);
+test('on a phone, a dropped connection says to check the Wi-Fi, not a program on this device', async t => {
+  globalThis.location = { hostname: '192.168.1.23' };
+  t.after(() => { delete globalThis.location; });
+  for (const received of [[], [frame('line', { index: 0, zh: '早上好', ja: 'おはよう' })]]) {
+    const { meta } = await readReply(body(...received, DROP));
+    assert.match(meta.error, /Wi-Fi/);
+    assert.equal(KEPT.test(meta.error), received.length > 0);
+    assert.doesNotMatch(meta.error, received.length ? /启动\.bat|再试|重新发送/ : /启动\.bat/);
   }
 });

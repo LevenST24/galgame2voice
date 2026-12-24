@@ -4,25 +4,20 @@ import base64
 import json
 import os
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 
-from galgame2voice.adapters.base import ChatMessage
-from galgame2voice.adapters.llm import anthropic_adapter, openai_adapter
-from galgame2voice.adapters.llm.ollama_native import build_ollama_payload
+from galgame2voice.adapters.llm import openai_adapter
 from galgame2voice.adapters.llm.openai_adapter import OpenAICompatibleLLMAdapter
-from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db
-from galgame2voice.main import create_app
 from galgame2voice.services import audio_cleaner, pictures
 from galgame2voice.services.chat_pipelines import llm_pipeline
-from galgame2voice.services.chat_service import ChatService
+from tests.companion_support import browser, done, reply, service_with
 
 JPEG = b"\xff\xd8\xff\xe0 a photo"
-REFUSAL = 'Failed to deserialize the JSON body: messages[1]: unknown variant `image_url`, expected `text`'
+REFUSAL = "Failed to deserialize the JSON body: messages[1]: unknown variant `image_url`, expected `text`"
 
 
 @pytest.fixture(autouse=True)
@@ -32,136 +27,73 @@ def folder(tmp_path, monkeypatch):
     return tmp_path / "pictures"
 
 
-class _Provider:
-    """An OpenAI-style service that may turn pictures down."""
-
-    def __init__(self) -> None:
-        self.takes_pictures = True
-        self.bodies: list[dict] = []
-
-    def answer(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        self.bodies.append(body)
-        if not self.takes_pictures and "image_url" in json.dumps(body):
-            return httpx.Response(400, json={"error": {"message": REFUSAL}})
-        reply = json.dumps({"lines": [{"zh": "好看。", "ja": "", "emotion": "happy", "act": {}}]}, ensure_ascii=False)
-        chunk = json.dumps({"choices": [{"delta": {"content": reply}, "finish_reason": "stop"}]})
-        return httpx.Response(200, text=f"data: {chunk}\n\ndata: [DONE]\n\n", headers={"content-type": "text/event-stream"})
-
-    def pictures_sent(self) -> int:
-        return json.dumps(self.bodies[-1]).count('"image_url": {"url"')
-
-
 @pytest.fixture
-async def chat(temp_db_path, monkeypatch):
-    provider = _Provider()
-    client = httpx.AsyncClient(transport=httpx.MockTransport(provider.answer))
-    adapter = OpenAICompatibleLLMAdapter(api_key="k", base_url="https://llm.example/v1")
+async def chat(isolate_test_database, monkeypatch):
+    """Talks to an OpenAI-style service that may turn pictures down."""
+    db, bodies = isolate_test_database, []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if not ask.takes_pictures and "image_url" in json.dumps(body):
+            return httpx.Response(400, json={"error": {"message": REFUSAL}})
+        chunk = json.dumps({"choices": [{"delta": {"content": reply("好看。")}, "finish_reason": "stop"}]})
+        return httpx.Response(200, text=f"data: {chunk}\n\ndata: [DONE]\n\n",
+                              headers={"content-type": "text/event-stream"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     monkeypatch.setattr(openai_adapter, "get_llm_http_client", lambda *_, **__: client)
-    service = ChatService(db_path=temp_db_path)
-
-    async def active(**_):
-        return adapter, "m", "custom"
-
-    service._get_active_llm_adapter = active
+    service = service_with(OpenAICompatibleLLMAdapter(api_key="k", base_url="https://llm.example/v1"), db)
 
     async def ask(prompt: str, **kwargs):
         return [event async for event in service.stream_chat(prompt=prompt, session_id="s", **kwargs)]
 
-    async def rows():
-        async with get_db(temp_db_path) as conn:
-            return [tuple(row) for row in await conn.execute_fetchall(
-                "SELECT role, content_chinese, picture FROM messages ORDER BY id")]
+    async def shown(session="s"):
+        async with get_db(db) as conn:
+            return [row[0] for row in await conn.execute_fetchall(
+                "SELECT picture FROM messages WHERE session_id = ? ORDER BY id", (session,))]
 
-    ask.provider, ask.rows, ask.db = provider, rows, temp_db_path
+    ask.takes_pictures, ask.bodies, ask.shown, ask.db = True, bodies, shown, db
+    ask.sent = lambda: json.dumps(bodies[-1], ensure_ascii=False)
     yield ask
     await client.aclose()
 
 
-async def test_the_picture_goes_out_with_its_message(chat):
+async def test_the_picture_goes_out_with_its_message_and_the_next_few(chat, folder):
     name = pictures.save_picture(JPEG)
     events = await chat("好看吗", picture=name)
-    assert events[-1]["event"] == "done"
-    sent = chat.provider.bodies[-1]["messages"][-1]
     url = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
-    assert sent["content"] == [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": "好看吗"}]
-    assert (await chat.rows())[0] == ("user", "好看吗", name)
-
-
-async def test_only_recent_messages_still_carry_their_picture(chat):
-    name = pictures.save_picture(JPEG)
-    await chat("好看吗", picture=name)
+    assert chat.bodies[-1]["messages"][-1]["content"] == [
+        {"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": "好看吗"}]
+    await chat("好看吗", redo_reply_id=done(events)["message_id"])
+    assert url in chat.sent() and await chat.shown() == [name, ""], "a new reply sees the same picture"
     await chat("真的？")
-    assert chat.provider.pictures_sent() == 1
+    assert chat.sent().count(url) == 1
+    async with get_db(chat.db) as conn:
+        copy = await crud.fork_session(conn, "s")
+        await conn.commit()
+    assert name in await chat.shown(copy["session"]["id"])
     for _ in range(3):
         await chat("嗯")
-    assert chat.provider.pictures_sent() == 0
-    assert "（这句话当时附了一张照片）好看吗" in json.dumps(chat.provider.bodies[-1], ensure_ascii=False)
-
-
-async def test_a_new_reply_sees_the_same_picture(chat):
-    name = pictures.save_picture(JPEG)
-    events = await chat("好看吗", picture=name)
-    reply_id = events[-1]["data"]["message_id"]
-    await chat("好看吗", redo_reply_id=reply_id)
-    assert chat.provider.pictures_sent() == 1
-    assert [row[2] for row in await chat.rows()] == [name, ""]
+    assert url not in chat.sent() and "（这句话当时附了一张照片）好看吗" in chat.sent()
+    await chat("再看", picture=name)
+    (folder / name).unlink()
+    assert done(await chat("真的？")) and url not in chat.sent(), "a missing file does not stop the chat"
 
 
 async def test_a_model_that_takes_no_pictures_is_named_as_the_reason(chat):
-    chat.provider.takes_pictures = False
-    name = pictures.save_picture(JPEG)
-    events = await chat("好看吗", picture=name)
-    error = events[-1]
-    assert error["event"] == "error"
-    assert error["data"]["error_code"] == "PICTURE_UNSUPPORTED"
+    chat.takes_pictures = False
+    error = (await chat("好看吗", picture=pictures.save_picture(JPEG)))[-1]
+    assert (error["event"], error["data"]["error_code"]) == ("error", "PICTURE_UNSUPPORTED")
     assert "换一个能看图的模型" in error["data"]["action_zh"]
 
 
 async def test_the_chat_goes_on_when_the_new_model_takes_no_pictures(chat):
     await chat("好看吗", picture=pictures.save_picture(JPEG))
-    chat.provider.takes_pictures = False
-    before = len(chat.provider.bodies)
-    assert (await chat("真的？"))[-1]["event"] == "done"
-    assert len(chat.provider.bodies) - before == 2, "asked again without the picture"
-    assert (await chat("嗯"))[-1]["event"] == "done"
-    assert len(chat.provider.bodies) - before == 3, "and remembered for the next message"
-    assert "（这句话当时附了一张照片）好看吗" in json.dumps(chat.provider.bodies[-1], ensure_ascii=False)
-
-
-async def test_a_missing_file_does_not_stop_the_chat(chat, folder):
-    name = pictures.save_picture(JPEG)
-    await chat("好看吗", picture=name)
-    (folder / name).unlink()
-    assert (await chat("真的？"))[-1]["event"] == "done"
-    assert chat.provider.pictures_sent() == 0
-
-
-def test_claude_gets_image_blocks_and_ollama_gets_images():
-    name = pictures.save_picture(JPEG)
-    data = base64.b64encode(JPEG).decode()
-    messages = [ChatMessage(role="user", content="早"), ChatMessage(role="user", content="看", picture=name)]
-    _, claude = anthropic_adapter._normalize_anthropic_messages(messages)
-    assert claude == [{"role": "user", "content": [
-        {"type": "text", "text": "早"},
-        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
-        {"type": "text", "text": "看"},
-    ]}]
-    url = f"data:image/jpeg;base64,{data}"
-    content = [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": "看"}]
-    payload = {"model": "gemma3", "temperature": 1, "messages": [{"role": "user", "content": content}]}
-    native = build_ollama_payload("http://127.0.0.1:11434", payload, {})
-    assert native["messages"] == [{"role": "user", "content": "看", "images": [data]}]
-
-
-async def test_a_copied_chat_keeps_the_picture(chat):
-    name = pictures.save_picture(JPEG)
-    events = await chat("好看吗", picture=name)
-    async with get_db(chat.db) as conn:
-        copy = await crud.fork_session(conn, "s", up_to_message_id=events[-1]["data"]["message_id"])
-        await conn.commit()
-        rows = await crud.get_recent_messages(conn, copy["session"]["id"], limit=5)
-    assert name in {row.picture for row in rows}
+    chat.takes_pictures = False
+    assert done(await chat("真的？")) and len(chat.bodies) == 3, "asked again without the picture"
+    assert done(await chat("嗯")) and len(chat.bodies) == 4, "and remembered for the next message"
+    assert "（这句话当时附了一张照片）好看吗" in chat.sent()
 
 
 async def test_pictures_leave_with_their_chat(chat, folder, tmp_path, monkeypatch):
@@ -175,44 +107,32 @@ async def test_pictures_leave_with_their_chat(chat, folder, tmp_path, monkeypatc
     assert {file.name for file in folder.iterdir()} == {kept, new}
 
 
-async def test_upload_and_send_checks(folder):
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://127.0.0.1") as client:
-        token = get_settings().console_token
-        client.headers.update({"Authorization": f"Bearer {token}"} if token else {})
-        stored = await client.post("/api/chat/pictures", content=JPEG)
-        assert stored.status_code == 200, stored.text
-        assert (folder / stored.json()["name"]).read_bytes() == JPEG
-        assert (await client.post("/api/chat/pictures", content=b"<svg onload=alert(1)>")).status_code == 415
-        too_large = JPEG + b"0" * pictures.MAX_PICTURE_BYTES
-        assert (await client.post("/api/chat/pictures", content=too_large)).status_code == 413
-        for name in ("0" * 32 + ".jpg", "../../secret.jpg"):
-            sent = await client.post("/api/chat/stream", json={"prompt": "看", "session_id": "s", "picture": name})
-            assert sent.status_code == 422
+@pytest.fixture
+async def http(chat):
+    async with browser(path="/api/chat") as client:
+        yield client
 
 
-async def test_a_backup_names_the_picture_and_brings_it_back(chat, folder, monkeypatch):
-    monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(chat.db))
+async def test_only_pictures_are_taken_and_sent(http, folder):
+    for content in (JPEG, b"\x89PNG\r\n\x1a\n", b"RIFF\0\0\0\0WEBP"):
+        stored = await http.post("/pictures", content=content)
+        assert stored.status_code == 200 and (folder / stored.json()["name"]).read_bytes() == content
+    assert (await http.post("/pictures", content=b"<svg onload=alert(1)>")).status_code == 415
+    assert (await http.post("/pictures", content=JPEG + b"0" * pictures.MAX_PICTURE_BYTES)).status_code == 413
+    for name in ("0" * 32 + ".jpg", "../../secret.jpg"):
+        sent = await http.post("/stream", json={"prompt": "看", "session_id": "s", "picture": name})
+        assert sent.status_code == 422
+
+
+async def test_a_backup_names_the_picture_and_brings_it_back(chat, http, folder):
     name = pictures.save_picture(JPEG)
     await chat("看，海", picture=name)
-    transport = httpx.ASGITransport(app=create_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as client:
-        backup = (await client.get("/api/chat/export")).json()
-        messages = next(s for s in backup["sessions"] if s["id"] == "s")["messages"]
-        assert [message.get("picture") for message in messages] == [name, None]
-
-        async def restore(new_id):
-            body = {"sessions": [{"id": new_id, "title": "海边", "messages": messages}]}
-            response = await client.post("/api/chat/import", json=body)
-            assert response.status_code == 200, response.text
-            async with get_db(chat.db) as conn:
-                rows = await (await conn.execute("SELECT picture FROM messages WHERE session_id = ? ORDER BY id", (new_id,))).fetchall()
-            return response.json().get("restored_pictures"), [row[0] for row in rows]
-
-        assert await restore("s_import_a") == (1, [name, ""])
-        (folder / name).unlink()
-        assert await restore("s_import_b") == (None, ["", ""])
-
-
-def test_the_page_and_the_server_agree_on_what_a_picture_without_words_says():
-    page = Path(__file__).parents[1] / "frontend/src/adv/picture_pick.js"
-    assert f"PICTURE_ONLY = '{pictures.PICTURE_ONLY}'" in page.read_text(encoding="utf-8")
+    backup = (await http.get("/export")).json()
+    messages = next(session for session in backup["sessions"] if session["id"] == "s")["messages"]
+    assert [message.get("picture") for message in messages] == [name, None]
+    for new_id, restored, shown in (("s_import_a", 1, [name, ""]), ("s_import_b", None, ["", ""])):
+        body = {"sessions": [{"id": new_id, "title": "海边", "messages": messages}]}
+        response = await http.post("/import", json=body)
+        assert response.status_code == 200 and response.json().get("restored_pictures") == restored
+        assert await chat.shown(new_id) == shown
+        (folder / name).unlink(missing_ok=True)

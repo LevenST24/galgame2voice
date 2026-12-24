@@ -1,346 +1,430 @@
-import test from 'node:test';
+// The character on the stage. The fake DOM cannot paint: the tests check which images show, where and in which order.
 import assert from 'node:assert/strict';
-import { createSpriteView, FRAMING, preload } from '../frontend/src/adv/sprite.js';
-import { fakeFades, microtasks } from './helpers/adv_dom.mjs';
+import test from 'node:test';
+import { createSpriteView } from '../frontend/src/adv/sprite.js';
+import { edgeStyle } from '../frontend/src/adv/sprite_edges.js';
+import { createPortraitCache } from '../frontend/src/adv/portrait_cache.js';
+import { createSpriteTransition, createTravelCurtain } from '../frontend/src/adv/transitions.js';
+import { normalizePortrait } from '../frontend/src/sprite_state.js';
+import { Element, fakeClock, fakeDocument, fakeFades, microtasks } from './helpers/adv_dom.mjs';
 
-class FakeElement {
-  constructor(tagName = 'div') {
-    this.tagName = tagName;
-    const classes = new Set();
-    this.classList = classes;
-    classes.add = (...names) => names.forEach(n => Set.prototype.add.call(classes, n));
-    classes.remove = (...names) => names.forEach(n => Set.prototype.delete.call(classes, n));
-    classes.contains = name => Set.prototype.has.call(classes, name);
-    Object.assign(this, { style: {}, children: [], src: '', naturalWidth: 800, naturalHeight: 1600, width: 800, height: 1600 });
-    this._listeners = new Map();
+const CALIBRATED = { faceRect: { x: 200, y: 100, width: 400, height: 340 }, headAnchor: { x: 400, y: 80 } };
+const files = ids => Object.fromEntries(ids.map(id => [id, { file: `/${id}`, width: 800, height: 1600 }]));
+const wholeImagePack = {
+  enabled: true,
+  costumes: [{ id: 'one', ...CALIBRATED }, { id: 'plain' },
+    { id: 'tuned', ...CALIBRATED, stage: { scale: 0.5, offset: { x: 340, y: -260 } } }],
+  sprites: { one: files(['a', 'b', 'c', 'd']), plain: files(['e']), tuned: files(['f']) },
+};
+
+function layeredPack() {
+  const area = { x: 300, y: 150, width: 400, height: 300 };
+  const layer = (id, z, extra) => [id, { file: `/${id}`, rect: area, z, ...extra }];
+  const face = (id, extra) => ({ layers: [id, 'hair'], ...extra });
+  const faces = {
+    smile: face('smile', { blink: { half: 'half', closed: 'closed' }, mouth: { half: 'mouth_half', open: 'mouth_open' },
+      combinedFrames: { 'closed:open': 'closed_open' } }),
+    shy: face('shy', { blush: ['strong_blush'], blink: { closed: 'shy_closed' }, mouth: { open: 'shy_open' } }),
+    sleepy: face('sleepy', { eyesClosed: true, blink: { closed: 'closed' } }),
+    plain: face('plain'),
+  };
+  for (const id of ['half', 'closed', 'mouth_half', 'mouth_open', 'closed_open', 'shy_closed', 'shy_open']) {
+    faces[id] = face(id, { frameOnly: true });
   }
-  set innerHTML(val) { this.children = []; this._innerHTML = val; }
-  get innerHTML() { return this._innerHTML || ''; }
-  get className() { return [...this.classList].join(' '); }
-  set className(val) {
-    this.classList.clear();
-    String(val || '').split(/\s+/).filter(Boolean).forEach(n => Set.prototype.add.call(this.classList, n));
-  }
-  appendChild(child) { this.children.push(child); return child; }
-  remove() { this._removed = true; }
-  addEventListener(event, fn) {
-    if (!this._listeners.has(event)) this._listeners.set(event, []);
-    this._listeners.get(event).push(fn);
-  }
-  removeEventListener(event, fn) {
-    const list = this._listeners.get(event);
-    const idx = list ? list.indexOf(fn) : -1;
-    if (idx !== -1) list.splice(idx, 1);
-  }
-  dispatchEvent(event) { for (const fn of this._listeners.get(event.type) || []) fn(event); }
-  decode() { return Promise.resolve(); }
+  return {
+    enabled: true, version: 3, defaultPose: 'a', outfits: { uniform: {} },
+    layers: Object.fromEntries([layer('body', 0, { rect: { x: 100, y: 50, width: 800, height: 1600 } }),
+      layer('hair', 5), layer('blush', 3, { opacity: 0.5 }), layer('strong_blush', 3), layer('sweat', 9),
+      ...Object.keys(faces).map(id => layer(id, 2))]),
+    looks: { 'a/uniform': { outfit: 'uniform', pose: 'a', ...CALIBRATED, defaultFace: 'smile', faces, body: ['body'],
+      crop: { left: 100, top: 50, width: 800, height: 1600 }, blush: ['blush'], fx: { sweat: ['sweat'] } } },
+  };
 }
 
-function setupView() {
-  const rafQueue = [];
-  const doc = { createElement: tag => new FakeElement(tag), hidden: false };
-  const spriteLayer = new FakeElement('div');
-  const fxLayer = new FakeElement('div');
-  const faceSlot = new FakeElement('div');
-  const imageOptions = { naturalWidth: 800, naturalHeight: 1600, decode: null };
-  class DetachedImage extends FakeElement {
-    constructor() {
-      super('img');
-      this.naturalWidth = imageOptions.naturalWidth;
-      this.naturalHeight = imageOptions.naturalHeight;
+const whole = (face, { costume = 'one', fx = null } = {}) =>
+  ({ state: { outfit: costume, face, fx }, faceUrl: `/${face}`, costume });
+const layered = (face, state) =>
+  ({ isV3: true, lookKey: 'a/uniform', state: { outfit: 'uniform', face, blush: false, fx: null, ...state } });
+
+function setup({ pack = layeredPack(), random = () => 0 } = {}) {
+  const doc = fakeDocument();
+  const clock = fakeClock();
+  const frames = new Map();
+  const h = { doc, clock, images: [], decodes: [], status: [], manual: false };
+  class Picture extends Element {
+    constructor() { super('img', doc); h.images.push(this); }
+    decode() {
+      if (!h.manual) return Promise.resolve();
+      return new Promise((resolve, reject) => h.decodes.push({ image: this, url: this.src, resolve, reject }));
     }
-    decode() { return imageOptions.decode ? imageOptions.decode() : Promise.resolve(); }
   }
-  const flushRaf = () => { const q = [...rafQueue]; rafQueue.length = 0; q.forEach(cb => cb()); };
-  const waitForRaf = async () => {
-    for (let i = 0; i < 100 && rafQueue.length === 0; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
-  };
-  const view = createSpriteView({
-    spriteLayer, fxLayer, faceSlot, onStatus: () => {}, raf: cb => { rafQueue.push(cb); }, documentObj: doc, ImageClass: DetachedImage,
+  const [spriteLayer, fxLayer, faceSlot] = ['div', 'div', 'div'].map(tag => doc.createElement(tag));
+  let frameId = 0;
+  h.view = createSpriteView({
+    spriteLayer, fxLayer, faceSlot, documentObj: doc, ImageClass: Picture, clock, now: clock.now, random,
+    onStatus: event => h.status.push(event.kind),
+    raf: fn => { frames.set(++frameId, fn); return frameId; }, cancelRaf: id => frames.delete(id),
   });
-  const model = createTestModel();
-  view.setModel(model);
+  h.model = normalizePortrait(pack);
+  h.view.setModel(h.model);
   const motion = spriteLayer.children[0].children[0];
-  return {
-    view, model, spriteLayer, fxLayer, faceSlot, imageOptions, flushRaf, waitForRaf, rafQueue, motion,
-    stage: [motion.children[0], motion.children[1]],
-    face: [faceSlot.children[0], faceSlot.children[1]],
-    async commit(input, options) {
-      const pending = view.apply(input, options);
-      await waitForRaf(); flushRaf(); await pending;
-    },
-  };
+  const paint = element => (element.tagName === 'IMG' ? [element.src] : element.children
+    .filter(image => image.style.visibility !== 'hidden')
+    .sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex)).map(image => image.src));
+  Object.assign(h, {
+    spriteLayer, fxLayer, faceSlot, motion, frames,
+    marks: () => fxLayer.children[0].children,
+    buffers: () => [...motion.children, ...faceSlot.children],
+    shown: (parent, name = 'is-visible') => parent.children.filter(el => el.classList.contains(name)),
+    // What the player sees on the stage and in the face window next to the text, back to front.
+    painted: () => [motion, faceSlot].map(parent => h.shown(parent)
+      .filter(el => el.style.visibility !== 'hidden').flatMap(paint).join(' ').replaceAll('/', '')),
+    async settle() { await microtasks(); for (const [id, fn] of [...frames]) { frames.delete(id); fn(); } },
+    async commit(input, options) { const done = h.view.apply(input, options); await h.settle(); return done; },
+    tick(ms) { clock.tick(ms); return h.view.getVisibleFace(); },
+  });
+  return h;
+}
+const box = el => ['left', 'top', 'width', 'height'].map(key => {
+  const [, value, unit] = String(el.style[key]).match(/^(?:calc\()?(-?[\d.]+)(%?)/);
+  return `${Math.round(Number(value) * 100) / 100}${unit}`;
+});
+
+for (const [kind, pack, input, missing, first, second] of [
+  ['whole-image', wholeImagePack, whole, { ...whole('b'), faceUrl: '' }, ['a', 'a'], ['b', 'b']],
+  ['layered', layeredPack(), id => layered({ a: 'smile', b: 'plain' }[id]), layered('no such face'),
+    ['body smile hair', 'body smile hair'], ['body plain hair', 'body plain hair']],
+]) {
+  test(`${kind}: a line shows once all its pictures are there; the newest wins, a broken one is ignored`, async () => {
+    const h = setup({ pack });
+    h.manual = true;
+    const load = async id => {
+      const from = h.decodes.length;
+      const done = h.view.apply(input(id));
+      await microtasks();
+      return [done, h.decodes.slice(from)];
+    };
+    const [old, stale] = await load('a');
+    const [latest, wanted] = await load('b');
+    assert.deepEqual(await old, { stale: true }, 'settles without waiting for its picture');
+    for (const entry of [...wanted.slice(1), ...stale]) entry.resolve();
+    await h.settle();
+    assert.deepEqual(h.painted(), ['', '']);
+    wanted[0].resolve();
+    await h.settle();
+    assert.deepEqual([(await latest).stale, h.painted()], [false, second]);
+    const [failed, broken] = await load('a');
+    broken[0].reject(new Error('broken'));
+    await h.settle();
+    assert.deepEqual([(await failed).error.message, h.status, h.painted()], ['broken', ['decode-failed'], second]);
+    assert.ok([...stale, ...broken].every(entry => entry.image.src === ''), 'unused pictures are released');
+  });
+
+  for (const [action, name, argument] of [['clear', 'an empty stage'], ['destroy', 'leaving'],
+    ['setModel', 'a character without art', null], ['apply', 'a line without a picture', missing]]) {
+    test(`${kind}: ${name} drops the character, the line being loaded and all pictures`, async () => {
+      const h = setup({ pack });
+      await h.commit(input('a'));
+      h.manual = true;
+      const waiting = h.view.apply(input('b'));
+      await microtasks();
+      h.decodes.forEach(entry => entry.resolve());
+      await microtasks();
+      assert.equal(h.frames.size, 1);
+      h.view[action](argument);
+      assert.deepEqual([h.frames.size, await waiting, h.clock.timers.size], [0, { stale: true }, 0]);
+      assert.deepEqual([h.painted(), h.view.getLastCommitted()], [['', ''], null]);
+      assert.ok([...h.images, ...h.buffers()].every(image => !image.src && !image.onload));
+      if (/destroy|setModel/.test(action)) assert.deepEqual(await h.view.apply(input('b')), { stale: true });
+    });
+  }
+
+  test(`${kind}: the same picture stays put; a new one fades in over the old, which then goes`, async () => {
+    const h = setup({ pack });
+    const leaving = () => [h.motion, h.faceSlot].flatMap(parent => h.shown(parent, 'is-leaving'));
+    await h.commit(input('b'));
+    const fades = fakeFades(h.buffers());
+    await h.commit(input('a'));
+    const under = leaving();
+    assert.deepEqual([h.painted(), under.map(el => el.classList.contains('is-hidden'))], [first, [false, false]]);
+    await h.commit(input('b'));
+    assert.ok(under.every(el => el.classList.contains('is-visible')), 'the buffers of an unfinished fade are reused');
+    const interrupted = leaving();
+    assert.deepEqual(interrupted.map(el => el.style.transition), ['none', 'none'], 'fully shown at once');
+    fades.finish();
+    await microtasks();
+    assert.ok(interrupted.every(el => el.classList.contains('is-hidden')));
+    await h.commit(input('a'), { skipping: true });
+    const stage = h.shown(h.motion);
+    assert.deepEqual([leaving().length, stage.map(el => el.style.transition)], [0, ['none']]);
+    h.view.suspend();
+    assert.deepEqual(h.painted(), [first[0], ''], 'only the face window leaves for the player');
+    await h.commit(input('a'));
+    assert.deepEqual([h.painted(), h.shown(h.motion), stage[0].style.opacity], [first, stage, '']);
+    h.view.setModel(normalizePortrait(structuredClone(pack)), { preserveCurrent: true });
+    assert.deepEqual(h.painted(), first, 'an edited portrait stays until it is drawn again');
+    await h.commit(input('a'));
+    assert.notEqual(h.shown(h.motion)[0], stage[0]);
+  });
 }
 
-function createTestModel() {
-  const calibrated = { faceRect: { x: 175, y: 0, width: 362, height: 325 }, headAnchor: { x: 356, y: 2 } };
-  return {
-    defaultCostume: 'uniform',
-    costumes: [
-      { id: 'uniform', ...calibrated },
-      { id: 'stage_custom', ...calibrated, stage: { scale: 0.8, offset: { x: 340, y: -260 } } },
-      { id: 'legacy' },
-    ],
-    sprites: {
-      uniform: { '01': { file: '/uniform/01.webp' }, '02': { file: '/uniform/02.webp' } },
-      stage_custom: { '01': { file: '/stage_custom/01.webp' } },
-      legacy: { '01': { file: '/legacy/01.png' } },
-    },
+test('the character stands by its head, by the tuned position, or centred without calibration', async () => {
+  const h = setup({ pack: wholeImagePack });
+  for (const [input, center, stage, face] of [
+    [whole('a'), '1100', ['700', '-10', '800', '1600'], ['-225', '-112.5', '900', '1800']],
+    [whole('f', { costume: 'tuned' }), '540', ['340', '-260', '400', '800'], ['-225', '-112.5', '900', '1800']],
+    [whole('e', { costume: 'plain' }), '1100', ['830', '0', '540', '1080'], null],
+  ]) {
+    await h.commit(input);
+    assert.deepEqual([h.spriteLayer.style['--sprite-cx'], box(h.shown(h.motion)[0])], [center, stage], input.faceUrl);
+    assert.deepEqual(h.shown(h.faceSlot).map(box), face ? [face] : [], input.faceUrl);
+  }
+  for (const [{ commit, view, spriteLayer, fxLayer }, input] of [[h, whole('a')], [setup(), layered('smile')]]) {
+    await commit(input);
+    view.setStaging({ x: 2, depth: 2 });
+    const [moved, marks] = [spriteLayer, fxLayer].map(layer => layer.children[0].style.transform);
+    assert.deepEqual(moved.match(/[\d.]+/g).map(value => Number(value).toFixed(2)), ['328.80', '3.60', '1.12']);
+    assert.equal(marks, moved, 'marks follow the character');
+  }
+});
+
+test('layers are painted by height at their place, with the blush of the line face', async () => {
+  const h = setup();
+  for (const [face, blush, order] of [['smile', true, 'body smile blush hair'],
+    ['shy', true, 'body shy strong_blush hair'], ['shy', false, 'body shy hair']]) {
+    await h.commit(layered(face, { blush }));
+    assert.deepEqual(h.painted(), [order, order]);
+    if (order.includes(' blush')) assert.equal(h.shown(h.motion)[0].children.at(-1).style.opacity, '0.5');
+  }
+  const [stage] = h.shown(h.motion);
+  assert.deepEqual(box(stage.children.find(image => image.src === '/shy')), ['25%', '6.25%', '50%', '18.75%']);
+  assert.equal(`${box(stage)} ${stage.className}`, '700,-10,800,1600 adv-sprite-buffer adv-layer-buffer is-visible');
+  assert.equal((await h.commit(layered('closed'))).stale, true, 'an animation frame is no face');
+  Object.assign(h.model.looks['a/uniform'], { faceRect: null });
+  await h.commit(layered('smile'));
+  assert.deepEqual(h.painted(), ['body smile hair', ''], 'no face position, no face window');
+});
+
+test('motion and marks play once at the head, are paced over the lines, and react to the player', async () => {
+  const h = setup({ pack: wholeImagePack });
+  const acting = () => [h.motion.className.replace('adv-sprite-motion', '').trim(), h.marks().length];
+  const line = async (motion, fx, costume, face = 'a') => {
+    await h.commit(whole(face, { costume, fx }), { motion });
+    return acting();
   };
-}
-
-const uniform01 = { state: { outfit: 'uniform', face: '01' }, faceUrl: '/uniform/01.webp' };
-const visible = el => el.classList.contains('is-visible');
-
-test('nothing is visible before decode', async () => {
-  const { view, stage: [stageImgA, stageImgB], flushRaf, waitForRaf, imageOptions } = setupView();
-  const decodeWaiters = [];
-  imageOptions.decode = () => new Promise(resolve => decodeWaiters.push(resolve));
-  const applyPromise = view.apply(uniform01);
-  assert.equal(visible(stageImgB), false);
-  assert.equal(visible(stageImgA), false);
-  decodeWaiters.forEach(resolve => resolve());
-  await waitForRaf();
-  flushRaf();
-  await applyPromise;
-  assert.equal(visible(stageImgB), true);
-  assert.equal(visible(stageImgA), false);
-});
-
-test('stage and crop swap in one frame with the same revision', async () => {
-  const h = setupView();
-  assert.notEqual(h.faceSlot.style.position, 'relative');
-  await h.commit(uniform01);
-  assert.equal(visible(h.stage[1]), true);
-  assert.equal(visible(h.face[1]), true);
-  assert.equal(h.stage[0].classList.contains('is-hidden'), true);
-  assert.equal(h.face[0].classList.contains('is-hidden'), true);
-  const comm = h.view.getLastCommitted();
-  assert.ok(comm);
-  assert.equal(comm.revision, h.view.getRevision());
-});
-
-test('a stale decode after setModel paints nothing', async () => {
-  const { view, stage: [, stageImgB], flushRaf, imageOptions } = setupView();
-  let resolveOldDecode;
-  imageOptions.decode = () => new Promise(resolve => { resolveOldDecode = resolve; });
-  const firstApply = view.apply(uniform01);
-  view.setModel(null);
-  resolveOldDecode();
-  await firstApply;
-  flushRaf();
-  assert.equal(visible(stageImgB), false);
-  assert.equal(view.getLastCommitted(), null);
-});
-
-test('reduced motion skips the crossfade', async () => {
-  const h = setupView();
-  await h.commit(uniform01, { reducedMotion: true });
-  assert.equal(visible(h.stage[1]), true);
-  assert.equal(visible(h.face[1]), true);
-  for (const el of [h.spriteLayer, h.fxLayer, h.faceSlot]) assert.equal(el.classList.contains('adv-reduced-motion'), true);
-  await h.commit({ state: { outfit: 'uniform', face: '02' }, faceUrl: '/uniform/02.webp' }, { reducedMotion: false });
-  for (const el of [h.spriteLayer, h.fxLayer, h.faceSlot]) assert.equal(el.classList.contains('adv-reduced-motion'), false);
-});
-
-test('framing and crop math for the calibrated, stage-override and legacy cases', async () => {
-  const h = setupView();
-  const [stageImgA, stageImgB] = h.stage;
-  const faceImgB = h.face[1];
-  const box = el => [el.style.left, el.style.top, el.style.width, el.style.height];
-  const calc = (...values) => values.map(v => `calc(${v} * var(--u))`);
-
-  // Calibrated: the face height maps to FRAMING.faceHeightU, anchored at the head.
-  h.imageOptions.naturalWidth = 792;
-  h.imageOptions.naturalHeight = 1623;
-  await h.commit({ ...uniform01, costume: h.model.costumes[0] });
-  const scale = FRAMING.faceHeightU / 325;
-  assert.deepEqual(box(stageImgB), calc(FRAMING.centerX - 356 * scale, FRAMING.headTopY - 2 * scale, 792 * scale, 1623 * scale));
-  const faceScale = 450 / 362;
-  assert.deepEqual(box(faceImgB), calc(-175 * faceScale, 0, 792 * faceScale, 1623 * faceScale));
-  assert.equal(faceImgB.style.display, '');
-
-  // Stage override: explicit scale and offset.
-  await h.commit({ state: { outfit: 'stage_custom', face: '01' }, faceUrl: '/stage_custom/01.webp', costume: h.model.costumes[1] });
-  assert.deepEqual(box(stageImgA), calc(340, -260, 792 * 0.8, 1623 * 0.8));
-
-  // Legacy 351x1080 without calibration: full height, centred at x=1100.
-  h.imageOptions.naturalWidth = 351;
-  h.imageOptions.naturalHeight = 1080;
-  await h.commit({ state: { outfit: 'legacy', face: '01' }, faceUrl: '/legacy/01.png', costume: h.model.costumes[2] });
-  assert.deepEqual(box(stageImgB), calc(1100 - 351 / 2, 0, 351, 1080));
-  assert.equal(faceImgB.style.display, 'none', 'Legacy pack has no face crop');
-});
-
-test('a motion class is applied, then cleared, and suppressed while skipping', async () => {
-  const h = setupView();
-  await h.commit(uniform01, { motion: 'nod' });
-  assert.equal(h.motion.classList.contains('adv-motion-nod'), true);
+  assert.deepEqual(await line('nod', 'heart'), ['adv-motion-nod', 1]);
+  assert.match(`${h.marks()[0].style.left} ${h.marks()[0].style.top}`, /^calc\(1100 .* calc\(70 /);
   h.motion.dispatchEvent({ type: 'animationend' });
-  assert.equal(h.motion.classList.contains('adv-motion-nod'), false);
-  for (const flag of ['skipping', 'reducedMotion', 'suppressActing']) {
-    await h.commit(uniform01, { motion: 'bounce', [flag]: true });
-    assert.equal(h.motion.classList.contains('adv-motion-bounce'), false, flag);
+  h.clock.tick(1200);
+  assert.deepEqual(acting(), ['', 0], 'over');
+  assert.deepEqual(await line('bounce', 'heart'), ['', 0], 'too soon');
+  assert.deepEqual(await line(null, 'sweat'), ['', 1], 'another mark may follow');
+  h.clock.tick(1800);
+  assert.deepEqual(await line('nod', 'heart'), ['adv-motion-nod', 1]);
+  h.clock.tick(9000);
+  assert.deepEqual(await line('nod'), ['', 0], 'not on two lines in a row');
+  h.view.suspend();
+  assert.deepEqual(await line('nod'), ['adv-motion-nod', 0], 'but again in the next reply');
+  h.clock.tick(2000);
+  assert.deepEqual(await line('sigh', 'heart', 'plain', 'e'), ['adv-motion-sigh', 0], 'no head position, no mark');
+  h.view.listen('你好？');
+  assert.equal(acting()[0], 'adv-motion-lean-in');
+  const own = setup();
+  for (const [face, fx, layers, marks] of [['smile', null, 'body smile hair', 0],
+    ['smile', 'sweat', 'body smile hair sweat', 0], ['smile', 'sweat', 'body smile hair', 0],
+    ['plain', 'sweat', 'body plain hair', 0], ['plain', 'heart', 'body plain hair', 1]]) {
+    await own.commit(layered(face, { fx }));
+    assert.deepEqual([own.painted()[0], own.marks().length], [layers, marks], 'the pack may bring its own mark');
+    own.view.suspend();
+    assert.equal(own.painted()[0], `body ${face} hair`);
   }
 });
 
-test('an fx is placed at mapped headAnchor, then expires at 1200ms', async () => {
-  const h = setupView();
-  await h.commit({ state: { outfit: 'uniform', face: '01', fx: 'sweat' }, faceUrl: '/uniform/01.webp' });
-  const marks = h.fxLayer.children[0].children;
-  assert.equal(marks.length, 1);
-  assert.equal(marks[0].classList.contains('adv-fx-sweat'), true);
-  assert.equal(marks[0].style.left, `calc(${FRAMING.centerX} * var(--u))`);
-  assert.equal(marks[0].style.top, `calc(${FRAMING.headTopY} * var(--u))`);
-  await new Promise(r => setTimeout(r, 1250));
-  assert.equal(h.fxLayer.children[0].children.length, 0, 'FX should expire after 1200ms');
-  await h.commit({ state: { outfit: 'legacy', face: '01', fx: 'sweat' }, faceUrl: '/legacy/01.png', costume: h.model.costumes[2] });
-  assert.equal(h.fxLayer.children[0].children.length, 0, 'No fx when headAnchor is absent');
-});
-
-test('the preload caps', async () => {
-  const requested = [];
-  let concurrent = 0;
-  let maxObservedConcurrent = 0;
-  class FakePreloadImage {
-    constructor() { this.naturalWidth = 800; this.naturalHeight = 1600; }
-    removeAttribute() {}
-    set src(url) {
-      requested.push(url);
-      concurrent++;
-      maxObservedConcurrent = Math.max(maxObservedConcurrent, concurrent);
-      setTimeout(() => {
-        concurrent--;
-        if (typeof this.onload === 'function') this.onload();
-      }, 5);
-    }
-  }
-  const urls = Array.from({ length: 8 }, (_, i) => `/face/0${i + 1}.png`);
-  const results = await preload(urls, { maxConcurrent: 2, maxUrls: 6, ImageClass: FakePreloadImage });
-  assert.equal(results.length, 6, 'Should cap total URLs to 6');
-  assert.equal(requested.length, 6);
-  assert.ok(maxObservedConcurrent <= 2, `Concurrent requests was ${maxObservedConcurrent}, expected <= 2`);
-});
-
-test('staging and acting use separate transforms and fx follows the stage', async () => {
-  const h = setupView();
-  h.view.setStaging({ x: 1, depth: 2 });
-  await h.commit({ state: { outfit: 'uniform', face: '01', fx: 'heart' }, faceUrl: '/uniform/01.webp' }, { motion: 'nod' });
-  const staging = h.spriteLayer.children[0];
-  assert.match(staging.style.transform, /scale\(/);
-  assert.equal(h.fxLayer.children[0].style.transform, staging.style.transform);
-  assert.equal(h.motion.classList.contains('adv-motion-nod'), true);
-  h.view.setStaging({ x: 0, depth: 1 }, { instant: true });
-  assert.equal(staging.style.transition, 'none');
-  assert.equal(h.motion.classList.contains('adv-motion-nod'), true);
-  h.view.destroy();
-});
-
-async function show(harness, face, options) {
-  const result = harness.view.apply({ state: { outfit: 'uniform', face }, faceUrl: `/uniform/${face}.webp` }, options);
-  await Promise.race([result, harness.waitForRaf()]);
-  harness.flushRaf();
-  await result;
-  await microtasks();
-  return result;
+for (const flag of ['skipping', 'reducedMotion', 'suppressActing', 'hidden']) {
+  test(`${flag}: running motion and marks stop at once and the next line shows without them`, async () => {
+    const h = setup({ pack: wholeImagePack });
+    await h.commit(whole('a', { fx: 'heart' }), { motion: 'nod' });
+    h.doc.hidden = flag === 'hidden';
+    const still = () => assert.deepEqual([/adv-motion/.test(h.motion.className), h.marks().length], [false, 0]);
+    h.view.apply(whole('b'), { [flag]: true });
+    h.view.listen('你好？', { [flag]: true });
+    still();
+    h.clock.tick(3000);
+    h.view.apply(whole('c', { fx: 'sweat' }), { motion: 'bounce', [flag]: true });
+    await microtasks();
+    assert.equal(h.frames.size, flag === 'hidden' ? 0 : 1, 'a hidden page draws no frame to wait for');
+    await h.settle();
+    still();
+    const reduced = h.spriteLayer.classList.contains('adv-reduced-motion');
+    assert.deepEqual([h.painted()[0], reduced], ['c', flag === 'reducedMotion']);
+  });
 }
 
-test('a line or a closed LOG with the face already on stage leaves the stage untouched', async () => {
-  const h = setupView();
-  h.view.setModel(createTestModel());
-  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
-  const [faceA, faceB] = h.faceSlot.children;
-  await show(h, '01');
-  assert.equal(stageB.classList.contains('is-visible'), true);
-  await show(h, '01');
-  assert.equal(h.rafQueue.length, 0);
-  assert.equal(h.view.getActiveSlot(), 'B', 'no second copy is swapped in');
-  for (const el of [stageB, faceB]) {
-    assert.equal(el.classList.contains('is-visible'), true);
-    assert.equal(el.classList.contains('is-hidden'), false, 'the visible copy does not fade out');
-    assert.notEqual(el.style.opacity, '0');
+test('eyes blink every 2 to 6 s through the half frame, in stage and face window alike', async () => {
+  const h = setup();
+  await h.commit(layered('smile'));
+  const seen = [1999, 1, 60, 90, 60, 2000].map(ms => {
+    const face = h.tick(ms);
+    assert.deepEqual(h.painted(), Array(2).fill(`body ${face} hair`));
+    return face;
+  });
+  assert.deepEqual(seen, ['smile', 'half', 'closed', 'half', 'smile', 'half']);
+  const late = setup({ random: () => 0.9999 });
+  await late.commit(layered('shy', { blush: true }));
+  assert.deepEqual([5999, 1, 89, 1].map(late.tick), ['shy', 'shy_closed', 'shy_closed', 'shy']);
+  for (const face of ['sleepy', 'plain']) {
+    await h.commit(layered(face));
+    assert.deepEqual([h.tick(10000), h.clock.timers.size], [face, 0]);
   }
-  assert.equal(stageA.classList.contains('is-visible'), false, 'the other buffer does not fade in');
-
-  // LOG, config and the drawer suspend the line: the face window returns,
-  // the stage stays as it is.
-  h.view.suspend();
-  assert.equal(faceB.classList.contains('is-hidden'), true);
-  await show(h, '01');
-  assert.equal(h.view.getActiveSlot(), 'B');
-  assert.equal(faceB.classList.contains('is-visible'), true);
-  assert.equal(faceB.style.visibility, 'visible');
-  assert.equal(faceA.classList.contains('is-visible'), false);
-  assert.equal(stageB.classList.contains('is-visible'), true);
-  assert.equal(h.view.getLastCommitted().revision, h.view.getRevision());
 });
 
-test('a SKIP swap is immediate: neither buffer runs the opacity transition', async () => {
-  const h = setupView();
-  h.view.setModel(createTestModel());
-  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
-  const [faceA, faceB] = h.faceSlot.children;
-  const fades = fakeFades([stageA, stageB, faceA, faceB]);
-  await show(h, '01');
-  fades.finish();
-  await microtasks();
-  await show(h, '02', { skipping: true });
-  for (const el of [stageA, faceA]) {
-    assert.equal(el.classList.contains('is-visible'), true);
-    assert.equal(el.style.transition, 'none', 'the incoming copy appears at once');
+test('a blink ends at once for a new line, a hidden page or the settings, and starts again after', async () => {
+  const visibility = (h, hidden) => { h.doc.hidden = hidden; h.doc.dispatchEvent({ type: 'visibilitychange' }); };
+  const set = options => h => h.view.setAnimationOptions(options);
+  const load = h => { h.manual = true; h.view.apply(layered('shy')); };
+  const loaded = async (h, how) => { await microtasks(); h.decodes.forEach(how); await h.settle(); };
+  for (const [name, stop, resume] of [
+    ['hidden page', h => visibility(h, true), h => visibility(h, false)],
+    ['setting', set({ advBlink: false }), set({ advBlink: true })],
+    ['reduced motion', set({ reducedMotion: true }), set({ reducedMotion: false })],
+    ['new line', h => { load(h); set({ advBlink: true })(h); }, h => loaded(h, entry => entry.resolve())],
+    ['broken new line', load, h => loaded(h, entry => entry.reject(new Error('broken')))],
+  ]) {
+    const h = setup();
+    await h.commit(layered('smile'));
+    assert.equal(h.tick(2060), 'closed');
+    stop(h);
+    assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['smile', 0], name);
+    await resume(h);
+    assert.equal(h.clock.timers.size, 1, name);
+    assert.equal(h.tick(2000), name === 'new line' ? 'shy_closed' : 'half', name);
   }
-  for (const el of [stageB, faceB]) {
-    assert.equal(el.classList.contains('is-hidden'), true);
-    assert.equal(el.style.transition, 'none', 'the outgoing copy goes at once');
-  }
-  // The next ordinary line fades again.
-  await show(h, '01');
-  assert.equal(stageB.style.transition, '');
 });
 
-test('a new face fades in over the old one, which stays opaque until the fade ends', async () => {
-  const h = setupView();
-  h.view.setModel(createTestModel());
-  const [stageA, stageB] = h.spriteLayer.children[0].children[0].children;
-  const [faceA, faceB] = h.faceSlot.children;
-  const fades = fakeFades([stageA, stageB, faceA, faceB]);
-  await show(h, '01');
-  fades.finish();
-  await microtasks();
+test('the mouth follows the voice of the current line, ignores spikes, blinks along, and stops with it', async () => {
+  const h = setup();
+  await h.commit(layered('plain'));
+  const voice = { rms: 0.05, getRms() { return this.rms; } };
+  const old = h.view.startLipSync({ audioPlayer: voice });
+  assert.equal(h.tick(200), 'plain', 'this face has no mouth frames');
+  await h.commit(layered('smile'));
+  assert.equal(h.view.getVisibleFace(), 'mouth_open', 'the face came after its voice');
+  const say = (rms, times = 3, paused = false) => Array.from({ length: times }, () => {
+    Object.assign(voice, { rms, paused });
+    return h.tick(34);
+  });
+  assert.deepEqual(say(0.02), ['mouth_open', 'mouth_open', 'mouth_half']);
+  assert.deepEqual([...say(0.05, 1), ...say(0.02)], Array(4).fill('mouth_half'));
+  assert.deepEqual([0.001, 0.05].map(rms => say(rms).at(-1)), ['smile', 'mouth_open']);
+  assert.equal(say(0.05, 3, true).at(-1), 'smile', 'paused is silent');
+  voice.paused = false;
+  h.tick(2000 - h.clock.now() + 200);
+  assert.deepEqual([60, 90, 60].map(h.tick), ['closed_open', 'half', 'mouth_open']);
+  await h.commit(layered('shy'));
+  assert.equal(say(0.02).at(-1), 'shy_open', 'no half frame: open');
+  h.view.setAnimationOptions({ advBlink: false });
+  const next = { audioPlayer: { getRms: () => 0.05 } };
+  const current = h.view.startLipSync(next);
+  h.view.stopLipSync(old);
+  assert.equal(say(0).at(-1), 'shy_open', 'only the new line is heard');
+  for (const [key, on] of [['advLipSync', true], ['reducedMotion', false]]) {
+    h.view.setAnimationOptions({ [key]: !on });
+    assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['shy', 0], key);
+    h.view.setAnimationOptions({ [key]: on });
+    assert.equal(h.tick(120), 'shy_open', key);
+  }
+  h.view.stopLipSync(current);
+  assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['shy', 0]);
+  assert.equal(h.view.startLipSync({ ...next, characterVoice: false }), 0, 'the player own recording');
+});
 
-  await show(h, '02');
-  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-visible'), true);
-  for (const el of [stageB, faceB]) {
-    assert.equal(el.classList.contains('is-hidden'), false, 'the old face stays under the fade');
-    assert.equal(el.classList.contains('is-leaving'), true);
+test('the next faces are loaded ahead, two at a time', async () => {
+  const names = h => h.images.filter(image => image.src && !image.parentNode).map(image => image.src.slice(1));
+  const finish = async h => {
+    for (const image of h.images) {
+      image.onload?.();
+      await microtasks();
+    }
+    return names(h);
+  };
+  for (const [pack, input, ahead] of [[wholeImagePack, whole('d'), ['a', 'b']],
+    [layeredPack(), layered('smile'), ['shy', 'shy_closed', 'shy_open', 'sleepy']]]) {
+    const h = setup({ pack });
+    await h.commit(input);
+    assert.deepEqual((await finish(h)).sort(), ahead);
   }
-  fades.finish(stageA);
-  fades.finish(faceA);
-  await microtasks();
-  for (const el of [stageB, faceB]) {
-    assert.equal(el.classList.contains('is-hidden'), true, 'the old face goes once the new one is opaque');
-    assert.equal(el.classList.contains('is-leaving'), false);
-  }
+  const h = setup();
+  h.view.preloadState(layered('shy'));
+  assert.deepEqual(names(h), ['shy', 'hair']);
+  h.view.preloadState(whole('b'));
+  assert.deepEqual(await finish(h), ['shy', 'hair', 'shy_closed', 'shy_open', 'body', 'b']);
+});
 
-  // A line during a fade shows the fading face fully before reusing the old buffer.
-  await show(h, '01');
-  for (const el of [stageB, faceB]) assert.equal(el.classList.contains('is-visible'), true);
-  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-leaving'), true);
-  await show(h, '02');
-  for (const el of [stageA, faceA]) assert.equal(el.classList.contains('is-visible'), true);
-  for (const el of [stageB, faceB]) {
-    assert.equal(el.classList.contains('is-leaving'), true);
-    assert.equal(el.style.transition, 'none', 'the interrupted fade ends opaque at once');
-  }
-  fades.finish();
-  await microtasks();
-  assert.equal(stageB.classList.contains('is-hidden'), true);
+test('chat cards show the worn costume and load it again only when stale or forgotten', async () => {
+  let [now, calls, pack] = [100000, 0, { ...wholeImagePack, signed: '/a?exp=130' }];
+  const load = async () => { calls++; return pack ?? Promise.reject(new Error('offline')); };
+  const cache = createPortraitCache(load, () => now);
+  const card = (advOutfit, voiceProfileId = 7) => cache.avatar({ settings: { voiceProfileId, advOutfit } });
+  assert.deepEqual(await card('one'),
+    { rect: CALIBRATED.faceRect, layers: [{ file: '/a', width: 800, height: 1600 }] });
+  assert.deepEqual((await card('plain')).rect, { x: 80, y: 80, width: 640, height: 640 }, 'guessed from the size');
+  assert.deepEqual([await card('one', null), calls], [null, 1]);
+  [now, pack] = [120001, layeredPack()];
+  assert.deepEqual((await card()).layers.map(layer => layer.file), ['/body', '/smile', '/hair'], 'signature ran out');
+  cache.forget([7]);
+  pack = null;
+  await assert.rejects(card(), /offline/);
+  pack = wholeImagePack;
+  assert.deepEqual([Boolean(await card()), calls], [true, 4], 'loaded again after a failure');
+});
 
-  // Clearing the stage drops a fade in progress.
-  await show(h, '01');
-  h.view.clear();
-  for (const el of [stageA, stageB]) {
-    assert.equal(el.classList.contains('is-leaving'), false);
-    assert.equal(el.classList.contains('is-hidden'), true);
+test('a costume or place changes only while it is dark; a newer change or leaving drops the older', async () => {
+  const doc = fakeDocument();
+  const [stage, animations] = [doc.createElement('div'), []];
+  const animate = ([from, to]) => {
+    const animation = { step: `${from.opacity}>${to.opacity}` };
+    animation.finished = new Promise((finish, cancel) => { Object.assign(animation, { finish, cancel }); });
+    animations.push(animation);
+    return animation;
+  };
+  const curtain = createTravelCurtain(stage, doc);
+  const sprite = stage.appendChild(doc.createElement('div'));
+  for (const element of stage.children) element.animate = animate;
+  const costume = createSpriteTransition(sprite);
+  for (const [change, leave, dark, light] of [[curtain.travel, curtain.destroy, '0>1', '1>0'],
+    [costume.change, costume.destroy, '1>0', '0>1']]) {
+    const swaps = [];
+    animations.length = 0;
+    for (const name of ['old', 'new']) change(() => swaps.push(name));
+    assert.deepEqual([animations.map(animation => animation.step), swaps], [[dark, dark], []]);
+    animations.forEach(animation => animation.finish());
+    await microtasks();
+    assert.deepEqual([animations.at(-1).step, swaps], [light, ['new']]);
+    animations.at(-1).finish();
+    await microtasks();
+    change(() => swaps.push('late'));
+    leave();
+    await microtasks();
+    assert.deepEqual(swaps, ['new']);
   }
+  assert.deepEqual(stage.children, [sprite], 'no curtain is left');
+  const swaps = [];
+  await createSpriteTransition(sprite, { reducedMotion: () => true }).change(() => swaps.push('at once'));
+  doc.hidden = true;
+  assert.deepEqual([swaps.length, curtain.usable], [1, false], 'at once without motion or on a hidden page');
+});
+
+test('the edges of a picture with its own background are softened, those of a cut-out never', () => {
+  let reads = 0;
+  const canvas = alpha => ({ createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: (_x, _y, w, h) => {
+    reads += 1;
+    return { data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => alpha((i >> 2) % w, Math.floor((i >> 2) / w), w)) };
+  } }) }) });
+  const card = canvas(() => 255);
+  for (let i = 0; i < 2; i++) assert.match(edgeStyle({}, 'card.png', card).maskImage, /linear-gradient/);
+  assert.equal(reads, 1, 'read once');
+  for (const [url, doc] of [
+    ['cutout.png', canvas((x, y, w) => (y > 4 && x > 3 && x < w - 3 ? 255 : 0))], ['top.png', canvas((x, y) => (y > 0 ? 255 : 0))],
+    ['far.png', { createElement: () => ({ getContext() { throw new Error('tainted'); } }) }], ['none.png', { createElement: () => ({}) }],
+  ]) assert.deepEqual(edgeStyle({}, url, doc), { maskImage: '', maskComposite: '' }, url);
 });
