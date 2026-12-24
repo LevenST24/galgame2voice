@@ -14,6 +14,7 @@ import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_searc
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
 import { createReplyIdeas } from './reply_ideas.js'; import { createGuestVisit, speakerOf } from './guest_visit.js';
+import { createStageGuest } from './stage_guest.js';
 import { createTimeSkip } from './time_skip.js'; import { createPlayerActions } from './player_actions.js';
 import { createStageRedo } from './stage_redo.js';
 import { createStoryOpening } from './story_opening.js';
@@ -154,16 +155,17 @@ export function mountAdv(dom, deps) {
     save: advGuest => deps.saveSettings?.({ advGuest }, { confirm: true }), focusInput: () => textbox.inputElement?.focus(), send: text => { if (canSendNow()) controller.send(text); } });
   const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
   const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face'), onSkip: timeSkip.ask, isFree: () => !demoMode && player.state === 'input' && !player.hidden && !historyPreviewPages && !stage.stage.classList.contains('is-home') && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.() });
+  const spriteDeps = { documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image, now: () => clock.now(), clock, raf, cancelRaf, random: deps.random };
   const sprite = createSpriteView({
-    spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
-    documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,
-    now: () => clock.now(), clock, raf, cancelRaf, random: deps.random,
+    ...spriteDeps, spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     onStatus: () => {
       if (destroyed) return;
       status.hidden = false; status.textContent = ART_DECODE_NOTICE;
       if (!refreshAttempted) { refreshAttempted = true; loadPortrait(true); }
     },
   });
+  const stageGuest = createStageGuest({ layer: stage.sprite, host: sprite, view: spriteDeps, loadPortrait: deps.loadPortrait,
+    isNarrow: () => Boolean(matchMedia('(orientation: portrait)')?.matches), onChange: () => sprite.setStaging(stageGuest.beside(staging.current()), { instant: reducedMotion }) });
   const voice = {
     supportsStartNotification: audio.supportsStartNotification === true,
     /**
@@ -181,17 +183,17 @@ export function mountAdv(dom, deps) {
         onStart?.();
       };
       textbox.setVoice({ active: true });
-      const lipSync = by ? null : sprite.startLipSync({ audioPlayer: audio, characterVoice: true });
+      const speaker = stageGuest.mouth(by), lipSync = speaker?.startLipSync({ audioPlayer: audio, characterVoice: true });
       let result;
       // playLine resumes a suspended context itself and gives up after a bounded wait.
       try { result = await audio.playLine(index, chunks, { msgId: key, onStart: handleStart }); }
       catch { result = 'failed'; }
       if (!destroyed && key === turnId && sequence === voiceSequence) textbox.setVoice({ active: false });
       // A later line may own the mouth by now; this line's token cannot stop it.
-      if (lipSync !== null) sprite.stopLipSync(lipSync);
+      speaker?.stopLipSync(lipSync);
       return result;
     },
-    stop(options) { ++voiceSequence; audio.stopLine(destroyed ? { fadeMs: 0 } : options); textbox.setVoice({ active: false }); sprite.stopLipSync(); },
+    stop(options) { ++voiceSequence; audio.stopLine(destroyed ? { fadeMs: 0 } : options); textbox.setVoice({ active: false }); sprite.stopLipSync(); stageGuest.stopLipSync(); },
     progress: () => audio.lineProgress?.() ?? null,
     prefetchAudio: (url, options) => audio.prefetchAudio?.(url, options),
     cancelPrefetch: () => audio.cancelPrefetch?.(),
@@ -216,10 +218,11 @@ export function mountAdv(dom, deps) {
       if (line.act?.aside) { // 旁白: nobody speaks, and the character stays as they are
         textbox.setSpeaker({ name: '', mode: 'narration' }); textbox.activate(line, options); preloadNextLine(); return;
       }
+      stageGuest.show(line, { reducedMotion, skipping: player.skip });
       if (line.act?.by) { // 「请人来」: the guest speaks, and the character listens as they are
         textbox.setSpeaker({ name: line.act.by, mode: 'character' }); textbox.activate(line, options); preloadNextLine(); return;
       }
-      sprite.setStaging(staging.next({ move: line.act?.move, emotion: line.emotion }), { instant: reducedMotion || player.skip });
+      sprite.setStaging(stageGuest.beside(staging.next({ move: line.act?.move, emotion: line.emotion })), { instant: reducedMotion || player.skip });
       textbox.setSpeaker({ name: deps.getCharacter?.()?.name || '角色', mode: 'character' });
       textbox.activate(line, options);
       paint(line, options)?.then(() => { if (!destroyed) preloadNextLine(); });
@@ -239,7 +242,7 @@ export function mountAdv(dom, deps) {
         });
         return;
       }
-      textbox.enterInput(options); sprite.suspend();
+      textbox.enterInput(options); sprite.suspend(); stageGuest.show(null);
       choiceOverlay.flush(!demoMode && !textbox.draft.trim()); replyIdeas.offer();
     },
     logOnly(line) {
@@ -969,7 +972,8 @@ export function mountAdv(dom, deps) {
     }
     sessionId = session?.id; characterKey = character?.id; boundProfileId = nextSettings.voiceProfileId; outfit = settings.advOutfit;
     player.setSettings(playerSettings());
-    sprite.setAnimationOptions(animationOptions(shown()));
+    sprite.setAnimationOptions(animationOptions(shown())); stageGuest.setAnimationOptions(animationOptions(shown()));
+    stageGuest.set(demoMode ? null : guestVisit.here(), { instant: switched });
     // Another session's artwork must not outlive a failed load of this session's.
     restoreStoryScene();
     bgController?.syncBackground({ keepOnError: !switched });
@@ -1000,7 +1004,7 @@ export function mountAdv(dom, deps) {
       }
       const swap = () => {
         // Moved only once the old art has faded: an instant move first would snap it across the stage.
-        sprite.setStaging(staging.current(), { instant: true });
+        sprite.setStaging(stageGuest.beside(staging.current()), { instant: true });
         model = null; modelRevision = 0; resolved = null; sprite.setModel(null); refreshAttempted = false;
         return loadPortrait();
       };
@@ -1287,6 +1291,7 @@ export function mountAdv(dom, deps) {
   }));
   if (deps.subscribe) disposers.push(deps.subscribe(update));
   listen(deps.viewport || globalThis.window, 'resize', handleViewportResize);
+  listen(deps.viewport || globalThis.window, 'resize', stageGuest.light);
   bgController.loadBackgrounds();
   update();
   turnTelemetry.syncTelemetryPerfSummary();
@@ -1353,7 +1358,7 @@ export function mountAdv(dom, deps) {
       if (refreshTimer !== null) clock.clearTimeout(refreshTimer);
       drafts.clear();
       shortcuts.destroy(); player.reset(); audio.stopLine({ fadeMs: 0 });
-      sprite.destroy(); quickMenu.destroy(); textbox.destroy(); stage.destroy();
+      stageGuest.destroy(); sprite.destroy(); quickMenu.destroy(); textbox.destroy(); stage.destroy();
     },
   };
 }
