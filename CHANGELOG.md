@@ -6,6 +6,8 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.25.0] - 2026-12-24
+
 ### Changed
 - 「背景」面板分成「画面」和「声音」两页，打开就能看到背景图片，手机上不用先往下翻（`#1875`）。
 
@@ -1061,7 +1063,8 @@ All notable changes to galgame2voice are documented here. The format follows
 - 修复聊天输入框超过 4000 字发送时清空草稿且报错失真，以及打开设置中心时未立即停止首页正在播放的试听语音的问题。
 - 修复在输入框使用中文/日文输入法组字时按 Esc 取消候选词会直接关闭弹窗，以及在背景选择对话框按 Tab 或 Shift+Tab 时焦点跳出对话框的问题。
 
-[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.24.0...HEAD
+[Unreleased]: https://github.com/LevenST24/galgame2voice/compare/v3.25.0...HEAD
+[3.25.0]: https://github.com/LevenST24/galgame2voice/compare/v3.24.0...v3.25.0
 [3.24.0]: https://github.com/LevenST24/galgame2voice/compare/v3.23.0...v3.24.0
 [3.23.0]: https://github.com/LevenST24/galgame2voice/compare/v3.22.0...v3.23.0
 [3.22.0]: https://github.com/LevenST24/galgame2voice/compare/v3.21.0...v3.22.0
