@@ -284,7 +284,7 @@ test('every shortcut does its own thing on the stage', () => {
     [key('a'), 'toggle_auto'], [key('A'), 'toggle_auto'], [key('F6'), 'toggle_auto'],
     [key('f'), 'toggle_skip'], [key('F7'), 'toggle_skip'],
     [key('r'), 'log'], [key('F5'), 'log'], [key('F5'), null, { stageFocused: false }],
-    [key('h'), 'toggle_hide'], [key('t'), 'input'], [key('F8'), 'settings'], [key('F9'), 'replay_voice'],
+    [key('h'), 'toggle_hide'], [key('s'), 'save_moment'], [key('l'), 'saves'], [key('t'), 'input'], [key('F8'), 'settings'], [key('F9'), 'replay_voice'],
     [key('x'), 'swap_languages'], [key('x'), null, { subtitleNone: true }],
     [key('Enter'), 'advance'], [key(' '), 'advance'], [click, 'advance'], [rightClick, 'toggle_hide'],
     [key('k', { ctrlKey: true }), 'new_session'], [key('K', { metaKey: true }), 'new_session'],

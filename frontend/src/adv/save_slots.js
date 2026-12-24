@@ -26,6 +26,31 @@ export function stageThumbnail(stage) {
   } catch { return ''; }
 }
 
+const BUSY = '角色还在回答，等说完再存。';
+
+/** @param {any} session @param {string} picture @param {typeof requestJson} [request] */
+const store = (session, picture, request = requestJson) => request(ADDRESS, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ session_id: String(session?.id || ''), picture }),
+});
+
+let storing = false;
+/**
+ * 「存档」 on the stage itself: one press, and the story goes on.
+ * @param {{ stage: any, session: any, busy: boolean, onToast: (message: string, kind?: string) => void, request?: typeof requestJson }} options
+ */
+export async function saveMoment({ stage, session, busy, onToast, request }) {
+  if (storing) return;
+  if (busy) { onToast(BUSY, 'info'); return; }
+  storing = true;
+  try {
+    await store(session, stageThumbnail(stage), request);
+    onToast('存好了，在「记录」的「存档」里可以读档', 'success');
+  } catch (error) {
+    onToast(`没有存好：${/** @type {Error} */ (error).message}`, 'error');
+  } finally { storing = false; }
+}
+
 /**
  * @param {{
  *   doc: any, listEl: any, countEl: any, getSession: () => any, isBusy: () => boolean,
@@ -81,13 +106,10 @@ export function createSavesView({
 
   async function save() {
     if (saving) return;
-    if (isBusy()) { problem = '角色还在回答，等说完再存。'; render(); return; }
+    if (isBusy()) { problem = BUSY; render(); return; }
     saving = true;
     render();
-    await change('没有存好', () => request(ADDRESS, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: String(getSession()?.id || ''), picture: takePicture() }),
-    }));
+    await change('没有存好', () => store(getSession(), takePicture(), request));
     saving = false;
     render();
   }

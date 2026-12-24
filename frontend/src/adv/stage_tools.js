@@ -1,5 +1,5 @@
 // @ts-check
-/** stage_tools.js - The row of words at the stage's top left: 会话, 输入, 语音, 停止, 留影, 首页, 全屏. */
+/** stage_tools.js - The row of words at the stage's top left: 会话, 输入, 语音, 停止, 存档, 留影, 首页, 全屏. */
 import { createFullScreenButton } from './full_screen.js';
 import { buildDemoTools } from './shiori_chat.js';
 import { takeStagePhoto } from './stage_photo.js';
@@ -25,6 +25,7 @@ export function createStageTools({ doc, stage, action, demoMode, home = false, l
       ['输入', 'input', '输入', '打字说话 (T)'],
       ['语音开关', 'voice_mode', '语音开关', ''],
       ['停止', 'stop', '停止', ''],
+      ['存档', 'save_moment', '存档，存下现在这一刻', '存下现在这一刻 (S)'],
     ];
   for (const [label, name, ariaLabel, title] of toolDefs) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = label;
