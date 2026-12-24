@@ -154,7 +154,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   }
   .adv-stage .adv-sprite-staging { transform: none !important; }
   .adv-app-tools { top: 6px; left: 6px; }
-  .adv-app-tools button { padding: 8px 10px; font-size: 14px; }
+  .adv-app-tools button { padding: 8px 7px; font-size: 14px; }
   .adv-stage-notice { top: 48px; max-width: calc(100% - 16px); }
   .adv-choices { bottom: 212px; width: calc(100% - 32px); gap: 8px; }
   .adv-choice-btn { padding: 11px 16px; border-radius: 12px; font-size: 15px; }

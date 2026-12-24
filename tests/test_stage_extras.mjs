@@ -7,6 +7,7 @@ import { createFullScreenButton } from '../frontend/src/adv/full_screen.js';
 import { createHandsFree, getHandsFree, setHandsFree, SILENCE_NOTICE } from '../frontend/src/adv/hands_free.js';
 import { createKeyboardFit } from '../frontend/src/adv/keyboard_fit.js';
 import { createPicturePick } from '../frontend/src/adv/picture_pick.js';
+import { coverCrop, paintGradients, takeStagePhoto } from '../frontend/src/adv/stage_photo.js';
 import { createTabTitle } from '../frontend/src/adv/tab_title.js';
 import { createThinkingTip } from '../frontend/src/adv/thinking_tip.js';
 import { createVoiceVolume } from '../frontend/src/adv/voice_volume.js';
@@ -331,4 +332,36 @@ test('the home page lists chats newest first with the last words said, and conti
   assert.deepEqual([actions.continueLatest(), actions.startNewWith({ ...settings, extra: 1 })], ['s2', settings]);
   sessions.length = 0;
   assert.equal(actions.continueLatest(), 'new');
+});
+
+test('a stage photo is cut and shaded as the browser shows the stage', () => {
+  assert.deepEqual(coverCrop({ naturalWidth: 2000, naturalHeight: 1000 }, { width: 500, height: 500 }), [500, 0, 1000, 1000]);
+  const drawn = [], gradient = kind => (...at) => ({ addColorStop: (...stop) => drawn.push([kind, at.map(Math.round), ...stop]) });
+  paintGradients({ createLinearGradient: gradient('line'), createRadialGradient: gradient('circle'), fillRect() {} },
+    'radial-gradient(circle at 75% 20%, rgba(1, 2, 3, 0.5) 0px, rgba(1, 2, 3, 0) 34%), linear-gradient(rgb(4, 5, 6), rgb(7, 8, 9))',
+    { x: 0, y: 10, width: 400, height: 500 });
+  assert.deepEqual(drawn, [
+    ['line', [0, 10, 0, 510], 0, 'rgb(4, 5, 6)'], ['line', [0, 10, 0, 510], 1, 'rgb(7, 8, 9)'],
+    ['circle', [300, 110, 0, 300, 110, 500], 0, 'rgba(1, 2, 3, 0.5)'], ['circle', [300, 110, 0, 300, 110, 500], 0.34, 'rgba(1, 2, 3, 0)'],
+  ]);
+});
+
+test('a stage photo is saved under the line said, shared on an iPhone, and a failure is told', async () => {
+  const doc = fakeDocument(), stage = doc.body.appendChild(doc.createElement('div')), toasts = [], shared = [], saved = [];
+  for (const [name, text] of [['adv-speech-view', ''], ['adv-name-text', '菲莉'], ['adv-primary-text', '「早上好？」']]) {
+    Object.assign(stage.appendChild(doc.createElement('div')), { className: name, textContent: text });
+  }
+  const view = { navigator: { userAgent: 'Windows' }, setTimeout() {}, File: class { constructor(parts, name) { this.name = name; } },
+    URL: { createObjectURL: () => 'blob:1', revokeObjectURL() {} } };
+  doc.defaultView = view;
+  const create = doc.createElement.bind(doc);
+  doc.createElement = tag => { const el = create(tag); if (tag === 'a') el.click = () => saved.push(el.download); return el; };
+  const take = (blob = {}) => takeStagePhoto(stage, { onToast: text => toasts.push(text), draw: () => ({ toBlob: done => done(blob) }) });
+  await take();
+  view.navigator = { userAgent: 'iPhone', canShare: () => true, share: async ({ files }) => { shared.push(files[0].name); } };
+  await take();
+  view.navigator.share = async () => { throw Object.assign(new Error(), { name: 'AbortError' }); };
+  await take(); await take(null);
+  assert.deepEqual([saved, shared], [['菲莉 早上好？.png'], ['菲莉 早上好？.png']]);
+  assert.deepEqual(toasts, ['这一幕已存成图片', '这一幕没有存成图片，请再试一次'], 'closing the share sheet is no failure');
 });
