@@ -59,6 +59,10 @@ STAGE_CUE_ACTION_PATTERN = re.compile(
 _RE_JA_SCENE_LABEL = re.compile(
     r'(?:心の中で|内心|独白|モノローグ|回想|場面転換|翌朝|翌日|数分後|数時間後|数日後|電話越しに)$'
 )
+# A bracket that only says when or where the scene is: （夕方） （放課後の教室） （屋上） （傍晚）.
+_SCENE_TIME = "早朝|昼休み|昼下がり|夕方|夕暮れ|夕暮れ時|深夜|真夜中|放課後|清晨|午休|傍晚|放学后"
+_SCENE_PLACE = "教室|屋上|廊下|図書室|保健室|部室|校門前|駅前"
+_RE_SCENE_TIME_OR_PLACE = re.compile(rf"(?:{_SCENE_TIME})|(?:(?:{_SCENE_TIME})の)?(?:{_SCENE_PLACE})")
 
 # （頬を赤らめて） （そっと手を握る） （耳元で囁く） （恥ずかしそうに目を伏せて）: a body part, a
 # manner word or a mimetic one like くるっと, or a step like 駆け寄, then a verb that ends the bracket.
@@ -365,6 +369,9 @@ def is_spoken_dialogue_inside_brackets(content: str, *, is_asterisk: bool = Fals
     if not _RE_SENTENCE_END_PUNCT.search(c) and (STAGE_CUE_ACTION_PATTERN.search(c) or STAGE_CUE_ACTION_PATTERN.search(c_bare)) and (
         len(c_bare) < 20 and (STAGE_CUE_MODIFIERS_PATTERN.search(c_bare) or "心の声" in c_bare or len(c_bare) <= 8)
     ):
+        return False
+
+    if not is_asterisk and not _RE_TERMINAL_PUNCT_CHECK.search(c) and _RE_SCENE_TIME_OR_PLACE.fullmatch(c_bare):
         return False
 
     if (
