@@ -256,7 +256,7 @@ async def test_keys_saved_by_old_versions_are_encrypted_again_or_left_alone(mast
     for stored in (old, "test-api-key"):
         value = await upgraded(stored)
         assert value not in (old, "test-api-key") and crypto.decrypt_secret(value) == "test-api-key"
-    damaged = "enc:" + base64.b64encode(payload[:-1] + b"?").decode()
+    damaged = "enc:" + base64.b64encode(payload[:-1] + bytes([payload[-1] ^ 1])).decode()
     assert await upgraded(damaged) == damaged
 
 
