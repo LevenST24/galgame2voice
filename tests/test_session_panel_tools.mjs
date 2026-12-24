@@ -203,7 +203,7 @@ test('新建角色 checks every step, sends all files and starts using the new c
     assert.equal(step(), before);
     assert.match(textOf(root), message);
   };
-  await blocked(/请填写角色名.*角色名（必填）.*角色 ID.*作品 ID.*角色简介.*人设文字（必填）/s);
+  await blocked(/请填写角色名.*角色名（必填）.*角色 ID.*人设文字（必填）.*作品 ID.*角色简介/s);
   for (const [values, message] of [
     [{ name: ' 星野凛 ', characterId: 'a/b' }, /角色 ID 包含非法字符/],
     [{ characterId: 'rin', work: 'bad work!' }, /作品 ID 只能包含/], [{ work: 'demo', description: '简介' }, /请填写人设文字/],

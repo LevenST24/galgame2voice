@@ -32,7 +32,7 @@ async function openHome(t, { status = READY, active = 'a', now = () => NOW, hook
   h.actions = { listSessions: () => sessions, getActiveId: () => active, listCharacters: () => h.characters,
     getBackgrounds: () => h.backgrounds, getStatus: async () => { calls.push(['status']); return h.status; },
     loadSession: log('load'), startNew: log('new'), startNewWith: log('newWith'), openSettings: log('settings'),
-    openCharacters: log('characters'), stopExcerpt: log('stop'), chatWithShiori: log('shiori'),
+    openCharacters: log('characters'), makeCharacter: log('make'), stopExcerpt: log('stop'), chatWithShiori: log('shiori'),
     previewSession: async id => { calls.push(['preview', id]); active = id; },
     voiceEnabled: () => h.voice, setVoiceEnabled: on => { h.voice = on; calls.push(['voice', on]); },
     playExcerpt: e => new Promise(done => { h.finish = done; calls.push(['play', e.messageId, e.line.index]); }),
@@ -249,9 +249,11 @@ test('first use walks through model, voice and character, and text only can be u
   assert.deepEqual([h.last(), done(), h.text('.home-text-only')], [['voice', true], '110', '']);
   h.characters = []; await h.poll();
   assert.equal(h.text('.home-step-button'), '去设置|去设置|去导入');
+  h.click('.home-make-character');
+  assert.deepEqual(h.last(), ['make']);
   h.sessions[0].settings.voiceProfileId = 9;
   h.characters = [{ id: 7, name: '甲' }]; await h.poll();
-  assert.equal(done(), '110', 'a character id left from an earlier install is not a choice');
+  assert.deepEqual([done(), h.q('.home-make-character')], ['110', null], 'an id left from an earlier install is not a choice');
   h.sessions[0].settings.voiceProfileId = 7; await h.poll();
   assert.deepEqual([h.text('.home-first-title'), h.text('.home-continue')], ['', '开始聊天']);
 });

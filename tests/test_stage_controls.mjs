@@ -43,7 +43,7 @@ test('the buttons on stage do what they say and leave the line where it is', t =
   assert.deepEqual([...shown(), h.doc.activeElement], ['语音：关', 'false', h.stage]);
   for (const isBuiltin of [true, false]) {
     h.switchCharacter({ id: 1, name: '夏目', textOnly: true, isBuiltin });
-    assert.deepEqual([voice.textContent, voice.disabled], [isBuiltin ? '内置 · 文字角色' : '文字角色（未配置权重）', true]);
+    assert.deepEqual([voice.textContent, voice.disabled], [isBuiltin ? '内置 · 文字角色' : '文字角色', true]);
   }
   const center = setupStage(t, { deps: { onOpenSettings: () => { homes++; } } });
   center.app.action('log'); center.app.action('settings');

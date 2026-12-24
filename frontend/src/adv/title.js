@@ -377,7 +377,7 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     const done = [chatOK(), status.engine?.state === 'ready' || isTextOnly(), chosen];
     const labels = ['连接对话模型', '连接语音引擎（可选）', '选一个角色（可选）'];
     const descriptions = ['让她能用文字回答你', '让她用声音念出日语台词，之后再配也行',
-      installed ? '从已安装的角色里挑一位，之后再选也行' : '还没有角色也能先和澄川 栞聊，之后再导入角色包或新建音色'];
+      installed ? '从已安装的角色里挑一位，之后再选也行' : '还没有角色也能先和澄川 栞聊，之后再加'];
     const stepsWrap = el('div', 'home-steps');
     labels.forEach((label, i) => {
       const row = el('div', `home-step${done[i] ? ' is-done' : ''}`);
@@ -394,6 +394,8 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
           actions.setVoiceEnabled?.(!next);
           renderStatus(); renderPane(true);
         }));
+      if (i === 2 && !installed && actions.makeCharacter) row.appendChild(
+        btn('home-link home-make-character', '自己做一个', () => { stopListen(); actions.makeCharacter(); }));
       row.appendChild(btn(`home-step-button${done[i] ? '' : ' home-step-pending'}`, i === 2 ? (installed ? '选择' : '去导入') : '去设置', () => {
         stopListen();
         if (i === 2) actions.openCharacters?.(); else actions.openSettings?.(i === 0 ? 'models' : voiceSettingsTab());

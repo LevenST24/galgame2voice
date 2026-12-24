@@ -103,7 +103,7 @@ export function syncVoiceModeButton(button, { voiceOn, textOnly, isBuiltin = tru
       button.setAttribute('aria-label', '内置文字角色，无语音');
       button.title = '内置文字角色不包含语音';
     } else {
-      button.textContent = '文字角色（未配置权重）';
+      button.textContent = '文字角色';
       button.setAttribute('aria-label', '文字角色，未配置语音权重');
       button.title = '该角色包未配置 GPT/SoVITS 语音权重，目前作为文字角色使用';
     }
