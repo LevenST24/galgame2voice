@@ -244,7 +244,7 @@ export function createSavedLinesView({ doc, listEl, countEl, saved, getSettings,
     countEl.hidden = lines.length === 0;
     countEl.textContent = wanted ? `匹配 ${found.length} / ${lines.length}` : `共 ${lines.length} 句`;
     if (found.length) listEl.replaceChildren(...found.map(line => entry(line, query)));
-    else notice(lines.length ? '收藏里没有找到' : saved.waiting ? '刚收藏的那句，等角色把话说完就会出现在这里' : '还没有收藏。在「全部」里点台词旁边的 ☆，台词和语音就会一直留在这里');
+    else notice(lines.length ? '收藏里没有找到' : saved.waiting ? '刚收藏的那句，等角色把话说完就会出现在这里' : '还没有收藏。在「对话记录」里点台词旁边的 ☆，台词和语音就会一直留在这里');
   }
 
   const view = {

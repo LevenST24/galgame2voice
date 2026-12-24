@@ -211,6 +211,8 @@ export function bindRegenerateControl({
     const canRetake = !needsRepair && !textOnlyChar && !isExplicitEmpty && Boolean(voice)
       && status === 'ready' && !replayBtn.disabled;
     regenerateBtn.hidden = !deps.regenerateLineAudio || (!generating && !needsRepair && !canRetake);
+    // 「取消生成」 stays where it was pressed, and in sight after a redraw.
+    if (!generating || !regenerateBtn.parentNode) regenerateBtn._place?.(canRetake && !generating);
     regenerateBtn.textContent = generating ? '取消生成' : canRetake ? '重念' : voice ? '用当前音色重新生成' : '选择音色';
     regenerateBtn.title = generating ? '取消本次语音生成' : canRetake ? `让「${voice.name}」把这一句重新念一遍，换掉现在的语音`
       : voice ? `使用「${voice.name}」重新生成这一句` : '先为当前会话选择音色';
@@ -282,6 +284,38 @@ export function bindRegenerateControl({
   };
 
   return { lineKey, refreshRepairButton };
+}
+
+/**
+ * Puts a line's buttons beside its speaker: `main` in sight, the ones seldom needed behind 「更多」.
+ * @param {any} container
+ * @param {any} regenerateBtn in sight when the line needs a voice, behind 「更多」 when it is just 「重念」
+ * @param {{ main: any[], extra: any[], doc: any }} buttons
+ */
+function arrangeControls(container, regenerateBtn, { main, extra, doc }) {
+  const group = doc.createElement('span');
+  const toggle = doc.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'adv-log-line-more';
+  let open = false;
+  const sync = () => {
+    const several = group.children.length > 1;
+    toggle.hidden = !several;
+    group.hidden = several && !open;
+    group.style.display = group.hidden ? 'none' : 'contents';
+    toggle.textContent = open ? '收起' : '更多';
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); open = !open; sync(); };
+  main.forEach(button => button && container.appendChild(button));
+  extra.forEach(button => button && group.appendChild(button));
+  container.append(group, toggle);
+  /** @param {boolean} aside */
+  regenerateBtn._place = aside => {
+    if (aside) group.appendChild(regenerateBtn); else container.insertBefore(regenerateBtn, group);
+    sync();
+  };
+  sync();
 }
 
 /**
@@ -672,17 +706,10 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   const editBtn = createLineEditButton(msg, line, primaryEl, ctx);
 
   header.appendChild(speakerEl);
-  if (!aside) rightControls.appendChild(favBtn);
-  if (editBtn) rightControls.appendChild(editBtn);
-  if (redoBtn) rightControls.appendChild(redoBtn);
-  if (wishBtn) rightControls.appendChild(wishBtn);
-  if (swapBtn) rightControls.appendChild(swapBtn);
-  if (forkBtn) rightControls.appendChild(forkBtn);
-  if (recallBtn) rightControls.appendChild(recallBtn);
-  if (hasVoice) {
-    rightControls.appendChild(replayBtn);
-    rightControls.appendChild(regenerateBtn);
-  }
+  arrangeControls(rightControls, regenerateBtn, {
+    doc, main: [aside ? null : favBtn, hasVoice ? replayBtn : null, redoBtn, swapBtn], extra: [editBtn, wishBtn, forkBtn, recallBtn],
+  });
+  if (hasVoice) refreshRepairButton(storedMessages);
   header.appendChild(rightControls);
 
   primaryEl.className = 'adv-log-primary';
@@ -894,15 +921,11 @@ export function renderAssistantLegacyEntry(msg, settings, storedMessages, ctx) {
   const wishBtn = createRedoWishButton(msg, textWrap, ctx);
 
   header.appendChild(speakerEl);
-  rightControls.appendChild(favBtn);
-  if (redoBtn) rightControls.appendChild(redoBtn);
-  if (wishBtn) rightControls.appendChild(wishBtn);
-  if (swapBtn) rightControls.appendChild(swapBtn);
-  if (forkBtn) rightControls.appendChild(forkBtn);
-  if (recallBtn) rightControls.appendChild(recallBtn);
+  arrangeControls(rightControls, regenerateBtn, {
+    doc, main: [favBtn, hasVoice ? replayBtn : null, redoBtn, swapBtn], extra: [wishBtn, forkBtn, recallBtn],
+  });
   if (hasVoice) {
-    rightControls.appendChild(replayBtn);
-    rightControls.appendChild(regenerateBtn);
+    refreshRepairButton(storedMessages);
   }
   header.appendChild(rightControls);
 

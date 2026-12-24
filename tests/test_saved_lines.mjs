@@ -105,12 +105,16 @@ test('已收藏 lists the starred lines of every chat, plays them and opens thei
 test('the other filters come back to this chat from 已收藏, and a new star shows there', async t => {
   const h = open(t, server());
   for (const [name, shown, pressed] of [['voiced', [], ['voiced']], ['assistant', ['这段聊天的话'], ['assistant']],
-    ['global', [], ['all', 'global']], ['all', ['这段聊天的话'], ['all']]]) {
+    ['all', ['这段聊天的话'], ['all']]]) {
     await h.go('favorites');
     assert.match(h.empty(), /还没有收藏/);
     h.tab(name);
     assert.deepEqual([h.texts(), h.pressed()], [shown, pressed]);
   }
+  await h.go('favorites');
+  assert.deepEqual([h.one('.adv-log-title').getAttribute('aria-pressed'), h.one('[data-log-filter="voiced"]').hidden], ['false', true]);
+  h.one('.adv-log-title').click();
+  assert.deepEqual([h.texts(), h.pressed(), h.one('[data-log-filter="voiced"]').hidden], [['这段聊天的话'], ['all'], false]);
   const star = h.one('.adv-log-fav');
   star.click();
   assert.deepEqual([star.textContent, star.title], ['★', '取消收藏']);

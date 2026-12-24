@@ -26,6 +26,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const LINE_SCROLL_PX = 40;
 /** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves' | 'album', string]>} */
 const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记'], ['saves', '存档'], ['album', '相册']];
+const TABS = new Set(['favorites', 'diary', 'saves', 'album']);
 
 export function createBacklog(container, deps = {}) {
   const doc = container?.ownerDocument || globalThis.document;
@@ -40,9 +41,14 @@ export function createBacklog(container, deps = {}) {
   const headerEl = doc.createElement('div');
   headerEl.className = 'adv-log-header';
 
-  const titleEl = doc.createElement('span');
-  titleEl.className = 'adv-log-title';
-  titleEl.textContent = '对话记录';
+  // What the LOG shows; the search and the filters below belong to the page on show.
+  const tabsEl = doc.createElement('div');
+  tabsEl.className = 'adv-log-tabs';
+  const chatTab = doc.createElement('button');
+  chatTab.type = 'button';
+  chatTab.className = 'adv-log-title';
+  chatTab.textContent = '对话记录';
+  tabsEl.appendChild(chatTab);
 
   const closeBtn = doc.createElement('button');
   closeBtn.type = 'button';
@@ -50,7 +56,7 @@ export function createBacklog(container, deps = {}) {
   closeBtn.textContent = '关闭';
   closeBtn.setAttribute('aria-label', '关闭对话记录');
 
-  headerEl.appendChild(titleEl);
+  headerEl.appendChild(tabsEl);
   headerEl.appendChild(closeBtn);
 
   // Search & filter bar
@@ -72,7 +78,7 @@ export function createBacklog(container, deps = {}) {
     button.setAttribute('data-log-filter', value);
     button.textContent = label;
     button.setAttribute('aria-pressed', String(value === 'all'));
-    toolsEl.appendChild(button);
+    (TABS.has(value) ? tabsEl : toolsEl).appendChild(button);
     return button;
   });
 
@@ -226,6 +232,12 @@ export function createBacklog(container, deps = {}) {
       button.setAttribute('aria-pressed', String(button.dataset.logFilter === logFilter));
     }
     globalBtn.setAttribute('aria-pressed', String(globalMode && !onPage()));
+    const chatShown = !TABS.has(logFilter);
+    chatTab.setAttribute('aria-pressed', String(chatShown));
+    const what = chatShown ? '对话记录' : LOG_FILTERS.find(([value]) => value === logFilter)?.[1].replace('已', '');
+    searchInput.placeholder = `搜索${what}…`;
+    searchInput.setAttribute('aria-label', `搜索${what}`);
+    for (const button of [...filterButtons, globalBtn, exportScriptBtn]) if (button.parentNode === toolsEl) button.hidden = !chatShown;
   }
 
   const globalSearch = createGlobalSearchController({
@@ -395,11 +407,16 @@ export function createBacklog(container, deps = {}) {
     };
   }
 
+  chatTab.onclick = event => {
+    event.stopPropagation();
+    if (!TABS.has(logFilter)) return;
+    logFilter = 'all';
+    if (globalMode) setGlobalMode(false); else applyFilter();
+  };
+
   globalBtn.onclick = event => {
     event.stopPropagation();
-    if (!onPage()) return setGlobalMode(!globalMode);
-    logFilter = 'all';
-    applyFilter();
+    setGlobalMode(!globalMode);
   };
 
   exportScriptBtn.onclick = event => { event.stopPropagation();
@@ -621,6 +638,7 @@ export function createBacklog(container, deps = {}) {
   }
 
   renderAll();
+  syncFilterButtons();
   saved?.load().catch(() => {}); // Offline, the browser's own stars still show.
 
   if (container) container.appendChild(overlayEl);
