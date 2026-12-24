@@ -19,6 +19,7 @@ import { splitGraphemes } from './graphemes.js';
 import { createVoiceVolume, VOICE_VOLUME } from './voice_volume.js';
 import { getHandsFree, setHandsFree } from './hands_free.js';
 import { getTextSize, setTextSize, TEXT_SIZE } from './text_size.js';
+import { createShortcutList } from './shortcut_list.js';
 
 export const CONFIG_PANEL_FIELDS = [
   'advPlayerName',
@@ -520,6 +521,7 @@ export function createConfigPanel(container, {
   listen(volumeInput, 'change', () => { voiceVolume.sample(Number(volumeInput.value)); });
 
   body.appendChild(groupPlay);
+  body.appendChild(createShortcutList(doc));
 
   // --- Group 4: 高级与外部设定 ---
   const groupNav = doc.createElement('section');
