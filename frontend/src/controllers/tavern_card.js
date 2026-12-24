@@ -3,6 +3,9 @@
  * tavern_card.js - reads a SillyTavern-style character card (V1, V2 or V3; a PNG that carries the
  * card, or a bare JSON file) into a name and a persona. Runs in the page; nothing is uploaded.
  */
+import {
+  MAX_LORE_CONTENT_CHARS, MAX_LORE_ENTRIES, MAX_LORE_KEYWORD_CHARS, MAX_LORE_KEYWORDS,
+} from './behavior_schema.js';
 
 export const MAX_CARD_BYTES = 30 * 1024 * 1024;
 const MAX_NAME_CHARS = 100;
@@ -11,6 +14,8 @@ const MAX_PERSONA_CHARS = 20000;
 const MAX_OPENING_CHARS = 800;
 const MAX_EXAMPLE_CHARS = 1500;
 const MAX_LORE_CHARS = 6000;
+// All of it travels as one form field, which the server reads up to 256 KiB.
+const MAX_LORE_TOTAL_CHARS = 60000;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 // Lore that only tells another app how to draw its reply: HTML, code, templates and variables.
 const RE_MARKUP = /<\/?[a-z][^>]*>|```|<%|\{\{\s*(?:set|get|add)(?:global)?var/i;
@@ -83,9 +88,21 @@ function shorten(text, limit) {
   return head.slice(0, end > limit / 2 ? end + 1 : limit).trim();
 }
 
+/** @param {any} entry @param {string} name */
+function keywordsOf(entry, name) {
+  // The app matches plain words only. `use_regex` says nothing: SillyTavern sets it on every entry
+  // it exports, and a key is a pattern when it is written /like this/.
+  const keys = (Array.isArray(entry.keys) ? entry.keys : [])
+    .map((/** @type {any} */ key) => clean(key, name))
+    .filter((/** @type {string} */ key) => key && key.length <= MAX_LORE_KEYWORD_CHARS && !/^\/.+\/[a-z]*$/.test(key));
+  return [...new Set(keys)].slice(0, MAX_LORE_KEYWORDS);
+}
+
 /**
+ * @typedef {{ keywords: string[], content: string }} LoreEntry
+ *
  * @param {string} json
- * @returns {{ name: string, persona: string, skippedLore: number, shortened: boolean } | null} null when it is not a character card
+ * @returns {{ name: string, persona: string, lore: LoreEntry[], skippedLore: number, shortened: boolean } | null} null when it is not a character card
  */
 export function parseCard(json) {
   let card;
@@ -97,27 +114,38 @@ export function parseCard(json) {
   const text = (key) => clean(data[key], name);
 
   /** @type {string[]} */
+  const always = [];
+  /** @type {LoreEntry[]} */
   const lore = [];
   let skippedLore = 0;
+  let alwaysChars = 0;
   let loreChars = 0;
   const entries = data.character_book?.entries;
   for (const entry of Array.isArray(entries) ? entries : Object.values(entries || {})) {
     if (!entry || entry.enabled === false || typeof entry.content !== 'string' || !entry.content.trim()) continue;
     const content = clean(entry.content, name);
-    // The rest is meant to come up only when its keywords are said, which a persona can't do.
-    if (entry.constant !== true || RE_MARKUP.test(entry.content) || !content || loreChars + content.length > MAX_LORE_CHARS) {
+    const usable = content && !RE_MARKUP.test(entry.content);
+    if (usable && entry.constant === true && alwaysChars + content.length <= MAX_LORE_CHARS) {
+      alwaysChars += content.length;
+      always.push(content);
+      continue;
+    }
+    // Said to the character only while one of its keywords is being talked about.
+    const keywords = keywordsOf(entry, name);
+    const short = content.slice(0, MAX_LORE_CONTENT_CHARS);
+    if (!usable || !keywords.length || lore.length >= MAX_LORE_ENTRIES || loreChars + short.length > MAX_LORE_TOTAL_CHARS) {
       skippedLore += 1;
       continue;
     }
-    loreChars += content.length;
-    lore.push(content);
+    loreChars += short.length;
+    lore.push({ keywords, content: short });
   }
 
   const body = [
     ['', text('description')],
     ['性格', text('personality')],
     ['背景与现在的情景', text('scenario')],
-    ['设定', lore.join('\n')],
+    ['设定', always.join('\n')],
   ].filter(([, value]) => value);
   const opening = shorten(text('first_mes'), MAX_OPENING_CHARS);
   const examples = shorten(text('mes_example').replace(/<START>/gi, '').trim(), MAX_EXAMPLE_CHARS);
@@ -128,6 +156,7 @@ export function parseCard(json) {
   return {
     name,
     persona: persona.slice(0, MAX_PERSONA_CHARS).trim(),
+    lore,
     skippedLore,
     shortened: persona.length > MAX_PERSONA_CHARS,
   };
@@ -135,7 +164,7 @@ export function parseCard(json) {
 
 /**
  * @param {File | Blob} file
- * @returns {Promise<{ name: string, persona: string, skippedLore: number, shortened: boolean, picture: File | Blob | null }>}
+ * @returns {Promise<{ name: string, persona: string, lore: LoreEntry[], skippedLore: number, shortened: boolean, picture: File | Blob | null }>}
  */
 export async function readTavernCard(file) {
   if (file.size > MAX_CARD_BYTES) throw new Error('这个文件超过 30 MB，不像是角色卡。');

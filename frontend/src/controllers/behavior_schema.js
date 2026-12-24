@@ -13,6 +13,10 @@ export const MAX_STORY_EVENT_KEYWORDS = 32;
 export const MAX_STORY_EVENT_KEYWORD_LEN = 64;
 export const MAX_STORY_EVENT_SCENE_LEN = 128;
 export const MAX_STORY_EVENTS = 32;
+export const MAX_LORE_ENTRIES = 200;
+export const MAX_LORE_KEYWORDS = 32;
+export const MAX_LORE_KEYWORD_CHARS = 64;
+export const MAX_LORE_CONTENT_CHARS = 4000;
 
 /** @type {Record<string, { label: string, pillClass: string }>} */
 export const BEHAVIOR_SOURCE_META = {
@@ -268,6 +272,13 @@ export function normalizeDraftConfig(raw) {
       bonus_delta: toInt(egg.bonus_delta, 0),
     }))
     : [];
+  base.lore = Array.isArray(base.lore)
+    ? base.lore.filter(isPlainObject).map((entry) => ({
+      ...entry,
+      keywords: Array.isArray(entry.keywords) ? entry.keywords.filter((k) => typeof k === 'string') : [],
+      content: typeof entry.content === 'string' ? entry.content : '',
+    }))
+    : [];
   base.story_events = Array.isArray(base.story_events)
     ? base.story_events.filter(isPlainObject).map((ev) => {
       const next = {
@@ -365,6 +376,9 @@ export function buildGuidedPayload(draftConfig) {
     next.once = next.once !== false;
     return next;
   });
+  base.lore = base.lore
+    .map((entry) => ({ ...entry, keywords: entry.keywords.map((k) => k.trim()).filter(Boolean), content: entry.content.trim() }))
+    .filter((entry) => entry.keywords.length || entry.content);
   return base;
 }
 
@@ -503,7 +517,28 @@ export function validateBehaviorDraft(config) {
       issues,
     };
   }
-  return { ok: true, config };
+  const loreError = validateLore(config.lore);
+  return loreError ? { ok: false, error: loreError } : { ok: true, config };
+}
+
+/**
+ * @param {unknown} lore
+ * @returns {string} what has to be fixed first, or ''
+ */
+export function validateLore(lore) {
+  if (!Array.isArray(lore)) return '';
+  if (lore.length > MAX_LORE_ENTRIES) return `设定资料最多 ${MAX_LORE_ENTRIES} 条（当前 ${lore.length} 条）。`;
+  for (let i = 0; i < lore.length; i += 1) {
+    const keywords = Array.isArray(lore[i]?.keywords) ? lore[i].keywords : [];
+    const content = typeof lore[i]?.content === 'string' ? lore[i].content : '';
+    const label = `设定资料第 ${i + 1} 条${keywords[0] ? `「${keywords[0]}」` : ''}`;
+    if (!keywords.length) return `${label}还没有关键词，角色不知道什么时候该想起它。`;
+    if (!content.trim()) return `${label}还没有内容。`;
+    if (keywords.length > MAX_LORE_KEYWORDS) return `${label}的关键词最多 ${MAX_LORE_KEYWORDS} 个。`;
+    if (keywords.some((/** @type {any} */ k) => String(k).length > MAX_LORE_KEYWORD_CHARS)) return `${label}的单个关键词不能超过 ${MAX_LORE_KEYWORD_CHARS} 个字符。`;
+    if (content.length > MAX_LORE_CONTENT_CHARS) return `${label}的内容不能超过 ${MAX_LORE_CONTENT_CHARS} 个字符。`;
+  }
+  return '';
 }
 
 /**

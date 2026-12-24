@@ -27,6 +27,7 @@ from galgame2voice.services.chat_pipelines.pose_changes import pose_rest
 from galgame2voice.services.chat_pipelines.scene_moves import find_move_proposal, format_move_hint
 from galgame2voice.services.chat_pipelines.emotion_continuity import build_emotion_continuity_hint
 from galgame2voice.services.chat_pipelines.last_chat import build_last_chat_block
+from galgame2voice.services.chat_pipelines.lore import build_lore_block
 from galgame2voice.services.chat_pipelines.old_chat_lookup import build_old_chat_block
 from galgame2voice.services.chat_pipelines.reply_length import build_reply_length_hint
 from galgame2voice.services.chat_pipelines.reply_variety import without_repeats
@@ -718,6 +719,7 @@ async def build_chat_context(
     back_after_break = (utc_offset_minutes is not None or "…" in user_prompt) and await is_back_after_break(
         conn, session_id, user_prompt)
     hints = [
+        build_lore_block(behavior_config.lore, [*(m.content for m in history), user_prompt]),
         old_chat,
         own_diary,
         await build_story_clock_hint(conn, session_id, session, user_prompt, utc_offset_minutes),

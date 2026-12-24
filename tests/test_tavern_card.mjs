@@ -25,7 +25,8 @@ const luna = pngWith({ chara: V2 });
 
 test('a card becomes a name and a persona, with the picture kept; what is not a card says so', async () => {
   const card = await readTavernCard(new File([luna], 'luna.png'));
-  assert.deepEqual([card.name, card.skippedLore, card.picture.name], ['露娜', 2, 'luna.png']);
+  assert.deepEqual([card.name, card.skippedLore, card.picture.name], ['露娜', 1, 'luna.png']);
+  assert.deepEqual(card.lore, [{ keywords: ['打雷'], content: '年糕怕打雷。' }]);
   assert.ok(card.persona.startsWith('你是露娜。\n\n露娜是玩家的邻居。\n住在三楼。'));
   for (const part of ['【性格】\n嘴硬', '露娜养了一只叫年糕的猫。', '「又忘带钥匙了？」露娜看着玩家。', '玩家: 早\n露娜: 哼。']) {
     assert.ok(card.persona.includes(part), part);
@@ -41,6 +42,19 @@ test('a card becomes a name and a persona, with the picture kept; what is not a 
   }
   const long = parseCard(JSON.stringify({ name: '长', description: '字'.repeat(30000), first_mes: '句子。'.repeat(1000) }));
   assert.deepEqual([long.persona.length, long.shortened], [20000, true]);
+});
+
+test('keyword lore keeps only what the app can match and hold', () => {
+  const entry = more => lore('内容', { constant: false, keys: ['猫'], ...more });
+  const card = parseCard(JSON.stringify({ name: '甲', description: '乙', character_book: { entries: [
+    entry({ keys: ['{{char}}', '猫', '猫', '', '/a|b/i'] }), entry({ keys: [] }), entry({ use_regex: true, keys: ['/^猫$/'] }),
+    entry({ use_regex: true, keys: ['forest', 'magical forest'] }), entry({ content: '```状态栏```' }), entry({ content: '长'.repeat(5000) }),
+    // Always on, but too much for the persona: the keywords still bring it up.
+    entry({ constant: true, content: '多'.repeat(4000) }), entry({ constant: true, content: '多'.repeat(4000) }),
+  ] } }));
+  assert.deepEqual(card.lore.map(item => [item.keywords.join(), item.content.length]),
+    [['甲,猫', 2], ['forest,magical forest', 2], ['猫', 4000], ['猫', 4000]]);
+  assert.equal(card.skippedLore, 3);
 });
 
 test('a card chosen or dropped fills the first page, asks before replacing and needs no audio', async t => {
@@ -71,4 +85,5 @@ test('a card chosen or dropped fills the first page, asks before replacing and n
   assert.equal(field('textOnly').checked, true);
   await next();
   assert.match(textOf(root), /生成角色包/);
+  assert.doesNotMatch(textOf(root), /设定资料：/, 'the last card had none');
 });

@@ -119,6 +119,26 @@ class _BehaviorModel(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
 
+class LoreEntry(_BehaviorModel):
+    """One piece of the character's world, told to the model only while its keywords are being talked about."""
+
+    keywords: list[str] = Field(..., min_length=1, max_length=32)
+    content: str = Field(..., min_length=1, max_length=4000)
+
+    @field_validator("keywords", mode="before")
+    @classmethod
+    def _validate_keywords(cls, value: Any) -> list[str]:
+        return _clean_keywords(value)
+
+    @field_validator("content")
+    @classmethod
+    def _strip_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("must not be blank")
+        return cleaned
+
+
 class PositiveKeywordRule(_BehaviorModel):
     """Custom positive affection trigger rule with delta, cooldown, and daily cap bounds."""
 

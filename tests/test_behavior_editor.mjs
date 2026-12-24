@@ -23,6 +23,7 @@ const config = (more = {}) => ({
   negative_keywords: [{ id: 'neg_1', keywords: ['香菜'], delta: -3 }],
   easter_eggs: [{ id: '', title: '茶会', triggers: ['红茶'], chinese: '香。', japanese: '香り。', emotion: 'smirk',
     min_level: 2, bonus_delta: 2, reaction_hint: '轻笑' }],
+  lore: [{ keywords: ['花店'], content: '花店在三楼。' }],
   relationship_stages: [{ min_score: 0, title: '初识' }], milestones: [{ id: 'ms_1', level: 2 }],
   story_events: [event('rain', '雨夜', { max_level: 3, scene: 'cafe/rain', choices: ['点红茶', '看雨'] }),
     event('', '观星', { min_level: 2, keywords: ['星星'], once: false })],
@@ -70,7 +71,8 @@ test('edits to rules, eggs and events are saved in their order, and what the for
   h.type('max_turn_points', '15');
   h.type('max_turn_points', 'abc');
   h.type('min_turn_points', '-4');
-  for (const kind of ['positive', 'egg', 'event']) await h.click(`add-${kind}`);
+  for (const kind of ['positive', 'egg', 'lore', 'lore', 'event']) await h.click(`add-${kind}`);
+  h.fill(h.cards('lore').find((card) => !h.rule(card, 'content').value), { keywords: '年糕、猫', content: '年糕是橘猫。' });
   h.fill(h.cards('positive')[1], { keywords: '可丽饼、冰淇淋, 可丽饼；', delta: '5', reason: ' sweet ' });
   const [oldEgg, egg] = h.cards('egg');
   h.fill(egg, { title: '秘密', triggers: '灯塔', chinese: '记得。', japanese: '覚えてる。', min_level: '3', bonus_delta: '4' });
@@ -90,6 +92,7 @@ test('edits to rules, eggs and events are saved in their order, and what the for
       { id: 'rule_1', keywords: ['可丽饼', '冰淇淋'], delta: 5, reason: 'sweet' }],
     easter_eggs: [{ ...before.easter_eggs[0], id: 'egg_2' }, { id: 'egg_1', title: '秘密', triggers: ['灯塔'],
       chinese: '记得。', japanese: '覚えてる。', emotion: 'shy', min_level: 3, bonus_delta: 4 }],
+    lore: [{ keywords: ['年糕', '猫'], content: '年糕是橘猫。' }, ...before.lore],
     story_events: [event('rain', '雨夜', { scene: 'cafe/rain' }), { ...before.story_events[1], id: 'event_2' },
       event('event_1', '谈心', { keywords: ['下雨', '雨伞'], scene: 'cafe/rain', prompt_hint: '放柔',
         choices: ['回家', '留下'], once: false })],
@@ -106,7 +109,11 @@ test('edits to rules, eggs and events are saved in their order, and what the for
   assert.deepEqual(titles(), ['谈心', '雨夜', '观星']);
   await h.click('save');
   assert.deepEqual(h.sent(SAVE)[1].story_events.map(({ id }) => id), ['event_1', 'rain', 'event_2']);
-  for (const kind of ['positive', 'egg', 'event']) {
+  h.fill(h.cards('lore')[0], { keywords: '' });
+  await h.click('save');
+  assert.match(h.error(), /设定资料第 1 条还没有关键词/);
+  assert.equal(h.sent(SAVE).length, 2);
+  for (const kind of ['positive', 'egg', 'lore', 'event']) {
     while (h.cards(kind).length) await h.click(`remove-${kind}`);
   }
   assert.match(textOf(h.body), /暂无自定义喜好关键词规则.*暂无彩蛋回复配置.*暂无剧情事件配置/s);
@@ -190,6 +197,7 @@ test('trying an event out sends the draft and what already happened, and explain
     positive_keywords: [{ id: null, keywords: ['茶'], delta: 3, reason: 'character_preference' }],
     easter_eggs: [{ id: 'egg_1', title: '蛋', triggers: [], chinese: '', japanese: '', emotion: null, min_level: 1,
       bonus_delta: 0 }],
+    lore: [],
     story_events: [event('event_2', '乙'), event('event_3', '甲'), event('event_1', '丙')],
   }, 'what a short file leaves out gets its default');
   assert.deepEqual(asked, { level: 3, message: '星星好多', scene: 'cafe/rain', seen_event_ids: ['event_3', 'event_1'] });

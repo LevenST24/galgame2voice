@@ -19,6 +19,7 @@ import {
   focusFirstInvalidStoryCard, renderStoryEventsSection,
   renderStoryValidationBadge, updateStoryValidationBadge,
 } from './story_events_editor.js';
+import { renderLoreSection } from './lore_editor.js';
 import { createStoryPreviewController } from './story_events_preview.js';
 import { parseContentDispositionFilename, renderExportPackPrompt, renderLightPackOption, safePackFilename } from './behavior_pack_export.js';
 import { createPackCheckController, renderPackCheckPanel } from './pack_check.js';
@@ -484,6 +485,7 @@ export function createBehaviorSettings({
       container.appendChild(renderBasicSection(draftConfig, helpers));
       container.appendChild(renderPositiveSection(draftConfig, helpers));
       container.appendChild(renderEasterEggsSection(draftConfig, helpers));
+      container.appendChild(renderLoreSection(draftConfig, helpers));
       container.appendChild(renderStoryEventsSection(draftConfig, helpers, {
         storyPreview,
         onValidationChange: (issues) => { latestStoryIssues = issues; updateStoryValidationBadge(storyValidationBadgeEl, issues); },

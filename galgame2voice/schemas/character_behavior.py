@@ -16,6 +16,7 @@ from galgame2voice.schemas.character_behavior_rules import (
     MAX_STORY_EVENT_CHOICE_CHARS,
     MAX_STORY_EVENT_CHOICES,
     EasterEggSpec,
+    LoreEntry,
     NegativeKeywordRule,
     PositiveKeywordRule,
     _BehaviorModel,
@@ -172,6 +173,7 @@ class CharacterBehaviorConfig(_BehaviorModel):
     relationship_stages: list[RelationshipStageSpec] = Field(default_factory=list, max_length=10)
     milestones: list[MilestoneSpec] = Field(default_factory=list, max_length=32)
     story_events: list[StoryEventRule] = Field(default_factory=list, max_length=32)
+    lore: list[LoreEntry] = Field(default_factory=list, max_length=200)
 
     @field_validator("version", mode="before")
     @classmethod
