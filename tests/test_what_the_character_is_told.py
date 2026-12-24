@@ -113,6 +113,15 @@ async def test_the_character_is_told_what_is_an_action(chats, said, is_action):
     assert ("【玩家的动作】" in await chats.system(said)) is is_action
 
 
+@pytest.mark.parametrize(("said", "then"), [
+    ("【第二天早上】", "第二天早上"), ("【三天后】你还好吗", "三天后"), ("我看了【重要】通知", None), ("【1】", None),
+])
+async def test_the_character_goes_on_at_the_time_skipped_to(chats, said, then):
+    await chats.add("now", "早", "早上好。")
+    system = await chats.system(said)
+    assert ("【时间跳过】" in system) is (then is not None) and (then is None or f"现在是「{then}」" in system)
+
+
 def test_ideas_openings_and_the_diary_know_it_too():
     role = "我是你的青梅竹马"
     for build in (

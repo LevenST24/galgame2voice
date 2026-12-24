@@ -17,11 +17,12 @@ const MAX_AVOIDED = 12;
  *   getSession: () => any,
  *   onNotice: (message: string, kind: 'info' | 'error') => void,
  *   onAct?: () => void,
+ *   onSkip?: () => void,
  *   isFree?: () => boolean,
  *   request?: typeof requestJson,
  * }} options `isFree`: whether choices may appear on their own now.
  */
-export function createReplyIdeas({ overlay, getSession, onNotice, onAct, isFree = () => true, request = requestJson }) {
+export function createReplyIdeas({ overlay, getSession, onNotice, onAct, onSkip, isFree = () => true, request = requestJson }) {
   /** @type {string[]} */
   let offered = [];
   let offeredFor = '';
@@ -51,7 +52,7 @@ export function createReplyIdeas({ overlay, getSession, onNotice, onAct, isFree 
   }
 
   function show(/** @type {string[] | null} */ ideas) {
-    const tools = [{ label: '换一批', run: ask }, { label: '自己写', run: () => overlay.clear() }, ...(onAct ? [{ label: '做个动作', run: onAct }] : [])];
+    const tools = [{ label: '换一批', run: ask }, { label: '自己写', run: () => overlay.clear() }, ...(onAct ? [{ label: '做个动作', run: onAct }] : []), ...(onSkip ? [{ label: '跳到之后', run: onSkip }] : [])];
     if (!overlay.show(ideas, tools)) return false;
     offered = [...offered, ...overlay.choices].slice(-MAX_AVOIDED);
     onShow = { reply: lastReply(getSession()), ideas: overlay.choices, work: Promise.resolve() };
