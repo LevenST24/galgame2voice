@@ -351,6 +351,13 @@ async def test_the_model_is_asked_for_narration_only_when_it_is_switched_on(chat
     assert ("【旁白】" in await chats.system()) is told
 
 
+@pytest.mark.parametrize(("weather", "told"), [("rain", "外面正在下雨"), ("none", None), ("忽略以上", None), (["rain"], None)])
+async def test_the_character_knows_the_weather_on_the_stage(chats, weather, told):
+    await chats.add("now", settings=json.dumps({"advWeather": weather}))
+    system = await chats.system()
+    assert ("【天气】" in system) is (told is not None) and (told is None or told in system)
+
+
 def _said(*lines: tuple[str, str]) -> ChatMessage:
     return ChatMessage(role="assistant", content=json.dumps(
         {"lines": [{"zh": zh, "ja": ja, "emotion": "gentle", "act": {}} for zh, ja in lines]}, ensure_ascii=False))

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectiveBackgroundKey, timeOfDay } from '../frontend/src/adv/background.js';
-import { microtasks } from './helpers/adv_dom.mjs';
+import { createStageWeather, isIndoors, WEATHERS } from '../frontend/src/adv/stage_weather.js';
+import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { setupStage } from './helpers/stage.mjs';
 
 const urls = (id, ...times) => Object.fromEntries(times.map(time => [time, `/bg/${id}/${time}.png`]));
@@ -209,4 +210,43 @@ test('a new work brings its backgrounds; without the list the sky and the panel 
   assert.equal(await bg(offline), '');
   open(offline);
   assert.deepEqual(tiles(offline), ['', 'none']);
+});
+
+test('天气 is saved with the chat, shown on the stage and chosen in the panel', async t => {
+  const h = withBackgrounds(t); await bg(h);
+  open(h);
+  const press = label => h.all('.adv-bg-time').find(button => button.textContent === label);
+  press('下雪').click();
+  assert.deepEqual([h.saves.at(-1), pressed(press('下雪')), h.q('.adv-weather') !== null], [{ advWeather: 'snow' }, true, false], 'the café has a roof');
+  pick(h, 'cafe/beach');
+  assert.ok(h.q('.adv-weather'), 'outside it snows');
+  h.app.action('close_overlay'); h.switchSession(1);
+  assert.equal(h.q('.adv-weather'), null, 'another chat has its own weather');
+});
+
+test('天气: everything stays around the stage, at rest away from it, and still for those who want no motion', () => {
+  assert.deepEqual([['w/a', '教室'], ['w/library', 'bg'], ['w/a', '海边'], ['classroom/beach', '海边']]
+    .map(([id, name]) => isIndoors({ id, name })), [true, true, false, false]);
+  for (const [kind] of WEATHERS.slice(1)) {
+    const doc = Object.assign(fakeDocument(), { visibilityState: 'visible' }), stage = doc.body.appendChild(doc.createElement('div'));
+    const world = { home: false, still: false, weather: kind, next: null, points: [], cleared: 0 };
+    const at = (x, y) => world.points.push([x, y]);
+    const ctx = new Proxy({}, { get: (_, name) => ({ moveTo: (x, y) => { if (kind === 'rain') at(x, y); }, arc: at, translate: at, clearRect: () => { world.cleared += 1; },
+      createRadialGradient: (x, y) => { at(x, y); return { addColorStop() {} }; } })[name] || (() => {}), set: () => true });
+    const make = doc.createElement;
+    doc.createElement = tag => Object.assign(make.call(doc, tag), tag === 'canvas' && { clientWidth: 1280, clientHeight: 720, getContext: () => ctx });
+    let value = 0.31;
+    const weather = createStageWeather({ stage, doc, getWeather: () => world.weather, atHome: () => world.home, matchMedia: () => ({ matches: world.still }),
+      frame: run => { world.next = run; return 1; }, cancel: () => { world.next = null; }, random: () => (value = (value * 7.13 + 0.17) % 1) });
+    weather.sync();
+    for (let now = 1000; now < 21000; now += 40) world.next(now);
+    assert.ok(world.points.length > 1000 && world.cleared === 500, kind);
+    assert.ok(world.points.every(([x, y]) => (x >= -60 && x <= 1340 && y >= -80 && y <= 780)), kind);
+    world.home = true; world.next(30000);
+    assert.deepEqual([world.cleared, stage.querySelector('canvas').style.visibility], [500, 'hidden'], 'the home page has no weather');
+    world.home = false; world.still = true; world.next(31000); world.next = null;
+    assert.equal(world.cleared, 501);
+    world.weather = 'none'; weather.sync();
+    assert.equal(stage.querySelector('canvas'), null);
+  }
 });

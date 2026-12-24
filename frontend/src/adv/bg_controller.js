@@ -18,6 +18,7 @@ import {
 } from './shiori_chat.js';
 import { createStageAmbience } from './stage_ambience.js';
 import { createStageMusic } from './stage_music.js';
+import { createStageWeather } from './stage_weather.js';
 import { createTravelCurtain } from './transitions.js';
 import { requestJson } from '../request.js';
 
@@ -186,9 +187,11 @@ export function createBackgroundController({
 
   function syncBackground(options) {
     const next = shownBackground(storedBackground());
-    if (appliedBackground?.id === next.id && appliedBackground?.time === next.time) return;
-    appliedBackground = next;
-    view.setSelection(next, options);
+    if (appliedBackground?.id !== next.id || appliedBackground?.time !== next.time) {
+      appliedBackground = next;
+      view.setSelection(next, options);
+    }
+    weather?.sync();
   }
 
   function applyLineScene(line, { skipping = false } = {}) {
@@ -221,13 +224,20 @@ export function createBackgroundController({
     return place ? { id, name: place.name || id } : null;
   };
   const music = demoMode ? null : createStageMusic({ doc, atHome, getPlace });
+  const getWeather = () => String(getSettings()?.advWeather || 'none');
+  const weather = demoMode ? null : createStageWeather({ stage: layer?.parentNode, doc, getWeather, getPlace, atHome, matchMedia });
   const ambience = demoMode ? null : createStageAmbience({
-    doc, atHome, getPlace,
+    doc, atHome, getPlace, getWeather,
     getTime: () => { const { time } = storedBackground(); return time === 'auto' ? timeOfDay(new Date()) : time; },
   });
   const panel = createBgPanel(overlay, {
     music,
     ambience,
+    weather: weather && {
+      get: getWeather,
+      getPlace,
+      set: advWeather => { saveSettings?.({ advWeather }); onSettingsSaved?.(); weather.sync(); },
+    },
     getList: () => effectiveLists().list,
     getWorks: () => effectiveLists().workList,
     getWork: () => getCharacter?.()?.work || null,
@@ -251,6 +261,7 @@ export function createBackgroundController({
       const next = shownBackground(selection);
       appliedBackground = next;
       view.setSelection(next);
+      weather?.sync();
     },
     onOpen: () => { onPanelOpen?.(); },
     onClose: () => { onPanelClose?.(); },
@@ -370,6 +381,7 @@ export function createBackgroundController({
     panel.destroy();
     music?.destroy();
     ambience?.destroy();
+    weather?.destroy();
     view.destroy();
     curtain.destroy();
   }

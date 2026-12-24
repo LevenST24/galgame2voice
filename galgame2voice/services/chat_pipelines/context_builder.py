@@ -41,6 +41,7 @@ from galgame2voice.services.chat_pipelines.player_action import build_player_act
 from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
 from galgame2voice.services.chat_pipelines.voice_language import replay_for_voice, speaks_chinese
+from galgame2voice.services.chat_pipelines.weather import build_weather_hint
 from galgame2voice.services.chat_pipelines.reply_contract import (
     render_lines_contract,
     strip_old_format_block,
@@ -740,6 +741,7 @@ async def build_chat_context(
         await build_special_day_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         await build_due_plan_hint(conn, session_id, user_id, profile_id, utc_offset_minutes),
         _format_current_place(place_name, can_move=pinned_name is None) if place_name else None,
+        build_weather_hint(session),
         build_emotion_continuity_hint(raw_messages, after_break=back_after_break),
         format_move_hint(proposal) if proposal else None,
         build_silent_turn_hint(

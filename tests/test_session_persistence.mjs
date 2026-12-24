@@ -169,6 +169,7 @@ test('a setting outside its range falls back, alone', () => {
     ['advInterruptVoice', [false], ['false']],
     ['advOutfit', ['', 'school uniform', 'x'.repeat(200)], ['.', ' ', '../a', 'a/b', 'a\nb', 'x'.repeat(201)]],
     ['advBackground', ['', 'none', 'cafe/stella'], ['cafe', '../cafe', 'a/b/c', 1]], ['advBgTime', ['night'], ['dawn']],
+    ['advWeather', ['rain'], ['hail', true]],
     ['voiceProfileId', [3, null], [0, '3']], ['temperature', [0], [NaN, '1']], ['removedSetting', [], [1]],
   ]) {
     for (const value of valid) assert.equal(pickSettings({ [key]: value }, defaults)[key], value, key);

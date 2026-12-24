@@ -17,7 +17,7 @@ SETTINGS = {
     "advWindowOpacity": 0,
     "advTextIntervalMs": 100, "advInterruptVoice": False, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200,
     "advAutoMode": "normal", "advReplyLength": "medium", "advNarration": True, "advOfferIdeas": True, "advIdleOpening": "5", "advOutfit": "uniform_2",
-    "advBlink": True, "advLipSync": True, "advBackground": "cafe/stella", "advBgTime": "evening", "temperature": 0.8,
+    "advBlink": True, "advLipSync": True, "advBackground": "cafe/stella", "advBgTime": "evening", "advWeather": "rain", "temperature": 0.8,
 }
 
 
@@ -316,6 +316,7 @@ async def test_stars_travel_with_the_backup_and_find_their_kept_voice_again(comp
     ("advPlayerName", ["", "  ", "\ufeff", 17, "人" * 401], ["旅行者"]), ("advPrimaryLanguage", ["en"], ["ja", "zh"]),
     ("advWindowOpacity", [-1, 101, True, 1.5, "45"], [0, 100, 75.0]), ("advAutoBaseMs", [6001], [6000]),
     ("advInterruptVoice", [1, "false"], [True]), ("advBgTime", ["dawn", None], ["auto", "night"]),
+    ("advWeather", ["hail", None], ["none", "snow"]),
     ("advOutfit", ["../other", None, "a/b", "a\nb", ".", "   "], ["", "uniform 2"]),
     ("advBackground", ["cafe", "a/b/c", "../b", "咖啡店/b", "cafe/", None], ["", "none", "A_-09/a"]),
     ("advEnabled", [True], []), ("advReplyFormat", ["legacy"], []),
