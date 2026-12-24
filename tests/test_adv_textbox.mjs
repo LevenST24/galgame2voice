@@ -1,3 +1,4 @@
+import { SHORTCUTS } from '../frontend/src/adv/shortcut_list.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { countGraphemes } from '../frontend/src/adv/graphemes.js';
@@ -392,4 +393,13 @@ test('Ctrl held alone fast-forwards; as part of a shortcut or behind a window it
   h.send('keydown', { ...ctrl, shiftKey: true });
   h.clock.tick(1000);
   assert.equal(h.actions.filter(action => action === 'skip-hold-start').length, 1);
+});
+
+test('every key listed in the settings does something on the stage', () => {
+  const keys = SHORTCUTS.flatMap(([names]) => names.split(' / ')).filter(name => /^([A-Z]|F\d|Esc|Enter)$/.test(name));
+  assert.ok(keys.length >= 13);
+  for (const name of keys) {
+    const key = { Esc: 'Escape' }[name] || name;
+    assert.ok(decide({ type: 'keydown', key }, { stageFocused: true }), name);
+  }
 });
