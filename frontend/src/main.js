@@ -792,6 +792,7 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     previewSession: id => switchSession(id, { focusInput: false, homePreview: true }),
     openCharacters: openSessionSettings, openSettings: page => openGlobalSettings(page),
     startDemo, chatWithShiori, countSaves: async () => (await requestJson('/api/saves/count')).count, showSaves: () => advApp?.action('saves'),
+    getRecap: async id => (await requestJson(`/api/diary/recap?session_id=${encodeURIComponent(id)}`)).recap,
     getBackgroundUrl: (id, time, work) => advApp?.backgroundUrl(id, time, work) || '',
     getBackgrounds: () => advApp?.listBackgrounds() || [],
     getAvatar: session => portraits.avatar(session),

@@ -101,6 +101,16 @@ test('读档 is offered once there is a save, and leaves home', async t => {
   assert.deepEqual([opened, h.ui.isOpen], [['a'], false]);
 });
 
+test('a long chat tells what happened before, in place of its last line', async t => {
+  const none = await openHome(t, { actions: { getRecap: async () => '' } });
+  assert.equal(none.q('.home-recap-toggle'), null);
+  const h = await openHome(t, { actions: { getRecap: async id => `${id}：说好了一起看海。` } });
+  h.click('.home-recap-toggle');
+  assert.deepEqual([h.text('.home-recap'), h.q('.home-quote')], ['a：说好了一起看海。', null]);
+  h.click('.home-recap-toggle');
+  assert.deepEqual([h.q('.home-recap'), h.q('.home-quote') !== null], [null, true]);
+});
+
 test('times read as today, yesterday, weekday or date', () => {
   for (const [args, expected] of [[[2026, 9, 24, 2, 4], '今天 02:04'], [[2026, 9, 23, 22, 14], '昨天 22:14'],
     [[2026, 9, 18], '周日'], [[2026, 9, 17], '10月17日'], [[2025, 9, 3], '2025年10月3日'], [[NaN], '']]) {
