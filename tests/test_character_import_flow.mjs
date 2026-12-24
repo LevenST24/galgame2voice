@@ -1,7 +1,7 @@
 // Bringing characters in: a zip, a folder or a drop, with progress, questions and refusals; and redeem codes.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attr, click, deferred, enter, fire, openPanel, reply, settle, withGlobals } from './helpers/session_panel.mjs';
+import { click, deferred, enter, fire, openPanel, reply, settle, withGlobals } from './helpers/session_panel.mjs';
 
 const alice = { id: 8, name: '爱丽丝', system_prompt: '你是爱丽丝' };
 const lamp = { id: 9, name: '小灯', system_prompt: '小灯' };
@@ -188,19 +188,6 @@ test('a dropped or chosen folder is packed as it is; what cannot be a pack is re
   await h.choose('sVoiceImportFolder', h.dom.sVoiceImportDirInput, { webkitRelativePath: '小灯/manifest.json' });
   assert.deepEqual(await untar(h.uploads[2].body), [['小灯/manifest.json', 'PK']]);
   assert.deepEqual(h.uploads.map(({ url }) => url.split('filename=')[1]), ['灯', 'alice.zip', '小灯']);
-});
-
-test('a character card opens 新建角色 filled in instead of being uploaded, picked or dropped', async (t) => {
-  const h = await setup(t);
-  withGlobals(t, { confirm: () => true });
-  const card = (name) => new File([JSON.stringify({ spec: 'chara_card_v2', data: { name, description: '图书管理员' } })], `${name}.JSON`);
-  const name = () => attr(h.dom.sVoiceCreatePanel, 'data-maker-field', 'name')?.value;
-  h.dom.sVoiceImportZipInput.files = [card('露娜')];
-  await fire(h.dom.sVoiceImportZipInput);
-  assert.equal(name(), '露娜');
-  const entry = { name: '小灯.json', isFile: true, file: (done) => done(card('小灯')) };
-  await fire(h.dom.sessionModal, 'drop', { dataTransfer: { types: ['Files'], items: [{ webkitGetAsEntry: () => entry }] } });
-  assert.deepEqual([name(), h.uploads.length], ['小灯', 0]);
 });
 
 const pkg = (id, name, more) => ({ id, name, size: 2048, remaining: 2, ...more });

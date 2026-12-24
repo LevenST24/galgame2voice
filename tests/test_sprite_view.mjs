@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSpriteView } from '../frontend/src/adv/sprite.js';
+import { edgeStyle } from '../frontend/src/adv/sprite_edges.js';
 import { createPortraitCache } from '../frontend/src/adv/portrait_cache.js';
 import { createSpriteTransition, createTravelCurtain } from '../frontend/src/adv/transitions.js';
 import { normalizePortrait } from '../frontend/src/sprite_state.js';
@@ -411,4 +412,19 @@ test('a costume or place changes only while it is dark; a newer change or leavin
   await createSpriteTransition(sprite, { reducedMotion: () => true }).change(() => swaps.push('at once'));
   doc.hidden = true;
   assert.deepEqual([swaps.length, curtain.usable], [1, false], 'at once without motion or on a hidden page');
+});
+
+test('the edges of a picture with its own background are softened, those of a cut-out never', () => {
+  let reads = 0;
+  const canvas = alpha => ({ createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: (_x, _y, w, h) => {
+    reads += 1;
+    return { data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => alpha((i >> 2) % w, Math.floor((i >> 2) / w), w)) };
+  } }) }) });
+  const card = canvas(() => 255);
+  for (let i = 0; i < 2; i++) assert.match(edgeStyle({}, 'card.png', card).maskImage, /linear-gradient/);
+  assert.equal(reads, 1, 'read once');
+  for (const [url, doc] of [
+    ['cutout.png', canvas((x, y, w) => (y > 4 && x > 3 && x < w - 3 ? 255 : 0))], ['top.png', canvas((x, y) => (y > 0 ? 255 : 0))],
+    ['far.png', { createElement: () => ({ getContext() { throw new Error('tainted'); } }) }], ['none.png', { createElement: () => ({}) }],
+  ]) assert.deepEqual(edgeStyle({}, url, doc), { maskImage: '', maskComposite: '' }, url);
 });
