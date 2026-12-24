@@ -241,6 +241,7 @@ export function createCharacterMaker(options) {
     draft.name = card.name;
     draft.systemPrompt = card.persona;
     draft.lore = card.lore;
+    draft.openings = card.openings;
     draft.textOnly = true; // A card never comes with a voice.
     const filename = file.name || 'card.png';
     const usable = Boolean(card.picture) && !validateImageFile(card.picture, filename, '默认立绘');
@@ -255,6 +256,7 @@ export function createCharacterMaker(options) {
     step = 1;
     cardNote = [
       `已读入角色卡「${card.name}」${usable ? '，卡片图片会用作立绘' : '，立绘在下一步选'}。看看人设有没有要改的，再点「下一步」。`,
+      card.openings.length ? `卡里写好的 ${card.openings.length} 个开场也会带上，新聊天里点「设个开场」就能选。` : '',
       card.lore.length ? `世界书里有 ${card.lore.length} 条会一起带上，聊到它们的关键词时角色才会想起来。` : '',
       card.skippedLore ? `另有 ${card.skippedLore} 条世界书用不上（没有关键词、只管排版或太长），没有带上。` : '',
       card.shortened ? '原卡太长，人设后面的部分被截掉了。' : '',
@@ -621,6 +623,7 @@ export function createCharacterMaker(options) {
     if (draft.defaultPortraitUrl) card.appendChild(renderThumb(draft.defaultPortraitUrl, draft.defaultPortraitName || '默认立绘'));
     const defName = formatEmotionLabel(draft.emotions[draft.defaultEmotionIndex]?.name.trim() || '');
     card.appendChild(makeEl(doc, 'span', 'memory-panel-note', draft.textOnly ? '只用文字聊天，没有声音' : `情绪数量：${draft.emotions.length}（默认：${defName}）`));
+    if (draft.openings.length) card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `开场：${draft.openings.length} 个`));
     if (draft.lore.length) card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `设定资料：${draft.lore.length} 条`));
     const emoSummary = style(makeEl(doc, 'ul', 'memory-panel-note'), { paddingLeft: '18px' });
     draft.emotions.forEach((row) => {

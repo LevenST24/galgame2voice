@@ -162,7 +162,8 @@ export function pickSettings(value, defaults) {
   return /** @type {T} */ (result);
 }
 
-export const MAX_OPENING_CHARS = 300;
+/** What the player writes is shorter; one from a character card may be this long. */
+export const MAX_OPENING_CHARS = 1500;
 /** @type {Record<string, string[]>} */
 const advEnums = {
   advPrimaryLanguage: ['zh', 'ja'], advSubtitleLanguage: ['zh', 'ja', 'none'],

@@ -44,6 +44,15 @@ test('a card becomes a name and a persona, with the picture kept; what is not a 
   assert.deepEqual([long.persona.length, long.shortened], [20000, true]);
 });
 
+test('the first message and the other greetings become openings to choose from', () => {
+  const card = more => parseCard(JSON.stringify({ name: '甲', description: '乙', ...more })).openings;
+  assert.deepEqual(card({ first_mes: '{{char}}看着<i>{{user}}</i>。',
+    alternate_greetings: ['*雨停了。*', ' ', 3, '*雨停了。*', '```html\n状态栏```', '句子。'.repeat(1000)] }).map(o => o.text),
+    ['甲看着玩家。', '*雨停了。*', '句子。'.repeat(500)]);
+  assert.equal(card({ alternate_greetings: Array.from({ length: 30 }, (_, i) => `第${i}幕`) }).length, 20);
+  assert.deepEqual(card({}), []);
+});
+
 test('keyword lore keeps only what the app can match and hold', () => {
   const entry = more => lore('内容', { constant: false, keys: ['猫'], ...more });
   const card = parseCard(JSON.stringify({ name: '甲', description: '乙', character_book: { entries: [
@@ -85,5 +94,5 @@ test('a card chosen or dropped fills the first page, asks before replacing and n
   assert.equal(field('textOnly').checked, true);
   await next();
   assert.match(textOf(root), /生成角色包/);
-  assert.doesNotMatch(textOf(root), /设定资料：/, 'the last card had none');
+  assert.doesNotMatch(textOf(root), /设定资料：|开场：/, 'the last card had none');
 });

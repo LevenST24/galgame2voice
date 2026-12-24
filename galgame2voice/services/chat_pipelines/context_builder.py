@@ -727,7 +727,8 @@ async def build_chat_context(
     beginning = not any(m.role == "assistant" for m in history)
     hints = [
         build_story_opening_hint(
-            session, beginning=beginning, can_name_place=bool(menu and menu.get("scenes")) and pinned_name is None),
+            session, beginning=beginning, can_name_place=bool(menu and menu.get("scenes")) and pinned_name is None,
+            written=behavior_config.openings),
         build_lore_block(behavior_config.lore, [*(m.content for m in history), user_prompt]),
         old_chat,
         own_diary,
