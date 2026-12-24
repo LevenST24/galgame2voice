@@ -92,6 +92,7 @@ async def test_creating_a_character_whose_name_or_id_is_taken_is_refused(env):  
     ("gentle", {}, {"emotion_audio_0": ("a.wav", _wav_bytes(1.5))}),
     ("gentle", {}, {"emotion_audio_0": ("a.wav", _wav_bytes(12.0))}),
     ("内容重复", {}, {"emotion_audio_1": ("b.wav", GENTLE)}),
+    ("设定资料无效", {"lore": '[{"content": "没有关键词"}]'}, {}),
     ("数量过多", {}, {f"extra{i}": ("a.bin", b"x") for i in range(120)}),
 ])
 async def test_an_incomplete_form_says_what_to_fix_and_leaves_nothing(env, expected, form, files):  # noqa: F811
@@ -115,7 +116,8 @@ async def _profile(cid: int):
 
 
 async def test_a_character_made_without_audio_has_faces_can_be_shared_and_gets_a_voice_later(env):  # noqa: F811
-    form = _form(character_id="rin", text_only="1", emotions=[{"name": "gentle"}, {"name": "开心"}])
+    form = _form(character_id="rin", text_only="1", emotions=[{"name": "gentle"}, {"name": "开心"}],
+                 lore='[{"keywords": ["年糕"], "content": "年糕是橘猫。"}]')
     made = await env.client.post("/api/characters/create", data=form,
                                  files=_uploads(emotion_audio_0=None, emotion_audio_1=None))
     assert made.status_code == 200 and made.json()["check"]["errors"] == 0, made.text
@@ -124,6 +126,8 @@ async def test_a_character_made_without_audio_has_faces_can_be_shared_and_gets_a
     assert "开心" in json.loads((pack / "portrait" / "expressions.json").read_text("utf-8"))["expression_sets"]
     exported = await env.client.get(f"/api/characters/{cid}/export")
     assert (await env.install(exported.content, "rin.zip", overwrite=True))["profile_id"] == cid
+    behavior = (await env.client.get(f"/api/characters/{cid}/behavior")).json()["config"]
+    assert behavior["lore"] == [{"keywords": ["年糕"], "content": "年糕是橘猫。"}]
     listed = (await env.client.get("/api/characters")).json()["characters"]
     assert next(c for c in listed if c["id"] == cid)["text_only"] is True
     assert (await _put(env, cid, "gentle", "こんにちは。", GENTLE)).status_code == 200
