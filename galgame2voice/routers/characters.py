@@ -4,6 +4,7 @@ Provides unified character profile query, active character switching, and affect
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from galgame2voice.database import crud
-from galgame2voice.database.models import CharacterAffectionUpdate
+from galgame2voice.database.models import CharacterAffectionUpdate, UserMemoryCreate
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.routers.common import validate_user_id
 from galgame2voice.routers.persona_writer import router as persona_writer_router
@@ -45,6 +46,7 @@ from galgame2voice.services.character_behavior import (
 )
 from galgame2voice.services.character_identity import identity_key, memory_owner_id
 from galgame2voice.services.memory_layers import classify_memory_layer
+from galgame2voice.services.memory_service import MAX_FACT_CHARS, TOLD_KEY_PREFIX
 from galgame2voice.services.character_manager import get_character_manager, get_character_work
 from galgame2voice.services.character_package_check import check_character_package
 from galgame2voice.services.character_package_export import (
@@ -522,6 +524,11 @@ class CharacterRelationshipRequest(BaseModel):
     level: int = Field(ge=1, le=5, strict=True)
 
 
+class CharacterMemoryCreateRequest(BaseModel):
+    category: Literal["fact", "relationship", "shared_event", "promise"]
+    fact_value: str
+
+
 class CharacterMemoryPatchRequest(BaseModel):
     fact_value: str | None = None
     fulfilled: bool | None = None
@@ -640,6 +647,37 @@ async def put_character_relationship_endpoint(
     return await get_character_relationship_endpoint(session_id=session_id, character_id=character_id)
 
 
+def _clean_memory_value(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="记忆内容不能为空")
+    if len(cleaned) > MAX_FACT_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"记忆内容不能超过 {MAX_FACT_CHARS} 个字符"
+        )
+    return cleaned
+
+
+@router.post(
+    "/{character_id}/memories",
+    summary="Add Character Memory",
+    description="Stores something the player wrote for the character to remember. The same words twice stay one memory.",
+)
+async def add_character_memory_endpoint(
+    character_id: int,
+    req: CharacterMemoryCreateRequest,
+    session_id: str | None = Query(default=None, max_length=128, description="Current session ID"),
+) -> dict[str, Any]:
+    value = _clean_memory_value(req.fact_value)
+    async with get_db() as conn:
+        _, user_id = await _get_memory_session(conn, session_id)
+        memory = await crud.upsert_memory(conn, UserMemoryCreate(
+            user_id=user_id, character_id=character_id, category=req.category,
+            fact_key=TOLD_KEY_PREFIX + hashlib.sha256(value.encode()).hexdigest()[:16], fact_value=value,
+        ))
+    return _format_memory_item(memory)
+
+
 @router.patch(
     "/{character_id}/memories/{memory_id}",
     summary="Edit Character Memory or Toggle Promise Fulfillment",
@@ -657,19 +695,7 @@ async def patch_character_memory_endpoint(
             detail="请至少提供要修改的记忆内容或完成状态",
         )
 
-    cleaned_value: str | None = None
-    if req.fact_value is not None:
-        cleaned_value = req.fact_value.strip()
-        if not cleaned_value:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="记忆内容不能为空",
-            )
-        if len(cleaned_value) > 200:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="记忆内容不能超过 200 个字符",
-            )
+    cleaned_value = _clean_memory_value(req.fact_value) if req.fact_value is not None else None
 
     async with get_db() as conn:
         _, user_id = await _get_memory_session(conn, session_id)

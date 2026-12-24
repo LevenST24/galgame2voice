@@ -7,9 +7,11 @@ import { requestJson } from '../request.js';
 // 第一次点击只进入确认，几秒内再点才真正删除（同会话列表）。
 const DELETE_CONFIRM_MS = 5000;
 const MEMORY_VALUE_MAX_CHARS = 200;
+/** What the player can add by hand. @type {Array<[string, string]>} */
+const ADD_KINDS = [['fact', '我的事'], ['shared_event', '一起经历过的'], ['promise', '我们的约定'], ['relationship', '我们的关系']];
 
 export const EMPTY_MEMORY_MESSAGE =
-  '还没有记住什么。聊天时聊聊你的名字和喜好、一起经历过的事、约定或让你开心难过的话题，角色都会记下来。';
+  '还没有记住什么。聊天时聊聊你的名字和喜好、一起经历过的事、约定或让你开心难过的话题，角色都会记下来。也可以在上面直接写。';
 
 export const MEMORY_LAYER_ORDER = [
   'profile',
@@ -176,6 +178,8 @@ class MemorySettingsController {
     this.relationship = null;
     /** @type {string | number | null} */
     this.editingId = null;
+    /** Kept while the list is drawn again, so what is typed in it stays. @type {any} */
+    this.addForm = null;
   }
 
   dispose() {
@@ -377,6 +381,78 @@ class MemorySettingsController {
     this.dom.gMemoryList.appendChild(bar);
   }
 
+  /** 「让角色记住…」: something the player wants remembered without having to say it in a chat. */
+  _buildAddForm() {
+    const row = document.createElement('div');
+    row.className = 'memory-acts';
+    row.style.flexWrap = 'wrap';
+    const kind = document.createElement('select');
+    kind.className = 'adv-config-select memory-add-kind';
+    kind.setAttribute('aria-label', '这是哪一类的事');
+    for (const [value, label] of ADD_KINDS) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      kind.appendChild(option);
+    }
+    kind.value = ADD_KINDS[0][0];
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'adv-config-input memory-add-input';
+    input.style.flex = '1 1 200px';
+    input.placeholder = '想让角色记住什么，例如：我对花生过敏';
+    input.setAttribute('maxlength', String(MEMORY_VALUE_MAX_CHARS));
+    input.setAttribute('aria-label', '想让角色记住什么');
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'memory-act memory-add';
+    add.textContent = '记住';
+    const run = () => this._addMemory(kind.value, input, add);
+    add.addEventListener('click', run);
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+      ev.preventDefault();
+      run();
+    });
+    row.append(kind, input, add);
+    return row;
+  }
+
+  async _addMemory(category, input, add) {
+    if (add.disabled) return;
+    const value = String(input.value || '').trim();
+    this._setError('');
+    if (!value) return void input.focus?.();
+    const revision = this.loadRevision;
+    const qs = this.sessionId ? `?session_id=${encodeURIComponent(this.sessionId)}` : '';
+    input.disabled = true;
+    add.disabled = true;
+    try {
+      const added = await requestJson(`/api/characters/${this.characterId}/memories${qs}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category, fact_value: value }),
+      });
+      if (revision !== this.loadRevision) return;
+      const known = this.memories.findIndex((m) => m.id === added.id);
+      const before = known >= 0 ? this.memories.splice(known, 1)[0] : null;
+      const open = (m) => (m && isPromiseMemory(m, resolveMemoryLayer(m)) && !m.fulfilled ? 1 : 0);
+      const done = (m) => (m && isPromiseMemory(m, resolveMemoryLayer(m)) && m.fulfilled ? 1 : 0);
+      this._adjustPromiseSummary(open(added) - open(before), done(added) - done(before));
+      input.value = '';
+      this.activeLayer = 'all';
+      this._renderList([added, ...this.memories]);
+      this.coordinator.showToast('记住了，从下一条回复开始', 'success');
+    } catch (err) {
+      if (revision !== this.loadRevision) return;
+      this._setError(err.message);
+    } finally {
+      input.disabled = false;
+      add.disabled = false;
+    }
+    input.focus?.();
+  }
+
   _buildMemoryRow(item, layer, memories) {
     const row = document.createElement('div');
     row.className = 'memory-item';
@@ -511,6 +587,7 @@ class MemorySettingsController {
       this.activeLayer = 'all';
       this._renderStatusText('');
       this._renderRelationshipCard();
+      this.dom.gMemoryList.appendChild(this.addForm);
       const p = document.createElement('p');
       p.className = 'memory-empty';
       p.textContent = EMPTY_MEMORY_MESSAGE;
@@ -533,6 +610,7 @@ class MemorySettingsController {
 
     this._renderStatusText('');
     this._renderRelationshipCard();
+    this.dom.gMemoryList.appendChild(this.addForm);
     this._renderFilterBar(this.memories, presentLayers, grouped);
 
     const visibleLayers = this.activeLayer === 'all' ? presentLayers : [this.activeLayer];
@@ -735,6 +813,7 @@ class MemorySettingsController {
       this.characterId = data.character_id;
       this.relationship = relationship && typeof relationship === 'object' ? relationship : null;
       this._renderHeader(data.character_name);
+      this.addForm = this._buildAddForm();
       this._renderList(Array.isArray(data.memories) ? [...data.memories] : []);
     } catch (err) {
       if (revision !== this.loadRevision) return;
