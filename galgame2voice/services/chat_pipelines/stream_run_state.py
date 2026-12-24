@@ -102,6 +102,8 @@ class _StreamRun:
         self.profiler: ChatTurnProfiler = ChatTurnProfiler(turn_id=str(session_id))
 
         self.ttft_ms: float = 0.0
+        # What the provider says the reply took: prompt, completion and cached tokens.
+        self.usage: dict[str, int] = {}
         self.last_progress_at: float = float("-inf")
         self.tts_first_chunk_ms: float = 0.0
         self.tts_cached_chunks: int = 0

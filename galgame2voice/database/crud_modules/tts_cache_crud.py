@@ -143,7 +143,9 @@ async def insert_token_metric(
     tts_first_chunk_ms: float,
     total_latency_ms: float,
     tts_cached_chunks: int = 0,
-    tts_generated_chunks: int = 0
+    tts_generated_chunks: int = 0,
+    usage_reported: bool = False,
+    cached_tokens: int | None = None,
 ) -> int:
     """Records token usage and latency metrics for a generation turn."""
     total_tokens = prompt_tokens + completion_tokens
@@ -153,12 +155,13 @@ async def insert_token_metric(
                 session_id, channel, provider_id, model_name, prompt_tokens,
                 completion_tokens, total_tokens, estimated_cost, ttft_ms,
                 tts_first_chunk_ms, total_latency_ms, tts_cached_chunks, tts_generated_chunks,
-                timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP);
+                usage_reported, cached_tokens, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP);
         """, (
             session_id, channel, provider_id, model_name, prompt_tokens,
             completion_tokens, total_tokens, estimated_cost, ttft_ms,
-            tts_first_chunk_ms, total_latency_ms, tts_cached_chunks, tts_generated_chunks
+            tts_first_chunk_ms, total_latency_ms, tts_cached_chunks, tts_generated_chunks,
+            int(usage_reported), cached_tokens,
         ))
         new_id = cursor.lastrowid
     return new_id
@@ -171,10 +174,11 @@ async def summarize_token_metrics(conn: aiosqlite.Connection, utc_offset_minutes
     """
     local = f"{utc_offset_minutes:+d} minutes"
     async with conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(date(timestamp, ?1) = date('now', ?1)), 0), COALESCE(SUM(total_tokens), 0) "
+        "SELECT COUNT(*), COALESCE(SUM(date(timestamp, ?1) = date('now', ?1)), 0), COALESCE(SUM(total_tokens), 0), "
+        "COALESCE(MIN(usage_reported), 0), SUM(cached_tokens) "
         "FROM token_usage_metrics WHERE timestamp >= datetime('now', '-30 days');", (local,)
     ) as cursor:
-        month, today, tokens = await cursor.fetchone()
+        month, today, tokens, reported, cached = await cursor.fetchone()
 
     async def usual(column: str, condition: str) -> float | None:
         async with conn.execute(
@@ -185,6 +189,7 @@ async def summarize_token_metrics(conn: aiosqlite.Connection, utc_offset_minutes
 
     return {
         "replies_today": today, "replies_30_days": month, "tokens_30_days": tokens,
+        "tokens_reported": bool(reported), "cached_tokens_30_days": cached,
         "first_text_ms": await usual("ttft_ms", "1"),
         # A voice from the cache says nothing about the engine.
         "first_voice_ms": await usual("tts_first_chunk_ms", "tts_generated_chunks > 0"),

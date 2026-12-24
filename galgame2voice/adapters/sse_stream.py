@@ -21,6 +21,9 @@ _stream_progress_hook: ContextVar[Callable[[str], None] | None] = ContextVar(
     default=None,
 )
 
+# The token counts the provider reports for the reply being read, for whoever installed the dict.
+_stream_usage: ContextVar[dict[str, int] | None] = ContextVar("g2v_stream_usage", default=None)
+
 
 def _is_typed_part(part: Any, part_type: str) -> bool:
     return isinstance(part, dict) and part.get("type") == part_type
@@ -111,6 +114,51 @@ def reset_stream_progress_hook(token: Token[Callable[[str], None] | None]) -> No
     _stream_progress_hook.reset(token)
 
 
+def bind_stream_usage(usage: dict[str, int]) -> Token[dict[str, int] | None]:
+    """Fills ``usage`` with prompt, completion and, where told, cached tokens of the reply read on this task."""
+    return _stream_usage.set(usage)
+
+
+def reset_stream_usage(token: Token[dict[str, int] | None]) -> None:
+    _stream_usage.reset(token)
+
+
+def _reported_usage(chunk: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``usage`` object of a chunk: at the top, in Kimi's first choice or in Claude's message_start."""
+    choices, message = chunk.get("choices"), chunk.get("message")
+    first = choices[0] if isinstance(choices, list) and choices else None
+    for owner in (chunk, first, message):
+        usage = owner.get("usage") if isinstance(owner, dict) else None
+        if isinstance(usage, dict):
+            return usage
+    return None
+
+
+def _note_usage(chunk: dict[str, Any]) -> None:
+    """Keeps the newest counts; some providers report a growing total with every chunk."""
+    noted = _stream_usage.get()
+    usage = _reported_usage(chunk) if noted is not None else None
+    if noted is None or usage is None:
+        return
+
+    def count(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    details = usage.get("prompt_tokens_details")
+    prompt, completion = count(usage.get("prompt_tokens")), count(usage.get("completion_tokens"))
+    cached = count(details.get("cached_tokens")) if isinstance(details, dict) else None
+    for key in ("prompt_cache_hit_tokens", "cached_tokens", "cache_read_input_tokens"):  # DeepSeek, Kimi, Claude
+        cached = count(usage.get(key)) if cached is None else cached
+    if prompt is None and (fresh := count(usage.get("input_tokens"))) is not None:
+        # Claude counts what it read from or wrote to its cache apart from the rest of the prompt.
+        prompt = fresh + (cached or 0) + (count(usage.get("cache_creation_input_tokens")) or 0)
+    if completion is None:
+        completion = count(usage.get("output_tokens"))
+    for name, value in (("prompt", prompt), ("completion", completion), ("cached", cached)):
+        if value is not None:
+            noted[name] = value
+
+
 def notify_retry_wait() -> None:
     """Reports that the provider was busy and the request will be sent again after a wait."""
     hook = _stream_progress_hook.get()
@@ -162,6 +210,7 @@ def _parse_and_extract_token(text: str, on_chunk: Callable[[dict[str, Any]], Any
         token = extract_stream_token(chunk)
         if isinstance(chunk, dict):
             _notify_stream_progress(chunk)
+            _note_usage(chunk)
         return True, token
     except (json.JSONDecodeError, TypeError):
         return False, None

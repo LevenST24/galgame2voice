@@ -183,6 +183,14 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         """Returns True if base_url points to Google Gemini's OpenAI-compat endpoint."""
         return "googleapis.com" in (self.base_url or "")
 
+    @property
+    def _usage_on_request(self) -> bool:
+        """Whether the provider reports a stream's token usage only when asked to, and is known to take the question.
+
+        Others report it unasked or may refuse the field, so they are left alone.
+        """
+        return self._is_gemini or "api.openai.com" in (self.base_url or "")
+
     def _filter_payload_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         """Filters out kwargs that are internal or unsupported by the current provider."""
         _INTERNAL = {"client_override", "custom_headers", "timeout_s", "max_retries", "base_delay"}
@@ -216,6 +224,8 @@ class OpenAICompatibleLLMAdapter(BaseLLMAdapter):
         }
         if stream:
             payload["stream"] = True
+            if self._usage_on_request:
+                payload["stream_options"] = {"include_usage": True}
         reasoning_effort = (extra or {}).get("reasoning_effort", self.reasoning_effort)
         payload.update(self._reasoning_fields(reasoning_effort, model))
         if extra:

@@ -219,6 +219,8 @@ class MetricsCollector:
         first_tts_queue_wait_ms: float | None = None,
         first_tts_synth_ms: float | None = None,
         first_tts_cached: bool | None = None,
+        usage_reported: bool = False,
+        cached_tokens: int | None = None,
     ) -> dict[str, Any]:
         """
         Records telemetry for an end-to-end request and persists it to SQLite.
@@ -292,6 +294,8 @@ class MetricsCollector:
                     total_latency_ms=total_latency_ms,
                     tts_cached_chunks=tts_cached_chunks,
                     tts_generated_chunks=tts_generated_chunks,
+                    usage_reported=usage_reported,
+                    cached_tokens=cached_tokens,
                 )
         except Exception as exc:
             logger.warning("Failed to persist metric log to SQLite: %s", exc)
@@ -315,14 +319,19 @@ class MetricsCollector:
         first_tts_queue_wait_ms: float | None = None,
         first_tts_synth_ms: float | None = None,
         first_tts_cached: bool | None = None,
+        usage: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """
-        Calculates prompt and completion tokens from conversation messages and bilingual response,
-        then records telemetry record.
+        Records a turn with the tokens the provider reported, or an estimate from the messages and
+        the bilingual response where it reported none (a stopped reply, a relay that leaves them out).
         """
-        prompt_text = "".join([getattr(m, "content", "") for m in messages])
-        prompt_tokens = self.estimate_tokens(prompt_text)
-        completion_tokens = self.estimate_tokens(chinese + japanese)
+        usage = usage or {}
+        reported = bool(usage.get("prompt") and usage.get("completion"))
+        if reported:
+            prompt_tokens, completion_tokens = usage["prompt"], usage["completion"]
+        else:
+            prompt_tokens = self.estimate_tokens("".join([getattr(m, "content", "") for m in messages]))
+            completion_tokens = self.estimate_tokens(chinese + japanese)
         return await self.record_metric(
             session_id=session_id,
             channel=channel,
@@ -338,6 +347,8 @@ class MetricsCollector:
             first_tts_queue_wait_ms=first_tts_queue_wait_ms,
             first_tts_synth_ms=first_tts_synth_ms,
             first_tts_cached=first_tts_cached,
+            usage_reported=reported,
+            cached_tokens=usage.get("cached") if reported else None,
         )
 
 

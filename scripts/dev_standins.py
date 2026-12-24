@@ -158,7 +158,10 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
             for previous, piece in zip(pieces, pieces[1:], strict=False):
                 await sleep(len(previous) / options.tokens_per_sec)
                 yield event(chunk({"content": piece}))
-            yield event(chunk({}, "stop"))
+            # As DeepSeek does: the counts come with the last chunk, and an unchanged start is read from the cache.
+            counted = sum(len(str(message.get("content") or "")) for message in payload.get("messages") or [])
+            yield event({**chunk({}, "stop"), "usage": {
+                "prompt_tokens": counted, "completion_tokens": len(text), "prompt_cache_hit_tokens": counted * 3 // 4}})
             yield "data: [DONE]\n\n"
 
         if payload.get("stream", False):

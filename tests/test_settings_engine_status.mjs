@@ -193,7 +193,11 @@ test('the chat card tells how much was chatted and how fast replies begin', asyn
     server.chats = { replies_today: 3, replies_30_days: 40, tokens_30_days: tokens, first_text_ms: text, first_voice_ms: voice };
     await p.click('gBtnRefreshStatus');
     assert.deepEqual(card(), ['今天 3 回 · 近 30 天 40 回', shown[0], `近 30 天用量：${shown[1]} token`]);
+    assert.match(dom.gDashChatTokens.title, /按字数估算/);
   }
+  Object.assign(server.chats, { tokens_30_days: 34560, tokens_reported: true, cached_tokens_30_days: 21000 });
+  await p.click('gBtnRefreshStatus');
+  assert.deepEqual([card()[2], /估算/.test(dom.gDashChatTokens.title)], ['近 30 天用量：约 3.5 万 token，其中约 2.1 万 读自缓存', false]);
 });
 
 test('the open page follows the engine every 5 seconds and stops when it is not looked at', async t => {

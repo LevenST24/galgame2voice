@@ -63,7 +63,9 @@ async def test_each_provider_gets_only_the_fields_it_accepts(upstream, provider,
     assert (key, request.headers["X-Org"]) == ("k-test", "a")
     kept = {name: value for name, value in SLIDERS.items() if name not in dropped.split()}
     messages = [{"role": "user", "content": "你好"}]
-    assert upstream.sent[0] == {"model": model, "messages": messages, "stream": True, **kept, **added}
+    # Known to report a stream's token usage only when asked; the others are not sent a field they may refuse.
+    usage = {"stream_options": {"include_usage": True}} if provider in ("openai", "gemini", "qwen") else {}
+    assert upstream.sent[0] == {"model": model, "messages": messages, "stream": True, **usage, **kept, **added}
     assert await _ask(adapter, model) == "你好", "the sliders are optional"
 
 
