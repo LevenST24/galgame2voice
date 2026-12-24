@@ -77,6 +77,9 @@ export function initSettingsUi() {
     if (!current) return;
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
+      // A search with words in it is cleared first; the next press closes the window.
+      const target = /** @type {HTMLInputElement | null} */ (event.target);
+      if (target?.type === 'search' && target.value && current.el.contains(target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       // One dialog per press: a held Escape's repeats must not close the one beneath as well.

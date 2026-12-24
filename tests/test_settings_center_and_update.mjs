@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createUpdateManagerController } from '../frontend/src/controllers/update_manager.js';
 import * as settings from '../frontend/src/controllers/global_settings.js';
+import { createSettingsSearch, rankSettings } from '../frontend/src/controllers/settings_search.js';
 import { initVoiceSettings, openSessionSettings } from '../frontend/src/controllers/voice_settings.js';
 import { initApp } from '../frontend/src/main.js';
 import { fakeBrowser, fakeServer, flush, offline, settingsPage } from './helpers/settings_page.mjs';
@@ -190,4 +191,38 @@ test('the update page shows the version, a new release and why a check failed', 
   await p.click('gBtnCheckUpdate');
   assert.deepEqual([dom.gUpdateNoticeBox.classList.contains('hidden'), dom.gBtnCheckUpdate.disabled], [true, false]);
   assert.match(p.toasts().at(-1), /error: 检查更新失败：暂时无法连接服务/);
+});
+
+test('a setting is found by its name, an everyday word or its explanation, in that order', () => {
+  const entry = (name, more = '') => ({ name, more });
+  const entries = [entry('推进时打断语音', '停止旁白'), entry('旁白'), entry('台词文字大小'), entry('旁白字体'), entry('温度')];
+  const found = query => rankSettings(query, entries).map(({ name }) => name);
+  assert.deepEqual([found('旁白'), found('字号'), found(' 旁白  停止 '), found('没有'), found(' ')],
+    [['旁白', '旁白字体', '推进时打断语音'], ['台词文字大小'], ['推进时打断语音'], [], []]);
+});
+
+test('choosing a found setting opens its page and its folded part, and hidden settings are not offered', async t => {
+  const { doc } = await startApp(t);
+  const root = doc.body.appendChild(doc.createElement('div')), opened = [];
+  const add = (parent, tag, props = {}) => Object.assign(parent.appendChild(doc.createElement(tag)), props);
+  add(add(root, 'div', { className: 'modal-head' }), 'div');
+  const tab = add(root, 'button', { textContent: '语音服务' }); tab.dataset.gtab = 'inference'; tab.setAttribute('data-gtab', 'inference');
+  tab.addEventListener('click', () => opened.push('inference'));
+  const panel = add(root, 'div', { id: 'gp-inference', className: 'gtab-panel hidden' });
+  const folded = add(panel, 'details');
+  const field = add(folded, 'div', { className: 'field' });
+  add(field, 'label', { className: 'adv-config-label', textContent: '语速' });
+  const input = add(field, 'input');
+  add(add(panel, 'div', { className: 'hidden' }), 'h4', { textContent: '语速（旧）' });
+  const search = createSettingsSearch(root);
+  const type = value => { search.input.value = value; search.input.dispatchEvent({ type: 'input' }); };
+  const press = key => search.input.dispatchEvent({ type: 'keydown', key, preventDefault() {}, stopPropagation() {} });
+  type('语速');
+  assert.deepEqual(search.list.children.map(option => option.children.map(part => part.textContent)), [['语速', '语音服务']]);
+  press('Enter');
+  assert.deepEqual([opened, folded.open, doc.activeElement === input, search.input.value, search.list.hidden],
+    [['inference'], true, true, '', true]);
+  type('没有的'); assert.match(search.list.children[0].textContent, /没有找到/);
+  press('Escape');
+  assert.deepEqual([search.input.value, search.list.hidden], ['', true]);
 });
