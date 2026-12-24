@@ -13,7 +13,7 @@ import { createStageStar } from './stage_star.js';
 import { lastCharacterLine, resolveHistoryHitLine } from './backlog_global_search.js';
 import { collectTurnStageNotices, createStageNotice } from './stage_notice.js';
 import { createChoiceOverlay } from './choice_overlay.js';
-import { createReplyIdeas } from './reply_ideas.js';
+import { createReplyIdeas } from './reply_ideas.js'; import { createPlayerActions } from './player_actions.js';
 import { createStageRedo } from './stage_redo.js';
 import { createStoryOpening } from './story_opening.js';
 import { createHandsFree } from './hands_free.js';
@@ -148,7 +148,7 @@ export function mountAdv(dom, deps) {
     begin: () => { if (canSendNow()) controller.send(SILENCE, null); },
   });
   const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
-  const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast });
+  const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face') });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,
@@ -807,7 +807,9 @@ export function mountAdv(dom, deps) {
   const idleOpening = createIdleOpening({ doc, clock, getMessages: () => deps.getSession()?.messages,
     isReady: () => !demoMode && player.state === 'input' && !player.hidden && !isOverlayOpen() && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.(),
     speak: text => { choiceOverlay.clear(); controller.send(text, null); } });
-  if (!demoMode) disposers.push(createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
+  const playerActions = demoMode ? null : createPlayerActions({ stage: stage.stage, overlay: choiceOverlay, hit: sprite.hit, input: textbox, now: () => clock.now(), send: text => { if (canSendNow()) controller.send(text); },
+    isReady: () => player.state === 'input' && !historyPreviewPages && !player.hidden && !isOverlayOpen() && canSendNow() && !deps.isMicActive?.() });
+  if (playerActions) disposers.push(playerActions.destroy, createTabTitle({ doc, controller, getCharacter: () => deps.getCharacter?.() }));
   const handsFree = createHandsFree({ clock, player, input: textbox.inputElement, getSession: () => deps.getSession(), notice: text => showToast(text, 'info'), isListening: () => Boolean(deps.isMicActive?.()),
     mayListen: () => !controller.busy && !audio?.isPlaying, isAway: () => player.hidden || isOverlayOpen() || doc.visibilityState === 'hidden', listen: openMic });
   disposers.push(handsFree.destroy, idleOpening.destroy, player.on('state', idleOpening.restart));

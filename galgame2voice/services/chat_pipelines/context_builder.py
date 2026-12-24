@@ -37,6 +37,7 @@ from galgame2voice.services.chat_pipelines.diary_recall import build_diary_block
 from galgame2voice.services.chat_pipelines.due_plan import build_due_plan_hint
 from galgame2voice.services.chat_pipelines.special_day import build_special_day_hint
 from galgame2voice.services.chat_pipelines.story_clock import build_story_clock_hint, is_back_after_break, is_hours_ago, parse_said_at
+from galgame2voice.services.chat_pipelines.player_action import build_player_action_hint
 from galgame2voice.services.chat_pipelines.player_role import build_player_role_block
 from galgame2voice.services.chat_pipelines.story_opening import build_story_opening_hint, get_story_opening
 from galgame2voice.services.chat_pipelines.voice_language import replay_for_voice, speaks_chinese
@@ -747,6 +748,7 @@ async def build_chat_context(
             staged=bool(get_story_opening(session)),
             returning="…" in user_prompt and back_after_break,
         ),
+        build_player_action_hint(user_prompt),
         build_narration_hint(session, char_name, chinese_voice=speaks_chinese(active_profile)),
         build_reply_length_hint(session),
     ]

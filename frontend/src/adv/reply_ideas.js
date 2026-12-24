@@ -15,10 +15,11 @@ const MAX_AVOIDED = 12;
  *   overlay: any,
  *   getSession: () => any,
  *   onNotice: (message: string, kind: 'info' | 'error') => void,
+ *   onAct?: () => void,
  *   request?: typeof requestJson,
  * }} options
  */
-export function createReplyIdeas({ overlay, getSession, onNotice, request = requestJson }) {
+export function createReplyIdeas({ overlay, getSession, onNotice, onAct, request = requestJson }) {
   /** @type {string[]} */
   let offered = [];
   let offeredFor = '';
@@ -44,7 +45,7 @@ export function createReplyIdeas({ overlay, getSession, onNotice, request = requ
       problem = /** @type {Error} */ (error).message;
     }
     if (mine !== latest || !overlay.isWaiting()) return;
-    const tools = [{ label: '换一批', run: ask }, { label: '自己写', run: () => overlay.clear() }];
+    const tools = [{ label: '换一批', run: ask }, { label: '自己写', run: () => overlay.clear() }, ...(onAct ? [{ label: '做个动作', run: onAct }] : [])];
     if (!problem && overlay.show(ideas, tools)) {
       offered = [...offered, ...overlay.choices].slice(-MAX_AVOIDED);
       return;
