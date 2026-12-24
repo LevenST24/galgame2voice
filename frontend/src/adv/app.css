@@ -186,6 +186,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
   .adv-log-header { padding: 14px 0 10px; }
   .adv-log-entry { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 0; }
   .adv-log-entry-header { flex-direction: row; align-items: center; justify-content: space-between; text-align: left; }
+  .adv-log-speaker { flex: none; max-width: 40%; }
   .adv-log-text-wrap { grid-column: 1; }
 }
 @media (max-width: 720px) {
