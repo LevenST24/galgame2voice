@@ -70,6 +70,7 @@ from galgame2voice.services.chat_pipelines.reply_redo import (
     put_back_reply,
     take_back_reply,
 )
+from galgame2voice.services.chat_pipelines.story_recap import StoryRecapKeeper
 from galgame2voice.services.chat_pipelines.turn_persistence import TurnUnavailableError
 from galgame2voice.services.chat_pipelines.turn_ownership import serialize_stream_turn
 from galgame2voice.utils.audio_concat import concat_wav_files
@@ -77,6 +78,11 @@ from galgame2voice.utils.audio_concat import concat_wav_files
 logger = logging.getLogger("galgame2voice.services.chat_service")
 
 _NOTES_WAIT_S = 0.3
+
+
+def _recalls_earlier(adapter: BaseLLMAdapter) -> bool:
+    """A longer prompt is cheap for a cloud model, but keeps a local one thinking before each reply."""
+    return not is_local_or_lan_url(str(getattr(adapter, "base_url", "") or ""))
 
 
 # ============================================================================
@@ -101,6 +107,7 @@ class ChatService:
         self.memory_service = MemoryService(db_path=self.db_path)
         self.affection_service = AffectionService(db_path=self.db_path)
         self.metrics_collector = metrics_collector or get_metrics_collector(db_path=self.db_path)
+        self.story_recaps = StoryRecapKeeper(self.db_path)
         # Strong references for fire-and-forget background tasks (prevent GC mid-flight).
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
@@ -134,6 +141,14 @@ class ChatService:
         if not notes:
             return None
         return self._spawn_background(self._save_reply_notes_safe(user_id, profile_id, notes, prompt, user_msg_id))
+
+    async def _refresh_recap_safe(
+        self, session_id: str, character_name: str, adapter: BaseLLMAdapter, model: str, full_rows: int
+    ) -> None:
+        try:
+            await self.story_recaps.refresh(session_id, character_name, adapter, model, full_rows)
+        except Exception as exc:
+            logger.warning("Bringing the story recap up to date failed: %s", type(exc).__name__)
 
     async def _save_reply_notes_safe(
         self, user_id: str, profile_id: int, notes: dict[str, str], prompt: str, user_msg_id: int | None
@@ -241,8 +256,7 @@ class ChatService:
             session=session,
             outfit=outfit,
             db_settings=db_settings,
-            # A longer prompt is cheap for a cloud model, but keeps a local one thinking before each reply.
-            recall_earlier=not is_local_or_lan_url(str(getattr(adapter, "base_url", "") or "")),
+            recall_earlier=_recalls_earlier(adapter),
             utc_offset_minutes=utc_offset_minutes,
         )
         return adapter, model_name, actual_provider_id, messages
@@ -596,6 +610,10 @@ class ChatService:
                 await stream_iter.aclose()
                 if not notes_kept:  # Stopped before its end, but kept.
                     self._keep_reply_notes(*notes_args)
+                if coordinator.persisted_assistant and _recalls_earlier(adapter):
+                    name = character_name or (active_prof.name if active_prof else "角色")
+                    full_rows = getattr(messages, "full_rows", 10)
+                    self._spawn_background(self._refresh_recap_safe(session_id, name, adapter, model_name, full_rows))
 
         except ConfigurationSelectionError as exc:
             yield {"event": "error", "data": chat_error_payload(exc)}

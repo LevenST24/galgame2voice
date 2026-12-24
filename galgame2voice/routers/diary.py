@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 
 from galgame2voice.routers.chat import get_chat_service
 from galgame2voice.routers.chat_schemas import SESSION_ID_MAX_LENGTH
+from galgame2voice.database.session import get_db
+from galgame2voice.services.chat_pipelines.story_recap import MAX_RECAP_CHARS, change_recap
 from galgame2voice.services.diary import (
     NoDiaryError,
     NoEntryError,
@@ -61,6 +63,20 @@ async def post_diary(req: DiaryRequest) -> dict[str, Any]:
         raise HTTPException(status.HTTP_409_CONFLICT, "还没有聊过天，先聊几句再来写日记。") from None
     except Exception as exc:
         raise _model_failure(exc, "没写出来") from None
+
+
+class RecapRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=SESSION_ID_MAX_LENGTH)
+    text: str = Field(max_length=MAX_RECAP_CHARS)
+
+
+@router.put("/recap", summary="Change what a character remembers of the earlier part of a long chat")
+async def put_recap(req: RecapRequest) -> dict[str, str]:
+    async with get_db(get_chat_service().db_path) as conn:
+        kept = await change_recap(conn, req.session_id, req.text)
+    if kept is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "这段聊天的前情提要已经不在了，请重新打开「日记」。")
+    return {"recap": kept}
 
 
 ProfileId = Annotated[int, PathParam(ge=1)]

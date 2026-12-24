@@ -170,7 +170,8 @@ async def test_a_reply_reports_the_level_the_secret_and_the_story_event_once(wor
     assert second["story_event"] == {"id": "stars", "title": "星空约定"} and second["choices"] == ["答应她", "再想想"]
     assert "（星空约定）约定去天台 看星星。" in model.asked[0].content
     assert second["affection"]["new_milestones"] == [] and not second["affection"]["level_up"]
-    clear_story_event_history()  # as after a restart
+    await service.aclose()  # a restart waits for the event to be noted as seen
+    clear_story_event_history()
     third = await says("还有曲奇哦")
     assert "story_event" not in third and "choices" not in third and "【触发剧情事件】" not in model.asked[0].content
     await service.aclose()

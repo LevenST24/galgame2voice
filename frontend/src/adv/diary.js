@@ -5,6 +5,8 @@ import { showStoredPicture } from './picture_pick.js';
 import { voiceChoices } from '../controllers/line_audio_recovery.js';
 
 const ADDRESS = '/api/diary';
+// As the server keeps it.
+const MAX_RECAP_CHARS = 700;
 const ASK_AGAIN_MS = 4000;
 const JSON_BODY = { 'Content-Type': 'application/json' };
 
@@ -29,6 +31,8 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
   let problem = '';
   /** @type {any} */
   let diary = null;
+  /** What the player is making of the recap, while it is being changed. @type {string | null} */
+  let recapDraft = null;
   /** The entry being read aloud. @type {{ day: string, sequence: number, speaking: boolean } | null} */
   let reading = null;
   /** Voices made for an entry, so that hearing it again starts at once. @type {Map<string, Promise<any[]>[]>} */
@@ -190,6 +194,56 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     return el;
   }
 
+  async function saveRecap() {
+    const mine = shown, text = String(recapDraft ?? '').trim();
+    problem = '';
+    try {
+      const { recap } = await request(`${ADDRESS}/recap`, { method: 'PUT', headers: JSON_BODY, body: JSON.stringify({ session_id: where().session_id, text }) });
+      if (mine !== shown) return;
+      diary.recap = recap;
+      recapDraft = null;
+    } catch (error) {
+      if (mine !== shown) return;
+      problem = `前情提要没有存好：${/** @type {Error} */ (error).message}`;
+    }
+    render();
+  }
+
+  /** What the character remembers of the part of this chat it no longer reads word by word. */
+  function recapEntry() {
+    const el = make('div', 'adv-log-entry is-assistant');
+    const header = make('div', 'adv-log-entry-header');
+    const controls = make('div', 'adv-log-entry-controls');
+    /** @param {string} text @param {() => void} act */
+    const control = (text, act) => {
+      const button = make('button', 'adv-log-fork', text);
+      button.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); act(); };
+      controls.appendChild(button);
+    };
+    const texts = make('div', 'adv-log-text-wrap');
+    if (recapDraft === null) {
+      control('修改', () => { recapDraft = diary.recap; render(); listEl.querySelector('textarea')?.focus?.(); });
+      texts.appendChild(make('div', 'adv-log-primary', diary.recap));
+    } else {
+      control('保存', saveRecap);
+      control('取消', () => { recapDraft = null; problem = ''; render(); });
+      const box = make('textarea', 'adv-log-primary');
+      box.value = recapDraft;
+      box.maxLength = MAX_RECAP_CHARS;
+      box.rows = 7;
+      box.setAttribute('aria-label', '前情提要');
+      box.style.cssText = 'width:100%;box-sizing:border-box;padding:10px;border:1px solid rgba(255,255,255,.24);border-radius:8px;background:none;font-family:inherit;resize:vertical;user-select:text';
+      box.addEventListener('input', () => { recapDraft = box.value; });
+      box.addEventListener('keydown', (/** @type {Event} */ event) => event.stopPropagation());
+      texts.appendChild(box);
+    }
+    header.appendChild(make('span', 'adv-log-speaker', '这段聊天的前情提要'));
+    header.appendChild(controls);
+    el.appendChild(header);
+    el.appendChild(texts);
+    return el;
+  }
+
   function render() {
     if (!diary) return;
     const name = diary.character_name || '角色';
@@ -207,6 +261,7 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
       button.onclick = (/** @type {Event} */ event) => { event.stopPropagation(); write(); };
       parts.push(button);
     }
+    if (diary.recap && !wanted) parts.push(recapEntry());
     if (problem) parts.push(make('div', 'adv-log-empty', problem));
     if (found.length) parts.push(...found.map(entry));
     else if (!problem && !busy) {
@@ -231,7 +286,7 @@ export function createDiaryView({ doc, listEl, countEl, getSession, request = re
     /** The list is someone else's from here on; an entry being written is still kept by the server. */
     hide() {
       if (stillReading()) replay?.stop();
-      shown += 1; diary = null; problem = ''; reading = null;
+      shown += 1; diary = null; problem = ''; reading = null; recapDraft = null;
     },
   };
 }
