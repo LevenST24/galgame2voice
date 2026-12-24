@@ -6,6 +6,7 @@ import { getConsoleToken, isUsableConsoleToken, promptConsoleToken } from '../au
 import { getErrorMessage } from '../request.js';
 import { formatEmotionLabel } from './behavior_schema.js';
 import { normalizePackCheckReport, renderPackCheckPanel } from './pack_check.js';
+import { createPersonaWriter } from './persona_writer.js';
 import {
   LANG_OPTIONS,
   MAX_REF_AUDIO_S,
@@ -353,11 +354,14 @@ export function createCharacterMaker(options) {
       renderField('角色名（必填）', makeInput('text', draft.name, '例如：星野 凛', 'data-maker-field', 'name', (v) => { draft.name = v; })),
       renderField('角色 ID（可选）', makeInput('text', draft.characterId, '留空时按角色名自动生成', 'data-maker-field', 'characterId', (v) => { draft.characterId = v; })),
     );
+    const persona = makeInput('textarea', draft.systemPrompt, '填写角色的性格、背景和说话方式（写入 manifest.json 的 system_prompt）…', 'data-maker-field', 'systemPrompt', (v) => { draft.systemPrompt = v; });
+    const personaField = renderField('人设文字（必填）', persona);
+    personaField.appendChild(createPersonaWriter({ textarea: persona, getName: () => draft.name.trim(), showToast, doc }).element);
     body.append(
       row,
       renderField('作品 ID（可选）', makeInput('text', draft.work, '可选，英文字母/数字/下划线/短横线，如 my_story', 'data-maker-field', 'work', (v) => { draft.work = v; })),
       renderField('角色简介（可选）', makeInput('text', draft.description, '一句话简介（可选）', 'data-maker-field', 'description', (v) => { draft.description = v; })),
-      renderField('人设文字（必填）', makeInput('textarea', draft.systemPrompt, '填写角色的性格、背景和说话方式（写入 manifest.json 的 system_prompt）…', 'data-maker-field', 'systemPrompt', (v) => { draft.systemPrompt = v; })),
+      personaField,
     );
     return body;
   }

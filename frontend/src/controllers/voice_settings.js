@@ -26,6 +26,7 @@ import { createVoiceWeights } from './voice_weights.js';
 import { createVoiceAudition } from './voice_audition.js';
 import { createVoiceExport } from './voice_export.js';
 import { createCharacterMaker } from './character_maker.js';
+import { createPersonaWriter } from './persona_writer.js';
 
 export { FIRST_USE_VOICE_HINT, askOwnVoiceSameName, formatRedeemProgress };
 
@@ -500,6 +501,18 @@ export function initVoiceSettings(dom, callbacks = {}) {
       onCreated: handleCharacterCreated,
       showToast,
     });
+  }
+
+  if (dom.sSystem?.parentNode) {
+    const writer = createPersonaWriter({
+      textarea: dom.sSystem,
+      getName: () => (dom.sVoice?.value === '__custom__'
+        ? (dom.sCvName?.value || '').trim()
+        : catalog.getVoiceProfiles().find((p) => p.id === shared.promptOwnerId)?.name || ''),
+      showToast,
+    });
+    dom.sSystem.parentNode.appendChild(writer.element);
+    _disposers.push(writer.destroy);
   }
 
   listen(dom.sVoice, 'change', handleVoiceSelectionChange);
