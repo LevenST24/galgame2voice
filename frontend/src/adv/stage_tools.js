@@ -1,7 +1,9 @@
 // @ts-check
-/** stage_tools.js - The row of words at the stage's top left: 会话, 输入, 语音, 停止, 首页, 全屏. */
+/** stage_tools.js - The row of words at the stage's top left: 会话, 输入, 语音, 停止, 留影, 首页, 全屏. */
 import { createFullScreenButton } from './full_screen.js';
 import { buildDemoTools } from './shiori_chat.js';
+import { takeStagePhoto } from './stage_photo.js';
+import { showToast } from '../ui.js';
 
 /**
  * @param {{ doc: Document, stage: HTMLElement, action: (name: string) => void, demoMode?: any, home?: boolean,
@@ -30,6 +32,12 @@ export function createStageTools({ doc, stage, action, demoMode, home = false, l
     if (title) button.title = title;
     if (name === 'voice_mode') voiceModeButton = button;
     listen(button, 'click', event => { focusStageAfterPointer(event, button); action(name); }); tools.appendChild(button);
+  }
+  if (!demoMode) {
+    const button = doc.createElement('button'); button.type = 'button'; button.textContent = '留影';
+    button.title = '把这一幕存成图片'; button.setAttribute('aria-label', '留影，把这一幕存成图片');
+    listen(button, 'click', event => { focusStageAfterPointer(event, button); takeStagePhoto(stage, { onToast: showToast }); });
+    tools.appendChild(button);
   }
   if (!demoMode && home) {
     const button = doc.createElement('button'); button.type = 'button'; button.textContent = '首页';
