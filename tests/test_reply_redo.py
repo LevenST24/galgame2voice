@@ -124,6 +124,17 @@ async def test_the_model_sees_the_chat_and_no_idea_is_saved(chat):
     assert asked.index("玩家：（这句话当时附了一张照片）今天好累") < asked.index("要不要喝杯茶？") < asked.index("好啊")
 
 
+async def test_openings_are_thought_of_for_the_character_and_start_no_chat(chat):
+    chat.model.reply = '["在图书馆", "在天台", "在海边", "在车站", "在家"]'
+    ideas = (await chat.http.post("/opening-ideas", json={"avoid": ["在水族馆"]})).json()
+    assert ideas == {"ideas": ["在图书馆", "在天台", "在海边", "在车站"]}
+    system, asked = (message.content for message in chat.model.asked)
+    assert "「我」是玩家" in system and "在水族馆" in asked and "刚才的对话" not in asked
+    assert await chat.query("SELECT 1 FROM sessions WHERE id = 's'") == []
+    chat.model.reply = "[]"
+    assert "情景" in (await chat.http.post("/opening-ideas", json={})).json()["detail"]
+
+
 async def test_a_failed_idea_says_what_to_do(chat, monkeypatch):
     chat.model.reply = "[]"
     empty = await chat.http.post("/reply-ideas", json={})

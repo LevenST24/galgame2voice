@@ -5,14 +5,14 @@ import { createStoryOpening, OPENINGS } from '../frontend/src/adv/story_opening.
 import { MAX_OPENING_CHARS, pickSettings } from '../frontend/src/session_data.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 
-function setup({ opening = '', save } = {}) {
+function setup({ opening = '', save, request } = {}) {
   const doc = fakeDocument(), stage = doc.createElement('div');
   doc.body.appendChild(stage);
   const sent = [], log = [], notices = [];
   const overlay = createChoiceOverlay(stage, { onSelect: text => sent.push(text) });
   const h = { session: { id: 'a', settings: { advOpening: opening }, messages: [] } };
   const story = createStoryOpening({
-    overlay, getSession: () => h.session, onNotice: (...notice) => notices.push(notice),
+    overlay, request, getSession: () => h.session, onNotice: (...notice) => notices.push(notice),
     save: save || (async text => { log.push(`save ${text}`); }),
     begin: () => log.push('begin'), focusInput: () => log.push('focus'),
   });
@@ -52,6 +52,39 @@ test('story opening: a failed save or another chat does not start anything', asy
   moved.session = { id: 'b', settings: {}, messages: [] };
   stored(); await microtasks();
   assert.deepEqual([failed.log, moved.log], [[], []]);
+});
+
+test('story opening: the model thinks of some for this character, and others when asked again', async () => {
+  const asked = [], answers = [['在图书馆', '在天台'], new Error('断网了'), ['在海边', '在车站']];
+  const h = setup({ request: async (url, options) => {
+    asked.push([url, JSON.parse(options.body).avoid]);
+    const answer = answers.shift();
+    if (answer instanceof Error) throw answer;
+    return { ideas: answer };
+  } });
+  h.story.ask();
+  h.box().value = '写了一半';
+  h.click('按角色想几个');
+  assert.equal(h.overlay.isWaiting(), true);
+  await microtasks();
+  assert.deepEqual([h.overlay.choices, h.box().value], [['在图书馆', '在天台'], '写了一半']);
+  h.click('换几个'); await microtasks();
+  assert.match(h.notices[0][0], /断网了/);
+  assert.deepEqual([h.overlay.choices, h.box().value], [['在图书馆', '在天台'], '写了一半'], 'a failure loses nothing');
+  h.click('换几个'); await microtasks();
+  assert.deepEqual(asked.map(([, avoid]) => avoid), [[], ['在图书馆', '在天台'], ['在图书馆', '在天台']]);
+  assert.equal(asked[0][0], '/api/chat/sessions/a/opening-ideas');
+  h.click('在车站'); await microtasks();
+  assert.deepEqual(h.log, ['save 在车站', 'begin']);
+});
+
+test('story opening: ideas that arrive after leaving are dropped', async () => {
+  let arrive;
+  const h = setup({ request: () => new Promise(resolve => { arrive = resolve; }) });
+  h.story.ask(); h.click('按角色想几个');
+  h.overlay.clear();
+  arrive({ ideas: ['在图书馆', '在天台'] }); await microtasks();
+  assert.deepEqual([h.overlay.isVisible(), h.notices], [false, []]);
 });
 
 test('story opening: it is a setting of the chat with a bounded length', () => {
