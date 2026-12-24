@@ -236,6 +236,36 @@ test('想话题: one tap says a line, 换一批 asks for others, 自己写 and m
   assert.deepEqual([overlay.isWaiting(), overlay.element.hidden], [false, true]);
 });
 
+test('每次给我选项: thought of while the player reads, shown once at the player\'s turn, and silent when it fails', async () => {
+  const doc = fakeDocument(), notices = [], requests = [];
+  const overlay = createChoiceOverlay(doc.body.appendChild(doc.createElement('div')));
+  const session = { id: 'a', messages: [{ role: 'assistant', content: '早' }] };
+  let free = false;
+  const ideas = createReplyIdeas({ overlay, getSession: () => session, onNotice: message => notices.push(message), isFree: () => free,
+    request: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }) });
+  const answer = async list => { requests.at(-1).resolve({ ideas: list }); await microtasks(); };
+  ideas.prepare(); await answer(['甲', '乙']);
+  assert.equal(overlay.isVisible() || overlay.isWaiting(), false, 'the player is still reading');
+  free = true; ideas.offer();
+  assert.deepEqual(overlay.choices, ['甲', '乙']);
+  overlay.clear(); ideas.offer();
+  assert.equal(overlay.isVisible(), false, 'put away once, they stay away');
+
+  ideas.prepare(); await answer(['丙', '丁']);
+  assert.deepEqual(overlay.choices, ['丙', '丁'], 'late ones appear on their own');
+  overlay.clear(); ideas.prepare(); ideas.ask();
+  assert.deepEqual([requests.length, overlay.isWaiting()], [3, true], 'the button waits for the request already made');
+  await answer(['戊', '己']);
+  assert.deepEqual(overlay.choices, ['戊', '己']);
+
+  overlay.clear(); ideas.prepare(); session.messages.push({ role: 'user', content: '嗯' }); await answer(['庚', '辛']);
+  assert.equal(overlay.isVisible(), false, 'the chat has moved on');
+  ideas.prepare(); requests.at(-1).reject(new Error('余额不足')); await microtasks();
+  assert.deepEqual([notices, overlay.element.hidden], [[], true]);
+  ideas.ask();
+  assert.equal(requests.length, 6, 'the button asks again');
+});
+
 test('做个动作: a click on the character offers things to do, but not while clicking through lines or typing on a phone', async () => {
   const doc = fakeDocument(), sent = [];
   let time = 0, ready = true, where = 'face', draft = '';
