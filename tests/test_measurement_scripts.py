@@ -60,6 +60,53 @@ def test_short_first_lines_need_speed_everywhere_and_clear_speech():
     assert verdict(unclear=(0.7, 0.7))["c3_asr_low_cov_not_worse"] is False
 
 
+def ab_rows(rounds=2, short=(4000.0, 3950.0), medium=(6500.0, 4200.0), long=(8500.0, 4300.0)):
+    """Each class is ``(off, on)``; None means that the line was never heard."""
+    plays = [("short", short), ("medium", medium), ("long", long)]
+    return [{"round": rnd, "sentence": index, "class": kind, "variant": variant, "play": play}
+            for rnd in range(rounds) for index, (kind, pair) in enumerate(plays) if pair
+            for variant, play in zip(("off", "on"), pair, strict=True)]
+
+
+def _changed(place, **fields):
+    rows = ab_rows()
+    rows[place] = rows[place] | fields
+    return rows
+
+
+@pytest.mark.parametrize(("rows", "pairs", "trouble"), [
+    (ab_rows(long=(8500.0, None)), 4, {"unplayed_pairs": [[0, 2], [1, 2]]}),
+    (ab_rows()[:-1], 5, {"half_pairs": [[1, 2]]}),
+    (ab_rows() + ab_rows()[-1:], 5, {"duplicate_keys": [[1, 2]]}),
+    (_changed(0, **{"class": "long"}), 5, {"invalid_keys": [[0, 0]]}),
+    ([{key: value for key, value in row.items() if key != "round"} if place < 2 else row
+      for place, row in enumerate(ab_rows())], 5, {"invalid_keys": [[None, 0]]}),
+    (ab_rows(short=None, long=None), 2, {}),
+    ([], 0, {}),
+], ids=["never-heard", "half", "twice", "other-class", "no-round", "one-class-only", "nothing"])
+def test_short_first_lines_are_not_judged_on_missing_playback(rows, pairs, trouble):
+    report = measure.analyze_short_first(rows)
+    assert (report["status"], report["criteria"]["all_evaluated_passed"]) == ("insufficient_evidence", False)
+    assert report["pairing"]["complete_pairs"] == pairs
+    assert {name: found for name, found in report["pairing"].items() if isinstance(found, list) and found} == trouble
+
+
+def test_complete_playback_passes_and_missing_playback_is_counted():
+    report = measure.analyze_short_first(ab_rows())
+    assert (report["status"], report["speedup_of_medians_ms"], report["pairing"]["complete_pairs"]) == ("pass", 2300.0, 6)
+    assert measure.analyze_short_first(ab_rows(short=(4000.0, 4100.0)))["status"] == "fail"
+    unheard = measure.analyze_short_first(ab_rows(long=(8500.0, None)))
+    assert (unheard["on"]["turns"], unheard["on"]["played"], unheard["on"]["not_played"]) == (6, 4, 2)
+    assert unheard["by_class"]["long"]["speedup_of_medians_ms"] is None, "a timeout is never a fast start"
+
+    heard = {"scenario": "miss", "class": "short", "play": 1000.0, "first_audio_play_ms": 990, "first_tts_ready_ms": 600,
+             "first_tts_cached": False, "ctxState": "running", "llm_first_token_ms": 800, "first_sentence_parsed_ms": 900,
+             "first_tts_queue_wait_ms": 0, "first_tts_synth_ms": 500, "lineAudio": 650, "first_audio_fetch_decode_ms": 50}
+    talk = measure.analyze_e2e([{"scenario": "miss", "class": "long", "play": None}, heard])["miss"]
+    assert (talk["turns"], talk["played"], talk["not_played"]) == (2, 1, 1)
+    assert talk["not_played_by_class"] == {"short": 0, "medium": 0, "long": 1}
+
+
 def test_portrait_file_names_cannot_leave_their_folder():
     assert _identifier("natsume_a") == "natsume_a"
     for bad in ("", "..", "a/b", "a\\b", "a:b"):
