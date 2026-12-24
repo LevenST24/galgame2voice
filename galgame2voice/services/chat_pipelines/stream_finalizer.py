@@ -35,6 +35,7 @@ from .stream_snapshot import (
     build_final_tts_params,
     clean_audio_chunks,
 )
+from .stream_workers import line_speaker
 
 logger = logging.getLogger("galgame2voice.services.chat_pipelines.stream_finalizer")
 
@@ -250,7 +251,26 @@ async def finish_teardown(coordinator: Any, run: _StreamRun) -> None:
     """Release owned pipeline tasks and settle this turn's database state."""
     await reap_pipeline_tasks(run)
     await coordinator._settle_unsaved_turn(run)
+    _load_own_voice_again(coordinator, run)
     run.profiler.print_waterfall()
+
+
+def _load_own_voice_again(coordinator: Any, run: _StreamRun) -> None:
+    """「请人来」: a reply that ended with the guest leaves their voice in the engine.
+
+    The next reply mostly opens with the chat's own character, so theirs is loaded while the player reads.
+    """
+    spoken = [line["act"] for line in run.lines if not line["act"].get("aside")]
+    if coordinator.active_prof is None or not spoken or line_speaker(coordinator, spoken[-1]) is coordinator.active_prof:
+        return
+    try:
+        from galgame2voice.services.voice_manager import get_initialized_voice_manager
+
+        manager = get_initialized_voice_manager()
+        if manager is not None:
+            manager.schedule_profile_warmup(coordinator.active_prof)
+    except Exception as exc:
+        logger.debug("Skipped loading the character's voice again: %s", exc)
 
 
 async def settle_unsaved_turn(coordinator: Any, run: _StreamRun) -> None:
