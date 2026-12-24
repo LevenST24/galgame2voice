@@ -1,6 +1,7 @@
 // The chats kept in this browser (a full, damaged or shared storage) and the requests that keep them on the server.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createChatNamer } from '../frontend/src/chat_namer.js';
 import * as api from '../frontend/src/session_api.js';
 import {
   normalizeLines, normalizeSnapshot, pickSettings, portableSnapshot, serverTimestamp,
@@ -159,6 +160,20 @@ test('the first real words name a chat, and no emoji is cut in half', () => {
   assert.equal(store.autoTitle({ title: '我起的名', messages: [{ role: 'user', content: '你好' }] }), false);
   openBrowser([chat('s', [], { title: '坏\ud83d…' })]);
   assert.equal(state.sessions[0].title, '坏…', 'a title an old version cut is healed');
+});
+
+test('a chat named after its first words is named after what it is about, once', async () => {
+  const asked = [];
+  const nameChat = createChatNamer({ onNamed() {}, request: async (_url, { body }) => { asked.push(JSON.parse(body).current); return { title: '天文台的初见' }; } });
+  const session = { id: 's', title: '你好', messages: ['你好', '在吗'].map(content => ({ role: 'user', content })) };
+  await nameChat(session);
+  assert.equal(session.title, '你好', 'two messages say too little');
+  session.messages.push({ role: 'user', content: '去天文台吧' });
+  await nameChat(session);
+  await nameChat(session);
+  assert.deepEqual([session.title, asked], ['天文台的初见', ['你好']]);
+  await nameChat({ ...session, id: 't', title: '我起的名' });
+  assert.equal(asked.length, 1);
 });
 
 test('a setting outside its range falls back, alone', () => {

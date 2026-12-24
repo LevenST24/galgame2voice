@@ -169,6 +169,23 @@ async def test_openings_are_thought_of_for_the_character_and_start_no_chat(chat)
     assert "情景" in (await chat.http.post("/opening-ideas", json={})).json()["detail"]
 
 
+async def test_a_chat_is_named_after_what_it_is_about_unless_the_player_named_it(chat):
+    await chat("你好", "欢迎来天文台。")
+    await chat.query("UPDATE sessions SET title = '你好'")
+    name = lambda: chat.http.post("/name", json={"current": "你好"})  # noqa: E731
+    chat.model.reply = "本地模型不起名"
+    assert (await name()).json() == {"title": "你好"}
+    chat.model.base_url = "https://api.example.com/v1"
+    for unusable in ('{"lines": []}', "好的，标题如下：\n天文台", "长" * 21, RuntimeError("503")):
+        chat.model.reply = unusable
+        assert (await name()).json() == {"title": "你好"}
+    chat.model.reply = "标题：《天文台的初次见面》"
+    assert (await name()).json() == {"title": "天文台的初次见面"}
+    assert "欢迎来天文台" in chat.model.asked[1].content
+    await chat.query("UPDATE sessions SET title = '我起的名'")
+    assert (await name()).json() == {"title": "我起的名"}
+
+
 async def test_a_failed_idea_says_what_to_do(chat, monkeypatch):
     chat.model.reply = "[]"
     empty = await chat.http.post("/reply-ideas", json={})

@@ -17,6 +17,7 @@ import {
   DEFAULT_SESSION_SETTINGS,
 } from './store.js';
 import { createConversation } from './conversation.js';
+import { createChatNamer } from './chat_namer.js';
 import { createLineAudioRecovery } from './controllers/line_audio_recovery.js';
 import { mountAdv } from './adv/adv_app.js';
 import { startOfflineDemo } from './adv/demo_runner.js';
@@ -471,6 +472,8 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
       ensureSessionVoice(getActive(), { silent: true });
     }
   });
+  const nameChat = createChatNamer({ onNamed: () => { saveState(); renderSidebar(); renderHeader(); } });
+  conversation.on('done', event => { void nameChat(getSession(event.originId)); });
   for (const kind of ['done', 'error', 'cancelled']) conversation.on(kind, event => {
     const { error, kind: code, failedInline, originId, meta = {}, withdrawnText } = event;
     // The model answered: a failed connectivity test no longer describes it.

@@ -199,6 +199,12 @@ class ReplyIdeasRequest(BaseModel):
     avoid: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=12)
 
 
+class NameChatRequest(BaseModel):
+    """The title the chat goes by now. Another one in the database means the player named it meanwhile."""
+
+    current: str = Field(max_length=200)
+
+
 class SessionForkRequest(BaseModel):
     """Request payload for branching an existing chat session from an optional message anchor."""
 

@@ -22,6 +22,7 @@ from galgame2voice.services.builtin_characters import (
 from galgame2voice.services.character_identity import AmbiguousProfileName, identity_key, resolve_profile_for_query
 from galgame2voice.services.chat_service import ChatService
 from galgame2voice.services.chat_pipelines.line_edit import NoJapaneseError, edit_line
+from galgame2voice.services.chat_pipelines.chat_title import name_chat
 from galgame2voice.services.chat_pipelines.reply_ideas import NoIdeasError, think_of_ideas
 from galgame2voice.services.chat_pipelines.reply_redo import swap_reply, take_back_exchange
 from galgame2voice.services.chat_pipelines.turn_ownership import turn_in_progress
@@ -49,6 +50,7 @@ from galgame2voice.routers.chat_schemas import (
     ChatRequest,
     ChatStreamingResponse,
     LineEditRequest,
+    NameChatRequest,
     ReplyIdeasRequest,
     ReplySwapRequest,
     ImportedLine as ImportedLine,
@@ -555,6 +557,17 @@ async def _suggest(session_id: str, req: ReplyIdeasRequest, nothing: str, *, for
             status.HTTP_502_BAD_GATEWAY, f"没能想出来：{payload['summary_zh'].rstrip('。')}。{payload['action_zh']}"
         ) from None
     return {"ideas": ideas}
+
+
+@router.post("/api/chat/sessions/{session_id}/name", summary="Name a chat after what it is about")
+async def name_chat_session(session_id: str, req: NameChatRequest) -> dict[str, str]:
+    """Nobody waits for this one, so a model that fails just leaves the title as it is."""
+    clean_id = _validate_non_empty_session_id(session_id)
+    try:
+        return {"title": await name_chat(get_chat_service(), clean_id, req.current)}
+    except Exception as exc:
+        logger.info("Session %s keeps its title: %s", clean_id, sanitize_error_detail(exc))
+        return {"title": req.current}
 
 
 @router.delete("/api/chat/sessions/{session_id}", summary="Delete conversation session")
