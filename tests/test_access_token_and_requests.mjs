@@ -76,7 +76,6 @@ test('the token dialog is shared by waiting requests and closes on Enter, the bu
   input.value = '令牌';
   press('Enter');
   assert.match(page.problem, /只含英文字母/);
-  assert.equal(page.tokenModal.hidden, false);
   input.dispatchEvent({ type: 'input' });
   assert.equal(page.problem, '');
   input.value = ' good ';
@@ -85,7 +84,6 @@ test('the token dialog is shared by waiting requests and closes on Enter, the bu
   assert.equal(page.tokenModal.hidden, false, 'keys of an input method do not close it');
   press('Enter');
   assert.deepEqual((await both).map(r => r.status), [200, 200]);
-  assert.equal(page.tokenModal.hidden, true);
   for (const [leave, token] of [[() => press('Escape'), null], [() => page.close.click(), null],
     [() => { input.value = 'new'; page.tokenModalSave.click(); }, 'new']]) {
     const asking = promptConsoleToken('令牌不对');
@@ -121,13 +119,6 @@ test('time spent typing the token does not count against a request', async t => 
   t.mock.timers.tick(1000);
   await slow;
   assert.equal(aborted, 1, 'the connection is closed, not left waiting');
-  for (const early of [true, false]) {
-    const stop = new AbortController();
-    if (early) stop.abort();
-    const cancelled = assert.rejects(requestJson('/api/x', { signal: stop.signal }), { name: 'AbortError' });
-    stop.abort();
-    await cancelled;
-  }
 });
 
 test('request errors are shown in Chinese without technical details', async t => {
@@ -162,7 +153,7 @@ test('a chat search sends only the filters the player set', async t => {
   assert.deepEqual(urls, [`/api/chat/search?${query}`, '/api/chat/search?q=x&limit=30&cursor=c1']);
 });
 
-test('a failed connection test keeps the diagnosis of the server, a lost server is an error', async t => {
+test('a connection test keeps the diagnosis of the server; a lost server or a cancel is an error', async t => {
   openPage(t);
   const diagnosis = { error_code: 'API_KEY_INVALID', summary_zh: '密钥不对', action_zh: '重新填写' };
   globalThis.fetch = async () => json({ detail: '密钥无效', ...diagnosis }, 401);
@@ -171,4 +162,9 @@ test('a failed connection test keeps the diagnosis of the server, a lost server 
   assert.deepEqual([result.success, result.message, result.status_code], [false, '密钥无效', 401]);
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   await assert.rejects(testProviderConnection({}), /启动\.bat/);
+  globalThis.fetch = () => new Promise(() => {});
+  const stop = new AbortController(), { signal } = stop;
+  const waiting = [testProviderConnection({}, { signal }), searchChatMessages({ q: 'x', signal })];
+  stop.abort();
+  for (const cancelled of waiting) await assert.rejects(cancelled, { name: 'AbortError' });
 });

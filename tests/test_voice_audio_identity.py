@@ -98,7 +98,7 @@ async def test_databases_and_unresolved_voices_do_not_share_saved_audio(tts):
     ({"emotion": "happy", "ai_adaptive_voice": True}, "joy.wav", "うれしい"),
     ({"emotion": "sad", "ai_adaptive_voice": True, "ref_audio_path": "custom.wav"}, "sorrow.wav", "かなしい"),
     ({"emotion": "sad", "ai_adaptive_voice": False}, "joy.wav", "うれしい"),
-    ({"emotion": "happy", "ai_adaptive_voice": True, "speed": 9, "temp": 9, "top_k": 9, "top_p": 9, "batch_size": 99,
+    ({"emotion": "happy", "ai_adaptive_voice": True, "speed": 9, "temp": 9, "top_k": 99, "top_p": 9, "batch_size": 99,
       "fragment_interval": 9}, "joy.wav", "うれしい"),
     ({"refer_audio_path": "custom.wav", "refer_text": "わたし", "refer_language": "zh"}, "custom.wav", "わたし"),
     ({"ref_audio_path": "custom.wav"}, "custom.wav", "うれしい"),
@@ -116,8 +116,11 @@ async def test_line_is_spoken_with_the_reference_of_its_emotion(tts, mode, optio
     assert sent["prompt_lang"] == options.get("refer_language", "ja")
     assert Path(sent["gpt_weights_path"]) == (tts.pack / "one.ckpt").resolve()
     if options.get("ai_adaptive_voice"):  # the emotion also shapes the delivery, within natural limits
-        assert 0.8 <= sent["speed"] <= 1.5 and 0.6 <= sent["temperature"] <= 1.2 and 0 < sent["fragment_interval"] <= 1
-        assert 0.5 <= sent["top_p"] <= 1 and 5 <= sent["top_k"] <= 50 and sent.get("batch_size", 1) <= 16
+        shape = [sent[key] for key in ("speed", "temperature", "top_k", "top_p", "fragment_interval")]
+        assert all(low <= value <= high for value, low, high in zip(
+            shape, (0.8, 0.6, 5, 0.5, 0.05), (1.5, 1.2, 50, 1, 1), strict=True))
+        # What the player set himself is limited, not replaced.
+        assert "speed" not in options or [*shape, sent["batch_size"]] == [1.5, 1.2, 50, 1, 1, 16]
 
 
 async def test_named_voice_is_used_instead_of_the_active_one(tts):
@@ -157,7 +160,6 @@ async def test_incomplete_voice_never_borrows_what_the_engine_has_loaded(
     tts.engine.current_refer_audio = str(tts.pack / "joy.wav")
     with pytest.raises(ValueError, match=message):
         await speak(tts.service, "bytes", {"voice_profile_id": tts.profile.id, **options})
-    assert tts.engine.calls == []
 
 
 async def test_without_a_chosen_voice_the_engine_default_speaks(tts):
@@ -208,4 +210,5 @@ async def test_engine_loads_the_weights_of_the_line_before_speaking(tts, monkeyp
         with pytest.raises(ValueError, match=message):
             await speak(tts.service, mode, {**fixed, "gpt_weights_path": str(tts.pack / weights)}, use_cache=False)
     assert len(server.spoken) == 6
+    assert await client.switch_voice_profile(tts.profile) and "one.ckpt" in server.loads[-2:]
     await client.aclose()

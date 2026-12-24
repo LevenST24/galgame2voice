@@ -12,7 +12,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, init_db
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.tts_cache_manager import TtsCacheManager
-from galgame2voice.services.tts_scheduler import TtsScheduler
+from galgame2voice.services.tts_scheduler import get_tts_scheduler
 from galgame2voice.services.tts_service import TtsService
 from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 
@@ -79,8 +79,8 @@ async def open_stack(tmp_path, monkeypatch):
         await CharacterManager.get_instance().sync_with_db(conn)
         await conn.commit()
         profile = next(p for p in await crud.list_voice_profiles(conn) if p.name == "Hero")
-    engine, scheduler = FakeEngine(), TtsScheduler()
-    monkeypatch.setattr("galgame2voice.services.tts_service.get_tts_scheduler", lambda: scheduler)
+    monkeypatch.setattr("galgame2voice.services.tts_scheduler._GLOBAL_TTS_SCHEDULER", None)
+    engine, scheduler = FakeEngine(), get_tts_scheduler()
     cache = TtsCacheManager(cache_dir=tmp_path / "audio/cache", db_path=str(db), max_mem_mb=1)
     service = TtsService(client=engine, cache_manager=cache, audio_dir=tmp_path / "audio")
     try:

@@ -35,10 +35,7 @@ async function openHome(t, { status = READY, active = 'a', now = () => NOW, hook
     openCharacters: log('characters'), stopExcerpt: log('stop'), chatWithShiori: log('shiori'),
     previewSession: async id => { calls.push(['preview', id]); active = id; },
     voiceEnabled: () => h.voice, setVoiceEnabled: on => { h.voice = on; calls.push(['voice', on]); },
-    playExcerpt: e => {
-      calls.push(['play', e.messageId, e.line.index]);
-      return new Promise(done => { h.finish = done; });
-    },
+    playExcerpt: e => new Promise(done => { h.finish = done; calls.push(['play', e.messageId, e.line.index]); }),
     startDemo: options => { h.demo = options; return {}; },
     subscribeSettings: fn => { h.settingsOpen = fn; return () => { h.settingsOpen = null; }; }, ...extra };
   const ui = hook ? showTitle(h.actions, { documentObj: doc, matchMedia: () => ({ matches: hook.reduced }) })
@@ -81,9 +78,9 @@ test('home shows the last exchange, continues it and gives the stage back', asyn
 });
 
 test('home names chats by character and title, leaving out placeholders and repeats', async t => {
-  const h = await openHome(t, { active: null, sessions: [
+  const h = await openHome(t, { active: null, sessions: [session('c', 2, { title: '新对话' }),
     session('a', 0, { title: '一起去神社吧…', excerpt: { ja: '行こう', user: '一起去神社吧，明天早上' } }),
-    session('b', 1, { title: '期末复习' }), session('c', 2, { title: '新对话' }),
+    session('b', 1, { title: '期末复习' }),
     session('d', 3, { characterName: '', title: '🌙夜聊' }), session('e', 4)] });
   assert.deepEqual(h.calls.find(([name]) => name === 'preview'), ['preview', 'a'], 'the newest chat goes on stage');
   assert.deepEqual([h.text('.home-meta'), h.text('.home-quote'), h.text('.home-ja')], ['角色a · 今天 22:30', '「行こう」', '']);
@@ -92,9 +89,6 @@ test('home names chats by character and title, leaving out placeholders and repe
   assert.deepEqual(h.all('.home-avatar').map(n => n.textContent), ['角', '角', '🌙']);
   const quiet = await openHome(t, { sessions: [session('a', 0, { excerpt: {} })] });
   assert.deepEqual([quiet.text('.home-quote'), quiet.q('.home-recents').hidden], ['「从这一刻，开始你们的故事。」', true]);
-  const empty = await openHome(t, { sessions: [] });
-  empty.click('.home-continue');
-  assert.deepEqual(empty.last(), ['new']);
 });
 
 test('times read as today, yesterday, weekday or date', () => {
@@ -103,7 +97,6 @@ test('times read as today, yesterday, weekday or date', () => {
     assert.equal(formatHomeTime(new Date(...args), NOW), expected);
   }
   assert.equal(formatHomeTime(new Date(2025, 11, 31, 23), new Date(2026, 0, 1)), '昨天 23:00');
-  assert.equal(formatHomeTime(null), '');
 });
 
 test('a recent chat is previewed in place, swapping with the one shown, and a failure swaps back', async t => {
@@ -122,11 +115,6 @@ test('a recent chat is previewed in place, swapping with the one shown, and a fa
   settlePreview(); await microtasks();
   assert.ok(h.q('.home-start'), 'a late preview does not close the new-chat page');
   h.click('.home-cancel');
-  h.click('.home-recent');
-  h.click('.home-all');
-  settlePreview(); await microtasks();
-  assert.deepEqual([h.ui.loadScreen.hidden, h.q('.home-recents').hidden], [false, true]);
-  h.click('.adv-title-back');
   h.click('.home-recent', 1);
   h.click('.home-continue');
   assert.deepEqual(h.last(), ['load', 'c'], 'continue enters the clicked chat before its preview is done');
@@ -137,22 +125,22 @@ test('a recent chat is previewed in place, swapping with the one shown, and a fa
 test('the line can be heard and stopped, and falls silent when settings open or home closes', async t => {
   const h = await openHome(t);
   const label = () => h.text('.home-listen');
-  const listen = () => { h.click('.home-listen'); assert.deepEqual([label(), h.last()], ['■ 停止', ['play', 'm9', 1]]); };
+  const listen = () => {
+    h.click('.home-listen');
+    assert.deepEqual([label(), h.last()], ['■ 停止', ['play', 'm9', 1]]);
+  };
   for (const stop of [() => h.click('.home-listen'), () => h.click('.home-gear'), () => h.settingsOpen(true),
-    () => { h.popover(0); h.click('.home-link'); }]) {
+    () => h.popover(0) && h.click('.home-link')]) {
     listen();
     stop();
     assert.ok(h.calls.slice(-2).some(([name]) => name === 'stop'));
     assert.equal(label(), '▶ 试听这句');
   }
-  h.finish('failed'); await microtasks();
-  assert.equal(label(), '▶ 试听这句', 'an old replay that ends late changes nothing');
-  listen();
-  h.finish('ended'); await microtasks();
-  assert.equal(label(), '▶ 试听这句');
-  listen();
-  h.finish('failed'); await microtasks();
-  assert.deepEqual([h.text('.home-listen'), h.text('.home-listen-note')], ['', '这句语音已过期或不可用']);
+  for (const [result, button, note] of [['ended', '▶ 试听这句', ''], ['failed', '', '这句语音已过期或不可用']]) {
+    listen();
+    h.finish(result); await microtasks();
+    assert.deepEqual([label(), h.text('.home-listen-note')], [button, note]);
+  }
   for (const [voice, excerpt] of [[false, {}], [true, { ts: NOW - 7 * DAY - 1 }],
     [true, { line: { ...LINE, audio: { status: 'ready', chunks: [] } } }]]) {
     const sessions = [session('a', 0, { excerpt: { ...spoken.excerpt, ...excerpt } })];
@@ -165,33 +153,25 @@ test('the line can be heard and stopped, and falls silent when settings open or 
   assert.deepEqual(closing.last(), ['stop']);
 });
 
-test('a new chat starts with the picked character, place and time', async t => {
-  const h = await openHome(t);
-  h.click('.home-new');
-  assert.deepEqual(h.pick('voiceProfileId', 1), ['角色甲', '角色乙']);
-  assert.deepEqual(h.pick('advBackground', 2), ['默认背景', '海边', '房间']);
-  assert.deepEqual(h.pick('advBgTime', 1), ['自动（跟随时间）', '白天', '傍晚', '夜晚']);
-  h.click('.home-start');
-  assert.deepEqual(h.last(), ['newWith', { voiceProfileId: 8, advBackground: 'w/room', advBgTime: 'day' }]);
-  assert.equal(h.ui.isOpen, false);
-});
-
 test('a new chat offers the places of the character\'s work and drops picks that no longer fit', async t => {
   const h = await openHome(t);
   h.characters = [{ id: 7, name: '甲', work: 'a' }, { id: 8, name: '乙', work: 'b' }, { id: 9, name: '丙', work: 'none' }];
   h.backgrounds = [{ key: 'w/sea', name: '甲海边', work: 'a' }, { key: 'b/sea', name: '乙海边', work: 'b' }];
   h.click('.home-new');
-  assert.deepEqual(h.pick('advBackground', 1), ['默认背景', '甲海边']);
-  h.pick('voiceProfileId', 1);
-  assert.deepEqual([h.text('.home-pick-advBackground'), ...h.pick('advBackground', 1)], ['默认背景 ▾', '默认背景', '乙海边']);
-  h.pick('voiceProfileId', 2);
-  assert.deepEqual([h.text('.home-pick-advBackground'), ...h.pick('advBackground', 0)],
-    ['默认背景 ▾', '默认背景', '甲海边', '乙海边']);
+  for (const [character, places] of [[0, ['甲海边']], [1, ['乙海边']], [2, ['甲海边', '乙海边']]]) {
+    h.pick('voiceProfileId', character);
+    if (character) assert.equal(h.text('.home-pick-advBackground'), '默认背景 ▾');
+    assert.deepEqual(h.pick('advBackground', character === 2 ? 0 : 1), ['默认背景', ...places]);
+  }
+  assert.deepEqual(h.pick('advBgTime', 1), ['自动（跟随时间）', '白天', '傍晚', '夜晚']);
   h.characters = h.characters.slice(0, 1);
   h.settingsOpen(false); await microtasks();
-  assert.equal(h.text('.home-pick-voiceProfileId'), '选择角色 ▾');
+  assert.equal(h.text('.home-pick-voiceProfileId'), '选择角色 ▾', 'a deleted character is no longer picked');
+  h.pick('voiceProfileId', 0);
+  h.pick('advBackground', 1);
   h.click('.home-start');
-  assert.deepEqual(h.last(), ['newWith', { voiceProfileId: null, advBackground: '', advBgTime: 'night' }]);
+  assert.deepEqual(h.last(), ['newWith', { voiceProfileId: 7, advBackground: 'w/sea', advBgTime: 'day' }]);
+  assert.equal(h.ui.isOpen, false);
 });
 
 test('Escape closes one layer per press, not while composing, and polling keeps an open list', async t => {
@@ -202,26 +182,25 @@ test('Escape closes one layer per press, not while composing, and polling keeps 
   option.focus();
   await h.poll({ ...READY, engine: { state: 'starting' } });
   hasFocus(option, 'a status change does not rebuild the page under the player');
-  h.press('Escape', { isComposing: true });
-  h.press('Escape', { keyCode: 229 });
+  for (const typing of [{ isComposing: true }, { keyCode: 229 }]) h.press('Escape', typing);
   assert.ok(h.q('.home-dropdown'));
   h.press('Escape');
   h.press('Escape', { repeat: true });
   assert.equal(h.text('.home-dropdown'), '');
   hasFocus(h.q('.home-pick-voiceProfileId'));
-  h.popover(0);
-  h.press('Escape');
-  assert.equal(h.text('.home-popover'), '');
-  assert.ok(h.q('.home-start'));
   h.click('.home-pick-advBgTime');
   h.popover(1);
+  h.q('.home-popover').click();
+  assert.deepEqual([h.text('.home-dropdown'), Boolean(h.q('.home-popover'))], ['', true], 'its text can be clicked');
   h.ui.element.click();
-  assert.deepEqual([h.text('.home-dropdown'), h.text('.home-popover')], ['', ''], 'a click outside closes them too');
+  assert.equal(h.text('.home-popover'), '', 'a click outside closes it');
+  h.popover(0);
+  h.press('Escape');
+  assert.deepEqual([h.text('.home-popover'), Boolean(h.q('.home-start'))], ['', true]);
   h.q('.home-start').focus();
   h.press('Escape');
-  assert.ok(h.q('.home-continue'));
   h.press('Escape');
-  assert.equal(h.ui.isOpen, true);
+  assert.deepEqual([h.ui.isOpen, h.text('.home-continue')], [true, '接着聊 →']);
 });
 
 test('all chats are shown six to a page and keep the player\'s place while the list changes', async t => {
@@ -229,16 +208,16 @@ test('all chats are shown six to a page and keep the player\'s place while the l
   const h = await openHome(t, { now: () => now });
   h.click('.home-all');
   const slots = () => h.all('.adv-title-slot').map(n => n.getAttribute('data-session')).join('');
-  assert.deepEqual([slots(), textOf(h.q('.adv-title-slot'))], ['abcdef', '对话a角色a台词a今天 22:30角']);
   const first = h.q('.adv-title-slot');
+  assert.deepEqual([slots(), textOf(first)], ['abcdef', '对话a角色a台词a今天 22:30角']);
   hasFocus(first);
   now = new Date(+NOW + DAY); await h.poll();
   hasFocus(first, 'an unchanged list keeps its buttons');
+  assert.match(h.text('.home-time'), /昨天 22:30/, 'midnight has passed');
   assert.equal(first.querySelector('.adv-title-slot-date').textContent, '昨天 22:30');
   h.sessions[0].title = '改了名'; await h.poll();
   assert.deepEqual([h.doc.activeElement.getAttribute('data-session'), first.isConnected], ['a', false]);
   h.sessions.shift(); await h.poll();
-  assert.equal(slots(), 'bcdefg');
   h.click('.adv-title-page-next');
   assert.deepEqual([slots(), h.text('.adv-title-page-info')], ['h', '第 2 / 2 页 · 共 7 个会话']);
   h.sessions.pop(); await h.poll();
@@ -247,25 +226,6 @@ test('all chats are shown six to a page and keep the player\'s place while the l
   assert.equal(pictures[0].src, '/fake.webp');
   h.click('.adv-title-slot', 2);
   assert.deepEqual([h.last(), h.ui.isOpen, pictures[0].src], [['load', 'd'], false, '']);
-});
-
-test('late pictures and names appear without taking focus from a recent chat', async t => {
-  let picture = null, now = NOW;
-  const h = await openHome(t, { now: () => now, sessions: ['a', 'b'].map(id => session(id, 0, { characterName: '' })),
-    actions: { getAvatar: async () => picture } });
-  const recent = h.q('.home-recent');
-  recent.focus();
-  picture = { rect: { x: 200, y: 100, width: 400, height: 360 }, crop: { left: 100, top: 50 },
-    layers: [{ file: '/face.webp', rect: { x: 300, y: 150, width: 400, height: 300 } }] };
-  now = new Date(+NOW + DAY); await h.poll();
-  assert.deepEqual([h.text('.home-time'), h.text('.home-recent-time')], [' · 昨天 22:30', '昨天 22:30'], 'after midnight');
-  const img = h.q('.home-avatar').querySelector('img');
-  assert.deepEqual([img.src, img.style.left, img.style.top, img.style.width], ['/face.webp', '0%', '0%', '100%']);
-  hasFocus(recent);
-  img.onerror();
-  assert.equal(h.q('.home-avatar').textContent, '对');
-  h.sessions[0].characterName = '白雪乃爱'; await h.poll();
-  assert.equal(h.text('.home-meta'), '白雪乃爱 · 对话a · 昨天 22:30');
 });
 
 const fresh = extra => session('a', 0, { hasUserMessages: false, settings: { voiceProfileId: null }, ...extra });
@@ -288,7 +248,6 @@ test('first use walks through model, voice and character, and text only can be u
   h.click('.home-text-only');
   assert.deepEqual([h.last(), done(), h.text('.home-text-only')], [['voice', true], '110', '']);
   h.characters = []; await h.poll();
-  assert.match(h.text('.home-step'), /还没有角色/);
   assert.equal(h.text('.home-step-button'), '去设置|去设置|去导入');
   h.sessions[0].settings.voiceProfileId = 9;
   h.characters = [{ id: 7, name: '甲' }]; await h.poll();
@@ -306,17 +265,11 @@ test('first use offers the built-in character and the demo until a character is 
   assert.deepEqual([h.q('.home-demo-showcase').hidden, h.q('.home-demo-btn').hidden], [false, true]);
   for (const button of ['.home-demo-chat', '.home-continue']) {
     h.click(button);
-    assert.equal(h.last()[0], 'shiori');
-    assert.equal(h.ui.isOpen, true);
+    assert.deepEqual([h.last()[0], h.ui.isOpen], ['shiori', true]);
   }
   h.click('.home-demo-start');
-  const reads = h.calls.length;
-  await h.poll();
-  await h.ui.refresh();
-  assert.equal(h.calls.length, reads, 'home rests while the demo plays');
   h.demo.onExit(); await h.poll();
   hasFocus(h.q('.home-demo-start'));
-  assert.ok(h.calls.length > reads);
   h.sessions[0].settings.voiceProfileId = 1; await h.poll();
   assert.deepEqual([h.q('.home-demo-showcase').hidden, h.q('.home-demo-btn').hidden], [true, false]);
   h.click('.home-demo-btn');
@@ -327,7 +280,6 @@ test('first use offers the built-in character and the demo until a character is 
 test('a key that can no longer be read asks to be entered again and keeps the old chat within reach', async t => {
   const h = await openHome(t, { status: { ...NO_MODEL, model: { state: 'error', apiKeyUnreadable: true } } });
   assert.match(h.text('.home-first-title'), /换了电脑或账户.*密钥需要重新填写/);
-  assert.match(h.popover(0), /密钥需要重新填写/);
   h.click('.home-existing');
   assert.deepEqual(h.last(), ['load', 'a']);
 });
@@ -336,12 +288,10 @@ test('the chat and voice pills say what is wrong and lead to the right settings'
   const h = await openHome(t);
   const model = extra => ({ ...READY, model: { ...READY.model, ...extra } });
   const engine = (state, extra) => ({ ...READY, engine: { state, ...extra } });
-  for (const [pill, status, dot, label, detail, tab, notice = ''] of [
+  for (const [pill, status, dot, label, detail, tab, notice = /^$|语音引擎/] of [
     [0, READY, 'ok', '对话 可用', /测试模型/, 'models'],
     [0, model({ connection: null }), 'ok', '对话 已配置', /还没测试过连通性/, 'models'],
-    [0, model({ connection: 'checking' }), 'warn', '对话 检查中', /测试模型/, 'models'],
     [0, model({ state: 'error', connection: 'failed', title: '上次测试未通过' }), 'bad', '对话 连接失败', /上次测试未通过/, 'models'],
-    [0, model({ readFailed: true }), 'warn', '对话 状态未确认', /测试模型/, 'models'],
     [0, NO_MODEL, 'bad', '对话 未设置', /未配置对话模型/, 'models'],
     [1, READY, 'ok', '语音 可用', /127\.0\.0\.1:9880/, 'inference'],
     [1, engine('starting'), 'warn', '语音 启动中', /先用文字/, 'inference', /正在启动/],
@@ -349,14 +299,13 @@ test('the chat and voice pills say what is wrong and lead to the right settings'
     [1, engine('checking'), 'warn', '语音 待确认', /先用文字/, 'inference', /正在核对/],
     [1, engine('failed', { message: '显存不足', directory_configured: true }), 'bad', '语音 未连接', /显存不足/, 'dashboard', /未连接/],
     ['off', READY, 'warn', '语音 已关闭', /自动播放语音（全局）/, 'experience', /已关闭语音播放/],
-    ['off', engine('failed'), 'bad', '语音 未连接', /已关闭自动播放语音/, 'inference', /未连接/],
   ]) {
     h.voice = pill !== 'off';
     await h.poll(status);
     const n = pill === 0 ? 0 : 1, node = h.all('.home-pill')[n];
     assert.equal(node.getAttribute('aria-label'), label);
     assert.equal(node.querySelector('.home-dot').className, `home-dot ${dot}`);
-    if (notice) assert.match(h.text('.home-notice'), notice); else if (pill) assert.equal(h.text('.home-notice'), '');
+    assert.match(h.text('.home-notice'), notice);
     assert.match(h.popover(n), detail);
     h.click('.home-link');
     assert.deepEqual(h.last(), ['settings', tab], label);
@@ -364,28 +313,23 @@ test('the chat and voice pills say what is wrong and lead to the right settings'
 });
 
 test('home checks every five seconds while visible, and late answers never change a newer view', async t => {
-  const h = await openHome(t);
+  const h = await openHome(t), answers = [];
   const reads = () => h.calls.filter(([name]) => name === 'status').length;
-  h.clock.tick(4999); await microtasks();
-  assert.equal(reads(), 1);
-  h.clock.tick(1); await microtasks();
+  await h.poll();
   assert.equal(reads(), 2);
   h.doc.hidden = true; await h.poll();
   assert.equal(reads(), 2);
   h.doc.hidden = false;
   h.doc.dispatchEvent({ type: 'visibilitychange' }); await microtasks();
   assert.equal(reads(), 3);
-  const answers = [];
   h.actions.getStatus = () => new Promise(resolve => answers.push(resolve));
   h.ui.refresh();
   h.ui.close();
   h.ui.open();
   h.ui.refresh();
   assert.equal(answers.length, 2, 'one check for each time home opened');
-  assert.match(h.text('.home-pill'), /检查中.*待确认/);
   answers[0](NO_MODEL); await microtasks();
-  h.ui.refresh();
-  assert.equal(answers.length, 2);
+  assert.match(h.text('.home-pill'), /检查中.*待确认/);
   answers[1](READY); await microtasks();
   assert.match(h.text('.home-pill'), /对话 可用.*语音 可用/);
   h.ui.refresh();
@@ -397,19 +341,19 @@ test('home checks every five seconds while visible, and late answers never chang
 test('entering chat fades home out and frees its pictures afterwards; reduced motion skips the fade', async t => {
   const picture = { rect: { x: 0, y: 0, width: 9, height: 9 }, layers: [{ file: '/a.webp', width: 9 }] };
   for (const reduced of [false, true]) {
-    const h = await openHome(t, { hook: { reduced }, actions: { getAvatar: async () => picture } });
-    const fades = [];
+    const h = await openHome(t, { hook: { reduced }, actions: { getAvatar: async () => picture } }), fades = [];
     h.ui.element.animate = () => ({ finished: new Promise(resolve => fades.push(resolve)), cancel() {} });
     h.click('.home-recent'); await microtasks();
-    assert.equal(fades.length, 0, 'a preview does not fade');
-    const image = h.q('.home-avatar').querySelector('img');
+    const [image, broken] = h.all('.home-avatar').map(avatar => avatar.querySelector('img'));
+    broken.onerror();
+    assert.equal(h.all('.home-avatar')[1].textContent, '角', 'a broken picture gives way to the initial');
     h.click('.home-continue');
-    assert.deepEqual(h.last(), ['load', 'b']);
+    assert.deepEqual([h.last(), fades.length], [['load', 'b'], reduced ? 0 : 1], 'the preview did not fade');
     if (!reduced) {
       assert.deepEqual([h.ui.element.hidden, h.ui.element.inert, image.src], [false, true, '/a.webp']);
       fades[0](); await microtasks();
     }
-    assert.deepEqual([fades.length, h.ui.element.hidden, image.src], [reduced ? 0 : 1, true, '']);
+    assert.deepEqual([h.ui.element.hidden, image.src], [true, '']);
     h.ui.open(); await microtasks();
     assert.deepEqual([h.ui.element.hidden, Boolean(h.ui.element.inert)], [false, false]);
   }

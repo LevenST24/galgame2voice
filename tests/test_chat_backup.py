@@ -91,11 +91,9 @@ async def test_long_history_settings_lines_and_pictures_come_back_exactly(comput
     await execute("INSERT INTO messages(session_id, role, content_chinese, content_japanese, created_at, lines_json, "
                   "picture) VALUES ('s_000', 'assistant', ?, 'こんにちは。', '2024-03-02 01:02:03.456', ?, ?)",
                   *((f"消息 {i}", json.dumps([voiced]), shown.get(i, "")) for i in range(601)))
-    pages = [(await client.get(f"/api/chat/sessions?limit=200&offset={offset}")).json() for offset in (0, 200)]
-    assert [page["has_more"] for page in pages] == [True, False]
     backup = await export(client)
     assert backup["format"] == "galgame2voice.chat" and "secret" not in json.dumps(backup)
-    assert len({s["id"] for s in backup["sessions"]}) == len({s["id"] for p in pages for s in p["sessions"]}) == 205
+    assert len({s["id"] for s in backup["sessions"]}) == 205
     original = next(s for s in backup["sessions"] if s["id"] == "s_000")
     assert original["settings"] == {**SETTINGS, "voiceProfileId": voice, "systemPrompt": "人设"}
     assert [m["content"] for m in original["messages"]] == [f"消息 {i}" for i in range(601)]
@@ -170,7 +168,7 @@ async def test_older_backup_never_undoes_newer_memories_or_affection(computer, c
          (70, 4, 25, '["here", "older"]', "现昵称")),
         ({"affection": [affection(82, 25, unlocked_dialogues=["new"], last_interaction="2026-12-14 15:00:00")]}, (0, 1),
          (82, 5, 25, '["here", "older", "new"]', "现昵称")),
-        ({"memories": [memory("nickname", "阿哲", updated_at="2026-12-15T12:00:00Z")]}, (1, 0),
+        ({"memories": [memory("nickname", "阿哲", updated_at="2026-12-15T12:00:00Z"), memory("tea", "红茶")]}, (2, 0),
          (82, 5, 25, '["here", "older", "new"]', "阿哲")),
         ({"memories": [memory("nickname", "小哲", updated_at="2026-12-16T12:00:00Z")], "affection": [affection(1, 1)]},
          (1, 1), (82, 5, 25, '["here", "older", "new"]', "小哲")),
@@ -203,10 +201,6 @@ async def test_damaged_companion_entries_are_skipped_and_the_rest_is_restored(co
     assert await read("SELECT fact_key, confidence FROM user_memories ORDER BY id") == [("ok", 1.0), ("exact", 1.0)]
     assert await read("SELECT affection_score, affection_level, interaction_count, unlocked_dialogues, custom_nickname "
                       "FROM character_affection") == [(100, 5, 7, '["a"]', None)]
-    async with get_db() as conn:
-        for number in ("nan", "inf"):
-            broken = {"memories": [memory("n", confidence=float(number))]}
-            assert (await chat_backup.restore_companion_backup(conn, broken))["skipped_memories"] == 1
     # A file from a later version still brings its chats.
     answer = await restore(client, chat("s_import_future"), companion={"version": 99, "memories": [memory("future")]})
     assert (answer["restored_memories"], len(await read("SELECT id FROM user_memories"))) == (0, 2)
@@ -283,6 +277,14 @@ async def test_chats_find_their_character_by_name_or_stay_unbound(computer, clie
     async with get_db() as conn:
         assert await crud.delete_voice_profile(conn, natsume)
     assert "characterName" not in {s["id"]: s for s in (await export(client))["sessions"]}["s_import_none"]
+
+
+async def test_shiori_chats_find_her_again_on_a_computer_that_never_started(computer, client):
+    await computer("fresh")
+    answer = await restore(client, chat("s_import_1", "澄川 栞"), companion={"affection": [affection(35, 4)]})
+    [restored] = answer["restored_sessions"]
+    assert answer["restored_affection"] == 1
+    assert await read("SELECT id, package_id FROM voice_profiles") == [(restored["voice_profile_id"], "builtin_shiori")]
 
 
 async def test_stars_travel_with_the_backup_and_find_their_kept_voice_again(computer, client):

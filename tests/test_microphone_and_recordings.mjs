@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  getCurrentVoice, initAudioPlayerUi, playVoice, revokeAllCachedAudioUrls, stopCurrentVoice, toggleVoiceMode,
+  getCurrentVoice, initAudioPlayerUi, playVoice, stopCurrentVoice, toggleVoiceMode,
 } from '../frontend/src/controllers/audio_player_ui.js';
 import { streamAudioController } from '../frontend/src/audio_player.js';
 import { initApp } from '../frontend/src/main.js';
@@ -20,16 +20,19 @@ function setup(t, { timers = true } = {}) {
   const doc = fakeDocument();
   class SpeechRecognition {
     constructor() { recognizers.push(this); }
-    start() {}
-    stop() {}
-    hear(text, isFinal = true) { this.onresult({ resultIndex: 0, results: [{ isFinal, 0: { transcript: text } }] }); }
+    start() { this.on = this.lang === 'zh-CN' && this.interimResults; }
+    stop() { this.on = false; }
+    hear(text, isFinal = true) {
+      const [earlier, latest] = ['旧话', text].map(transcript => ({ isFinal, 0: { transcript } }));
+      this.onresult({ resultIndex: 1, results: [earlier, latest] });
+    }
   }
   class MediaRecorder {
     static isTypeSupported(type) { return type === 'audio/webm'; }
     constructor(stream, options) { recorders.push(this); this.mimeType = options.mimeType; }
-    start() { this.state = 'recording'; }
+    start() { this.state = this.bytes = 'recording'; }
     stop() { this.state = 'inactive'; }
-    finish(bytes = 'sound') { this.ondataavailable({ data: new Blob([bytes]) }); this.onstop(); }
+    finish(bytes = this.bytes) { this.ondataavailable({ data: new Blob([bytes || '']) }); this.onstop(); }
   }
   const getUserMedia = async () => {
     tracks.push({ stop() { this.stopped = true; } });
@@ -93,7 +96,7 @@ for (const manual of [true, false]) {
     const h = setup(t);
     h.input.value = '原稿';
     const [speech, recorder] = await h.listen();
-    assert.deepEqual(h.listening(), [true, 'play-and-record']);
+    assert.deepEqual([...h.listening(), speech.on], [true, 'play-and-record', true]);
     t.mock.timers.tick(2000);
     assert.match(h.input.placeholder, /正在聆听… 2 秒/);
     speech.hear('你', false);
@@ -101,6 +104,7 @@ for (const manual of [true, false]) {
     if (manual) h.mic.click();
     speech.hear('你好');
     speech.onend();
+    t.mock.timers.tick(100);
     assert.deepEqual([...h.listening(), recorder.state, h.sent()], [false, 'auto', 'inactive', []]);
     recorder.finish();
     t.mock.timers.tick(600);
@@ -110,40 +114,43 @@ for (const manual of [true, false]) {
   });
 }
 
-for (const [name, finish, text, voice, mediaDevices] of [
-  ['the final words and the recording', (speech, recorder) => { speech.hear('整句话'); recorder.finish(); }, '整句话', true],
-  ['the draft when no final words come', (speech, recorder) => { recorder.finish(); speech.onend(); }, '半句', true],
-  ['the final words when nothing was recorded', (speech, recorder) => { speech.hear('整句话'); recorder.finish(''); },
-    '整句话', false],
-  ['the final words in a browser that cannot record', speech => speech.hear('整句话'), '整句话', false, {}],
+const STEPS = {
+  half: (h, speech) => speech.hear('半句', false),
+  final: (h, speech) => speech.hear('整句话'),
+  end: (h, speech) => speech.onend(),
+  recorded: (h, speech, recorder) => recorder.finish(),
+  nothing: (h, speech, recorder) => recorder.finish(''),
+  correct: h => h.type('改过的话'),
+  mic: h => h.mic.click(),
+  wait: (h, speech, recorder, t) => t.mock.timers.tick(700),
+  enter: h => {
+    h.enter();
+    h.enter();
+    assert.deepEqual(h.sent(), [], 'waits for the browser, also after a second Enter');
+  },
+};
+for (const [name, steps, text, onItsOwn, voice, mediaDevices] of [
+  ['Enter sends the final words and the recording', 'half enter final wait recorded', '整句话', true, true],
+  ['Enter sends the draft when no final words come', 'half enter recorded end', '半句', true, true],
+  ['Enter sends the draft when the browser stays silent', 'half enter recorded', '半句', true, true],
+  ['Enter sends the words when nothing was recorded', 'half enter final nothing', '整句话', true, false],
+  ['Enter sends the words in a browser that cannot record', 'half enter final', '整句话', true, false, {}],
+  ['words corrected while speaking stay in the box', 'half correct mic recorded final end', '改过的话', false, true],
+  ['words corrected right after the last one stay in the box', 'final end correct recorded', '改过的话', false, true],
+  ['words corrected after a click on the mic stay in the box', 'mic final end correct recorded', '改过的话', false, true],
+  ['words the browser never confirms stay in the box', 'half mic recorded end', '半句', false, true],
 ]) {
-  test(`Enter while listening sends ${name}`, async t => {
+  test(name, async t => {
     const h = setup(t);
     if (mediaDevices) navigator.mediaDevices = mediaDevices;
     const [speech, recorder] = await h.listen();
-    speech.hear('半句', false);
-    h.enter();
-    assert.deepEqual(h.sent(), []);
-    finish(speech, recorder);
+    for (const step of steps.split(' ')) STEPS[step](h, speech, recorder, t);
     t.mock.timers.tick(2000);
+    assert.deepEqual([h.sent(), h.input.value, h.toasts()], [onItsOwn ? [text] : [], onItsOwn ? '' : text, []]);
+    if (!onItsOwn) h.enter();
     assert.deepEqual([h.sent(), h.withVoice()], [[text], voice]);
   });
 }
-
-test('words the player corrects are neither overwritten nor sent on their own, and keep the recording', async t => {
-  const h = setup(t);
-  const [speech, recorder] = await h.listen();
-  speech.hear('识别', false);
-  h.type('改过的话');
-  h.mic.click();
-  recorder.finish();
-  speech.hear('识别原文');
-  speech.onend();
-  t.mock.timers.tick(2000);
-  assert.deepEqual([h.input.value, h.sent()], ['改过的话', []]);
-  h.enter();
-  assert.deepEqual([h.sent(), h.withVoice()], [['改过的话'], true]);
-});
 
 test('a recording that is ready late belongs to the message already sent, not to the next one', async t => {
   const h = setup(t);
@@ -160,8 +167,8 @@ test('a recording that is ready late belongs to the message already sent, not to
   await flush();
   h.app.sendMessage('第二句');
   recorder.finish();
-  assert.deepEqual([h.sent(), h.withVoice(first)], [['第一句', '第二句'], true]);
-  assert.equal(h.session.messages.find(message => message.content === '第二句').voiceKey, undefined);
+  const second = h.session.messages.find(message => message.content === '第二句');
+  assert.deepEqual([h.sent(), h.withVoice(first), second.voiceKey], [['第一句', '第二句'], true, undefined]);
 });
 
 test('opening a panel or listening again drops the old round: nothing of it is typed, sent or kept', async t => {
@@ -170,7 +177,7 @@ test('opening a panel or listening again drops the old round: nothing of it is t
     const [speech, recorder] = await h.listen();
     speech.hear('半句', false);
     h.app.adv.action(panel);
-    assert.deepEqual([...h.listening(), recorder.state], [false, 'auto', 'inactive'], panel);
+    assert.deepEqual([...h.listening(), recorder.state, speech.on], [false, 'auto', 'inactive', false], panel);
     speech.hear('背后的话');
     recorder.finish();
     speech.onend();
@@ -182,14 +189,11 @@ test('opening a panel or listening again drops the old round: nothing of it is t
   const [old, recorder] = await h.listen();
   h.mic.click();
   recorder.finish();
-  const [current] = await h.listen();
-  assert.equal(h.released(), false);
-  assert.ok(h.revoked.includes(h.created.at(-1)), 'the unused recording is released');
+  await h.listen();
+  assert.equal(h.revoked.at(-1), h.created.at(-1), 'the unused recording is released');
   old.hear('过期的话');
   old.onend();
   assert.equal(h.input.value, '');
-  current.hear('新的话', false);
-  assert.equal(h.input.value, '新的话');
   h.type('打字');
   h.enter();
   assert.deepEqual([h.sent(), ...h.listening()], [['打字'], false, 'auto'], 'sending typed words ends listening');
@@ -213,31 +217,33 @@ test('a microphone that fails says why, sends nothing and leaves no recording fo
     assert.deepEqual([h.sent(), h.released(), ...h.listening()], [[], true, false, 'auto'], error);
   }
   for (const end of [speech => speech.onend(), speech => speech.onerror({ error: 'network' })]) {
+    document.getElementById('toastRoot').replaceChildren();
     const [speech, recorder] = await h.listen();
     h.mic.click();
     recorder.finish();
     end(speech);
     speech.onend();
     h.type('打字');
+    assert.equal(h.toasts().length, 1);
   }
   h.enter();
-  assert.deepEqual([h.sent(), h.session.messages[0].voiceKey, h.released()], [['打字'], undefined, true]);
+  assert.deepEqual([h.sent(), audioStore.size, h.released()], [['打字'], 0, true]);
   h.mic.click();
-  assert.match(h.toasts().at(-1), /角色还在回复/);
-  assert.equal(h.recognizers.length, 10, 'not while a reply is coming');
+  assert.match(`${h.recognizers.length} ${h.toasts().at(-1)}`, /^10 角色还在回复/, 'not while a reply is coming');
+  for (const [busy, hint] of [['loading_older', /正在加载更早的聊天记录/], ['deleting', /正在删除这个对话/]]) {
+    initAudioPlayerUi({}, { isBusy: () => busy });
+    h.mic.click();
+    assert.match(h.toasts().at(-1), hint);
+  }
 });
 
 test('without speech recognition the mic says so; without a microphone the words still go out', async t => {
   const h = setup(t);
-  h.session.loadingOlder = true;
-  h.mic.click();
-  assert.match(h.toasts()[0], /正在加载更早的聊天记录/);
-  h.session.loadingOlder = false;
   const works = window.SpeechRecognition;
   for (const broken of [undefined, class { start() { throw new Error('refused'); } }]) {
     window.SpeechRecognition = broken;
     h.mic.click();
-    assert.match(h.toasts()[1], /不支持语音输入/);
+    assert.match(h.toasts()[0], /不支持语音输入/);
   }
   await flush();
   assert.deepEqual([h.released(), ...h.listening()], [true, false, 'auto']);
@@ -254,14 +260,14 @@ test('a microphone that opens only after the player stopped it is closed again w
   const h = setup(t);
   const open = navigator.mediaDevices.getUserMedia;
   let allow;
-  navigator.mediaDevices.getUserMedia = async () => { await new Promise(done => { allow = done; }); return open(); };
+  navigator.mediaDevices.getUserMedia = () => new Promise(done => { allow = () => done(open()); });
   h.mic.click();
   h.mic.click();
   h.recognizers[0].onend();
+  h.type('你');
   allow();
   await flush();
   t.mock.timers.tick(1500);
-  h.type('你');
   assert.deepEqual([h.tracks[0].stopped, h.recorders.length, h.toasts()], [true, 0, []]);
 });
 
@@ -276,24 +282,18 @@ test('the player can hear, pause and stop their own recording, once per click', 
   };
   const control = { setPlaying: on => { control.playing = on; }, setProgress: done => { control.progress = done; },
     setLoading: on => { control.loading = on; } };
-  const click = async (id = 'u1') => {
-    const played = playVoice({ id, role: 'user', voiceKey: `user_${id}` }, control);
-    await flush();
-    return played;
-  };
+  const click = (id = 'u1') => playVoice({ id, role: 'user', voiceKey: `user_${id}` }, control);
   const shown = () => [control.playing, control.progress, players.length, getCurrentVoice()?.msgId];
-  const onDisk = sound => { window.caches = { open: async () => ({ match: async () => sound }) }; };
-  onDisk(null);
+  let sound = null;
+  window.caches = { open: async () => ({ match: async () => sound?.clone() }) };
   await click('gone');
   assert.match(h.toasts()[0], /录音缓存已过期/);
-  onDisk(new Response('sound'));
-  const calledOff = playVoice({ id: 'u0', role: 'user', voiceKey: 'user_u0' }, control);
-  await click('u0');
-  await calledOff;
+  sound = new Response('sound');
+  await Promise.all([click('u0'), click('u0')]);
   assert.deepEqual(shown(), [false, undefined, 0, undefined], 'a second click while it loads calls it off');
-  onDisk(new Response('sound'));
   for (const playing of [true, false, true]) {
     await click();
+    await flush();
     assert.deepEqual([...shown(), control.loading], [playing, undefined, 1, 'u1', false]);
   }
   Object.assign(players[0], { duration: 4, currentTime: 1 }).ontimeupdate();
@@ -305,28 +305,17 @@ test('the player can hear, pause and stop their own recording, once per click', 
   assert.deepEqual([players[1].playing, ...shown()], [false, false, 1, 2, undefined]);
   refuse = true;
   await click();
+  await flush();
   assert.deepEqual(shown(), [false, 1, 3, undefined]);
   assert.match(h.toasts().at(-1), /音频暂时无法播放/);
-});
-
-test('recordings kept in memory are bounded and their addresses released', t => {
-  const h = setup(t);
-  audioStore.set('first', { url: 'blob:first' });
-  for (let i = 0; i < 30; i++) {
-    audioStore.set(`k${i}`, { url: `blob:k${i}` });
-    audioStore.get('first');
-  }
-  assert.deepEqual([audioStore.size, audioStore.has('first'), h.revoked], [30, true, ['blob:k0']]);
-  audioStore.set('k5', { url: 'blob:new' });
-  audioStore.delete('k6');
-  revokeAllCachedAudioUrls();
-  assert.deepEqual([audioStore.size, h.revoked.slice(1, 3), h.revoked.length], [0, ['blob:k5', 'blob:k6'], 32]);
+  for (let i = 0; i < 31; i++) audioStore.set(`k${i}`, { url: `blob:k${i}` });
+  assert.deepEqual([audioStore.size, h.revoked.at(-1)], [30, 'blob:k0'], 'memory is limited');
 });
 
 test('voice trouble names its cause with a way to check the service; the voice switch survives a reload', t => {
   const h = setup(t);
-  let opened = 0;
-  initAudioPlayerUi({}, { onOpenEngineStatus: () => { opened++; } });
+  const openStatus = t.mock.fn();
+  initAudioPlayerUi({}, { onOpenEngineStatus: openStatus });
   for (const [error, hint] of [[new Error('浏览器尚未允许播放语音'), /浏览器尚未允许/],
     [Object.assign(new Error('这句语音无法解码'), { code: 'AUDIO_DECODE_FAILED' }), /无法解码/],
     [new Error('x'), /部分语音暂时无法播放，已跳过并保留文字/]]) {
@@ -334,13 +323,13 @@ test('voice trouble names its cause with a way to check the service; the voice s
     assert.match(h.toasts().at(-1), hint);
   }
   document.getElementById('toastRoot').children.at(-1).querySelector('button').click();
-  assert.equal(opened, 1);
+  const stop = t.mock.method(streamAudioController, 'interrupt');
   loadState();
-  assert.equal(savedState.global.voiceMode, true, 'on for a new player');
   toggleVoiceMode();
+  assert.deepEqual([openStatus, stop].map(fn => fn.mock.callCount()), [1, 1], 'off stops the voice at once');
   savedState.global.voiceMode = true;
   loadState();
-  assert.equal(savedState.global.voiceMode, false, 'off is remembered');
+  assert.equal(savedState.global.voiceMode, false, 'on for a new player, and off is remembered');
 });
 
 test('any tap on the stage wakes the voice on a phone, unless the player paused it', t => {

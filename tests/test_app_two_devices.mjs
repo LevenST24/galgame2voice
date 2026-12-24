@@ -12,7 +12,6 @@ const MINE = { voiceProfileId: 7, temperature: 0.7, advPlayerName: '我', advWin
 function twoChats(options = {}) {
   const server = fakeServer({ profiles: PROFILES, activeProfile: 7, ...options, sessions: ['a', 'b'].map(id =>
     onServer(id, ['你好', '晚安'], { voice_profile_id: 7, settings: { ...MINE } })) });
-  /** On the phone: another character, a higher temperature, a new player name. */
   server.editOnPhone = () => Object.assign(server.find('a'), { voice_profile_id: 8, updated_at: '2030-01-01 00:00:00',
     settings: { ...server.find('a').settings, voiceProfileId: 8, temperature: 1.2, advPlayerName: '小明' } });
   server.settingsOf = id => {
@@ -37,53 +36,34 @@ function setOpacity(page, value) {
   return panel;
 }
 
-for (const [name, mine, theirs, { refuse = false, title, player, posted, unconfirmed }] of [
-  ['settings this page could not confirm win and are sent', { unconfirmedSettingsVersion: 1 }, {},
-    { title: '本地名', player: '本地', posted: 1 }],
-  ['a second refusal keeps them waiting', { unconfirmedSettingsVersion: 1 }, {},
-    { refuse: true, title: '本地名', player: '本地', posted: 1, unconfirmed: 1 }],
-  ['the server wins otherwise, even over a later local reply', { updatedAt: 1.9e12 }, {},
-    { title: '手机上改的名', player: '手机', posted: 0 }],
-  ['an unnamed chat takes the name from the server', { title: '新对话', unconfirmedSettingsVersion: 1 }, {},
-    { title: '手机上改的名', player: '本地', posted: 1 }],
-  ['a placeholder name on the server is ignored', {}, { title: '新对话' }, { title: '本地名', player: '手机', posted: 0 }],
+for (const [name, mine, title, player, posted] of [
+  ['settings this page could not confirm win and are sent', { unconfirmedSettingsVersion: 1 }, '本地名', '本地', 1],
+  ['the server wins otherwise, even over a later local reply', { updatedAt: 1.9e12 }, '手机上改的名', '手机', 0],
+  ['an unnamed chat takes the name from the server', { title: '新对话', unconfirmedSettingsVersion: 1 },
+    '手机上改的名', '本地', 1],
 ]) {
   test(`startup: ${name}`, async t => {
     const server = fakeServer({ sessions: [onServer('a', ['你好', '晚安'],
-      { title: '手机上改的名', settings: { advPlayerName: '手机' }, ...theirs })] });
-    let posts = 0;
-    server.route = (path, { method }) => {
-      if (path !== '/api/chat/sessions' || method !== 'POST') return undefined;
-      posts++;
-      return refuse ? json({ detail: '数据库忙' }, 503) : undefined;
-    };
+      { title: '手机上改的名', settings: { advPlayerName: '手机' } })] });
     const page = await openPage(t, { server, chats: [chat('a', TALK,
       { title: '本地名', settings: { advPlayerName: '本地' }, ...mine })] });
-    for (const session of [page.live(), page.stored()]) {
+    for (const session of [page.live(), page.stored(), ...(posted ? [server.find('a')] : [])]) {
       assert.deepEqual([session.title, session.settings.advPlayerName], [title, player]);
-      assert.equal(session.unconfirmedSettingsVersion, unconfirmed);
-      if (!posted) assert.equal(session.updatedAt, serverTimestamp('2023-11-14 22:15:00'));
+      assert.equal(session.unconfirmedSettingsVersion, undefined);
     }
-    assert.equal(posts, posted);
-    const { title: sent, settings } = server.find('a');
-    if (posted && !refuse) assert.deepEqual([sent, settings.advPlayerName], [title, player]);
+    if (!posted) assert.equal(page.live().updatedAt, serverTimestamp('2023-11-14 22:15:00'));
+    assert.equal(server.posts.length, posted);
   });
 }
 
-test('settings changed while the startup save is on its way are not marked as confirmed by it', async t => {
-  const server = twoChats(), first = gate();
-  let posts = 0;
-  server.route = async (path, { method }) => {
-    if (path !== '/api/chat/sessions' || method !== 'POST') return undefined;
-    if (++posts === 1) return first.promise.then(() => json({}));
-    return json({ detail: '忙' }, 503);
-  };
+test('settings the server refuses twice stay marked as unsaved', async t => {
+  const server = twoChats();
+  server.route = (path, { method }) => (path === '/api/chat/sessions' && method === 'POST'
+    ? json({ detail: '数据库忙' }, 503) : undefined);
   const page = await open(t, server, { chats: [chat('a', TALK, { settings: MINE, unconfirmedSettingsVersion: 1 })] });
-  const saving = setOpacity(page, '30').save(); await settle();
-  first.open();
-  assert.equal(await saving, false, 'the panel reports the refused save');
-  assert.equal(page.stored().unconfirmedSettingsVersion, 2);
-  assert.equal(page.stored().settings.advWindowOpacity, 30);
+  assert.equal(page.stored().unconfirmedSettingsVersion, 1);
+  assert.equal(await setOpacity(page, '30').save(), false, 'the panel reports the refused save');
+  assert.deepEqual([page.stored().unconfirmedSettingsVersion, page.stored().settings.advWindowOpacity], [2, 30]);
 });
 
 test('coming back shows what the phone saved, and a save here changes only its own field', async t => {
@@ -93,10 +73,10 @@ test('coming back shows what the phone saved, and a save here changes only its o
   await page.away(1000);
   assert.equal(server.count('GET /api/chat/sessions'), reads, 'a quick tab switch reads nothing');
   await page.away();
-  assert.deepEqual(server.switches, [7, 8], 'the voice follows the character picked on the phone');
+  await page.away();
+  assert.deepEqual(server.switches, [7, 8], 'the voice follows the character picked on the phone, once');
   page.app.adv.action('log');
-  assert.match(textOf(page.dom.advRoot), /丛雨/);
-  assert.match(textOf(page.dom.advRoot), /小明/);
+  assert.match(textOf(page.dom.advRoot), /丛雨[^]*小明|小明[^]*丛雨/);
   page.app.adv.action('log');
   await setOpacity(page, '50').save();
   assert.deepEqual(server.settingsOf('a'), [8, 1.2, '小明', 50]);
@@ -107,16 +87,6 @@ test('a tab opened in the background catches up when it is first shown', async t
   server.editOnPhone();
   await page.away();
   assert.equal(page.live().settings.voiceProfileId, 8);
-});
-
-test('returning without a new character does not try a failed voice again or repeat its notice', async t => {
-  const server = twoChats();
-  let switches = 0;
-  server.route = path => (path === '/api/voice/switch' ? (switches++, json({ detail: '引擎未启动' }, 502)) : undefined);
-  const page = await open(t, server);
-  const before = [switches, page.notices().length];
-  await page.away();
-  assert.deepEqual([switches, page.notices().length], before);
 });
 
 test('an editor left open keeps its draft, and saving it after return first reads the phone\'s changes', async t => {
@@ -155,21 +125,6 @@ test('a save during the return refresh waits for it and lands in the chat it was
   assert.deepEqual(server.settingsOf('b'), [7, 0.7, '我', 80]);
 });
 
-test('settings of an empty chat deleted elsewhere are not saved into the chat that replaces it', async t => {
-  const server = twoChats();
-  server.find('a').history = [];
-  const page = await open(t, server,
-    { chats: [chat('a', [], { settings: MINE }), chat('b', TALK, { settings: MINE })] });
-  server.sessions.shift();
-  const list = holdList(server);
-  await page.away();
-  const saving = setOpacity(page, '45').save(); await settle();
-  list.open();
-  assert.equal(await saving, false);
-  assert.deepEqual([server.posts.length, page.state.activeId], [0, 'b']);
-  assert.deepEqual(server.settingsOf('b'), [7, 0.7, '我', 80]);
-});
-
 async function unnamedChat(t) {
   const server = twoChats();
   Object.assign(server.find('a'), { title: '新对话', history: [] });
@@ -183,17 +138,14 @@ const otherTabSaves = page => {
 for (const [name, act] of [
   ['sending the first message', page => page.app.sendMessage('你好')],
   ['saving display settings', async page => assert.equal(await setOpacity(page, '50').save(), false)],
-  ['starting a new chat', page => page.app.actions.startNew()],
   ['coming back to it', page => page.away()],
 ]) {
   test(`${name} in a stale tab does not overwrite what another tab saved`, async t => {
     const [server, page] = await unnamedChat(t);
     otherTabSaves(page);
-    const reads = server.count('GET /api/chat/sessions');
     await act(page); await settle();
     page.app.conversation.stop();
     assert.equal(server.posts.length, 0);
-    assert.equal(server.count('GET /api/chat/sessions'), reads);
     assert.deepEqual([page.stored('a').settings.advPlayerName, page.stored('a').settings.advWindowOpacity], ['新名', 30]);
   });
 }

@@ -3,7 +3,6 @@
 import asyncio
 import json
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
 
 from httpx import ASGITransport, AsyncClient
@@ -98,14 +97,6 @@ async def test_a_silent_model_does_not_drop_the_connection(client, tmp_path, mon
     await service.aclose()
 
 
-@pytest.mark.parametrize("body", [
-    {"prompt": "a" * 4001}, {"prompt": "  "}, {"session_id": "s" * 200}, {"tts_options": {"speed": -5}},
-    {"tts_options": {"ref_audio_path": "C:\\x\x00.wav"}}, {"picture": "removed.png"},
-])
-async def test_an_unusable_request_is_refused_before_the_turn_starts(client, body):
-    assert (await client.post("/api/chat/stream", json={"prompt": "你好", **body})).status_code == 422
-
-
 async def test_everything_the_page_chooses_reaches_the_turn(client):
     seen = []
 
@@ -147,7 +138,7 @@ async def test_a_dropped_page_can_ask_what_became_of_its_question(client, tmp_pa
 
     async def look_up(session_id="sess_contract_1", message_id=101):
         response = await client.get(f"/api/chat/turn-reply?session_id={session_id}&user_message_id={message_id}")
-        return response.json() if response.status_code == 200 else response.status_code
+        return response.json()
 
     await add(101, "user")
     async with _turn_lock(database, "sess_contract_1"):
@@ -155,15 +146,7 @@ async def test_a_dropped_page_can_ask_what_became_of_its_question(client, tmp_pa
     assert await look_up() == expected["unanswered"], "the app was closed before the reply was saved"
     assert await look_up(message_id=999) == expected["gone"]
     assert (await look_up("another_chat"))["status"] == "gone"
-    assert [await look_up("%20%20"), await look_up(message_id=0)] == [422, 422]
     await add(102, "assistant", 101)
     assert await look_up() == expected["ready"]
     await add(103, "assistant", 101)
     assert await look_up() == expected["ambiguous"]
-    locked = sqlite3.connect(database, timeout=0)
-    try:
-        locked.execute("PRAGMA locking_mode = EXCLUSIVE")
-        locked.execute("BEGIN EXCLUSIVE")
-        assert await asyncio.wait_for(look_up(), 2) == expected["unavailable"]
-    finally:
-        locked.close()

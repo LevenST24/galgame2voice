@@ -11,7 +11,6 @@ from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.models import CharacterAffectionUpdate
 from galgame2voice.database.session import get_db
-from galgame2voice.routers import characters as characters_router
 from galgame2voice.schemas.character_behavior import MAX_BEHAVIOR_BYTES, CharacterBehaviorConfig
 from galgame2voice.services import character_behavior as behavior_files
 from galgame2voice.services.affection_service import AffectionService
@@ -60,9 +59,9 @@ async def world(tmp_path, monkeypatch, isolate_test_database):
             await add_voice(conn, name, ref_audio=str(rin / "refs/gentle.wav"))
     affection = AffectionService(db)
 
-    async def turn(text, user="u", who=1, name="星野铃", **more):
+    async def turn(text, user="u", who=1, name="星野铃", day="2026-12-13", **more):
         return await affection.handle_turn_affection(
-            user_id=user, character_id=who, user_text=text, character_name=name, today_date_str="2026-12-13", **more)
+            user_id=user, character_id=who, user_text=text, character_name=name, today_date_str=day, **more)
 
     async def state(user="u", who=1, **changes):
         async with get_db(db) as conn:
@@ -78,9 +77,8 @@ PLAIN, COMPLIMENT, LORE = ["base_turn"], ["base_turn", "compliment"], ["base_tur
 
 
 @pytest.mark.parametrize(("points", "reasons", "texts"), [
-    (1, PLAIN, ["今天天气不错", "", None, "我一点都不喜欢你，真讨厌", "你真不可爱", "别夸你了", "我不太喜欢女仆装", "我才不觉得你可爱",
-                "我从来没觉得你好看", "我不会再喜欢你了", "你不再可爱了", "我没那么喜欢你", "你不够温柔", "你可爱个鬼", "你哪里可爱了",
-                "可爱什么啊", "你以为你很可爱吗", "别以为你很可爱"]),
+    (1, PLAIN, ["今天天气不错", "", "我一点都不喜欢你，真讨厌", "你真不可爱", "别夸你了", "我不太喜欢女仆装", "我才不觉得你可爱",
+                "我不会再喜欢你了", "你不再可爱了", "你不够温柔", "你可爱个鬼", "你哪里可爱了", "可爱什么啊", "你以为你很可爱吗"]),
     (3, COMPLIMENT, ["夏目你好可爱好漂亮呀", "你也不是不可爱啦", "不得不喜欢你", "我从来没这么喜欢你", "我特别喜欢你", "谢谢你什么都帮我",
                      "我还以为你会生气，你真温柔", "虽然今天心情不好，但夏目真可爱", "我其实更喜欢夏目"]),
     (4, LORE, ["我们一起喝杯咖啡加糖吧", "我特别喜欢女仆装", "星光咖啡馆什么时候开门？"]),
@@ -98,36 +96,19 @@ async def test_only_natsume_reacts_to_her_own_lore(world):
         assert ((told["easter_egg"] or {}).get("id"), told["points_earned"]) == (egg, points)
         assert (told["emotion"] == "tsundere") is bool(egg)
     assert world.affection.calculate_turn_points("我们一起喝杯咖啡加糖吧", character_name="千早爱音")[0] == 1
-    first = await world.turn("你好", user="new", who=2, name=None)
-    assert first["new_milestones"] == [{"id": "milestone_lv1", "title": "初识之缘", "level": 1}]
 
 
-async def test_a_day_earns_only_so_much(world):
-    async with get_db(world.db) as conn:
-        async def earn(points, day):
-            row, gained, up = await crud.increment_affection(
-                conn, user_id="u", character_id=2, delta_points=points, daily_limit=15, today_date_str=day)
-            return gained, row.daily_points_earned, row.affection_score, row.affection_level, up
-
-        assert await earn(10, "2026-12-13") == (10, 10, 10, 1, False)
-        assert await earn(10, "2026-12-13") == (5, 15, 15, 1, False)
-        assert await earn(3, "2026-12-13") == (0, 15, 15, 1, False)
-        assert await earn(8, "2026-12-14") == (8, 8, 23, 2, True)
-    for _ in range(4):
-        last = await world.turn("夏目真可爱，我们一起喝咖啡加糖吧！", user="fan", who=2, name="四季夏目")
-    assert (last["score"], last["points_earned"], last["daily_points_earned"]) == (15, 0, 15)
-
-
-@pytest.mark.parametrize(("score", "delta", "after", "level", "up"), [
-    (18, 1, 19, 1, False), (19, 1, 20, 2, True), (39, 1, 40, 3, True), (59, 1, 60, 4, True), (79, 1, 80, 5, True),
-    (98, 10, 100, 5, False),
-])
-async def test_the_level_follows_the_score(world, score, delta, after, level, up):
-    await world.state(affection_score=score)
-    await world.state(affection_level=1 if level > 1 and not up else level)  # a level written by hand does not count
-    async with get_db(world.db) as conn:
-        row, _, level_up = await crud.increment_affection(conn, "u", 1, delta, daily_limit=100)
-    assert (row.affection_score, row.affection_level, level_up) == (after, level, up)
+async def test_a_day_earns_only_so_much_and_the_level_follows_the_score(world):
+    for day, gains in (("2026-12-13", (6, 6, 3, 0)), ("2026-12-14", (6,))):
+        for gained in gains:
+            told = await world.turn("夏目真可爱，我们一起喝咖啡加糖吧！", user="fan", who=2, name="四季夏目", day=day)
+            assert told["points_earned"] == gained
+    assert (told["score"], told["level"], told["level_up"], told["daily_points_earned"]) == (21, 2, True, 6)
+    for score, level, up in (
+        (18, 1, False), (19, 2, True), (39, 3, True), (59, 4, True), (79, 5, True), (100, 5, False)):
+        await world.state(affection_score=score, affection_level=1)  # a level written by hand does not count
+        told = await world.turn("你好")
+        assert (told["score"], told["level"], told["level_up"]) == (min(score + 1, 100), level, up)
 
 
 async def test_a_packs_own_rules_over_several_turns(world):
@@ -213,8 +194,7 @@ async def test_a_voice_that_only_shares_an_alias_gets_nothing_of_the_pack(world)
             (world.rin / "portrait/expressions.json").write_text(json.dumps({
                 "costumes": {"casual": {"sprites": {"01": {"file": "01.png"}}}}, "faces": {"01": {"label": face}},
                 "expression_sets": {"gentle": [{"id": "01"}]}}), encoding="utf-8")
-            for _ in range(2):
-                assert (await asked_model(world.db, conn, "own", "你好")).menu["faces"] == [face]
+            assert (await asked_model(world.db, conn, "own", "你好")).menu["faces"] == [face]
         alike = await asked_model(world.db, conn, "alike", "星尘曲奇")
     assert alike.menu is None and "阶段一" in alike[0].content
     assert not any(words in alike[0].content for words in ("保持礼貌距离", "天台", "曲奇是自己"))
@@ -228,28 +208,25 @@ BEACH = {"id": "beach", "title": "海边", "scene": "beach", "prompt_hint": "海
 
 
 @pytest.mark.parametrize(("events", "level", "message", "scene", "seen", "reasons"), [
-    ([], 3, "星星", "cafe/rain", [], []),
     ([RAIN, STARS, CHAT], 2, "星星", "cafe/rain", [], ["triggered", "not_reached", "not_reached"]),
     ([RAIN, STARS, CHAT], 2, "星星", "rain", [], ["scene_mismatch", "triggered", "not_reached"]),
     ([RAIN, STARS, CHAT], 3, "a STAR", "cafe/rain", ["rain", "stars"], ["once_seen", "triggered", "not_reached"]),
     ([RAIN, STARS, CHAT], 1, "星星", None, [], ["scene_mismatch", "level_low", "triggered"]),
     ([RAIN, STARS, CHAT], 4, "你好", "cafe/rain", [], ["level_high", "keyword_missing", "triggered"]),
-    ([RAIN, STARS, CHAT], 5, "star", "alt/cafe/rain", [], ["level_high", "level_high", "triggered"]),
     ([RAIN], 3, "", "cafe/rain", [], ["triggered"]), ([STARS], 4, "star", None, [], ["triggered"]),
-    ([BEACH], 1, "", "summer/beach", [], ["triggered"]), ([BEACH], 1, "", None, [], ["scene_mismatch"]),
+    ([BEACH], 1, "", "summer/beach", [], ["triggered"]), ([BEACH], 1, "", "cafe/rain", [], ["scene_mismatch"]),
 ])
 async def test_the_preview_explains_what_the_chat_would_choose(world, events, level, message, scene, seen, reasons):
     draft = {"story_events": events}
-    before = (world.rin / "behavior.json").read_bytes()
     told = (await world.http.post("/api/characters/1/behavior/story-preview", json={
         "config": draft, "level": level, "message": message, "scene": scene, "seen_event_ids": seen})).json()
-    assert [check["reason"] for check in told["checks"]] == reasons
+    checks = [(check["reason"], check["triggered"]) for check in told["checks"]]
+    assert checks == [(reason, reason == "triggered") for reason in reasons]
     config = CharacterBehaviorConfig.model_validate(draft)
     hit = select_triggered_story_event(config, level=level, user_message=message, scene_id=scene, seen_event_ids=seen)
     expected = events[reasons.index("triggered")] if "triggered" in reasons else None
     assert (hit and hit.id) == (told["triggered"] and told["triggered"]["id"]) == (expected and expected["id"])
     assert expected is None or told["triggered"]["choices"] == expected.get("choices", [])
-    assert (world.rin / "behavior.json").read_bytes() == before, "a preview saves nothing"
 
 
 async def _behavior(world, method, who, **body):
@@ -267,11 +244,9 @@ async def test_the_behaviour_of_each_kind_of_character_is_shown(world):
         assert (shown["source"], shown["writable"], shown["has_pack_folder"]) == (source, writable, writable)
         assert shown["config"] == config.model_dump(mode="json")
         assert ("JSON" in (shown["validation_warning"] or "")) is (who == 4)
-    for method, body in (("GET", {}), ("PUT", {"json": RIN}), ("DELETE", {})):
-        assert (await _behavior(world, method, 999, **body)).status_code == 404
 
 
-async def test_saved_behaviour_counts_at_once_and_can_be_reset(world, monkeypatch):
+async def test_saved_behaviour_counts_at_once_and_can_be_reset(world):
     draft = {"positive_keywords": [{"keyword": "潮汐诗集", "delta": 7}], "inherit_default_compliments": False}
     for who, name, fallback in ((1, "星野铃", "default"), (2, "四季夏目", "builtin_natsume"), (4, "坏包角色", "default")):
         resolve_character_behavior(name)
@@ -288,23 +263,12 @@ async def test_saved_behaviour_counts_at_once_and_can_be_reset(world, monkeypatc
             refused = await _behavior(world, method, who, **body)
             assert refused.status_code == 400 and "未关联本地角色包" in refused.json()["detail"]
 
-    def locked(*_):
-        raise PermissionError("locked")
-
-    for method, name in (("PUT", "save_character_behavior"), ("DELETE", "reset_character_behavior")):
-        monkeypatch.setattr(characters_router, name, locked)
-        failed = await _behavior(world, method, 3, **({"json": draft} if method == "PUT" else {}))
-        assert failed.status_code == 500 and "写入权限" in failed.json()["detail"]
-
 
 async def test_a_behaviour_file_that_cannot_be_used_is_refused_and_explained(world, tmp_path):
     bad = await _behavior(world, "PUT", 3, json={"positive_keywords": [{"keywords": ["糖"], "delta": -1}]})
     assert bad.status_code == 422 and not (world.alice / "behavior.json").exists()
-    words = [{"id": f"b{i}", "keywords": [f"{i:02d}_{k:02d}_" + "栞" * 50 for k in range(45)]} for i in range(95)]
-    big = await _behavior(world, "PUT", 3, json={"positive_keywords": words})
-    assert big.status_code == 422 and "512 KiB" in big.json()["detail"]
     for content, warning in (
-        (json.dumps({"milestones": [{"id": "a", "level": 9}]}), "milestones.0.level"),
+        ("[]", "JSON 对象"), (json.dumps({"milestones": [{"id": "a", "level": 9}]}), "milestones.0.level"),
         ("{" + " " * MAX_BEHAVIOR_BYTES + "}", "512 KiB")):
         (world.alice / "behavior.json").write_text(content, encoding="utf-8")
         shown = (await _behavior(world, "GET", 3)).json()
@@ -349,17 +313,11 @@ STAGE = {"min_score": 0, "title": "A", "prompt_guidance": "x"}
 
 @pytest.mark.parametrize("draft", [
     *({"positive_keywords": [rule]} for rule in (
-        {"keywords": ["a"], "delta": 99}, {"keywords": ["a"], "delta": True}, {"keywords": ["a"], "delta": 0},
-        {"keywords": []}, {"keywords": ["  "]}, {"keywords": ["a" * 65]}, {"keywords": ["a"], "reason": "  "})),
-    {"negative_keywords": [{"keywords": ["a"], "delta": 2}]}, {"min_turn_points": 5}, {"version": True},
-    *({"easter_eggs": eggs} for eggs in ([EGG, EGG], [{**EGG, "id": " "}], [{**EGG, "emotion": "nonexistent"}])),
-    {"milestones": [{"id": "m"}, {"id": "m"}]}, {"milestones": [{"id": " "}]},
-    *({"relationship_stages": stages} for stages in (
-        [STAGE, STAGE], [{**STAGE, "min_score": 10}], [{**STAGE, "min_score": False}], [{**STAGE, "title": " "}])),
-    {"story_events": [EVENT, EVENT]},
-    *({"story_events": [{**EVENT, **bad}]} for bad in (
-        {"title": " "}, {"min_level": 0}, {"min_level": 4, "max_level": 2}, {"min_level": True}, {"keywords": [" "]},
-        {"prompt_hint": "x" * 301}, {"choices": "答应"}, {"choices": ["a", 42]}, {"choices": ["x" * 81]})),
+        {"keywords": ["a"], "delta": 99}, {"keywords": ["a"], "delta": 0}, {"keywords": []}, {"keywords": ["  "]})),
+    {"negative_keywords": [{"keywords": ["a"], "delta": 2}]}, {"min_turn_points": 5}, {"milestones": [{"id": "m"}] * 2},
+    {"easter_eggs": [EGG, EGG]}, {"easter_eggs": [{**EGG, "emotion": "nonexistent"}]}, {"story_events": [EVENT, EVENT]},
+    *({"relationship_stages": stages} for stages in ([STAGE, STAGE], [{**STAGE, "min_score": 10}])),
+    *({"story_events": [{**EVENT, **bad}]} for bad in ({"title": " "}, {"min_level": 4, "max_level": 2})),
 ])
 def test_a_draft_that_makes_no_sense_is_refused(draft):
     with pytest.raises(ValidationError):

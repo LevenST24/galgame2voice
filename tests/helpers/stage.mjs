@@ -4,9 +4,8 @@ import { DEFAULT_SESSION_SETTINGS } from '../../frontend/src/store.js';
 import { Element, fakeClock, fakeDocument, microtasks } from './adv_dom.mjs';
 
 export function setupStage(t, options = {}) {
-  const doc = fakeDocument();
-  globalThis.document = doc;
-  const clock = fakeClock(), frames = new Map(), loads = [], listeners = new Map(), mediaListeners = new Set();
+  const doc = globalThis.document = fakeDocument();
+  const clock = fakeClock(), frames = new Map(), loads = [], events = new Element('events');
   const viewport = doc.createElement('div'), saves = [];
   let frameId = 0, voiceEnd, overlayChange, subscription, turn, lines = [];
   const sessions = [0, 1].map(n => ({ id: `s_${n}`, title: `对话 ${n}`, messages: [...options.messages?.[n] || []],
@@ -15,23 +14,16 @@ export function setupStage(t, options = {}) {
   let character = options.character ?? { id: 1, name: '夏目', work: 'cafe' };
   class Image extends Element {
     constructor() { super('img', doc); }
-    decode() {
-      const load = { image: this, url: this.src };
-      load.promise = new Promise((resolve, reject) => { load.resolve = resolve; load.reject = reject; });
-      loads.push(load);
-      return load.promise;
-    }
+    decode() { return new Promise((resolve, reject) => { loads.push({ resolve, reject }); }); }
   }
-  const idle = () => !controller.busy;
   const controller = {
     busy: false, sent: [], retried: [], stopped: 0,
     on(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
-      return () => listeners.get(type).delete(fn);
+      events.addEventListener(type, fn);
+      return () => events.removeEventListener(type, fn);
     },
-    send(text) { return idle() && this.sent.push(text) > 0; },
-    canRetry: user => idle() && Boolean(user?.failed) && active.messages.at(-1) === user,
+    send(text) { return !this.busy && this.sent.push(text) > 0; },
+    canRetry: user => !controller.busy && Boolean(user?.failed) && active.messages.at(-1) === user,
     retry(user) { if (this.canRetry(user)) this.retried.push(user); },
     stop() { this.stopped++; },
   };
@@ -45,8 +37,7 @@ export function setupStage(t, options = {}) {
   };
   const dom = Object.fromEntries(['root', 'sidebar', 'messages', 'input', 'micBtn', 'gDashPerfSummary']
     .map(key => [key, doc.body.appendChild(doc.createElement(key === 'input' ? 'textarea' : 'div'))]));
-  const media = { matches: false, addEventListener: (_, fn) => mediaListeners.add(fn),
-    removeEventListener: (_, fn) => mediaListeners.delete(fn) };
+  const media = Object.assign(new Element('media'), { matches: false });
   const calls = { settings: 0, models: 0, mic: 0, backgrounds: 0 };
   const app = mountAdv(dom, {
     controller, audio, clock, viewport, ImageClass: Image, matchMedia: () => media,
@@ -65,18 +56,18 @@ export function setupStage(t, options = {}) {
   });
   t.after(() => app.unmount());
   const stage = app.stage.stage;
-  const emit = (type, event) => { for (const fn of [...listeners.get(type) || []]) fn(event); };
+  const emit = (type, event) => events.dispatchEvent({ ...event, type });
   const h = {
-    app, stage, doc, dom, clock, controller, audio, sessions, calls, saves, viewport, emit, listeners, mediaListeners,
+    app, stage, doc, dom, clock, controller, audio, sessions, calls, saves, viewport, emit,
     q: selector => stage.querySelector(selector), all: selector => stage.querySelectorAll(selector),
     key: (key, more = {}) => stage.dispatchEvent({ type: 'keydown', key, ...more }),
     text: () => stage.querySelector('.adv-primary-text').textContent,
     hidden: selector => stage.querySelector(selector).classList.contains('is-hidden'),
-    start(id = 'turn_0') {
+    start(id = 'turn_0', { retryOf, ...more } = {}) {
       turn = id; lines = []; controller.busy = true;
-      const userMessage = { id: `user_${id}`, role: 'user', content: '问题' };
+      const userMessage = { id: `user_${id}`, role: 'user', content: '问题', ...more };
       active.messages.push(userMessage);
-      emit('turnstart', { originId: active.id, assistantMessage: { id, role: 'assistant' }, userMessage });
+      emit('turnstart', { originId: active.id, assistantMessage: { id, role: 'assistant' }, userMessage, retryOf });
     },
     line(index = 0, extra = {}) {
       const line = { index, zh: '你好世界。', ja: 'こんにちは。', emotion: 'gentle', act: {}, ...extra };
@@ -113,7 +104,6 @@ export function setupStage(t, options = {}) {
       return user;
     },
     endVoice: outcome => voiceEnd?.(outcome),
-    // The images asked for cannot be loaded.
     async refuse() {
       await microtasks();
       for (const load of loads.splice(0)) load.reject(new Error('403'));
@@ -130,7 +120,7 @@ export function setupStage(t, options = {}) {
     },
     background: () => app.stage.background.querySelectorAll('.adv-bg-image')
       .find(image => image.classList.contains('is-visible'))?.src ?? '',
-    motion: matches => { media.matches = matches; for (const fn of mediaListeners) fn({ matches }); },
+    motion: matches => { media.matches = matches; media.dispatchEvent({ type: 'change', matches }); },
     overlay: open => overlayChange(open),
     switchSession: n => { active = sessions[n]; subscription(); },
     switchCharacter: next => { character = next; subscription(); },

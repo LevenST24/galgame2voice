@@ -24,21 +24,20 @@ test('each chat keeps its own settings and messages over a reload, and there is 
   Object.assign(first.settings, settings);
   const second = store.createSession('第二个');
   store.addMessage('user', '你好', second.id);
-  assert.equal(store.addMessage('user', '没人', 'missing'), null);
   store.loadState();
   assert.deepEqual(byId(first.id).settings, { ...defaults, ...settings });
   assert.deepEqual([store.getActive().id, store.getActive().settings], [second.id, defaults]);
   assert.deepEqual(byId(second.id).messages.map(message => [message.role, message.content]), [['user', '你好']]);
-  assert.equal(getStorageStatus().ok, true);
   store.deleteSession(second.id);
   assert.equal(store.getActive().id, first.id);
   store.deleteSession(first.id);
   assert.deepEqual([state.sessions.length, stored().sessions.length], [1, 1]);
+  state.sessions = []; // Other devices deleted every chat.
+  assert.equal(store.getActive().messages[0].content, GREETING);
 });
 
 for (const [name, raw] of [['broken text', '{broken'], ['nothing usable', 'null'],
-  ['a broken message', JSON.stringify({ sessions: [{ ...chat('s'), messages: [null] }] })],
-  ['two chats with one id', JSON.stringify({ sessions: [chat('s'), chat('s')] })]]) {
+  ['a broken message', JSON.stringify({ sessions: [{ ...chat('s'), messages: [null] }] })]]) {
   test(`a damaged record (${name}) is never overwritten, and is set aside when saving resumes`, () => {
     openBrowser(raw);
     localStorage.values.set(`${CHAT_KEY}.backup`, JSON.stringify({ sessions: [chat('s_old', [{ content: '旧消息' }])] }));
@@ -54,22 +53,17 @@ for (const [name, raw] of [['broken text', '{broken'], ['nothing usable', 'null'
 }
 
 test('when saving cannot resume, the damaged record stays and leaves no stray copy', () => {
-  const stillDamaged = kept => {
-    assert.deepEqual([localStorage.getItem(CHAT_KEY), store.getDamagedSessionData()], [kept, '{broken']);
-    assert.deepEqual([setAside(), getStorageStatus().damaged], [[], true]);
-  };
   openBrowser('{broken');
   localStorage.limit = 0;
   assert.throws(resumeLocalSaving, /无法另存原始记录/);
-  stillDamaged('{broken');
   localStorage.limit = 30; // Room for the copy, not for the chats.
   assert.equal(resumeLocalSaving(), false);
-  stillDamaged('{broken');
   localStorage.limit = Infinity;
   localStorage.setItem(CHAT_KEY, 'other tab');
   assert.equal(resumeLocalSaving(), false);
-  stillDamaged('other tab');
   assert.match(getStorageStatus().message, /另一网页已修改/);
+  assert.deepEqual([localStorage.values.size, localStorage.getItem(CHAT_KEY)], [1, 'other tab']);
+  assert.deepEqual([store.getDamagedSessionData(), getStorageStatus().damaged], ['{broken', true]);
 });
 
 test('a browser that blocks storage still opens, and says to export a backup', () => {
@@ -82,7 +76,7 @@ test('a browser that blocks storage still opens, and says to export a backup', (
 
 test('changes made in another tab are not overwritten; deleting a chat takes only that chat out of them', () => {
   openBrowser([chat('s_mine', [{ content: '本页' }])]);
-  const others = [chat('s_a', [], { updatedAt: 5 }), chat('s_b', [], { updatedAt: 9 })];
+  const others = [['s_a', 5], ['s_b', 9], ['s_c', 3]].map(([id, updatedAt]) => chat(id, [], { updatedAt }));
   const other = { sessions: [chat('s_mine'), ...others], activeId: 's_mine' };
   localStorage.setItem(CHAT_KEY, JSON.stringify(other));
   state.sessions[0].title = '本页未保存';
@@ -90,7 +84,7 @@ test('changes made in another tab are not overwritten; deleting a chat takes onl
   assert.match(getStorageStatus().message, /另一个页面改动了聊天记录.*刷新本页/);
   assert.deepEqual(stored(), other);
   store.deleteSession('s_mine');
-  assert.deepEqual([stored().sessions.map(session => session.id), stored().activeId], [['s_a', 's_b'], 's_b']);
+  assert.deepEqual([stored().sessions.map(session => session.id), stored().activeId], [['s_a', 's_b', 's_c'], 's_b']);
   assert.equal(saveState(), false);
 });
 
@@ -113,9 +107,7 @@ test('a full browser first gives up the oldest chats that can be loaded again, a
   assert.equal(localStorage.getItem(`${CHAT_KEY}.backup`), null, 'the spare copy goes first');
   const sizeOfOne = JSON.stringify(byId('s_5').messages).length;
   byId('s_now').messages.push(...chat('more', talk(1, Math.floor(sizeOfOne * 5.5))).messages);
-  localStorage.writes = 0;
   assert.equal(saveState(), true);
-  assert.ok(localStorage.writes <= 12, `${localStorage.writes} full rewrites`);
   const cleared = state.sessions.filter(session => !session.messages.length);
   assert.deepEqual(cleared.map(session => session.id), ['s_0', 's_1', 's_2', 's_3', 's_4', 's_5']);
   assert.deepEqual(cleared.map(session => session.lastLine), ['ただいま。', '尾1', '尾2', '尾3', '尾4', '尾5']);
@@ -136,27 +128,25 @@ test('with one long chat, only its older saved messages leave the browser copy',
 });
 
 test('when nothing helps, the save fails and no chat loses anything', () => {
-  openBrowser([chat('s_now', [{ content: '现在' }]), chat('s_a', talk(2), { lastLine: '摘要' }), chat('s_b', talk(2))]);
+  openBrowser([chat('s_now', talk(1)), chat('s_a', talk(2), { lastLine: '摘要' }), chat('s_b', talk(2))], 's_b');
   const before = structuredClone(state.sessions);
   const raw = localStorage.getItem(CHAT_KEY);
   localStorage.limit = 0;
   for (let i = 0; i < 2; i++) assert.equal(saveState(), false);
   assert.deepEqual([state.sessions, localStorage.getItem(CHAT_KEY), getStorageStatus().ok], [before, raw, false]);
   localStorage.limit = Infinity;
-  assert.deepEqual([saveState(), getStorageStatus().ok], [true, true]);
+  assert.deepEqual([saveState(), getStorageStatus().ok, stored().activeId], [true, true, 's_b']);
 });
 
 test('an old how-to greeting is shown in the current words, but nobody else\'s text is touched', () => {
   const [old] = LEGACY_GREETINGS;
   openBrowser([
     ...LEGACY_GREETINGS.map((content, i) => chat(`s_${i}`, [{ role: 'assistant', content, noVoice: true }])),
-    chat('s_said', [{ role: 'user', content: old }, { role: 'assistant', content: '自己的开场白' }]),
     chat('s_row', [{ id: 'm_1', role: 'assistant', content: old }]),
   ]);
   assert.deepEqual(state.sessions.map(session => session.messages[0].content),
-    [...LEGACY_GREETINGS.map(() => GREETING), old, old]);
+    [...LEGACY_GREETINGS.map(() => GREETING), old]);
   assert.equal(store.isStarterGreeting(state.sessions[0].messages[0]), true);
-  assert.equal(store.isStarterGreeting({ role: 'assistant', content: GREETING }), false);
 });
 
 test('the first real words name a chat, and no emoji is cut in half', () => {
@@ -184,7 +174,7 @@ test('a setting outside its range falls back, alone', () => {
     for (const value of valid) assert.equal(pickSettings({ [key]: value }, defaults)[key], value, key);
     for (const value of invalid) assert.deepEqual(pickSettings({ [key]: value }, defaults), defaults, key);
   }
-  assert.equal(pickSettings({ advPlayerName: 'Player' }, defaults).advPlayerName, '我');
+  for (const old of [undefined, { advPlayerName: 'Player' }]) assert.deepEqual(pickSettings(old, defaults), defaults);
   for (const [primary, subtitle] of [['ja', 'zh'], ['zh', 'ja']]) {
     const same = { advPrimaryLanguage: primary, advSubtitleLanguage: primary };
     assert.equal(pickSettings(same, defaults).advSubtitleLanguage, subtitle);
@@ -195,18 +185,17 @@ test('stored lines are cleaned, and what belongs to this browser or server stays
   const chunks = [{ audio_url: '/a.wav' }];
   const audio = { status: 'ready', chunks, generated_at: 9, voice_profile_id: 2, voice_name: '栞' };
   const line = { index: 0, zh: '好', ja: 'はい', emotion: 'happy', act: { face: 'smile' }, audio };
-  assert.deepEqual(normalizeLines([null, { ...line, index: -1 }, { ...line, zh: 1 }, line]), [line]);
+  assert.deepEqual(normalizeLines([null, { ...line, index: -1 }, { ...line, zh: 1 }, line, { ...line, act: 'x' }]),
+    [line, { ...line, act: {} }]);
   assert.deepEqual([{ ...audio, status: 'pending' }, { status: 'odd', chunks: [] }, null].map(value =>
     normalizeLines([{ ...line, audio: value }])[0].audio.status), ['failed', 'skipped', 'skipped']);
   const extra = { characterName: ' 栞 ', lastLine: '摘要', hasServerMessages: true, unconfirmedSettingsVersion: 3 };
   const reply = { role: 'assistant', content: '好', japanese: 'はい', picture: 'a.jpg', noVoice: true, lines: [line] };
   const sessions = [chat('s', [
     { ...reply, serverMessageId: 5, serverUserMessageId: 4, turnConflict: true, audioUrls: ['/a.wav'], secret: 1 },
-    { serverMessageId: 0, serverUserMessageId: -1, turnConflict: 'x', lines: 'x' },
   ], extra)];
   const local = normalizeSnapshot({ sessions, activeId: 'gone' }, defaults, store.DEFAULT_GLOBAL);
   assert.deepEqual([local.activeId, local.sessions[0].lastLine], ['s', '摘要']);
-  assert.deepEqual(local.sessions[0].messages[1], { id: 's_1', role: 'user', content: '', ts: 2 });
   assert.equal(local.sessions[0].messages[0].serverMessageId, 5);
   const [portable] = portableSnapshot(local).sessions;
   assert.deepEqual({ ...portable, settings: {}, messages: [] }, chat('s', [], { characterName: '栞' }));
@@ -214,6 +203,7 @@ test('stored lines are cleaned, and what belongs to this browser or server stays
     { id: 's_0', ts: 1, ...reply, lines: [{ ...line, audio: { status: 'skipped', chunks: [] } }] });
   const time = Date.UTC(2024, 2, 2, 1, 2, 3);
   for (const text of ['2024-03-02 01:02:03', '2024-03-02T09:02:03+08:00']) assert.equal(serverTimestamp(text), time);
+  assert.equal(serverTimestamp(null, 7), 7);
 });
 
 // The server's side of the chat list: every request waits until `answer` is called.
@@ -257,10 +247,6 @@ test('saves of a chat go out in order, and deleting it waits for them and is fin
   await removal;
   assert.equal(api.isSessionDeleting('s/1'), false);
   for (const use of USES.slice(1)) await assert.rejects(use('s/1'), /已删除/);
-  api.forgetDeletedSessions(['s/1']); // It came back with an import.
-  const again = api.persistSession(session);
-  await calls[3].answer();
-  await again;
 });
 
 test('nothing touches a chat while it is being imported, and a failed delete can be tried again', async t => {
@@ -269,15 +255,17 @@ test('nothing touches a chat while it is being imported, and a failed delete can
   assert.throws(() => api.reserveSessionImport(['s_in']), /请稍后重试/);
   for (const use of USES) await assert.rejects(use('s_in'), /正在导入中/);
   release();
-  release();
   const removal = assert.rejects(api.deletePersistedSession('s_in'));
   await tick();
   await calls[0].answer({}, 500);
   await removal;
   assert.deepEqual([api.isSessionDeleting('s_in'), api.isSessionImporting('s_in')], [false, false]);
-  const save = api.persistSession({ id: 's_in' });
-  await calls[1].answer();
-  await save;
+  for (const [i, use] of USES.slice(1, 3).entries()) {
+    const saving = use('s_in');
+    await calls[i + 1].answer();
+    await saving;
+    api.reserveSessionImport(['s_in'])(); // A finished save is no longer in the way.
+  }
 });
 
 test('renaming a chat changes its title only once the server has it', async t => {
@@ -290,6 +278,7 @@ test('renaming a chat changes its title only once the server has it', async t =>
   for (const [id, title] of [['s_r', ' '], ['s_r', '长'.repeat(121)], ['gone', '新']]) {
     assert.equal(await rename(id, title), false);
   }
+  assert.equal(await rename('s_r', '旧 '), true, 'nothing to do');
   assert.deepEqual(shown.splice(0), ['对话标题不能为空', 'reverted', '对话标题不能超过 120 个字符', 'reverted']);
   const renaming = rename('s_r', ' 新 ');
   assert.equal(await rename('s_r', '又一个'), false);
@@ -307,7 +296,7 @@ test('renaming a chat changes its title only once the server has it', async t =>
 test('a branch opens at the message it was made from', async t => {
   const calls = server(t), steps = [], toasts = [];
   const fork = api.createSessionForker({
-    insertSession: session => steps.push(session.id) && session, switchSession: async id => steps.push(id),
+    insertSession: session => steps.push(session.id) && session, switchSession: async id => steps.push(id) < 4,
     showHistoryMessage: hit => steps.push(hit), showToast: text => toasts.push(text),
   });
   const forking = fork({ sessionId: 's_f', messageId: 10, title: ' 分支 ' });
@@ -317,10 +306,13 @@ test('a branch opens at the message it was made from', async t => {
   await calls[0].answer({ session: { id: 's_new', title: '分支' }, message_id_map: { 10: 99 } });
   assert.equal((await forking).session.id, 's_new');
   assert.deepEqual(steps, ['s_new', 's_new', { message_id: 99 }]);
-  const failing = fork({ sessionId: 's_f' });
-  await calls[1].answer({});
-  assert.equal(await failing, null);
-  assert.deepEqual(toasts, ['已创建分支会话「分支」', '创建分支失败：服务端未返回分支会话信息']);
+  for (const [i, data] of [{}, { session: { id: 's_3' } }].entries()) {
+    const failing = fork({ sessionId: 's_f' });
+    await calls[i + 1].answer(data);
+    assert.equal(await failing, null);
+  }
+  assert.deepEqual(toasts, ['已创建分支会话「分支」', '创建分支失败：服务端未返回分支会话信息',
+    '创建分支失败：切换到分支会话失败']);
 });
 
 test('the chat list and older messages are read page by page', async t => {

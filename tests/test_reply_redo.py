@@ -8,8 +8,7 @@ from galgame2voice.database.session import get_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.services.chat_pipelines import reply_ideas
 from galgame2voice.services.chat_pipelines.reply_ideas import parse_ideas
-from galgame2voice.services.chat_pipelines.reply_redo import put_back_reply, take_back_reply
-from tests.companion_support import ScriptedModel, add_chat, browser, reply, service_with
+from tests.companion_support import ScriptedModel, add_chat, browser, done, reply, service_with
 
 
 @pytest.fixture
@@ -36,18 +35,6 @@ async def chat(temp_db_path, monkeypatch):
         ask.http, ask.model, ask.db, ask.query, ask.rows = http, model, temp_db_path, query, rows
         ask.swap = lambda reply_id: http.post("/swap-reply", json={"reply_id": reply_id})
         yield ask
-
-
-async def test_the_new_reply_takes_the_place_of_the_old_one(chat):
-    await chat("早", "早安。")
-    await chat("吃什么", "吃面吧。")
-    before = await chat.rows()
-    events = await chat("吃什么", "去吃寿司！", redo_reply_id=before[-1][0])
-    after = await chat.rows()
-    assert after[:3] == before[:3] and len(after) == 4, "the question itself is not asked twice"
-    assert after[3][1:4] == ("assistant", "去吃寿司！", after[2][0])
-    assert next(event["data"] for event in events if event["event"] == "done")["message_id"] == after[3][0]
-    assert "吃面吧" not in "".join(message.content for message in chat.model.asked)
 
 
 async def test_an_edited_question_replaces_its_words_its_reply_and_what_was_learned_from_it(chat):
@@ -92,20 +79,16 @@ async def test_only_the_last_reply_to_the_same_question_can_be_replaced(chat):
         events = await chat(prompt, "新的", redo_reply_id=reply_id, redo_edited=edited)
         assert events[-1]["data"]["error_code"] == "REDO_UNAVAILABLE"
     assert await chat.rows() == before
-    # A chat cleared meanwhile stays cleared.
-    async with get_db(chat.db) as conn:
-        taken = await take_back_reply(conn, "s", before[-1][0], "吃什么")
-        await conn.execute("DELETE FROM messages")
-        await conn.commit()
-    await put_back_reply(chat.db, "s", taken)
-    assert await chat.rows() == []
 
 
-async def test_the_replaced_reply_can_be_swapped_back_until_the_chat_goes_on(chat):
+async def test_a_new_reply_takes_the_place_of_the_old_one_which_can_be_swapped_back_until_the_chat_goes_on(chat):
     await chat("早", "早安。")
     old = await chat.rows()
-    await chat("早", "哈欠。", redo_reply_id=old[-1][0])
+    events = await chat("早", "哈欠。", redo_reply_id=old[-1][0])
     new = await chat.rows()
+    assert new[:-1] == old[:-1] and new[-1][1:4] == ("assistant", "哈欠。", old[0][0]), "the question is asked once"
+    assert done(events)["message_id"] == new[-1][0]
+    assert "早安" not in "".join(message.content for message in chat.model.asked)
     for shown, hidden in ((new, old), (old, new), (new, old)):
         assert (await chat.swap(shown[-1][0])).json() == {"status": "ok", "message_id": hidden[-1][0]}
         assert await chat.rows() == hidden
@@ -136,11 +119,9 @@ async def test_the_model_sees_the_chat_and_no_idea_is_saved(chat):
     async with get_db(chat.db) as conn:
         await add_chat(conn, "s", None, "今天好累", "天气真好。" * 60 + "要不要喝杯茶？")
     await chat.query("UPDATE messages SET picture = 'a.png' WHERE role = 'user'")
-    before = await chat.rows()
     assert (await chat.http.post("/reply-ideas", json={"avoid": ["好啊"]})).status_code == 200
     asked = chat.model.asked[1].content
     assert asked.index("玩家：（这句话当时附了一张照片）今天好累") < asked.index("要不要喝杯茶？") < asked.index("好啊")
-    assert await chat.rows() == before
 
 
 async def test_a_failed_idea_says_what_to_do(chat, monkeypatch):

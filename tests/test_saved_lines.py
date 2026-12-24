@@ -1,6 +1,7 @@
 """Starred lines keep their text and voice after the voice cache and the chat are gone."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,10 +23,7 @@ def _line(index: int, zh: str, *files: str) -> dict:
 
 @pytest.fixture
 async def stars(temp_db_path, tmp_path, monkeypatch):
-    class _Settings:
-        audio_dir = tmp_path / "audio"
-
-    monkeypatch.setattr(router, "get_settings", lambda: _Settings)
+    monkeypatch.setattr(router, "get_settings", lambda: SimpleNamespace(audio_dir=tmp_path / "audio"))
     monkeypatch.setattr(router, "get_database_path", lambda: temp_db_path)
     async with browser(router.router) as http:
         async def spoken(message, *lines):
@@ -46,7 +44,7 @@ async def stars(temp_db_path, tmp_path, monkeypatch):
         async def listed():
             return (await http.get("/api/saved-lines")).json()["lines"]
 
-        http.audio, http.db = _Settings.audio_dir, temp_db_path
+        http.audio, http.db = tmp_path / "audio", temp_db_path
         http.spoken, http.said, http.listed = spoken, said, listed
         http.star = lambda message, line: http.put(f"/api/saved-lines/{message}/{line}")
         http.voice = lambda line: http.audio / line["audio_url"].removeprefix("/audio/")

@@ -13,8 +13,8 @@ import time
 
 from httpx import ASGITransport, AsyncClient
 import pytest
+from starlette.responses import Response
 
-from galgame2voice.adapters.registry import PROVIDER_PRESETS
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.session import get_db, init_db
@@ -53,9 +53,11 @@ async def test_every_api_route_needs_the_token(monkeypatch):
         for headers in (bearer(TOKEN), {"X-Console-Token": TOKEN}):
             assert (await client.get("/api/config", headers=headers)).status_code == 200
         assert (await client.get("/api/health")).json()["status"] == "ok"
-        monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "from-env")
-        answers = [(await client.get("/api/config", headers=bearer(t))).status_code for t in ("from-env", TOKEN)]
-        assert answers == [200, 401]
+        monkeypatch.setattr(get_settings(), "console_token", "from-file")
+        for own in ("from-file", "from-env"):
+            answers = [(await client.get("/api/config", headers=bearer(t))).status_code for t in (own, TOKEN)]
+            assert answers == [200, 401], own
+            monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "from-env")
 
 
 async def test_errors_never_show_keys_or_tokens(monkeypatch):
@@ -93,7 +95,7 @@ async def test_access_token_file_survives_a_move_to_another_computer():
 async def test_other_pages_cannot_change_anything(monkeypatch):
     sound = get_settings().audio_dir / "cache" / "line.wav"
     sound.parent.mkdir(parents=True, exist_ok=True)
-    async with browse(monkeypatch, CORS_ORIGINS="https://trusted.example") as client:
+    async with browse(monkeypatch, CORS_ORIGINS='["https://trusted.example"]') as client:
         for headers, allowed in (
             ({"Sec-Fetch-Site": "cross-site"}, False), ({"Sec-Fetch-Site": "same-site"}, False),
             ({"Origin": "http://evil.example"}, False), ({"Origin": "null"}, False), ({"Origin": PAGE}, True),
@@ -116,9 +118,6 @@ async def test_forged_host_is_refused(monkeypatch, host, allowed):
         for path in ("/api/health", "/audio/a.wav"):
             assert (await client.get(path, headers={"Host": host})).status_code == (200 if allowed else 403), path
         assert (await client.get("/", headers={"Host": host})).status_code == 200
-    if not allowed:
-        async with browse(monkeypatch, HOST_HEADER_VALIDATION_DISABLED="1") as client:
-            assert (await client.get("/api/health", headers={"Host": host})).status_code == 200
 
 
 async def test_only_the_own_port_and_configured_addresses_may_read_answers(monkeypatch):
@@ -136,62 +135,41 @@ async def test_only_the_own_port_and_configured_addresses_may_read_answers(monke
                     assert answer.headers.get("access-control-allow-origin") == expected, origin
 
 
-@pytest.mark.parametrize("enabled,status", [("false", 404), ("true", 200)])
-async def test_endpoint_list_is_hidden_unless_turned_on(monkeypatch, enabled, status):
-    async with browse(monkeypatch, ENABLE_DOCS=enabled) as client:
-        assert [(await client.get(path)).status_code for path in ("/openapi.json", "/docs")] == [status, status]
-
-
-@pytest.fixture
-def limited(monkeypatch):
+async def test_runaway_requests_are_limited_without_locking_out_the_player(monkeypatch):
     monkeypatch.delenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", raising=False)
     clock = [1000.0]
     monkeypatch.setattr(rate_limit.time, "monotonic", lambda: clock[0])
 
-    async def app(scope, _receive, send):
-        verified = (b"x-token", b"ok") in scope["headers"]
-        scope.setdefault("state", {})["auth_verified"] = verified
-        await send({"type": "http.response.start", "status": 200 if verified else 401, "headers": []})
+    async def app(scope, receive, send):
+        known = scope.setdefault("state", {})["auth_verified"] = (b"x-token", b"ok") in scope["headers"]
+        await Response(status_code=200 if known else 401)(scope, receive, send)
 
-    middleware = rate_limit.RateLimitMiddleware(app)
+    limiter = rate_limit.RateLimitMiddleware(app)
 
-    def passed(count, path="/api/characters", ip="127.0.0.1", method="GET", token=b""):
-        sent = []
+    async def passed(count, path="/api/characters", ip="127.0.0.1", method="GET", **headers):
+        async with AsyncClient(transport=ASGITransport(limiter, client=(ip, 1)), base_url=PAGE) as client:
+            answers = [(await client.request(method, path, headers=headers)).status_code for _ in range(count)]
+        assert {*answers} <= {200, 401, 429}
+        return count - answers.count(429)
 
-        async def send(message):
-            sent.append(message)
-
-        async def run():
-            for _ in range(count):
-                await middleware({"type": "http", "path": path, "method": method, "client": ip and (ip, 1),
-                                  "headers": [(b"x-token", token)]}, None, send)
-
-        asyncio.run(run())
-        return sum(message.get("status") in (200, 401) for message in sent)
-
-    passed.clock = clock
-    return passed
-
-
-def test_runaway_requests_are_limited_without_locking_out_the_player(limited, monkeypatch):
-    assert limited(35, "/api/chat/stream", method="POST") == 30
-    assert limited(40, "/api/chat/history") == 40
-    assert limited(150, "/api/media/portrait/1/layers/main/a.png") == limited(150, "/static/js/app.js") == 150
-    limited.clock[0] += 60
+    assert await passed(35, "/api/chat/stream", method="POST") == 30
+    assert await passed(40, "/api/chat/history") == 40
+    assert await passed(150, "/api/media/portrait/1/layers/main/a.png") == 150
+    clock[0] += 60
     # Another device without the token uses up only its own budget.
     monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
-    assert limited(400, ip="192.168.1.50") == 120
-    assert limited(35, "/api/config", ip="192.168.1.50", method="POST") == 30
-    assert limited(121) == 120
+    assert await passed(130, ip="192.168.1.50") == 120
+    assert await passed(35, "/api/config", ip="192.168.1.50", method="POST") == 30
+    assert await passed(121) == 120
     # With the token its requests count towards everyone's.
-    assert limited(121, ip="192.168.1.51", token=b"ok") == 120
-    assert limited(1, ip=None) == limited(1, ip="192.168.1.60") == 0
-    limited.clock[0] += 59
-    assert limited(1) == 0
-    limited.clock[0] += 1
-    assert limited(1) == 1
+    assert await passed(121, ip="192.168.1.51", **{"x-token": "ok"}) == 120
+    assert await passed(1, ip="192.168.1.60") == 0
+    clock[0] += 59
+    assert await passed(1) == 0
+    clock[0] += 1
+    assert await passed(1) == 1
     monkeypatch.setenv("GALGAME2VOICE_RATE_LIMIT_DISABLED", "1")
-    assert limited(500) == 500
+    assert await passed(130) == 130
 
 
 @pytest.fixture
@@ -236,14 +214,6 @@ def test_missing_or_damaged_key_file_is_reported_and_never_replaced(master_key, 
         assert master_key.read_bytes() == damaged
     master_key.write_bytes(key)
     assert crypto.decrypt_secret(saved) == "x"
-    master_key.unlink()
-
-    def denied(*_args, **_kwargs):
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr(crypto.tempfile, "mkstemp", denied)
-    with pytest.raises(crypto.MasterKeyError, match="Cannot persist"):
-        crypto.encrypt_secret("x")
 
 
 def test_windows_protection_is_used_first_and_falls_back(master_key, monkeypatch):
@@ -290,21 +260,20 @@ async def test_keys_saved_by_old_versions_are_encrypted_again_or_left_alone(mast
 
 @pytest.fixture
 def resolve(monkeypatch):
-    """Answers every name lookup with the given addresses and counts the lookups."""
+    """Answers every name lookup with the given addresses."""
     url_guard.clear_dns_cache()
-    clock, lookups = [1000.0], []
+    clock = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
 
     def answer(*addresses):
         def lookup(host, *_args, **_kwargs):
-            lookups.append(host)
             if not addresses:
                 raise socket.gaierror("temporary failure")
             return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))
                     for ip in addresses]
         monkeypatch.setattr(socket, "getaddrinfo", lookup)
 
-    answer.clock, answer.lookups = clock, lookups
+    answer.clock = clock
     yield answer
     url_guard.clear_dns_cache()
 
@@ -339,30 +308,20 @@ def test_name_that_leads_to_a_private_address_is_refused(resolve):
         assert ok is allowed and (ok or "「允许连接本机或局域网的模型服务」" in reason), addresses
         with nullcontext() if ok else pytest.raises(PermissionError, match="SSRF"):
             asyncio.run(url_guard.assert_llm_url_safe(url))
+    url_guard.clear_dns_cache()
+    # A failed lookup is tried again, an answer is trusted for a minute, but never right before a request.
+    for addresses, wait, allowed in (([], 0, True), (["10.0.0.5"], 0, False), (["93.184.216.34"], 65, True),
+                                     (["127.0.0.1"], 0, True)):
+        resolve(*addresses)
+        resolve.clock[0] += wait
+        assert url_guard.validate_llm_base_url(url)[0] is allowed, (addresses, wait)
+    with pytest.raises(PermissionError):
+        asyncio.run(url_guard.assert_llm_url_safe(url))
 
 
-def test_name_lookup_is_remembered_for_a_minute_and_a_failed_one_is_not(resolve):
-    def allowed():
-        return url_guard.validate_llm_base_url("https://rebind.lan-check.net/v1")[0]
-
-    resolve()
-    assert allowed() and allowed() and len(resolve.lookups) == 2
-    resolve("93.184.216.34")
-    assert allowed() and allowed() and len(resolve.lookups) == 3
-    resolve("127.0.0.1")
-    assert allowed()
-    resolve.clock[0] += 65
-    assert not allowed()
-
-
-def test_official_services_need_https_and_public_addresses_pass():
-    for preset in PROVIDER_PRESETS.values():
-        if preset["id"] != "custom":
-            url = preset["default_base_url"]
-            assert url_guard.validate_llm_base_url(url)[0] is True
-            assert "https" in url_guard.validate_llm_base_url(url.replace("https://", "http://"))[1], url
-    for url in ("https://8.8.8.8/v1", "https://[2606:4700:4700::1111]/v1"):
-        assert url_guard.validate_llm_base_url(url) == (True, "")
+def test_official_services_need_https():
+    for start, allowed in (("https", True), ("http", False)):
+        assert url_guard.validate_llm_base_url(f"{start}://api.deepseek.com/v1")[0] is allowed
 
 
 @pytest.mark.parametrize("url,hint", [

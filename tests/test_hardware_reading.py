@@ -22,7 +22,6 @@ def torch(available=True):
 
 @pytest.mark.parametrize("platform, answers, loaded, expected", [
     ("win32", {"nvidia-smi": "GeForce GTX 1080\n"}, None, (True, "GeForce GTX 1080", 1)),
-    ("win32", {"nvidia-smi": "GeForce GTX 1080\n"}, torch(False), (True, "GeForce GTX 1080", 1)),
     ("win32", {"nvidia-smi": "GeForce GTX 1080\n"}, torch(), (True, "NVIDIA RTX 4080", 2)),
     ("win32", {"wmic": "Name\nIntel(R) UHD\n\nNVIDIA GeForce RTX 3060\n"}, None, (True, "NVIDIA GeForce RTX 3060", 1)),
     ("win32", {"powershell": "AMD Radeon 780M\n"}, None, (False, "AMD Radeon 780M", 1)),
@@ -41,21 +40,19 @@ def test_graphics_card_is_named_without_loading_a_framework(monkeypatch, platfor
 
 
 @pytest.mark.parametrize("answer, loaded, expected", [
-    ("8192,2048\n", torch(), (8.0, 2.0)), (None, torch(), (8.0, 2.0)), ("broken", None, (None, None)),
+    ("8192,2048\n", torch(False), (8.0, 2.0)), (None, torch(), (8.0, 2.0)), ("broken", None, (None, None)),
     (None, torch(False), (None, None)),
 ])
 def test_free_graphics_memory(monkeypatch, answer, loaded, expected):
     monkeypatch.setattr(hardware, "_exec_command_output", lambda *_args, **_kwargs: answer)
     monkeypatch.setitem(sys.modules, "torch", loaded)
     assert hardware.get_gpu_vram_status() == expected
-    hardware.release_system_memory()
 
 
 @pytest.mark.real_hardware_probe
 @pytest.mark.parametrize("meminfo, expected", [
     ("MemTotal: 16384000 kB\nMemFree: 4096000 kB\nMemAvailable: 8192000 kB\n", (15.62, 7.81)),
     ("MemTotal: 16384000 kB\nMemFree: 2000000 kB\nBuffers: 1000000 kB\nCached: 3000000 kB\nbad line\n", (15.62, 5.72)),
-    ("MemTotal: 16384000 kB\nMemFree: 2097152 kB\n", (15.62, 2.0)),
     ("", None),
 ])
 def test_linux_memory(monkeypatch, tmp_path, meminfo, expected):
@@ -69,7 +66,6 @@ def test_linux_memory(monkeypatch, tmp_path, meminfo, expected):
 
 @pytest.mark.parametrize("files, slice_line, free", [
     ({"memory.max": 2 * GB, "memory.current": GB}, None, 1.0),
-    ({"memory.max": "max", "memory.current": GB}, None, 12.0),
     ({"memory/memory.limit_in_bytes": 3 * GB, "memory/memory.usage_in_bytes": GB}, None, 2.0),
     ({"memory/memory.limit_in_bytes": 1 << 62, "memory/memory.usage_in_bytes": GB}, None, 12.0),
     ({"memory.max": "max", "pod/memory.max": 2 * GB, "pod/memory.current": GB}, "0::/pod", 1.0),

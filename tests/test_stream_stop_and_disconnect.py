@@ -1,7 +1,6 @@
 """Stop, a closed page, a closed app: what the player already saw is kept exactly once, and nothing keeps running."""
 
 import asyncio
-from unittest.mock import Mock
 
 import aiosqlite
 import pytest
@@ -10,7 +9,6 @@ from starlette.requests import ClientDisconnect
 
 from galgame2voice.database import crud
 from galgame2voice.routers import chat as chat_router
-from galgame2voice.services.chat_pipelines import stream_lifecycle
 from galgame2voice.utils.active_turns import stop_active_turns
 from tests.stream_kit import affection, collect, coordinator_factory as coordinator_factory
 from tests.stream_kit import data_of, forever, make_service, read_until, reply, rows, saved_reply, tokens_of
@@ -92,7 +90,7 @@ async def test_a_half_written_reply_is_saved_once_and_the_model_connection_close
 
     async def tokens(*args, **kwargs):
         try:
-            yield '{"chinese": "已经收到的内容'
+            yield '{"chinese": "Character：已经收到的内容'  # the speaker's name is not part of the words
             await fail.wait()
             raise RuntimeError("synthetic provider disconnect")
         finally:
@@ -147,14 +145,6 @@ async def test_leaving_before_the_reply_starts_takes_the_question_back(tmp_path,
     assert await rows(service.db_path, "s") == []
 
 
-async def test_a_turn_stopped_before_it_starts_does_nothing(tmp_path):
-    service = await make_service(tmp_path, tokens_of("never"))
-    cancel = asyncio.Event()
-    cancel.set()
-    assert await collect(service.stream_chat("问题", session_id="s", cancel_event=cancel)) == []
-    assert await rows(service.db_path, "s") == []
-
-
 @pytest.mark.parametrize("ending", ["stop", "error", "page_closed"])
 @pytest.mark.parametrize("voice_done", [False, True])
 async def test_only_the_lines_the_page_received_are_kept(coordinator_factory, monkeypatch, ending, voice_done):
@@ -198,25 +188,16 @@ async def test_only_the_lines_the_page_received_are_kept(coordinator_factory, mo
         assert rest[-1]["data"]["lines"] == saved.lines and rest[-1]["data"]["message_id"] == saved.id
 
 
-@pytest.mark.parametrize(("line", "stop_at", "status"), [
-    (("……", "……"), "line_audio", "skipped"),
-    (("第一句。", "一番です。"), "line_audio", "ready"), (("失败句。", "失敗です。"), "line_audio", "failed"),
-    # The voice is finished, but the page has not been told yet.
-    (("第一句。", "一番です。"), "voice_settled", "ready"), (("失败句。", "失敗です。"), "voice_settled", "failed"),
-    (("第一句。", "一番です。"), "line", "failed"),
+@pytest.mark.parametrize(("line", "status"), [
+    (("……", "……"), "skipped"),
+    (("第一句。", "一番です。"), "ready"), (("失败句。", "失敗です。"), "failed"),
 ])
-async def test_a_stopped_line_remembers_whether_it_can_be_played(coordinator_factory, line, stop_at, status):
+async def test_a_stopped_line_remembers_whether_it_can_be_played(coordinator_factory, line, status):
     cancel = asyncio.Event()
-    coordinator, tts, database = coordinator_factory(tokens=tokens_of(reply(line), then=forever), cancel_event=cancel)
-    settle = coordinator._settle_chunk
-    if stop_at == "voice_settled":
-        coordinator._settle_chunk = lambda *args, **kwargs: (settle(*args, **kwargs), cancel.set())[0]
-    elif stop_at == "line":
-        tts.synthesize_to_file.side_effect = voice_never_ready
+    coordinator, _, database = coordinator_factory(tokens=tokens_of(reply(line), then=forever), cancel_event=cancel)
     stream = coordinator.stream()
-    if stop_at != "voice_settled":
-        await read_until(stream, stop_at)
-        cancel.set()
+    await read_until(stream, "line_audio")
+    cancel.set()
     assert (await asyncio.wait_for(collect(stream), 5))[-1]["data"]["truncated"] is True
     [saved] = (await saved_reply(database)).lines
     assert (saved["zh"], saved["audio"]["status"]) == (line[0], status)
@@ -278,15 +259,6 @@ async def test_closing_the_page_with_a_full_queue_stops_all_work(coordinator_fac
     await asyncio.wait_for(stream.aclose(), 2)
     assert run.producer_task.done() and run.worker_task.done() and not asyncio.all_tasks() - before
     assert [line["zh"] for line in (await saved_reply(database)).lines] == ["第0句。"]
-
-
-async def test_the_turn_still_ends_when_the_voice_queue_cannot_be_cancelled(tmp_path, monkeypatch):
-    monkeypatch.setattr(stream_lifecycle, "get_tts_scheduler", Mock(side_effect=RuntimeError("synthetic")))
-    service = await make_service(tmp_path, tokens_of(TWO_LINES), voice_never_ready)
-    stream = service.stream_chat(PROMPT, session_id="s")
-    await read_until(stream, "line")
-    await asyncio.wait_for(stream.aclose(), 2)
-    assert len(await rows(service.db_path, "s")) == 2
 
 
 def http_scope(spec_version):

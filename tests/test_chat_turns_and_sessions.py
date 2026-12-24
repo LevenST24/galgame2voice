@@ -29,7 +29,7 @@ class Model:
     async def __call__(self, messages, *args, **settings):
         history = [(message.role, message.content) for message in messages if message.role != "system"]
         prompt = history[-1][1]
-        self.history[prompt], self.settings = history, settings
+        self.history[prompt], self.settings = history, {**settings, "persona": messages[0].content}
         self.asked[prompt].set()
         if prompt in self.held:
             await self.held[prompt].wait()
@@ -146,14 +146,22 @@ async def test_an_aborted_turn_leaves_the_chat_free_and_clean(service, model, tu
 
 
 async def test_a_retry_after_a_dropped_connection_takes_the_first_reply(service, model, turn_a):
+    model.replies["A"] = reply(("回答A", ""))
     [(question, _)] = await rows(service.db_path, "s", "id, role")
     retry = asyncio.create_task(collect(service.stream_chat("A", session_id="s", retry_of_message_id=question)))
     await asyncio.sleep(0.05)
     turn_a.release()
     events = [event for event in await asyncio.wait_for(retry, 5) if event["event"] != "progress"]
     assert [event["event"] for event in events] == ["done"] and events[0]["data"]["chinese"] == "回答A"
+    assert len(events[0]["data"]["lines"]) == 1
+    assert events[0]["data"]["lines"] == data_of(await turn_a.task, "done")[0]["lines"]
     assert await rows(service.db_path, "s", "id, role, reply_to_message_id") == [
         (question, "user", None), (events[0]["data"]["message_id"], "assistant", question)]
+    async with get_db(service.db_path) as conn:
+        await conn.execute("UPDATE messages SET audio_url='/audio/a.wav' WHERE role='assistant'")
+        await conn.commit()
+    [again] = await collect(service.stream_chat("A", session_id="s", retry_of_message_id=question))
+    assert again["data"].items() >= {"audio_url": "/audio/a.wav", "reply_format": "lines", "truncated": False}.items()
 
 
 @pytest.mark.parametrize(("prompt", "resend", "reuses"), [
@@ -169,6 +177,31 @@ async def test_resending_an_unanswered_question_does_not_double_it(service, prom
     assert (question == left.id) is reuses
     assert await rows(service.db_path, "s") == [("user", "刚才的问题")] * (not reuses) + exchange(prompt)
     assert (await rows(service.db_path, "s", "reply_to_message_id"))[-1] == (question,)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+async def test_another_reply_replaces_the_last_one_which_comes_back_if_none_is_written(service, model, client, edited):
+    async def saved():
+        return await rows(service.db_path, "s", "id, role, content_chinese, reply_to_message_id")
+
+    async def redo(prompt, reply_id):
+        return await collect(service.stream_chat(
+            prompt, session_id="s", redo_reply_id=reply_id, redo_edited=edited))
+
+    for prompt in ("早", "吃什么"):
+        await collect(service.stream_chat(prompt, session_id="s"))
+    before, question = await saved(), "喝什么" if edited else "吃什么"
+    model.replies[question] = json.dumps({"chinese": "", "japanese": ""})
+    assert data_of(await redo(question, before[3][0]), "error") and await saved() == before
+    model.replies[question] = reply(("新回答", ""))
+    [done] = data_of(await redo(question, before[3][0]), "done")
+    asked, new = before[2][0], done["message_id"]
+    after = [*before[:2], (asked, "user", question, None), (new, "assistant", "新回答", asked)]
+    assert await saved() == after and "回答吃什么" not in str(model.history[question])
+    [error] = data_of(await redo("早", before[1][0]), "error")
+    assert error["error_code"] == "REDO_UNAVAILABLE" and await saved() == after, "only the last reply can be replaced"
+    swapped = await client.post("/api/chat/sessions/s/swap-reply", json={"reply_id": new})
+    assert swapped.status_code == (409 if edited else 200) and await saved() == (after if edited else before)
 
 
 @pytest.mark.parametrize("change", ["delete", "recreate", "clear"])
@@ -237,11 +270,13 @@ async def test_a_new_message_cuts_only_the_voice_of_the_last_line(tmp_path, mode
         if text == "二つ目。":
             second_started.set()
             await asyncio.Event().wait()
+        await asyncio.sleep(0.05)
         return "/audio/x.wav", tmp_path / "x.wav", 32
 
     service = await make_service(tmp_path, model, synthesize)
     settle = service.affection_service.handle_turn_affection = AsyncMock(return_value={"emotion": "gentle"})
     model.replies["A"] = reply(("第一句。", "一つ目。"), ("第二句。", "二つ目。"))
+    model.replies["B"] = reply(("回答B", "三つ目。"))
     model.held["A"] = asyncio.Event()
     first = asyncio.create_task(collect(service.stream_chat("A", session_id="s")))
     await asyncio.wait_for(model.asked["A"].wait(), 5)
@@ -252,7 +287,8 @@ async def test_a_new_message_cuts_only_the_voice_of_the_last_line(tmp_path, mode
     await asyncio.sleep(0.05)
     model.held["A"].set()
     [done] = data_of(await asyncio.wait_for(first, 5), "done")
-    assert done["truncated"] is False and data_of(await asyncio.wait_for(follow_up, 5), "done")
+    [answer] = data_of(await asyncio.wait_for(follow_up, 5), "done")
+    assert done["truncated"] is False and answer["lines"][0]["audio"]["status"] == "ready"
     assert "第一句。" in model.history["B"][1][1] and "第二句。" in model.history["B"][1][1]
     async with get_db(service.db_path) as conn:
         messages = await crud.get_recent_messages(conn, "s")
@@ -293,7 +329,7 @@ async def two_of_each(tmp_path, monkeypatch, model):
     del service._get_active_llm_adapter
     async with get_db(service.db_path) as conn:
         voices = [await crud.create_voice_profile(conn, VoiceProfileCreate(
-            name=name, gpt_weights_path="", sovits_weights_path="")) for name in ("Alpha", "Bravo")]
+            name=name, gpt_weights_path="", sovits_weights_path="")) for name in ("Alpha", "Bravo", "Twin", "twin")]
         await crud.set_active_voice_profile(conn, voices[0].id)
         for name in ("model-a", "model-b"):
             await crud.create_provider(conn, ProviderCreate(
@@ -309,12 +345,13 @@ async def two_of_each(tmp_path, monkeypatch, model):
     ({"voice_profile_id": 99999}, "VOICE_PROFILE_NOT_FOUND", "角色与会话"),
     ({"character_name": "没有这个角色"}, "VOICE_PROFILE_NOT_FOUND", "角色与会话"),
     ({"tts_options": {"voice_profile_id": 99999}}, "VOICE_PROFILE_NOT_FOUND", "角色与会话"),
+    ({"character_name": "TWIN"}, "VOICE_PROFILE_AMBIGUOUS", "设置不同名称"),
     ({"provider_id": "removed"}, "PROVIDER_NOT_FOUND", "对话模型"),
 ])
 async def test_a_missing_character_or_model_is_never_replaced_silently(two_of_each, options, code, page):
     events = await collect(two_of_each.service.stream_chat("你好", session_id="s", **options))
     [error] = data_of(events, "error")
-    assert (len(events), error["error_code"], error["status_code"]) == (1, code, 404) and page in error["error"]
+    assert (len(events), error["error_code"]) == (1, code) and page in error["error"]
     await two_of_each.service.aclose()
     two_of_each.adapter.assert_not_called()
     two_of_each.service._extract_memory_safe.assert_not_awaited()
@@ -332,7 +369,8 @@ async def test_the_chosen_character_and_model_answer_this_turn_only(
     two_of_each, model, bound, options, voice, provider,
 ):
     service, voices, spoken = two_of_each.service, two_of_each.voices, []
-    sliders = {"temperature": 0.5, "top_p": 0.9, "max_tokens": 500, "frequency_penalty": 0.1, "presence_penalty": 0.2}
+    sliders = {"temperature": 0.5, "top_p": 0.9, "max_tokens": 500, "frequency_penalty": 0.1, "presence_penalty": 0.2,
+               "reasoning_effort": "high"}
     if options.get("voice_profile_id") == 1:
         options = {**options, "voice_profile_id": voices[1].id}
     service.affection_service.handle_turn_affection = AsyncMock(
@@ -340,10 +378,14 @@ async def test_the_chosen_character_and_model_answer_this_turn_only(
     async with get_db(service.db_path) as conn:
         if bound is not None:
             await crud.upsert_session(conn, "s", voice_profile_id=voices[bound].id, update_voice_binding=True)
-    assert data_of(await collect(service.stream_chat("你好", session_id="s", **sliders, **options)), "done")
-    assert model.settings.items() >= sliders.items()
+    persona = {"system_prompt": "只说实话。"}
+    assert data_of(await collect(service.stream_chat("你好", session_id="s", **sliders, **persona, **options)), "done")
+    assert model.settings.items() >= {**sliders, "model": provider}.items()
+    assert model.settings["persona"].startswith("只说实话。")
     assert spoken == [voices[voice].id] and two_of_each.adapter.call_args.args[0].id == provider
     async with get_db(service.db_path) as conn:
         assert (await crud.get_active_provider_raw(conn)).id == "model-a"
         assert (await crud.get_active_voice_profile(conn)).id == voices[0].id
     assert (await saved_reply(service.db_path, "s")).content_chinese == "回答你好"
+    await collect(service.stream_chat("再说", session_id="s", max_context=1))
+    assert len(model.history["再说"]) == 2

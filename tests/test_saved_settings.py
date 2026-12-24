@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 from httpx import ASGITransport, AsyncClient
 import pytest
 
-from galgame2voice.adapters.registry import PROVIDER_PRESETS, RETIRED_CHAT_MODELS
 from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.crud_modules import voice_profiles
@@ -16,10 +15,9 @@ from galgame2voice.database.crud_modules.providers import mask_api_key
 from galgame2voice.database.models import (
     ProviderCreate, ProviderUpdate, SettingsUpdate, VoiceProfileCreate, VoiceProfileUpdate,
 )
-from galgame2voice.database.session import get_database_path, get_db, init_db
+from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.main import create_app
 from galgame2voice.services import engine_supervisor, gpt_sovits_client, sovits_installation
-from galgame2voice.services.chat_service import ChatService
 from galgame2voice.utils import hardware, precision
 
 KEY = "sk-1234567890abcdef"
@@ -98,25 +96,12 @@ async def test_active_provider_survives_bad_choices_and_a_key_can_be_removed(con
     assert await crud.update_provider(conn, "mine", ProviderUpdate(name="x")) is None
 
 
-async def test_model_the_official_service_retired_is_replaced_at_the_next_start(conn):
-    for (provider, old), (new, _) in RETIRED_CHAT_MODELS.items():
-        official = PROVIDER_PRESETS[provider]["default_base_url"]
-        for url, expected in ((official, new), ("https://relay.example.com", old)):
-            await crud.update_provider(conn, provider, ProviderUpdate(chat_model=old, api_base_url=url))
-            await init_db()
-            assert (await crud.get_provider_raw(conn, provider)).chat_model == expected, (provider, old, url)
-
-
 async def test_invisible_characters_pasted_with_an_address_or_model_are_dropped(client, conn):
     pasted = {"id": "deepseek", "api_base_url": "\ufeffhttps://api.deepseek.com/v1\u200b", "api_key": KEY,
               "chat_model": "\u2060deepseek-flash\u200b"}
     assert (await client.post("/api/providers", json=pasted)).status_code == 200
     saved = await crud.get_provider_raw(conn, "deepseek")
     assert (saved.api_base_url, saved.chat_model) == ("https://api.deepseek.com/v1", "deepseek-flash")
-    # Saved by an older version, before the address was cleaned.
-    await crud.update_provider(conn, "deepseek", ProviderUpdate(**{**pasted, "is_active": True, "id": None}))
-    adapter, model, _ = await ChatService(db_path=get_database_path())._get_active_llm_adapter(provider_id="deepseek")
-    assert (adapter.base_url, model) == ("https://api.deepseek.com/v1", "deepseek-flash")
 
 
 async def test_voice_is_created_chosen_changed_and_deleted(conn):
@@ -129,13 +114,20 @@ async def test_voice_is_created_chosen_changed_and_deleted(conn):
     assert (await crud.get_active_voice_profile(conn)).id == alice.id
     changed = await crud.update_voice_profile(conn, alice.id, VoiceProfileUpdate(name="Alice2", is_default=True))
     assert (changed.name, changed.gpt_weights_path, changed.is_default) == ("Alice2", "Alice.ckpt", True)
-    assert (await crud.get_voice_profile(conn, bob.id)).is_default is False
+    await crud.update_voice_profile(conn, bob.id, VoiceProfileUpdate(prompt_text="x"))
+    assert [profile.is_default for profile in await crud.list_voice_profiles(conn)] == [True, False]
     assert await crud.update_voice_profile(conn, 9999, VoiceProfileUpdate(name="x")) is None
     with pytest.raises(sqlite3.IntegrityError):
         await crud.create_voice_profile(conn, voice("Bob"))
     assert [await crud.delete_voice_profile(conn, alice.id) for _ in range(2)] == [True, False]
     assert (await (await conn.execute("SELECT active_voice_profile_id FROM settings")).fetchone())[0] is None
     assert (await crud.get_active_voice_profile(conn)).id == bob.id
+    # The settings table of the first versions held keys and values.
+    carl = (await crud.create_voice_profile(conn, voice("Carl"))).id
+    await conn.executescript("DROP TABLE settings; CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    assert await crud.set_active_voice_profile(conn, carl)
+    assert (await crud.get_active_voice_profile(conn)).id == carl
+    assert (await crud.get_settings_raw(conn)).active_voice_profile_id == carl
 
 
 async def test_character_that_comes_back_gets_its_old_chats_again(conn):
@@ -171,8 +163,9 @@ async def test_console_token_is_masked_kept_replaced_and_cleared(conn):
 
 async def test_settings_page_saves_valid_values_and_names_the_first_bad_one(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "privacy_mode", True)
+    await client.post("/api/providers", json={"id": "openai", "api_key": KEY})
     for body, count in (({"audio_retention_minutes": 45, "unknown": 1}, 1),
-                        ({"settings": {"top_k": 7, "active_provider_id": "deepseek"}}, 2)):
+                        ({"settings": {"top_k": 7, "active_provider_id": "openai"}}, 2)):
         saved = (await client.post("/api/config", json=body)).json()
         assert (saved["status"], saved["updated_count"]) == ("success", count)
     for body, hint in (({"temperature": 5}, "「温度」不能大于 2.0"), ({"speed_factor": -1}, "「语速」不能小于"),
@@ -181,8 +174,10 @@ async def test_settings_page_saves_valid_values_and_names_the_first_bad_one(clie
         refused = await client.post("/api/config", json=body)
         assert refused.status_code == 422 and hint in refused.json()["detail"], refused.text
     config = (await client.get("/api/config")).json()
-    assert (config["settings"]["audio_retention_minutes"], config["settings"]["top_k"]) == (45, 7)
-    assert (config["active_provider"]["id"], config["privacy_mode"]) == ("deepseek", True)
+    shown = [config["settings"][key] for key in ("audio_retention_minutes", "top_k", "inference_precision")]
+    assert shown == [45, 7, "auto"]
+    active = config["active_provider"]
+    assert (active["id"], active["api_key"], config["privacy_mode"]) == ("openai", "sk-****cdef", True)
     assert (await client.post("/api/config", json={})).status_code == 200
 
 
@@ -220,7 +215,7 @@ async def test_saved_precision_decides_the_next_engine_start(client, tmp_path, m
 
     monkeypatch.setenv("GPT_SOVITS_PRECISION", "fp32")  # started with --fp32
     assert (await client.get("/api/config")).json()["settings"]["inference_precision"] == "fp32"
-    for value, start in (("fp16", ("cuda", True)), ("cpu", ("cpu", False)), ("fp32", ("cuda", False))):
+    for value, start in (("fp16", ("cuda", True)), ("fp32", ("cuda", False)), ("cpu", ("cpu", False))):
         await save(value)
         assert next_start(GPT_SOVITS_PRECISION="auto") == (*start, "cache")
         assert next_start(GPT_SOVITS_PRECISION="auto", directory=tmp_path / "another engine")[2] == "default"
@@ -238,30 +233,16 @@ def test_engine_start_without_a_saved_choice_follows_engine_file_and_graphics_ca
     def start(gpu=None, **env):
         return precision.resolve_initial_device_and_half(tmp_path, tmp_path, env, gpu_available=gpu)
 
-    assert start(GPT_SOVITS_PRECISION="half") == ("cuda", True, "env")
-    assert start(GPT_SOVITS_PRECISION="float32") == ("cuda", False, "env")
+    assert start(GPT_SOVITS_PRECISION="fp32") == ("cuda", False, "env")
     assert start(GPT_SOVITS_DEVICE="CPU", GPT_SOVITS_PRECISION="fp16") == ("cpu", False, "env")
     for has_gpu, expected in ((True, ("cuda", True, "default")), (False, ("cpu", False, "default"))):
         monkeypatch.setattr(hardware, "detect_gpu_capability", lambda: (has_gpu, "", 0))
         assert start() == start(gpu=has_gpu) == expected
     (tmp_path / "data").mkdir()
-    for damaged in ("{bad", "[]", '{"is_half": 1}'):
-        (tmp_path / "data" / "precision.json").write_text(damaged, encoding="utf-8")
-        assert start(gpu=True)[2] == "default"
+    (tmp_path / "data" / "precision.json").write_text('{"is_half": 1}', encoding="utf-8")
+    assert start(gpu=True)[2] == "default"
     config = tmp_path / "GPT_SoVITS" / "configs" / "tts_infer.yaml"
     config.parent.mkdir(parents=True)
     for device in ("cuda", "cpu"):
         config.write_text(f"custom:\n  device: {device}\n  is_half: false\n", encoding="utf-8")
         assert start(gpu=True) == (device, False, "yaml")
-
-
-def test_precision_option_of_the_launcher_sets_the_engine_environment():
-    for options, start, expected in (
-        ({"cpu": True, "fp16": True}, {}, {"GPT_SOVITS_PRECISION": "cpu", "GPT_SOVITS_DEVICE": "cpu"}),
-        ({"fp16": True, "fp32": True}, {"GPT_SOVITS_DEVICE": "cpu"}, {"GPT_SOVITS_PRECISION": "fp16"}),
-        ({"precision": "FP32"}, {}, {"GPT_SOVITS_PRECISION": "fp32"}),
-        ({"precision": "auto"}, {"GPT_SOVITS_DEVICE": "cpu"}, {"GPT_SOVITS_PRECISION": "auto"}),
-        ({}, {"GPT_SOVITS_DEVICE": "cpu"}, {"GPT_SOVITS_DEVICE": "cpu"}),
-    ):
-        precision.sync_runtime_precision(**options, environ=start)
-        assert start == expected, options

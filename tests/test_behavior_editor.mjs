@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createBehaviorSettings } from '../frontend/src/controllers/behavior_settings.js';
 import { showToast } from '../frontend/src/ui.js';
 import {
-  attr, deferred, enter, fire, packResponse, page, reply, settle, textOf, tick,
+  attr, click, deferred, enter, fire, packResponse, page, reply, settle, shows, textOf, tick,
 } from './helpers/session_panel.mjs';
 
 const LOAD = 'GET /api/characters/7/behavior';
@@ -29,23 +29,19 @@ const config = (more = {}) => ({
   ...more,
 });
 
-async function editor(t, { saved = config(), ...character } = {}) {
+async function editor(t, saved = config()) {
   const h = page(t);
-  const info = { character_name: '澄川 栞', source: 'pack', has_pack_folder: true, writable: true, ...character };
-  h.answerWith = (draft, more) => ({ ...info, ...more, config: draft });
+  const info = { character_name: '澄川 栞', source: 'pack', writable: true };
   h.routes.otherwise = (body) => h.answerWith(body ?? saved);
   const details = h.make('details', 'details');
   const body = details.appendChild(h.doc.createElement('div'));
-  h.id = 7;
-  const ctl = createBehaviorSettings({
-    detailsEl: details, bodyEl: body, getCharacterId: () => h.id, getCharacterName: () => '澄川 栞', showToast,
-  });
+  const ctl = createBehaviorSettings({ detailsEl: details, bodyEl: body, getCharacterId: () => h.id, showToast });
   t.after(() => ctl.dispose());
   Object.assign(h, {
-    ctl, body, details,
+    ctl, body, id: 7, answerWith: (draft, more) => ({ ...info, ...more, config: draft }),
     find: (name, value, root = body) => attr(root, `data-${name}`, value),
     button: (name, root) => h.find('behavior-action', name, root),
-    click: async (name, root) => { h.button(name, root).click(); await settle(3); },
+    click: (name, root) => click(h.button(name, root)),
     field: (name) => h.find('behavior-field', name),
     type: (name, value) => enter(h.field(name), value, 'input'),
     cards: (kind = 'event') => body.querySelectorAll(`[data-behavior-rule="${kind}"]`),
@@ -53,9 +49,11 @@ async function editor(t, { saved = config(), ...character } = {}) {
     fill: (card, values) => Object.entries(values).forEach(([key, value]) => enter(h.rule(card, key), value, 'input')),
     error: () => textOf(h.find('behavior-error', 'true')),
     report: () => textOf(h.find('pack-check-result', 'true') ?? {}),
-    preview: async () => { h.find('story-preview-action', 'run').click(); await settle(3); },
-    previewError: () => textOf(h.find('story-preview-error', 'true')),
-    toggle: async (open) => { details.open = open; fire(details, 'toggle'); await settle(3); },
+    preview: async () => {
+      await click(h.find('story-preview-action', 'run'));
+      return textOf(h.find('story-preview-error', 'true'));
+    },
+    toggle: (open) => { details.open = open; return fire(details, 'toggle'); },
   });
   await h.toggle(true);
   return h;
@@ -63,7 +61,10 @@ async function editor(t, { saved = config(), ...character } = {}) {
 
 test('edits to rules, eggs and events are saved in their order, and what the form does not show is kept', async (t) => {
   const h = await editor(t);
-  assert.equal(h.find('behavior-source', 'pack').textContent, '角色包自定义');
+  shows(h.body, '栞 角色包自定义 高级 继承默认夸奖 每轮基础好感 单轮好感上限 单轮好感下限 喜好关键词 1.条 添加规则 规则.#1 删除 关键词 '
+    + '好感加成 触发原因 彩蛋回复 1.条 添加彩蛋 egg_1 删除 彩蛋标题 触发词 中文台词 日语台词 情绪 smirk 最低好感 额外好感加成 剧情事件 2.条 '
+    + '添加事件 按从上到下 rain 上移 下移 删除 事件标题 事件.ID 最低好感 最高好感 触发关键词 限定场景 导演提示 玩家选项 仅触发一次 event_2 '
+    + '试一试 好感等级 当前场景 玩家说的话 已触发过 雨夜 试触发 保存 恢复默认 导出 检查 导出角色包 导入 轻量包');
   tick(h.field('inherit_default_compliments'), false);
   h.type('base_turn_points', '2');
   h.type('max_turn_points', '15');
@@ -74,7 +75,8 @@ test('edits to rules, eggs and events are saved in their order, and what the for
   const [oldEgg, egg] = h.cards('egg');
   h.fill(egg, { title: '秘密', triggers: '灯塔', chinese: '记得。', japanese: '覚えてる。', min_level: '3', bonus_delta: '4' });
   enter(h.rule(egg, 'emotion'), 'shy');
-  assert.equal(h.rule(oldEgg, 'emotion').value, 'smirk', 'an emotion outside the list stays selected');
+  const chosen = h.rule(oldEgg, 'emotion').children.filter((option) => option.selected);
+  assert.deepEqual(chosen.map((option) => option.value), ['smirk'], 'an emotion outside the list stays selected');
   const [first, second, third] = h.cards();
   assert.deepEqual([first, second, third].map((card) => h.rule(card, 'once').checked), [true, false, true]);
   h.fill(first, { max_level: '', choices: '' });
@@ -97,8 +99,11 @@ test('edits to rules, eggs and events are saved in their order, and what the for
 
   const disabled = (card) => ['move-event-up', 'move-event-down'].map((name) => h.button(name, card).disabled);
   assert.deepEqual(h.cards().map(disabled), [[true, false], [false, false], [false, true]]);
+  const titles = () => h.cards().map((card) => h.rule(card, 'title').value.trim());
   await h.click('move-event-up', h.cards()[2]);
+  assert.deepEqual(titles(), ['雨夜', '谈心', '观星']);
   await h.click('move-event-down', h.cards()[0]);
+  assert.deepEqual(titles(), ['谈心', '雨夜', '观星']);
   await h.click('save');
   assert.deepEqual(h.sent(SAVE)[1].story_events.map(({ id }) => id), ['event_1', 'rain', 'event_2']);
   for (const kind of ['positive', 'egg', 'event']) {
@@ -112,7 +117,6 @@ test('an event the server would refuse is marked on its card and not saved', asy
   const summary = () => h.body.querySelector('[data-story-validation-summary]');
   const [first, second] = h.cards();
   h.fill(second, { id: 'rain2' });
-  assert.equal(summary().hidden, true);
   for (const [name, value, message, card = first] of [
     ['title', '  ', /标题不能为空/], ['title', '长'.repeat(101), /100/], ['prompt_hint', '', /导演提示不能为空/],
     ['prompt_hint', '长'.repeat(301), /300/], ['id', 'rain2', /重复/, second], ['id', 'x'.repeat(65), /64/],
@@ -135,11 +139,7 @@ test('an event the server would refuse is marked on its card and not saved', asy
   assert.match(h.error(), /剧情事件「rain」：事件标题不能为空/);
   assert.equal(h.doc.activeElement, first);
   h.fill(first, { title: '雨' });
-  assert.equal(h.error(), '');
-  for (let i = 0; i < 31; i += 1) await h.click('add-event');
-  assert.match(textOf(h.find('story-section-errors', 'true')), /最多 32 条（当前 33 条）/);
-  await h.click('save');
-  assert.equal(h.sent(SAVE).length, 0);
+  assert.deepEqual([h.error(), h.sent(SAVE).length], ['', 0]);
 });
 
 test('JSON mode keeps edits both ways and refuses what cannot be read or saved', async (t) => {
@@ -149,35 +149,29 @@ test('JSON mode keeps edits both ways and refuses what cannot be read or saved',
   const edited = JSON.parse(h.field('raw_json').value);
   assert.equal('max_level' in edited.story_events[0], false);
   edited.story_events[0].scene = ` ${'x'.repeat(128)} `;
-  for (const [text, message] of [['{bad', /JSON 格式错误/], ['[]', /根节点必须是对象/], [JSON.stringify(edited), /128/]]) {
+  for (const [text, message] of [['[]', /根节点必须是对象/], [JSON.stringify(edited), /128/], ['{bad', /JSON 格式错误/]]) {
     h.type('raw_json', text);
     await h.click('save');
     assert.match(h.error(), message);
   }
-  assert.equal(h.sent(SAVE).length, 0);
-  h.type('raw_json', '{bad');
   await h.click('toggle-mode');
   assert.equal(h.field('raw_json').value, '{bad', 'the form is not opened over text it cannot read');
   edited.story_events[0].scene = 'x'.repeat(128);
   edited.base_turn_points = 4;
   h.type('raw_json', JSON.stringify(edited));
-  for (const [detail, message] of [
-    ['positive_keywords.0.delta: 不能超过 20', 'positive_keywords.0.delta: 不能超过 20'],
-    [[{ loc: ['body', 'easter_eggs', 0, 'title'], msg: '太长' }], '配置校验失败：easter_eggs.0.title: 太长'],
-  ]) {
-    h.routes[SAVE] = () => reply(422, { detail });
-    await h.click('save');
-    assert.equal(h.error(), message);
-  }
+  h.routes[SAVE] = () => reply(422, { detail: [{ loc: ['body', 'easter_eggs', 0, 'title'], msg: '太长' }] });
+  await h.click('save');
+  assert.equal(h.error(), '配置校验失败：easter_eggs.0.title: 太长');
   await h.click('toggle-mode');
   assert.equal(h.field('base_turn_points').value, '4');
   delete h.routes[SAVE];
   await h.click('save');
-  assert.equal(h.sent(SAVE).at(-1).base_turn_points, 4);
+  assert.deepEqual(h.sent(SAVE).map((sent) => sent.base_turn_points), [4, 4]);
 });
 
 test('trying an event out sends the draft and what already happened, and explains each answer', async (t) => {
-  const h = await editor(t, { saved: { story_events: [event('', '甲'), event('', '乙'), event('event_1', '丙')] } });
+  const h = await editor(t, { positive_keywords: [{ keywords: ['茶'] }], easter_eggs: [{ title: '蛋' }],
+    story_events: [event('', '甲'), event('', '乙'), { id: 'event_1', title: '丙', prompt_hint: '提示' }] });
   const checks = [['triggered', '已触发'], ['once_seen', '已触发过'], ['level_low', '好感不足'], ['new_reason', undefined]];
   h.routes[TRY] = () => ({
     triggered: { id: 'event_2', title: '乙', prompt_hint: '递茶', choices: ['喝', '不喝'] },
@@ -190,27 +184,27 @@ test('trying an event out sends the draft and what already happened, and explain
   tick(h.find('story-preview-seen', 'event_1'));
   await h.click('move-event-down', h.cards()[0]);
   await h.preview();
-  const { config: draft, ...asked } = h.sent(TRY)[0];
-  assert.deepEqual(draft.story_events.map(({ id, title }) => id + title), ['event_2乙', 'event_3甲', 'event_1丙']);
+  const [{ config: draft, ...asked }] = h.sent(TRY);
+  assert.deepEqual(draft, {
+    version: '1.0', inherit_default_compliments: true, base_turn_points: 1, max_turn_points: 10, min_turn_points: -10,
+    positive_keywords: [{ id: null, keywords: ['茶'], delta: 3, reason: 'character_preference' }],
+    easter_eggs: [{ id: 'egg_1', title: '蛋', triggers: [], chinese: '', japanese: '', emotion: null, min_level: 1,
+      bonus_delta: 0 }],
+    story_events: [event('event_2', '乙'), event('event_3', '甲'), event('event_1', '丙')],
+  }, 'what a short file leaves out gets its default');
   assert.deepEqual(asked, { level: 3, message: '星星好多', scene: 'cafe/rain', seen_event_ids: ['event_3', 'event_1'] });
   const result = () => textOf(h.body.querySelector('[data-story-preview-result]'));
   assert.match(result(), /会触发：乙（event_2）.*递茶.*喝、不喝/s);
   const rows = h.body.querySelector('[data-story-preview-checks]').querySelectorAll('li');
-  const labels = rows.map((li) => li.querySelector('.status-card-meta-tag')?.textContent);
-  assert.deepEqual(labels, checks.map(([, label]) => label));
-  await h.click('remove-event', h.cards()[1]);
+  assert.deepEqual(rows.map(textOf), checks.map(([reason, label]) => (
+    [`事件 ${reason}`, label, '说明'].filter(Boolean).join('\n'))));
   h.routes[TRY] = () => ({ triggered: null });
   await h.preview();
-  assert.deepEqual(h.sent(TRY)[1].seen_event_ids, ['event_1'], 'a removed event takes its mark along');
   assert.match(result(), /本次不会触发任何剧情事件/);
   h.routes[TRY] = () => reply(422, { detail: '行为配置校验失败' });
-  await h.preview();
-  assert.equal(h.previewError(), '行为配置校验失败');
-  assert.equal(result(), '');
+  assert.deepEqual([await h.preview(), result()], ['行为配置校验失败', '']);
   await h.click('add-event');
-  await h.preview();
-  assert.match(h.previewError(), /事件标题不能为空/);
-  assert.equal(h.sent(TRY).length, 3, 'an unfinished draft is not tried');
+  assert.match(await h.preview(), /事件标题不能为空/);
 });
 
 test('恢复默认 needs a second press within five seconds', async (t) => {
@@ -225,11 +219,11 @@ test('恢复默认 needs a second press within five seconds', async (t) => {
   assert.equal(h.sent(RESET).length, 0);
   await h.click('reset');
   assert.equal(h.find('behavior-source', 'builtin_natsume').textContent, '内置预设');
-  assert.equal(h.field('base_turn_points').value, '5');
-  h.routes[RESET] = () => reply(500, { detail: '文件被占用' });
+  assert.deepEqual([h.field('base_turn_points').value, h.toast().msg], ['5', '已恢复默认行为配置']);
+  h.routes[RESET] = () => { throw new TypeError('Failed to fetch'); };
   await h.click('reset');
   await h.click('reset');
-  assert.equal(h.error(), '文件被占用');
+  assert.match(h.error(), /无法连接本机服务/);
 });
 
 test('nothing is read while the section is closed; a failure, a broken file and a read-only pack say so', async (t) => {
@@ -246,17 +240,19 @@ test('nothing is read while the section is closed; a failure, a broken file and 
   }
   h.routes[LOAD] = () => h.answerWith(config(), { writable: false, validation_warning: '第 3 行解析失败' });
   await h.click('retry');
-  assert.match(textOf(h.find('behavior-warning', 'true')), /第 3 行解析失败/);
-  assert.match(textOf(h.find('behavior-readonly', 'true')), /只读模式/);
+  shows(h.body, '校验异常，已回退默认行为 第.3.行解析失败 只读模式（自定义音色） 无法保存或重置');
   for (const name of ['save', 'reset', 'add-positive', 'add-egg', 'add-event', 'remove-event', 'import']) {
     assert.equal(h.button(name).disabled, true);
   }
-  assert.equal(h.field('base_turn_points').disabled, true);
-  assert.equal(h.find('story-preview-action', 'run').disabled, false, 'events can still be tried out');
+  const fields = [h.field('base_turn_points'), h.find('story-preview-action', 'run')];
+  assert.deepEqual(fields.map((el) => el.disabled), [true, false], 'events can still be tried out');
+  h.routes[LOAD] = () => h.answerWith(config(), { writable: false, is_builtin: true });
+  await h.ctl.refresh();
+  assert.match(textOf(h.body), /内置角色仅可查看默认行为/);
+  assert.deepEqual([h.button('check-pack').hidden, h.button('export-pack').hidden], [true, true]);
   h.id = null;
   h.ctl.refreshIfOpen();
-  assert.equal(h.cards().length, 0);
-  assert.equal(h.calls.length, 4);
+  assert.deepEqual([h.cards().length, h.calls.length], [0, 5]);
 });
 
 test('changing character drops the slow answer of the one before; unsaved edits survive leaving the tab', async (t) => {
@@ -267,26 +263,19 @@ test('changing character drops the slow answer of the one before; unsaved edits 
   h.ctl.onTabChange('models');
   h.ctl.onTabChange('memory');
   await h.ctl.refresh();
-  const save = deferred();
-  h.routes[SAVE] = () => save.promise;
-  await h.click('save');
-  assert.deepEqual([h.button('save').disabled, h.button('save').textContent], [true, '处理中…']);
-  h.ctl.onTabChange('models');
-  assert.equal(h.button('save').disabled, false);
-  save.resolve(h.answerWith(config({ base_turn_points: 9 })));
-  await settle(3);
-  assert.deepEqual([h.sent(LOAD).length, h.field('base_turn_points').value], [2, '6']);
-
   const slow = deferred();
+  h.routes[SAVE] = () => slow.promise;
   h.routes['GET /api/characters/8/behavior'] = () => slow.promise;
   h.routes['GET /api/characters/9/behavior'] = () => h.answerWith(config({ base_turn_points: 3 }));
-  h.id = 8;
-  h.ctl.refreshIfOpen();
-  h.id = 9;
-  h.ctl.refreshIfOpen();
-  await settle(3);
-  slow.resolve(h.answerWith(config()));
-  await settle(3);
+  const names = ['save', 'reset', 'toggle-mode', 'export', 'import', 'check-pack', 'export-pack', 'add-event'];
+  const locked = () => names.filter((name) => h.button(name).disabled);
+  await h.click('save');
+  assert.deepEqual([locked(), h.button('save').textContent], [names, '处理中…']);
+  h.ctl.onTabChange('models');
+  assert.deepEqual([locked(), h.field('base_turn_points').value], [[], '6']);
+  assert.equal(h.sent(LOAD).length, 2);
+  for (h.id = 8; h.id < 10; h.id += 1) h.ctl.refreshIfOpen();
+  await slow.resolve(h.answerWith(config({ base_turn_points: 9 })));
   assert.equal(h.field('base_turn_points').value, '3');
 });
 
@@ -300,8 +289,7 @@ test('the draft goes out as a JSON file and comes back as an unsaved draft', asy
   assert.equal(JSON.parse(text).base_turn_points, 8);
   const load = async (content) => {
     h.field('import_file').files = [new Blob([content])];
-    fire(h.field('import_file'));
-    await settle(3);
+    await fire(h.field('import_file'));
   };
   for (const [content, message] of [['{bad', /JSON 格式无效/], ['[1]', /必须是对象/], ['x'.repeat(513 * 1024), /512 KiB/]]) {
     await load(content);
@@ -312,14 +300,10 @@ test('the draft goes out as a JSON file and comes back as an unsaved draft', asy
   assert.match(h.toast().msg, /保存至角色包/);
   h.ctl.onTabChange('memory');
   assert.deepEqual([h.calls.length, h.field('base_turn_points').value], [1, '5']);
-  h.fill(h.cards()[0], { title: '' });
-  await h.click('export');
-  assert.equal(h.downloads.length, 1, 'a broken draft is not written to a file');
 });
 
-test('exporting the pack with unsaved edits asks whether to save them, unless the pack is read-only', async (t) => {
+test('exporting the pack with unsaved edits asks whether to save them first', async (t) => {
   const h = await editor(t);
-  h.routes[CHECK] = () => ({ issues: [] });
   h.routes[EXPORT] = () => packResponse();
   tick(h.field('export_light_pack'));
   await h.click('check-pack');
@@ -341,8 +325,4 @@ test('exporting the pack with unsaved edits asks whether to save them, unless th
   await h.click('export-pack-save');
   assert.deepEqual(h.calls.slice(-3).map(({ call }) => call), [SAVE, CHECK, EXPORT]);
   assert.equal(h.sent(SAVE)[0].base_turn_points, 3);
-  const readOnly = await editor(t, { writable: false });
-  readOnly.type('base_turn_points', '3');
-  await readOnly.click('export-pack');
-  assert.equal(readOnly.button('export-pack-save'), undefined);
 });

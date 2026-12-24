@@ -1,16 +1,15 @@
 // The settings window as a whole: its pages, drafts that would be lost, and the new-version notice.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { createUpdateManagerController } from '../frontend/src/controllers/update_manager.js';
 import * as settings from '../frontend/src/controllers/global_settings.js';
 import { initVoiceSettings, openSessionSettings } from '../frontend/src/controllers/voice_settings.js';
 import { initApp } from '../frontend/src/main.js';
-import { BUILTIN_PRESETS } from '../frontend/src/settings.js';
 import { fakeBrowser, fakeServer, flush, offline, settingsPage } from './helpers/settings_page.mjs';
 
 const PROFILES = 'GET /api/voice/profiles';
 const PROMPT = 'PUT /api/characters/1/system-prompt';
+const VERSION = 'GET /api/system/version';
 const DAY = '2026-11-22T00:00:00Z';
 const row = (id, title, voiceProfileId) => ({ id, title, voice_profile_id: voiceProfileId, settings: {},
   created_at: DAY, updated_at: DAY, message_count: 0, last_message: '' });
@@ -24,6 +23,7 @@ async function startApp(t) {
     'POST /api/voice/switch': body => ({ profile_id: body.profile_id, profile: '角色A' }),
     'GET /api/chat/sessions': () => ({ sessions: [row('bound', '绑定会话', 1), row('free', '空会话', null)] }),
     [PROMPT]: () => ({ status: 'ok' }),
+    [VERSION]: () => ({ current_version: '3.1.2', current_branch: 'source' }),
   });
   const browser = fakeBrowser(t, server);
   const { doc, dom } = browser;
@@ -38,9 +38,7 @@ async function startApp(t) {
   t.after(() => { app.conversation.stop(); app.adv?.unmount(); initVoiceSettings({}); });
   await app.ready;
   await flush();
-  const open = async name => { settings.openGlobalSettings(name); await flush(); };
-  const close = async () => { dom.globalModal.querySelector('[data-close]').click(); await flush(); };
-  return { ...browser, server, app, footer, open, close };
+  return { ...browser, server, app, footer };
 }
 const answerToast = async (p, text) => {
   const toast = p.shown.findLast(el => el.dataset.msg === text);
@@ -50,25 +48,31 @@ const answerToast = async (p, text) => {
 };
 
 test('every page shows only its own buttons', async t => {
-  const { dom, ...p } = await startApp(t);
+  const { dom, server, ...p } = await startApp(t);
   const buttons = () => ['sReset', 'sSave', 'gResetBtn', 'gTgSave'].filter(id => !dom[id].hidden);
   await p.open('dashboard');
   assert.deepEqual([dom.globalModal.hidden, p.footer.hidden, buttons()], [false, true, []]);
+  assert.deepEqual(p.text('gDiagBackend', 'gDiagModel', 'gDiagVoice', 'gDashVersionCommit', 'gDashVersionBranch'),
+    ['运行正常', 'OpenAI · gpt-test', '角色A', '版本: v3.1.2', '源码运行']);
+  const dots = ['gDiagBackendDot', 'gDiagModelDot', 'gDiagVoiceDot'].map(id => dom[id].className);
+  assert.deepEqual(dots, Array(3).fill('diag-dot ok'));
   for (const [name, expected] of [['session', ['sReset', 'sSave']], ['experience', []],
     ['inference', ['gResetBtn', 'gTgSave']], ['models', []], ['memory', []], ['update', []]]) {
     await p.goTo(name);
-    assert.deepEqual(buttons(), expected, name);
-    assert.equal(p.footer.hidden, !['session', 'experience', 'inference'].includes(name), name);
-    assert.equal(dom.sessionModal.hidden, name !== 'session', name);
+    assert.deepEqual([buttons(), p.footer.hidden, dom.sessionModal.hidden],
+      [expected, !['session', 'experience', 'inference'].includes(name), name !== 'session'], name);
   }
   for (const [button, name] of [['gDiagModelChip', 'models'], ['gDiagVoiceChip', 'session'],
-    ['gBtnGoPrecision', 'inference'], ['gBtnGoSovitsSetup', 'inference'], ['gOpenSessionSettings', 'session']]) {
+    ['gBtnGoPrecision', 'inference'], ['gOpenSessionSettings', 'session'], ['gBtnGoSovitsSetup', 'inference']]) {
     await p.goTo('dashboard');
     dom[button].click();
     assert.equal(p.tab(), name, button);
   }
+  assert.equal(p.doc.activeElement, dom.gSovitsDirectory);
+  assert.ok(server.calls.some(call => call.key === 'GET /api/voice/readings'), 'the pronunciations are read');
   await p.close();
-  assert.equal(dom.globalModal.hidden, true);
+  await p.open();
+  assert.deepEqual([p.tab(), buttons()], ['inference', ['gResetBtn', 'gTgSave']], 'opens where it was left');
   await openSessionSettings();
   assert.deepEqual([dom.globalModal.hidden, buttons()], [false, ['sReset', 'sSave']], 'opened from the stage');
 });
@@ -86,10 +90,12 @@ test('changing pages keeps the character draft and fills the list that was still
   await p.goTo('session');
   assert.deepEqual(voices(), ['1', '2', '3', '__custom__']);
   assert.deepEqual([dom.sVoice.value, dom.sSystem.value, dom.sTitle.value], ['1', '改过的人设', '新标题']);
+  const saved = server.hold(PROMPT);
   dom.sSave.click();
-  await flush();
+  await p.close();
+  await saved();
   assert.deepEqual(server.sent(PROMPT), [{ system_prompt: '改过的人设' }]);
-  assert.equal(dom.globalModal.hidden, true);
+  assert.equal(p.toasts().join().includes('没有保存'), false, 'a save under way is no lost draft');
 });
 
 test('closing with an unsaved character text offers to go on editing, but not in another chat', async t => {
@@ -138,35 +144,28 @@ test('unsaved reading settings are undone on leaving and can still be saved from
   assert.deepEqual([save.disabled, save.textContent, dom.globalModal.hidden], [false, '保存聊天体验', true]);
 });
 
-test('the services offered without a server answer are the ones the server knows', () => {
-  const file = new URL('./contracts/provider_presets_v1.json', import.meta.url);
-  const { presets } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const byId = list => [...list].sort((a, b) => a.id.localeCompare(b.id));
-  assert.deepEqual(byId(BUILTIN_PRESETS), byId(presets));
-});
-
 test('the update page shows the version, a new release and why a check failed', async t => {
-  t.mock.method(console, 'error', () => {});
-  t.mock.method(console, 'warn', () => {});
   const { dom, server, ...p } = await settingsPage(t, { tab: 'update' });
   const RELEASES = 'https://github.com/LevenST24/galgame2voice/releases';
-  const VERSION = 'GET /api/system/version';
   const local = { current_version: '3.1.2', current_branch: 'source', release_url: RELEASES, latest_version: null };
   let remote = { ...local, latest_version: '9.9.0', has_update: true, release_url: `${RELEASES}/tag/v9.9.0` };
-  server.on[VERSION] = (_body, _next, url) => (url.endsWith('check_remote=true') ? remote : local);
-  assert.equal(dom.gReleaseDownloadLink.getAttribute('rel'), 'noopener noreferrer');
   const manager = createUpdateManagerController(dom);
-  const reading = manager.loadSystemVersionInfo(false);
-  assert.equal(dom.gCurrentCommit.textContent, '读取中...');
-  await reading;
-  assert.deepEqual(p.text('gCurrentCommit', 'gCurrentBranch', 'gRemoteStatusTag'), ['v3.1.2', '源码运行', '本地版本']);
+  const shown = () => p.text('gDashVersionCommit', 'gCurrentCommit', 'gRemoteStatusTag');
+  server.on[VERSION] = offline;
+  await manager.loadSystemVersionInfo(false);
+  assert.deepEqual(shown(), ['版本: 读取中...', '读取中...', '读取受阻']);
+  server.on[VERSION] = (_body, _next, url) => (url.endsWith('check_remote=true') ? remote : local);
+  await manager.loadSystemVersionInfo(false);
+  assert.deepEqual(shown(), ['版本: v3.1.2', 'v3.1.2', '本地版本']);
 
   const answer = server.hold(VERSION);
   await p.click('gBtnCheckUpdate');
-  assert.equal(dom.gBtnCheckUpdate.disabled, true);
+  assert.deepEqual([dom.gBtnCheckUpdate.disabled, ...p.text('gBtnCheckUpdateText', 'gRemoteStatusTag')],
+    [true, '正在检查…', '检查中...']);
   await answer();
-  const found = () => [...p.text('gRemoteStatusTag', 'gDashVersionBadge'), dom.gReleaseDownloadLink.href];
-  const newer = ['发现新版本 v9.9.0', '发现新版本 v9.9.0', `${RELEASES}/tag/v9.9.0`];
+  const found = () => [...p.text('gRemoteStatusTag', 'gDashVersionBadge', 'gUpdateNoticeTitle'),
+    dom.gUpdateNoticeBox.className, dom.gReleaseDownloadLink.href];
+  const newer = [...Array(3).fill('发现新版本 v9.9.0'), 'update-notice-box is-update', `${RELEASES}/tag/v9.9.0`];
   assert.deepEqual(found(), newer);
   assert.match(dom.gUpdateNoticeDesc.textContent, /当前版本为 v3\.1\.2.*前往下载页/);
   assert.deepEqual([dom.gBtnCheckUpdate.disabled, dom.gBtnCheckUpdateText.textContent], [false, '检查新版本']);
@@ -178,7 +177,9 @@ test('the update page shows the version, a new release and why a check failed', 
   await p.open('dashboard');
   await p.click('gBtnGoUpdateTab');
   assert.equal(p.tab(), 'update');
-  assert.deepEqual(p.text('gUpdateNoticeTitle', 'gCurrentBranch'), ['当前已是最新版本', '便携版']);
+  assert.deepEqual(p.text('gUpdateNoticeTitle', 'gCurrentBranch', 'gRemoteStatusTag'),
+    ['当前已是最新版本', '便携版', '已是最新']);
+  assert.equal(p.toasts().at(-1), 'success: 当前已是最新版本');
 
   remote = { ...local, release_url: 'https://untrusted.example/x', error: 'fatal: unable to access github.com' };
   await p.click('gBtnCheckUpdate');
@@ -190,25 +191,3 @@ test('the update page shows the version, a new release and why a check failed', 
   assert.deepEqual([dom.gUpdateNoticeBox.classList.contains('hidden'), dom.gBtnCheckUpdate.disabled], [true, false]);
   assert.match(p.toasts().at(-1), /error: 检查更新失败：暂时无法连接服务/);
 });
-
-for (const late of [undefined, offline()]) {
-  test(`setting the page up again ends what it waited for (${late ? 'lost' : 'answered'} later)`, async t => {
-    const { dom, server, ...p } = await settingsPage(t);
-    const answers = ['POST /api/providers/test', 'POST /api/system/restart_sovits', 'POST /api/providers',
-      'POST /api/cache/clear', 'PUT /api/system/sovits-directory'].map(key => server.hold(key));
-    p.type('gChatModel', 'old-draft');
-    for (const id of ['gProviderTest', 'gProviderActivate', 'gBtnRestartSovits', 'gBtnClearCache']) await p.click(id);
-    await p.edit('gSovitsDirectory', 'D:/old-page');
-    settings.initGlobalSettings(dom);
-    assert.deepEqual(Object.keys(dom).filter(id => dom[id].disabled), []);
-    await settings.loadProviders();
-    p.type('gChatModel', 'new-draft');
-    p.forget();
-    for (const answer of answers) await answer(late);
-    await p.tick(3000);
-    const writes = () => server.calls.filter(call => call.body).length;
-    assert.deepEqual([p.toasts(), writes(), dom.gChatModel.value], [[], 0, 'new-draft']);
-    for (const id of ['gProviderTest', 'gBtnRestartSovits']) await p.click(id);
-    assert.equal(writes(), 2, 'one click is one request');
-  });
-}

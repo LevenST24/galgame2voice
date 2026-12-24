@@ -1,6 +1,7 @@
 // A fake page and server for the character screens, and the whole「角色与会话」panel on top of them.
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Element, fakeDocument } from './adv_dom.mjs';
+import { fakeDocument } from './adv_dom.mjs';
 import { state, loadState, DEFAULT_SESSION_SETTINGS } from '../../frontend/src/store.js';
 import * as voice from '../../frontend/src/controllers/voice_settings.js';
 
@@ -11,23 +12,32 @@ export const all = (el) => [el, ...(el.children || []).flatMap(all)];
 /** The text a player can see: hidden parts are left out. */
 export const textOf = (el) => (el.hidden || el.classList?.contains('hidden') ? ''
   : [el.textContent || '', ...(el.children || []).map(textOf)].filter(Boolean).join('\n'));
+/** Checks that the player sees these words, in this order. */
+export const shows = (el, words) => assert.match(textOf(el), new RegExp(words.replaceAll(' ', '.*'), 's'));
 export const attr = (root, name, value) => all(root).find((el) => el.getAttribute?.(name) === value);
-export const fire = (el, type = 'change', event = {}) => { el.dispatchEvent({ type, target: el, ...event }); };
-export const enter = (el, value, type = 'change') => { el.value = value; fire(el, type); };
-export const tick = (box, checked = true) => { box.checked = checked; fire(box); };
 
+// What the player does; await it to let the page react.
+export const click = (el) => { el.click(); return settle(); };
+export const fire = (el, type = 'change', event = {}) => {
+  el.dispatchEvent({ type, target: el, ...event });
+  return settle();
+};
+export const enter = (el, value, type = 'change') => { el.value = value; return fire(el, type); };
+export const tick = (box, checked = true) => { box.checked = checked; return fire(box); };
+
+/** An answer that comes when the test says so; await `resolve` to let the page react. */
 export function deferred() {
-  const out = {};
-  out.promise = new Promise((resolve, reject) => Object.assign(out, { resolve, reject }));
-  return out;
+  let answer;
+  const promise = new Promise((resolve) => { answer = resolve; });
+  return { promise, resolve: (value) => { answer(value); return settle(); } };
 }
 
 /** An answer other than 200, for a route of page(). */
 export const reply = (status, data) => ({ replyStatus: status, data });
 /** The answer that carries a character pack. */
-export const packResponse = (disposition = `attachment; filename*=UTF-8''${encodeURIComponent('琉璃.zip')}`) => ({
-  ok: true, blob: async () => new Blob(['PK']), headers: new Headers({ 'content-disposition': disposition }),
-});
+export const packResponse = () => ({ ok: true, blob: async () => new Blob(['PK']), headers: new Headers({
+  'content-disposition': `attachment; filename="pack.zip"; filename*=UTF-8''${encodeURIComponent('琉璃.zip')}`,
+}) });
 
 /** Puts globals in place for one test and restores them after it. */
 export function withGlobals(t, values) {
@@ -55,10 +65,8 @@ export function page(t, routes = {}) {
     if (tag === 'audio') h.audio = Object.assign(el, { play() { el.playing = el.src; }, pause() { el.playing = ''; } });
     return el;
   };
-  const { createObjectURL, revokeObjectURL } = URL;
-  URL.createObjectURL = (blob) => `blob:${blobs.push(blob)}`;
-  URL.revokeObjectURL = () => {};
-  t.after(() => Object.assign(URL, { createObjectURL, revokeObjectURL }));
+  t.mock.method(URL, 'createObjectURL', (blob) => `blob:${blobs.push(blob)}`);
+  t.mock.method(URL, 'revokeObjectURL', () => {});
   withGlobals(t, {
     document: doc,
     window: { confirm: (question) => h.answer(h.asked.push(question)), sessionStorage: { getItem: () => 'token-123' } },
@@ -79,22 +87,18 @@ export function page(t, routes = {}) {
   return h;
 }
 
-// A <select> only takes a value it has an option for, and picks its first option by itself.
+// Like a browser: a <select> only takes a value it has an option for, and shows its first option by itself.
 function asSelect(el) {
-  let value = '';
-  const known = (next) => el.children.map((option) => String(option.value)).find((option) => option === String(next));
-  Object.defineProperty(el, 'value', { get: () => value, set: (next) => { value = known(next) ?? ''; } });
-  Object.defineProperty(el, 'innerHTML', { set(html) {
-    el.replaceChildren();
-    value = '';
-    for (const [, option] of html.matchAll(/<option value="([^"]*)"/g)) {
-      el.appendChild(Object.assign(el.ownerDocument.createElement('option'), { value: option }));
-    }
+  let picked = null;
+  Object.defineProperty(el, 'value', {
+    get: () => String((picked === null ? el.children[0] : picked)?.value ?? ''),
+    set: (next) => { picked = el.children.find((option) => String(option.value) === String(next)); },
+  });
+  Object.defineProperty(el, 'innerHTML', { set(options) {
+    picked = null;
+    el.replaceChildren(...[...options.matchAll(/<option value="([^"]*)"/g)].map(([, value]) => (
+      Object.assign(el.ownerDocument.createElement('option'), { value }))));
   } });
-  el.appendChild = (child) => {
-    Element.prototype.appendChild.call(el, child);
-    if (el.children.length === 1) value = String(child.value);
-  };
   return el;
 }
 
@@ -128,19 +132,19 @@ export function panel(t, options = {}) {
     await voice.fetchVoiceProfiles();
   });
   const h = page(t, routes);
-  Object.assign(h, { voice, voices, active, closed: 0, redraws: 0, reloaded: [] });
+  Object.assign(h, { voice, voices, active, closed: 0, cancelled: 0, reloaded: [] });
   h.routes.otherwise = (_body, call) => (call !== 'GET /api/voice/profiles' ? {}
     : { profiles: h.voices, active_profile_id: h.active, catalog_warning: h.warning });
   const dom = h.dom = elements(h);
   dom.close = dom.sessionModal.appendChild(h.doc.createElement('button'));
   dom.close.setAttribute('data-close', '');
   loadState();
-  const chat = (title, voiceProfileId, more) => ({
+  const newChat = (title, voiceProfileId, more) => ({
     id: `${title}-${Math.random()}`, title, messages: [], updatedAt: 1000,
     settings: { ...DEFAULT_SESSION_SETTINGS, voiceProfileId, ...more },
   });
-  h.session = chat('这个会话', bound, settings);
-  h.other = chat('另一个会话', null);
+  h.session = newChat('这个会话', bound, settings);
+  h.other = newChat('另一个会话', null);
   state.sessions = [h.session, h.other];
   state.activeId = h.session.id;
 
@@ -148,18 +152,20 @@ export function panel(t, options = {}) {
   voice.initVoiceSettings(dom, {
     openModal: (modal) => { modal.hidden = false; modal.classList.remove('hidden'); },
     closeModal: () => { h.closed += 1; },
-    renderHeader: () => { h.redraws += 1; },
+    renderHeader: () => { h.header = state.sessions.find((session) => session.id === state.activeId)?.title; },
     renderSidebar: () => { h.sidebar = state.sessions.map((session) => session.title); },
     onCharactersChanged: (ids) => h.reloaded.push(ids),
+    invalidateSessionSync: () => { h.cancelled += 1; }, // An answer still on its way must not undo a choice.
     ...callbacks,
   });
   h.open = async () => { await voice.openSessionSettings(); await settle(); };
-  h.pick = async (value) => { enter(dom.sVoice, String(value)); await settle(); };
-  h.press = async (id) => { dom[id].click(); await settle(); };
+  h.pick = (value) => enter(dom.sVoice, String(value));
+  h.press = (id) => click(dom[id]);
   h.save = async (values = {}) => {
     for (const [id, value] of Object.entries(values)) dom[id].value = value;
     await h.press('sSave');
   };
+  h.kept = () => JSON.parse(h.stored.get('gal2voice.chat.v1')).sessions.map((chat) => chat.settings.voiceProfileId);
   h.options = (id = 'sVoice') => dom[id].children.map((option) => option.textContent);
   return h;
 }

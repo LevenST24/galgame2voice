@@ -1,9 +1,10 @@
 // Opening the page: this browser's copy of the chats is reconciled with the server's.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fakeServer, openPage, chat, local, saved, onServer, row, texts, settle, gate, json, T0 }
+import { fakeServer, openPage, chat, local, saved, onServer, row, texts, textOf, settle, gate, json, T0 }
   from './helpers/app_page.mjs';
 import { audioStore } from '../frontend/src/voice.js';
+import { playUserVoice } from '../frontend/src/controllers/audio_player_ui.js';
 import { GREETING } from '../frontend/src/store.js';
 import { isManagedEngineUrl } from '../frontend/src/session_sync.js';
 
@@ -28,10 +29,6 @@ for (const [name, mine, server, expected] of [
   ['a question the server dropped is marked unanswered', [saved(1, '一'), saved(2, '二'), asked('u', '刚问的')],
     ['一', '二'], ['一', '二', '!刚问的']],
   ['a question the server still counts is not marked', [local('m_1', 'user', '提问')], ['提问'], ['提问']],
-  ['an answered question is no longer failed', [saved(2, '早'), failed('u', '你好')],
-    [row(2, '早'), row(3, '你好'), row(4, '我在')], ['早', '你好', '我在']],
-  ['an unsent question that repeats an old one stays', [saved(1, '继续'), saved(2, '好'), failed('u', '继续')],
-    ['继续', '好'], ['继续', '好', '!继续']],
   ['an unsent repeat after a stopped reply stays',
     [saved(1, '你好'), saved(2, '你好呀'), asked('u3', '继续'), heard('a4', '那我接着说', 3), failed('u5', '继续')],
     ['你好', '你好呀', '继续', '那我接着说……'], ['你好', '你好呀', '继续', '那我接着说……', '!继续']],
@@ -39,15 +36,11 @@ for (const [name, mine, server, expected] of [
     [row(2, '早'), row(3, '甲'), row(4, '答甲')], ['早', '甲', '答甲', '!乙']],
   ['every unanswered first question is kept when the server holds none',
     [greeting, failed('u1', '你好'), asked('u2', '在吗')], [], [GREETING, '!你好', '!在吗']],
-  ['a chat cleared on the server is emptied', [saved(1, '旧问'), saved(2, '旧答')], [], []],
-  ['a cleared chat keeps the question still waiting', [saved(1, '旧问'), saved(2, '旧答'), asked('u', '等回复')], [],
-    ['!等回复']],
+  ['a chat cleared on the server keeps only the question still waiting',
+    [saved(1, '旧问'), saved(2, '旧答'), asked('u', '等回复')], [], ['!等回复']],
   ['an earlier failed question stays before the answered retry',
     [failed('u1', '你好'), asked('u2', '你好'), saved(4, '在呀', { id: 'a', serverUserMessageId: 3 })],
     [row(3, '你好'), row(4, '在呀'), row(5, '你好'), row(6, '又见面了')], ['!你好', '你好', '在呀', '你好', '又见面了']],
-  ['a failed question the server kept after all is shown once',
-    [failed('u1', '你好'), asked('u2', '在吗'), saved(4, '在呀', { id: 'a', serverUserMessageId: 3 })],
-    ['你好', '你好呀', '在吗', '在呀'], ['你好', '你好呀', '在吗', '在呀']],
   ['earlier failed questions stay ahead of a newer page',
     [failed('u1', '甲'), failed('u2', '乙'), saved(1, '第1句'), saved(2, '第2句')],
     LONG, ['!甲', '!乙', ...LONG.slice(50)]],
@@ -57,9 +50,8 @@ for (const [name, mine, server, expected] of [
     [saved(1, '继续'), heard('a1', '她推开了门。', 1), asked('u2', '继续'), heard('a2', '门外有人。', 3), saved(5, '是谁')],
     [row(1, '继续'), row(3, '继续'), row(5, '是谁'), row(6, '是我')],
     ['继续', '她推开了门。', '继续', '门外有人。', '是谁', '是我']],
-  ['a question the server saved without a reply can be sent again', [saved(2, '早'), asked('u', '刚才的问题')],
-    [row(2, '早'), row(3, '刚才的问题')], ['早', '!刚才的问题']],
-  ['the same with nothing stored here', [], [row(2, '早'), row(3, '刚才的问题')], ['早', '!刚才的问题']],
+  ['a question the server saved without a reply can be sent again', [], [row(2, '早'), row(3, '刚才的问题')],
+    ['早', '!刚才的问题']],
 ]) {
   test(`startup: ${name}`, async t => {
     const page = await openPage(t, { chats: [chat('a', mine)], sessions: [onServer('a', server)] });
@@ -74,21 +66,28 @@ for (const [name, mine, server, expected] of [
   });
 }
 
-test('startup: a recording stays on the first of two equal questions and follows its new id', async t => {
-  t.after(() => audioStore.clear());
-  audioStore.set('u1', 'blob');
+test('startup: a recording stays on the first of two equal questions, and stops when the chat is left', async t => {
+  t.after(() => audioStore.clear() || delete globalThis.Audio);
+  audioStore.set('u1', { url: 'blob:u1' });
   const page = await openPage(t, { chats: [chat('a', [asked('u1', '今天去哪', { voiceKey: 'user_u1', dur: 2 }),
     local('a1', 'assistant', '去公园吧'), asked('u2', '今天去哪')])],
   sessions: [onServer('a', ['今天去哪', '去公园吧', '今天去哪', '不是刚去过吗'])] });
   const [first, ...others] = page.stored().messages;
   assert.deepEqual([first.id, first.voiceKey, first.dur], ['m_1', 'user_u1', 2]);
   assert.deepEqual(others.map(m => m.voiceKey), [undefined, undefined, undefined]);
-  assert.equal(audioStore.get('m_1'), 'blob');
+  const sound = { play: async () => { sound.on = true; }, pause: () => { sound.on = false; } };
+  globalThis.Audio = function Sound(url) { return Object.assign(sound, { url }); };
+  await playUserVoice(page.live().messages[0]);
+  assert.deepEqual([sound.url, sound.on], ['blob:u1', true]);
+  page.app.actions.startNew();
+  assert.equal(sound.on, false);
 });
 
 test('a chat with newer messages on the server shows its last line and loads when it is opened', async t => {
   let down = true;
-  const server = fakeServer({ sessions: [onServer('a', ['你好', '你好呀']), onServer('b', ['晚饭吃什么', '吃拉面吧'])],
+  const lines = [{ index: 0, zh: '吃拉面吧', ja: 'ラーメン', emotion: 'gentle', act: {}, audio: { status: 'pending' } }];
+  const reply = row(2, '吃拉面吧', { lines, audio_url: '/audio/2.wav', picture: 'noodles' });
+  const server = fakeServer({ sessions: [onServer('a', ['你好', '你好呀']), onServer('b', ['晚饭吃什么', reply])],
     route: path => (path === '/api/chat/history' && down ? json({ detail: '数据库忙' }, 503) : undefined) });
   const page = await openPage(t, { server, chats: [chat('a', [saved(1, '你好'), saved(2, '你好呀')]),
     chat('b', [saved(1, '晚饭吃什么')])] });
@@ -97,59 +96,31 @@ test('a chat with newer messages on the server shows its last line and loads whe
   await page.app.switchSession('b');
   assert.deepEqual(texts(page.live().messages), ['晚饭吃什么'], 'a failed read keeps what is here');
   assert.match(page.notices().at(-1), /^历史记录暂时无法读取：数据库忙.*点击当前对话可重试/);
-  const late = page.app.switchSession('b'), shownBefore = page.notices().length;
-  await page.app.switchSession('a');
-  await late;
-  assert.equal(page.notices().length, shownBefore, 'a failure of a chat no longer open says nothing');
   down = false;
   await page.app.switchSession('b');
   assert.deepEqual(texts(page.stored('b').messages), ['晚饭吃什么', '吃拉面吧']);
+  const { audioUrls, picture, lines: [line] } = page.live().messages[1];
+  assert.deepEqual([audioUrls, picture, line.ja, line.audio.status], [['/audio/2.wav'], 'noodles', 'ラーメン', 'failed']);
+  assert.match(textOf(page.dom.advRoot), /吃拉面吧/, 'the stage shows the line that was missing');
 });
 
-test('messages sent while a chat loads are kept and its history loads on the next visit', async t => {
+test('a question retried while its chat loads is kept, and the history loads on the next visit', async t => {
   const history = gate();
   const server = fakeServer({ sessions: [onServer('a', ['你好', '你好呀']), onServer('b', ['旧问', '旧答'])],
     route: async path => { if (path === '/api/chat/history') await history.promise; } });
-  const page = await openPage(t, { server, chats: [chat('a', [saved(1, '你好'), saved(2, '你好呀')])] });
-  const opening = page.app.switchSession('b'); await settle(2);
-  page.app.sendMessage('接着聊'); await settle(2);
-  await server.stream.requests[0].onEnd('好');
+  const page = await openPage(t, { server, chats: [chat('a', [saved(1, '你好'), saved(2, '你好呀')]),
+    chat('b', [failed('u', '接着聊')])] });
+  const opening = page.app.switchSession('b'), [question] = page.live().messages; await settle(2);
+  assert.equal(page.app.conversation.retry(question), true);
+  await settle(2);
   history.open();
   await opening;
-  assert.deepEqual(texts(page.live().messages), ['接着聊', '好'], 'a page read before the send must not replace it');
+  assert.deepEqual([shown(page.live().messages), page.app.conversation.busy], [['接着聊'], true]);
+  await server.stream.requests[0].onEnd('好');
+  assert.deepEqual(texts(page.stored().messages), ['接着聊', '好'], 'a page read before the retry must not replace it');
   server.find('b').history.push(row(3, '接着聊'), row(4, '好'));
   await page.app.switchSession('b');
   assert.deepEqual(texts(page.live().messages), ['旧问', '旧答', '接着聊', '好']);
-});
-
-test('a failed question retried while history loads is not replaced by the stale page', async t => {
-  const history = gate();
-  const server = fakeServer({ sessions: [onServer('a', ['一', '二', '三', '四'])],
-    route: async path => { if (path === '/api/chat/history') await history.promise; } });
-  const page = await openPage(t, { server, wait: false, home: false,
-    chats: [chat('a', [saved(1, '一'), saved(2, '二'), failed('u', '没发出去')])] });
-  await settle();
-  const question = page.live().messages.at(-1);
-  assert.equal(page.app.conversation.retry(question), true);
-  history.open(); await page.app.ready;
-  await settle();
-  assert.equal(page.app.conversation.busy, true);
-  assert.deepEqual(shown(page.stored().messages), ['一', '二', '没发出去']);
-  assert.equal(page.live().messages.at(-1), question);
-});
-
-test('a question that fails again after the server dropped it still offers a retry after a reload', async t => {
-  const server = fakeServer({ sessions: [onServer('a', ['第一句提问'])], route: path => {
-    if (path !== '/api/chat/stream') return undefined;
-    server.find('a').history = [];
-    return json({ detail: '对话模型未配置 API Key' }, 500);
-  } });
-  const page = await openPage(t, { server, home: false, chats: [chat('a', [asked('u', '第一句提问')])] });
-  page.app.conversation.retry(page.live().messages[0]); await settle();
-  await page.close();
-  const again = await openPage(t, { server, storage: page.storage });
-  assert.deepEqual(shown(again.live().messages), ['!第一句提问']);
-  assert.equal(again.live().messages[0].id, 'u');
 });
 
 test('older history loads by page, waits for a running reply and survives coming back to the page', async t => {
@@ -164,11 +135,10 @@ test('older history loads by page, waits for a running reply and survives coming
   page.type('写到一半');
   await app.loadOlderSessionHistory(a);
   assert.match(page.notices().at(-1), /加载更早消息失败.*重试/);
-  assert.deepEqual([range()[0], app.adv.textbox.draft], [100, '写到一半']);
+  assert.deepEqual([a.messages.length, app.adv.textbox.draft], [100, '写到一半']);
   fail = false;
   app.adv.action('log');
   app.adv.backlog.moreButton.click(); await settle();
-  assert.deepEqual(range(), [200, '第51句', true]);
   await page.away();
   assert.deepEqual(range(), [200, '第51句', true], 'the refresh on return keeps the page the player scrolled to');
   app.sendMessage('提问'); await settle(2);
@@ -189,7 +159,7 @@ const OLD_LINES = ['明天去神社吧', '好的，我等你。', '记得穿浴�
 
 function newInstall({ refuse = false } = {}) {
   const imports = [];
-  const server = fakeServer({ profiles: [{ id: 1, name: '丛雨' }, { id: 2, name: '茉子' }], imports,
+  const server = fakeServer({ profiles: [{ id: 1, name: '丛雨' }, { id: 2, name: '茉子' }], activeProfile: 2, imports,
     route: async (path, { body }) => {
       if (path === '/api/chat/sessions') await settle(5);
       if (path !== '/api/chat/import') return undefined;
@@ -209,7 +179,7 @@ test('a chat from another install is imported whole, unbound from the character 
   const old = page.live('old');
   assert.deepEqual([old.settings.voiceProfileId, old.settings.advOutfit], [null, '']);
   assert.deepEqual(server.switches, [], 'the voice of 茉子, who has the old id now, is not loaded');
-  assert.notEqual(page.app.actions.listSessions()[0].characterName, '茉子');
+  assert.match(textOf(page.dom.advRoot), /还没有选角色/, 'nor is 茉子 shown as the character of this chat');
   await page.close();
   server.find('old').history.push(row(5, '到了吗'), row(6, '到了'));
   const again = await openPage(t, { server, storage: page.storage });

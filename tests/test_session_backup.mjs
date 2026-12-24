@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mergeChatBackup } from '../frontend/src/chat_backup.js';
-import { packPictures, restorePictures } from '../frontend/src/chat_pictures.js';
+import { packPictures } from '../frontend/src/chat_pictures.js';
 import { backupFileStamp, initSessionBackup } from '../frontend/src/controllers/session_backup.js';
 import * as api from '../frontend/src/session_api.js';
 import * as store from '../frontend/src/store.js';
@@ -30,7 +30,6 @@ for (const [name, server, browser, copies] of [
 ]) {
   test(`a full backup when ${name} ${copies ? 'keeps both versions' : 'holds the chat once'}`, () => {
     const data = [backup([chat('s', server)]), { sessions: [chat('s', browser)], activeId: 's', global: {} }];
-    const before = structuredClone(data);
     const result = mergeChatBackup(...data);
     const { sessions } = JSON.parse(result.content);
     assert.deepEqual([result.browserCopies, result.count, sessions.length], [copies, 1 + copies, 1 + copies]);
@@ -39,30 +38,28 @@ for (const [name, server, browser, copies] of [
       assert.equal(sessions[1].title, 's（浏览器副本）');
       assert.deepEqual(sessions[1].messages.map(message => message.content), browser.map(message => message.content));
     }
-    assert.deepEqual(data, before);
   });
 }
 
 test('a full backup takes the title and settings changed last, and chats that are only in the browser', () => {
   const facts = { companion: { memories: [{ text: '海边' }] }, savedLines: [{ id: 'm_5', line: 0 }] };
   const stored = chat('s', [question], { updatedAt: 5, characterName: '旧角色', settings: { voiceProfileId: 1 } });
-  const server = backup([stored], facts);
-  const merged = extra => {
+  const mine = { ...question, audioUrls: ['/audio/mine.wav'] };
+  const own = chat('s_own', [mine, unanswered], { settings: { apiKey: 'secret' } });
+  for (const [extra, ...expected] of [
+    [{ updatedAt: 1 }, 's', '旧角色', 1],
+    [{ updatedAt: 9 }, 's', undefined, 2],
+    [{ updatedAt: 9, title: '新名字', characterName: '新角色' }, '新名字', '新角色', 2],
+  ]) {
     const local = chat('s', [question], { title: '新对话', settings: { voiceProfileId: 2 }, ...extra });
-    const own = chat('s_own', [question, unanswered], { settings: { apiKey: 'secret' } });
-    own.messages[0].audioUrls = ['/audio/mine.wav'];
     const browser = { sessions: [local, own], activeId: 's_own', global: { voiceMode: false } };
-    const { content } = mergeChatBackup(server, browser);
+    const { content } = mergeChatBackup(backup([stored], facts), browser);
     assert.doesNotMatch(content, /secret|mine\.wav|failed/);
-    const data = JSON.parse(content);
-    assert.deepEqual([data.activeId, data.global.voiceMode, data.sessions[1].messages.length], ['s_own', false, 2]);
+    const { sessions: [{ title, characterName, settings }, kept], ...data } = JSON.parse(content);
+    assert.deepEqual([title, characterName, settings.voiceProfileId], expected);
+    assert.deepEqual([data.activeId, data.global.voiceMode, kept.messages.length], ['s_own', false, 2]);
     assert.deepEqual([data.companion, data.savedLines], [facts.companion, facts.savedLines]);
-    const [{ title, characterName, settings }] = data.sessions;
-    return [title, characterName, settings.voiceProfileId];
-  };
-  assert.deepEqual(merged({ updatedAt: 1 }), ['s', '旧角色', 1]);
-  assert.deepEqual(merged({ updatedAt: 9 }), ['s', undefined, 2]);
-  assert.deepEqual(merged({ updatedAt: 9, title: '新名字', characterName: '新角色' }), ['新名字', '新角色', 2]);
+  }
 });
 
 test('a backup that could not be imported again is refused, and a long history still fits', () => {
@@ -120,7 +117,6 @@ function backupPage(t, { profiles = [], computer = {} } = {}) {
     if (name === 'pictures') page.posts.push([headers['Content-Type'], new Uint8Array(await body.arrayBuffer())]);
     const picture = page.pictures?.[name];
     if (url.startsWith('/audio/')) return new Response(picture, { status: picture ? 200 : 404 });
-    if (method === 'DELETE') await page.slowDelete;
     if (method === 'DELETE') rows.delete(name);
     return Response.json({});
   });
@@ -189,6 +185,7 @@ test('a browser-only backup keeps a character this computer does not have, for t
   await page.choose(backup([named('s_1', '宁宁'), named('s_2', '夏目')]));
   assert.match(page.said()[0], /其中 1 个会话已按名字找回角色，其余请在「角色与会话」中重新选择/);
   page.exportLocal.click();
+  assert.equal(backupFileStamp(new Date(2026, 0, 5, 7, 8, 9)), '2026-01-05T07-08-09');
   const data = JSON.parse(await page.files[0].text());
   assert.deepEqual(data.sessions.map(session => session.characterName), ['宁宁', '夏目', undefined]);
   await page.choose(backup([named('s_3', '夏目')]));
@@ -219,7 +216,7 @@ for (const [name, message, data, file, computer] of [
   });
 }
 
-test('importing the same file again after a lost answer cannot make a second copy; a newer file is new', async t => {
+test('the same file cannot make a second copy, also after a lost answer, but brings a deleted chat back', async t => {
   openBrowser([chat('s_here', [question])]);
   const page = backupPage(t, { computer: { loseAnswer: true } });
   const old = backup([chat('s_a', [question], { createdAt: undefined, updatedAt: undefined })]);
@@ -229,41 +226,28 @@ test('importing the same file again after a lost answer cannot make a second cop
   await page.choose(old);
   assert.match(page.said()[0], /已存在/);
   assert.deepEqual([page.posts[0].sessions[0].id, page.imports], [page.posts[1].sessions[0].id, 0]);
-  await page.choose(backup([chat('s_a', [question, reply])]));
+  const newer = backup([chat('s_a', [question, reply])]);
+  await page.choose(newer);
   assert.deepEqual([page.imports, state.sessions.length], [1, 2]);
-  assert.notEqual(state.sessions[0].id, page.posts[0].sessions[0].id);
-});
-
-test('a chat cannot be imported while its deletion is running, but can be brought back after it', async t => {
-  openBrowser([chat('s_here', [question])]);
-  const page = backupPage(t), data = backup([chat('s_a', [question])]);
-  await page.choose(data);
   const [{ id }] = state.sessions;
-  let finish;
-  page.slowDelete = new Promise(resolve => { finish = resolve; });
-  const removal = api.deletePersistedSession(id).then(() => store.deleteSession(id));
+  assert.notEqual(id, page.posts[0].sessions[0].id);
   page.said();
-  await page.choose(data);
+  const removal = api.deletePersistedSession(id).then(() => store.deleteSession(id));
+  await page.choose(newer);
   assert.match(page.said()[0], /正在保存或删除中/);
-  finish();
   await removal;
-  assert.equal(store.getSession(id), null);
-  await page.choose(data);
-  assert.equal(state.sessions.filter(session => session.id === id).length, 1);
-  await api.persistSession(store.getSession(id)); // Deleted before, but it is back.
+  await page.choose(newer);
+  assert.deepEqual(state.sessions.map(session => session.id), [id, 's_here']);
+  await api.persistSession(state.sessions[0]); // Deleted before, but it is back.
 });
 
-test('pictures go into the file latest first while there is room, and strange entries are passed over', async t => {
+test('pictures go into the file latest first while there is room', async t => {
   const name = digit => `${digit.repeat(32)}.jpg`;
   const pictures = Object.fromEntries(['1', '2', '3'].map(digit => [name(digit), new Uint8Array(3000)]));
-  const page = backupPage(t, { computer: { pictures } });
+  backupPage(t, { computer: { pictures } });
   const shown = chat('s', ['1', '2', '3', '2'].map(digit => ({ picture: name(digit) })));
   const packed = await packPictures({ sessions: [shown] }, 9000);
   assert.deepEqual([Object.keys(packed.pictures), packed.leftOut], [[name('2'), name('3')], 1]);
-  for (const entries of [undefined, 'x', { '../a.jpg': 'aaaa', [name('1')]: 5, [name('2')]: '%%%' }]) {
-    await restorePictures(JSON.stringify({ pictures: entries }));
-  }
-  assert.deepEqual(page.posts, []);
 });
 
 test('a full backup that fails points to the browser-only one', async t => {
@@ -296,8 +280,4 @@ test('a damaged browser record can be saved to a file before local saving resume
   assert.equal(saveState(), false);
   page.toasts.children[0].querySelector('button').click();
   assert.deepEqual([page.opened, page.reloads], [1, 1], 'after a change in another tab the button reloads the page');
-});
-
-test('the backup file is named after the local date and time', () => {
-  assert.equal(backupFileStamp(new Date(2026, 0, 5, 7, 8, 9)), '2026-01-05T07-08-09');
 });

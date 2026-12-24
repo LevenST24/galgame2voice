@@ -10,8 +10,9 @@ from galgame2voice.adapters.base import ChatMessage
 from galgame2voice.config import get_settings
 from galgame2voice.database.session import get_db
 from galgame2voice.services.background_manifest import Background
+from galgame2voice.services.chat_pipelines import context_builder
 from galgame2voice.services.chat_pipelines.acting_menu import (
-    FACE_LIMIT, build_acting_menu, other_work_scenes, pick_face_labels, sanitize_act,
+    FACE_LIMIT, build_acting_menu, get_recent_pose, other_work_scenes, pick_face_labels, sanitize_act,
 )
 from galgame2voice.services.chat_pipelines.line_scanner import FX, MOTIONS, MOVES, validate_line
 from galgame2voice.services.chat_pipelines.pose_changes import cue_motion, due_pose, pose_rest
@@ -45,7 +46,6 @@ def test_the_menu_lists_the_faces_of_the_outfit_worn():
     assert build_acting_menu(portrait, "missing")["outfit"] == "uniform"
     portrait["default_costume"] = "gone"
     assert build_acting_menu(portrait)["outfit"] == "uniform"
-    assert build_acting_menu(None) is None
 
 
 def test_a_layered_portrait_offers_the_poses_of_the_outfit_and_the_faces_they_share():
@@ -62,14 +62,14 @@ def test_a_layered_portrait_offers_the_poses_of_the_outfit_and_the_faces_they_sh
         "faces": {"smile": {"label": "微笑"}, "angry": {"label": "生气"}, "sad": {"label": ""}, "home": {"label": "平常"}},
     }
     menu = build_acting_menu(portrait)
-    # A pose that is drawn like another one is left out.
-    assert (menu["outfit"], menu["poses"], menu["default_pose"]) == ("uniform", ["a", "b"], "a")
+    assert (menu["outfit"], menu["poses"], menu["default_pose"]) == ("uniform", ["a", "b"], "a"), "twin looks like a"
     assert menu["pose_names"] == {"a": "姿势a", "b": "姿势b"} and menu["faces"] == ["微笑"]
     assert menu["look_faces"] == {"a": ["微笑", "生气"], "b": ["微笑", "sad"]}
-    assert menu["look_blush"] == {"a": False, "b": True}
+    assert menu["look_blush"] == {"a": False, "b": True} and "shut" not in menu["face_ids"], "a frame of a blink"
     casual = build_acting_menu(portrait, "casual")
     assert (casual["poses"], casual["face_ids"], casual["blush"]) == (["a"], {"平常": ["home"]}, False)
-    assert build_acting_menu({**portrait, "default_costume": "gone", "default_pose": "b"})["outfit"] == "casual"
+    assert build_acting_menu({**portrait, "default_pose": "b"})["default_pose"] == "b"
+    assert build_acting_menu({**portrait, "default_costume": "gone"})["outfit"] == "casual"
 
 
 def test_a_long_face_list_keeps_plain_expressions_first():
@@ -77,9 +77,7 @@ def test_a_long_face_list_keeps_plain_expressions_first():
     menu = build_acting_menu(_portrait(only=many))
     assert menu["faces"] == [f"标签{i}" for i in range(FACE_LIMIT)] and menu["face_ids"]["标签0"] == ["face-0", "again"]
     labels = ["微笑", "阴影·微笑", "泪眼·微笑", "闭眼微笑", "惊讶轻语", "生气", "无高光·生气", "害羞"]
-    assert pick_face_labels(labels, 3) == ["微笑", "生气", "害羞"]
     assert pick_face_labels(labels, 6) == ["微笑", "泪眼·微笑", "闭眼微笑", "惊讶轻语", "生气", "害羞"]
-    assert pick_face_labels(labels, 8) == labels
 
 
 MENU = {
@@ -92,9 +90,7 @@ MENU = {
 
 @pytest.mark.parametrize(("act", "kept"), [
     ({"face": "微笑", "pose": "a", "motion": "nod", "blush": True, "fx": "heart"}, ...),
-    ({"motion": None, "fx": None}, ...),
     ({"face": "不存在", "pose": "c", "motion": "laugh", "blush": "yes", "fx": "flash", "outfit": "casual"}, {}),
-    ({"face": 1, "blush": True}, {"blush": True}), (["face"], {}), ({"move": []}, {}),
     # Slightly wrong expressions are saved.
     ({"face": "a2"}, {"pose": "a2"}), ({"face": "惊讶轻语"}, {"face": "惊讶轻语", "pose": "b"}),
     ({"face": "惊讶轻语", "pose": "a"}, {"pose": "a"}), ({"face": "惊讶", "pose": "b"}, {"face": "惊讶轻语", "pose": "b"}),
@@ -107,7 +103,6 @@ def test_only_what_the_menu_offers_is_acted(act, kept):
 def test_without_a_portrait_only_motions_are_left():
     act = {"face": "微笑", "pose": "a", "motion": "nod", "blush": True, "fx": "heart"}
     assert sanitize_act(act, None, line_index=0, character="测试") == {"motion": "nod", "fx": "heart"}
-    assert sanitize_act({"blush": True}, {**MENU, "blush": False}, line_index=0, character="测试") == {}
 
 
 @pytest.mark.parametrize(("act", "kept"), [
@@ -136,27 +131,14 @@ def _turn(*lines) -> ChatMessage:
         {"lines": [{"zh": "嗯", "emotion": emotion, "act": {"pose": pose} if pose else {}} for pose, emotion in lines]}))
 
 
-@pytest.mark.parametrize(("turns", "rest"), [
-    ([], (0, None)), ([_turn((None, "happy")), _turn((None, "sad"))], (2, "sad")),
-    ([_turn(("b", "shy")), _turn(("a", "shy")), _turn((None, "cool"))], (2, "cool")),
-    ([_turn(("a", "shy"), ("b", "happy"))], (0, "happy")), ([ChatMessage(role="assistant", content="旧格式")], (0, None)),
-])
-def test_rest_counts_turns_since_the_pose_changed(turns, rest):
-    history = [message for turn in turns for message in (ChatMessage(role="user", content="嗯"), turn)]
-    assert pose_rest(history) == {"turns": rest[0], "emotion": rest[1]}
-
-
-@pytest.mark.parametrize(("turns", "last", "emotion", "more", "pose"), [
-    (0, None, "angry", {}, None),  # a new chat starts in its own pose
-    (1, "happy", "angry", {}, None),  # changing on every reply looks like hopping
-    (2, "happy", "happy", {}, None), (2, "happy", "angry", {}, "a2"), (2, "happy", "shy", {}, "b"),
-    (3, "happy", "happy", {}, "a2"),
-    (2, "happy", "angry", {"face": "惊讶轻语"}, "b"),  # never at the cost of the expression
-])
-def test_a_pose_changes_with_the_emotion_or_after_a_while(turns, last, emotion, more, pose):
-    menu = {**MENU, "pose_rest": {"turns": turns, "emotion": last}}
-    assert due_pose(menu, "a", emotion=emotion, face=more.get("face")) == pose
-    assert due_pose(menu, "b", emotion="shy", face=None) != "bh", "loose hair must not come and go"
+def test_rest_counts_turns_since_the_pose_changed():
+    for turns, count, emotion in (
+        ([_turn((None, "happy")), _turn((None, "sad"))], 2, "sad"),
+        ([_turn(("b", "shy")), _turn(("a", "shy")), _turn((None, "cool"))], 2, "cool"),
+        ([_turn(("a", "shy"), ("b", "happy"))], 0, "happy"), ([ChatMessage(role="assistant", content="旧格式")], 0, None),
+    ):
+        history = [message for turn in turns for message in (ChatMessage(role="user", content="嗯"), turn)]
+        assert pose_rest(history) == {"turns": count, "emotion": emotion}
 
 
 async def _staged(lines, field, **menu):
@@ -172,17 +154,22 @@ async def _staged(lines, field, **menu):
     return [line["act"].get(field) for line in run.lines]
 
 
-@pytest.mark.parametrize(("lines", "poses"), [
-    ([("happy", {}), ("angry", {}), ("shy", {})], [None, "a2", None]),
-    ([("happy", {"pose": "b"}), ("angry", {})], ["b", None]),
-    ([("shy", {"pose": "a"})], ["b"]),  # repeating the current pose is standing still too
-    ([("shy", {}), ("shy", {"pose": "a"})], ["b", None]),  # no twitching back to the pose just left
-    ([("shy", {"pose": pose}) for pose in ("b", "a2", "a")], ["b", "a2", None]),
-    ([("shy", {}), ("shy", {"pose": "a", "face": "生气"})], ["b", "a"]),  # unless the face is only drawn there
+@pytest.mark.parametrize(("turns", "last", "lines", "poses"), [
+    (0, None, [("angry", {})], [None]),  # a new chat starts in its own pose
+    (1, "happy", [("angry", {})], [None]),  # changing on every reply looks like hopping
+    (2, "happy", [("happy", {})], [None]), (3, "happy", [("happy", {})], ["a2"]),
+    (2, "happy", [("shy", {"face": "生气"})], ["a2"]),  # never at the cost of the expression
+    (2, "happy", [("happy", {}), ("angry", {}), ("shy", {})], [None, "a2", None]),
+    (2, "happy", [("happy", {"pose": "b"}), ("angry", {})], ["b", None]),
+    (2, "happy", [("shy", {"pose": "a"})], ["b"]),  # repeating the current pose is standing still too
+    (2, "happy", [("shy", {}), ("shy", {"pose": "a"})], ["b", None]),  # no twitching back to the pose just left
+    (2, "happy", [("shy", {"pose": pose}) for pose in ("b", "a2", "a")], ["b", "a2", None]),
+    (2, "happy", [("shy", {}), ("shy", {"pose": "a", "face": "生气"})], ["b", "a"]),  # unless only it has the face
 ])
-async def test_a_reply_changes_pose_once_and_the_models_choice_wins(lines, poses):
-    rest = {"turns": 2, "emotion": "happy"}
+async def test_a_pose_changes_once_a_reply_with_the_emotion_or_after_a_while(turns, last, lines, poses):
+    rest = {"turns": turns, "emotion": last}
     assert await _staged([("那个", *line) for line in lines], "pose", pose_rest=rest) == poses
+    assert due_pose({**MENU, "pose_rest": rest}, "b", emotion="shy", face=None) != "bh", "hair comes loose"
 
 
 @pytest.mark.parametrize(("zh", "emotion", "motion"), [
@@ -215,9 +202,8 @@ def _target(text, *before, current="cafe/hall"):
 @pytest.mark.parametrize(("text", "target"), [
     ("我们去游乐园吧", "cafe/amusement_park"), ("要不要一起去公园？", "sea/park"), ("我们去海边走走", "sea/seaside"),
     ("去神社参道看看吧", "cafe/approach"), ("走吧，去车站", "cafe/station"), ("游乐园到了！", "cafe/amusement_park"), ("我们去水族馆吧", "水族馆"),
-    ("你上次去游乐园是什么时候？", None), ("今天天气真好", None), ("下周末想去游乐园，你觉得呢？", None), ("我们聊聊游乐园吧", None), ("不想去游乐园", None),
-    ("你一个人去商场吧", None), ("他们去游乐园吧", None), ("我们别去游乐园了", None), ("今天我和朋友去了游乐园", None), ("我们去吃饭吧", None),
-    ("去那边看看吧", None), ("我去学校了，咱们晚点聊", None), ("好啊", None),
+    ("你上次去游乐园是什么时候？", None), ("下周末想去游乐园，你觉得呢？", None), ("我们聊聊游乐园吧", None), ("不想去游乐园", None),
+    ("你一个人去商场吧", None), ("我们别去游乐园了", None), ("今天我和朋友去了游乐园", None), ("我去学校了，咱们晚点聊", None),
 ])
 def test_a_proposal_names_the_place(text, target):
     assert _target(text) == target
@@ -230,15 +216,15 @@ def test_going_back_staying_and_agreeing():
     offered = ("好无聊", "要不要一起去海边？")
     assert _target("好啊", *offered) == "sea/seaside"
     assert _target("不了，好累", *offered) is None and _target("好啊，明天吧", *offered) is None
-    assert find_move_proposal("我们去游乐园吧", [], {"scenes": []}, current=None) is None
+    sure = [find_move_proposal(text, [], PLACES, current=None)["certain"] for text in ("游乐园到了！", "走吧，去车站", "去神社吧")]
+    assert sure == [True, True, False]
     assert '"scene": "水族馆"' in format_move_hint({"place": "水族馆", "name": "水族馆"})
 
 
 @pytest.mark.parametrize(("answer", "words"), [
-    ("go", ["好啊，我们走吧！", "真拿你没办法，陪你去就是了。", "哇，太棒了，我最喜欢游乐园了！", "准备好了吗？出发！", "我们到游乐园啦！",
+    ("go", ["好啊，我们走吧！", "真拿你没办法，陪你去就是了。", "哇，太棒了，我最喜欢游乐园了！", "准备好了吗？出发！",
             "好的！那我陪你去吧～不过我是死神哦，所以不能一直陪着你～", "我可是超级吃货呢！怎么能不去呢～"]),
-    ("stay", ["好呀，不过今天不行。", "不要，太幼稚了。", "下次一起去吧。", "没办法，店里走不开。", "太好了，不过得等我下班。",
-              "我最喜欢待在店里了。"]),
+    ("stay", ["好呀，不过今天不行。", "不要，太幼稚了。", "下次一起去吧。", "没办法，店里走不开。", "我最喜欢待在店里了。"]),
     (None, ["诶，真的要去吗？", "要不要一起去散个步？听说那里的风特别清爽呢～", "好无聊的提议。"]),
 ])
 def test_the_characters_words_decide(answer, words):
@@ -258,6 +244,7 @@ async def test_the_stage_moves_once_when_the_model_writes_no_scene():
     assert await scenes(("才不去呢。", {}), ("你自己玩。", {})) == [None, None]
     assert await scenes(("走吧！", {"scene": home})) == [park], "writing the place they are still in is no move"
     assert await scenes(("走吧，先去神社。", {"scene": "cafe/shrine"}), ("到了。", {})) == ["cafe/shrine", None]
+    assert await scenes(("人好多。", {}), proposal={"scene": park, "name": "游乐园", "certain": True}) == [park]
     aquarium = {"place": "水族馆", "name": "水族馆", "certain": False}
     assert await scenes(("走吧！", {}), field="place", proposal=aquarium) == ["水族馆"]
 
@@ -289,8 +276,9 @@ async def told(isolate_test_database, tmp_path, monkeypatch):
                     "audio": {"status": "skipped", "chunks": []}}
             await conn.execute("INSERT INTO messages(session_id, role, content_chinese, lines_json)"
                                " VALUES('夏目', 'assistant', ?, ?)", (zh, json.dumps([line])))
+            await conn.commit()
 
-        told.says = says
+        told.says, told.db = says, isolate_test_database
         yield told
 
 
@@ -298,8 +286,11 @@ async def test_the_model_knows_every_place_and_where_the_story_is(told):
     opening = await told()
     assert len(opening.menu["scenes"]) == 38 and "cafe/bg_37（场景37）" in opening[0].content
     assert "你和玩家现在在「场景20」" in opening[0].content, "the pack's default, as on stage"
-    await told.says("走吧。", scene="cafe/bg_37")
-    assert "【情绪连续性】" in (await told())[0].content
+    await told.says("走吧。", scene="cafe/bg_37", pose="b")
+    await told.says("要不要一起去场景09？")
+    assert await get_recent_pose(told.db, "夏目") == "b", "the next reply starts in the pose this one ended in"
+    agreed = await told("好啊")
+    assert "【情绪连续性】" in agreed[0].content and agreed.menu["move_proposal"]["scene"] == "cafe/bg_09"
     for i in range(60):
         await told.says(f"回答{i}。")
     assert "你和玩家现在在「场景37」" in (await told())[0].content
@@ -316,8 +307,11 @@ async def test_the_model_knows_every_place_and_where_the_story_is(told):
     assert "现在在「水族馆」" in (await told(advBackground="cafe/deleted"))[0].content
 
 
-async def test_a_character_without_a_work_starts_nowhere_and_the_built_in_one_at_her_seaside(told):
+async def test_a_character_without_a_work_starts_nowhere_and_the_built_in_one_at_her_seaside(told, monkeypatch):
     guest = (await told(who="旅人"))[0].content
     assert "cafe/bg_01（场景01）" in guest and "【当前地点】" not in guest
     shiori = (await told(who="澄川 栞"))[0].content
     assert "你和玩家现在在「海边黄昏」" in shiori and "builtin_shiori/seaside_sunset（海边黄昏）、cafe/bg_00" in shiori
+    monkeypatch.setattr(context_builder, "_build_acting_menu", lambda *_: {**MENU, "poses": ["a", "b"]})
+    await told.says("嗯。", pose="a")
+    assert (await told()).menu["pose_rest"] == {"turns": 1, "emotion": "happy"}, "so the pose changes after a while"

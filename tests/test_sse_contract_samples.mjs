@@ -40,7 +40,7 @@ test('a complete reply of three lines: voiced, silent and failed', async () => {
   assert.deepEqual([reply.serverUserMessageId, reply.serverMessageId, reply.turnConflict], [101, 102, undefined]);
   assert.deepEqual([reply.content, reply.japanese], [final.chinese, final.japanese]);
   assert.deepEqual(reply.lines, normalizeLines(final.lines));
-  assert.deepEqual(cached, ['/audio/cache/contract_0.wav']);
+  assert.deepEqual([cached, reply.audioUrls], [['/audio/cache/contract_0.wav'], ['/audio/cache/contract_0.wav']]);
   const stored = contract.persisted_assistant_message, read = mapBackendMessage(stored);
   assert.deepEqual([read.serverMessageId, read.content, read.japanese, read.lines],
     [102, stored.content_chinese, stored.content_japanese, normalizeLines(stored.lines)]);

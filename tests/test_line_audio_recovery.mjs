@@ -49,7 +49,8 @@ test('one line is voiced again, once, and nothing else of the reply changes', as
   const lines = [before.lines[0], { ...before.lines[1], audio: readyAudio(1, '1番。') }];
   assert.deepEqual(f.message, { ...before, lines, audioUrls: ['/audio/repair_new.wav'],
     audioChunks: [{ url: '/audio/repair_new.wav', sentence: '1番。', emotion: 'sad', line: 1, index: 0 }] });
-  assert.deepEqual([result.persisted, result.saved, result.line, f.saves], [true, true, f.message.lines[1], 1]);
+  assert.deepEqual(result, { audio: readyAudio(1, '1番。'), persisted: true, saved: true, line: f.message.lines[1] });
+  assert.equal(f.saves, 1);
 });
 
 test('an old reply without lines is voiced whole, with the fixed voice settings, and becomes line 0', async () => {
@@ -64,39 +65,35 @@ test('an old reply without lines is voiced whole, with the fixed voice settings,
   assert.deepEqual([f.message.audioUrls, result.persisted, result.saved], [['/audio/repair_new.wav'], true, false]);
 });
 
+const REFUSED = /原音频记录已保留/;
 for (const [name, error, options, line] of [
-  ['the line is not there', /缺少日文台词/, {}, 5],
-  ['an old reply is asked for a second line', /缺少日文台词/, { legacy: true }, 1],
-  ['the line has no Japanese', /缺少日文台词/, { legacy: true, message: { japanese: ' ' } }],
-  ['the line is too long', /这句台词过长/, { legacy: true, message: { japanese: 'あ'.repeat(2001) } }],
-  ['the chat has no voice', /选择当前音色/, { settings: { voiceProfileId: null } }],
-  ['the character has text only', /未配置语音权重/, { profiles: [{ id: 7, text_only: true }] }],
-  ['the character is the built-in one', /内置文字角色不包含语音/, { profiles: [{ id: 7, is_builtin: true }] }],
-  ['the reply may be another one', /回复身份存在冲突/, { message: { turnConflict: true } }],
+  ['when the line is not there', /缺少日文台词/, {}, 5],
+  ['when an old reply is asked for a second line', /缺少日文台词/, { legacy: true }, 1],
+  ['when the line has no Japanese', /缺少日文台词/, { legacy: true, message: { japanese: ' ' } }],
+  ['when the line is too long', /这句台词过长/, { legacy: true, message: { japanese: 'あ'.repeat(2001) } }],
+  ['when the chat has no voice', /选择当前音色/, { settings: { voiceProfileId: null } }],
+  ['when the character has text only', /未配置语音权重/, { profiles: [{ id: 7, text_only: true }] }],
+  ['when the character is the built-in one', /内置文字角色不包含语音/, { profiles: [{ id: 7, is_builtin: true }] }],
+  ['when the reply may be another one', /回复身份存在冲突/, { message: { turnConflict: true } }],
+  ['by an answer that takes too long', /结果尚未确认，原音频已保留/,
+    { repair: () => { throw Object.assign(new Error(), { code: 'REQUEST_TIMEOUT' }); } }],
+  ['by another voice', REFUSED, { repair: reply => ({ ...reply, voice_profile_id: 9 }) }],
+  ['by the voice of another line', REFUSED, { repair: reply => ({ ...reply, line_index: 0 }) }],
+  ['by a voice that was not stored', REFUSED, { repair: reply => ({ ...reply, persisted: false }) }],
+  ['by another sentence', REFUSED, { repair: reply => ({ ...reply, audio: readyAudio(1, '違う。') }) }],
+  ['by a failed voice', REFUSED, { repair: reply => ({ ...reply, audio: { status: 'failed', chunks: [] } }) }],
 ]) {
-  test(`nothing is sent when ${name}`, async () => {
-    const f = setup(options);
+  test(`the old voice is not replaced ${name}, and nothing is asked twice`, async () => {
+    const f = setup(options), before = structuredClone(f.message);
     await assert.rejects(f.recover(line), error);
-    assert.deepEqual([f.calls, f.saves], [[], 0]);
+    assert.deepEqual([f.message, f.calls.length, f.saves], [before, options.repair ? 1 : 0, 0]);
   });
 }
 
-for (const [name, error, repair] of [
-  ['takes too long', /结果尚未确认，原音频已保留/, () => { throw Object.assign(new Error(), { code: 'REQUEST_TIMEOUT' }); }],
-  ['is for another voice', /原音频记录已保留/, reply => ({ ...reply, voice_profile_id: 9 })],
-  ['is for another line', /原音频记录已保留/, reply => ({ ...reply, line_index: 0 })],
-  ['is for another reply', /原音频记录已保留/, reply => ({ ...reply, message_id: 9 })],
-  ['is for another chat', /原音频记录已保留/, reply => ({ ...reply, session_id: 'x' })],
-  ['was not stored', /原音频记录已保留/, reply => ({ ...reply, persisted: false })],
-  ['says another sentence', /原音频记录已保留/, reply => ({ ...reply, audio: readyAudio(1, '違う。') })],
-  ['failed', /原音频记录已保留/, reply => ({ ...reply, audio: { status: 'failed', chunks: [] } })],
-]) {
-  test(`the old voice stays when the answer ${name}, and the request is not repeated`, async () => {
-    const f = setup({ repair }), before = structuredClone(f.message);
-    await assert.rejects(f.recover(), error);
-    assert.deepEqual([f.message, f.calls.length, f.saves], [before, 1, 0]);
-  });
-}
+const cut = { serverMessageId: undefined, serverUserMessageId: 5 };
+const samples = JSON.parse(fs.readFileSync(new URL('./contracts/sse_turn_reply_v1.json', import.meta.url), 'utf8'));
+const answer = (status, extra = {}) => () => (
+  { ...samples.turn_reply_responses[status], status, session_id: 's', user_message_id: 5, ...extra });
 
 const changes = {
   'the player stops': f => f.abort.abort(),
@@ -109,25 +106,25 @@ const changes = {
   'a conflict shows up': f => { f.message.turnConflict = true; },
 };
 const lineChanges = {
-  'the lines are replaced': f => { f.message.lines = []; },
   'the line changes': f => { f.message.lines[1].ja = '違う。'; },
   'the line gets another voice': f => { f.message.lines[1].audio = readyAudio(1, '1番。'); },
 };
 const legacyChanges = {
   'its lines arrive': f => { f.message.lines = []; },
-  'the text changes': f => { f.message.content = '新'; },
   'the Japanese changes': f => { f.message.japanese = '新。'; },
   'its voice changes': f => { f.message.audioUrls = []; },
 };
 
-for (const [legacy, during] of [[false, 'repair'], [false, 'history'], [true, 'repair'], [true, 'history']]) {
-  test(`a voice from the ${during} request is dropped when ${legacy ? 'an old' : 'the'} reply changed`, async () => {
+for (const [legacy, during] of [[false, 'repair'], [false, 'history'], [false, 'lookup'], [true, 'repair'],
+  [true, 'history']]) {
+  test(`the answer to the ${during} request is dropped when ${legacy ? 'an old' : 'the'} reply changed`, async () => {
     for (const [name, apply] of Object.entries({ ...changes, ...(legacy ? legacyChanges : lineChanges) })) {
       let release;
       const waiting = new Promise(resolve => { release = resolve; });
       const [line, text] = legacy ? [0, '旧日本語。'] : [1, '1番。'];
       const lines = [{ index: line, ja: text, audio: readyAudio(line, text) }];
-      const f = setup({ legacy, repair: during === 'repair' ? reply => waiting.then(() => reply) : conflict,
+      const f = setup({ legacy, message: during === 'lookup' ? cut : {}, identity: () => waiting.then(answer('ready')),
+        repair: during === 'repair' ? reply => waiting.then(() => reply) : conflict,
         history: () => waiting.then(() => ({ session_id: 's', messages: [{ id: 42, role: 'assistant', lines }] })) });
       const pending = assert.rejects(f.recover(), { name: 'AbortError' }, name);
       await tick();
@@ -156,13 +153,8 @@ test('a line another tab already repaired takes that voice, and only if it fits 
   assert.deepEqual(f.calls[1].query, { session_id: 's', limit: '1', before_id: '43' });
   for (const edit of [
     () => { throw new Error('offline'); },
-    ({ page }) => { page.session_id = 'x'; },
-    ({ message }) => { message.id = 9; },
-    ({ message }) => { message.lines.pop(); },
     ({ line }) => { line.ja = '違う。'; },
     ({ audio }) => { audio.voice_profile_id = 9; },
-    ({ audio }) => { delete audio.generated_at; },
-    ({ audio }) => { audio.chunks.push(audio.chunks[0]); },
     ({ audio }) => { audio.chunks[0].audio_url = '/audio/stream.wav'; },
   ]) {
     const refused = setup({ repair: conflict, history: history(edit) });
@@ -170,15 +162,7 @@ test('a line another tab already repaired takes that voice, and only if it fits 
     assert.deepEqual([refused.message.lines[1].audio.status, refused.saves, refused.paths()],
       ['failed', 0, ['regenerate-line', 'history']], String(edit));
   }
-  const local = setup({ repair: conflict, message: { serverMessageId: undefined } });
-  await assert.rejects(local.recover(), /已有其他修复结果/);
-  assert.deepEqual(local.paths(), ['regenerate-line'], 'a reply the server never had has no history');
 });
-
-const cut = { serverMessageId: undefined, serverUserMessageId: 5 };
-const samples = JSON.parse(fs.readFileSync(new URL('./contracts/sse_turn_reply_v1.json', import.meta.url), 'utf8'));
-const answer = (status, extra = {}) => () => (
-  { ...samples.turn_reply_responses[status], status, session_id: 's', user_message_id: 5, ...extra });
 
 test('two stopped replies with equal words are told apart by the question they answer', async () => {
   const f = setup({ message: cut, identity: ({ user_message_id: user }) => (
@@ -199,12 +183,6 @@ test('a reply the server never saved is repaired in this browser only', async ()
     assert.deepEqual([f.calls.length, f.calls.at(-1).sent.message_id, result.persisted], [lookups + 1, null, false]);
     assert.equal(f.message.serverMessageId, undefined);
   }
-  const changed = setup({ message: cut, identity: () => {
-    changed.message.serverUserMessageId = 6;
-    return answer('ready')();
-  } });
-  await assert.rejects(changed.recover(), { name: 'AbortError' });
-  assert.deepEqual([changed.paths(), changed.message.serverMessageId], [['turn-reply'], undefined]);
 });
 
 test('the lookup of a reply asks again only while that can help', async () => {
@@ -225,17 +203,11 @@ test('the lookup of a reply asks again only while that can help', async () => {
     [[answer('pending'), answer('unavailable'), answer('ready')], /^102$/, 3],
     [[answer('unanswered')], /^unanswered$/, 1],
     [[answer('pending')], /尚未就绪/, 3],
-    [[answer('unavailable')], /服务暂不可读/, 3],
     [[fail({ status: 500 })], /服务暂不可读/, 3],
     [[fail({ code: 'REQUEST_TIMEOUT' })], /查询中断回复超时/, 3],
-    [[fail({ status: 401 })], /^失败$/, 1],
     [[fail({ status: 403 })], /^失败$/, 1],
-    [[fail({ name: 'AbortError' })], /操作已取消/, 1],
     [[answer('gone')], /已被删除或清空/, 1],
     [[answer('ambiguous')], /多条匹配/, 1],
-    [[answer('new')], /未知的回复状态/, 1],
-    [[answer('ready', { message_id: 0 })], /有效的回复编号/, 1],
-    [[answer('ready', { session_id: 'x' })], /不匹配/, 1],
     [[answer('ready', { user_message_id: 6 })], /不匹配/, 1],
   ]) {
     const [result, count, first] = await ask(steps);

@@ -67,8 +67,9 @@ def _full(line):
     (HELLO + "\n" + BYE, BOTH),
     (TTS + "\n" + HELLO + "\n" + BYE, BOTH_HAPPY),
     (TTS + ",\n" + ARRAY, BOTH_HAPPY),
-    ('{"meta": {"tags": ["a", ["b"]], "ok": true}, "tts": {"speed": 1.0, "extra": {"pitch": 0.2}}, "lines": '
-     + ARRAY + ', "tail": "x"}', BOTH),
+    ('{"meta": {"tags": ["a", ["b"]], "n": {"m": {}}, "ok": true}, '
+     '"tts": {"speed": 1.0, "extra": {"pitch": 0.2}}, "lines": ' + ARRAY + ', "tail": "x"}', BOTH),
+    ('{"thought": "她问\\"走吗}\\"]，先想{一下}", "note": ["a]", {"b": "}"}], "lines": ' + ARRAY + "}", BOTH),
     ('{"tts": "gentle", "lines": ' + ARRAY + "}", BOTH),
     ('{"tts": {not_valid}, "lines": ' + ARRAY + "}", BOTH),
     ('{"li\\u006ees": ' + ARRAY + ', "bad\\q": 1}', BOTH),
@@ -83,6 +84,9 @@ def _full(line):
     ('{"lines":[\n' + HELLO + ", // 打招呼\n" + BYE + " // 挥手\n]}", BOTH),
     ('{"lines": [' + HELLO + "， " + BYE + "]}", BOTH),
     ('{"lines": [{"zh": "嗯，\n好。", "ja": "うん。"}]}', [("嗯，\n好。", "うん。")]),
+    ('{"lines": [{"zh": "屏幕是6\\"的。", "ja": "6インチだよ。"}, ' + BYE + "]}", [('屏幕是6"的。', "6インチだよ。"), BYE_LINE]),
+    ('{"lines": [{"zh": "他说"好"。", "ja": "うん。", "emotion": "shy", "act": {"motion": ["nod"]}}, ' + BYE + "]}",
+     [('他说"好"。', "うん。", "shy", {"motion": "nod"}), BYE_LINE]),
     ('{"tts":{"speed":1.0,},"lines":[{"zh":"嗯，好。","ja":"うん、\nいいよ。","emotion":"happy","act":{"face":"smile",},}]}',
      [("嗯，好。", "うん、\nいいよ。", "happy", SMILE)]),
     (HELLO + '\n{"zh": "他说"早上好"就走了。"，"ja": "彼は"おはよう"と言った。"}\n' + BYE,
@@ -124,7 +128,7 @@ def test_a_draft_closed_by_a_lone_think_tag_is_replaced_by_the_real_reply(raw):
     for step in (1, 5):
         *_, parser = _read(raw, step)
         assert _lines(parser) == [_full(line) for line in BOTH]
-        assert parser.line_scanner.orphan_resets == 1
+        assert parser.line_scanner.orphan_resets == parser.reply_generation == 1
 
 
 def test_a_reply_cut_at_any_character_keeps_the_finished_lines():
@@ -151,6 +155,14 @@ def test_a_line_is_handed_over_as_soon_as_it_is_written():
     assert [line.zh for line in scanner.feed(", " + BYE + "]}")] == ["再见。"]
     result = scanner.finish()
     assert ([line.ordinal for line in result.lines], result.truncated) == ([0, 1], False)
+
+
+@pytest.mark.parametrize(("element", "zh"), [
+    ('{"zh": "屏幕是6\\"的{,}。", "ja": "うん。",}', '屏幕是6"的{,}。'),
+    ('{"zh": "他说"好"。", "ja": "うん。", "act": {"motion": ["nod"]}}', '他说"好"。'),
+])
+def test_quotes_inside_a_line_do_not_hold_it_back(element, zh):
+    assert [line.zh for line in LineScanner().feed('{"lines": [' + element)] == [zh]
 
 
 def test_the_characters_own_name_label_is_not_shown_or_voiced():
@@ -182,6 +194,7 @@ SCOLD = ("笨蛋，别突然凑过来啦！真是拿你没办法呢！", "バカ
      "房租一千日元。", "家賃は1,000円です。", "cool"),
     ('{"chinese": "她说：\\"好！\\"\\n嗯。", "japanese": "「はい！」\\nうん。"}', '她说："好！"\n嗯。', "「はい！」\nうん。", "gentle"),
     ('{"chinese": null, "japanese": "うん。"}', "", "うん。", "gentle"),
+    ('{"chinese": "\\u65e9\\u5b89。", "japanese": "おは\\u3088う。"}', "早安。", "おはよう。", "gentle"),
     (LEGACY + "\n{笑}", "你好。", "今日は、元気？", "happy"),
     ("中文：\n日文：こんにちは！", "こんにちは！", "こんにちは！", "gentle"),
     # Plain text is shown and voiced whole.
@@ -198,6 +211,7 @@ SCOLD = ("笨蛋，别突然凑过来啦！真是拿你没办法呢！", "バカ
     ("【微笑】你好呀，要不要一起喝杯茶？", "你好呀，要不要一起喝杯茶？", "你好呀，要不要一起喝杯茶？", "gentle"),
     ("**中文**：**太好了！**\n**日文**：**やった！**", "太好了！", "やった！", "happy"),
     ("【ため息】今天也辛苦了。", "今天也辛苦了。", "今天也辛苦了。", "sad"),
+    ("【きょとん】你怎么来啦？", "你怎么来啦？", "你怎么来啦？", "gentle"),
     ("中文：（难过）谢谢你……可是我好寂寞。\n日文：ありがとう……でも、寂しいよ。",
      "（难过）谢谢你……可是我好寂寞。", "ありがとう……でも、寂しいよ。", "sad"),
     ('{"chinese": "【不生气】好吧。", "japanese": "いいよ。"}', "【不生气】好吧。", "いいよ。", "gentle"),
@@ -208,6 +222,34 @@ def test_a_reply_that_is_not_lines_is_split_into_shown_text_and_voice(raw, zh, j
         assert (shown, got_zh, got_ja, parser.get_emotion()) == (zh, zh, ja, emotion), step
         assert "".join("".join(voiced).split()) == "".join(ja.split()), "every sentence is voiced exactly once"
         assert parser.lines_truncated is False
+
+
+def test_a_draft_in_the_old_format_is_replaced_too():
+    for step in (1, 5):
+        *_, voiced, parser = _read('{"chinese": "草稿。", "japanese": "下書き。", "emotion": "sad"}</think>' + LEGACY, step)
+        assert (parser.chinese_extracted, parser.japanese_extracted, voiced[-1]) == ("你好。", *["今日は、元気？"] * 2)
+        # The page and the voice drop what they had once the generation changes.
+        assert (parser.reply_generation, parser.get_emotion()) == (1, "happy")
+
+
+@pytest.mark.parametrize(("raw", "shown", "voiced"), [
+    ("<think>ok</think>" + SCOLD[0], SCOLD[0], []),
+    ("<think>ok</think>" + SCOLD[0] + "【おは", SCOLD[0], []),
+    ("<think>ok</think>" + SCOLD[0] + "\n日文：おはよう。はい", SCOLD[0], ["おはよう。"]),
+    ("<think>ok</think>" + SCOLD[0] + '\n{"chinese": "早安。", "japanese": "おはよう。"}', SCOLD[0] + "\n早安。", ["おはよう。"]),
+    ("中文：早上好呀！\n日", "早上好呀！", []),
+    ("中文：早上好呀！\n**日文", "早上好呀！", []),
+    ("中文：早上好呀！\n日文：おはよう！今日も", "早上好呀！", ["おはよう！"]),
+    ("中文：早上好呀！*笑", "早上好呀！", []),
+    ("中文：很**开", "很", []),
+    ('{"chinese": "早上好呀，今天', "早上好呀，今天", []),
+])
+def test_text_and_voice_follow_along_while_the_model_still_writes(raw, shown, voiced):
+    for step in (1, 4):
+        parser = StreamingBilingualParser()
+        pieces = [parser.feed_chunk(raw[i:i + step]) for i in range(0, len(raw), step)]
+        assert "".join(delta for delta, _ in pieces) == shown
+        assert [sentence for _, sentences in pieces for sentence in sentences] == voiced
 
 
 @pytest.mark.parametrize(("raw", "zh", "said", "emotion"), [
@@ -227,8 +269,11 @@ def test_actions_in_a_plain_reply_are_shown_but_not_said(raw, zh, said, emotion)
     ["こんにちは、", "今日も頑張ろうね！", "一緒に行こう、ね？"],
     ["えっと……、", "もう行くね。"],
     ["今月は1,000円だけ、", "お願い。"],
-    ["（ため息、ふう）もう、", "知らない！"],
+    ["（大きなため息、ふう）もう、", "知らない！"],
     ["*照れ*もう、", "ばか！", "*本当*に嬉しい！"],
+    ["*大きなため息、ふう*もう、", "知らない！"],
+    ["「それじゃあ、」", "先輩は笑った。"],
+    ["お久しぶりですね、", "元気だった？"],
     # Too short, or a pause that would sound odd.
     ["あの、好きなの。", "ずっと前から、好き。"],
     ["そうですね、私もそう思いますよ。", "でも、少しだけ不安です。"],
@@ -261,6 +306,7 @@ def test_speech_starts_with_the_first_finished_sentence():
     ('{"chinese": "天气真好！", "japanese": "天气真好，我们走吧！"}', "天气真好，我们走吧！", "zh"),
     ('{"chinese": "天气真好！", "japanese": "いい天気だね！"}', "いい天気だね！", None),
     ('{"chinese": "天气真好！", "japanese": "最高！"}', "最高！", None),
+    ('{"chinese": "没事吧？", "japanese": "大丈夫？😊"}', "大丈夫？😊", None),
 ])
 def test_chinese_text_is_voiced_as_chinese(raw, sentence, language):
     assert _read(raw, 3)[4].voice_text_lang(sentence) == language
@@ -273,6 +319,21 @@ def test_a_short_greeting_is_voiced_at_once():
     assert parser.get_emotion() == parser.get_dynamic_tts_options({})["emotion"] == "shy"
     assert parser.feed_chunk('", "japanese": "おはよう、')[1] == ["おはよう、"]
     assert parser.feed_chunk('先輩！"}')[1] == ["先輩！"]
+
+
+@pytest.mark.parametrize(("raw", "speed", "temperature", "emotion"), [
+    ('{"tts": {"speed": 1.2, "temp": 0.7, "emotion": "sad"}, "chinese": "再见。", "japanese": "またね。', 1.2, 0.7, "sad"),
+    ('{"tts": {"speed": 1.2, "temp": 0.7, "emotion": "sad"}, "lines": [{"zh": "再见。", "ja": "またね。"}', 1.2, 0.7, "sad"),
+    ('{"lines": [{"zh": "再见。", "ja": "またね。", "emotion": "angry"}', 1.17, 0.9, "angry"),
+    ('{"chinese": "再见。", "japanese": "【悲しい】またね。', 0.82, 0.65, "sad"),
+    ("中文：【难过】再见。\n日文：またね。", 0.82, 0.65, "sad"),
+])
+def test_the_first_sentence_is_voiced_in_the_right_mood_before_the_reply_ends(raw, speed, temperature, emotion):
+    parser = StreamingBilingualParser()
+    for char in raw:
+        parser.feed_chunk(char)
+    options = parser.get_dynamic_tts_options({}, sentence_text="またね。")
+    assert (options["speed"], options["temperature"], options["emotion"]) == (speed, temperature, emotion)
 
 
 def test_a_broken_escape_or_a_cut_reasoning_tag_never_shows_as_text():
@@ -304,7 +365,7 @@ def test_the_page_can_tell_that_the_model_is_still_thinking():
 
 
 FULL_TTS = {"speed": 1.12, "temp": 0.88, "top_k": 22, "top_p": 0.92, "fragment_interval": 0.45, "emotion": "傲娇"}
-FULL_VOICE = {"temperature": 0.88, **{key: value for key, value in FULL_TTS.items() if key != "temp"}, "emotion": "tsundere"}
+FULL_VOICE = {**FULL_TTS, "temperature": 0.88, "emotion": "tsundere"}
 WILD_TTS = {"speed": 5, "temp": -1, "top_k": 999, "top_p": 0.05, "fragment_interval": 10}
 
 
@@ -323,7 +384,9 @@ WILD_TTS = {"speed": 5, "temp": -1, "top_k": 999, "top_p": 0.05, "fragment_inter
     # Read from the text when nothing is declared, and left alone when there is nothing to go by.
     ('{"chinese": "早安。", "japanese": "おはよう。"}', None, {"speed": 1.1}, {"speed": 1.1, "emotion": None, "top_k": None}),
     ('{"tts": {"speed": 1.2}, "chinese": "早安。", "japanese": "おはよう。"}', None, {}, {"speed": 1.2, "emotion": "gentle"}),
-    ("【微笑】你好呀。", "你好呀。", {}, {"emotion": "gentle", "speed": 0.93}),
+    ("【微笑】你好呀。", "你好呀。", {},
+     {"emotion": "gentle", "speed": 0.93, "temperature": 0.78, "top_k": 15, "top_p": 0.85, "fragment_interval": 0.32}),
+    ('{"chinese": "再见。", "japanese": "（ため息）またね。"}', "（ため息）またね。", {}, {"emotion": "sad", "speed": 0.82}),
     (REPLY[:-1] + ', "tts": {"speed": 1.05, "temp": 0.95}}', "こんにちは。", {"speed_factor": 1.2},
      {"speed_factor": 1.2, "temperature": 0.95, "emotion": "gentle"}),
     ("「（高兴）太棒了！终于做到了！」", "太棒了！终于做到了！", {}, {"emotion": "happy"}),

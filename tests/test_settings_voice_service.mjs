@@ -2,17 +2,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as settings from '../frontend/src/controllers/global_settings.js';
-import { sovitsUrlOverrideNotice } from '../frontend/src/controllers/settings_draft_store.js';
 import { flush, offline, refuse, settingsPage } from './helpers/settings_page.mjs';
 
 const LOAD = 'GET /api/config';
 const SAVE = 'POST /api/config';
 const FOLDER = 'PUT /api/system/sovits-directory';
+const READ_FOLDER = 'GET /api/system/sovits-directory';
 const BROWSE = 'POST /api/voice/browse-file';
 const RESTART = 'POST /api/system/restart_sovits';
 const voicePage = (t, options = {}) => settingsPage(t, { tab: 'inference', ...options });
-const refuseChineseColon = (body, next) => (/：/.test(body.gpt_sovits_url || '')
-  ? refuse('语音引擎地址格式无效：地址里有中文标点「：」') : next());
 
 test('a finished edit is stored at once and sends only that field', async t => {
   const { dom, server, ...p } = await voicePage(t, { config: {} });
@@ -44,11 +42,10 @@ test('an edit made while a save runs is saved right after it, even if that save 
   }
   // A model being saved holds the config; the edit waits for it instead of getting lost.
   const answer = server.hold('POST /api/providers');
-  const saving = settings.handleActivateProvider();
+  settings.handleActivateProvider();
   await p.edit('gVoiceKeep', '30');
   assert.equal(server.config.voice_keep_days, 7);
-  answer();
-  await saving;
+  await answer();
   await p.tick(300);
   assert.equal(server.config.voice_keep_days, 30);
 });
@@ -56,14 +53,16 @@ test('an edit made while a save runs is saved right after it, even if that save 
 test('nothing is written before the stored settings were read', async t => {
   const before = server => { server.on[LOAD] = () => refuse('后端正在重启', 503); };
   const { dom, server, ...p } = await voicePage(t, { before });
-  assert.equal(dom.gConfigError.textContent, '后端正在重启');
-  assert.equal(dom.gConfigError.classList.contains('hidden'), false);
+  const error = () => [dom.gConfigError.textContent, dom.gConfigError.classList.contains('hidden')];
+  assert.deepEqual(error(), ['后端正在重启', false]);
   await p.edit('gParamSovitsUrl', 'http://10.0.0.2:9880');
   assert.match(p.toasts()[0], /自动保存失败：尚未读取到当前配置/);
   await settings.saveGlobalConfig();
   await flush();
   assert.match(p.toasts().at(-1), /保存会用默认值覆盖已有设置/);
   assert.equal(server.sent(SAVE).length, 0);
+  await settings.handleRestartSovits();
+  assert.deepEqual(server.sent(RESTART), [{}], 'no guessed calculation mode is sent');
 
   // An edit that finishes while the first read is still running is saved once the read is done.
   delete server.on[LOAD];
@@ -72,17 +71,17 @@ test('nothing is written before the stored settings were read', async t => {
   assert.equal(server.sent(SAVE).length, 0);
   await answer();
   assert.deepEqual(server.sent(SAVE), [{ gpt_sovits_url: 'http://10.0.0.2:9880', audio_retention_minutes: 90 }]);
-  assert.equal(dom.gConfigError.classList.contains('hidden'), true);
+  assert.deepEqual(error(), ['', true]);
 });
 
 test('a refused address is dropped when the settings close, also while its save still runs', async t => {
-  const { dom, server, ...p } = await voicePage(t, { before: server => { server.on[SAVE] = refuseChineseColon; } });
+  const { dom, server, ...p } = await voicePage(t);
   for (const closeFirst of [false, true]) {
     p.forget();
     const answer = server.hold(SAVE);
     await p.edit('gParamSovitsUrl', 'http://192.168.1.20：9880');
     if (closeFirst) await p.close();
-    await answer();
+    await answer(refuse('语音引擎地址格式无效'));
     if (!closeFirst) await p.close();
     assert.match(p.toasts().at(-1), /自动保存失败: 语音引擎地址格式无效/);
     await p.open();
@@ -123,7 +122,6 @@ test('the save button stores the page, but no model draft', async t => {
   assert.equal(p.toasts().at(-1), 'success: 全局配置已保存');
   assert.equal(server.calls.some(call => call.key.startsWith('POST /api/providers')), false);
   assert.deepEqual([dom.gProvider.value, dom.gChatModel.value], ['deepseek', 'model-draft']);
-  assert.equal(settings.getCurrentActiveProvider().id, 'openai');
 });
 
 test('a lost or failed answer is checked by reading once, never by saving again', async t => {
@@ -137,6 +135,7 @@ test('a lost or failed answer is checked by reading once, never by saving again'
     server.config.voice_keep_days = 7;
     p.forget();
     server.on[SAVE] = (_body, next) => { if (stored) next(); return answer; };
+    p.type('gAudioRetention', '30'); // the stored value: one field that matches proves nothing for the other
     await p.edit('gVoiceKeep', '90');
     assert.equal(server.sent(SAVE).length, 1);
     assert.match(p.toasts().join(), toast);
@@ -159,23 +158,25 @@ test('restoring the defaults asks first and stores them at once', async t => {
 
 test('an address that the environment or .env overrides is not reported as in effect', async t => {
   const { server, ...p } = await voicePage(t);
-  const notice = (wanted, effective, source) => sovitsUrlOverrideNotice({ gpt_sovits_url: wanted },
-    { effective_sovits_url: effective, effective_sovits_source: source });
-  for (const [source, where] of [['env', /系统环境变量/], ['dotenv', /\.env 文件/]]) {
+  const SAVED = /^success: 语音服务设置已自动保存$/;
+  for (const [wanted, effective, source, toast] of [
+    ['http://127.0.0.1:9881', 'http://192.168.1.50:9880', 'env',
+      /^info: 设置已保存，但语音服务地址未生效：系统环境变量.*192\.168\.1\.50:9880.*127\.0\.0\.1:9881/],
+    ['http://192.168.1.50:80', 'http://192.168.1.50:9880', 'dotenv', /^info: .*未生效：程序文件夹里 \.env 文件/],
+    ['http://127.0.0.1:9881', 'http://127.0.0.1:1', 'db', SAVED], ['ftp://a', 'ftp://a/', 'env', SAVED],
+    ['HTTP://LOCALHOST:9880/', 'http://localhost:9880', 'env', SAVED], ['http://a.test', '', 'env', SAVED],
+    ['https://a.test', 'https://a.test:443/', 'env', SAVED], ['not an address', 'not an address', 'env', SAVED],
+    ['http://192.168.1.50', 'http://192.168.1.50:9880', 'env', SAVED],
+  ]) {
     p.forget();
-    server.on[SAVE] = () => ({ effective_sovits_url: 'http://192.168.1.50:9880', effective_sovits_source: source });
-    await p.edit('gParamSovitsUrl', 'http://127.0.0.1:9881');
-    assert.match(p.toasts()[0], /^info: 设置已保存，但语音服务地址未生效.*192\.168\.1\.50:9880.*127\.0\.0\.1:9881/);
-    assert.match(p.toasts()[0], where);
-    await p.click('gTgSave');
-    assert.match(p.toasts().at(-1), /未生效/);
+    server.on[SAVE] = () => ({ effective_sovits_url: effective, effective_sovits_source: source });
+    await p.edit('gParamSovitsUrl', wanted);
+    assert.match(p.toasts().join(), toast, wanted);
   }
-  for (const [wanted, effective, source] of [
-    ['http://127.0.0.1:9881', 'http://127.0.0.1:1', 'db'], ['HTTP://LOCALHOST:9880/', 'http://localhost:9880', 'env'],
-    ['http://192.168.1.50', 'http://192.168.1.50:9880', 'env'], ['https://a.test', 'https://a.test:443/', 'env'],
-    ['', 'http://a.test', 'env'], ['ftp://a', 'ftp://a/', 'env'], ['not an address', 'not an address', 'env'],
-  ]) assert.equal(notice(wanted, effective, source), '', wanted);
-  assert.match(notice('http://192.168.1.50:80', 'http://192.168.1.50:9880', 'env'), /未生效/);
+  server.config.gpt_sovits_url = 'http://127.0.0.1:9881';
+  await settings.loadGlobalConfig();
+  await p.click('gTgSave');
+  assert.match(p.toasts().at(-1), /未生效/);
 });
 
 test('the calculation mode saves itself, and the last choice wins', async t => {
@@ -193,10 +194,9 @@ test('the calculation mode saves itself, and the last choice wins', async t => {
   assert.equal(dom.gPrecision.value, 'fp32');
   // A settings read that started before the save must not bring the old mode back.
   const old = server.hold(LOAD, { stale: true });
-  const loading = settings.loadGlobalConfig();
+  settings.loadGlobalConfig();
   await p.edit('gPrecision', 'cpu');
-  old();
-  await loading;
+  await old();
   assert.equal(dom.gPrecision.value, 'cpu');
 
   server.status = { hardware: { gpu_available: false } };
@@ -214,31 +214,25 @@ test('a restart waits for earlier saves and is not sent when they fail', async t
   const { dom, server, ...p } = await voicePage(t);
   const answer = server.hold(SAVE);
   await p.edit('gPrecision', 'cpu');
-  const restarting = settings.handleRestartSovits('fp32');
+  settings.handleRestartSovits('fp32');
   await flush();
   assert.equal(server.sent(RESTART).length, 0);
-  answer();
-  await restarting;
-  assert.deepEqual(server.sent(RESTART), [{ precision: 'fp32' }]);
-  assert.deepEqual([dom.gPrecision.value, server.config.inference_precision], ['fp32', 'fp32']);
+  await answer();
+  assert.deepEqual([server.sent(RESTART), dom.gPrecision.value], [[{ precision: 'fp32' }], 'fp32']);
 
   // Choosing while the restart is being asked for keeps the newer choice.
   const started = server.hold(RESTART);
-  const second = settings.handleRestartSovits('fp16');
+  settings.handleRestartSovits('fp16');
   await p.edit('gPrecision', 'cpu');
-  started();
-  await second;
-  await flush();
+  await started();
   assert.deepEqual([dom.gPrecision.value, server.config.inference_precision], ['cpu', 'cpu']);
 
   p.forget();
   const lost = server.hold(SAVE);
   await p.edit('gPrecision', 'fp16');
   await p.edit('gPrecision', 'fp32');
-  const blocked = settings.handleRestartSovits();
-  lost(offline());
-  await blocked;
-  await flush();
+  settings.handleRestartSovits();
+  await lost(offline());
   assert.deepEqual([server.sent(SAVE).length, server.sent(RESTART).length], [1, 0]);
   assert.match(p.toasts().join(), /此前的设置保存尚未完成，当前操作没有发送/);
   await p.click('gTgSave');
@@ -250,9 +244,10 @@ test('allowing local model services saves itself, or goes back to the confirmed 
   const box = dom.gAllowPrivateEndpoints;
   const tick = async value => { box.checked = value; box.dispatchEvent({ type: 'change' }); await flush(); };
   assert.equal(box.checked, false);
+  assert.match(dom.gPrivateEndpointsStatus.textContent, /使用 Ollama、LM Studio 或局域网模型时开启/);
   const answer = server.hold(SAVE);
   await tick(true);
-  assert.equal(box.disabled, true);
+  assert.deepEqual([box.disabled, dom.gPrivateEndpointsStatus.textContent], [true, '正在保存连接范围…']);
   await p.click('gProviderTest');
   await p.click('gProviderActivate');
   await settings.savePrivateEndpointPreference();
@@ -266,21 +261,24 @@ test('allowing local model services saves itself, or goes back to the confirmed 
   await tick(false);
   assert.equal(box.checked, true);
   assert.match(dom.gPrivateEndpointsStatus.textContent, /尚未确认保存.*配置目录不可写/);
+  assert.match(p.toasts().at(-1), /error: 连接范围保存失败：配置目录不可写/);
   // A read that began before the choice must not undo it.
   delete server.on[SAVE];
   const old = server.hold(LOAD, { stale: true });
-  const loading = settings.loadGlobalConfig();
+  settings.loadGlobalConfig();
   await tick(false);
   assert.match(dom.gPrivateEndpointsStatus.textContent, /^已保存：尚未允许/);
   server.config.allow_private_llm_endpoints = true;
-  old();
-  await loading;
+  await old();
   assert.equal(box.checked, false);
+  await settings.loadGlobalConfig();
+  assert.equal(box.checked, true, 'allowed from another tab');
+  assert.match(dom.gPrivateEndpointsStatus.textContent, /^允许连接本机.*更改后自动保存；仅填写/);
 });
 
 test('the engine folder is stored after typing or picking it', async t => {
-  let saved = 0;
-  const callbacks = { onSovitsDirectorySaved: () => { saved += 1; } };
+  const saves = [];
+  const callbacks = { onSovitsDirectorySaved: () => saves.push(server.directory) };
   const { dom, server, ...p } = await voicePage(t, { directory: 'D:/old', callbacks });
   const status = () => dom.gSovitsDirectoryStatus.textContent;
   assert.deepEqual([dom.gSovitsDirectory.value, status()], ['D:/old', '引擎目录有效']);
@@ -288,24 +286,30 @@ test('the engine folder is stored after typing or picking it', async t => {
   assert.match(status(), /离开输入框后自动保存/);
   p.type('gSovitsDirectory', 'D:/old');
   assert.equal(status(), '引擎目录有效', 'typed back to the stored folder');
+  const old = server.hold(READ_FOLDER, { stale: true });
+  settings.loadGlobalConfig();
   await p.edit('gSovitsDirectory', 'D:/typed');
-  assert.deepEqual([server.directory, saved, status()], ['D:/typed', 1, '引擎目录有效']);
+  await old();
+  assert.deepEqual([saves, dom.gSovitsDirectory.value, status()], [['D:/typed'], 'D:/typed', '引擎目录有效']);
   assert.match(p.toasts()[0], /success: 引擎目录已保存/);
 
   server.on[BROWSE] = body => ({ selected_path: `${body.initial_dir}/picked` });
+  const picked = server.hold(FOLDER);
   await p.click('gBrowseSovitsDirectory');
+  assert.equal(status(), '目录已选择，正在保存…');
+  await picked();
   assert.equal(server.directory, 'D:/typed/picked');
   await p.edit('gSovitsDirectory', '');
   await p.click('gSaveSovitsDirectory');
-  for (const [answer, shown, message] of [
-    [{ selected_path: 'D:/typed/picked' }, status, /与当前目录一致/],
-    [{ selected_path: '' }, status, /与当前目录一致/],
-    [{ picker_unavailable: true }, () => p.toasts().at(-1), /无法打开文件夹选择窗口/],
-    [offline(), () => p.toasts().at(-1), /无法选择文件夹：无法连接本机服务.*也可直接粘贴/],
+  assert.equal(p.toasts().at(-1), 'error: 请先选择或填写本机语音引擎目录。');
+  for (const [answer, message] of [
+    [{ selected_path: 'D:/typed/picked' }, /所选目录与当前目录一致。$/], [{ selected_path: '' }, /与当前目录一致。$/],
+    [{ picker_unavailable: true }, /error: 无法打开文件夹选择窗口/],
+    [offline(), /error: 无法选择文件夹：无法连接本机服务.*也可直接粘贴/],
   ]) {
     server.on[BROWSE] = () => answer;
     await p.click('gBrowseSovitsDirectory');
-    assert.match(shown(), message);
+    assert.match(p.toasts().at(-1) + status(), message);
     assert.equal(dom.gBrowseSovitsDirectory.disabled, false);
   }
   assert.equal(server.sent(FOLDER).length, 2, 'an emptied box, the same folder or a cancelled picker saves nothing');
@@ -315,14 +319,15 @@ test('the engine folder is stored after typing or picking it', async t => {
   const answer = server.hold(FOLDER);
   await p.edit('gSovitsDirectory', 'D:/a');
   assert.equal(dom.gSaveSovitsDirectory.disabled, true);
-  const saving = settings.saveGlobalConfig();
+  settings.saveGlobalConfig();
   await p.edit('gSovitsDirectory', 'D:/b');
-  answer();
-  await saving;
-  await flush();
-  assert.deepEqual(server.sent(FOLDER), [{ directory: 'D:/a' }, { directory: 'D:/b' }]);
-  assert.deepEqual([dom.gSovitsDirectory.value, dom.gSaveSovitsDirectory.disabled], ['D:/b', false]);
-  server.on['GET /api/system/sovits-directory'] = () => refuse('数据库忙', 503);
+  const next = server.hold(FOLDER);
+  await answer();
+  assert.match(status(), /之前选择的目录已保存；当前修改尚未保存/);
+  await next();
+  assert.deepEqual([server.sent(FOLDER), dom.gSovitsDirectory.value, dom.gSaveSovitsDirectory.disabled],
+    [[{ directory: 'D:/a' }, { directory: 'D:/b' }], 'D:/b', false]);
+  server.on[READ_FOLDER] = () => refuse('数据库忙', 503);
   await settings.loadGlobalConfig();
   await flush();
   assert.match(status(), /读取目录失败：数据库忙/);
@@ -339,6 +344,7 @@ test('the save button stores an edited folder first and stops when it is refused
   await p.click('gTgSave');
   assert.equal(server.sent(SAVE).length, 0);
   assert.match(p.toasts().join(), /^error: 保存目录失败：所选文件夹需包含 api_v2\.py/);
+  assert.match(dom.gSovitsDirectoryStatus.textContent, /^保存失败：所选文件夹需包含/);
   assert.deepEqual([dom.gSovitsDirectory.value, dom.gTgSave.disabled], ['D:/incomplete', false]);
 });
 
@@ -349,15 +355,12 @@ for (const [state, usable, starts] of [['unavailable', true, true], ['failed', t
     const { dom, server, doc, ...p } = await voicePage(t, { engine });
     server.on[FOLDER] = body => ({ ...body, valid: true, runtime_available: usable });
     await p.edit('gSovitsDirectory', 'D:/engine');
-    assert.equal(server.sent(RESTART).length, starts ? 1 : 0);
-    assert.equal(p.tab(), starts ? 'dashboard' : 'inference');
+    assert.deepEqual([server.sent(RESTART).length, p.tab()], starts ? [1, 'dashboard'] : [0, 'inference']);
     if (starts) return;
     // The notice outlives the window and leads to the start button.
     await p.close();
     p.shown.at(-1).querySelector('button').click();
-    assert.equal(dom.globalModal.hidden, false);
-    assert.equal(p.tab(), 'dashboard');
+    assert.deepEqual([dom.globalModal.hidden, p.tab(), server.sent(RESTART).length], [false, 'dashboard', 0]);
     assert.equal(doc.activeElement, dom.gBtnRestartSovits);
-    assert.equal(server.sent(RESTART).length, 0);
   });
 }

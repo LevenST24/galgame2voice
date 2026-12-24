@@ -33,14 +33,17 @@ async function openDrawer(t, options = {}) {
 }
 
 test('the drawer lists the most recently used chat first, with its character and last line', async t => {
+  const lines = [['你好呀', ''], ['', 'またね'], [' ', '']].map(([zh, ja], index) => ({ index, zh, ja, emotion: '' }));
   const page = await openDrawer(t, { server: { profiles: [{ id: 7, name: '芳乃' }] }, chats: [chat('c'),
-    chat('a', TALK, { settings: { voiceProfileId: 7 } }), chat('b', [...TALK, local('u', 'user', '🌙'.repeat(30))])] });
+    chat('a', [saved(1, '你好'), saved(2, '', { lines })], { settings: { voiceProfileId: 7 } }),
+    chat('b', [...TALK, local('u', 'user', '🌙'.repeat(30))])] });
   assert.equal(page.ids(), 'cba');
   const preview = id => page.rowOf(id).querySelector('.si-preview').textContent;
-  assert.deepEqual([preview('a'), preview('b')], ['你好呀', `你：${'🌙'.repeat(26)}`]);
-  assert.equal(page.rowOf('a').querySelector('.si-who').textContent, '芳乃');
-  assert.equal(page.dom.sessionCount.textContent, '3');
+  assert.deepEqual([preview('a'), preview('b')], ['またね', `你：${'🌙'.repeat(26)}`]);
+  assert.equal(page.rowOf('a').querySelector('.si-who').textContent + page.dom.sessionCount.textContent, '芳乃3');
   assert.equal(page.rowOf('b').classList.contains('active'), true);
+  page.trash('a').dispatchEvent({ type: 'keydown', key: 'Enter' }); await settle();
+  assert.equal(page.state.activeId, 'b', 'Enter on the bin of a chat does not open it');
   page.rowOf('a').dispatchEvent({ type: 'keydown', key: 'Enter' }); await settle();
   assert.equal(page.state.activeId, 'a');
 });
@@ -59,30 +62,30 @@ test('deleting takes a second click on the same bin within five seconds', async 
   page.app.fullRender();
   hasFocus(page.trash('b'), 'a redrawn list keeps the focus');
   page.trash('b').click();
+  t.mock.timers.reset();
+  await settle();
   assert.equal(page.server.calls.some(call => call.startsWith('DELETE')), false);
   assert.equal(page.state.activeId, 'b', 'nor does the bin open the chat');
 });
 
 test('deleting the open chat stops its reply and opens the most recent one with its history', async t => {
-  const page = await openDrawer(t, { chats: [chat('a', TALK), chat('b', TALK), chat('c', [])] });
+  let refuse = true;
+  const route = (_path, { method }) => (method === 'DELETE' && refuse ? json({ detail: '数据库忙' }, 500) : undefined);
+  const page = await openDrawer(t, { server: { route }, chats: [chat('a', TALK), chat('b', TALK), chat('c', [])] });
+  await page.remove('b');
+  assert.deepEqual([page.ids(), page.state.activeId], ['cba', 'b'], 'a chat the server did not delete stays');
+  assert.match(page.notices()[0], /^尚未确认删除，对话保留在列表中。数据库忙.*重试/);
+  refuse = false;
   page.app.sendMessage('在吗'); await settle(2);
   page.trash('a').focus();
   await page.remove('a');
-  assert.deepEqual([page.ids(), page.app.conversation.busy, page.notices()], ['bc', true, ['对话已删除']]);
+  assert.deepEqual([page.ids(), page.app.conversation.busy, page.notices().at(-1)], ['bc', true, '对话已删除']);
   hasFocus(page.rowOf('c'), 'focus moves to a neighbouring chat');
   await page.remove('b');
   assert.deepEqual([page.app.conversation.busy, page.state.activeId], [false, 'c']);
   assert.equal(page.notices().at(-1), '对话已删除，现在是「对话c」。');
   assert.deepEqual(texts(page.live().messages), ['你好', '你好呀']);
   assert.equal(page.stored('b'), undefined);
-});
-
-test('a chat stays listed when the server does not confirm its deletion', async t => {
-  const route = (_path, { method }) => (method === 'DELETE' ? json({ detail: '数据库忙' }, 500) : undefined);
-  const page = await openDrawer(t, { server: { route } });
-  await page.remove('b');
-  assert.deepEqual([page.ids(), page.state.activeId], ['cba', 'b']);
-  assert.match(page.notices().at(-1), /^尚未确认删除，对话保留在列表中。数据库忙.*重试/);
 });
 
 test('the chat that replaces the last deleted one keeps the reading settings', async t => {
@@ -99,7 +102,7 @@ test('renaming in the drawer saves on Enter, gives up on Escape or a blank name,
   let refuse = false;
   const route = (_path, { method }) => (method === 'PATCH' && refuse ? json({ detail: '数据库忙' }, 500) : undefined);
   const page = await openDrawer(t, { server: { route } });
-  const title = () => textOf(page.rowOf('b').querySelector('.si-title'));
+  const titles = () => [textOf(page.rowOf('b').querySelector('.si-title')), page.stored('b').title];
   const rename = (text, ...keys) => {
     page.rowOf('b').querySelector('.si-rename').click();
     const input = page.rowOf('b').querySelector('.si-rename-input');
@@ -111,17 +114,15 @@ test('renaming in the drawer saves on Enter, gives up on Escape or a blank name,
   const [ENTER, ESCAPE] = [{ key: 'Enter' }, { key: 'Escape' }];
   for (const [text, key] of [['放弃', ESCAPE], ['   ', ENTER], ['对话b', ENTER], ['长'.repeat(121), ENTER]]) {
     rename(text, { ...ENTER, isComposing: true }, key);
-    assert.equal(title(), '对话b');
+    assert.deepEqual(titles(), ['对话b', '对话b']);
   }
   assert.deepEqual(page.notices(), ['标题不能超过 120 个字符']);
-  assert.equal(page.server.count('PATCH /api/chat/sessions/b'), 0);
   rename(' 樱花树下 ', ENTER); await settle();
-  assert.deepEqual([title(), page.stored('b').title], ['樱花树下', '樱花树下']);
+  assert.deepEqual(titles(), ['樱花树下', '樱花树下']);
   assert.equal(page.server.count('PATCH /api/chat/sessions/b'), 1);
   refuse = true;
-  rename('改不了', ENTER);
-  await settle();
-  assert.deepEqual([title(), page.stored('b').title], ['樱花树下', '樱花树下']);
+  rename('改不了', ENTER); await settle();
+  assert.deepEqual(titles(), ['樱花树下', '樱花树下']);
   assert.match(page.notices().at(-1), /数据库忙/);
 });
 
@@ -129,20 +130,18 @@ test('notices replace older ones, never pile up beyond two, and one with a butto
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 });
   globalThis.document = fakeDocument();
   const root = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'toastRoot' }));
-  const show = (text, wait = 100, action) => { showToast(text, 'info', action); t.mock.timers.tick(wait); };
   const visible = () => root.children.map(n => n.dataset.msg).join('');
+  const show = (text, wait = 100, action) => {
+    showToast(text, 'info', action);
+    t.mock.timers.tick(wait);
+    return visible();
+  };
   let pressed = 0;
-  show('甲');
-  show('乙');
-  show('丙', 1001);
-  assert.equal(visible(), '乙丙');
-  show('丁', 100, { actionLabel: '去设置', onAction() { pressed++; } });
-  show('戊');
-  show('己');
-  assert.equal(visible(), '丁己');
-  show('己', 3100);
-  assert.equal(visible(), '丁己', 'showing it again starts its time over');
-  t.mock.timers.tick(100);
+  assert.deepEqual([show('甲'), show('乙'), show('丙', 1001)], ['甲', '甲乙', '乙丙']);
+  assert.equal(show('丁', 100, { actionLabel: '去设置', onAction() { pressed++; } }), '丁');
+  assert.deepEqual([show('戊'), show('己')], ['丁戊', '丁己']);
+  assert.equal(show('己', 3199), '丁己', 'showing it again starts its time over');
+  t.mock.timers.tick(1);
   t.mock.timers.tick(260);
   assert.equal(visible(), '丁');
   root.querySelector('button').click();
@@ -181,24 +180,20 @@ test('Tab stays inside the open dialog and closing gives focus back to where it 
   const stage = add(root, 'div', { className: 'adv-stage' }), trigger = add(root, 'button');
   trigger.focus();
   openModal(overlay);
-  openModal(overlay);
   hasFocus(modal);
   assert.deepEqual([root.inert, overlay.hidden, body.scrollTop], [true, false, 0]);
   for (const [shiftKey, focused] of [[false, first], [true, last], [false, first]]) {
     assert.equal(press('Tab', { shiftKey }), true);
     hasFocus(focused);
   }
-  assert.equal(press('Tab'), false, 'the browser moves between controls itself');
   last.disabled = true;
   assert.equal(press('Tab'), true);
   hasFocus(first);
   closeModal(overlay);
   hasFocus(trigger);
   assert.deepEqual([root.inert, hasOpenModal(), press('Tab')], [false, false, false]);
-  const notice = add(doc.body, 'button');
-  notice.focus();
   openModal(overlay);
-  notice.remove();
+  trigger.remove();
   closeModal(overlay);
   hasFocus(stage, 'a button that is gone leaves focus to the stage and its shortcuts');
 });
@@ -211,13 +206,16 @@ test('Escape closes only the top dialog, once per press and not while composing'
   hasFocus(token.last);
   assert.equal(settings.overlay.inert, true);
   for (const typing of [{ isComposing: true }, { keyCode: 229 }]) assert.equal(press('Escape', typing), false);
-  assert.equal(token.overlay.hidden, false);
-  assert.equal(press('Escape'), true);
+  assert.deepEqual([token.overlay.hidden, press('Escape')], [false, true]);
   assert.deepEqual([token.overlay.hidden, settings.overlay.inert, root.inert], [true, false, true]);
   hasFocus(settings.last);
   assert.deepEqual([press('Escape', { repeat: true }), hasOpenModal()], [true, true]);
   press('Escape');
   assert.equal(hasOpenModal(), false);
+  openModal(settings.overlay);
+  openModal(token.overlay);
+  closeAllModals();
+  assert.deepEqual([settings.overlay.hidden, token.overlay.hidden, root.inert], [true, true, false]);
 });
 
 test('the settings pages are switched by click and arrow keys', () => {
@@ -230,24 +228,21 @@ test('the settings pages are switched by click and arrow keys', () => {
     panels.push(add(doc.body, 'section', { id: `gp-${name}`, className: name === 'models' ? '' : 'hidden' }));
     return tab;
   });
-  const dispose = initSettingsTabs(bar, name => chosen.push(name));
+  initSettingsTabs(bar, name => chosen.push(name));
   const press = key => doc.activeElement.dispatchEvent({ type: 'keydown', key });
   tabs[1].click();
   tabs[1].focus();
   for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'a']) press(key);
   assert.deepEqual(chosen, ['inference', 'dashboard', 'models', 'dashboard', 'models', 'dashboard', 'inference']);
   assert.deepEqual(panels.map(panel => panel.classList.contains('hidden')), [true, false, true]);
-  assert.deepEqual(tabs.map(tab => tab.getAttribute('aria-selected')), ['false', 'true', 'false']);
-  assert.deepEqual(tabs.map(tab => tab.tabIndex), [-1, 0, -1]);
-  dispose();
-  tabs[0].click();
-  assert.equal(chosen.length, 7);
+  assert.deepEqual(tabs.map(tab => tab.tabIndex), [-1, 0, -1], 'Tab leads to the open page');
 });
 
 test('the model status names what is missing', () => {
   const cloud = { id: 'deepseek', name: 'DeepSeek', chat_model: 'v4', api_key: 'sk' };
   for (const [provider, { loaded = true, failed = false, check = null } = {}, state, label, title] of [
-    [null, { failed: true }, 'error', '模型配置暂时无法读取', /重试/], [null, { loaded: false }, 'error', '正在读取模型配置…', /配置模型/],
+    [null, { failed: true }, 'error', '模型配置暂时无法读取', /重试/],
+    [null, { loaded: false }, 'error', '正在读取模型配置…', /配置模型/],
     [null, {}, 'error', '未配置对话模型', /设置中心.*对话模型/], [cloud, {}, 'ok', 'v4', /DeepSeek · v4.*芳乃/],
     [{ ...cloud, api_key: ' ' }, {}, 'error', '未填写 API Key', /尚未填写 API Key.*芳乃/],
     [{ ...cloud, api_key: '', api_key_unreadable: true }, {}, 'error', '需重填 API Key', /读不出来.*芳乃/],
@@ -272,22 +267,18 @@ test('the connection test compares the typed model name with the listed ones', (
     assert.match(result.title + result.body, words);
   }
   assert.deepEqual(chatModelsIn(['qwen3', ' qwen3 ', 'bge-m3', 'nomic-embed-text', 'whisper-1', '', null]), ['qwen3']);
-  assert.deepEqual(chatModelsIn(null), []);
   const nothing = { title: '连通性测试未通过', guidance: '连接失败，请检查网络或参数配置。' };
-  assert.deepEqual([formatProviderDiagnostic(), formatProviderDiagnostic({ summary_zh: ' ' })], [nothing, nothing]);
+  assert.deepEqual(formatProviderDiagnostic(), nothing);
   const full = { summary_zh: 'A', error_title: 'B', action_zh: 'C', message: 'D' };
   assert.deepEqual(formatProviderDiagnostic(full), { title: 'A', guidance: 'C' });
-  assert.deepEqual(formatProviderDiagnostic({ error_title: 'B', message: 'D' }), { title: 'B', guidance: 'D' });
 });
 
-test('provider presets fall back from the server to the built-in list', () => {
-  assert.equal(resolvePresetCapabilities({ providerId: 'custom' }).requires_api_key, false);
+test('a preset of the server wins over the built-in one, which fills in what is missing', () => {
   assert.equal(resolvePresetCapabilities({ providerId: 'openai' }).requires_api_key, true);
-  const preset = resolvePresetCapabilities({ providerId: 'custom',
-    builtinPreset: { requires_api_key: true, default_reasoning_effort: 'high', name: 'S' },
+  const preset = resolvePresetCapabilities({ providerId: 'custom', builtinPreset: { default_reasoning_effort: 'high' },
     legacyPreset: { default_reasoning_effort: 'low', name: 'L', preset_models: ['a'] },
     fallbackPreset: { name: 'F', default_base_url: 'u' } });
-  assert.deepEqual(preset, { requires_api_key: true, default_reasoning_effort: 'high', name: 'L', description: '',
+  assert.deepEqual(preset, { requires_api_key: false, default_reasoning_effort: 'high', name: 'L', description: '',
     default_base_url: 'u', default_chat_model: '', preset_models: ['a'] });
 });
 

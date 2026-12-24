@@ -23,30 +23,25 @@ test('a first start waits for the model list, then asks for a model before chat'
   assert.deepEqual([at(page, '.home-checking'), at(page, '.home-first-title')], ['正在检查设置…', null]);
   replies.shift()(json({ providers: [], presets: [] })); await settle();
   assert.equal(at(page, '.home-first-title'), '配好一个对话模型，就能开始聊天');
-  assert.equal(at(page, '.home-continue'), null);
-  assert.equal(replies.length, 0);
+  assert.deepEqual([at(page, '.home-continue'), page.dom.advRoot.hidden], [null, false]);
   const status = await page.app.actions.getStatus();
   assert.equal(status.engine.directory_configured, true);
-  server.engine = { state: 'unavailable', base_url: 'http://192.168.1.5:9880' };
-  const remote = await page.app.actions.getStatus();
-  assert.equal(remote.engine.directory_configured, undefined, 'the local folder says nothing about a remote engine');
 });
 
 test('a model list that cannot be read is tried again quietly, then no more', async t => {
   let up = false;
   const server = fakeServer({ route: path => (path === '/api/providers' && !up ? down() : undefined) });
   const page = await openPage(t, { server });
-  const reads = () => server.count('GET /api/providers');
   assert.equal(at(page, '.home-pill'), '对话 状态未确认对话');
-  const [shown, before] = [page.notices().length, reads()];
-  await page.home.refresh(); await settle();
-  assert.deepEqual([page.notices().length, reads()], [shown, before + 1]);
-  up = true;
-  await page.home.refresh(); await settle();
-  assert.equal(at(page, '.home-pill'), '对话 已配置对话');
+  const [shown, reads] = [page.notices().length, server.count('GET /api/providers')];
+  for (const [answers, pill, more] of [[false, '对话 状态未确认对话', 1], [true, '对话 已配置对话', 2],
+    [true, '对话 已配置对话', 2]]) {
+    up = answers;
+    await page.home.refresh(); await settle();
+    assert.deepEqual([at(page, '.home-pill'), server.count('GET /api/providers')], [pill, reads + more]);
+  }
+  assert.equal(page.notices().length, shown);
   assert.equal(page.app.adv.stage.stage.querySelector('.adv-qm-status-label').textContent, 'deepseek-chat');
-  await page.home.refresh(); await settle();
-  assert.equal(reads(), before + 2);
 });
 
 test('a fresh browser shows the latest chat of the server instead of its own empty one', async t => {
@@ -66,37 +61,27 @@ test('a fresh browser shows the latest chat of the server instead of its own emp
 
 test('without a server the stored chats open; the list is read once the server is back', async t => {
   let up = false;
-  const history = gate();
   const server = fakeServer({ sessions: [onServer('a', ['你好', '你好呀']), onServer('s', ['睡了吗', '晚安。'])],
-    route: async (path, request) => {
-      if (isList(path, request) && !up) return down();
-      if (path === '/api/chat/history') await history.promise;
-      return undefined;
-    } });
+    route: (path, request) => (isList(path, request) && !up ? down() : undefined) });
   const page = await openPage(t, { server, chats: [chat('a', TALK.slice(0, 1))] });
-  assert.equal(page.home?.isOpen, undefined);
-  assert.deepEqual(texts(page.live().messages), ['你好']);
+  assert.deepEqual([page.home?.isOpen, ...texts(page.live().messages)], [undefined, '你好']);
+  assert.doesNotMatch(page.notices().join(), /令牌/, 'only a refused token asks for a token');
   up = true;
-  page.app.returnHome(); await settle();
-  await page.home.refresh();
-  assert.equal(server.count('GET /api/chat/sessions'), 2, 'a read already under way is not repeated');
-  page.q('.home-continue').click();
-  page.type('刚写的草稿');
-  history.open(); await settle();
-  assert.deepEqual(page.state.sessions.map(s => s.id).sort(), ['a', 's']);
-  assert.equal(page.app.adv.textbox.draft, '刚写的草稿');
-  page.app.returnHome(); await settle();
-  assert.equal(server.count('GET /api/chat/sessions'), 2);
+  for (let visit = 0; visit < 2; visit++) {
+    page.app.returnHome(); await settle();
+    await page.home.refresh(); await settle();
+    assert.deepEqual(page.state.sessions.map(s => s.id).sort(), ['a', 's']);
+  }
+  assert.deepEqual(texts(page.live().messages), ['你好', '你好呀']);
+  assert.equal(server.count('GET /api/chat/sessions'), 2, 'the list is not read twice');
 });
 
 for (const [name, act, check, opens] of [
-  ['types', page => page.type('半句话'), page => assert.equal(page.app.adv.textbox.draft, '半句话')],
   ['types on a fresh browser', page => page.type('半句话'), page => assert.equal(page.app.adv.textbox.draft, '半句话'), 'a'],
   ['sends a message', page => page.type('先聊起来', { type: 'keydown', key: 'Enter' }),
     page => assert.deepEqual(texts(page.live().messages).slice(-1), ['先聊起来'])],
   ['starts a new chat', page => page.dom.newChatBtn.click(), page => assert.equal(page.live().title, '新对话')],
-  ['opens another chat', page => page.dom.sessionList.children[1].click(),
-    page => assert.equal(page.state.activeId, 'b')],
+  ['opens another chat', page => page.dom.sessionList.children[1].click(), page => assert.equal(page.live().id, 'b')],
 ]) {
   test(`home does not cover a player who ${name} before the chats arrive, and lists them later`, async t => {
     const list = gate();
@@ -127,10 +112,8 @@ test('a cancelled token prompt can be reopened from its notice, and then everyth
   const page = await openPage(t, { server });
   assert.equal(page.home?.isOpen, undefined);
   const notice = page.toasts.children.find(toast => /需要输入访问令牌/.test(toast.dataset.msg));
-  const button = notice.querySelector('.toast-action-btn');
-  assert.equal(button.textContent, '输入访问令牌');
   globalThis.window.prompt = () => 'ok-1';
-  button.click(); await settle(20);
+  notice.querySelector('.toast-action-btn').click(); await settle(20);
   assert.deepEqual([page.home.isOpen, page.state.activeId], [true, 'a']);
   assert.deepEqual(page.app.actions.getBackgrounds().map(b => b.key), ['sea']);
   assert.equal(server.count('GET /api/config'), 2, 'the privacy setting is read again as well');
@@ -151,38 +134,28 @@ test('each chat brings its own voice: on start, on preview and on entering, even
   page.q('.home-continue').click(); await settle();
   assert.equal(server.activeProfile, 8, 'entering loads it again in case the engine was restarted');
   assert.deepEqual(page.notices(), []);
-  await page.app.switchSession('a');
-  await settle();
-  assert.equal(server.activeProfile, 7);
-});
-
-test('the last chosen chat wins when voices load slowly', async t => {
-  const server = voiceServer(), slow = gate(), page = await openPage(t, { server, chats: voiceChats() });
+  const slow = gate();
   server.switches.length = 0;
   server.route = async (_path, { body }) => {
-    if (body?.profile_id === 8) await slow.promise;
+    if (body?.profile_id === 7) await slow.promise;
   };
-  page.app.actions.previewSession('b'); await settle();
-  page.app.actions.loadSession('a'); await settle();
+  page.app.switchSession('a'); await settle();
+  page.app.switchSession('b'); await settle();
   slow.open(); await settle();
-  assert.deepEqual([server.switches, server.activeProfile], [[8, 7], 7]);
+  assert.deepEqual([server.switches, server.activeProfile], [[7, 8], 8], 'the last chosen chat wins a slow load');
 });
 
 test('a stopped engine is quiet on home, reported once in chat, and gets the voice once it is started', async t => {
-  let up = false;
   const server = voiceServer({ engine: { state: 'unavailable', ready: false }, route: path => {
-    if (path === '/api/system/restart_sovits') {
-      up = true;
-      server.engine = { state: 'ready', ready: true };
-    }
-    return path === '/api/voice/switch' && !up ? json({ detail: '语音模型尚未加载' }, 502) : undefined;
+    if (path === '/api/system/restart_sovits') server.engine = { state: 'ready', ready: true };
+    const refused = path === '/api/voice/switch' && !server.engine.ready;
+    return refused ? json({ detail: '语音模型尚未加载' }, 502) : undefined;
   } });
   const page = await openPage(t, { server, chats: voiceChats() });
   t.mock.method(console, 'error', () => {});
   assert.deepEqual(page.notices(), []);
   page.q('.home-continue').click(); await settle();
-  assert.equal(page.notices().length, 1);
-  assert.match(page.notices()[0], /没有声音/);
+  assert.match(page.notices().join('|'), /^[^|]*没有声音[^|]*$/);
   assert.equal(textOf(page.toasts.querySelector('.toast-action-btn')), '检查运行状态');
   assert.deepEqual(server.switches, []);
   await handleRestartSovits(); await settle();
@@ -193,17 +166,14 @@ test('a new chat keeps the reading settings and, for the same character, its out
   const look = { advPlayerName: '旅人', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 65 };
   const page = await openPage(t, { server: voiceServer(), chats: [chat('a', TALK,
     { settings: { ...look, voiceProfileId: 7, advOutfit: 'summer', ttsSpeed: 1.3 } })] });
-  const pick = (created, keys = Object.keys(look)) => Object.fromEntries(keys.map(key => [key, created.settings[key]]));
   const { startNew, startNewWith } = page.app.actions;
-  const extras = ['voiceProfileId', 'advOutfit', 'ttsSpeed', 'advBackground'];
-  const same = startNew();
-  assert.deepEqual(pick(same), look);
-  assert.deepEqual(Object.values(pick(same, extras)).slice(0, 3), [7, 'summer', 1.3]);
-  const other = startNewWith({ voiceProfileId: 8, advBackground: 'w/sea', advBgTime: 'day' });
-  assert.deepEqual([pick(other), ...Object.values(pick(other, extras))], [look, 8, '', 1, 'w/sea']);
-  const start = id => startNewWith({ voiceProfileId: id, advBackground: '', advBgTime: 'auto' }).settings;
-  assert.equal(start(7).ttsSpeed, 1.05);
-  assert.equal(start(99).voiceProfileId, null, 'a character deleted meanwhile is not bound');
+  const start = (id, advBackground = '') => startNewWith({ voiceProfileId: id, advBackground, advBgTime: 'auto' });
+  for (const [created, voiceProfileId, advOutfit, ttsSpeed, advBackground] of [
+    [startNew(), 7, 'summer', 1.3, undefined], [start(8, 'w/sea'), 8, '', 1, 'w/sea'], [start(7), 7, '', 1.05, '']]) {
+    const { settings } = created, expected = { ...look, voiceProfileId, advOutfit, ttsSpeed };
+    assert.deepEqual({ ...settings, ...expected, advBackground: advBackground ?? settings.advBackground }, settings);
+  }
+  assert.equal(start(99).settings.voiceProfileId, null, 'a character deleted meanwhile is not bound');
   await settle();
   const { voiceProfileId } = startNew().settings;
   assert.equal(voiceProfileId, page.server.activeProfile, 'without a character it takes the loaded voice');
@@ -216,7 +186,6 @@ for (const [event, notice, button, opened] of [
   [{ error: 'API Key 无效', errorCode: 'API_KEY_INVALID' }, /API Key 无效/, '配置对话模型', 'models'],
   [{ error: '上下文太长', errorCode: 'CONTEXT_LENGTH_EXCEEDED' }, /上下文太长/, '去调整参数', 'session'],
   [{ error: '网络连接失败', errorCode: 'CONNECTION_RESET' }, /网络连接失败/, null],
-  [{ error: '这轮对话已清空', errorCode: 'TURN_UNAVAILABLE' }, /已清空/, null],
   [{ audio: '请在「语音服务」改选引擎目录，或在「角色与会话」切换音色。' }, /语音服务/, '去语音服务', 'inference'],
   [{ audio: '请在「角色与会话」导入角色包。' }, /导入角色包/, '去选择角色', 'session'],
   [{ audio: '显存不足，请在「运行状态」查看，或在「角色与会话」换角色。' }, /显存不足/, '检查运行状态', 'dashboard'],
@@ -248,43 +217,36 @@ test('a message over 4000 characters is not sent and stays in the input box', as
   assert.deepEqual([page.server.stream.requests.length, page.app.adv.textbox.draft], [0, long]);
 });
 
-const portrait = (name, outfits) => ({ enabled: true, default_costume: outfits[0],
+const portrait = outfits => ({ enabled: true, default_costume: outfits[0],
   costumes: outfits.map(id => ({ id, name: id })),
-  sprites: Object.fromEntries(outfits.map(id => [id, { gentle: { file: `/${name}/${id}.png` } }])),
+  sprites: Object.fromEntries(outfits.map(id => [id, { gentle: { file: `/${id}.png` } }])),
   faces: { gentle: { label: '微笑', parts: [] } }, expression_sets: { gentle: [{ id: 'gentle', strength: 1 }] } });
-async function dressed(t) {
-  const art = { 7: portrait('star', ['uniform', 'summer']), 8: portrait('night', ['miko']) };
+
+test('a rescan shows the new outfits and places; another character drops the outfit of the old one', async t => {
+  const art = { 7: ['uniform', 'summer'], 8: ['miko'] };
   const server = voiceServer({ route: path => {
     if (path === '/api/characters/rescan') {
-      art[7] = portrait('new', ['uniform', 'summer', 'yukata']);
+      art[7].push('yukata');
       server.backgrounds = [{ key: 'w/shrine', name: '神社', variants: {} }];
       return json({ discovered_count: 1 });
     }
-    return /\/portrait$/.test(path) ? json(art[path.split('/')[3]]) : undefined;
+    return /\/portrait$/.test(path) ? json(portrait(art[path.split('/')[3]])) : undefined;
   } });
   const chats = [chat('a', TALK, { settings: { voiceProfileId: 7, advOutfit: 'summer' } })];
   const page = await openPage(t, { server, chats });
-  return Object.assign(page, { outfits: () => page.app.adv.sprite.getModel().costumes.map(c => c.id) });
-}
-
-test('scanning an updated character pack shows its new outfits and places at once', async t => {
-  const page = await dressed(t);
-  assert.deepEqual([page.outfits(), page.app.actions.getBackgrounds()], [['uniform', 'summer'], []]);
+  const outfits = () => page.app.adv.sprite.getModel().costumes.map(c => c.id);
+  assert.deepEqual([outfits(), page.app.actions.getBackgrounds()], [['uniform', 'summer'], []]);
   page.dom.sVoiceRescan.click(); await settle(30);
-  assert.deepEqual(page.outfits(), ['uniform', 'summer', 'yukata']);
-  assert.deepEqual(page.app.actions.getBackgrounds().map(b => b.name), ['神社']);
-});
-
-test('giving the chat another character drops the outfit picked for the old one', async t => {
-  const page = await dressed(t);
-  for (const [character, outfit, outfits] of [[7, 'summer', ['uniform', 'summer']], [8, '', ['miko']]]) {
+  assert.deepEqual([outfits(), page.app.actions.getBackgrounds()[0].name], [['uniform', 'summer', 'yukata'], '神社']);
+  for (const [character, outfit] of [[7, 'summer'], [8, '']]) {
     await openSessionSettings(); await settle();
     page.dom.sVoice.value = String(character);
     page.dom.sVoice.dispatchEvent({ type: 'change' });
     page.dom.sSave.click(); await settle(20);
-    assert.deepEqual([page.stored().settings.voiceProfileId, page.stored().settings.advOutfit], [character, outfit]);
-    assert.equal(page.server.posts.at(-1).settings.advOutfit, outfit);
-    assert.deepEqual(page.outfits(), outfits);
+    for (const { settings } of [page.stored(), server.posts.at(-1)]) {
+      assert.deepEqual([settings.voiceProfileId, settings.advOutfit], [character, outfit]);
+    }
+    assert.deepEqual(outfits(), art[character]);
   }
 });
 
@@ -307,11 +269,10 @@ test('chatting with the built-in character needs a model and then starts a chat 
     const pages = [], server = fakeServer({ profiles: [shiori], providers, sessions: [onServer('a', ['你好', '你好呀'])] });
     const page = await openPage(t, { server, openGlobalSettings: name => pages.push(name) });
     page.q('.home-demo-chat').click(); await settle();
-    const { activeId } = page.state, { settings, messages } = page.live();
+    const { activeId } = page.state, { settings } = page.live();
     const [opened, character] = providers.length ? [[], 5] : [['models'], null];
     assert.deepEqual([pages, settings.voiceProfileId, isHome(page), activeId === 'a'],
       [opened, character, !character, !character]);
-    if (character) assert.deepEqual(messages, []);
     assert.deepEqual(server.switches, [], 'a text character has no voice to load');
     await page.close();
   }

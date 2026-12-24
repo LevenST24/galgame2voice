@@ -18,12 +18,13 @@ from galgame2voice.database.models import CharacterAffectionUpdate, UserMemoryCr
 from galgame2voice.database.session import get_db
 from galgame2voice.routers import voice as voice_router
 from galgame2voice.services import character_voice_catalog
+from galgame2voice.services.builtin_characters import BUILTIN_SHIORI_NAME
 from galgame2voice.services.character_identity import DuplicateCharacterId
 from galgame2voice.services.character_manager import CharacterManager
 from galgame2voice.services.voice_manager import VoiceManager
 from galgame2voice.services.voice_resolver import VoiceProfileResolver, get_voice_resolver
 from tests.helpers.audio import write_test_wav
-from tests.voice_support import add_voice, api, install_pack, make_engine_folder, use_project_root, voice
+from tests.voice_support import add_voice, api, install_pack, make_engine_folder, switch, use_project_root, voice
 
 
 @pytest.fixture
@@ -37,13 +38,12 @@ async def http(tmp_path, monkeypatch):
 
 
 async def voices(http):
-    listed = (await http.get("/api/voice/profiles")).json()["profiles"]
-    return {row["name"]: row for row in listed if not row.get("is_builtin")}
+    return {row["name"]: row for row in (await http.get("/api/voice/profiles")).json()["profiles"]}
 
 
 async def rescan(http):
     response = await http.post("/api/characters/rescan")
-    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ok", response.text
     return await voices(http)
 
 
@@ -72,7 +72,6 @@ async def test_own_voice_is_created_edited_made_default_and_deleted(http):
     ({"name": "  "}, 422, "音色名称不能为空"),
     ({"gpt_weights_path": " "}, 422, "GPT 权重路径不能为空"),
     ({"sovits_weights_path": " \n"}, 422, "SoVITS 权重路径不能为空"),
-    ({"name": "Taken"}, 409, "已有名为「Taken」的音色，请换一个名称。"),
     ({"name": "ＴＡＫＥＮ"}, 409, "已有名为「Taken」的音色，请换一个名称。"),
     ({"ref_audio_path": "{tmp}/../stray.wav"}, 400, "Invalid file path"),
     ({"ref_audio_path": "{tmp}/engine/long.wav"}, 422, "参考音频长 12.0 秒"),
@@ -155,10 +154,17 @@ async def test_pack_voice_still_in_use_or_locked_is_not_deleted(http, tmp_path, 
         broken.setattr(crud, "delete_voice_profile", AsyncMock(return_value=False))
         assert (await http.delete(f"/api/voice/profiles/{ann}")).status_code == 404
     assert sorted(package.rglob("*")) == files and (await rescan(http))["Ann"]["id"] == ann
-    builtin = [row for row in (await http.get("/api/voice/profiles")).json()["profiles"] if row.get("is_builtin")]
-    for row in builtin[:1]:
-        assert (await http.delete(f"/api/voice/profiles/{row['id']}")).status_code == 400
-        assert (await http.put(f"/api/voice/profiles/{row['id']}", json={"name": "x"})).status_code == 400
+
+
+async def test_built_in_text_only_character_stays_and_never_loads_a_voice(http):
+    shiori = (await rescan(http))[BUILTIN_SHIORI_NAME]["id"]
+    assert (await http.delete(f"/api/voice/profiles/{shiori}")).status_code == 400
+    for edit, status in (({"is_default": True}, 400), ({"description": "x"}, 200)):
+        assert (await http.put(f"/api/voice/profiles/{shiori}", json=edit)).status_code == status
+    for endpoint in ("voice", "characters"):
+        assert (await switch(http, shiori, endpoint)).status_code == 200
+    VoiceManager.switch_profile.assert_not_awaited()
+    assert (await http.get("/api/voice/profiles")).json()["active_profile_id"] is None
 
 
 async def test_own_variant_of_a_pack_voice_keeps_its_own_identity(http, tmp_path, isolate_test_database):

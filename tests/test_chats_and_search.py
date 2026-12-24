@@ -1,13 +1,18 @@
 """Chats in the drawer: create, rename, bind to a character, branch, page through, delete and search."""
 
+import json
+from unittest.mock import AsyncMock
 
 from httpx import ASGITransport, AsyncClient
 import pytest
 
+from galgame2voice.config import get_settings
 from galgame2voice.database import crud
 from galgame2voice.database.models import MessageCreate, VoiceProfileCreate
-from galgame2voice.database.session import get_db
+from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.main import create_app
+from galgame2voice.services.chat_service import ChatService
+from galgame2voice.services.tts_service import TtsService
 
 
 @pytest.fixture
@@ -57,13 +62,14 @@ async def history(client, session_id, **params):
 
 async def test_drawer_shows_title_count_and_last_line_newest_first(client):
     await save(client, "s_named", title="初次见面", custom_system_prompt="猫娘", settings={"temperature": 0.85})
+    await save(client, "s_empty")
+    await execute("UPDATE sessions SET settings_json = '{bad', updated_at = '2020-01-01' WHERE id = 's_empty'")
+    await execute("UPDATE sessions SET updated_at = '2019-01-01' WHERE id = 's_named'")
     await say("s_named", "user", "你好！")
     await say("s_named", "assistant", "", "いらっしゃいませ！")
     await say("s_unnamed", "user", "今天天气\n真好，" + "想去散步" * 9)
-    await save(client, "s_empty")
-    await execute("UPDATE sessions SET settings_json = '{bad', updated_at = '2030-01-01' WHERE id = 's_empty'")
     chats = await drawer(client)
-    assert list(chats)[0] == "s_empty"
+    assert list(chats)[-1] == "s_empty"
     assert {key: (chat["title"], chat["message_count"], chat["last_message"]) for key, chat in chats.items()} == {
         "s_named": ("初次见面", 2, "いらっしゃいませ！"), "s_empty": ("新对话", 0, None),
         "s_unnamed": (("今天天气 真好，" + "想去散步" * 9)[:24], 1, "今天天气\n真好，" + "想去散步" * 9)}
@@ -143,6 +149,7 @@ async def test_deleting_or_clearing_a_chat_leaves_other_chats_and_sounds(client,
     assert ("s_1" in await drawer(client)) is clear and sound.read_bytes() == b"keep"
     listed = (await client.get("/api/chat/sessions")).json()
     assert listed["deleted_session_ids"] == ([] if clear else ["s_1"])
+    assert (await client.delete(url.replace("s_1", "s_other"))).json()["success"] is True
     if clear:
         async with get_db() as conn, conn.execute("SELECT * FROM session_messages") as rows:
             assert await rows.fetchall() == []
@@ -247,3 +254,25 @@ async def test_next_search_page_neither_repeats_nor_skips_when_messages_change(c
 async def test_long_line_is_cut_around_the_match(client, before, after, snippet):
     await say("s_1", "user", "x" * before + "星星" + "x" * after)
     assert (await find(client, "星星"))["results"][0]["snippet"] == snippet
+
+
+async def test_shiori_answers_in_character_without_a_voice(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(type(get_settings()), "characters_dir", property(lambda _self: tmp_path))
+    await client.post("/api/characters/rescan")
+    [shiori] = (await client.get("/api/characters")).json()["characters"]
+    asked = []
+
+    class Model:
+        async def stream_chat(self, messages, model, **_kwargs):
+            asked.extend(messages)
+            yield json.dumps({"lines": [{"zh": "你好呀。", "ja": "こんにちは。", "emotion": "happy", "act": {}}]})
+
+    voice = TtsService(db_path=get_database_path())
+    monkeypatch.setattr(voice, "synthesize_to_file", AsyncMock(side_effect=AssertionError("no voice")))
+    service = ChatService(db_path=get_database_path(), tts_service=voice)
+    monkeypatch.setattr(service, "_get_active_llm_adapter", AsyncMock(return_value=(Model(), "m", "custom")))
+    events = [event async for event in service.stream_chat("你好！", session_id="s_1", voice_profile_id=shiori["id"])]
+    by_name = {event["event"]: event["data"] for event in events}
+    assert by_name["done"]["chinese"] == "你好呀。" and by_name["line_audio"]["status"] == "skipped"
+    assert not {"audio_chunk", "audio_chunk_error", "voice_job"} & set(by_name)
+    assert all(word in asked[0].content for word in ("澄川 栞", *shiori["portrait"]["sprites"]["cardigan"]))

@@ -12,7 +12,7 @@ import pytest
 from galgame2voice.database import crud
 from galgame2voice.database.models import VoiceProfileCreate
 from galgame2voice.database.models_config import SettingsUpdate
-from galgame2voice.database.session import get_db, init_db
+from galgame2voice.database.session import get_database_path, get_db, init_db
 from galgame2voice.services import audio_cleaner, tts_cache_manager
 
 
@@ -51,15 +51,15 @@ async def test_old_generated_audio_goes_and_everything_of_the_player_stays(store
         ("chunk_3_0123456789ab.wav", 1), ("full_0123456789ab.wav", 1), ("voice_0123456789ab.WAV", 1),
         ("repair_0123456789ab.wav", 8), ("cache/orphan.wav", 1), ("cache/orphan.ogg", 1))]
     reference = store.put("voice_ffffffffffff.wav", 30)
-    sample = store.put("cache/sample.wav", 30)
-    kept = [reference, sample] + [store.put(name, days) for name, days in (
+    sample, loose = store.put("cache/sample.wav", 30), store.put("cache/loose.wav", 30)
+    kept = [reference, sample, loose] + [store.put(name, days) for name, days in (
         ("柚子_参考.wav", 30), ("my voice.MP3", 30), ("sample.opus", 30), ("chunk_final.wav", 30), ("clip.ogg", 30),
         ("chunk_0_aaaaaaaaaaaa.wav", 0), ("repair_aaaaaaaaaaaa.wav", 6), ("cache/being_written.wav", 0),
         ("cache/notes.txt", 30), ("references/voice_0123456789ab.wav", 30), ("cache/played.wav", 30))]
     await store.index("played", 0, store.audio / "cache/played.wav")
     await store.index("sample", 30, sample)
     async with get_db(store.db) as conn:
-        for path in (reference, sample):
+        for path in (reference, sample, loose):
             await crud.create_voice_profile(conn, VoiceProfileCreate(
                 name=path.stem, gpt_weights_path="a.ckpt", sovits_weights_path="b.pth", ref_audio_path=str(path)))
     await store.clean()
@@ -161,7 +161,7 @@ async def test_line_the_player_just_heard_survives(store):
 
 @pytest.mark.parametrize("configured,seconds", [(-5, 60), (0, 60), (60, 60), (600, 600)])
 async def test_cleaner_waits_between_rounds_and_survives_a_failed_one(monkeypatch, tmp_path, configured, seconds):
-    waits, rounds = [], []
+    waits, rounds, snapshots = [], [], []
 
     async def sleep(delay):
         waits.append(delay)
@@ -175,5 +175,7 @@ async def test_cleaner_waits_between_rounds_and_survives_a_failed_one(monkeypatc
     monkeypatch.setattr(audio_cleaner, "asyncio", SimpleNamespace(
         sleep=sleep, to_thread=asyncio.to_thread, CancelledError=asyncio.CancelledError))
     monkeypatch.setattr(audio_cleaner, "_run_audio_cleanup_cycle", clean)
+    monkeypatch.setattr("galgame2voice.database.backups.ensure_daily_database_backup", snapshots.append)
     await audio_cleaner._audio_cleanup_loop(tmp_path, configured)
     assert waits == [seconds] * 3 and rounds == [tmp_path] * 2
+    assert snapshots == [Path(get_database_path())] * 2  # the daily backup of an app that is never closed

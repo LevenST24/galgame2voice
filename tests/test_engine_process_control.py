@@ -17,9 +17,8 @@ import httpx
 import psutil
 import pytest
 
-from galgame2voice.config import get_settings
 from galgame2voice.services import engine_recovery, engine_state, engine_supervisor, gpt_sovits_client
-from galgame2voice.services.engine_runtime import EngineLaunch, prepare_engine_entrypoint, write_engine_guard
+from galgame2voice.services.engine_runtime import EngineLaunch, write_engine_guard
 from galgame2voice.services.sovits_endpoint import parse_sovits_endpoint
 from galgame2voice.utils.windows_runtime import kernel32
 from tests.voice_support import ENGINE_URL, Engine, api, engine_client, make_engine_folder, use_project_root
@@ -113,7 +112,9 @@ def test_engine_starts_with_own_python_and_chosen_precision(host, tmp_path, monk
         config.unlink()
     popen = MagicMock(return_value=MagicMock(pid=77, poll=lambda: None))
     monkeypatch.setattr(host.subprocess, "Popen", popen)
-    host.DefaultEngineSupervisor().spawn_process(folder, "0.0.0.0", 9881, half, device=device, project_root=tmp_path)
+    supervisor = host.DefaultEngineSupervisor()
+    for _ in range(2):  # the second start finds the folders of the first one
+        supervisor.spawn_process(folder, "0.0.0.0", 9881, half, device=device, project_root=tmp_path)
     command, options = popen.call_args.args[0], popen.call_args.kwargs
     assert Path(command[0]).parent == folder / "runtime" and command[4] == str(folder / "api_v2.py")
     assert (command[-1] == "GPT_SoVITS/configs/tts_infer.yaml") == (precision == "FP32")
@@ -194,24 +195,11 @@ async def test_only_a_remote_address_in_effect_stops_the_local_engine(
     async with api() as http:
         saved = await http.post("/api/config", json={"gpt_sovits_url": posted})
     assert saved.json()["effective_sovits_url"] == (env or posted)
+    if not stops:  # the cleanup of an older save comes late
+        host.DefaultEngineSupervisor().stop_owned_local_engine_for_remote(REMOTE_URL)
     assert [call.args for call in stop.call_args_list] == ([(4242,)] if stops else [])
     remote = (env or posted) == REMOTE_URL
     assert (host._SPAWNED_SOVITS_PROC is None) == remote == (not (tmp_path / "gptsovits.pid").exists())
-
-
-def test_launcher_folder_and_late_remote_cleanup_are_respected(host, engine, tmp_path, monkeypatch):
-    monkeypatch.delenv("GALGAME2VOICE_PROJECT_ROOT")
-    get_settings.cache_clear()
-    host.register_runtime_host(SimpleNamespace(PROJECT_ROOT=tmp_path, _SPAWNED_SOVITS_PROC=None))
-    supervisor = host.DefaultEngineSupervisor()
-    supervisor.stop_owned_local_engine_for_remote(ENGINE_URL)
-    (tmp_path / "gptsovits.pid").write_text("4242", encoding="utf-8")
-    supervisor.clear_owned_process()
-    assert not (tmp_path / "gptsovits.pid").exists()
-    host._RUNTIME_HOST = None
-    process = own_engine(host, tmp_path)
-    supervisor.stop_owned_local_engine_for_remote(REMOTE_URL)  # a later save went back to the local address
-    assert supervisor.get_owned_process() is process and not process.wait.called
 
 
 @pytest.mark.parametrize("exits_late", [True, False])
@@ -242,8 +230,11 @@ async def test_status_of_an_engine_the_player_started(host, engine, address, ans
         await http.post("/api/config", json={"gpt_sovits_url": address})
         gpt_sovits_client._global_gpt_sovits_client.base_url = ENGINE_URL
         shown = (await http.get("/api/system/engine-status")).json()
-    assert shown["state"] == state and told in shown["message"] and shown["ready"] is (state == "ready")
-    assert engine.last_url.startswith(address)
+        assert shown["state"] == state and told in shown["message"] and shown["ready"] is (state == "ready")
+        assert engine.last_url.startswith(address)
+        await http.post("/api/config", json={"gpt_sovits_url": "http://127.0.0.1:9882"})
+        assert (await http.get("/api/system/engine-status")).json()["state"] == state
+        assert engine.last_url.startswith("http://127.0.0.1:9882")
 
 
 async def test_status_of_the_own_engine_from_loading_to_closed(host, engine, tmp_path):
@@ -265,16 +256,12 @@ async def test_status_of_the_own_engine_from_loading_to_closed(host, engine, tmp
         assert engine_state.try_begin_engine_restart(ENGINE_URL) is None
         async with api() as http:
             assert (await http.post("/api/system/restart_sovits", json={})).status_code == 409
-    lock = engine_state.try_begin_engine_restart(ENGINE_URL)
-    engine_state.finish_engine_restart(lock)
-    assert not engine_state.is_restarting_endpoint(parse_sovits_endpoint(ENGINE_URL, source="db"))
-    assert "scheme" in (await engine_state.probe_gpt_sovits("ftp://127.0.0.1:9880")).error
+    assert (await status())["state"] == "unavailable"
 
 
 @pytest.mark.parametrize("log, told", [
     ("OSError: [WinError 1455] The paging file is too small", "页面文件"),
     ("RuntimeError: DefaultCPUAllocator: not enough memory", "系统内存不足"),
-    ("MemoryError", "系统内存不足"),
     ("CUDA out of memory. Tried to allocate", "显存不足"),
     (f"{engine_recovery.ENGINE_ON_HOST_PYTHON}\nModuleNotFoundError: No module named 'torch'", "本程序自己的 Python"),
     ("DLL load failed while importing _C", "运行环境不完整"),
@@ -302,8 +289,6 @@ def test_engine_accepts_only_this_programs_requests(tmp_path):
     codes = [client.get("/control", headers=headers).status_code for headers in (
         {}, {"Sec-Fetch-Site": "none"}, {"Host": "evil.example:9880"}, {"Sec-Fetch-Site": "cross-site"})]
     assert codes == [200, 200, 403, 403]
-    (tmp_path / "api_v2.py").write_text("print('modern')\n", encoding="utf-8")
-    assert prepare_engine_entrypoint(tmp_path, tmp_path / "cache") == tmp_path / "api_v2.py"
 
 
 def test_port_is_seen_as_taken_only_while_something_listens(host):

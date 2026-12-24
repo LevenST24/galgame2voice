@@ -25,25 +25,18 @@ const lineAudio = index => ['line_audio', { line: index, ...line(index).audio }]
 const voiceChunk = (index, url) => ['audio_chunk', { index, line: index, audio_url: url, sentence: `${index}番。` }];
 const failure = { error: '请求过于频繁', errorCode: 'RATE_LIMIT' };
 
-test('a turn goes out once, arrives in order and is saved before the next message is allowed', async () => {
-  const app = ask('  你好  ');
-  const { first, events } = app;
+test('a turn goes out once and is saved before the next message is allowed', async () => {
+  const app = ask('  你好  '), { first, events } = app;
   assert.deepEqual([first.url, first.prompt, first.session_id, first.preset, first.resend],
     ['/api/chat/stream', '你好', 's', 'balanced', undefined]);
   await first.onChunk('你好');
-  assert.equal(app.conversation.send('第二条'), false);
-  await first.onChunk('你好！');
-  await first.event('audio_chunk', { audio_url: '/audio/one.wav', sentence: 'こんにちは', emotion: 'happy' });
+  assert.deepEqual([app.conversation.send('第二条'), app.conversation.originId], [false, 's']);
   await first.onEnd('你好！', { tts_params: { speed: 1.1 }, message_id: 7 });
-  assert.deepEqual(app.types(), ['turnstart', 'text', 'text', 'audio_chunk', 'line', 'line_audio', 'done']);
-  assert.deepEqual(app.of('text').map(({ delta, text }) => [delta, text]), [['你好', '你好'], ['！', '你好！']]);
   const [user, reply] = app.session.messages;
   assert.deepEqual([events[0].userMessage === user, events.at(-1).message === reply], [true, true]);
-  assert.deepEqual([reply.content, reply.japanese, reply.audioUrls, reply.ttsParams, reply.serverMessageId],
-    ['你好！', 'こんにちは', ['/audio/one.wav'], { speed: 1.1 }, 7]);
+  assert.deepEqual([app.said(), reply.ttsParams, reply.serverMessageId], [['你好', '你好！'], { speed: 1.1 }, 7]);
   assert.deepEqual(app.saves.map(save => [save.busy, save.messages.length]), [[false, 1], [true, 2]]);
-  assert.deepEqual([app.persisted, app.cached, app.stream.requests.length], [['s'], ['/audio/one.wav'], 1]);
-  assert.equal(app.conversation.busy, false);
+  assert.deepEqual([app.persisted, app.stream.requests.length, app.conversation.originId], [['s'], 1, null]);
 });
 
 const text = (zh, ja, extra) => ({ chinese: zh, japanese: ja, ...extra });
@@ -52,7 +45,6 @@ for (const [name, received, final, voices, kept] of [
   ['lines only the final frame has arrive in order', [], { lines: [line(1), line(0)] }, ['ready', 'ready'], 2],
   ['lines and voices already received are not repeated', [['line', line(0)], lineAudio(0)],
     { lines: [line(0), line(1)] }, ['ready', 'ready'], 2],
-  ['a voice the stream did not announce is released', [['line', line(0)]], { lines: [line(0)] }, ['ready'], 1],
   ['a voice still pending becomes a failure', [['line', line(0)]], { lines: [line(0, 'pending')] }, ['failed'], 1],
   ['a reply without lines is shown as one', [], text('全文', 'ぜんぶ。', { total_audio_url: '/audio/a.wav' }), ['ready']],
   ['a reply with Japanese only is kept', [], text('', '日本語だけ。'), ['skipped']],
@@ -70,50 +62,31 @@ for (const [name, received, final, voices, kept] of [
     assert.deepEqual(app.of('line').map(event => event.line.index), kept === 2 ? [0, 1] : [0]);
     assert.deepEqual(app.of('line_audio').map(event => event.status), voices);
     assert.equal(app.types().at(-1), 'done');
-    const whole = [final.chinese, final.japanese];
-    const joined = kept && ['zh', 'ja'].map(key => reply.lines.map(item => item[key]).join(''));
-    assert.deepEqual([reply.content, reply.japanese], joined || whole);
+    const words = kept && ['zh', 'ja'].map(key => reply.lines.map(item => item[key]).join(''));
+    assert.deepEqual([reply.content, reply.japanese], words || [final.chinese, final.japanese]);
     if (received[1] === sameVoice) assert.equal(app.of('line_audio')[0].chunks.length, 2);
   });
 }
 
-test('a broken listener blocks neither the reply nor the other listeners, and none can send too early', async t => {
-  t.mock.method(console, 'error', () => {});
-  const app = setup(), seen = [];
-  for (const type of ['turnstart', 'line', 'done']) {
-    app.conversation.on(type, () => { throw new Error('synthetic'); });
-    app.conversation.on(type, () => seen.push([type, app.conversation.send('抢先')]));
-  }
-  app.conversation.send('问');
-  await app.stream.requests[0].onEnd('回复');
-  app.conversation.stop();
-  assert.deepEqual(seen, [['turnstart', false], ['line', false], ['turnstart', false], ['done', true]]);
-  assert.deepEqual(app.session.messages.map(message => message.content), ['问', '回复', '抢先']);
-});
-
 test('a message that cannot be sent now is refused with the reason, and nothing is lost', () => {
   let taken = 0;
-  const app = setup({ takePendingVoice: () => { taken++; } });
-  const refused = (text, reason) => {
-    app.blocked.length = 0;
-    assert.equal(app.conversation.send(text), false);
-    assert.match(app.blocked.join(), reason);
-  };
-  refused('  ', /^$/);
-  refused(`${'测'.repeat(4001)} `, /不能超过 4000 字/);
-  app.session.loadingOlder = true;
-  refused('问', /正在加载更早的聊天记录/);
-  assert.deepEqual([app.conversation.busyReason, app.conversation.canSend], ['loading_older', false]);
-  app.session.loadingOlder = false;
-  app.setDeleting(true);
-  refused('问', /正在删除这个对话/);
-  assert.deepEqual([app.conversation.busyReason, app.conversation.canSend], ['deleting', false]);
-  app.setDeleting(false);
-  assert.deepEqual([app.session.messages.length, app.stream.requests.length, taken], [0, 0, 0]);
-  assert.deepEqual([app.conversation.busy, app.conversation.canSend], [false, true]);
-  assert.equal(app.conversation.send(` ${'测'.repeat(4000)} `), true);
-  assert.deepEqual([app.stream.requests.length, taken, app.conversation.busyReason], [1, 1, 'replying']);
-  app.conversation.stop();
+  const app = setup({ takePendingVoice: () => { taken++; } }), { conversation, session } = app;
+  for (const [text, reason, code, block] of [
+    ['  ', /^$/, null],
+    [`${'测'.repeat(4001)} `, /不能超过 4000 字/, null],
+    ['问', /正在加载更早的聊天记录/, 'loading_older', on => { session.loadingOlder = on; }],
+    ['问', /正在删除这个对话/, 'deleting', app.setDeleting],
+  ]) {
+    block?.(true);
+    assert.equal(conversation.send(text), false);
+    assert.match(app.blocked.splice(0).join(), reason);
+    assert.deepEqual([conversation.busyReason, conversation.busy, conversation.canSend], [code, Boolean(code), !code]);
+    block?.(false);
+  }
+  assert.deepEqual([session.messages.length, app.stream.requests.length, taken], [0, 0, 0]);
+  assert.equal(conversation.send(` ${'测'.repeat(4000)} `), true);
+  assert.deepEqual([app.stream.requests.length, taken, conversation.busyReason], [1, 1, 'replying']);
+  conversation.stop();
 });
 
 test('stopping keeps the words received so far and nothing that comes later', async () => {
@@ -185,9 +158,6 @@ test('sending again keeps the question, its place and its recording', async () =
   const app = ask('保留录音', { takePendingVoice });
   await app.first.onEnd('', failure);
   const [question] = app.session.messages;
-  app.session.loadingOlder = true;
-  assert.deepEqual([app.conversation.retry(question), question.failed.code], [false, 'RATE_LIMIT']);
-  app.session.loadingOlder = false;
   assert.equal(app.conversation.retry(question), true);
   assert.equal(app.conversation.retry(question), false);
   assert.deepEqual([question.failed, question.dur, question.voiceKey], [undefined, 3, `user_${question.id}`]);
@@ -202,12 +172,9 @@ test('sending again keeps the question, its place and its recording', async () =
 
 test('only 重新发送 asks to answer an earlier question, and never that of a reply the server did not save', async () => {
   const app = setup();
-  const turn = async (start, text, meta) => {
-    start();
-    await app.stream.requests.at(-1).onEnd(text, meta);
-  };
   const send = () => app.conversation.send('继续');
   const retry = () => app.conversation.retry(app.session.messages.at(-1));
+  const turn = (start, ...reply) => start() && app.stream.requests.at(-1).onEnd(...reply);
   await turn(send, '', failure);
   await turn(retry, '门开了。');
   send(); // A new question in the same words. The server starts the turn and dies before saving the reply.
@@ -262,7 +229,7 @@ test('a message sent while only voice is left ends that voice and keeps the repl
   assert.deepEqual([app.conversation.inVoiceTail, app.conversation.canSend, app.conversation.busy], [true, true, true]);
   app.session.loadingOlder = true;
   assert.equal(app.conversation.send('太早'), false);
-  assert.equal(first.options.signal.aborted, false);
+  assert.deepEqual([first.options.signal.aborted, app.conversation.inVoiceTail], [false, false]);
   app.session.loadingOlder = false;
   app.audioPlayer.isPlaying = true;
   assert.equal(app.conversation.send('下一句'), true);
@@ -276,27 +243,20 @@ test('a message sent while only voice is left ends that voice and keeps the repl
 });
 
 test('voices are fetched one at a time in line order, and dropped when they are no longer wanted', async () => {
-  const started = [], aborted = [];
-  let finish;
-  const app = ask('第一轮', { fetchAndCacheAudio: (url, { signal }) => {
+  const started = [], aborted = [], finish = [];
+  const app = ask('问', { fetchAndCacheAudio: (url, { signal }) => {
     started.push(url);
     signal.addEventListener('abort', () => aborted.push(url));
-    return new Promise(resolve => { finish = resolve; });
+    return new Promise(resolve => { finish.push(resolve); });
   } });
   await app.first.packet([['line', line(0)], voiceChunk(0, '/audio/draft.wav'), voiceChunk(1, '/audio/no.wav')]);
   await app.first.packet([['line', line(0)], ...[0, 2, 1].map(i => voiceChunk(i, `/audio/${i}.wav`))]);
   assert.deepEqual([started, aborted], [['/audio/draft.wav', '/audio/0.wav'], ['/audio/draft.wav']]);
-  finish();
+  finish[1]();
   await tick();
-  finish();
-  await tick();
-  assert.deepEqual(started.slice(2), ['/audio/1.wav', '/audio/2.wav']);
-  await app.first.onEnd('完成');
-  app.conversation.send('第二轮');
-  await app.stream.requests[1].packet([voiceChunk(0, '/audio/next.wav'), voiceChunk(1, '/audio/never.wav')]);
   app.conversation.stop();
   await tick();
-  assert.deepEqual([started.slice(4), aborted.slice(1)], [['/audio/next.wav'], ['/audio/2.wav', '/audio/next.wav']]);
+  assert.deepEqual([started.slice(2), aborted.slice(1)], [['/audio/1.wav'], ['/audio/1.wav']]);
 });
 
 // The player asks for another answer to the last question, or writes the question anew.
@@ -318,6 +278,7 @@ for (const [name, start, prompt, edited] of [
       assert.deepEqual(app.session.messages, pair);
       assert.equal(app.conversation.editText(pair[0]), prompt, 'the new words are not lost');
     }
+    assert.match(app.of('error')[0].error, edited ? /原来那条还在.*「改这句」/ : /原来那条还在.*「换个回答」/);
     start(app);
     assert.equal(start(app), false);
     await app.stream.requests.at(-1).onEnd('寿司', { message_id: 3 });

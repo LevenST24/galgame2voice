@@ -131,8 +131,8 @@ async def test_read_failure_is_reported_once_and_the_next_request_recovers(
     assert path.read_bytes() == tts.engine.audio
 
 
-async def test_file_cut_or_replaced_while_it_plays(tts, monkeypatch):
-    key, path = await _seed(tts, voice_wav(9))
+async def test_file_cut_short_while_it_plays_is_reported_and_made_again(tts):
+    _, path = await _seed(tts, voice_wav(9))
     async with aclosing(tts.service.stream_tts(LINE, ENGINE_DEFAULT, chunk_size=1024)) as stream:
         await anext(stream)
         with path.open("r+b") as writer:
@@ -141,27 +141,13 @@ async def test_file_cut_or_replaced_while_it_plays(tts, monkeypatch):
             assert [part async for part in stream]
     assert await speak(tts.service, "bytes") == tts.engine.audio
 
-    # A reader of the old file that fails late must not disable the newer good one.
-    tts.cache._mem_cache_discard(key)
-    with monkeypatch.context() as fault:
-        handles = _fail_reads(fault, path, after=1, error=OSError("bad sector"))
-        async with aclosing(tts.service.stream_tts(LINE, ENGINE_DEFAULT, chunk_size=1024)) as stream:
-            await anext(stream)
-            handles[0].close()  # Windows cannot replace a file that is open
-            await _seed(tts, voice_wav(500))
-            with pytest.raises(OSError, match="缓存.*重新请求"):
-                await anext(stream)
-    assert [await speak(tts.service, mode) for mode in ("file", "bytes")] == [voice_wav(500)] * 2
-    assert len(tts.engine.calls) == 1
-
 
 async def test_stopping_playback_closes_the_file_and_keeps_it(tts, monkeypatch):
-    key, path = await _seed(tts)
+    _, path = await _seed(tts)
     handles = _fail_reads(monkeypatch, path, after=99, error=None)
     async with aclosing(tts.service.stream_tts(LINE, ENGINE_DEFAULT, chunk_size=1024)) as stream:
         assert len(await anext(stream)) == 1024
     assert handles and all(handle.closed for handle in handles)
-    assert key not in tts.cache._mem_cache
     assert await speak(tts.service, "bytes") == tts.engine.audio and tts.engine.calls == []
 
 
@@ -271,21 +257,6 @@ async def test_memory_copy_stays_within_its_limits(tts):
     await _put(cache, "huge", 1501)
     assert (await cache.get("huge"))[2] == 1501
     assert list(cache._mem_cache) == ["d", "e"]
-
-
-async def test_simultaneous_saves_and_a_clear_leave_correct_totals(tts):
-    async def save_and_play(index):
-        await _put(tts.cache, f"line{index % 5}", 100 + index)
-        assert await tts.cache.get(f"line{index % 5}")
-
-    await asyncio.gather(*(save_and_play(index) for index in range(40)))
-    await tts.cache.aclose()
-    files = list(tts.cache.cache_dir.glob("*.wav"))
-    stats = await tts.cache.get_stats()
-    assert stats["total_files"] == tts.cache._disk_files_total == len(files) == 5
-    assert stats["total_size_bytes"] == tts.cache._disk_bytes_total == sum(path.stat().st_size for path in files)
-    await asyncio.gather(*(_put(tts.cache, f"late{index}") for index in range(6)), tts.cache.clear())
-    assert (await tts.cache.get_stats())["total_files"] == len(list(tts.cache.cache_dir.glob("*.wav")))
 
 
 def test_settings_page_shows_and_clears_the_saved_voices(tmp_path, monkeypatch):

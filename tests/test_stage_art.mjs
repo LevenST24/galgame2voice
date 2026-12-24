@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createListAvatar } from '../frontend/src/adv/avatar.js';
+import { createListener } from '../frontend/src/adv/listening.js';
 import { createStaging, stagingTransform } from '../frontend/src/adv/staging.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { setupStage } from './helpers/stage.mjs';
@@ -33,11 +34,10 @@ test('the pose a chat ended in is there again on reload, on switching and with l
   h.start(); h.line(0, { act: { face: 'wink' } });
   assert.equal(await look(h), 'b/uniform wink');
   h.line(1, { act: { pose: 'a' } }); h.app.action('advance');
-  assert.equal(await look(h), 'a/uniform smile');
+  const read = await look(h);
   h.app.update();
-  assert.equal(await look(h), 'a/uniform smile', 'a refresh during the reply does not go back');
-  h.done();
-  h.switchSession(1); await microtasks();
+  assert.deepEqual([read, await look(h)], ['a/uniform smile', 'a/uniform smile'], 'a refresh does not go back');
+  h.done(); h.switchSession(1); await microtasks();
   assert.equal(await look(h), 'a/uniform smile');
   h.sessions[1].messages = [spoke('late', { pose: 'b' })]; h.app.update();
   assert.equal(await look(h), 'b/uniform smile');
@@ -59,7 +59,7 @@ test('a dropped draft takes its pose with it, a stopped reply leaves the pose of
 test('an outfit tried in the settings keeps the face; saving keeps it on, cancelling and 默认 take it off', async t => {
   const h = setupStage(t, { portrait: pack() });
   await h.paint(); h.start(); h.line(0, { emotion: 'sad' });
-  const preview = async outfit => {
+  const preview = outfit => {
     h.app.action('settings');
     const select = h.app.configPanel.controls.advOutfit;
     select.value = outfit; select.dispatchEvent({ type: 'change' });
@@ -69,8 +69,7 @@ test('an outfit tried in the settings keeps the face; saving keeps it on, cancel
   h.q('.adv-config-btn-cancel').click();
   assert.equal(await look(h), 'a/uniform cry');
   await preview('casual'); h.q('.adv-config-btn-save').click();
-  assert.equal(await look(h), 'a/casual cry');
-  assert.equal(h.saves.at(-1).advOutfit, 'casual');
+  assert.deepEqual([await look(h), h.saves.at(-1).advOutfit], ['a/casual cry', 'casual']);
   h.sessions[0].settings.advOutfit = ''; h.app.update();
   assert.equal(await look(h), 'a/uniform cry');
 });
@@ -79,16 +78,15 @@ test('the character blushes more readily as affection grows, from the saved leve
   let saved;
   const h = setupStage(t, { voice: false, portrait: pack(),
     deps: { loadAffection: () => new Promise(resolve => { saved = resolve; }) } });
-  await h.paint();
   const blushes = async (index, emotion) => {
-    h.line(index, { emotion }); if (index) h.app.action('advance');
+    if (index !== undefined) h.line(index, { emotion });
+    if (index) h.app.action('advance');
     return (await h.paint()).state.blush;
   };
-  h.start();
+  await h.paint(); h.start();
   assert.equal(await blushes(0, 'shy'), false);
   saved(2);
-  assert.equal((await h.paint()).state.blush, true, 'level 2 blushes on a shy line');
-  assert.equal(await blushes(1, 'gentle'), false);
+  assert.deepEqual([await blushes(), await blushes(1, 'gentle')], [true, false], 'level 2 blushes on a shy line');
   h.done({ affection: { score: 45, level: 3, points_earned: 2 } });
   h.start(); h.done({ affection: { score: 0, level: 1, points_earned: 0 } }); // An update that failed.
   h.start();
@@ -101,9 +99,8 @@ test('image links are renewed before they run out and each morning; if that fail
     asked++;
     return pack(`?exp=${wall / 1000 + 3600}&round=${asked}`);
   } } });
-  const status = h.q('.adv-art-status');
-  await h.paint(); h.start(); h.line(0, { emotion: 'sad' });
-  assert.equal(await look(h), 'a/uniform cry');
+  const now = () => [asked, h.q('.adv-art-status').hidden];
+  await h.paint(); h.start(); h.line(0, { emotion: 'sad' }); await h.paint();
   wall += 3539_000; h.clock.tick(3539_000);
   assert.equal(asked, 1);
   wall += 1000; h.clock.tick(1000);
@@ -117,43 +114,50 @@ test('image links are renewed before they run out and each morning; if that fail
   for (const emotion of ['gentle', 'sad']) {
     await morning(emotion); await h.paint(); h.done(); h.app.action('advance');
   }
-  assert.deepEqual([asked, status.hidden], [4, true]);
+  assert.deepEqual(now(), [4, true]);
   await morning('gentle'); await h.refuse(); await h.paint();
-  assert.deepEqual([asked, status.hidden], [5, false], 'no loop of requests');
+  assert.deepEqual(now(), [5, false], 'no loop of requests');
   assert.ok(h.app.sprite.getLastCommitted());
-  status.click(); await h.paint();
-  assert.deepEqual([asked, status.hidden], [6, true]);
-  h.app.reloadCharacters([7]); h.app.reloadCharacters([1]); await h.paint();
-  assert.equal(asked, 7, 'a pack that changed on disk is read again when its character is on stage');
+  h.q('.adv-art-status').click(); await h.paint();
+  assert.deepEqual(now(), [6, true]);
+  // A pack that changed on disk is read again when its character is on stage.
+  const reads = [[7], [1], undefined].map(ids => { h.app.reloadCharacters(ids); return asked; });
+  assert.deepEqual(reads, [6, 7, 8]);
 });
 
 test('without art the stage says so, and leads to the characters when none is chosen', async t => {
-  const h = setupStage(t);
+  let load = async () => null;
+  const h = setupStage(t, { deps: { loadPortrait: id => load(id) } });
   await microtasks();
   const status = h.q('.adv-art-status');
   assert.deepEqual([status.hidden, status.textContent], [false, '此角色暂无立绘']);
-  status.click();
-  assert.equal(h.calls.settings, 0);
+  load = async () => { throw new Error('offline'); };
+  status.click(); await microtasks();
+  assert.deepEqual([h.calls.settings, status.textContent], [0, '立绘暂时无法加载，点击重试']);
+  load = async id => { if (id !== 2) throw new Error('offline'); return pack(); };
+  h.switchCharacter({ id: 2, name: '有立绘' });
+  assert.equal(await look(h), 'a/uniform smile');
+  h.switchCharacter({ id: 3, name: '没读到' });
+  assert.equal(await h.paint(), null, 'the art of the one before does not stay');
   h.switchCharacter({ name: '角色' }); await h.paint();
-  assert.equal(status.textContent, '还没有选角色，点这里选择');
-  status.click();
-  assert.equal(h.calls.settings, 1);
+  const hint = status.textContent; status.click();
+  assert.deepEqual([hint, h.calls.settings], ['还没有选角色，点这里选择', 1]);
+});
+
+test('she leans in to a question or a worry and nods to the rest, never the same twice in a row', () => {
+  assert.deepEqual(['早安', '晚安', '在吗？', '好累', '明天见', ''].map(createListener()),
+    ['nod', null, 'lean-in', null, 'nod', null]);
 });
 
 test('moves on stage have limits, wear off by themselves and never cut off the face', () => {
   const s = createStaging({ random: () => 1 });
-  for (let i = 0; i < 4; i++) s.next({ move: 'left' });
-  assert.deepEqual(s.current(), { x: -2, depth: 1 });
-  for (let i = 0; i < 8; i++) s.next({ move: 'right' });
-  assert.equal(s.current().x, 2);
-  assert.equal(s.next({ move: 'center' }).x, 0);
-  assert.equal(s.next({ move: 'approach' }).depth, 2);
-  assert.equal(s.next({ move: 'closeup' }).depth, 3);
-  for (let i = 0; i < 14; i++) s.next({});
-  assert.equal(s.current().depth, 1);
-  for (let i = 0; i < 5; i++) s.next({ move: 'retreat' });
-  assert.equal(s.current().depth, 0);
-  assert.deepEqual(s.next({ enabled: false, move: 'right' }), { x: 0, depth: 1 });
+  const go = (move, times = 1) => {
+    for (let i = 0; i < times; i++) s.next({ move });
+    return Object.values(s.current());
+  };
+  assert.deepEqual([go('left', 4), go('right', 8), go('center'), go('approach'), go('closeup')],
+    [[-2, 1], [2, 1], [0, 1], [0, 2], [0, 3]]);
+  assert.deepEqual([go(undefined, 14), go('retreat', 5)], [[0, 1], [0, 0]]);
   for (let depth = 0; depth < 4; depth++) for (let x = -2; x <= 2; x++) {
     const at = stagingTransform({ x, depth }, { centerX: 1100, headY: 70, faceBottom: 500 });
     assert.ok(at.y + 70 * at.scale >= 20 && at.y + 500 * at.scale <= 680);
@@ -169,15 +173,13 @@ test('a chat in the list shows the first letter, then the head; failed pictures 
   const rect = { x: 10, y: 0, width: 100, height: 100 }, layers = [{ file: '/a.png', width: 200, height: 400 }];
   const shiori = { initial: '栞', who: 'a', load: async () => ({ rect, layers }) };
   const row = doc.body.appendChild(createListAvatar(shiori));
+  const broken = createListAvatar({ initial: '琉', who: 'b', load: async () => { throw new Error('offline'); } });
   await microtasks();
   assert.deepEqual([row.textContent, row.children.length], ['栞', 0], 'not asked for while out of sight');
-  show([{ target: row, isIntersecting: true }]); await microtasks();
-  assert.deepEqual([row.children[0].src, row.children[0].style.left], ['/a.png', '-10%']);
-  assert.equal(createListAvatar({ ...shiori, previous: row }), row, 'redrawing the list keeps the picture');
-  assert.notEqual(createListAvatar({ ...shiori, who: 'b', previous: row }), row);
+  show([row, broken].map(target => ({ target, isIntersecting: true }))); await microtasks();
+  assert.deepEqual([row.children[0].src, row.children[0].style.left, broken.textContent], ['/a.png', '-10%', '琉']);
+  const same = ['a', 'b'].map(who => createListAvatar({ ...shiori, who, previous: row }) === row);
+  assert.deepEqual(same, [true, false], 'redrawing the list keeps the picture');
   row.children[0].onerror();
   assert.deepEqual([row.textContent, row.children.length], ['栞', 0]);
-  const broken = createListAvatar({ initial: '琉', who: 'b', load: async () => { throw new Error('offline'); } });
-  show([{ target: broken, isIntersecting: true }]); await microtasks();
-  assert.equal(broken.textContent, '琉');
 });

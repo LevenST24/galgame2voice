@@ -169,6 +169,7 @@ async def _remember(chats, key, value, noted, *, category="fact"):
     ("2027-03-04 10:00:00", {}, "「面试：今天下午」。"),
     ("2027-03-03 10:00:00", {}, "「面试：昨天下午」，已经过去了"),
     ("2027-02-27 10:00:00", {}, "「面试：5天前下午」，已经过去了"),
+    ("2027-03-03 10:00:00", {"talked": "2027-03-04 02:00:00"}, "「面试：昨天下午」，已经过去了"),  # talked before it
     ("2027-03-05 00:30:00", {}, None),  # said this morning
     ("2027-03-04 10:00:00", {"value": "后天"}, None),  # still to come
     ("2027-03-01 10:00:00", {"talked": "2027-03-04 10:00:00"}, None),  # they have talked since
@@ -236,6 +237,7 @@ def test_a_long_break_is_mentioned_and_a_short_one_is_not():
 async def test_the_model_is_told_the_players_time_and_the_break(chats, clock):
     clock(2026, 12, 22, 22, 15)
     await chats.add("now", "早", "晚安", at="2026-12-19 15:00:00")
+    await chats.add("now", "我回来了", at="2026-12-22 14:15:00")  # the question itself is saved before it is answered
     system = await chats.system()
     assert system.count("【现在的时间】") == 1 and "晚上22点多" in system and "3天前" in system
     assert "清晨6点多" in await chats.system(offset=-480)

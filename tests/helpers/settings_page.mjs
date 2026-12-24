@@ -33,9 +33,7 @@ export function mountIndex(doc) {
     if (closing) { stack.pop(); continue; }
     const el = doc.createElement(tag);
     if (text.trim()) el.textContent = text.trim();
-    el.scrollIntoView = () => {};
-    el.getClientRects = () => [{}];
-    el.select = () => {};
+    Object.assign(el, { scrollIntoView() {}, select() {}, getClientRects: () => [{}] });
     if (tag === 'select') bindSelect(el);
     for (const [, name, value = ''] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) {
       el.setAttribute(name, value);
@@ -124,6 +122,7 @@ export function fakeServer(state = {}) {
 /** Puts a new page, storage and fetch in place for one test. */
 export function fakeBrowser(t, server) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const level of ['error', 'warn']) t.mock.method(console, level, () => {});
   const doc = fakeDocument();
   const stored = new Map();
   const values = { document: doc, fetch: server.fetch, confirm: () => true, window: undefined, location: undefined,
@@ -140,14 +139,16 @@ export function fakeBrowser(t, server) {
   const disabled = (...ids) => ids.map(id => dom[id].disabled);
   const tab = () => dom.gTabs.querySelector('.active').dataset.gtab;
   const goTo = async name => { dom.gTabs.querySelector(`[data-gtab="${name}"]`).click(); await flush(); };
-  // Forgets the notices and requests so far.
+  const click = async id => { dom[id].click(); await flush(); };
+  const open = async name => { settings.openGlobalSettings(name); await flush(); };
+  const close = async () => { dom.globalModal.querySelector('[data-close]').click(); await flush(); };
   const forget = () => { shown.length = 0; dom.toastRoot.replaceChildren(); server.calls.length = 0; };
   t.after(async () => {
     closeAllModals();
     settings.initGlobalSettings({});
     await flush();
   });
-  return { doc, dom, shown, toasts, forget, text, disabled, tab, goTo };
+  return { doc, dom, shown, toasts, forget, text, disabled, tab, goTo, click, open, close };
 }
 
 /** Opens the settings on `tab` with everything loaded. */
@@ -163,11 +164,9 @@ export async function settingsPage(t, { tab = 'models', callbacks = {}, before, 
     dom[id].dispatchEvent({ type: 'change' });
     await flush();
   };
-  const click = async id => { dom[id].click(); await flush(); };
-  const open = async (name = tab) => { settings.openGlobalSettings(name); await flush(); };
-  const close = async () => { closeModal(dom.globalModal); await flush(); };
+  const open = (name = tab) => browser.open(name);
   const tick = async ms => { t.mock.timers.tick(ms); await flush(); };
   await open();
   server.calls.length = 0;
-  return { ...browser, server, type, edit, click, open, close, tick };
+  return { ...browser, server, type, edit, open, tick };
 }

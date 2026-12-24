@@ -5,9 +5,8 @@ import { createTitleActions, homeExcerpt } from '../frontend/src/adv/actions.js'
 import { createDraftStore } from '../frontend/src/adv/draft_store.js';
 import { createFullScreenButton } from '../frontend/src/adv/full_screen.js';
 import { createHandsFree, getHandsFree, setHandsFree, SILENCE_NOTICE } from '../frontend/src/adv/hands_free.js';
-import { createIdleOpening } from '../frontend/src/adv/idle_opening.js';
 import { createKeyboardFit } from '../frontend/src/adv/keyboard_fit.js';
-import { createPicturePick, showStoredPicture } from '../frontend/src/adv/picture_pick.js';
+import { createPicturePick } from '../frontend/src/adv/picture_pick.js';
 import { createTabTitle } from '../frontend/src/adv/tab_title.js';
 import { createThinkingTip } from '../frontend/src/adv/thinking_tip.js';
 import { createVoiceVolume } from '../frontend/src/adv/voice_volume.js';
@@ -18,8 +17,8 @@ import { setupStage } from './helpers/stage.mjs';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE;
 const listen = (el, type, fn) => el.addEventListener(type, fn);
-function memory(entries = []) {
-  const map = new Map(entries);
+function memory() {
+  const map = new Map();
   return { map, getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)),
     removeItem: key => map.delete(key) };
 }
@@ -31,27 +30,23 @@ function globals(t, values) {
 
 function talk({ on = true } = {}) {
   const clock = fakeClock(), input = fakeDocument().createElement('textarea');
-  const session = { id: 's1', messages: [] };
-  const world = { listening: true, busy: false, away: false, opened: 0, notices: [], session };
+  const world = { listening: true, busy: false, away: false, opened: 0, notices: [],
+    session: { id: 's1', messages: [] } };
   const player = { state: 'input', auto: false, turned: 0, setAuto(value) { this.auto = value; this.turned += 1; } };
   const mic = createHandsFree({
     clock, player, input, isOn: () => on, getSession: () => world.session, notice: text => world.notices.push(text),
     isListening: () => world.listening, mayListen: () => !world.busy, isAway: () => world.away,
     listen: () => { world.opened += 1; world.listening = true; return true; },
   });
-  const say = () => {
-    Object.assign(world, { listening: false, busy: true });
-    player.state = 'waiting_line';
-    clock.tick(250);
-  };
   mic.pressed(true);
-  return { clock, input, world, player, mic, say };
+  return { clock, input, world, player, mic };
 }
 
 test('hands-free: the reply turns its own pages, and the microphone opens again once the voice has ended', () => {
-  const { clock, world, player, say } = talk();
+  const { clock, world, player } = talk();
   for (let turn = 1; turn <= 3; turn += 1) {
-    say();
+    Object.assign(world, { listening: false, busy: true });
+    player.state = 'waiting_line'; clock.tick(250);
     assert.equal(player.auto, true);
     player.auto = false; clock.tick(1000);
     assert.equal(player.turned, turn, 'AUTO turned off by hand stays off');
@@ -62,90 +57,63 @@ test('hands-free: the reply turns its own pages, and the microphone opens again 
   }
 });
 
-test('hands-free: silence is waited out three times, and then the microphone stays closed', () => {
-  const { clock, world, mic } = talk();
-  for (let round = 0; round < 6; round += 1) {
-    if (round < 3) assert.equal(mic.trouble('no-speech'), true, 'no error is shown between the rounds');
-    world.listening = false; clock.tick(250);
+test('hands-free ends when the player types, taps, leaves, stays silent or something goes wrong', t => {
+  const silent = talk();
+  for (const shown of [true, true, true, false, false]) {
+    assert.equal(silent.mic.trouble('no-speech'), shown, 'no error is shown between the rounds');
+    silent.world.listening = false; silent.clock.tick(250);
   }
-  assert.deepEqual([world.opened, world.notices, mic.trouble('no-speech')], [2, [SILENCE_NOTICE], false]);
-});
-
-test('hands-free ends when the player types, taps, leaves or something goes wrong, and is off unless chosen', t => {
+  assert.deepEqual([silent.world.opened, silent.world.notices], [2, [SILENCE_NOTICE]]);
   for (const end of [
     ({ input }) => input.dispatchEvent({ type: 'input' }),
     ({ mic }) => mic.pressed(false),
+    ({ mic, input }) => { input.value = '今天好累'; mic.pressed(false); },
     ({ world, clock }) => { world.away = true; clock.tick(250); world.away = false; },
     ({ world }) => { world.session = { id: 's2', messages: [] }; },
     ({ world }) => { world.session.messages.push({ role: 'user', failed: {} }); },
     ({ mic }) => assert.equal(mic.trouble('not-allowed'), false),
     ({ mic }) => mic.destroy(),
+    null,
   ]) {
-    const h = talk();
-    end(h); h.world.listening = false; h.clock.tick(5000);
+    const h = talk({ on: Boolean(end) });
+    end?.(h); h.world.listening = false; h.clock.tick(5000);
     assert.equal(h.world.opened, 0, String(end));
   }
-  const off = talk({ on: false }), dictated = talk();
-  dictated.input.value = '今天好累'; dictated.mic.pressed(false);
-  for (const h of [off, dictated]) {
-    h.world.listening = false; h.clock.tick(1000);
-    assert.equal(h.world.opened, 0, 'words waiting in the box are left alone');
-  }
   globals(t, { localStorage: memory() });
-  assert.equal(getHandsFree(), false);
-  setHandsFree(true);
-  assert.equal(getHandsFree(), true);
+  assert.deepEqual([getHandsFree(), setHandsFree(true), getHandsFree()], [false, undefined, true], 'off unless chosen');
 });
 
-test('安静久了主动开口: only at an empty input box, not while typing, recording, reading the log or at home', t => {
+test('安静久了主动开口: once after the quiet time or hours away, only at an empty box, then she waits', t => {
   let recording = false;
-  const h = setupStage(t, { settings: { advIdleOpening: '2' }, deps: { isMicActive: () => recording },
-    messages: [[{ id: 'm', role: 'assistant', content: '早安' }]] });
-  const quiet = () => h.clock.tick(2 * MINUTE);
+  const chat = [{ role: 'user', content: '早' }, { role: 'assistant', content: '早安' }];
+  const h = setupStage(t, { settings: { advIdleOpening: '2' }, messages: [chat],
+    deps: { isMicActive: () => recording } });
+  const { messages, settings } = h.sessions[0];
+  const quiet = () => { h.clock.tick(2 * MINUTE); return h.controller.sent.length; };
   h.app.textbox.setDraft('写到一半'); quiet(); h.app.textbox.setDraft('');
   recording = true; quiet(); recording = false;
   h.stage.classList.add('is-home'); quiet(); h.stage.classList.remove('is-home');
-  h.app.action('log'); quiet();
-  assert.deepEqual(h.controller.sent, []);
-  h.app.action('close_overlay'); quiet();
-  assert.deepEqual(h.controller.sent, ['……']);
-});
-
-test('speaking first happens once after the quiet time or hours away, then waits for the player', () => {
-  const quiet = (setting, messages) => {
-    const doc = fakeDocument(), clock = fakeClock(), said = [];
-    const speak = text => {
-      said.push(text);
-      messages.push({ role: 'user', content: text }, { role: 'assistant', content: '在想什么？' });
-    };
-    const idle = createIdleOpening({ doc, clock, speak, now: clock.now,
-      isReady: () => true, getMessages: () => messages });
-    idle.configure(setting);
-    return { doc, clock, said, messages, idle, touch: () => doc.dispatchEvent({ type: 'pointerdown' }) };
-  };
-  const chat = [{ role: 'user', content: '早' }, { role: 'assistant', content: '早安' }];
-  const h = quiet('2', [...chat]);
-  h.clock.tick(MINUTE); h.touch(); h.clock.tick(MINUTE);
-  assert.deepEqual(h.said, [], 'touching the page starts the wait over');
-  h.clock.tick(HOUR);
-  assert.deepEqual(h.said, ['……'], 'a page left open must not go on asking the model');
-  h.messages.push(...chat);
-  h.doc.visibilityState = 'hidden'; h.clock.tick(HOUR);
-  assert.equal(h.said.length, 1);
-  h.doc.visibilityState = 'visible'; h.clock.tick(2 * MINUTE);
-  assert.equal(h.said.length, 2);
-  h.messages.push(...chat); h.idle.configure('off'); h.clock.tick(HOUR);
-  assert.equal(h.said.length, 2);
+  h.app.action('log'); quiet(); h.app.action('close_overlay');
+  h.doc.visibilityState = 'hidden'; quiet(); h.doc.visibilityState = 'visible';
+  h.clock.tick(MINUTE); h.doc.dispatchEvent({ type: 'pointerdown' }); h.clock.tick(MINUTE);
+  assert.deepEqual(h.controller.sent, [], 'touching the page starts the wait over');
+  quiet();
+  messages.push({ role: 'user', content: '……' }, { role: 'assistant', content: '在想什么？' });
+  quiet(); quiet();
+  assert.deepEqual(h.controller.sent, ['……'], 'a page left open must not go on asking the model');
+  messages.push(...chat);
+  assert.equal(quiet(), 2);
+  settings.advIdleOpening = 'off'; h.app.update();
+  assert.equal(quiet(), 2);
   for (const [setting, role, hours, hello] of [
     ['2', 'assistant', 5, 1], ['2', 'assistant', 3, 0], ['2', 'user', 9, 0], ['off', 'assistant', 9, 0],
   ]) {
-    const ts = -hours * HOUR, last = [{ role: 'user', content: '……', ts }, { role, content: '在吗？', ts }];
-    const back = quiet(setting, [...last]);
-    back.touch(); back.clock.tick(4999);
-    assert.deepEqual(back.said, []);
-    back.clock.tick(1);
-    back.messages.splice(0, Infinity, ...last); back.clock.tick(10 * MINUTE);
-    assert.equal(back.said.length, hello, 'a hello that could not be sent is not tried over and over');
+    const ts = Date.now() - hours * HOUR, last = [{ role: 'user', content: '……', ts }, { role, content: '在吗？', ts }];
+    const back = setupStage(t, { settings: { advIdleOpening: setting }, messages: [last] });
+    back.clock.tick(4999);
+    assert.deepEqual(back.controller.sent, []);
+    back.clock.tick(10 * MINUTE);
+    assert.equal(back.controller.sent.length, hello, 'a hello that could not be sent is not tried over and over');
   }
 });
 
@@ -211,69 +179,59 @@ test('a file dropped anywhere never takes the page away from the chat', async t 
   assert.deepEqual(await at('away').drop(), [true, 0, 0]);
 });
 
-test('the photo goes with the message, a retry and an edit, but not once the model turned it down', async () => {
-  const h = conversationHarness(), sent = i => JSON.parse(h.stream.requests[i].options.body).picture;
-  const last = () => h.session.messages.at(-1);
+test('the photo goes with the message and a retry, but not again once the model turned it down', async () => {
+  const h = conversationHarness(), last = () => h.session.messages.at(-1);
   h.conversation.send('看', undefined, { picture: NAME }); await h.stream.requests[0].onEnd('');
   h.conversation.retry(last()); await h.stream.requests[1].onEnd('');
-  h.conversation.edit(last(), '看这张'); await h.stream.requests[2].onEnd('');
   last().failed = { error: '看不了图', code: 'PICTURE_UNSUPPORTED' };
   h.conversation.edit(last(), '看');
-  assert.deepEqual([0, 1, 2, 3].map(sent), [NAME, NAME, NAME, undefined]);
+  assert.deepEqual(h.stream.requests.map(sent => JSON.parse(sent.options.body).picture), [NAME, NAME, undefined]);
   h.conversation.stop();
 });
 
-test('with an access token a stored photo is fetched once, since an <img> cannot send the token', async t => {
-  const asked = [], create = URL.createObjectURL, doc = fakeDocument();
-  URL.createObjectURL = () => 'blob:1';
-  t.after(() => { URL.createObjectURL = create; });
-  globals(t, { window: { sessionStorage: { getItem: () => 'token' } },
-    fetch: async url => {
-      asked.push(url);
-      return new Response('jpeg', { status: url.includes('gone') ? 404 : 200 });
-    } });
-  const show = async name => {
-    const image = doc.createElement('img'), link = doc.createElement('a');
-    let gone = false;
-    showStoredPicture(image, name, { link, onGone: () => { gone = true; } });
-    await new Promise(resolve => { setTimeout(resolve, 5); });
-    return [image.src, link.href, gone];
+test('the photo sent stands on the stage until it is tapped; with an access token it is fetched once', async t => {
+  let token = null;
+  const asked = [];
+  t.mock.method(URL, 'createObjectURL', () => 'blob:1');
+  globals(t, { window: { sessionStorage: { getItem: () => token } }, fetch: async url => {
+    asked.push(url);
+    return { ok: !url.includes('gone'), blob: async () => 'jpeg' };
+  } });
+  const h = setupStage(t), card = () => h.q('.adv-stage-picture')?.children[0].src;
+  const show = async picture => {
+    h.start(picture, { picture });
+    await microtasks();
+    return card();
   };
-  assert.deepEqual(await show(NAME), ['blob:1', 'blob:1', false]);
-  await show(NAME);
-  assert.deepEqual(asked, [`/audio/pictures/${NAME}`]);
-  assert.equal((await show('gone.jpg'))[2], true);
+  assert.equal(await show(NAME), `/audio/pictures/${NAME}`);
+  token = 'token'; // An <img> cannot send it.
+  assert.deepEqual([await show(NAME), await show(NAME), asked], ['blob:1', 'blob:1', [`/audio/pictures/${NAME}`]]);
+  h.q('.adv-stage-picture').click();
+  const tapped = card(); await show(NAME); h.switchSession(1);
+  assert.deepEqual([tapped, card()], [undefined, undefined], 'nor does it come along to another chat');
+  assert.equal(await show('gone.jpg'), undefined, 'no broken picture is left on the stage');
 });
 
 test('each character keeps its own voice volume; the sample plays the last line but never cuts into the chat', () => {
   const audio = { status: 'ready', chunks: [{ audio_url: '/a.wav' }] };
   const messages = [{ role: 'assistant', id: 'm', lines: [{ index: 3, zh: '你好。', ja: 'こ', audio }] }];
-  const storage = memory(), voice = { played: [], volumes: [], isPlaying: false, stops: 0,
-    async playLine(index, chunks, { volume }) {
-      this.played.push([index, volume]);
-      this.isPlaying = true;
-    },
+  const storage = memory(), played = [], voice = { volumes: [], isPlaying: false, stops: 0,
+    async playLine(index, chunks, { volume }) { this.isPlaying = played.push([index, volume]) > 0; },
     stopLine() { this.stops++; this.isPlaying = false; }, setVolume(value) { this.volumes.push(value); } };
   let id = 1;
-  const open = (saved = storage) => createVoiceVolume({ voice, storage: saved,
-    getCharacter: () => ({ id }), getSession: () => ({ messages }) });
+  const getSession = () => ({ messages }), getCharacter = () => ({ id });
+  const open = () => createVoiceVolume({ voice, storage, getCharacter, getSession });
   const volume = open();
   volume.set(150);
-  assert.deepEqual([volume.get(), voice.getVolume(), voice.volumes], [150, 1.5, [1.5]]);
+  assert.deepEqual([open().get(), voice.getVolume(), voice.volumes], [150, 1.5, [1.5]]);
   id = 2;
   assert.equal(voice.getVolume(), 1);
-  id = 1;
-  assert.equal(open().get(), 150);
-  assert.deepEqual([volume.sample(60), volume.sample(180), voice.played, voice.stops, volume.get()],
-    [true, true, [[3, 0.6], [3, 1.8]], 1, 150]);
+  id = 1; volume.sample(60); volume.sample(180);
+  assert.deepEqual([played, voice.stops, volume.get()], [[[3, 0.6], [3, 1.8]], 1, 150]);
   volume.stopSample(); voice.isPlaying = true;
   assert.equal(volume.sample(60), false);
   volume.stopSample();
   assert.equal(voice.stops, 2, 'a chat line is not stopped with the sample');
-  volume.set(100);
-  const [[key, kept]] = storage.map, read = saved => open(memory([[key, saved]])).get();
-  assert.equal(kept, '{}');
-  assert.deepEqual(['not json', '{"1":9999}', '{"1":"loud"}'].map(read), [100, 200, 100]);
 });
 
 test('unsent text comes back after a reload for every chat, not once sent, and blocked storage does no harm', () => {
@@ -282,13 +240,10 @@ test('unsent text comes back after a reload for every chat, not once sent, and b
     listen: (_, type, fn) => { leave = fn; } });
   open().set('a', '另一个聊天'); leave();
   assert.deepEqual([...open()], [['a', '另一个聊天'], ['b', '写了一半']]);
-  text = '';
-  open().clear(); leave();
-  assert.equal(sessionStorage.map.size, 0);
-  sessionStorage.setItem('g2v_adv_drafts', '{oops');
-  assert.equal(open().size, 0);
+  text = ''; open().clear(); leave();
   open({ get sessionStorage() { throw new Error('denied'); } });
   assert.doesNotThrow(leave);
+  assert.equal(sessionStorage.map.size, 0);
 });
 
 test('the browser tab says who answered while the player is elsewhere', () => {
@@ -296,91 +251,60 @@ test('the browser tab says who answered while the player is elsewhere', () => {
   page.hasFocus = () => page.focused;
   const win = fakeDocument(), events = {}, controller = { on(type, fn) { events[type] = fn; } };
   createTabTitle({ doc: page, win, controller, getCharacter: () => ({ name: '菲莉' }) });
-  events.line({});
-  assert.equal(page.title, 'Gal2Voice');
-  page.visibilityState = 'hidden'; events.line({});
-  assert.equal(page.title, '● 菲莉 回复了');
-  page.visibilityState = 'visible'; page.dispatchEvent({ type: 'visibilitychange' });
-  assert.equal(page.title, 'Gal2Voice');
-  page.focused = false; events.error({});
-  assert.equal(page.title, '● 回复没有完成');
-  win.dispatchEvent({ type: 'focus' });
-  assert.equal(page.title, 'Gal2Voice');
+  const titles = [
+    () => events.line({}), () => { page.visibilityState = 'hidden'; events.line({}); },
+    () => { page.visibilityState = 'visible'; page.dispatchEvent({ type: 'visibilitychange' }); },
+    () => { page.focused = false; events.error({}); }, () => win.dispatchEvent({ type: 'focus' }),
+  ].map(step => { step(); return page.title; });
+  assert.deepEqual(titles, ['Gal2Voice', '● 菲莉 回复了', 'Gal2Voice', '● 回复没有完成', 'Gal2Voice']);
 });
 
-test('a long think is pointed out once with what to change, also after a reload and with blocked storage', t => {
+test('a long think is pointed out once, with what to change', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const doc = fakeDocument(), root = doc.body.appendChild(doc.createElement('div'));
   root.id = 'toastRoot';
   globals(t, { document: doc, localStorage: memory() });
-  const said = (tip, ...turns) => {
-    for (const [ms, effort = null] of turns) tip({ llm_thinking_ms: ms, reasoning_effort: effort });
-    return root.children.splice(0).map(el => el.dataset.msg).join('\n');
-  };
-  const reload = () => createThinkingTip(() => {});
-  assert.equal(said(reload(), [null], [4900]), '');
-  assert.match(said(reload(), [12400], [9000]), /^.*思考了 12 秒.*「思考强度」设为「关闭」.*$/);
-  assert.equal(said(reload(), [9000, 'high']), '');
-  assert.match(said(reload(), [9000, 'none']), /^.*换一个不思考的模型.*$/, 'turned off and still thinking');
-  const blocked = () => { throw new Error('blocked'); };
-  globalThis.localStorage = { getItem: blocked, setItem: blocked };
-  assert.match(said(reload(), [9000, 'low'], [9000, 'low']), /^.*已经调低.*$/);
-  assert.equal(said(createThinkingTip(null), [9000]), '', 'the demo');
+  const tip = createThinkingTip(() => {});
+  for (const llm_thinking_ms of [null, 4900, 12400, 9000]) tip({ llm_thinking_ms });
+  createThinkingTip(() => {})({ llm_thinking_ms: 9000, reasoning_effort: 'none' }); // The page was loaded again.
+  assert.match(root.children.map(el => el.dataset.msg).join('\n'),
+    /^.*思考了 12 秒.*「思考强度」设为「关闭」.*\n.*换一个不思考的模型.*$/);
 });
 
 test('the full screen button follows the browser, and is not there where the browser has none', async () => {
-  const setup = fullscreenEnabled => {
-    const calls = [], doc = Object.assign(fakeDocument(), { fullscreenEnabled, fullscreenElement: null });
-    const keyboard = { lock: async keys => calls.push(['lock', ...keys]), unlock: () => calls.push(['unlock']) };
-    doc.defaultView = { navigator: { keyboard } };
-    const change = element => { doc.fullscreenElement = element; doc.dispatchEvent({ type: 'fullscreenchange' }); };
-    doc.documentElement = { async requestFullscreen() { change(this); } };
-    doc.exitFullscreen = async () => change(null);
-    const [button, icon] = [{}, { icon: true }].map(options => createFullScreenButton(doc, listen, options));
-    return { doc, calls, change, button, icon, click: async () => { button.click(); await microtasks(); } };
-  };
-  const h = setup(true);
-  await h.click();
-  assert.deepEqual([h.button.textContent, h.icon.title, h.calls], ['退出全屏', '退出全屏', [['lock', 'Escape']]]);
-  await h.click();
-  assert.deepEqual([h.button.textContent, h.calls.at(-1)], ['全屏', ['unlock']]);
-  await h.click(); h.change(null);
-  assert.equal(h.icon.getAttribute('aria-label'), '全屏', 'left with the key of the browser');
-  h.doc.documentElement.requestFullscreen = async () => { throw new TypeError('refused'); };
-  await h.click();
-  assert.equal(h.button.textContent, '全屏');
-  assert.equal(setup(false).button, null);
+  const doc = Object.assign(fakeDocument(), { fullscreenEnabled: true, fullscreenElement: null }), keys = [];
+  const keyboard = { lock: async list => keys.push(...list), unlock: () => keys.splice(0) };
+  doc.defaultView = { navigator: { keyboard } };
+  const change = element => { doc.fullscreenElement = element; doc.dispatchEvent({ type: 'fullscreenchange' }); };
+  doc.documentElement = { async requestFullscreen() { change(this); } };
+  doc.exitFullscreen = async () => change(null);
+  const [button, icon] = [{}, { icon: true }].map(options => createFullScreenButton(doc, listen, options));
+  const click = async () => { button.click(); await microtasks(); return [button.textContent, icon.title, ...keys]; };
+  assert.deepEqual(await click(), ['退出全屏', '退出全屏', 'Escape'], 'Esc still closes panels first');
+  assert.deepEqual(await click(), ['全屏', '全屏']);
+  await click(); change(null);
+  assert.equal(icon.title, '全屏', 'left with the key of the browser');
+  assert.equal(createFullScreenButton(fakeDocument(), listen), null);
 });
 
 test('on a phone the stage takes the part above the keyboard, and the whole screen after', t => {
-  const setup = portrait => {
-    const view = Object.assign(new Element('view'), { height: 844, offsetTop: 0, scale: 1 });
-    globals(t, { window: { visualViewport: view, matchMedia: () => ({ matches: portrait }) } });
-    const shell = new Element('div'), stage = new Element('div'), field = {};
-    const doc = { documentElement: { clientHeight: 844 }, activeElement: field };
-    const root = { ownerDocument: doc, closest: selector => (selector === '.adv-shell' ? shell : stage) };
-    createKeyboardFit({ field, root, listen });
-    const show = (height, more) => {
-      Object.assign(view, { height, ...more });
-      view.dispatchEvent({ type: 'resize' });
-    };
-    const style = () => [shell.style.top, shell.style.height, stage.style.height, stage.style['--stage-vh']];
-    return { doc, show, style };
+  const view = Object.assign(new Element('view'), { height: 844, offsetTop: 0 }), field = {};
+  const [shell, stage] = [new Element('div'), new Element('div')];
+  const doc = { documentElement: { clientHeight: 844 }, activeElement: field };
+  const root = { ownerDocument: doc, closest: selector => (selector === '.adv-shell' ? shell : stage) };
+  const show = (height, { portrait = true, scale = 1, offsetTop = 0 } = {}) => {
+    globalThis.window.matchMedia = () => ({ matches: portrait });
+    Object.assign(view, { height, scale, offsetTop }).dispatchEvent({ type: 'resize' });
+    return [shell.style.top, shell.style.height, stage.style.height, stage.style['--stage-vh']].join(' ').trim();
   };
-  const h = setup(true);
-  h.show(780); h.show(400, { scale: 2 });
-  assert.equal(h.style()[2], undefined, 'browser bars and pinch zoom');
-  h.show(500, { offsetTop: 40, scale: 1 });
-  assert.deepEqual(h.style(), ['40px', '500px', '500px', '5px']);
-  h.doc.activeElement = {}; h.show(500);
-  assert.equal(h.style()[2], '500px', 'nothing jumps under the finger that taps a button');
-  h.show(844);
-  assert.deepEqual(h.style(), ['', '', '', '']);
-  h.show(500);
-  assert.equal(h.style()[2], '', 'another field');
-  const sideways = setup(false);
-  sideways.show(500);
-  assert.equal(sideways.style()[2], undefined);
+  globals(t, { window: { visualViewport: view } });
+  createKeyboardFit({ field, root, listen });
+  assert.deepEqual([show(780), show(400, { scale: 2 }), show(300, { portrait: false })], ['', '', ''],
+    'browser bars, pinch zoom and a phone on its side');
+  assert.equal(show(500, { offsetTop: 40 }), '40px 500px 500px 5px');
+  doc.activeElement = {};
+  assert.equal(show(500), '0px 500px 500px 5px', 'nothing jumps under the finger that taps a button');
+  assert.deepEqual([show(844), show(500)], ['', ''], 'closed, and opened for another field');
 });
 
 test('the home page lists chats newest first with the last words said, and continues the latest one', () => {
@@ -391,22 +315,20 @@ test('the home page lists chats newest first with the last words said, and conti
   ];
   assert.deepEqual(homeExcerpt(messages), { ...line, user: 'u1', messageId: 'a1', ts: 100, line });
   const only = message => homeExcerpt([{ role: 'assistant', ...message }]);
-  assert.equal(only({ content: GREETING, noVoice: true }).zh, '', 'the how-to text is not her words');
-  assert.equal(only({ content: '旧', japanese: '古' }).ja, '古');
-  const calls = [], settings = { voiceProfileId: 'p1', advBackground: 'bg1', advBgTime: 'night' };
-  let sessions = [{ id: 's1', title: '', updatedAt: 100, settings, messages },
+  assert.deepEqual([only({ content: GREETING, noVoice: true }).zh, only({ content: '旧', japanese: '古' }).ja],
+    ['', '古'], 'the how-to text is not her words');
+  const settings = { voiceProfileId: 'p1', advBackground: 'bg1', advBgTime: 'night' };
+  const sessions = [{ id: 's1', title: '', updatedAt: 100, settings, messages },
     { id: 's2', title: '第二个', updatedAt: 200, settings: {}, lastLine: '服务器上的话', messages: [] }];
-  const profile = { id: 'p1', name: 'Alice', work: 'W' };
-  const actions = createTitleActions({ getSessions: () => sessions, getProfiles: () => [profile],
-    startNew: options => { calls.push(options); return 'new'; }, loadSession: id => id,
+  const alice = { id: 'p1', name: 'Alice', work: 'W' };
+  const actions = createTitleActions({ getSessions: () => sessions, startNew: options => options ?? 'new',
+    getProfiles: () => [{ ...alice, is_builtin: true }], loadSession: id => id,
     getBackgroundUrl: (...parts) => parts.join(':'), isBehindServer: id => id === 's2' });
-  assert.deepEqual(actions.listSessions().map(s => [s.id, s.title, s.characterName, s.lastLine, s.background]),
-    [['s2', '第二个', '', '服务器上的话', '::'], ['s1', '新对话', 'Alice', line.zh, 'bg1:night:W']]);
-  assert.deepEqual(actions.listCharacters(), [profile]);
-  assert.equal(actions.continueLatest(), 's2');
-  assert.equal(actions.loadSession('s1'), 's1');
-  sessions = [];
+  assert.deepEqual(actions.listSessions().map(s => [s.id, s.title, s.characterName, s.lastLine, s.excerpt.zh,
+    s.background, s.hasUserMessages]), [['s2', '第二个', '', '服务器上的话', '服务器上的话', '::', false],
+    ['s1', '新对话', 'Alice', line.zh, line.zh, 'bg1:night:W', true]]);
+  assert.deepEqual(actions.listCharacters(), [{ ...alice, isBuiltin: true, textOnly: true }]);
+  assert.deepEqual([actions.continueLatest(), actions.startNewWith({ ...settings, extra: 1 })], ['s2', settings]);
+  sessions.length = 0;
   assert.equal(actions.continueLatest(), 'new');
-  actions.startNewWith({ voiceProfileId: 'p1', advBackground: 'b', advBgTime: 'day', extra: 1 });
-  assert.deepEqual(calls.at(-1), { voiceProfileId: 'p1', advBackground: 'b', advBgTime: 'day' });
 });

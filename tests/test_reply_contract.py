@@ -47,6 +47,7 @@ def test_the_model_is_only_offered_what_the_character_can_show():
     plain = render_lines_contract(None)
     assert _example(plain) == {}
     assert "不要输出 index、audio、outfit 或 pose。" in plain
+    assert all(word in plain for word in ("nod（点头）", "approach 走近", "fx 很少", "remember 可省略", "choices 可省略"))
     assert not any(word in plain for word in ("face", "blush", "只能取"))
     menu = {"faces": ["微笑", "生气", ""], "poses": ["a", "b"], "pose_names": {"a": "站姿1"}, "blush": True,
             "scenes": ["room", "park", ""], "scene_names": {"room": "我的房间", "park": "park"}}
@@ -64,8 +65,8 @@ def test_poses_drawn_with_different_faces_list_their_own():
     menu = {"faces": ["微笑"], "poses": ["a", "a2", "b"],
             "look_faces": {"a": ["微笑", "生气"], "a2": ["微笑", "生气"], "b": ["微笑", "惊讶"]}}
     assert "只能取：微笑、生气（pose 是 a、a2 时）；微笑、惊讶（pose 是 b 时）。" in render_lines_contract(menu)
-    apart = render_lines_contract({**menu, "faces": [], "look_faces": {"a": ["生气"], "a2": ["生气"], "b": ["惊讶"]}})
-    assert "生气（pose 是 a、a2 时）；惊讶（pose 是 b 时）。" in apart
+    apart = render_lines_contract({"faces": [], "poses": ["a", "b"], "look_faces": {"a": ["生气"], "b": ["惊讶"]}})
+    assert "生气（pose 是 a 时）；惊讶（pose 是 b 时）。" in apart
     assert _example(apart) == {"face": "表情标签", "pose": "a"}
     same = render_lines_contract({**menu, "look_faces": {pose: ["微笑"] for pose in ("a", "a2", "b")}})
     assert "face 通常每行都给出，只能取：微笑。" in same
@@ -188,6 +189,8 @@ def _turn(*emotions):
      ("处于「傲娇别扭（tsundere）」的情绪", "近期走势：冷静沉稳 → 生气不满 → 傲娇别扭")),
     ([_turn("angry", "gentle")], ("刚从「生气不满（angry）」缓和到「温柔平静（gentle）」",)),
     ([_turn("angry"), _turn("gentle")], ("刚从「生气不满（angry）」缓和到「温柔平静（gentle）」",)),
+    ([_turn("sad"), _turn("gentle"), _turn("gentle")], ("刚从「低落难过（sad）」缓和到",)),
+    ([_turn("sad"), _turn("angry")], ("近期走势：低落难过 → 生气不满",)),
     # Replies saved in older formats, as dicts or records.
     ([{"role": "assistant", "content": '{"lines": [{"emotion": "sad"}]}'}], ("低落难过",)),
     ([{"role": "assistant", "content": '{"tts": {"emotion": "angry"}}'}], ("生气不满",)),

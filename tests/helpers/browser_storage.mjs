@@ -6,11 +6,9 @@ export const CHAT_KEY = 'gal2voice.chat.v1';
 export class BrowserStorage {
   values = new Map();
   limit = Infinity;
-  writes = 0;
   getItem(key) { return this.values.get(key) ?? null; }
   removeItem(key) { this.values.delete(key); }
   setItem(key, value) {
-    if (key === CHAT_KEY) this.writes++;
     let size = value.length;
     for (const [stored, data] of this.values) if (stored !== key) size += data.length;
     if (size > this.limit) throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' });

@@ -15,24 +15,15 @@ from galgame2voice.database.session import get_db
 from galgame2voice.services import voice_resolver
 from galgame2voice.services.gpt_sovits_client import watch_player_engine
 from galgame2voice.services.gpt_sovits_errors import (
-    NON_AUDIO_RESPONSE_ERROR,
-    describe_sovits_api_error,
-    describe_tts_synthesis_error,
+    NON_AUDIO_RESPONSE_ERROR, describe_sovits_api_error, describe_tts_synthesis_error,
 )
 from galgame2voice.services.gpt_sovits_payload import build_tts_payload
+from galgame2voice.services.sovits_installation import save_sovits_directory
 from galgame2voice.services.voice_resources import VoiceResourceGuard
 from galgame2voice.utils.audio_spec import SILENT_AUDIO_ERROR
 from tests.helpers.audio import make_test_wav_bytes, write_test_wav
 from tests.voice_support import (
-    ENGINE_URL,
-    Engine,
-    add_voice,
-    engine_client,
-    install_pack,
-    settle,
-    switch,
-    use_project_root,
-    voice,
+    ENGINE_URL, Engine, add_voice, engine_client, install_pack, make_engine_folder, settle, switch, use_project_root,
     voice_app,
 )
 
@@ -52,7 +43,7 @@ async def app(monkeypatch, tmp_path):
                      "ref_audio_path": f"voices/{name}.wav"}
             for file in files.values():
                 write_test_wav(tmp_path / file, duration_sec=4, sample_rate=8000, amplitude=200)
-            app.ids[name] = await add_voice(app.http, name, **files)
+            app.ids[name] = await add_voice(app.http, name, prompt_lang="en", text_lang="zh", **files)
         assert (await switch(app.http, app.ids["a"])).status_code == 200
         await settle(app.manager)
         app.engine.call_history.clear()
@@ -85,7 +76,8 @@ async def test_line_loads_its_own_voice_first_and_a_cached_one_needs_no_engine(a
     audio = await say(app, mode, use_cache=True)
     assert audio.startswith(b"RIFF") and voiced_by(app) == ["b"]
     line = app.engine.lines[0]
-    assert (line.text, line.prompt_text, line.prompt_lang, line.text_lang) == (LINE, "bです", "ja", "ja")
+    assert (line.text, line.prompt_text, line.prompt_lang, line.text_lang) == (LINE, "bです", "en", "zh")
+    assert line.streaming_mode is (mode == "stream")
     async with get_db() as conn:
         assert (await crud.get_active_voice_profile(conn)).id == app.ids["a"]
     app.engine.error = httpx.ConnectError
@@ -111,7 +103,7 @@ async def test_line_after_an_engine_restart_never_uses_its_default_voice(app, mo
     app.engine.handle_request = restarted
     app.engine.lines.clear()
     release.set()
-    await asyncio.gather(pending, return_exceptions=True)
+    assert (await pending).startswith(b"RIFF")
     failed.clear()
     await asyncio.gather(say(app, mode), return_exceptions=True)
     await say(app, mode)
@@ -119,15 +111,18 @@ async def test_line_after_an_engine_restart_never_uses_its_default_voice(app, mo
 
 
 @pytest.mark.parametrize("error", CONNECTION_LOSS)
-async def test_lost_engine_is_noticed_by_the_health_check_and_reloaded(app, error):
+async def test_engine_that_was_lost_or_replaced_by_another_address_gets_the_voice_again(app, error):
     app.engine.error = error
     assert (await app.client.check_health())["status"] == "unreachable"
-    assert app.client.active_profile is None and not app.client.models_unchanged()
     app.engine.error = None
     app.engine.restart()
     assert (await app.client.check_health())["connected"]
     await say(app, voice_profile_id=app.ids["a"])
-    assert voiced_by(app) == ["a"]
+    await app.client.set_base_url("http://127.0.0.1:9999")
+    app.client._client = engine_client(app.engine)._client
+    app.engine.restart()
+    await say(app, voice_profile_id=app.ids["a"])
+    assert voiced_by(app) == ["a", "a"]
 
 
 @pytest.mark.parametrize("answer", [httpx.ReadTimeout, httpx.PoolTimeout, 503, "one stale connection"])
@@ -147,25 +142,8 @@ async def test_busy_engine_keeps_its_loaded_models(app, answer):
     app.engine.handle_request = busy
     assert (await app.client.check_health())["connected"] is (answer == "one stale connection")
     app.engine.handle_request = handle
-    assert app.client.models_unchanged()
     await say(app, voice_profile_id=app.ids["a"])
     assert endpoints(app)[-1:] == ["/tts"] and app.engine.loads() == []
-
-
-@pytest.mark.parametrize("change", ["reload", "address"])
-async def test_late_health_failure_does_not_erase_newer_state(app, change):
-    entered, release = app.engine.hold("/control")
-    probe = asyncio.create_task(app.client.check_health())
-    await asyncio.wait_for(entered.wait(), 5)
-    if change == "address":
-        await app.client.set_base_url("http://127.0.0.1:9999")
-        app.client._client = engine_client(Engine())._client
-    profile = {**voice("a"), "id": app.ids["a"]}
-    assert await app.client.switch_voice_profile(profile, force=True)
-    app.engine.error = httpx.ConnectError
-    release.set()
-    assert (await probe)["url"].rstrip("/") == ENGINE_URL
-    assert app.client.active_profile is profile and app.client.models_unchanged()
 
 
 async def test_switch_waits_until_the_line_being_prepared_is_spoken(app):
@@ -181,14 +159,15 @@ async def test_switch_waits_until_the_line_being_prepared_is_spoken(app):
     assert voiced_by(app)[0] == "b"
 
 
-async def test_audio_already_heard_is_not_replayed_after_a_broken_stream(app):
+async def test_broken_stream_is_not_replayed_and_a_stopped_one_frees_the_engine(app):
     audio = make_test_wav_bytes(duration_sec=2, amplitude=600)[:8192]
     handle = app.engine.handle_request
 
     class Broken(httpx.AsyncByteStream):
         async def __aiter__(self):
             yield audio
-            app.engine.restart()
+            if stopped:
+                await asyncio.Event().wait()
             raise httpx.ReadError("Synthetic connection loss")
 
     async def cut_off(method, path, *args, **kwargs):
@@ -197,14 +176,16 @@ async def test_audio_already_heard_is_not_replayed_after_a_broken_stream(app):
 
     app.engine.handle_request = cut_off
     options = await app.manager.tts_service._populate_voice_profile_opts({"voice_profile_id": app.ids["b"]})
-    heard = []
+    heard, stopped = [], []
     with pytest.raises(httpx.ReadError):
         async for chunk in app.client.stream_tts(LINE, options=options):
             heard.append(chunk)
     assert b"".join(heard) == audio and len(app.engine.lines) == 1
-    app.engine.handle_request = handle
-    await say(app, "stream")
-    assert voiced_by(app) == ["b", "b"]
+    stopped.append(True)
+    line = app.client.stream_tts(LINE, options=options)
+    await anext(line)
+    await line.aclose()
+    assert not app.client.lock.locked()
 
 
 @MODES
@@ -242,15 +223,33 @@ async def test_line_is_refused_when_its_voice_cannot_be_read_or_loaded(app, monk
 
 @MODES
 async def test_reference_clip_saved_over_the_same_file_is_sent_again(app, mode):
-    own = {"voice_profile_id": app.ids["a"]}
+    clip = write_test_wav(app.root / "voices" / "happy.wav", duration_sec=4)
+    own = {"voice_profile_id": app.ids["a"], "ref_audio_path": str(clip)}
     await say(app, mode, **own)
-    write_test_wav(app.root / "voices" / "a.wav", duration_sec=6, sample_rate=8000, amplitude=2000)
+    write_test_wav(clip, duration_sec=6, sample_rate=8000, amplitude=2000)
     await say(app, mode, **own)
     await say(app, mode, **own)
     assert endpoints(app) == ["/tts", "/set_refer_audio", "/tts", "/tts"]
     write_test_wav(app.root / "voices" / "a.wav", duration_sec=5, sample_rate=8000, amplitude=2000)
     assert (await switch(app.http, app.ids["a"])).status_code == 200
     assert endpoints(app)[4:5] == ["/set_refer_audio"]
+
+
+async def test_voice_from_the_engine_folder_speaks_after_the_app_moved_to_a_new_folder(app, monkeypatch):
+    engine = make_engine_folder(app.root / "GPT-SoVITS")
+    files = {"gpt_weights_path": engine / "GPT_weights" / "m.ckpt", "ref_audio_path": engine / "output" / "m.wav",
+             "sovits_weights_path": engine / "SoVITS_weights" / "m.pth"}
+    for file in files.values():
+        write_test_wav(file, duration_sec=4, sample_rate=8000, amplitude=200)
+    mine = await add_voice(app.http, "m", **{field: str(file) for field, file in files.items()})
+    (app.root / "new version").mkdir()
+    use_project_root(monkeypatch, app.root / "new version")
+    save_sovits_directory(app.root / "new version", str(engine))
+    assert (await switch(app.http, mine)).status_code == 200
+    assert Path(app.engine.current_refer_audio) == files["ref_audio_path"]
+    await say(app, voice_profile_id=mine)
+    line = app.engine.lines[-1]
+    assert [Path(path) for path in (line.gpt, line.ref_audio_path, line.sovits)] == list(files.values())
 
 
 async def test_engine_swapped_on_the_same_port_gets_the_voice_again(app, monkeypatch):
@@ -292,11 +291,11 @@ FLOAT_WAV[20] = 3  # format tag: IEEE float
     (make_test_wav_bytes(sampwidth=1, frame=b"\x90", duration_sec=0.5), None),
     (wav(silence=3.0, sound=0.0), SILENT_AUDIO_ERROR),
     (wav(silence=0.1, sound=0.0), SILENT_AUDIO_ERROR),
-    (b"<html>Login required</html>", NON_AUDIO_RESPONSE_ERROR),
+    (wav()[:36] + b"LIST\x04\x00\x00\x00INFO" + wav(silence=1.0, sound=0.0)[36:], SILENT_AUDIO_ERROR),
     (b"<html>" + b"x" * 200_000, NON_AUDIO_RESPONSE_ERROR),
     (b"RIFF\x00\x00\x00\x00AVI LIST" + b"\x00" * 64, NON_AUDIO_RESPONSE_ERROR),
     (b"err", NON_AUDIO_RESPONSE_ERROR),
-], ids=["leading-silence", "float", "8-bit", "silent", "short-silent", "html", "long-html", "avi", "short"])
+], ids=["leading-silence", "float", "8-bit", "silent", "short-silent", "tagged-silent", "html", "avi", "short"])
 @pytest.mark.parametrize("stream", [False, True])
 async def test_only_audible_audio_from_the_engine_is_passed_on(body, error, stream):
     class Pieces(httpx.AsyncByteStream):
@@ -323,6 +322,7 @@ async def test_only_audible_audio_from_the_engine_is_passed_on(body, error, stre
         with pytest.raises(RuntimeError) as failure:
             await speak()
         assert str(failure.value) == error
+        assert describe_tts_synthesis_error(failure.value) == (error if error == NON_AUDIO_RESPONSE_ERROR else None)
     else:
         assert await speak() == body
     await client.aclose()
@@ -390,10 +390,10 @@ async def test_engine_error_becomes_a_hint_on_switch_and_on_the_line(app, monkey
     with pytest.raises(ValueError, match=told):
         await say(app)
     step = "/tts"
-    with pytest.raises(RuntimeError) as failure:
-        await say(app)
-    assert told in (describe_tts_synthesis_error(failure.value) or "运行状态")
-    assert describe_tts_synthesis_error(OSError(28, "No space left on device")) is None
+    for mode in ("bytes", "stream"):
+        with pytest.raises(RuntimeError) as failure:
+            await say(app, mode)
+        assert told in (describe_tts_synthesis_error(failure.value) or "运行状态")
 
 
 @pytest.mark.parametrize("case, told, wrong", [

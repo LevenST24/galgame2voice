@@ -25,6 +25,7 @@ from galgame2voice.utils.prosody import calculate_adaptive_prosody
     ({"zh": "我等了3**个小时**，**真的**好累！", "ja": "**本当**に", "emotion": "sad"}, "我等了3个小时，真的好累！", "本当に", "sad"),
     ({"zh": "2*3*4 = 24，2**3**4？", "ja": "2*3*4は24", "emotion": "cool"}, "2*3*4 = 24，2**3**4？", "2*3*4は24", "cool"),
     ({"zh": "【害羞】别看我", "ja": "見ないで"}, "别看我", "見ないで", "shy"),
+    ({"zh": "「【傲娇】哼」", "ja": "[ツンデレ]「ふん」"}, "「哼」", "「ふん」", "tsundere"),
     # One language missing or of the wrong type leaves the other.
     ({"zh": 123, "ja": "うん", "emotion": "cool"}, "", "うん", "cool"),
 ])
@@ -49,6 +50,8 @@ def test_a_very_long_line_is_capped():
      {"face": "smile_1", "motion": "head-shake", "move": "closeup", "fx": "heart", "blush": True}),
     ({"act": {"pose": "bad/pose", "scene": "room/night_1", "outfit": "casual", "x": 1}}, {"scene": "room/night_1"}),
     ({"act": {"scene": 5, "blush": 1}}, {}),
+    ({"act": {"scene": " 水族馆 "}}, {"scene": "水族馆"}),
+    ({"act": {"scene": "../<b>"}}, {}),
     ({"act": {"face": "bad/face", "pose": "sit", "motion": "dance", "blush": "maybe", "fx": 9}}, {"pose": "sit"}),
     ({"act": {"motion": ["nod"], "fx": [], "blush": False}}, {"motion": "nod", "fx": None, "blush": False}),
     ({"act": None}, {}),
@@ -66,6 +69,8 @@ def test_only_acting_the_stage_can_play_is_kept(extra, act):
     ("丛雨：你好", "ムラサメ：こんにちは", "丛雨", ("你好", "こんにちは")),
     ("【芳乃】 : 早上好", "芳乃：おはよう", "芳乃", ("早上好", "おはよう")),
     ("丛雨：现在是 12:30", "12:30です", "丛雨", ("现在是 12:30", "12:30です")),
+    ("[丛雨]早", "【ムラサメ】おはよう", "丛雨", ("早", "おはよう")),
+    ("芳乃：丛雨：早", "丛雨：おはよう", "芳乃", ("丛雨：早", "丛雨：おはよう")),
     ("芳乃：早", "よしの：   ", "芳乃", ("早", "よしの：   ")),
     ("早上好", "ムラサメ：おはよう", "芳乃", ("早上好", "ムラサメ：おはよう")),
     ("芳乃：早", "よしの：おは", None, ("芳乃：早", "よしの：おは")),
@@ -87,6 +92,12 @@ def test_only_the_speakers_own_name_label_is_removed(zh, ja, name, expected):
     ("", "ふんだ！", "cool"),
     ("", "よし、やったね！", "happy"),
     ("", "寂しいよ。", "sad"),
+    ("无所谓。", "", "cool"),
+    ("笨蛋！", "", "shy"),
+    ("（开心，不生气）嗯", "", "happy"),
+    ("", "怒るよ！", "angry"),
+    ("", "大好き！", "happy"),
+    ("", "勘違いしないでよね！", "tsundere"),
     # The same words negated, forbidden or used in another sense do not.
     ("我不开心。", "", "sad"),
     ("（一点也不害羞）怎样？", "", "gentle"),
@@ -96,10 +107,18 @@ def test_only_the_speakers_own_name_label_is_removed(zh, ja, name, expected):
     ("", "泣くなよ。", "gentle"),
     ("", "もうやったよ。", "gentle"),
     ("", "ふんふん♪", "gentle"),
+    ("我最讨厌虫子了。", "", "gentle"),
+    ("不太好。", "", "gentle"),
+    ("(unhappy) Hm.", "", "gentle"),
+    ("", "怒られた。勘違いしてた。", "gentle"),
+    ("", "宿題やった？", "gentle"),
+    ("", "嬉しくない。", "gentle"),
     ("", "あなたが何よりも大切なの。", "gentle"),
 ])
 def test_emotion_read_from_the_text(zh, ja, emotion):
     assert classify_emotion(zh, ja) == emotion
+    # A feeling the model named wins; one that does not exist is ignored.
+    assert (classify_emotion(zh, ja, " 害羞 "), classify_emotion(zh, ja, "dancing")) == ("shy", emotion)
 
 
 @pytest.mark.parametrize(("text", "emotion", "clean"), [
@@ -107,6 +126,8 @@ def test_emotion_read_from_the_text(zh, ja, emotion):
     ("才不是因为喜欢你呢！【傲娇】", "tsundere", "才不是因为喜欢你呢！"),
     ("「【傲娇】才不是呢！」", "tsundere", "「才不是呢！」"),
     ("（有点担心）你没事吧？", "sad", "你没事吧？"),
+    ("嗯 （叹气） 好吧", "sad", "嗯 好吧"),
+    ("*脸红* 你好", "shy", "你好"),
     ("【恥ずかしい】見ないで……", "shy", "見ないで……"),
     ("【不生气】好吧。", None, "【不生气】好吧。"),
     ("(uncaring) 随你便。", None, "(uncaring) 随你便。"),
@@ -135,6 +156,7 @@ def test_a_stage_direction_sets_the_voice_emotion(text, clean, emotion):
     ("第一句。第二句。", "", [("第一句。", "", "shy"), ("第二句。", "", "shy")]),
     ("", "おはよう。元気？", [("", "おはよう。", "shy"), ("", "元気？", "shy")]),
     ('他笑着说\n"我们走吧"', "彼は笑って言った\n「行こう」", [("他笑着说", "彼は笑って言った", "happy"), ('"我们走吧"', "「行こう」", "shy")]),
+    ("诶？！", "！？", [("诶？！", "！？", "shy")]),
     # More sentences on one side: the rest stays with the last line.
     ("你好。", "やあ。元気？どう？", [("你好。", "やあ。元気？どう？", "shy")]),
     # An overlong sentence is cut without shifting the translation of the next one.
@@ -179,6 +201,14 @@ PINNED = {"speed_factor": 1.05, "temp": 0.77, "top_k": 25, "top_p": 0.88, "fragm
     ("あ、あの、べ、別にそんなことないから", "gentle", {}, (1.01, 0.82, 15, 0.85, 0.32)),
     ("本当ですか！？…あ、あの！", "angry", PINNED, (1.05, 0.77, 25, 0.88, 0.45)),
     ("本当に行くのですか？", "gentle", {}, (0.98, 0.8, 17, 0.85, 0.32)),
+    ("わーい！本当に？", "happy", {}, (1.17, 1.01, 25, 0.95, 0.18)),
+    ("あ、雨だよね、すごい", "gentle", {}, (1.01, 0.82, 15, 0.85, 0.32)),
+    ("うん", "shy", {}, (0.88, 0.72, 10, 0.78, 0.38)),
+    ("ふう……", "sad", {}, (0.78, 0.62, 8, 0.66, 0.48)),
+    ("別にいいけど", "tsundere", {}, (1.15, 0.92, 14, 0.88, 0.2)),
+    ("どうでもいいわ", "cool", {}, (0.94, 0.68, 10, 0.72, 0.28)),
+    ("いいかげんにしなさいよ、何度言ったら分かるの、もう本当に怒ったんだからね、今日は絶対に許さないんだから", "angry", {},
+     (1.22, 0.9, 12, 0.85, 0.16)),
     ("うん", "gentle", {"speed": 99, "temperature": "x", "top_k": 0, "top_p": float("nan")}, (1.5, 0.78, 1, 0.85, 0.32)),
 ])
 def test_voice_pace_follows_emotion_and_text_within_limits(text, emotion, base, voice):

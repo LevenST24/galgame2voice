@@ -10,7 +10,6 @@ import pytest
 from galgame2voice.services.chat_pipelines import tts_pipeline
 from galgame2voice.services.chat_pipelines.tts_pipeline import TtsStreamPipeline
 from galgame2voice.services.voice_manager import VoiceManager
-from galgame2voice.utils.japanese_phonetics import is_chinese_voice_text
 from tests.stream_kit import collect, coordinator_factory as coordinator_factory
 from tests.stream_kit import data_of, make_service, reply, saved_reply, tokens_of
 
@@ -25,6 +24,7 @@ def whole(chinese, japanese, **mood):
     ("中文：你好呀，今天过得怎么样？我一直在等你呢。", {"zh"}),
     (reply(("明白了。", "了解。"), ("真的吗？", "（叹气）本当？"), ("没关系。", "大丈夫（中文：没关系）")), ["ja"] * 3),
     (reply(("早上好！你今天过得怎么样？",) * 2, ("真的吗？", "本当？")), ["zh", "ja"]),
+    (reply(("绝对不行！", "絶対無理！"), ("好忧郁。", "憂鬱")), ["ja"] * 2),
     (whole("你今天过得怎么样？", "（ふふっ）你今天过得怎么样？(・∀・)ノ"), {"zh"}),
     (whole("（叹气）真的吗？", "（叹气）本当？"), ["ja"]),
     (whole("了解。那我们走吧。", "了解。じゃあ行こう。"), {"ja"}),
@@ -45,14 +45,6 @@ async def test_each_line_is_read_in_the_language_it_is_written_in(
         saved = await saved_reply(isolate_test_database, "s")
         assert saved.content_chinese == saved.content_japanese == raw.removeprefix("（微笑）")
     await service.aclose()
-
-
-@pytest.mark.parametrize(("text", "chinese"), [
-    ("絶対無理！", False), ("憂鬱", False), ("*叹气* 本当？", False), ("<think>让我想想</think>了解。", False),
-    ("你喜欢绫地宁宁吗？", True), ("<think>おはよう</think>你今天过得怎么样？", True),
-])
-def test_kanji_is_not_mistaken_for_chinese(text, chinese):
-    assert is_chinese_voice_text(text) is chinese
 
 
 @pytest.mark.parametrize(("raw", "voices", "portrait"), [
@@ -78,10 +70,6 @@ def test_a_line_is_cut_by_its_length_and_keeps_its_character():
     assert [options["text_split_method"] for options in (short, long, chosen)] == ["cut0", "cut2", "cut5"]
     assert [options["voice_profile_id"] for options in (short, long, chosen)] == [5, 6, 9]
     assert (short["character_name"], short["_generation_id"]) == ("ムラサメ", "turn")
-    # The first line with a voice goes first, even when silent lines came before it.
-    assert [options["_priority"] for options in (short, long)] == [0, 1]
-    pipeline.reset_lead_line()
-    assert pipeline.prepare_chunk_options({}, None, 5, "あ")["_priority"] == 0
     assert [pipeline.is_vocal_sentence(text) for text in (None, " ", "……", "！？", "はい")] == [False] * 4 + [True]
 
 

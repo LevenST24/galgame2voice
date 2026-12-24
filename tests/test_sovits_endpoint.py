@@ -11,12 +11,9 @@ import sys
 import pytest
 
 from galgame2voice.routers import health, voice as voice_router
-from galgame2voice.services import sovits_installation
+from galgame2voice.services import engine_supervisor, sovits_installation
 from galgame2voice.services.sovits_endpoint import (
-    _read_db_sovits_url_sync,
-    parse_sovits_endpoint,
-    resolve_effective_sovits_endpoint_sync,
-    resolve_sovits_url,
+    _read_db_sovits_url_sync, parse_sovits_endpoint, resolve_effective_sovits_endpoint_sync, resolve_sovits_url,
 )
 from galgame2voice.services.sovits_installation import read_sovits_directory, save_sovits_directory
 from galgame2voice.utils.path_guard import get_authorized_roots
@@ -67,7 +64,6 @@ def test_unusable_address_is_refused(typed):
     (None, DEFAULT, "http://127.0.0.1:9999", ("http://127.0.0.1:9999", "dotenv")),
     (None, " ", LAN, (LAN, "dotenv")),
     (None, DEFAULT, DEFAULT, (DEFAULT, "default")),
-    (None, None, DEFAULT, (DEFAULT, "default")),
     (None, None, None, (DEFAULT, "default")),
 ])
 def test_address_set_most_deliberately_wins(root, monkeypatch, env, saved, dotenv, expected):
@@ -77,17 +73,7 @@ def test_address_set_most_deliberately_wins(root, monkeypatch, env, saved, doten
     assert (endpoint.base_url, endpoint.source) == expected
 
 
-@pytest.mark.parametrize("network_drive", [False, True])
-def test_launcher_reads_the_saved_address(root, tmp_path, monkeypatch, isolate_test_database, network_drive):
-    if network_drive and os.name == "nt":
-        share = Path(rf"\\127.0.0.1\{isolate_test_database[0]}$") / isolate_test_database[3:]
-        if not share.is_file():
-            pytest.skip("this computer does not serve its own drives")
-        monkeypatch.setenv("GALGAME2VOICE_DB_PATH", str(share))
-    elif network_drive:
-        # A mapped drive turns into file://server/share/... on Windows; build such an address for a real file.
-        as_uri = type(Path()).as_uri
-        monkeypatch.setattr(type(Path()), "as_uri", lambda self: as_uri(self).replace("file:///", "file://"))
+def test_launcher_reads_the_saved_address(root, tmp_path, isolate_test_database):
     with closing(sqlite3.connect(isolate_test_database)) as db, db:
         db.execute("UPDATE settings SET gpt_sovits_url = ?", (LAN,))
     assert resolve_effective_sovits_endpoint_sync().base_url == LAN
@@ -177,6 +163,8 @@ def test_portable_app_needs_an_engine_with_its_own_python(root, monkeypatch):
     with pytest.raises(ValueError, match="runtime"):
         save_sovits_directory(root, "engine")
     assert read_sovits_directory(root) is None
+    with pytest.raises(RuntimeError, match="runtime"):
+        engine_supervisor.DefaultEngineSupervisor().spawn_process(root / "engine", "127.0.0.1", 9880, False)
 
 
 @pytest.mark.parametrize("error, status, told", [

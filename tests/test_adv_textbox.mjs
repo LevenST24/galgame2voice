@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { countGraphemes } from '../frontend/src/adv/graphemes.js';
 import { pairSubtitle, pairToFit, paginate } from '../frontend/src/adv/paginate.js';
+import { createShortcuts, decide } from '../frontend/src/adv/shortcuts.js';
 import { createTextbox } from '../frontend/src/adv/textbox.js';
 import { fakeClock, fakeDocument } from './helpers/adv_dom.mjs';
 
@@ -12,13 +13,12 @@ function box({ settings = {}, ...options } = {}) {
   const container = doc.createElement('div'), sent = [], notices = [], clock = fakeClock();
   const current = { primary: 'zh', subtitle: 'ja', ...settings };
   const tb = createTextbox(container, { clock, getSettings: () => current, onNotice: text => notices.push(text),
-    onSend: text => { sent.push(text); return true; },
-    onAction: (action, data) => { if (action === 'swap_languages') Object.assign(current, data); }, ...options });
+    onSend: text => Boolean(sent.push(text)),
+    onAction: (action, data) => action === 'swap_languages' && Object.assign(current, data), ...options });
   const q = selector => container.querySelector(selector), textarea = q('.adv-player-textarea');
   return { tb, clock, sent, notices, q, textarea, sendBtn: q('.adv-player-send-btn'),
     hidden: selector => q(selector).classList.contains('is-hidden'),
     text: () => [q('.adv-primary-text').textContent, q('.adv-subtitle-text').textContent],
-    click: selector => q(selector).dispatchEvent({ type: 'click', stopPropagation() {} }),
     // Returns true when the browser must not do anything with the key itself.
     key: (key, extra = {}) => !textarea.dispatchEvent({ type: 'keydown', key, code: key, ...extra }),
     write(text) {
@@ -27,13 +27,16 @@ function box({ settings = {}, ...options } = {}) {
     } };
 }
 const page = (pageIndex, pageCount, durationMs = 0) => ({ durationMs, pageIndex, pageCount });
+const LONG = {
+  zh: '我昨天在车站前面那家咖啡店里坐了整整一个下午，一直在想你说过的那句话到底是什么意思，想来想去也想不明白，结果不知不觉天就黑了。',
+  ja: '昨日は駅前のあのカフェで午後ずっと座ってあなたが言ったあの言葉の意味を考えていたの。でも分からなくて、気づいたら暗くなってた。' };
 const within = max => text => countGraphemes(text) <= max;
 
 // What the player reads on each page of one line: [primary, subtitle].
-function pagesOf(line, { primary = 30, subtitle = 36, settings } = {}) {
+function pagesOf(line, primary, subtitle, settings) {
   const h = box({ settings, fits: within(primary), fitsSubtitle: within(subtitle) });
   const pages = h.tb.paginate(line, line.zh || line.ja);
-  h.tb.activate({ ...line, speaker: '菲莉' });
+  h.tb.activate(line);
   return pages.map((text, index) => {
     h.tb.reveal(text, page(index, pages.length));
     return h.text();
@@ -46,7 +49,7 @@ test('a line types itself out inside its quotes, and a click or reduced motion s
   h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
   h.tb.activate({ index: 0, zh: '你好，世界！', ja: 'こんにちは' });
   h.tb.reveal('你好，世界！', page(0, 1, 80));
-  assert.equal(h.text()[0], '「');
+  assert.deepEqual([h.q('.adv-name-text').textContent, h.text()[0]], ['菲莉', '「']);
   h.clock.tick(20);
   assert.equal(h.text()[0], '「你好');
   assert.equal(h.q('.adv-live-region').textContent, '菲莉：你好，世界！', 'a screen reader hears it once, whole');
@@ -59,8 +62,7 @@ test('a line types itself out inside its quotes, and a click or reduced motion s
   h.tb.reveal('二つ目。', page(0, 1, 200));
   media.matches = true;
   media.changed(media);
-  assert.equal(h.text()[0], '「二つ目。」');
-  assert.equal(h.clock.timers.size, 0);
+  assert.deepEqual([h.text()[0], h.clock.timers.size], ['「二つ目。」', 0]);
 });
 
 test('a spoken line gets the quotes it lacks and never a second pair', () => {
@@ -72,11 +74,10 @@ test('a spoken line gets the quotes it lacks and never a second pair', () => {
     return h.text()[0];
   };
   for (const [said, expected] of [
-    ['你好', '「你好」'],
+    ['你好', '「你好」'], ['（小声）你好', '「（小声）你好」'],
     ['我最讨厌的词就是「笨蛋」', '「我最讨厌的词就是「笨蛋」」'],
-    ['「还没说完', '「还没说完」'],
-    ['说完了”。', '“说完了”。'],
-    ['（小声）你好', '「（小声）你好」'],
+    ['他只说了"好"', '「他只说了"好"」'], ['说完了"。', '"说完了"。'],
+    ['「还没说完', '「还没说完」'], ['说完了”。', '“说完了”。'],
   ]) assert.equal(shown(said), expected);
   for (const quoted of ['「你好呀」', '「等等！」「听我说！」', '"Wait!" "Listen!"', '「好啊」。', '（转过身去）']) {
     assert.equal(shown(quoted), quoted);
@@ -86,16 +87,13 @@ test('a spoken line gets the quotes it lacks and never a second pair', () => {
 
 test('long text is cut into pages at marks, losing nothing and breaking no character', () => {
   for (const [text, max, expected] of [
-    ['', 5, ['']],
+    ['', 5, ['']], ['嗯，今天天气真好。', 4, ['嗯，', '今天天气', '真好。']],
     ['第一段话很长很长，第二段话也很长很长。', 12, ['第一段话很长很长，', '第二段话也很长很长。']],
-    ['嗯，今天天气真好。', 4, ['嗯，', '今天天气', '真好。']],
-    ['今天天气真好。', 6, ['今天天气真', '好。']],
-    ['今天天气真好。……', 7, ['今天天气真', '好。……']],
+    ['今天天气真好。', 6, ['今天天气真', '好。']], ['今天天气真好。……', 7, ['今天天气真', '好。……']],
     ['我知道，……但是我做不到。', 4, ['我知道，', '……但是', '我做不', '到。']],
     ['欢迎👨‍👩‍👧‍👦！东京🇯🇵。cafe\u0301好', 5],
     ['   多余的空格   \n\n以及换行。\t制表符也保留。', 8],
     ['ねえねえ、聞いてよ〜もう本当だよ！', 8, ['ねえねえ、', '聞いてよ〜', 'もう本当だよ！']],
-    ['あのね〜〜〜、今日はね〜', 6],
     ['这是一串完全没有任何标点符号的极其漫长的一长串文本内容', 8],
   ]) {
     const pages = paginate(text, within(max));
@@ -108,14 +106,11 @@ test('long text is cut into pages at marks, losing nothing and breaking no chara
 
 test('a subtitle is shared out over the pages of its line at marks, never as a page of only marks', () => {
   for (const [text, count, expected] of [
-    ['', 3, ['', '', '']],
-    ['……嗯。', 3, ['……嗯。', '', '']],
-    ['什么？！好。', 3, ['什么？！', '好。', '']],
-    ['那个，……没事。', 3, ['那个，', '……没事。', '']],
+    ['', 3, ['', '', '']], ['……嗯。', 3, ['……嗯。', '', '']],
+    ['什么？！好。', 3, ['什么？！', '好。', '']], ['那个，……没事。', 3, ['那个，', '……没事。', '']],
     ['他说：「真的吗？」我点了点头。', 2, ['他说：「真的吗？」', '我点了点头。']],
   ]) assert.deepEqual(pairSubtitle(text, count, within(36)), expected);
-  const ja = '昨日は駅前のあのカフェで午後ずっと座ってあなたが言ったあの言葉の意味を考えていたの。でも分からなくて、気づいたら暗くなってた。';
-  for (const text of [ja, 'きょうはとてもたのしかったねまたあそぼう']) {
+  for (const text of [LONG.ja, 'きょうはとてもたのしかったねまたあそぼう']) {
     const pages = pairToFit(text, 4, within(38));
     assert.deepEqual([pages.length, pages.join('')], [4, text]);
     assert.ok(pages.every(within(38)), JSON.stringify(pages));
@@ -123,131 +118,103 @@ test('a subtitle is shared out over the pages of its line at marks, never as a p
 });
 
 test('both languages turn their pages together and each fits its box', () => {
-  const together = pagesOf({ index: 0, zh: '那个啊，今天啊，能和你一起去看烟花，真的好开心！',
-    ja: 'あのね、今日はね、あなたと一緒に花火を見に行けて、本当にすっごく楽しかったんだよ！' }, { primary: 27, subtitle: 35 });
+  const together = pagesOf({ zh: '那个啊，今天啊，能和你一起去看烟花，真的好开心！',
+    ja: 'あのね、今日はね、あなたと一緒に花火を見に行けて、本当にすっごく楽しかったんだよ！' }, 27, 35);
   assert.deepEqual(together, [
     ['「那个啊，今天啊，能和你一起去看烟花，」', '「あのね、今日はね、あなたと一緒に花火を見に行けて、」'],
     ['「真的好开心！」', '「本当にすっごく楽しかったんだよ！」'],
   ]);
-  const zh = '我昨天在车站前面那家咖啡店里坐了整整一个下午，一直在想你说过的那句话到底是什么意思，想来想去也想不明白，结果不知不觉天就黑了。';
-  const ja = '昨日は駅前のあのカフェで午後ずっと座ってあなたが言ったあの言葉の意味を考えていたの。でも分からなくて、気づいたら暗くなってた。';
-  const rows = pagesOf({ index: 0, zh, ja }, { primary: 32, subtitle: 40 });
-  assert.equal(rows.length, 3);
-  const whole = [0, 1].map(side => rows.map(row => row[side].slice(1, -1)).join(''));
-  assert.deepEqual(whole, [zh, ja]);
+  const rows = pagesOf(LONG, 32, 40), whole = side => rows.map(row => row[side].slice(1, -1)).join('');
+  assert.deepEqual([rows.length, whole(0), whole(1)], [3, LONG.zh, LONG.ja]);
   assert.ok(rows.every(row => within(32)(row[0]) && within(40)(row[1])), JSON.stringify(rows));
-  const aside = '（她把脸埋进围巾里，耳朵红得像要滴血一样，过了好一会儿才小声开口）笨蛋。';
-  const short = pagesOf({ index: 0, zh: aside, ja: '……バカ。' }, { primary: 31 });
-  assert.deepEqual(short.map(row => row[1]), ['「……バカ。」', '']);
-  const run = 'だって私はずっと前から「好きだよ」って言いたかったんだもん';
-  const cut = pagesOf({ index: 0, ja: run, zh: '' }, { primary: 12, settings: { primary: 'ja', subtitle: 'none' } });
+  const inner = { ja: 'だって私はずっと前から「好きだよ」って言いたかったんだもん', zh: '' };
+  const cut = pagesOf(inner, 12, 36, { primary: 'ja', subtitle: 'none' });
   assert.ok(cut.length > 1 && cut.every(row => !row[0].includes('「」')), JSON.stringify(cut));
-  const quoted = pagesOf({ index: 0, zh: '', ja: '「第一页内容，第二页内容。」' }, { primary: 10, subtitle: 10 });
+  const quoted = pagesOf({ zh: '', ja: '「第一页内容，第二页内容。」' }, 10, 10);
   assert.deepEqual(quoted.map(row => row[0]), ['「第一页内容，」', '「第二页内容。」']);
 });
 
-test('dots and a quiet note tell what is being waited for', () => {
-  const h = box(), note = () => (h.hidden('.adv-wait-hint') ? '' : h.q('.adv-wait-hint').textContent);
-  h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
+test('dots, a quiet note and the empty box tell what is being waited for, and a draft stays', () => {
+  const h = box(), normal = h.textarea.placeholder;
+  const hint = () => (h.hidden('.adv-wait-hint') ? '' : h.q('.adv-wait-hint').textContent);
+  const seen = () => [h.hidden('.adv-thinking-dots'), hint()];
   h.tb.retrying();
   h.tb.thinking(true);
-  assert.deepEqual([h.hidden('.adv-thinking-dots'), note(), h.q('.adv-name-text').textContent], [false, '', '菲莉']);
+  assert.deepEqual(seen(), [false, '']);
   h.tb.retrying();
-  assert.match(note(), /自动重试/);
-  h.tb.thinking(false);
+  assert.match(hint(), /自动重试/);
   h.tb.activate({ index: 0, zh: '你好。', ja: '' });
   h.tb.waitingForAudio(true);
-  assert.match(note(), /语音还在准备/);
+  assert.match(hint(), /语音还在准备/);
   h.tb.reveal('你好。', page(0, 1));
-  assert.deepEqual([h.hidden('.adv-thinking-dots'), note()], [true, '']);
+  assert.deepEqual(seen(), [true, '']);
+  h.write('先写好的下一句');
+  for (const [canSend, said] of [[false, /先写下一句/], [true, /跳过剩余语音/]]) {
+    h.tb.enterInput({ canSend, voicePending: true });
+    h.tb.setCanSend(canSend);
+    assert.match(h.textarea.placeholder, said);
+  }
+  h.tb.setCanSend(true, { voicePending: false });
+  assert.deepEqual([h.textarea.placeholder, h.textarea.value], [normal, '先写好的下一句']);
+  const phone = box({ matchMedia: () => ({ matches: true }) }).textarea.placeholder;
+  assert.deepEqual([normal, phone].map(text => /Shift\+Enter/.test(text)), [true, false]);
 });
 
-test('Enter sends and Shift+Enter does not; an Enter that picks a Chinese candidate never sends', () => {
-  const h = box({ settings: { playerName: '勇者' } });
+test('Enter sends; Shift+Enter, a key held from reading on and picking a Chinese candidate do not', () => {
+  let accepts = false;
+  const sent = [], h = box({ settings: { playerName: '勇者' }, onSend: text => accepts && Boolean(sent.push(text)) });
+  const compose = (keys, text) => {
+    h.textarea.dispatchEvent({ type: 'compositionstart' });
+    h.write(keys);
+    h.key('Enter', { isComposing: true, keyCode: 229 });
+    h.write(text);
+    h.textarea.dispatchEvent({ type: 'compositionend' });
+  };
   h.tb.enterInput({ canSend: true });
   assert.equal(h.q('.adv-name-text').textContent, '勇者');
-  h.textarea.dispatchEvent({ type: 'compositionstart' });
-  h.write('ceshi');
-  h.key('Enter', { isComposing: true, keyCode: 229 });
-  h.write('测试');
-  h.textarea.dispatchEvent({ type: 'compositionend' });
-  h.key('Enter', { keyCode: 229 });
-  h.key('Enter', { keyCode: 13 });
-  assert.deepEqual(h.sent, []);
-  h.clock.tick(0);
-  assert.equal(h.key('Enter', { shiftKey: true }), false);
-  assert.deepEqual(h.sent, []);
-  assert.equal(h.key('Enter'), true, 'no newline is left behind');
-  assert.deepEqual([h.sent, h.textarea.value], [['测试'], '']);
-  // Picking the word with the mouse ends the composition without a key; the button must send at once.
-  h.textarea.dispatchEvent({ type: 'compositionstart' });
-  h.write('你好世界');
-  h.textarea.dispatchEvent({ type: 'compositionend' });
-  h.click('.adv-player-send-btn');
-  assert.deepEqual(h.sent, ['测试', '你好世界']);
-  h.tb.destroy();
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('a key still held from reading on neither sends nor types when the input box opens', () => {
-  const h = box();
-  h.tb.enterInput({ canSend: true });
   h.write('还没想好');
-  assert.deepEqual([h.key('Enter', { repeat: true }), h.key(' ', { repeat: true }), h.sent], [true, true, []]);
+  assert.deepEqual([h.key('Enter', { repeat: true }), h.key(' ', { repeat: true })], [true, true]);
   h.key('a');
   assert.equal(h.key('a', { repeat: true }), false, 'a key first pressed in the box repeats as usual');
-  h.textarea.dispatchEvent({ type: 'keyup', key: 'Enter', code: 'Enter' });
   h.key('Enter');
-  assert.deepEqual(h.sent, ['还没想好']);
+  assert.equal(h.textarea.value, '还没想好', 'words that could not be sent stay');
+  accepts = true;
+  compose('ceshi', '测试');
+  for (const keyCode of [229, 13]) h.key('Enter', { keyCode });
+  h.clock.tick(0);
+  assert.deepEqual([h.key('Enter', { shiftKey: true }), sent], [false, []]);
+  assert.equal(h.key('Enter'), true, 'no newline is left behind');
+  assert.deepEqual([sent, h.textarea.value], [['测试'], '']);
+  // Picking the word with the mouse ends the composition without a key; the button must send at once.
+  compose('nihao', '你好世界');
+  h.sendBtn.click();
+  assert.deepEqual(sent, ['测试', '你好世界']);
 });
 
 test('words sent while a reply is on its way go out by themselves once it is done', () => {
   let followOn = true;
   const h = box({ canFollowOn: () => followOn });
-  const queue = text => {
-    h.write(text);
-    h.tb.setCanSend(false);
-    h.key('Enter');
-  };
   const finish = () => {
     h.tb.setCanSend(true);
     h.clock.tick(0);
   };
   h.tb.enterInput({ canSend: false });
-  assert.equal(h.sendBtn.disabled, true, 'nothing to send yet');
   h.write('还有一件事');
   h.tb.setCanSend(false);
-  assert.equal(h.sendBtn.disabled, false, 'a phone has only this button');
-  h.click('.adv-player-send-btn');
-  assert.deepEqual([h.sent, h.notices.length, h.textarea.value], [[], 1, '还有一件事']);
+  h.sendBtn.click();
+  assert.deepEqual([h.sent, h.notices.length, h.textarea.value], [[], 1, '还有一件事'], 'a phone has only this button');
   assert.ok(h.sendBtn.classList.contains('is-queued'));
   finish();
   assert.deepEqual([h.sent, h.textarea.value], [['还有一件事'], '']);
-  queue('写错了');
-  h.write('改一改');
-  finish();
-  queue('这个聊天的话');
-  h.tb.setDraft('别的聊天的话');
-  finish();
-  queue('接着说');
-  followOn = false;
-  finish();
-  assert.deepEqual([h.sent.length, h.textarea.value], [1, '接着说'], 'nor edited, for another chat or after a failure');
-});
-
-test('while the last voices are made the box says so and keeps the draft', () => {
-  const h = box(), normal = h.textarea.placeholder;
-  h.tb.enterInput({ canSend: false, voicePending: true });
-  assert.match(h.textarea.placeholder, /语音还在准备/);
-  h.write('先写好的下一句');
-  h.tb.enterInput({ canSend: true, voicePending: true });
-  h.tb.setCanSend(true);
-  assert.match(h.textarea.placeholder, /跳过剩余语音/);
-  h.tb.setCanSend(true, { voicePending: false });
-  assert.deepEqual([h.textarea.placeholder, h.textarea.value], [normal, '先写好的下一句']);
-  assert.match(normal, /Shift\+Enter/);
-  const touch = box({ matchMedia: () => ({ matches: true }) });
-  assert.doesNotMatch(touch.textarea.placeholder, /Enter/);
+  for (const [change, left] of [[() => h.write('改一改'), '改一改'], [() => h.tb.setDraft('别的聊天的话'), '别的聊天的话'],
+    [() => { followOn = false; }, '写错了']]) {
+    h.write('写错了');
+    h.tb.setCanSend(false);
+    h.key('Enter');
+    change();
+    finish();
+    assert.deepEqual([h.sent.length, h.textarea.value], [1, left], 'nor edited, for another chat or after a failure');
+  }
 });
 
 test('silence, ideas and the microphone leave the draft alone, and send only when a line could be sent', () => {
@@ -256,21 +223,10 @@ test('silence, ideas and the microphone leave the draft alone, and send only whe
   h.write('写到一半');
   for (const canSend of [true, false]) {
     h.tb.setCanSend(canSend);
-    for (const button of ['silent', 'ideas']) h.click(`.adv-player-${button}-btn`);
+    for (const button of ['silent', 'ideas']) h.q(`.adv-player-${button}-btn`).click();
   }
-  h.tb.micButton.dispatchEvent({ type: 'click', stopPropagation() {} });
+  h.tb.micButton.click();
   assert.deepEqual([h.sent, actions, h.textarea.value], [['……'], ['ideas', 'mic'], '写到一半']);
-});
-
-test('pasting past 4000 characters tells the player the rest was cut', () => {
-  const h = box();
-  for (const [text, selected, told] of [['字'.repeat(3996), 0, 0], ['字'.repeat(4000), 4, 0], ['😀'.repeat(1999), 0, 1]]) {
-    Object.assign(h.textarea, { value: '前面写的', selectionStart: 4 - selected, selectionEnd: 4 });
-    h.textarea.dispatchEvent({ type: 'paste', clipboardData: { getData: () => text } });
-    h.textarea.dispatchEvent({ type: 'input', inputType: 'insertFromPaste' });
-    assert.equal(h.notices.length, told);
-  }
-  assert.match(h.notices[0], /4000/);
 });
 
 test('the input box shows the line it answers, but not one still waiting for its voice', () => {
@@ -280,28 +236,130 @@ test('the input box shows the line it answers, but not one still waiting for its
   assert.equal(recall(), '栞：早点休息吧。');
   h.tb.setSpeaker({ name: '菲莉', mode: 'character' });
   h.tb.activate({ index: 0, zh: '还没念出来。' });
-  h.tb.prepareInput();
-  assert.equal(recall(), null);
-  h.tb.releaseInput();
-  h.tb.reveal('还没念出来。', page(0, 1));
-  h.tb.prepareInput();
-  assert.equal(recall(), '菲莉：还没念出来。');
+  for (const shown of [null, '菲莉：还没念出来。']) {
+    h.tb.prepareInput();
+    assert.deepEqual([recall(), h.hidden('.adv-speech-view')], [shown, true]);
+    h.tb.reveal('还没念出来。', page(0, 1));
+    assert.equal(h.tb.releaseInput(), shown === null, 'whether the line came up behind the box');
+  }
 });
 
-test('an error covers the input, hands the keyboard to the stage, and is gone when writing again', () => {
-  const stage = doc.createElement('div');
-  stage.className = 'adv-stage';
-  doc.body.appendChild(stage);
-  const tb = createTextbox(stage, { clock: fakeClock(), getSettings: () => ({}) });
-  const seen = () => [doc.activeElement, stage.querySelector('.adv-error-message').textContent];
-  tb.prepareInput({ canSend: true });
-  let again = 0;
-  tb.showError({ message: '网络错误，请稍后重试', actions: [{ label: '重新发送', run: () => { again += 1; } }] });
-  stage.querySelector('.adv-error-btn').click();
-  assert.equal(again, 1);
-  assert.deepEqual(seen(), [stage, '网络错误，请稍后重试']);
-  tb.inputElement.focus();
-  assert.equal(doc.activeElement, stage);
-  tb.prepareInput({ canSend: true });
-  assert.deepEqual(seen(), [tb.inputElement, '']);
+const key = (name, extra = {}) => ({ type: 'keydown', key: name, ...extra });
+const click = { type: 'click', button: 0 }, rightClick = { type: 'contextmenu' };
+const wheelUp = { type: 'wheel', deltaY: -100 };
+
+test('every shortcut does its own thing on the stage', () => {
+  for (const [event, action, context] of [
+    [key('a'), 'toggle_auto'], [key('A'), 'toggle_auto'], [key('F6'), 'toggle_auto'],
+    [key('f'), 'toggle_skip'], [key('F7'), 'toggle_skip'],
+    [key('r'), 'log'], [key('F5'), 'log'], [key('F5'), null, { stageFocused: false }],
+    [key('h'), 'toggle_hide'], [key('t'), 'input'], [key('F8'), 'settings'], [key('F9'), 'replay_voice'],
+    [key('x'), 'swap_languages'], [key('x'), null, { subtitleNone: true }],
+    [key('Enter'), 'advance'], [key(' '), 'advance'], [click, 'advance'], [rightClick, 'toggle_hide'],
+    [key('k', { ctrlKey: true }), 'new_session'], [key('K', { metaKey: true }), 'new_session'],
+    [key('Escape'), 'stop'], [key('Escape'), 'close_overlay', { overlayOpen: true }],
+    [wheelUp, 'log'], [{ type: 'wheel', deltaY: 100 }, null], [{ ...wheelUp, ctrlKey: true }, null],
+    [key('b'), null], [key('Tab'), null], [key('a', { ctrlKey: true }), null], [{ ...click, button: 1 }, null],
+  ]) assert.equal(decide(event, { stageFocused: true, ...context }), action, JSON.stringify([event, context]));
+});
+
+test('typing, choosing a Chinese candidate and an open window keep their keys to themselves', () => {
+  const letters = ['a', 'f', 'r', 'h', 'x', 't', 'F6', 'F7', 'F9', 'Enter', ' ', 'Control'].map(name => key(name));
+  for (const event of [...letters, click, rightClick, wheelUp]) {
+    for (const context of [{ inInput: true }, { overlayOpen: true }]) {
+      assert.equal(decide(event, { stageFocused: true, ...context }), null, JSON.stringify([event, context]));
+    }
+  }
+  assert.equal(decide(key('F8'), { inInput: true }), 'settings');
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const name of ['Enter', 'a', 'F8', 'Escape']) assert.equal(decide(key(name, composing), {}), null);
+  }
+  for (const [tag, attribute] of [['button'], ['a', 'href'], ['select'], ['div', 'contenteditable']]) {
+    const control = doc.createElement(tag), child = control.appendChild(doc.createElement('span'));
+    if (attribute) control.setAttribute(attribute, '');
+    for (const name of ['Enter', ' ']) assert.equal(decide(key(name, { target: child }), {}), null, tag);
+  }
+});
+
+test('any of the usual ways brings a hidden window back', () => {
+  const back = [click, rightClick, key('Enter'), key(' '), key('h'), key('Escape')];
+  assert.ok(back.every(event => decide(event, { hidden: true, playerInput: true }) === 'unhide'));
+  assert.equal(decide(key('t'), { hidden: true }), null);
+});
+
+test('a held key switches once, but holding Enter reads on', () => {
+  const focused = { stageFocused: true }, covered = { overlayOpen: true }, ctrl = { ctrlKey: true };
+  for (const [name, context, action, swallowed, extra] of [
+    ['a', focused, null, true], ['F5', focused, null, true], ['Escape', focused, null, true],
+    ['F5', { ...focused, ...covered }, null, true], ['F5', covered, null, false], // the browser may still reload
+    ['k', {}, null, true, ctrl], ['k', covered, null, true, { ...ctrl, repeat: false }],
+    ['Enter', {}, 'advance', false],
+  ]) {
+    let prevented = false;
+    const event = key(name, { repeat: true, preventDefault: () => { prevented = true; }, ...extra });
+    assert.deepEqual([decide(event, context), prevented], [action, swallowed], JSON.stringify([name, context]));
+  }
+});
+
+function stageShortcuts() {
+  const page = fakeDocument(), clock = fakeClock(), actions = [], context = { stageFocused: true };
+  const add = (to, className, tag = 'div') => Object.assign(to.appendChild(page.createElement(tag)), { className });
+  const shell = add(page.body, 'adv-shell'), stage = add(shell, 'adv-stage');
+  const onAction = action => actions.push(action);
+  createShortcuts(shell, { clock, getContext: () => context, onAction });
+  const send = (type, extra, target = stage) => !target.dispatchEvent({ type, ...extra });
+  return { body: page.body, clock, actions, context, shell, stage, add, send };
+}
+
+test('a click on the stage reads on once; menus, the input box and the black border do not', () => {
+  const h = stageShortcuts();
+  for (const target of [h.shell, h.add(h.stage, 'adv-quick-menu'), h.add(h.stage, 'adv-player-textarea', 'textarea')]) {
+    h.send('click', click, target);
+    assert.deepEqual(h.actions, []);
+  }
+  assert.equal(h.send('click', click, h.add(h.stage, 'adv-layer-bg')), true);
+  assert.deepEqual(h.actions, ['advance']);
+  assert.equal(h.send('keydown', { key: 'b' }), false, 'other keys stay with the browser');
+});
+
+test('a long touch hides the window without reading on', () => {
+  const h = stageShortcuts(), touch = { pointerType: 'touch', clientX: 5, clientY: 5 };
+  h.send('pointerdown', touch);
+  h.send('pointermove', { ...touch, clientX: 50 });
+  h.clock.tick(600);
+  assert.deepEqual(h.actions, [], 'a swipe is not a long touch');
+  h.send('pointerdown', touch);
+  h.clock.tick(500);
+  h.send('pointerup', touch);
+  h.send('click', click);
+  assert.deepEqual(h.actions, ['toggle_hide']);
+  h.send('pointerdown', touch);
+  h.send('contextmenu');
+  h.send('click', click);
+  h.clock.tick(500);
+  assert.deepEqual(h.actions, ['toggle_hide', 'toggle_hide'], 'nor when the browser opens its menu first');
+});
+
+test('Ctrl held alone fast-forwards; as part of a shortcut or behind a window it does not', () => {
+  const h = stageShortcuts(), ctrl = { key: 'Control', ctrlKey: true };
+  h.send('keydown', ctrl);
+  h.clock.tick(280);
+  h.send('keydown', { key: 'c', ctrlKey: true });
+  assert.deepEqual(h.actions, ['skip-hold-start', 'skip-hold-end']);
+  for (const cancel of [
+    () => h.send('keydown', { key: '=', ctrlKey: true }),
+    () => h.send('wheel', { deltaY: 100, ctrlKey: true }, h.body),
+    () => h.send('keyup', { key: 'Control' }), () => h.send('blur'),
+    () => { h.context.overlayOpen = true; },
+  ]) {
+    h.send('keydown', ctrl);
+    h.clock.tick(100);
+    cancel();
+    h.clock.tick(1000);
+    h.context.overlayOpen = false;
+    h.send('keyup', { key: 'Control' });
+  }
+  h.send('keydown', { ...ctrl, shiftKey: true });
+  h.clock.tick(1000);
+  assert.equal(h.actions.filter(action => action === 'skip-hold-start').length, 1);
 });

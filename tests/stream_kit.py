@@ -110,7 +110,7 @@ async def coordinator_factory(tmp_path, mock_gpt_sovits):
         mock_gpt_sovits.fail_on_step("tts" if "失敗" in sentence else None)
         response = await mock_gpt_sovits.handle_request("GET", "/tts", params={"text": sentence})
         if response.is_error:
-            raise RuntimeError("synthetic TTS failure")
+            raise RuntimeError("TTS synthesis failed with status 400: CUDA out of memory")
         path = tmp_path / f"{kwargs['filename_prefix']}.wav"
         path.write_bytes(response.content)
         return f"/audio/{path.name}", path, {}

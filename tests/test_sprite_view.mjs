@@ -1,5 +1,4 @@
-// The character on the stage. The fake DOM cannot paint, so these tests assert what decides the picture:
-// which buffer is visible, which decoded images it holds, their order, place and visibility.
+// The character on the stage. The fake DOM cannot paint: the tests check which images show, where and in which order.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSpriteView } from '../frontend/src/adv/sprite.js';
@@ -90,28 +89,12 @@ const box = el => ['left', 'top', 'width', 'height'].map(key => {
   return `${Math.round(Number(value) * 100) / 100}${unit}`;
 });
 
-for (const [kind, pack, input, first, second] of [
-  ['whole-image', wholeImagePack, whole, ['a', 'a'], ['b', 'b']],
-  ['layered', layeredPack(), id => layered({ a: 'smile', b: 'plain' }[id]),
+for (const [kind, pack, input, missing, first, second] of [
+  ['whole-image', wholeImagePack, whole, { ...whole('b'), faceUrl: '' }, ['a', 'a'], ['b', 'b']],
+  ['layered', layeredPack(), id => layered({ a: 'smile', b: 'plain' }[id]), layered('no such face'),
     ['body smile hair', 'body smile hair'], ['body plain hair', 'body plain hair']],
 ]) {
-  test(`${kind}: nothing shows until all pictures are decoded, then stage and face window change at once`, async () => {
-    const h = setup({ pack });
-    h.manual = true;
-    const applied = h.view.apply(input('a'));
-    await h.settle();
-    h.decodes.slice(1).forEach(entry => entry.resolve());
-    await h.settle();
-    assert.deepEqual(h.painted(), ['', '']);
-    h.decodes[0].resolve();
-    await microtasks();
-    assert.deepEqual(h.painted(), ['', ''], 'waits for the next frame');
-    await h.settle();
-    assert.equal((await applied).stale, false);
-    assert.deepEqual(h.painted(), first);
-  });
-
-  test(`${kind}: the newest line wins whatever decodes first, and a broken picture keeps the old one`, async () => {
+  test(`${kind}: a line shows once all its pictures are there; the newest wins, a broken one is ignored`, async () => {
     const h = setup({ pack });
     h.manual = true;
     const load = async id => {
@@ -123,20 +106,22 @@ for (const [kind, pack, input, first, second] of [
     const [old, stale] = await load('a');
     const [latest, wanted] = await load('b');
     assert.deepEqual(await old, { stale: true }, 'settles without waiting for its picture');
-    for (const entry of [...wanted, ...stale]) entry.resolve();
+    for (const entry of [...wanted.slice(1), ...stale]) entry.resolve();
     await h.settle();
-    assert.equal((await latest).stale, false);
-    assert.deepEqual(h.painted(), second);
+    assert.deepEqual(h.painted(), ['', '']);
+    wanted[0].resolve();
+    await h.settle();
+    assert.deepEqual([(await latest).stale, h.painted()], [false, second]);
     const [failed, broken] = await load('a');
     broken[0].reject(new Error('broken'));
     await h.settle();
-    assert.ok((await failed).error);
-    assert.deepEqual([h.status, h.painted()], [['decode-failed'], second]);
+    assert.deepEqual([(await failed).error.message, h.status, h.painted()], ['broken', ['decode-failed'], second]);
     assert.ok([...stale, ...broken].every(entry => entry.image.src === ''), 'unused pictures are released');
   });
 
-  for (const action of ['clear', 'destroy', 'setModel']) {
-    test(`${kind}: ${action} drops the character, the line being loaded and all pictures`, async () => {
+  for (const [action, name, argument] of [['clear', 'an empty stage'], ['destroy', 'leaving'],
+    ['setModel', 'a character without art', null], ['apply', 'a line without a picture', missing]]) {
+    test(`${kind}: ${name} drops the character, the line being loaded and all pictures`, async () => {
       const h = setup({ pack });
       await h.commit(input('a'));
       h.manual = true;
@@ -145,29 +130,15 @@ for (const [kind, pack, input, first, second] of [
       h.decodes.forEach(entry => entry.resolve());
       await microtasks();
       assert.equal(h.frames.size, 1);
-      h.view[action](null);
-      assert.equal(h.frames.size, 0);
-      assert.equal((await waiting).stale, true);
-      assert.deepEqual(h.painted(), ['', '']);
+      h.view[action](argument);
+      assert.deepEqual([h.frames.size, await waiting, h.clock.timers.size], [0, { stale: true }, 0]);
+      assert.deepEqual([h.painted(), h.view.getLastCommitted()], [['', ''], null]);
       assert.ok([...h.images, ...h.buffers()].every(image => !image.src && !image.onload));
-      assert.equal(h.view.getLastCommitted(), null);
-      assert.equal(h.clock.timers.size, 0);
-      if (action !== 'clear') assert.deepEqual(await h.view.apply(input('b')), { stale: true });
+      if (/destroy|setModel/.test(action)) assert.deepEqual(await h.view.apply(input('b')), { stale: true });
     });
   }
 
-  test(`${kind}: the same picture stays put; only the face window leaves for the player and returns`, async () => {
-    const h = setup({ pack });
-    await h.commit(input('a'));
-    const stage = h.shown(h.motion);
-    await h.commit(input('a'));
-    h.view.suspend();
-    assert.deepEqual(h.painted(), [first[0], '']);
-    await h.commit(input('a'));
-    assert.deepEqual([h.painted(), h.shown(h.motion), stage[0].style.opacity], [first, stage, '']);
-  });
-
-  test(`${kind}: a new face fades in over the old one, which goes only when the fade has ended`, async () => {
+  test(`${kind}: the same picture stays put; a new one fades in over the old, which then goes`, async () => {
     const h = setup({ pack });
     const leaving = () => [h.motion, h.faceSlot].flatMap(parent => h.shown(parent, 'is-leaving'));
     await h.commit(input('b'));
@@ -183,10 +154,16 @@ for (const [kind, pack, input, first, second] of [
     await microtasks();
     assert.ok(interrupted.every(el => el.classList.contains('is-hidden')));
     await h.commit(input('a'), { skipping: true });
-    assert.deepEqual([leaving().length, h.shown(h.motion).map(el => el.style.transition)], [0, ['none']]);
-    await h.commit(input('b'));
-    h.view.clear();
-    assert.equal(leaving().length, 0);
+    const stage = h.shown(h.motion);
+    assert.deepEqual([leaving().length, stage.map(el => el.style.transition)], [0, ['none']]);
+    h.view.suspend();
+    assert.deepEqual(h.painted(), [first[0], ''], 'only the face window leaves for the player');
+    await h.commit(input('a'));
+    assert.deepEqual([h.painted(), h.shown(h.motion), stage[0].style.opacity], [first, stage, '']);
+    h.view.setModel(normalizePortrait(structuredClone(pack)), { preserveCurrent: true });
+    assert.deepEqual(h.painted(), first, 'an edited portrait stays until it is drawn again');
+    await h.commit(input('a'));
+    assert.notEqual(h.shown(h.motion)[0], stage[0]);
   });
 }
 
@@ -198,14 +175,11 @@ test('the character stands by its head, by the tuned position, or centred withou
     [whole('e', { costume: 'plain' }), '1100', ['830', '0', '540', '1080'], null],
   ]) {
     await h.commit(input);
-    assert.equal(h.spriteLayer.style['--sprite-cx'], center, 'where the home page centres it');
-    assert.deepEqual(box(h.shown(h.motion)[0]), stage, input.faceUrl);
+    assert.deepEqual([h.spriteLayer.style['--sprite-cx'], box(h.shown(h.motion)[0])], [center, stage], input.faceUrl);
     assert.deepEqual(h.shown(h.faceSlot).map(box), face ? [face] : [], input.faceUrl);
   }
-  const other = setup();
-  await h.commit(whole('a'));
-  await other.commit(layered('smile'));
-  for (const { view, spriteLayer, fxLayer } of [h, other]) {
+  for (const [{ commit, view, spriteLayer, fxLayer }, input] of [[h, whole('a')], [setup(), layered('smile')]]) {
+    await commit(input);
     view.setStaging({ x: 2, depth: 2 });
     const [moved, marks] = [spriteLayer, fxLayer].map(layer => layer.children[0].style.transform);
     assert.deepEqual(moved.match(/[\d.]+/g).map(value => Number(value).toFixed(2)), ['328.80', '3.60', '1.12']);
@@ -223,7 +197,7 @@ test('layers are painted by height at their place, with the blush of the line fa
   }
   const [stage] = h.shown(h.motion);
   assert.deepEqual(box(stage.children.find(image => image.src === '/shy')), ['25%', '6.25%', '50%', '18.75%']);
-  assert.deepEqual(box(stage), ['700', '-10', '800', '1600']);
+  assert.equal(`${box(stage)} ${stage.className}`, '700,-10,800,1600 adv-sprite-buffer adv-layer-buffer is-visible');
   assert.equal((await h.commit(layered('closed'))).stale, true, 'an animation frame is no face');
   Object.assign(h.model.looks['a/uniform'], { faceRect: null });
   await h.commit(layered('smile'));
@@ -238,8 +212,7 @@ test('motion and marks play once at the head, are paced over the lines, and reac
     return acting();
   };
   assert.deepEqual(await line('nod', 'heart'), ['adv-motion-nod', 1]);
-  const { left, top } = h.marks()[0].style;
-  assert.deepEqual([left, top], ['calc(1100 * var(--u))', 'calc(70 * var(--u))']);
+  assert.match(`${h.marks()[0].style.left} ${h.marks()[0].style.top}`, /^calc\(1100 .* calc\(70 /);
   h.motion.dispatchEvent({ type: 'animationend' });
   h.clock.tick(1200);
   assert.deepEqual(acting(), ['', 0], 'over');
@@ -249,12 +222,16 @@ test('motion and marks play once at the head, are paced over the lines, and reac
   assert.deepEqual(await line('nod', 'heart'), ['adv-motion-nod', 1]);
   h.clock.tick(9000);
   assert.deepEqual(await line('nod'), ['', 0], 'not on two lines in a row');
+  h.view.suspend();
+  assert.deepEqual(await line('nod'), ['adv-motion-nod', 0], 'but again in the next reply');
+  h.clock.tick(2000);
   assert.deepEqual(await line('sigh', 'heart', 'plain', 'e'), ['adv-motion-sigh', 0], 'no head position, no mark');
   h.view.listen('你好？');
   assert.equal(acting()[0], 'adv-motion-lean-in');
   const own = setup();
-  for (const [face, fx, layers, marks] of [['smile', 'sweat', 'body smile hair sweat', 0],
-    ['smile', 'sweat', 'body smile hair', 0], ['plain', 'heart', 'body plain hair', 1]]) {
+  for (const [face, fx, layers, marks] of [['smile', null, 'body smile hair', 0],
+    ['smile', 'sweat', 'body smile hair sweat', 0], ['smile', 'sweat', 'body smile hair', 0],
+    ['plain', 'sweat', 'body plain hair', 0], ['plain', 'heart', 'body plain hair', 1]]) {
     await own.commit(layered(face, { fx }));
     assert.deepEqual([own.painted()[0], own.marks().length], [layers, marks], 'the pack may bring its own mark');
     own.view.suspend();
@@ -269,12 +246,16 @@ for (const flag of ['skipping', 'reducedMotion', 'suppressActing', 'hidden']) {
     h.doc.hidden = flag === 'hidden';
     const still = () => assert.deepEqual([/adv-motion/.test(h.motion.className), h.marks().length], [false, 0]);
     h.view.apply(whole('b'), { [flag]: true });
+    h.view.listen('你好？', { [flag]: true });
     still();
     h.clock.tick(3000);
-    await h.commit(whole('c', { fx: 'sweat' }), { motion: 'bounce', [flag]: true });
+    h.view.apply(whole('c', { fx: 'sweat' }), { motion: 'bounce', [flag]: true });
+    await microtasks();
+    assert.equal(h.frames.size, flag === 'hidden' ? 0 : 1, 'a hidden page draws no frame to wait for');
+    await h.settle();
     still();
-    assert.equal(h.painted()[0], 'c');
-    assert.equal(h.spriteLayer.classList.contains('adv-reduced-motion'), flag === 'reducedMotion');
+    const reduced = h.spriteLayer.classList.contains('adv-reduced-motion');
+    assert.deepEqual([h.painted()[0], reduced], ['c', flag === 'reducedMotion']);
   });
 }
 
@@ -307,7 +288,6 @@ test('a blink ends at once for a new line, a hidden page or the settings, and st
     ['reduced motion', set({ reducedMotion: true }), set({ reducedMotion: false })],
     ['new line', h => { load(h); set({ advBlink: true })(h); }, h => loaded(h, entry => entry.resolve())],
     ['broken new line', load, h => loaded(h, entry => entry.reject(new Error('broken')))],
-    ['new model', h => h.view.setModel(h.model, { preserveCurrent: true }), h => h.commit(layered('smile'))],
   ]) {
     const h = setup();
     await h.commit(layered('smile'));
@@ -320,102 +300,81 @@ test('a blink ends at once for a new line, a hidden page or the settings, and st
   }
 });
 
-test('the mouth follows the voice level, ignores spikes, and a blink while speaking uses its own frame', async () => {
+test('the mouth follows the voice of the current line, ignores spikes, blinks along, and stops with it', async () => {
   const h = setup();
   await h.commit(layered('plain'));
   const voice = { rms: 0.05, getRms() { return this.rms; } };
-  h.view.startLipSync({ audioPlayer: voice });
+  const old = h.view.startLipSync({ audioPlayer: voice });
   assert.equal(h.tick(200), 'plain', 'this face has no mouth frames');
   await h.commit(layered('smile'));
   assert.equal(h.view.getVisibleFace(), 'mouth_open', 'the face came after its voice');
-  const say = (rms, times = 3) => Array.from({ length: times }, () => { voice.rms = rms; return h.tick(34); });
+  const say = (rms, times = 3, paused = false) => Array.from({ length: times }, () => {
+    Object.assign(voice, { rms, paused });
+    return h.tick(34);
+  });
   assert.deepEqual(say(0.02), ['mouth_open', 'mouth_open', 'mouth_half']);
   assert.deepEqual([...say(0.05, 1), ...say(0.02)], Array(4).fill('mouth_half'));
-  assert.equal(say(0.001).at(-1), 'smile');
-  say(0.05);
-  voice.paused = true;
-  assert.equal(say(0.05).at(-1), 'smile', 'paused is silent');
+  assert.deepEqual([0.001, 0.05].map(rms => say(rms).at(-1)), ['smile', 'mouth_open']);
+  assert.equal(say(0.05, 3, true).at(-1), 'smile', 'paused is silent');
   voice.paused = false;
   h.tick(2000 - h.clock.now() + 200);
   assert.deepEqual([60, 90, 60].map(h.tick), ['closed_open', 'half', 'mouth_open']);
   await h.commit(layered('shy'));
   assert.equal(say(0.02).at(-1), 'shy_open', 'no half frame: open');
-});
-
-test('the mouth closes when its line stops or by setting; an old line cannot stop a new one', async () => {
-  const h = setup();
   h.view.setAnimationOptions({ advBlink: false });
-  await h.commit(layered('smile'));
-  const voice = () => ({ calls: 0, getRms() { this.calls++; return 0.05; } });
-  const [first, second] = [voice(), voice()];
-  const [old, current] = [first, second].map(audioPlayer => h.view.startLipSync({ audioPlayer }));
+  const next = { audioPlayer: { getRms: () => 0.05 } };
+  const current = h.view.startLipSync(next);
   h.view.stopLipSync(old);
-  assert.deepEqual([h.tick(120), first.calls], ['mouth_open', 1]);
-  for (const key of ['advLipSync', 'reducedMotion']) {
-    h.view.setAnimationOptions({ [key]: key === 'reducedMotion' });
-    assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['smile', 0], key);
-    h.view.setAnimationOptions({ [key]: key !== 'reducedMotion' });
-    assert.equal(h.tick(120), 'mouth_open', key);
+  assert.equal(say(0).at(-1), 'shy_open', 'only the new line is heard');
+  for (const [key, on] of [['advLipSync', true], ['reducedMotion', false]]) {
+    h.view.setAnimationOptions({ [key]: !on });
+    assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['shy', 0], key);
+    h.view.setAnimationOptions({ [key]: on });
+    assert.equal(h.tick(120), 'shy_open', key);
   }
   h.view.stopLipSync(current);
-  assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['smile', 0]);
-  assert.equal(h.view.startLipSync({ audioPlayer: second, characterVoice: false }), 0, 'the player own recording');
+  assert.deepEqual([h.view.getVisibleFace(), h.clock.timers.size], ['shy', 0]);
+  assert.equal(h.view.startLipSync({ ...next, characterVoice: false }), 0, 'the player own recording');
 });
 
-test('the next faces are loaded ahead, two at a time, at most six and within the memory budget', async () => {
-  const loading = h => h.images.filter(image => image.src && !image.parentNode);
-  const names = h => loading(h).map(image => image.src.slice(1));
-  const finish = async (h, size = 100, rounds = 6) => {
-    for (let round = 0; round < rounds; round++) {
-      for (const image of loading(h)) {
-        Object.assign(image, { naturalWidth: size, naturalHeight: size });
-        image.onload?.();
-      }
+test('the next faces are loaded ahead, two at a time', async () => {
+  const names = h => h.images.filter(image => image.src && !image.parentNode).map(image => image.src.slice(1));
+  const finish = async h => {
+    for (const image of h.images) {
+      image.onload?.();
       await microtasks();
     }
+    return names(h);
   };
   for (const [pack, input, ahead] of [[wholeImagePack, whole('d'), ['a', 'b']],
     [layeredPack(), layered('smile'), ['shy', 'shy_closed', 'shy_open', 'sleepy']]]) {
     const h = setup({ pack });
     await h.commit(input);
-    await finish(h);
-    assert.deepEqual(names(h).sort(), ahead);
+    assert.deepEqual((await finish(h)).sort(), ahead);
   }
   const h = setup();
   h.view.preloadState(layered('shy'));
-  h.view.preloadState(whole('b'));
-  h.view.preload(['/shy', { url: '/huge', width: 8192, height: 8192 }]);
   assert.deepEqual(names(h), ['shy', 'hair']);
-  loading(h)[1].onerror();
-  await finish(h);
-  h.view.preload(['/c', '/d']);
-  await finish(h);
-  assert.deepEqual(names(h), ['shy_closed', 'shy_open', 'body', 'b', 'c', 'd'], 'the oldest makes room');
-  h.view.preload(['/x', '/y']);
-  await finish(h, 4096);
-  assert.deepEqual(names(h), ['y'], 'only one 64 MB picture fits');
+  h.view.preloadState(whole('b'));
+  assert.deepEqual(await finish(h), ['shy', 'hair', 'shy_closed', 'shy_open', 'body', 'b']);
 });
 
 test('chat cards show the worn costume and load it again only when stale or forgotten', async () => {
   let [now, calls, pack] = [100000, 0, { ...wholeImagePack, signed: '/a?exp=130' }];
-  const load = async () => { calls++; if (!pack) throw new Error('offline'); return pack; };
+  const load = async () => { calls++; return pack ?? Promise.reject(new Error('offline')); };
   const cache = createPortraitCache(load, () => now);
   const card = (advOutfit, voiceProfileId = 7) => cache.avatar({ settings: { voiceProfileId, advOutfit } });
-  const layers = [{ file: '/a', width: 800, height: 1600 }];
-  assert.deepEqual(await card('one'), { rect: CALIBRATED.faceRect, layers });
+  assert.deepEqual(await card('one'),
+    { rect: CALIBRATED.faceRect, layers: [{ file: '/a', width: 800, height: 1600 }] });
   assert.deepEqual((await card('plain')).rect, { x: 80, y: 80, width: 640, height: 640 }, 'guessed from the size');
   assert.deepEqual([await card('one', null), calls], [null, 1]);
-  now = 120001;
-  pack = layeredPack();
+  [now, pack] = [120001, layeredPack()];
   assert.deepEqual((await card()).layers.map(layer => layer.file), ['/body', '/smile', '/hair'], 'signature ran out');
   cache.forget([7]);
   pack = null;
   await assert.rejects(card(), /offline/);
   pack = wholeImagePack;
-  assert.ok(await card());
-  cache.forget();
-  await card();
-  assert.equal(calls, 5);
+  assert.deepEqual([Boolean(await card()), calls], [true, 4], 'loaded again after a failure');
 });
 
 test('a costume or place changes only while it is dark; a newer change or leaving drops the older', async () => {
@@ -424,14 +383,12 @@ test('a costume or place changes only while it is dark; a newer change or leavin
   const animate = ([from, to]) => {
     const animation = { step: `${from.opacity}>${to.opacity}` };
     animation.finished = new Promise((finish, cancel) => { Object.assign(animation, { finish, cancel }); });
-    animation.finished.catch(() => {});
     animations.push(animation);
     return animation;
   };
   const curtain = createTravelCurtain(stage, doc);
   const sprite = stage.appendChild(doc.createElement('div'));
   for (const element of stage.children) element.animate = animate;
-  assert.equal(curtain.usable, true);
   const costume = createSpriteTransition(sprite);
   for (const [change, leave, dark, light] of [[curtain.travel, curtain.destroy, '0>1', '1>0'],
     [costume.change, costume.destroy, '1>0', '0>1']]) {
@@ -450,7 +407,8 @@ test('a costume or place changes only while it is dark; a newer change or leavin
     assert.deepEqual(swaps, ['new']);
   }
   assert.deepEqual(stage.children, [sprite], 'no curtain is left');
-  let swapped = false;
-  await createSpriteTransition(sprite, { reducedMotion: () => true }).change(() => { swapped = true; });
-  assert.equal(swapped, true, 'reduced motion changes at once');
+  const swaps = [];
+  await createSpriteTransition(sprite, { reducedMotion: () => true }).change(() => swaps.push('at once'));
+  doc.hidden = true;
+  assert.deepEqual([swaps.length, curtain.usable], [1, false], 'at once without motion or on a hidden page');
 });

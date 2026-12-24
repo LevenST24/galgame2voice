@@ -154,7 +154,8 @@ async def test_unusable_sample_is_refused_with_the_reason(bench, request_, statu
 
 @pytest.mark.parametrize("failure,status,hint", [
     ("offline", 503, "启动或连接引擎"), (ConnectError("All connection attempts failed"), 503, "启动或连接引擎"),
-    (RuntimeError(audio_spec.SILENT_AUDIO_ERROR), 502, "FP32"), (ValueError("模型权重不匹配。"), 502, "模型权重不匹配"),
+    (RuntimeError(audio_spec.SILENT_AUDIO_ERROR), 502, audio_spec.SILENT_AUDIO_USER_GUIDANCE_EXTERNAL),
+    (ValueError("模型权重不匹配。"), 502, "模型权重不匹配"),
     (OSError(28, "No space left on device"), 507, "磁盘"), (RuntimeError("boom"), 502, "检查语音引擎"),
     ("empty", 502, "为空"),
 ])

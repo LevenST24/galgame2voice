@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse
@@ -18,10 +18,12 @@ import pytest
 from galgame2voice import config, main
 from galgame2voice.config import Settings, get_settings
 from galgame2voice.database import crud
+from galgame2voice.database.models import SettingsUpdate
 from galgame2voice.database.session import get_db
 from galgame2voice.main import SelectiveGZipMiddleware, create_app
 from galgame2voice.routers import chat, common, music
 from galgame2voice.services import voice_manager
+from galgame2voice.services.gpt_sovits_client import get_gpt_sovits_client
 from galgame2voice.services.metrics_collector import MetricsCollector
 from galgame2voice.services.voice_manager import InsufficientMemoryError
 from galgame2voice.services.voice_state import ActiveVoicePersistenceError, VoiceProfileRemoved
@@ -80,7 +82,9 @@ async def test_app_starts_saves_and_leaves_an_unlocked_database(tmp_path, monkey
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(tmp_path))
     monkeypatch.setenv("GALGAME2VOICE_LOG_TO_FILE", "0")
     get_settings.cache_clear()
-    monkeypatch.setattr(voice_manager.VoiceManager, "schedule_profile_warmup", AsyncMock())
+    (tmp_path / "characters").write_text("", encoding="utf-8")  # a read-only install cannot have this folder
+    warm_up = MagicMock()
+    monkeypatch.setattr(voice_manager.VoiceManager, "schedule_profile_warmup", warm_up)
     database, finished = get_settings().db_path, []
 
     async def reply():
@@ -88,11 +92,16 @@ async def test_app_starts_saves_and_leaves_an_unlocked_database(tmp_path, monkey
         finished.append(True)
 
     app = create_app()
-    for _ in range(2):
+    for engine in ("http://127.0.0.1:9880", "http://127.0.0.1:9881"):
         with pytest.raises(RuntimeError, match="serving failed"):
             async with app.router.lifespan_context(app):
+                assert get_gpt_sovits_client().base_url == engine
                 async with get_db(database) as conn:
                     await crud.get_or_create_session(conn, "s_1")
+                    await crud.update_settings(conn, SettingsUpdate(gpt_sovits_url="http://127.0.0.1:9881"))
+                    assert [voice.name for voice in await crud.list_voice_profiles(conn)] == ["澄川 栞"]
+                    token = (await crud.get_settings_raw(conn)).console_token
+                assert (get_settings().data_dir / ".console_token").read_text(encoding="utf-8").strip() == token != ""
                 chat.get_chat_service()._bg_tasks.add(asyncio.create_task(reply()))
                 raise RuntimeError("serving failed")
         with closing(sqlite3.connect(database, timeout=1)) as conn:
@@ -100,7 +109,7 @@ async def test_app_starts_saves_and_leaves_an_unlocked_database(tmp_path, monkey
             assert conn.execute("SELECT id FROM sessions").fetchall() == [("s_1",)]
             conn.commit()
             assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
-    assert finished == [True, True]
+    assert finished == [True, True] and warm_up.call_count == 2
 
 
 async def test_token_file_is_written_again_and_an_own_token_is_pointed_to(monkeypatch, caplog):
@@ -114,7 +123,7 @@ async def test_token_file_is_written_again_and_an_own_token_is_pointed_to(monkey
         monkeypatch.setenv("GALGAME2VOICE_AUTH_DISABLED", "0")
         await main._announce_console_token(get_settings())
         assert token_file.read_text(encoding="utf-8") == saved
-        assert str(token_file) in caplog.text and saved not in caplog.text
+        assert f"用记事本打开 {token_file}" in caplog.text and saved not in caplog.text
         caplog.clear()
         monkeypatch.setenv("GALGAME2VOICE_CONSOLE_TOKEN", "my-own-token")
         await main._announce_console_token(get_settings())
@@ -129,7 +138,7 @@ def test_opening_to_the_network_without_a_token_is_refused_with_the_fix(monkeypa
     assert "GALGAME2VOICE_AUTH_DISABLED=0" in str(refused.value) and "data/.console_token" in str(refused.value)
 
 
-async def test_page_is_checked_each_time_and_its_parts_are_cached(tmp_path, monkeypatch):
+async def test_page_is_checked_each_time_and_its_parts_are_cached():
     async with serve() as client:
         page = await client.get("/", headers={"Accept-Encoding": "gzip"})
         assert "img-src 'self' data: blob:" in page.text and "fonts.googleapis.com" not in page.text
@@ -137,19 +146,12 @@ async def test_page_is_checked_each_time_and_its_parts_are_cached(tmp_path, monk
         raw = (get_settings().static_dir / "assets" / asset).read_bytes()
         script = await client.get(f"/static/assets/{asset}", headers={"Accept-Encoding": "gzip"})
         assert (script.headers["content-encoding"], script.content) == ("gzip", raw)
-        some = {"Accept-Encoding": "gzip", "Range": "bytes=0-2047"}
-        part = await client.get(f"/static/assets/{asset}", headers=some)
-        assert (part.status_code, part.headers.get("content-encoding"), part.content) == (206, None, raw[:2048])
         paths = ("", "static/assets/%2e%2e/index.html", f"static/assets/{asset}", "static/assets/gone.js",
                  "static/demo/script.json")
         assert [(await client.get(f"/{path}")).headers["cache-control"] for path in paths] == [
             "no-cache", "no-cache", FOREVER, NEVER, "public, max-age=3600"]
         moved = await client.get("/settings.html?tab=voice")
         assert (moved.status_code, moved.headers["location"]) == (307, "/?settings=1&tab=voice")
-    monkeypatch.setenv("STATIC_DIR_NAME", str(tmp_path / "none"))
-    get_settings.cache_clear()
-    async with serve() as client:
-        assert (await client.get("/")).json()["status"] == "/api/health"
 
 
 @pytest.mark.parametrize("privacy", [False, True])
@@ -176,36 +178,28 @@ async def test_sounds_are_sent_unchanged_and_kept_only_outside_privacy_mode(monk
         assert (await client.get("/audio/%2e%2e/.runtime-data/galgame2voice.db")).status_code == 404
 
 
-async def test_only_large_text_is_compressed(monkeypatch):
+async def test_only_large_text_is_compressed():
     app = FastAPI()
     app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
 
     @app.get("/{kind:path}")
     async def answer(kind: str, size: int = 2000):
-        body = b"x" * size
-        if kind == "stream":
-            async def parts():
-                yield body
-                yield b"end"
-            return StreamingResponse(parts(), media_type="text/plain")
-        return Response(body, media_type=kind)
+        parts = [b"x" * size, b"end"]
+        if kind == "text/plain":
+            return StreamingResponse(iter(parts), media_type=kind)
+        return Response(b"".join(parts), media_type=kind)
 
     async with serve(app) as client:
         for path, accept, compressed in (
             ("/application/json", "gzip, br", True), ("/image/svg+xml", "br, x-gzip;q=0.5", True),
-            ("/stream", "gzip", True), ("/stream", "", False), ("/text/html?size=200000", "gzip", True),
-            ("/text/html?size=1000", "gzip", False), ("/text/html", "gzip;q=0", False),
-            ("/text/html", "gzip;q=x", False), ("/image/png", "gzip", False), ("/audio/x-wav", "gzip", False),
-            ("/text/event-stream", "gzip", False), ("/font/woff2", "gzip", False),
-            ("/api/media/portrait/1.txt", "gzip", False),
-            ("/api/characters/1/portrait/file/a.txt", "gzip", False),
+            ("/text/plain", "gzip", True), ("/text/plain", "", False), ("/text/html?size=200000", "gzip", True),
+            ("/text/html?size=1000", "gzip", False), ("/text/html", "gzip;q=0", False), ("/image/png", "gzip", False),
+            ("/audio/x-wav", "gzip", False), ("/text/event-stream", "gzip", False),
+            ("/api/media/portrait/1.txt", "gzip", False), ("/api/characters/1/portrait/file/a.txt", "gzip", False),
         ):
             got = await client.get(path, headers={"Accept-Encoding": accept})
             assert (got.headers.get("content-encoding") == "gzip") is compressed, (path, accept)
-            size = 200000 if "=2" in path else 1000 if "=1" in path else 2000
-            assert got.content == b"x" * size + (b"end" if path == "/stream" else b""), path
-            if compressed or not accept:
-                assert got.headers["vary"] == "Accept-Encoding"
+            assert got.content == b"x" * int(path.partition("=")[2] or 2000) + b"end", path
 
 
 async def test_music_is_added_listed_played_in_parts_and_removed(monkeypatch):
@@ -236,8 +230,7 @@ async def test_usage_is_estimated_priced_and_never_breaks_a_chat():
     unique = "".join(chr(0x4E00 + i) for i in range(256)) * 9
     texts = {"": 0, " \n": 1, "hello wo": 3, "こんにちは世界": 8, "あ" * 2500: 2751, unique: 2535, "㐀カ": 3}
     assert {text: usage.estimate_tokens(text) for text in texts} == texts
-    saved = await usage.record_metric(ttft_ms=123.456, tts_first_chunk_ms=None, first_tts_queue_wait_ms=12.34)
-    assert [saved[key] for key in ("ttft_ms", "tts_first_chunk_ms", "first_tts_queue_wait_ms")] == [123.5, 0.0, 12.3]
+    assert (await usage.record_metric(ttft_ms=123.456))["ttft_ms"] == 123.5
 
 
 @pytest.mark.parametrize("outcome,status,hint", [

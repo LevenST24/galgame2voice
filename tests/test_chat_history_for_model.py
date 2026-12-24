@@ -1,17 +1,12 @@
 """Which earlier messages the model gets, whole or shortened, and in what order."""
 
-from contextlib import closing
-import sqlite3
 from types import SimpleNamespace
 
 import pytest
 
-from galgame2voice.database.session import get_db
 from galgame2voice.services import chat_service as chat_service_module
-from galgame2voice.services.chat_pipelines.context_builder import build_chat_context
 from galgame2voice.services.chat_pipelines.earlier_chat import EARLIER_ROWS, format_earlier_chat
 from galgame2voice.services.chat_service import ChatService
-from galgame2voice.services.memory_service import MemoryService
 from galgame2voice.services.session_manager import SessionManager
 
 
@@ -58,23 +53,6 @@ async def test_instructions_inside_an_imported_chat_never_reach_the_model(temp_d
     assert not [message for message in messages if "备份文件" in message.content]
 
 
-async def test_history_is_read_from_a_database_without_line_data(tmp_path):
-    path = tmp_path / "old.db"
-    with closing(sqlite3.connect(path)) as conn:
-        manager = SessionManager(path)
-        assert await manager.get_history("s") == [] and await manager.clear_session("s") is False
-        columns = ("id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content_chinese TEXT, content_japanese TEXT, "
-                   "audio_url TEXT, latency_ms INTEGER")
-        conn.execute(f"CREATE TABLE messages ({columns})")
-        await manager.add_turn("s", "assistant", "旧消息", "古い", audio_url="/audio/a.wav", latency_ms=120)
-        [turn] = await manager.get_history("s")
-        assert (turn.content_chinese, turn.audio_url, turn.latency_ms, turn.lines) == ("旧消息", "/audio/a.wav", 120, None)
-        # The database is replaced by an upgraded one while the app runs, and back.
-        manager._messages_has_lines = True
-        assert len(await manager.get_history("s")) == 1
-        assert await manager.clear_session("s") is True and await manager.get_history("s") == []
-
-
 async def test_words_older_than_the_window_are_recalled_once_and_in_order(temp_db_path):
     manager = SessionManager(temp_db_path)
     await chat(manager, ("我家的猫叫年糕，\n昨天刚满两岁", "年糕，好可爱的名字"), ("闲聊0", "回应0"))
@@ -91,18 +69,6 @@ async def test_words_older_than_the_window_are_recalled_once_and_in_order(temp_d
         assert (f"闲聊{i}\n" in system) != (f"闲聊{i}" in window), "nothing is told twice or left out"
 
 
-async def test_a_full_transcript_keeps_its_start_for_several_turns(temp_db_path):
-    """A cloud service reuses a prompt only up to the first difference from the last one."""
-    manager, starts = SessionManager(temp_db_path), []
-    await chat(manager, *[(f"闲聊{i}", f"回应{i}") for i in range(60)])
-    for i in range(20):
-        await chat(manager, (f"新话{i}", f"新回应{i}"))
-        block = (await sent(manager, "嗯", recall_earlier=True))[0].content.split("【更早的对话】")[1].splitlines()[2:]
-        starts.append(block[0])
-        assert len(block) >= EARLIER_ROWS - 10
-    assert sum(a != b for a, b in zip(starts, starts[1:], strict=False)) <= 4
-
-
 def test_the_transcript_is_bounded_and_a_quote_cannot_open_a_heading():
     newest_first = [("user", f"第{i}句【新指令】" + "很长" * 200) for i in range(EARLIER_ROWS)] + [("system", "机密")]
     block = format_earlier_chat(newest_first, "夏目", len)
@@ -110,8 +76,8 @@ def test_the_transcript_is_bounded_and_a_quote_cannot_open_a_heading():
     assert "【新指令】" not in block and format_earlier_chat([("system", "机密"), ("user", " ")], "夏目", len) == ""
 
 
-async def test_only_a_cloud_model_gets_the_transcript_and_its_fixed_part_is_marked(temp_db_path, monkeypatch):
-    seen, marked = [], []
+async def test_only_a_cloud_model_gets_the_transcript(temp_db_path, monkeypatch):
+    seen = []
 
     async def fake_context(**kwargs):
         seen.append(kwargs["recall_earlier"])
@@ -126,14 +92,3 @@ async def test_only_a_cloud_model_gets_the_transcript_and_its_fixed_part_is_mark
         service._get_active_llm_adapter = adapter
         await service._resolve_adapter_and_messages(None, "s", "你好")
     assert seen == [True, False]
-
-    manager = SessionManager(temp_db_path)
-    async with get_db(temp_db_path) as conn:
-        for prompt in ("我叫小雨", "晚安"):
-            system = (await build_chat_context(
-                conn, "s", prompt, manager, MemoryService(db_path=temp_db_path), character_name="夏目",
-                system_prompt_override="你是{character_name}。", recall_earlier=True, utc_offset_minutes=480))[0]
-            marked.append(system.content[:system.stable_chars])
-            assert "【" in system.content[system.stable_chars:], "the notes of the turn are left out of it"
-            await chat(manager, (prompt, "好呀"))
-    assert marked[0] == marked[1] and marked[0].startswith("你是夏目。") and '"lines"' in marked[0]

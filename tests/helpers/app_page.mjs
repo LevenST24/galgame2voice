@@ -128,8 +128,7 @@ const SESSION_FIELDS = { sTitle: 'input', sSystem: 'textarea', sVoice: 'select',
  * `chats` is what this browser stored earlier; pass `storage` of a closed page to reload it.
  */
 export async function openPage(t, { sessions = [], server = fakeServer({ sessions }), chats,
-  activeId = chats?.[0]?.id, storage = new Map(),
-  origin = 'http://127.0.0.1:8000', hidden = false, home = true, wait = true, ...options } = {}) {
+  activeId = chats?.[0]?.id, storage = new Map(), hidden = false, home = true, wait = true, ...options } = {}) {
   const doc = fakeDocument();
   doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
   doc.visibilityState = hidden ? 'hidden' : 'visible';
@@ -139,13 +138,14 @@ export async function openPage(t, { sessions = [], server = fakeServer({ session
   const dom = { advRoot: place('advRoot'), sessionList: place('sessionList'), sessionCount: place('sessionCount'),
     newChatBtn: place('newChatBtn', 'button'), sessionModal: place('sessionModal') };
   dom.sessionModal.appendChild(doc.createElement('div')).className = 'modal';
+  dom.advRoot.hidden = true;
   for (const [id, tag] of Object.entries(SESSION_FIELDS)) dom[id] = place(id, tag);
   const toasts = place('toastRoot');
   forgetDeletedSessions(['a', 'b', 'c']);
   if (chats) storage.set(KEY, JSON.stringify({ sessions: chats, activeId, global: { ...DEFAULT_GLOBAL } }));
   const mapStorage = map => ({ getItem: key => map.get(key) ?? null, removeItem: key => map.delete(key),
     setItem: (key, value) => map.set(key, String(value)) });
-  const location = { search: '', hash: '', origin, hostname: new URL(origin).hostname };
+  const location = { search: '', hash: '', origin: 'http://127.0.0.1:8000', hostname: '127.0.0.1' };
   const listeners = [];
   const globals = { document: doc, location, localStorage: mapStorage(storage),
     fetch: (...args) => globalThis.window.fetch(...args),
@@ -171,13 +171,12 @@ export async function openPage(t, { sessions = [], server = fakeServer({ session
       input.dispatchEvent(event);
     },
     fire: type => listeners.forEach(([name, fn]) => name === type && fn({ type })),
-    /** The player leaves the page for a while and comes back. */
     async away(ms = 60_000) {
-      for (const visibility of ['hidden', 'visible']) {
+      for (const visibility of doc.hidden ? ['visible'] : ['hidden', 'visible']) {
         doc.visibilityState = visibility;
         doc.hidden = visibility === 'hidden';
+        if (!doc.hidden) skew += ms;
         doc.dispatchEvent({ type: 'visibilitychange' });
-        if (doc.hidden) skew += ms;
       }
       await settle();
     },

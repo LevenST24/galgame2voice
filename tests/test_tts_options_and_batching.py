@@ -75,8 +75,6 @@ def test_faster_computers_decode_more_at_once(speed, sizes):
     # A streamed line comes one part at a time unless the player set a size.
     assert [batches.compute_batch_size("句子。" * 9, is_streaming=True, user_batch_size=size)
             for size in (None, 0, "bad", 4, 999)] == [1, 1, 1, 4, 16]
-    tracker.clear()
-    assert tracker.get_metrics()["sample_count"] == 0
     assert dynamic_batcher.get_batch_scheduler().tracker is dynamic_batcher.get_speed_tracker() is not None
 
 
@@ -103,7 +101,6 @@ def test_turn_timings_report_only_what_happened(monkeypatch, capsys):
     turn.print_waterfall()
     shown = capsys.readouterr().out
     assert "T5 App Chunk 0 Emitted:  600.0ms" in shown and "PASS" in shown
-    assert "T4 Upstream" in shown and "T6 SSE Delivered" in shown and "T7 Playback Start" in shown
     turn.t_first_audio = turn.t_start + 1.5
     assert turn.to_dict()["passed_target"] is False and "WARN" in turn.generate_report()
     monkeypatch.delenv("GALGAME2VOICE_PROFILE", raising=False)

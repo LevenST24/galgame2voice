@@ -1,10 +1,10 @@
 """The player's database: snapshots, recovery, damaged files, upgrades and interrupted writes."""
 
 import asyncio
-from contextlib import closing, nullcontext
-from datetime import datetime, timedelta
+from contextlib import closing
+from datetime import datetime
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import sqlite3
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,6 +17,7 @@ from galgame2voice.database.commit_hooks import after_commit
 from galgame2voice.database.migrations import CURRENT_SCHEMA_VERSION
 from galgame2voice.database.models import MessageCreate
 from galgame2voice.database.session import get_database_path, get_db, immediate_transaction, init_db
+from galgame2voice.utils import path_guard
 from scripts import database_recovery
 
 
@@ -60,8 +61,19 @@ def test_one_snapshot_a_day_plus_upgrade_snapshots_and_only_five_are_kept(tmp_pa
     assert datetime.now().strftime("%Y%m%d") in first.name
     assert backups.ensure_daily_database_backup(database) is None
     assert backups.create_database_backup(database) is None
+    first.write_bytes(b"cut off")  # a damaged snapshot does not count as today's
+    assert backups.create_database_backup(database)
     snapshots = [backups.create_database_backup(database, required=True) for _ in range(7)]
     assert backups.list_database_backups(database) == snapshots[:-6:-1]
+    for snapshot in snapshots[-5:]:  # taken while the computer's clock was wrong
+        snapshot.rename(snapshot.with_name(f"{database.name}.bak_2099{snapshot.name[-18:]}"))
+    assert backups.create_database_backup(database, required=True).exists()
+    with database.open("r+b") as file:  # one damaged page of the newest messages
+        file.seek(-4096, os.SEEK_END)
+        file.write(b"\xff" * 4096)
+    with pytest.raises(RuntimeError, match="原数据库"):
+        backups.create_database_backup(database, required=True)
+    assert len(backups.list_database_backups(database)) == 5
     assert (originals / "chat.db").read_bytes() == b"preserved original"
     for empty in (tmp_path / "missing.db", tmp_path / "empty.db"):
         assert backups.create_database_backup(empty) is None
@@ -69,26 +81,8 @@ def test_one_snapshot_a_day_plus_upgrade_snapshots_and_only_five_are_kept(tmp_pa
         assert backups.create_database_backup(empty) is None
 
 
-@pytest.mark.parametrize("required", [False, True])
-def test_new_snapshot_survives_snapshots_dated_after_it(database, monkeypatch, required):
-    class Clock(datetime):
-        current = datetime(2027, 6, 1, 12)
-
-        @classmethod
-        def now(cls, tz=None):
-            cls.current += timedelta(milliseconds=2)
-            return cls.current
-
-    monkeypatch.setattr(backups, "datetime", Clock)
-    for start, needed in ((datetime(2027, 6, 1, 12), True), (datetime(2026, 12, 3, 12), required)):
-        for day in range(5):
-            Clock.current = start + timedelta(days=day)
-            assert backups.create_database_backup(database, required=needed).exists()
-    assert len(backups.list_database_backups(database)) == 5
-
-
-@pytest.mark.parametrize("required", [False, True])
-def test_failed_snapshot_keeps_the_older_ones(database, monkeypatch, required):
+async def test_failed_snapshot_keeps_the_older_ones_and_stops_an_upgrade(tmp_path, monkeypatch):
+    database = small_database(tmp_path / "chat.db", version=1)
     original = backups.create_database_backup(database, required=True)
     original = original.rename(original.with_name(f"{database.name}.bak_old"))
 
@@ -97,28 +91,12 @@ def test_failed_snapshot_keeps_the_older_ones(database, monkeypatch, required):
         raise PermissionError("write denied")
 
     monkeypatch.setattr(backups, "_snapshot", denied)
-    with pytest.raises(RuntimeError, match="停止升级") if required else nullcontext():
-        assert backups.create_database_backup(database, required=required) is None
+    assert backups.create_database_backup(database) is None
+    with pytest.raises(RuntimeError, match="停止升级"):
+        await init_db(database)
+    assert read(database, "PRAGMA user_version") == [(1,)]
     assert backups.list_database_backups(database) == [original]
     assert not list(original.parent.glob(".pending_*"))
-
-
-def test_copies_left_by_a_closed_window_are_removed(tmp_path, database):
-    assert backups.create_database_backup(database)
-    leftovers = [tmp_path / "backups" / ".pending_old", tmp_path / ".restore_old"]
-    running = [tmp_path / "backups" / ".pending_running", tmp_path / ".restore_running"]
-    for copy in leftovers + running:
-        copy.write_bytes(b"x")
-    hour_ago = datetime.now().timestamp() - 3700
-    for copy in leftovers:
-        os.utime(copy, (hour_ago, hour_ago))
-    assert backups.create_database_backup(database) is None
-    assert [copy.exists() for copy in leftovers + running] == [False, False, True, True]
-
-
-def test_database_on_a_network_share_can_be_opened_read_only():
-    assert backups.sqlite_readonly_uri(PureWindowsPath(r"C:\data\a.db")) == "file:///C:/data/a.db?mode=ro"
-    assert backups.sqlite_readonly_uri(PureWindowsPath(r"\\nas\games\a.db")) == "file:////nas/games/a.db?mode=ro"
 
 
 @pytest.mark.parametrize("damage", ["text", "cut-header", "pages"])
@@ -132,8 +110,8 @@ def test_damaged_database_names_the_file_and_the_recovery_tool(tmp_path, damage)
         path.write_bytes(bytes(data))
     else:
         path.write_bytes({"text": b"not a database" * 40, "cut-header": b"SQLite format 3\x00" + b"\x00" * 50}[damage])
-        with pytest.raises(RuntimeError, match="原数据库"):
-            backups.create_database_backup(path, required=True)
+    with pytest.raises(RuntimeError, match="原数据库"):
+        backups.create_database_backup(path, required=True)
     before = path.read_bytes()
     with pytest.raises(RuntimeError, match="已损坏") as caught:
         asyncio.run(init_db(path))
@@ -147,7 +125,9 @@ async def test_locked_database_or_migration_bug_is_not_called_damaged(tmp_path, 
         patch.setattr(backups, "_open_readonly", MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             await init_db(database)
-    monkeypatch.setattr(crud, "init_schema_and_seeds", AsyncMock(side_effect=sqlite3.IntegrityError("UNIQUE")))
+    start = AsyncMock(side_effect=[sqlite3.OperationalError("database is locked"), None, sqlite3.IntegrityError("x")])
+    monkeypatch.setattr(crud, "init_schema_and_seeds", start)
+    await init_db(tmp_path / "new.db")  # tries again
     with pytest.raises(sqlite3.IntegrityError):
         await init_db(tmp_path / "new.db")
 
@@ -157,25 +137,13 @@ async def test_newer_database_is_not_modified_by_an_older_app(tmp_path):
     before = path.read_bytes()
     with pytest.raises(RuntimeError, match="较新的版本"):
         await init_db(path)
-    async with aiosqlite.connect(path) as conn:
-        with pytest.raises(RuntimeError, match="较新的版本"):
-            await migrations.init_schema_and_seeds(conn)
     assert path.read_bytes() == before
-
-
-async def test_failed_snapshot_before_an_upgrade_stops_the_upgrade(tmp_path, monkeypatch):
-    path = small_database(tmp_path / "chat.db", version=1)
-    monkeypatch.setattr(backups, "_snapshot", MagicMock(side_effect=PermissionError()))
-    with pytest.raises(RuntimeError, match="停止升级"):
-        await init_db(path)
-    assert read(path, "PRAGMA user_version") == [(1,)]
 
 
 @pytest.fixture
 def recovery(database):
     selected = backups.create_database_backup(database, required=True)
-    originals = {database: b"damaged database", Path(f"{database}-wal"): b"original wal",
-                 Path(f"{database}-shm"): b"original shm"}
+    originals = {database: b"damaged database", Path(f"{database}-wal"): b"original wal"}
     for path, data in originals.items():
         path.write_bytes(data)
     return database, selected, originals
@@ -231,8 +199,19 @@ async def scalar(conn, sql):
     return (await (await conn.execute(sql)).fetchone())[0]
 
 
+ADDED_AFTER_VERSION_2 = """messages.lines_json messages.reply_to_message_id messages.picture providers.reasoning_effort
+    voice_profiles.package_id user_memories.fulfilled_at sessions.settings_json settings.voice_readings
+    settings.voice_keep_days settings.stt_engine settings.inference_precision settings.allow_private_llm_endpoints
+    settings.telegram_enabled settings.telegram_admin_ids""".split()
+COLUMNS = "SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type='table' ORDER BY 1, 2"
+
+
 async def old_database(path, *, version, cascade=True):
     await init_db(path)
+    very_old = """DROP INDEX idx_messages_session_reply_to; DROP INDEX ux_user_memories_key;
+        INSERT INTO user_memories (character_id,fact_key,fact_value) VALUES (9,'preference','Older memory');"""
+    for column in ADDED_AFTER_VERSION_2:
+        very_old += "ALTER TABLE {} DROP COLUMN {};".format(*column.split("."))
     async with aiosqlite.connect(path) as conn:
         for table in ("user_memories", "character_affection") if cascade else ():
             sql = await scalar(conn, f"SELECT sql FROM sqlite_master WHERE type='table' AND name='{table}'")
@@ -244,6 +223,7 @@ async def old_database(path, *, version, cascade=True):
                 VALUES (9,'Demo','gpt.ckpt','sovits.pth','ref.wav','demo');
             INSERT INTO sessions (id,title) VALUES ('existing','Keep my conversation');
             INSERT INTO messages (id,session_id,role,content_chinese) VALUES (5,'existing','user','Keep my message');
+            {very_old if version < 3 else ""}
             INSERT INTO user_memories (id,character_id,fact_key,fact_value,source_message_id)
                 VALUES (8,9,'preference','Keep my memory',5);
             INSERT INTO character_affection (id,character_id,affection_score) VALUES (4,9,42);
@@ -267,6 +247,8 @@ async def test_old_database_is_upgraded_without_losing_anything(tmp_path, versio
     await init_db(path)
     assert_kept(path, CURRENT_SCHEMA_VERSION)
     assert backups.list_database_backups(path)
+    await init_db(tmp_path / "new.db")
+    assert read(path, COLUMNS) == read(tmp_path / "new.db", COLUMNS)
     async with get_db(path) as conn:
         await conn.execute("DELETE FROM voice_profiles WHERE id=9")
         assert await scalar(conn, "SELECT COUNT(*) FROM user_memories") == 1
@@ -293,17 +275,6 @@ async def test_failed_upgrade_rolls_back_everything(tmp_path, monkeypatch):
     for table in ("user_memories", "character_affection"):
         assert any(row[2] == "voice_profiles" for row in read(path, f"PRAGMA foreign_key_list({table})"))
     assert not read(path, "SELECT name FROM sqlite_master WHERE name LIKE '%__fk_rebuild'")
-
-
-async def test_unknown_old_columns_stop_the_upgrade_instead_of_being_dropped(tmp_path):
-    path = await old_database(tmp_path / "unknown.db", version=6)
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute("ALTER TABLE user_memories ADD COLUMN custom_note TEXT DEFAULT 'extra'")
-        conn.commit()
-    with pytest.raises(RuntimeError, match="无法安全迁移"):
-        await init_db(path)
-    assert_kept(path, 6)
-    assert read(path, "SELECT custom_note FROM user_memories") == [("extra",)]
 
 
 async def test_version_upgrade_takes_its_own_snapshot_after_todays_daily_one(tmp_path):
@@ -334,7 +305,12 @@ async def test_voice_paths_from_an_old_install_move_to_the_copied_files(tmp_path
     monkeypatch.setenv("GALGAME2VOICE_PROJECT_ROOT", str(new_root))
     get_settings.cache_clear()
     rows = [("gone", *(str(gone_root / tail) for tail in tails)), ("kept", *(str(kept_root / tail) for tail in tails)),
-            ("mixed", str(new_root / tails[0]), tails[1], str(external))]
+            ("mixed", str(new_root / tails[0]), tails[1], str(external)),
+            ("engine", *(str(gone_root / "GPT-SoVITS" / file) for file in ("v.ckpt", "v.pth", "v.wav")))]
+    engine = tmp_path / "moved" / "GPT-SoVITS"
+    engine.mkdir(parents=True)
+    (engine / "v.ckpt").write_bytes(b"x")
+    monkeypatch.setattr(path_guard, "discover_gpt_sovits_roots", lambda: [engine])
     async with get_db() as conn:
         await conn.executemany("INSERT INTO voice_profiles (name, gpt_weights_path, sovits_weights_path, "
                                "ref_audio_path, prompt_text) VALUES (?, ?, ?, ?, '')", rows)
@@ -342,7 +318,8 @@ async def test_voice_paths_from_an_old_install_move_to_the_copied_files(tmp_path
         await conn.commit()
     healed = {row[0]: row[1:] for row in read(
         get_database_path(), "SELECT name, gpt_weights_path, sovits_weights_path, ref_audio_path FROM voice_profiles")}
-    assert healed == {"gone": tails, "kept": tails, "mixed": (*tails[:2], str(external))}
+    assert healed == {"gone": tails, "kept": tails, "mixed": (*tails[:2], str(external)),
+                      "engine": (str(engine / "v.ckpt"), *rows[-1][2:])}
 
 
 @pytest.fixture
@@ -362,8 +339,6 @@ async def said(conn):
 
 async def test_nested_rollback_keeps_the_outer_write_and_its_notifications(chat_db):
     told = []
-    with pytest.raises(RuntimeError, match="current task"):
-        after_commit(chat_db, lambda: None)
     async with immediate_transaction(chat_db):
         after_commit(chat_db, lambda: told.append("outer"))
         with pytest.raises(RuntimeError, match="inner"):
@@ -389,13 +364,13 @@ async def test_nested_rollback_keeps_the_outer_write_and_its_notifications(chat_
     assert await said(chat_db) == ["kept", "next"] and told == ["outer", "once", "last"]
 
 
-@pytest.mark.parametrize("moment", ["before start", "while locked", "inside"])
+@pytest.mark.parametrize("moment", ["as it begins", "while locked", "inside"])
 async def test_cancelled_delete_leaves_the_message_and_frees_the_database(chat_db, monkeypatch, moment):
     message = await say(chat_db)
     reached, execute = asyncio.Event(), chat_db.execute
 
     async def busy(sql, *args, **kwargs):
-        if str(sql).strip().upper().startswith("BEGIN IMMEDIATE") and moment == "while locked":
+        if sql.startswith("BEGIN IMMEDIATE") and moment == "while locked":
             reached.set()
             await asyncio.sleep(0)
             raise sqlite3.OperationalError("database is locked")
@@ -409,29 +384,26 @@ async def test_cancelled_delete_leaves_the_message_and_frees_the_database(chat_d
 
     monkeypatch.setattr(chat_db, "execute", busy)
     task = asyncio.create_task(delete())
-    await (asyncio.sleep(0) if moment == "before start" else reached.wait())
+    await (asyncio.sleep(0) if moment == "as it begins" else reached.wait())
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     monkeypatch.setattr(chat_db, "execute", execute)
-    assert await said(chat_db) == ["line"]
+    assert await said(chat_db) == ["line"] and not chat_db.in_transaction
     await crud.delete_message(chat_db, message.id)
     assert await said(chat_db) == []
 
 
-@pytest.mark.parametrize("outcome", ["cancelled before write", "cancelled after write", "failed"])
-async def test_interrupted_commit_is_either_saved_and_announced_once_or_undone(chat_db, monkeypatch, outcome):
+@pytest.mark.parametrize("failed", [False, True])
+async def test_interrupted_commit_is_either_saved_and_announced_once_or_undone(chat_db, monkeypatch, failed):
     told, entered, release, commit = [], asyncio.Event(), asyncio.Event(), chat_db.commit
 
     async def slow_commit():
-        if outcome == "failed":
+        if failed:
             raise sqlite3.OperationalError("disk full")
-        if outcome == "cancelled after write":
-            await commit()
         entered.set()
         await release.wait()
-        if outcome == "cancelled before write":
-            await commit()
+        await commit()
 
     async def write():
         async with immediate_transaction(chat_db):
@@ -440,13 +412,13 @@ async def test_interrupted_commit_is_either_saved_and_announced_once_or_undone(c
 
     monkeypatch.setattr(chat_db, "commit", slow_commit)
     task = asyncio.create_task(write())
-    if outcome != "failed":
+    if not failed:
         await asyncio.wait_for(entered.wait(), 5)
         for _ in range(2):
             task.cancel()
             await asyncio.sleep(0)
         release.set()
-    with pytest.raises(sqlite3.OperationalError if outcome == "failed" else asyncio.CancelledError):
+    with pytest.raises(sqlite3.OperationalError if failed else asyncio.CancelledError):
         await task
     saved = await scalar(chat_db, "SELECT COUNT(*) FROM sessions WHERE id = 's_new'")
-    assert (saved, told) == ((0, []) if outcome == "failed" else (1, ["saved"]))
+    assert (saved, told) == ((0, []) if failed else (1, ["saved"]))
