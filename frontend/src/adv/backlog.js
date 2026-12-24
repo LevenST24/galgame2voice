@@ -19,13 +19,13 @@ import { createGlobalSearchController } from './backlog_global_search.js';
 import { exportDialogueScript } from './script_export.js';
 import { createSavedLines, createSavedLinesView } from './saved_lines.js';
 import { createDiaryView } from './diary.js';
-import { createSavesView } from './save_slots.js';
+import { createSavesView } from './save_slots.js'; import { createAlbumView } from './album.js';
 import { isStarterGreeting } from '../store.js';
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 const LINE_SCROLL_PX = 40;
-/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves', string]>} */
-const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记'], ['saves', '存档']];
+/** @type {ReadonlyArray<['all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves' | 'album', string]>} */
+const LOG_FILTERS = [['all', '全部'], ['assistant', '仅角色'], ['voiced', '有语音'], ['favorites', '已收藏'], ['diary', '日记'], ['saves', '存档'], ['album', '相册']];
 
 export function createBacklog(container, deps = {}) {
   const doc = container?.ownerDocument || globalThis.document;
@@ -65,7 +65,7 @@ export function createBacklog(container, deps = {}) {
   toolsEl.appendChild(searchInput);
 
   /** @type {Array<any>} */
-  const filterButtons = LOG_FILTERS.filter(([value]) => !['diary', 'saves'].includes(value) || !deps.favoritesStore).map(([value, label]) => {
+  const filterButtons = LOG_FILTERS.filter(([value]) => !['diary', 'saves', 'album'].includes(value) || !deps.favoritesStore).map(([value, label]) => {
     const button = doc.createElement('button');
     button.type = 'button';
     button.dataset.logFilter = value;
@@ -120,7 +120,7 @@ export function createBacklog(container, deps = {}) {
   overlayEl.appendChild(listEl);
 
   let searchQuery = '';
-  /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves'} */
+  /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves' | 'album'} */
   let logFilter = 'all';
   let globalMode = false;
   // A store of its own (the demo's) stays in the browser; the player's stars live on the server.
@@ -250,7 +250,7 @@ export function createBacklog(container, deps = {}) {
   const pages = saved ? { diary: createDiaryView({ doc, listEl, countEl, getSession: () => deps.getSession?.(), voiceEnabled: isVoiceEnabled, replay, ...deps.diary }), saves: createSavesView({
     doc, listEl, countEl, getSession: () => deps.getSession?.(), isBusy: () => Boolean(deps.controller?.busy),
     onLoad: saveId => { handleClose(); deps.onForkFromMessage?.({ saveId }); }, ...deps.saves,
-  }), favorites: createSavedLinesView({
+  }), album: createAlbumView({ doc, listEl, countEl, ...deps.album }), favorites: createSavedLinesView({
     doc, listEl, countEl, saved, getSettings: () => deps.getSettings?.() || {}, voiceEnabled: isVoiceEnabled,
     replay,
     onOpen: line => jumpTo({ session_id: line.session_id, message_id: line.message_id, role: 'assistant', snippet: line.zh }),
@@ -387,7 +387,7 @@ export function createBacklog(container, deps = {}) {
   for (const button of filterButtons) {
     button.onclick = event => {
       event.stopPropagation();
-      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves'} */ (button.dataset.logFilter);
+      const nextFilter = /** @type {'all' | 'assistant' | 'voiced' | 'favorites' | 'diary' | 'saves' | 'album'} */ (button.dataset.logFilter);
       const wasPage = onPage();
       logFilter = nextFilter;
       const everyChat = onPage() || (globalMode && !wasPage && nextFilter !== 'voiced');
