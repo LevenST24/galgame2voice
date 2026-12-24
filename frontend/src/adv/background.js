@@ -90,6 +90,8 @@ export function effectiveBackgroundKey(stored, { list, works, work } = {}) {
   // the loaded list no longer has (its background was deleted or renamed on disk).
   if (typeof stored === 'string' && stored.includes('/') &&
     (!items.length || items.some(item => item?.key === stored))) return stored;
+  // With no artwork of the player's own, any character stands in front of the one that comes with the app.
+  if (items.length && items.every(item => item?.bundled)) return items[0].key;
   if (!work) return '';
   const declared = (Array.isArray(works) ? works : []).find(entry => entry?.id === work)?.default;
   if (typeof declared === 'string' && items.some(item => item?.key === declared)) return declared;

@@ -56,6 +56,12 @@ HEAD_OLD_CONTRACT_ADDITION = (
 SESSION = SimpleNamespace(user_id="user-1")
 
 
+@pytest.fixture(autouse=True)
+def _artwork_without_scenes(monkeypatch):
+    """These tests are about the reply contract, so the bundled background adds no place to it."""
+    monkeypatch.setattr(context_builder, "with_bundled_scene", lambda menu: menu)
+
+
 def _stored_line(index, zh, ja, emotion, act, audio_status="ready"):
     return {"index": index, "zh": zh, "ja": ja, "emotion": emotion, "act": act,
             "audio": {"status": audio_status, "chunks": []}}

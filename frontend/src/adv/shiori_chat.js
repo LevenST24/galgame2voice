@@ -13,11 +13,12 @@ export const BUILTIN_SHIORI_BACKGROUND = Object.freeze({
   work: BUILTIN_SHIORI_WORK,
   id: 'seaside_sunset',
   name: '海边黄昏',
+  bundled: true,
   variants: Object.freeze({ evening: '/static/demo/bg.webp' }),
 });
 export const BUILTIN_SHIORI_WORK_ENTRY = Object.freeze({
   id: BUILTIN_SHIORI_WORK,
-  name: '澄川 栞（内置）',
+  name: '自带背景',
   default: BUILTIN_SHIORI_BACKGROUND.key,
 });
 

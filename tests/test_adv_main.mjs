@@ -1936,7 +1936,8 @@ for (const [label, update] of [
 
   test(`${label} that adds work and backgrounds applies the new default stage background`, async t => {
     const { app, dom } = await bootPackUpdate(t, { withWork: true });
-    assert.equal(app.adv.stage.background.querySelector('.adv-bg-image.is-visible'), null);
+    const before = app.adv.stage.background.querySelector('.adv-bg-image.is-visible');
+    assert.equal(before?.src, '/static/demo/bg.webp', 'no artwork yet: the bundled background');
     await update(dom);
     for (let i = 0; i < 40; i++) await tick();
     const visibleBg = app.adv.stage.background.querySelector('.adv-bg-image.is-visible');
@@ -1966,7 +1967,7 @@ test('an open 背景 panel rebuilds tiles when a pack update adds backgrounds', 
   app.adv.bgPanel.open();
   assert.deepEqual(
     app.adv.bgPanel.dialog.querySelectorAll('.adv-bg-tile').map(el => el.dataset.background),
-    ['', 'none'],
+    ['', 'none', 'builtin_shiori/seaside_sunset'],
   );
   dom.sVoiceRescan.click();
   for (let i = 0; i < 40; i++) await tick();

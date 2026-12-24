@@ -21,6 +21,7 @@ PERSONA = (
 @pytest.mark.asyncio
 async def test_contract_overrides_a_persona_with_its_own_bilingual_format(temp_db_path, monkeypatch):
     monkeypatch.setattr(context_builder, "_build_acting_menu", lambda name, outfit=None: None)
+    monkeypatch.setattr(context_builder, "with_bundled_scene", lambda menu: menu)
     profile = SimpleNamespace(id=1, name="爱丽丝", system_prompt=PERSONA)
     async with get_db(temp_db_path) as conn:
         messages = await build_chat_context(

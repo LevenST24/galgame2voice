@@ -541,7 +541,8 @@ async def test_build_chat_context_injects_continuity_with_zero_extra_db_queries(
             session_manager=sm,
             memory_service=None,
             active_profile=SimpleNamespace(id=1, name="夏目", system_prompt="你是夏目。"),
-            session=SimpleNamespace(user_id="u1", voice_profile_id=1),
+            # The plain sky: with places to go, the last one is looked up in a query of its own.
+            session=SimpleNamespace(user_id="u1", voice_profile_id=1, settings_json='{"advBackground": "none"}'),
             max_history_override=10,
         )
 
