@@ -91,11 +91,7 @@ export function createBgPanel(container, {
   const title = doc.createElement('h2');
   title.className = 'adv-bg-title';
   title.textContent = '背景';
-  const subtitle = doc.createElement('span');
-  subtitle.className = 'adv-bg-subtitle';
-  subtitle.textContent = music ? '舞台背景、时间与声音' : '舞台背景与时间';
   titleGroup.appendChild(title);
-  titleGroup.appendChild(subtitle);
 
   const closeButton = doc.createElement('button');
   closeButton.type = 'button';
@@ -104,12 +100,42 @@ export function createBgPanel(container, {
   closeButton.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
   listen(closeButton, 'click', () => close());
 
+  // What is seen and what is heard: on one page the pictures would be below the edge of a phone.
+  const pageRow = doc.createElement('div');
+  pageRow.className = 'adv-bg-times';
+  pageRow.setAttribute('role', 'group');
+  pageRow.setAttribute('aria-label', '背景设置的页面');
+  pageRow.hidden = !music && !ambience;
+  Object.assign(pageRow.style, { flex: '1', padding: '0 16px' });
+  const pages = ['画面', '声音'].map(label => {
+    const page = doc.createElement('div');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'adv-bg-time';
+    button.textContent = label;
+    listen(button, 'click', () => showPage(page));
+    pageRow.appendChild(button);
+    return { page, button };
+  });
+  const [pictures, sounds] = pages.map(({ page }) => page);
+  function showPage(shown) {
+    for (const { page, button } of pages) {
+      page.style.display = page === shown ? 'contents' : 'none';
+      button.setAttribute('aria-pressed', String(page === shown));
+      button.classList.toggle('is-selected', page === shown);
+    }
+  }
+  showPage(pictures);
+
   header.appendChild(titleGroup);
+  header.appendChild(pageRow);
   header.appendChild(closeButton);
   dialog.appendChild(header);
 
   const body = doc.createElement('div');
   body.className = 'adv-bg-body';
+  body.appendChild(pictures);
+  body.appendChild(sounds);
   dialog.appendChild(body);
 
   const timeSection = doc.createElement('section');
@@ -123,13 +149,14 @@ export function createBgPanel(container, {
   timeRow.setAttribute('aria-label', '背景时间');
   timeSection.appendChild(timeTitle);
   timeSection.appendChild(timeRow);
-  body.appendChild(timeSection);
+  pictures.appendChild(timeSection);
   const musicSection = music && createMusicSection(doc, music);
   const weatherSection = weather && createWeatherSection(doc, {
     ...weather, set: next => { weather.set(next); ambienceSection?.refresh(); }, // 「跟着场景」 follows the rain too
   });
   const ambienceSection = ambience && createAmbienceSection(doc, ambience);
-  for (const element of [...(weatherSection?.elements || []), ...(musicSection?.elements || []), ...(ambienceSection?.elements || [])]) body.appendChild(element);
+  for (const element of weatherSection?.elements || []) pictures.appendChild(element);
+  for (const element of [...(musicSection?.elements || []), ...(ambienceSection?.elements || [])]) sounds.appendChild(element);
 
   const timeButtons = TIMES.map(([value, label]) => {
     const button = doc.createElement('button');
@@ -169,12 +196,12 @@ export function createBgPanel(container, {
   grid.setAttribute('aria-label', '背景列表');
   gridSection.appendChild(gridHead);
   gridSection.appendChild(grid);
-  body.appendChild(gridSection);
+  pictures.appendChild(gridSection);
 
   const hint = doc.createElement('p');
   hint.className = 'adv-bg-hint';
   hint.textContent = '点击立即生效并保存到当前会话；按 Esc 关闭。';
-  body.appendChild(hint);
+  pictures.appendChild(hint);
 
   function addTile(item) {
     const tile = doc.createElement('button');
@@ -339,6 +366,12 @@ export function createBgPanel(container, {
     weatherSection?.refresh();
   }
 
+  /** Whether neither the button nor what it is in is hidden, such as the other page. @param {any} node */
+  function isShown(node) {
+    for (let at = node; at && at !== dialog; at = at.parentNode) if (at.hidden || at.style.display === 'none') return false;
+    return true;
+  }
+
   listen(dialog, 'keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -347,7 +380,7 @@ export function createBgPanel(container, {
       return;
     }
     if (event.key !== 'Tab') return;
-    const focusable = [...dialog.querySelectorAll('button')].filter(node => !node.disabled && node.tabIndex >= 0);
+    const focusable = [...dialog.querySelectorAll('button')].filter(node => !node.disabled && node.tabIndex >= 0 && isShown(node));
     if (!focusable.length) return;
     const first = focusable[0], last = /** @type {HTMLButtonElement} */ (focusable.at(-1));
     if (!dialog.contains(doc.activeElement) ||
@@ -361,7 +394,7 @@ export function createBgPanel(container, {
   function focusFirstControl() {
     const pressed = shownId();
     const selected = tiles.find(entry => entry.item.key === pressed)?.tile;
-    // The panel opens at its top: time and music sit above the pictures.
+    // The panel opens at its top: time and weather sit above the pictures.
     (selected || tiles[0]?.tile || closeButton).focus?.({ preventScroll: true });
   }
 
@@ -376,6 +409,7 @@ export function createBgPanel(container, {
     showAllWorks = Boolean(activeWork && pressed !== AUTO_ID && pressed !== SKY_ID &&
       !pressed.startsWith(`${activeWork}/`));
     showOthersButton.setAttribute('aria-pressed', String(showAllWorks));
+    showPage(pictures);
     buildTiles();
     refresh();
     musicSection?.open();

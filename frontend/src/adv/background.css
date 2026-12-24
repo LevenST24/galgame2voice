@@ -88,7 +88,6 @@
   border-bottom: calc(1 * var(--u)) solid rgba(255, 255, 255, .1);
 }
 .adv-bg-title { font-size: 22px; font-weight: 700; letter-spacing: 1px; color: #fff; }
-.adv-bg-subtitle { font-size: max(13px, calc(15 * var(--u))); color: var(--text-3); }
 
 .adv-bg-close {
   width: 36px;
