@@ -64,6 +64,7 @@
  * @property {'normal' | 'voice-priority' | string} advAutoMode
  * @property {'auto' | 'short' | 'medium' | 'long' | string} advReplyLength
  * @property {'off' | '2' | '5' | '10' | string} advIdleOpening
+ * @property {string} advOpening The situation this chat begins with
  * @property {string} advOutfit
  * @property {string} advBackground
  * @property {'auto' | 'day' | 'evening' | 'night' | string} advBgTime
@@ -161,6 +162,7 @@ export function pickSettings(value, defaults) {
   return /** @type {T} */ (result);
 }
 
+export const MAX_OPENING_CHARS = 300;
 /** @type {Record<string, string[]>} */
 const advEnums = {
   advPrimaryLanguage: ['zh', 'ja'], advSubtitleLanguage: ['zh', 'ja', 'none'],
@@ -187,6 +189,7 @@ export function validAdvSetting(key, value) {
       ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length : [...value].length;
     return count <= 40;
   }
+  if (key === 'advOpening') return typeof value === 'string' && [...value].length <= MAX_OPENING_CHARS;
   // Outfit IDs are manifest keys, never paths: the same rule the portrait loader uses,
   // so any outfit a pack lists can be picked. Missing installed IDs remain portable.
   if (key === 'advOutfit') {

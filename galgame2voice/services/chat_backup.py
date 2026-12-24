@@ -24,6 +24,7 @@ from galgame2voice.services.character_identity import (
     identity_key,
     resolve_profile_for_query,
 )
+from galgame2voice.services.chat_pipelines.story_opening import MAX_OPENING_CHARS
 from galgame2voice.services.diary import MAX_BACKUP_ENTRIES, list_backup_entries, restore_backup_entry
 from galgame2voice.services.saved_lines import list_star_marks
 
@@ -53,7 +54,7 @@ SESSION_SETTINGS = frozenset({
     "ttsTopK", "ttsTopP", "ttsTemperature",
     "advPlayerName", "advPrimaryLanguage", "advSubtitleLanguage",
     "advWindowOpacity", "advTextIntervalMs", "advInterruptVoice", "advAutoBaseMs",
-    "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advIdleOpening",
+    "advAutoPerCharMs", "advAutoMode", "advReplyLength", "advIdleOpening", "advOpening",
     "advOutfit", "advBlink", "advLipSync",
     "advBackground", "advBgTime",
 })
@@ -98,6 +99,8 @@ def _valid_adv_setting(key: str, value: Any) -> bool:
         return type(value) in {int, float} and 0 <= value <= _ADV_RANGES[key] and math.isfinite(value) and int(value) == value
     if key == "advPlayerName":
         return isinstance(value, str) and bool(value.strip(_JS_WHITESPACE)) and len(value) <= _PLAYER_NAME_MAX_CODEPOINTS
+    if key == "advOpening":
+        return isinstance(value, str) and len(value) <= MAX_OPENING_CHARS
     if key == "advOutfit":
         return is_valid_outfit_id(value)
     if key == "advBackground":
