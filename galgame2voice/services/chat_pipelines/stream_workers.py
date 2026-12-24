@@ -27,7 +27,7 @@ from .pose_changes import cue_motion, due_pose
 from .scene_moves import reads_as
 from .line_builder import make_line
 from .line_scanner import strip_speaker_label
-from .stream_finalizer import _StreamRun
+from .stream_run_state import _StreamRun
 from .stream_lifecycle import _SENTINEL
 from .stream_snapshot import build_line_audio_event, new_line_audio_state
 from .voice_language import is_line_in_chinese, speaks_chinese
