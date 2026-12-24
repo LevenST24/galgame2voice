@@ -510,6 +510,19 @@ test('the log offers each change once, where it belongs, and shows the reply tha
   assert.deepEqual([h.calls.jumps, forks], [[['s', undefined]], [['s', 2]]]);
 });
 
+test('taking a message back needs a second click and leaves the log', async t => {
+  const messages = exchange(), taken = [], told = [];
+  const h = openLog(t, { id: 's', messages }, { onTakenBack: msg => told.push(msg.id),
+    controller: { canTakeBack: msg => msg === messages[2], takeBack: async msg => Boolean(taken.push(msg.id)) } });
+  const button = h.button('收回');
+  button.click(); await microtasks();
+  assert.deepEqual([taken, button.textContent], [[], '确定收回？']);
+  button.onblur();
+  assert.equal(button.textContent, '收回', 'doing something else first calls it off');
+  button.click(); button.click(); await microtasks();
+  assert.deepEqual([taken, told, h.calls.closed], [['m_3'], ['m_3'], 1]);
+});
+
 test('the player can say how the new answer should be', t => {
   const messages = exchange(), asked = [];
   let running = true;

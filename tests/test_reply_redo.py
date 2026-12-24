@@ -101,6 +101,22 @@ async def test_a_new_reply_takes_the_place_of_the_old_one_which_can_be_swapped_b
     assert await chat.rows() == before
 
 
+async def test_a_message_can_be_taken_back_with_its_reply_and_what_it_taught(chat):
+    await chat("早", "早安。")
+    await chat("我讨厌你", "……这样啊。")
+    before = await chat.rows()
+    for key, source in (("learned", before[2][0]), ("older", before[0][0])):
+        await chat.query("INSERT INTO user_memories (character_id, fact_key, fact_value, source_message_id, created_at, updated_at)"
+                         f" VALUES (1, '{key}', '旧', {source}, '2026-01-01 00:00:00', '2026-01-01 00:00:00')")
+    take_back = lambda reply_id: chat.http.post("/take-back", json={"reply_id": reply_id})  # noqa: E731
+    assert (await take_back(before[1][0])).status_code == 409 and await chat.rows() == before, "only the last exchange"
+    assert (await take_back(before[-1][0])).status_code == 200
+    assert await chat.rows() == before[:2]
+    assert {row[0] for row in await chat.query("SELECT fact_key FROM user_memories")} & {"learned", "older"} == {"older"}
+    await chat("在吗", "在的。")
+    assert "讨厌" not in "".join(message.content for message in chat.model.asked)
+
+
 async def test_a_wish_goes_along_with_one_request_only(chat):
     await chat("去看海吗", "好啊，现在就走。")
     old = (await chat.rows())[-1][0]

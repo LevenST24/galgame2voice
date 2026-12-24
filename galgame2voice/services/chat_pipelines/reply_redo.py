@@ -1,4 +1,4 @@
-"""「换个回答」 and 「改这句」: the last reply steps aside for a new one, and comes back if none is kept.
+"""「换个回答」, 「改这句」 and 「收回」: the last reply steps aside for a new one, and comes back if none is kept.
 
 The reply a new one replaced stays here for 「换回上一个」 until the app closes or the chat goes on.
 """
@@ -104,6 +104,14 @@ async def take_back_reply(
     return TakenBack(rows[1], rows[0], rows[2] if len(rows) > 2 else None, memories, edited)
 
 
+async def take_back_exchange(db_path: str | Path, session_id: str, reply_id: int) -> None:
+    """「收回」: the last question, its reply and what was learned from it are gone for good."""
+    async with get_db(db_path) as conn, immediate_transaction(conn):
+        taken = await take_back_reply(conn, session_id, reply_id, "", edited=True)
+        await crud.delete_message(conn, taken.question["id"])
+    _replaced.pop((str(db_path), session_id), None)
+
+
 def build_redo_wish_hint(taken: TakenBack, wish: str) -> str:
     """「提个要求」: the reply being replaced and what the player wants instead. Empty without a wish."""
     if not (wish := shorten_line(wish)):
@@ -145,4 +153,4 @@ async def put_back_reply(db_path: str | Path, session_id: str, taken: TakenBack)
         logger.warning("Could not restore the previous reply of session %s: %s", session_id, exc)
 
 
-__all__ = ["TakenBack", "build_redo_wish_hint", "keep_replaced_reply", "put_back_reply", "swap_reply", "take_back_reply"]
+__all__ = ["TakenBack", "build_redo_wish_hint", "keep_replaced_reply", "put_back_reply", "swap_reply", "take_back_exchange", "take_back_reply"]

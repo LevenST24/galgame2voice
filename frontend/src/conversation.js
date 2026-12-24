@@ -585,6 +585,40 @@ export function createConversation({
     }
   }
 
+  /** The player's last message, answered by a stored reply, can be taken back together with it. */
+  function canTakeBack(message) {
+    return Boolean(message) && getActive()?.messages.at(-2) === message && canRedo(getActive().messages.at(-1));
+  }
+
+  /**
+   * Removes the last exchange from the chat and from the server.
+   * @returns {Promise<boolean>}
+   */
+  async function takeBack(message) {
+    if (!canTakeBack(message) || swapping) return false;
+    if (isBusy()) {
+      onBlocked?.('当前回复完成后即可收回。');
+      return false;
+    }
+    const session = getActive(), reply = session.messages.at(-1);
+    swapping = true;
+    try {
+      const res = await fetchRequest(`/api/chat/sessions/${encodeURIComponent(session.id)}/take-back`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply_id: extractServerId(reply) }),
+      });
+      if (!res.ok) throw new Error(res.status === 409 ? '这已经不是最后一句了，请刷新页面后再试。' : '');
+      session.messages = session.messages.filter(m => m !== message && m !== reply);
+      session.updatedAt = Date.now();
+      saveState();
+      return true;
+    } catch (error) {
+      onBlocked?.(/** @type {Error} */ (error).message || '没有收回，请检查服务后再试。');
+      return false;
+    } finally {
+      swapping = false;
+    }
+  }
+
   /** The player's last message: answered by a reply that can be redone, or left without one. */
   function canEdit(message) {
     if (message?.role !== 'user') return false;
@@ -608,7 +642,7 @@ export function createConversation({
   }
 
   return {
-    on, send, stop, retry, canRetry, redo, canRedo, swap, canSwap, edit, canEdit, prepare,
+    on, send, stop, retry, canRetry, redo, canRedo, swap, canSwap, edit, canEdit, takeBack, canTakeBack, prepare,
     /** What to start an edit from: the last try that got no reply, or the message itself. */
     editText: message => unsentEdits.get(message) ?? message.content,
     get busy() { return isBusy(); },

@@ -604,6 +604,11 @@ export function mountAdv(dom, deps) {
       onSettings: openErrorSettings,
       onClose: closeLog,
       onJumpSession: (sessionId, hit) => deps.onJumpSession?.(sessionId, hit),
+      onTakenBack: message => {
+        turnId = null; currentLine = null; failedUser = null; resetInput();
+        // The words come back for another try, unless something else is already written.
+        if (message.content !== SILENCE && !textbox.draft.trim()) textbox.setDraft(message.content);
+      },
       onForkFromMessage: deps.onForkFromMessage, onRecall: deps.onRecall && (request => deps.onRecall({ ...request, stage: deps })),
       onToast: (message, type) => showToast(message, type || 'info'), ...deps.logOptions,
     });

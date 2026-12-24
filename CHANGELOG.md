@@ -6,6 +6,9 @@ All notable changes to galgame2voice are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- 说错话可以「收回」：在「记录」里自己最后一句话旁边点它，这句话和对方的回答一起删掉，角色也会忘掉从中记住的事，写过的话放回输入框（`#1859`）。
+
 ## [3.24.0] - 2026-12-24
 
 ### Added
