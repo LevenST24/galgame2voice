@@ -394,7 +394,7 @@ async def test_create_character_too_many_multipart_parts_422_no_leftover(
     app, chars_dir = await _bootstrap_app(tmp_path, monkeypatch)
     async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
         boundary = "MANYBOUND"
-        # 120 file parts exceeds MAX_CREATE_MULTIPART_PARTS (108).
+        # 120 file parts exceeds MAX_CREATE_MULTIPART_PARTS (109).
         parts = [
             (
                 f'--{boundary}\r\n'
@@ -413,3 +413,61 @@ async def test_create_character_too_many_multipart_parts_422_no_leftover(
         assert "数量过多" in str(resp.json().get("detail", "")), resp.text
         assert _dir_entries(chars_dir) == []
         assert _dir_entries(tmp_path / "data" / "character_create") == []
+
+
+@pytest.mark.asyncio
+async def test_a_character_can_be_made_without_any_audio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, chars_dir = await _bootstrap_app(tmp_path, monkeypatch)
+    fields = _base_form_fields(emotions=[{"name": "gentle", "text": ""}, {"name": "happy", "text": ""}]) | {"text_only": "1"}
+    portraits = [
+        ("portrait_default", ("default.png", _TINY_PNG, "image/png")),
+        ("portrait_emotion_1", ("happy.png", _TINY_PNG, "image/png")),
+    ]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        without_the_choice = await client.post(
+            "/api/characters/create", data={**fields, "text_only": ""}, files=portraits)
+        assert without_the_choice.status_code == 422, "a forgotten clip is still pointed out"
+
+        created = await client.post("/api/characters/create", data=fields, files=portraits)
+        assert created.status_code == 200, created.text
+        info = created.json()
+        assert info["check"]["errors"] == 0, info["check"]
+        manifest = json.loads((chars_dir / info["folder"] / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["emotions"] == {}
+        expressions = json.loads((chars_dir / info["folder"] / "portrait" / "expressions.json").read_text(encoding="utf-8"))
+        assert expressions["expression_sets"]["happy"][0]["id"] == "happy"
+
+        rescanned = await client.post("/api/characters/rescan")
+        assert rescanned.status_code == 200, rescanned.text
+        listed = {c["id"]: c for c in (await client.get("/api/characters")).json()["characters"]}
+        assert listed[info["character_id"]]["text_only"] is True
+
+        # The voice can come later, from the audition bench.
+        added = await client.put(
+            f"/api/characters/{info['character_id']}/emotions",
+            data={"emotion": "gentle", "text": "こんにちは。", "lang": "ja"},
+            files={"audio": ("gentle.wav", _wav(4.0), "audio/wav")},
+        )
+        assert added.status_code == 200, added.text
+        manifest = json.loads((chars_dir / info["folder"] / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["emotions"]["gentle"]["text"] == "こんにちは。"
+        profiles = {p["id"]: p for p in (await client.get("/api/voice/profiles")).json()["profiles"]}
+        assert profiles[info["character_id"]]["ref_audio_path"], "the new clip is what the character speaks with"
+        assert profiles[info["character_id"]]["prompt_text"] == "こんにちは。"
+
+
+@pytest.mark.asyncio
+async def test_a_character_without_audio_can_be_shared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, _ = await _bootstrap_app(tmp_path, monkeypatch)
+    fields = _base_form_fields(emotions=[{"name": "gentle"}]) | {"text_only": "1"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        created = await client.post("/api/characters/create", data=fields,
+                                    files=[("portrait_default", ("default.png", _TINY_PNG, "image/png"))])
+        exported = await client.get(f"/api/characters/{created.json()['character_id']}/export")
+        assert exported.status_code == 200, exported.text
+    fresh_app, _ = await _bootstrap_app(tmp_path / "fresh", monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=fresh_app), base_url=BASE_URL) as client:
+        done = await client.post("/api/characters/import?filename=a.zip", content=exported.content,
+                                 headers={"Content-Type": "application/zip"})
+        assert done.status_code == 200, done.text
+        assert [c["name"] for c in done.json()["imported"]] == ["星野 凛"]

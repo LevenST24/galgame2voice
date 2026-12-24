@@ -94,6 +94,7 @@ class CharacterManifest(BaseModel):
     sovits_weights: str | None = Field(default=None, description="Path or pointer to SoVITS model weights")
     weights_included: bool | None = Field(default=None, description="Whether voice model weights are bundled in this package")
     emotions: dict[str, EmotionConfig] = Field(default_factory=dict, description="Emotion to reference audio mapping")
+    text_only: bool = Field(default=False, description="Made without a voice on purpose, so emotions may be empty")
     is_default: bool = Field(default=False, description="Whether this character is the default character")
     aliases: list[str] = Field(default_factory=list, description="Optional alternate names or aliases for matching")
     portrait: dict[str, Any] | None = Field(default=None, description="Optional portrait metadata")

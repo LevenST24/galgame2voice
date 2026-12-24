@@ -119,6 +119,7 @@ export function createCharacterMaker(options) {
   } = options;
 
   let isOpen = false;
+  let shownPage = '';
   let disposed = false;
   let step = 1;
   let submitting = false;
@@ -385,6 +386,26 @@ export function createCharacterMaker(options) {
     return row;
   }
 
+  /** @param {any} card @param {any} row @param {number} idx */
+  function appendEmotionPortrait(card, row, idx) {
+    const label = formatEmotionLabel(row.name.trim()) || `情绪 ${idx + 1}`;
+    const pInput = makeEl(doc, 'input');
+    pInput.type = 'file';
+    pInput.accept = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
+    pInput.setAttribute('data-maker-portrait-emo', String(idx));
+    restoreFileInput(pInput, row.portraitFile);
+    pInput.addEventListener('change', () => readImageChoice(pInput, idx, `情绪「${label}」的立绘`, render));
+    card.appendChild(renderField(`情绪「${label}」立绘（可选）`, pInput));
+    if (!row.portraitUrl) return;
+    card.appendChild(renderPreviewRow(row.portraitUrl, row.portraitName || label, () => {
+      revokeUrl(row.portraitUrl);
+      row.portraitUrl = '';
+      row.portraitFile = null;
+      row.portraitName = '';
+      render();
+    }));
+  }
+
   function renderStep2() {
     const body = makeEl(doc, 'div');
     const card = style(makeEl(doc, 'div', 'rel-card'), { marginBottom: '8px' });
@@ -402,23 +423,7 @@ export function createCharacterMaker(options) {
 
     draft.emotions.forEach((row, idx) => {
       const emoCard = style(makeEl(doc, 'div', 'rel-card'), { marginTop: '8px' });
-      const label = formatEmotionLabel(row.name.trim()) || `情绪 ${idx + 1}`;
-      const pInput = makeEl(doc, 'input');
-      pInput.type = 'file';
-      pInput.accept = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
-      pInput.setAttribute('data-maker-portrait-emo', String(idx));
-      restoreFileInput(pInput, row.portraitFile);
-      pInput.addEventListener('change', () => readImageChoice(pInput, idx, `情绪「${label}」的立绘`, render));
-      emoCard.appendChild(renderField(`情绪「${label}」立绘（可选）`, pInput));
-      if (row.portraitUrl) {
-        emoCard.appendChild(renderPreviewRow(row.portraitUrl, row.portraitName || label, () => {
-          revokeUrl(row.portraitUrl);
-          row.portraitUrl = '';
-          row.portraitFile = null;
-          row.portraitName = '';
-          render();
-        }));
-      }
+      appendEmotionPortrait(emoCard, row, idx);
       body.appendChild(emoCard);
     });
     return body;
@@ -426,8 +431,21 @@ export function createCharacterMaker(options) {
 
   function renderStep3() {
     const body = makeEl(doc, 'div');
+    const silent = makeEl(doc, 'input');
+    silent.type = 'checkbox';
+    silent.checked = draft.textOnly;
+    silent.setAttribute('data-maker-field', 'textOnly');
+    silent.addEventListener('change', () => {
+      draft.textOnly = silent.checked;
+      errorMessage = '';
+      render();
+      panel?.querySelector?.('[data-maker-field="textOnly"]')?.focus?.();
+    });
+    const silentLabel = style(makeEl(doc, 'label'), { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' });
+    silentLabel.append(silent, makeEl(doc, 'span', '', '先不配声音，只用文字聊天'));
+    body.appendChild(silentLabel);
     body.appendChild(style(
-      makeEl(doc, 'p', 'memory-panel-note', `每个情绪需要独立的参考音频（${MIN_REF_AUDIO_S}–${MAX_REF_AUDIO_S} 秒）和逐字对应的参考文本。聊天里每句台词的情绪只有这 7 种，没有添加的情绪会用默认情绪的音频。`),
+      makeEl(doc, 'p', 'memory-panel-note', draft.textOnly ? '不需要参考音频，直接点「下一步」就行。想让表情跟着情绪变，可以在这里添加情绪并上传对应的立绘。声音以后能在「试听台」里补。' : `每个情绪需要独立的参考音频（${MIN_REF_AUDIO_S}–${MAX_REF_AUDIO_S} 秒）和逐字对应的参考文本。聊天里每句台词的情绪只有这 7 种，没有添加的情绪会用默认情绪的音频。`),
       { marginBottom: '8px' },
     ));
 
@@ -481,7 +499,8 @@ export function createCharacterMaker(options) {
       }
       langSel.addEventListener('change', () => { row.lang = langSel.value; });
 
-      head.append(defLabel, nameSel, langSel);
+      if (draft.textOnly) head.appendChild(nameSel);
+      else head.append(defLabel, nameSel, langSel);
       if (draft.emotions.length > 1) {
         const delBtn = style(makeEl(doc, 'button', 'btn ghost danger', '删除'), { flexShrink: '0' });
         delBtn.type = 'button';
@@ -496,6 +515,11 @@ export function createCharacterMaker(options) {
         head.appendChild(delBtn);
       }
       card.appendChild(head);
+      if (draft.textOnly) {
+        appendEmotionPortrait(card, row, idx);
+        body.appendChild(card);
+        return;
+      }
 
       const audioInput = makeEl(doc, 'input');
       audioInput.type = 'file';
@@ -545,11 +569,11 @@ export function createCharacterMaker(options) {
     if (draft.work.trim()) card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `作品 ID：${draft.work.trim()}`));
     if (draft.defaultPortraitUrl) card.appendChild(renderThumb(draft.defaultPortraitUrl, draft.defaultPortraitName || '默认立绘'));
     const defName = formatEmotionLabel(draft.emotions[draft.defaultEmotionIndex]?.name.trim() || '');
-    card.appendChild(makeEl(doc, 'span', 'memory-panel-note', `情绪数量：${draft.emotions.length}（默认：${defName}）`));
+    card.appendChild(makeEl(doc, 'span', 'memory-panel-note', draft.textOnly ? '只用文字聊天，没有声音' : `情绪数量：${draft.emotions.length}（默认：${defName}）`));
     const emoSummary = style(makeEl(doc, 'ul', 'memory-panel-note'), { paddingLeft: '18px' });
     draft.emotions.forEach((row) => {
       const dur = row.durationS !== null ? ` · ${row.durationS.toFixed(1)}s` : '';
-      emoSummary.appendChild(makeEl(doc, 'li', '', `${formatEmotionLabel(row.name.trim())} [${row.lang}]${dur}${row.portraitFile ? ' · 含独立立绘' : ''}`));
+      emoSummary.appendChild(makeEl(doc, 'li', '', `${formatEmotionLabel(row.name.trim())}${draft.textOnly ? '' : ` [${row.lang}]${dur}`}${row.portraitFile ? ' · 含独立立绘' : ''}`));
     });
     card.append(emoSummary, makeEl(doc, 'p', 'memory-panel-note', '向导生成的角色包不包含 GPT / SoVITS 权重；生成后检查报告出现「未配置语音权重」提示属于正常现象。'));
     body.appendChild(card);
@@ -562,7 +586,7 @@ export function createCharacterMaker(options) {
     banner.append(
       makeEl(doc, 'strong', '', `角色包「${createdResult?.name || draft.name.trim()}」已生成`),
       makeEl(doc, 'p', 'memory-panel-note', `已注册到角色列表（目录：${createdResult?.folder || createdResult?.package_id || ''}），并切换到该角色。`),
-      makeEl(doc, 'p', 'memory-panel-note', '想让角色开口说话，在上方「语音权重」里选好 GPT 和 SoVITS 模型文件，再点「保存权重」。'),
+      makeEl(doc, 'p', 'memory-panel-note', draft.textOnly ? '现在就可以用文字聊天。想让角色开口说话，先在「试听台」里给情绪添加参考音频，再在「语音权重」里选好 GPT 和 SoVITS 模型文件。' : '想让角色开口说话，在上方「语音权重」里选好 GPT 和 SoVITS 模型文件，再点「保存权重」。'),
     );
     const actions = style(makeEl(doc, 'div'), { display: 'flex', gap: '8px', marginTop: '10px' });
     const againBtn = makeEl(doc, 'button', 'btn ghost', '再建一个');
@@ -581,6 +605,10 @@ export function createCharacterMaker(options) {
     panel.innerHTML = '';
     syncToggleState();
     if (!isOpen) return;
+    // The pages differ in height, so the button just pressed would leave the next one out of sight.
+    const page = createdResult ? 'created' : String(step);
+    if (shownPage && page !== shownPage) panel.scrollIntoView?.({ block: 'start' });
+    shownPage = page;
     if (createdResult) { panel.appendChild(renderCreatedView()); return; }
 
     panel.appendChild(renderStepper());

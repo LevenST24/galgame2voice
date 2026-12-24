@@ -67,8 +67,8 @@ class VoiceModelMissingError(ValueError):
 def _require_voice_reference(opts: dict[str, Any]) -> None:
     if not opts.get("ref_audio_path"):
         raise VoiceReferenceMissingError(
-            "当前音色缺少参考音频，请在设置中心的角色与会话中重新选择音色，"
-            "或创建包含参考音频的自定义音色。"
+            "当前音色缺少参考音频。请在「设置中心 → 角色与会话」点「试听台」，给一个情绪添加 3–10 秒的参考音频；"
+            "自己建的音色请重新创建。"
         )
 
 

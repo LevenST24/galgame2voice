@@ -54,6 +54,7 @@ export const LANG_OPTIONS = Object.freeze([
  *   defaultPortraitName: string,
  *   defaultPortraitUrl: string,
  *   defaultEmotionIndex: number,
+ *   textOnly: boolean,
  *   emotions: MakerEmotionRow[],
  * }} MakerDraft
  */
@@ -89,6 +90,7 @@ export function createEmptyMakerDraft() {
     defaultPortraitName: '',
     defaultPortraitUrl: '',
     defaultEmotionIndex: 0,
+    textOnly: false,
     emotions: [createEmptyEmotionRow(WIZARD_EMOTION_OPTIONS[0][0])],
   };
 }
@@ -279,6 +281,7 @@ export function audioFileSignature(file, fallbackName) {
  * @returns {string}
  */
 export function validateStep3(draft) {
+  if (draft.textOnly) return '';
   if (!draft.emotions.length) return '请至少添加一个情绪及其参考音频';
   const seen = new Set();
   const seenAudio = new Map();
@@ -332,17 +335,18 @@ export function buildCreateCharacterFormData(draft) {
   form.append('default_emotion', draft.emotions[defIdx]?.name.trim() || '');
   const emotionsMeta = draft.emotions.map((row) => ({
     name: row.name.trim(),
-    text: row.text.trim(),
+    text: draft.textOnly ? '' : row.text.trim(),
     lang: row.lang || 'ja',
     description: row.description.trim(),
   }));
   form.append('emotions', JSON.stringify(emotionsMeta));
+  if (draft.textOnly) form.append('text_only', '1');
 
   if (draft.defaultPortraitFile) {
     form.append('portrait_default', draft.defaultPortraitFile, draft.defaultPortraitName || 'default.png');
   }
   draft.emotions.forEach((row, idx) => {
-    if (row.audioFile) {
+    if (row.audioFile && !draft.textOnly) {
       form.append(`emotion_audio_${idx}`, row.audioFile, row.audioName || `emotion_${idx}.wav`);
     }
     if (row.portraitFile) {
