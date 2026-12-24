@@ -2,6 +2,7 @@
 /** Home is a transparent overlay on the active session's real ADV stage. */
 import { drawAvatar } from './avatar.js';
 import { createFullScreenButton } from './full_screen.js';
+import { createInstallButton } from './install_app.js';
 import { GEAR_ICON } from './quick_menu.js';
 import { canReplayLine } from './replay.js';
 import { formatDisplayQuote } from './textbox.js';
@@ -79,6 +80,8 @@ export function createTitleScreen(root, { actions = {}, documentObj = globalThis
     target.addEventListener(type, fn); disposers.push(() => target.removeEventListener(type, fn));
   }, { icon: true });
   if (fullScreen) { fullScreen.className = 'home-gear'; tools.appendChild(fullScreen); }
+  const install = createInstallButton(doc);
+  install.button.className = 'home-gear'; tools.appendChild(install.button); disposers.push(install.destroy);
   screen.appendChild(top);
   const pane = el('section', 'home-excerpt'); screen.appendChild(pane);
   const showcase = el('aside', 'home-demo-showcase');

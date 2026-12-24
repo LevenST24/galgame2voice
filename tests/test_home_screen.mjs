@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fakeDocument, fakeClock, microtasks } from './helpers/adv_dom.mjs';
 import { hasFocus, textOf } from './helpers/app_page.mjs';
+import { fitHomeScreenApp, watchInstall } from '../frontend/src/adv/install_app.js';
 import { createTitleScreen, formatHomeTime } from '../frontend/src/adv/title.js';
 import { showTitle } from '../frontend/src/adv/title_hook.js';
 
@@ -359,4 +360,25 @@ test('entering chat fades home out and frees its pictures afterwards; reduced mo
     h.ui.open(); await microtasks();
     assert.deepEqual([h.ui.element.hidden, Boolean(h.ui.element.inert)], [false, false]);
   }
+});
+
+test('the page can be installed as an app while the browser offers it, and once', async t => {
+  const h = await openHome(t), win = {}, on = {}, asked = [];
+  const button = h.all('.home-gear').find(node => node.title?.startsWith('装成应用'));
+  watchInstall({ addEventListener: (type, fn) => { on[type] = fn; } });
+  assert.equal(button.hidden, true, 'a browser without the offer shows no button');
+  on.beforeinstallprompt({ prompt: async () => { asked.push(1); } });
+  assert.equal(button.hidden, false);
+  button.click(); button.click(); await microtasks();
+  assert.deepEqual([asked, button.hidden], [[1], true]);
+  on.beforeinstallprompt({}); on.appinstalled();
+  assert.equal(button.hidden, true);
+
+  const meta = { content: 'width=device-width, viewport-fit=cover', getAttribute() { return this.content; },
+    setAttribute(_, value) { this.content = value; } };
+  Object.assign(win, { navigator: {}, document: { querySelector: () => meta } });
+  fitHomeScreenApp(win);
+  assert.match(meta.content, /viewport-fit/);
+  win.navigator.standalone = true; fitHomeScreenApp(win);
+  assert.equal(meta.content, 'width=device-width');
 });
