@@ -129,8 +129,13 @@ def create_llm_app(options: Options, *, sleep: Sleep = asyncio.sleep) -> FastAPI
         if not isinstance(payload, dict):
             raise HTTPException(400, "Expected a JSON object")
         # 「帮我想几句」 asks for lines the player could say, not for a reply in character.
-        wants_ideas = "只输出一个 JSON 数组" in json.dumps(payload.get("messages"), ensure_ascii=False)
-        text = encode(rng.sample(IDEAS, 3)) if wants_ideas else replies.next()
+        asked = json.dumps(payload.get("messages"), ensure_ascii=False)
+        if "只输出一个 JSON 数组" in asked:
+            text = encode(rng.sample(IDEAS, 3))
+        elif "只输出这句日语" in asked:  # 「改台词」
+            text = "書き直したセリフだよ。"
+        else:
+            text = replies.next()
         pieces = split_pieces(text, rng)
         base = {"id": f"chatcmpl-standin-{replies.turn}", "created": 0, "model": "standin"}
 

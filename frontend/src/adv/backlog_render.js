@@ -5,6 +5,7 @@
  */
 
 import { makeLineFavoriteKey } from './line_favorites.js';
+import { createLineEditButton } from './line_edit.js';
 import { showStoredPicture } from './picture_pick.js';
 import { createRedoWishButton } from './redo_wish.js';
 
@@ -661,8 +662,13 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
 
   const wishBtn = isLastLine ? createRedoWishButton(msg, textWrap, ctx) : null;
 
+  const { primary, subtitle } = resolveLogTexts(line, settings);
+  const primaryEl = doc.createElement('div');
+  const editBtn = createLineEditButton(msg, line, primaryEl, ctx);
+
   header.appendChild(speakerEl);
   rightControls.appendChild(favBtn);
+  if (editBtn) rightControls.appendChild(editBtn);
   if (redoBtn) rightControls.appendChild(redoBtn);
   if (wishBtn) rightControls.appendChild(wishBtn);
   if (swapBtn) rightControls.appendChild(swapBtn);
@@ -674,9 +680,6 @@ export function renderAssistantLineEntry(line, msg, settings, storedMessages, ct
   }
   header.appendChild(rightControls);
 
-  const { primary, subtitle } = resolveLogTexts(line, settings);
-
-  const primaryEl = doc.createElement('div');
   primaryEl.className = 'adv-log-primary';
   primaryEl.textContent = primary;
   textWrap.appendChild(primaryEl);

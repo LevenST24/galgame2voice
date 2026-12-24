@@ -1,12 +1,15 @@
 """「换个回答」 replaces the last reply and never loses it; 「帮我想几句」 offers lines the player could say next."""
 
 import asyncio
+import json
+from types import SimpleNamespace
 
 import pytest
 
 from galgame2voice.database.session import get_db
 from galgame2voice.routers import chat as chat_router
 from galgame2voice.services.chat_pipelines import reply_ideas
+from galgame2voice.services.chat_pipelines.line_edit import parse_japanese
 from galgame2voice.services.chat_pipelines.reply_ideas import parse_ideas
 from tests.companion_support import ScriptedModel, add_chat, browser, done, reply, service_with
 
@@ -181,3 +184,57 @@ async def test_a_failed_idea_says_what_to_do(chat, monkeypatch):
     monkeypatch.setattr(reply_ideas, "_TIMEOUT_S", 0.01)
     monkeypatch.setattr(chat.model, "stream_chat", slow)
     assert (await chat.http.post("/reply-ideas", json={})).status_code == 504
+
+
+async def test_a_reworded_line_gets_new_japanese_and_the_model_remembers_the_new_words(chat, tmp_path, monkeypatch):
+    lines = [{"index": i, "zh": zh, "ja": ja, "emotion": "gentle", "act": {}, "audio": {"status": "ready", "chunks": []}}
+             for i, (zh, ja) in enumerate((("早。", "おはよう。"), ("我是小明。", "小明だよ。"), ("……", "……")))]
+    await chat("你是谁", "早。")
+    reply_id = (await chat.rows())[-1][0]
+    async with get_db(chat.db) as conn:
+        await conn.execute(
+            "UPDATE messages SET lines_json = ?, content_chinese = '早。我是小明。……', content_japanese = 'おはよう。小明だよ。……',"
+            " audio_url = '/audio/old.wav' WHERE id = ?", (json.dumps(lines), reply_id))
+        await conn.execute(
+            "INSERT INTO saved_lines (message_id, line_index, session_id, zh, ja, audio_file) VALUES (?, 1, 's', '我是小明。', '小明だよ。', 'x.wav')",
+            (reply_id,))
+        await conn.commit()
+    (tmp_path / "favorites").mkdir()
+    (tmp_path / "favorites" / "x.wav").write_bytes(b"old")
+    monkeypatch.setattr(chat_router, "get_settings", lambda: SimpleNamespace(audio_dir=tmp_path))
+
+    async def edit(index, old, new):
+        return await chat.http.post(f"/messages/{reply_id}/lines/{index}", json={"old_text": old, "text": new})
+
+    before = await chat.rows()
+    for answer, status in (("我是小红吗？", 502), (reply("小紅だよ。"), 502), ("", 502), (RuntimeError("网络断了"), 502)):
+        chat.model.reply = answer
+        assert (await edit(1, "我是小明。", "我是小红。")).status_code == status
+    chat.model.reply = "小紅だよ。"
+    assert (await edit(1, "别的话", "我是小红。")).status_code == 409
+    assert (await edit(1, "我是小明。", "  ")).status_code == 422
+    assert await chat.rows() == before and (tmp_path / "favorites" / "x.wav").exists()
+
+    result = (await edit(1, "我是小明。", " 我是小红。 ")).json()
+    assert (result["content_chinese"], result["content_japanese"]) == ("早。我是小红。……", "おはよう。小紅だよ。……")
+    assert result["line"]["audio"] == {"status": "skipped", "chunks": []}
+    asked = "".join(message.content for message in chat.model.asked)
+    assert "我是小红。" in asked and "小明だよ。" in asked
+    assert await chat.query("SELECT zh, ja, audio_file FROM saved_lines") == [("我是小红。", "小紅だよ。", "")]
+    assert not (tmp_path / "favorites" / "x.wav").exists()
+    assert await chat.query(f"SELECT audio_url FROM messages WHERE id = {reply_id}") == [("",)]
+
+    chat.model.asked = []
+    assert (await edit(2, "……", "…………")).json()["line"]["ja"] == "…………"
+    assert chat.model.asked == [], "nothing is said, so there is nothing to translate"
+    await chat("再说一遍", "我是小红。")
+    history = "".join(message.content for message in chat.model.asked)
+    assert "小红" in history and "小明" not in history
+
+
+@pytest.mark.parametrize(("answer", "japanese"), [
+    ("「おはよう！」", "おはよう！"), ("<think>怎么翻</think>\n日语：おはよう", "おはよう"), ("```\nおはよう\n```", "おはよう"),
+    ("「うん」って言った「はい」", "「うん」って言った「はい」"), ("→ おはよう。\nねむい。", "おはよう。 ねむい。"),
+])
+def test_only_the_japanese_is_taken_from_the_answer(answer, japanese):
+    assert parse_japanese(answer) == japanese

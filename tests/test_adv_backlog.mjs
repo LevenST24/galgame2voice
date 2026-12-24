@@ -523,6 +523,34 @@ test('taking a message back needs a second click and leaves the log', async t =>
   assert.deepEqual([taken, told, h.calls.closed], [['m_3'], ['m_3'], 1]);
 });
 
+test('a line can be reworded in place, and is read again when a voice is chosen', async t => {
+  const messages = exchange(), edits = [], told = [], read = [];
+  messages[3].lines = [{ index: 0, zh: '早安。', ja: 'おはよう。', emotion: 'gentle', act: {}, audio: { status: 'ready', chunks: [] } }];
+  let answer = null;
+  const h = openLog(t, { id: 's', messages }, { onLineEdited: (id, line) => told.push([id, line.zh]),
+    getRecoveryVoice: () => ({ id: 1, name: '栞' }),
+    regenerateLineAudio: async request => { read.push(request.lineIndex); return { audio: { status: 'ready', chunks: [] } }; },
+    controller: { canEditLine: msg => msg === messages[3], editLine: async (msg, index, text) => {
+      edits.push([msg.id, index, text]);
+      if (answer) msg.lines = [answer];
+      return answer;
+    } } });
+  assert.equal(h.all('button').filter(button => button.textContent === '改台词').length, 1);
+  const save = async text => { h.one('textarea').value = text; h.button('改好了').click(); await microtasks(); };
+  h.button('改台词').click();
+  assert.equal(h.one('textarea').value, '早安。');
+  await save(' ');
+  await save('晚安。');
+  assert.equal(h.one('textarea').value, '晚安。', 'what was typed stays when it could not be saved');
+  answer = { ...messages[3].lines[0], zh: '晚安。', ja: 'おやすみ。', audio: { status: 'skipped', chunks: [] } };
+  await save('晚安。');
+  assert.deepEqual([edits, told, read], [[['m_4', 0, '晚安。'], ['m_4', 0, '晚安。']], [['m_4', '晚安。']], [0]]);
+  assert.ok(h.all('.adv-log-primary').some(el => el.textContent === '晚安。'));
+  h.button('改台词').click();
+  await save('晚安。');
+  assert.equal(edits.length, 2, 'the same words ask for nothing');
+});
+
 test('the player can say how the new answer should be', t => {
   const messages = exchange(), asked = [];
   let running = true;

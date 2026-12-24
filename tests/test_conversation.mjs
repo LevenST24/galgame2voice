@@ -275,6 +275,26 @@ test('the last message is taken back with its reply once the server has removed 
   assert.equal(await app.conversation.takeBack(wrong), false);
 });
 
+test('a line gets other words, and keeps no voice that says the old ones', async () => {
+  const app = ask();
+  const said = (index, zh) => ({ index, zh, ja: `J${index}`, emotion: 'happy', act: {}, audio: { status: 'ready', chunks: [] } });
+  app.session.messages.push({ id: 'm_1', role: 'user', content: '早' }, { id: 'm_2', role: 'assistant', content: '早。困', lines: [said(0, '早。'), said(1, '困')],
+    audioChunks: [{ index: 0, line: 0, url: '/a' }, { index: 1, line: 1, url: '/b' }] }, { id: 'm_3', role: 'assistant', content: '旧' });
+  const reply = app.session.messages[1];
+  assert.deepEqual(app.session.messages.map(m => app.conversation.canEditLine(m)), [false, true, false]);
+  const line = { ...said(0, '晚上好。'), ja: 'こんばんは。', audio: { status: 'skipped', chunks: [] } };
+  for (const [status, body, result] of [[502, { detail: '模型没有给出能用的日语' }, null], [200, { line, content_chinese: '晚上好。困', content_japanese: 'こんばんは。J1' }, line]]) {
+    const going = app.conversation.editLine(reply, 0, '晚上好。');
+    const request = app.swaps.at(-1);
+    assert.match(request.url, /messages\/2\/lines\/0$/);
+    request.answer(status, body);
+    assert.deepEqual(await going, result);
+    assert.equal(reply.content, result ? '晚上好。困' : '早。困');
+  }
+  assert.deepEqual([reply.lines.map(l => l.zh), reply.audioUrls, reply.audioChunks[0].index], [['晚上好。', '困'], ['/b'], 0]);
+  assert.match(app.blocked.join(), /能用的日语/);
+});
+
 // The player asks for another answer to the last question, or writes the question anew.
 for (const [name, start, prompt, edited, wish] of [
   ['another answer', app => app.conversation.redo(app.session.messages[1]), '吃什么', undefined],

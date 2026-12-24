@@ -29,7 +29,7 @@ export function conversationHarness({ voiceMode = false, takePendingVoice, fetch
     getCurrentVoice: () => currentVoice,
     stopCurrentVoice: () => { currentVoice = null; audioPlayer.interrupt(40); },
     getAudioControl: () => control, onBlocked: reason => blocked.push(reason),
-    fetch: (url, options) => !/\/(swap-reply|take-back)$/.test(url) ? stream.fetch(url, options)
+    fetch: (url, options) => !/\/(swap-reply|take-back|lines\/\d+)$/.test(url) ? stream.fetch(url, options)
       : new Promise(resolve => swaps.push({ url, options, answer: (status, body) => resolve(Response.json(body, { status })) })),
     ...(fetchHistory ? { fetchHistory } : {}),
   });

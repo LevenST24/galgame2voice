@@ -568,6 +568,12 @@ export function mountAdv(dom, deps) {
     adoptRepairedLineAudio(request.messageId, request.lineIndex, result.audio);
     return result;
   });
+  /** The stage shows a line's new words too, when it still holds that line. */
+  function adoptEditedLine(messageId, { index, zh, ja, audio }) {
+    for (const line of [...turnLines, currentLine]) if (line?.index === index && [turnId, storedTurnId, liveMessage?.id].includes(messageId)) Object.assign(line, { zh, ja });
+    adoptRepairedLineAudio(messageId, index, audio);
+    if (currentLine?.index === index) relayoutLine = currentLine;
+  }
   function openLog() {
     bgController?.closeBgPanel();
     closeDrawer();
@@ -597,7 +603,7 @@ export function mountAdv(dom, deps) {
       loadOlderHistory: session => (deps.loadOlderHistory || deps.loadOlderSessionHistory)?.(session),
       playUserVoice: (msg, ctl) => (deps.playUserVoice || deps.playVoice)?.(msg, ctl),
       stopOtherVoice: () => deps.stopOtherVoice?.(),
-      regenerateLineAudio,
+      regenerateLineAudio, onLineEdited: adoptEditedLine,
       getRecoveryVoice: () => deps.getRecoveryVoice?.(),
       onChooseVoice: () => { closeLog(); deps.onSettings?.(); },
       wallNow: () => deps.wallNow?.() ?? Date.now(),

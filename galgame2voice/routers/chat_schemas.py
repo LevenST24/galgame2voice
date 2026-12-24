@@ -178,6 +178,20 @@ class ReplySwapRequest(BaseModel):
     reply_id: int = Field(ge=1)
 
 
+class LineEditRequest(BaseModel):
+    """「改台词」: the line as the page shows it, so that a stale page changes nothing, and its new words."""
+
+    old_text: str = Field(max_length=10000)
+    text: str = Field(min_length=1, max_length=500)
+
+    @field_validator("text")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        if not (text := " ".join(value.split())):
+            raise ValueError("台词不能为空。")
+        return text
+
+
 class ReplyIdeasRequest(BaseModel):
     """「帮我想几句」: who the chat is with, and what was already offered that the player does not want."""
 
