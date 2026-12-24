@@ -104,6 +104,15 @@ async def test_a_character_voiced_in_chinese_is_not_asked_for_japanese(chats):
         VoiceProfileUpdate(voice_lang="en")
 
 
+@pytest.mark.parametrize(("said", "is_action"), [
+    ("（摸摸你的头）", True), ("(递给你一杯茶)喝点水", True), ("今天好累。\n（靠在你肩上）", True), ("*抱住你* 辛苦了", True),
+    ("我去了那家店（就是上次那家）", False), ("（1）先吃饭", False), ("(｡･ω･｡)", False), ("摸摸你的头", False),
+])
+async def test_the_character_is_told_what_is_an_action(chats, said, is_action):
+    await chats.add("now", "早", "早上好。")
+    assert ("【玩家的动作】" in await chats.system(said)) is is_action
+
+
 def test_ideas_openings_and_the_diary_know_it_too():
     role = "我是你的青梅竹马"
     for build in (

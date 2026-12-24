@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChoiceOverlay } from '../frontend/src/adv/choice_overlay.js';
 import { createReplyIdeas } from '../frontend/src/adv/reply_ideas.js';
+import { createPlayerActions } from '../frontend/src/adv/player_actions.js';
 import { createStageRedo } from '../frontend/src/adv/stage_redo.js';
 import { fakeDocument, microtasks } from './helpers/adv_dom.mjs';
 import { setupStage, wideGlyphs } from './helpers/stage.mjs';
@@ -233,6 +234,37 @@ test('想话题: one tap says a line, 换一批 asks for others, 自己写 and m
   ideas.ask(); await answer(['只有一句']);
   assert.deepEqual(notices, ['密钥无效。', '这次没想出合适的话，再点一次试试。']);
   assert.deepEqual([overlay.isWaiting(), overlay.element.hidden], [false, true]);
+});
+
+test('做个动作: a click on the character offers things to do, but not while clicking through lines or typing on a phone', async () => {
+  const doc = fakeDocument(), sent = [];
+  let time = 0, ready = true, where = 'face', draft = '';
+  const stage = doc.body.appendChild(doc.createElement('div'));
+  const overlay = createChoiceOverlay(stage, { onSelect: () => assert.fail('an action is no line') });
+  const inputElement = doc.body.appendChild(doc.createElement('textarea'));
+  const actions = createPlayerActions({ stage, overlay, hit: () => where, isReady: () => ready, send: text => sent.push(text), now: () => time,
+    input: { inputElement, get draft() { return draft; }, setDraft: text => { draft = text; } } });
+  const fire = (type, more) => stage.dispatchEvent({ type, target: stage, button: 0, clientX: 1, clientY: 1, preventDefault() {}, stopPropagation() {}, ...more });
+  const tap = (after = 1000, more) => { time += after; fire('pointerdown', more); fire('click', more); return overlay.isVisible(); };
+  const click = label => overlay.element.querySelectorAll('button').find(b => b.textContent.includes(label)).onclick({ stopPropagation() {} });
+
+  assert.equal(tap(), true); click('摸摸你的头');
+  where = 'body'; tap(); click('牵起你的手');
+  tap(); click('照我写的做');
+  assert.equal(overlay.isVisible(), true, 'nothing was written yet');
+  overlay.element.querySelector('textarea').value = '（把外套披在你肩上）'; click('照我写的做');
+  assert.deepEqual(sent, ['（摸摸你的头）', '（牵起你的手）', '（把外套披在你肩上）']);
+  draft = '冷不冷？'; tap(); click('轻轻抱住你');
+  assert.deepEqual([sent.length, draft], [3, '（轻轻抱住你）冷不冷？'], 'what was being written goes along');
+
+  ready = false; assert.equal(tap(), false);
+  ready = true; assert.equal(tap(300), false, 'one click too many after the last line');
+  where = null; assert.equal(tap(), false);
+  where = 'body'; inputElement.focus();
+  assert.equal(tap(1000, { pointerType: 'touch' }), false, 'only puts the keyboard away');
+  assert.equal(tap(1000, { pointerType: 'mouse' }), true);
+  overlay.clear(); actions.destroy();
+  assert.equal(tap(), false);
 });
 
 test('换个回答: as it comes, with a wish picked or written, and never for a reply that is no longer the last', async () => {

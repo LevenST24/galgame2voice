@@ -577,8 +577,21 @@ export function createSpriteView({
     animator.refreshAnimation();
   }
 
+  /** What of the character is at this point of the window. */
+  function hit(clientX, clientY) {
+    const shown = onStage && [...motionWrapper.children].find(el => el.classList.contains('is-visible'));
+    const units = Number(/^calc\((-?[\d.]+)/.exec(shown?.style.width || '')?.[1]);
+    if (!units) return null;
+    const origin = stagingWrapper.getBoundingClientRect();
+    const unit = shown.getBoundingClientRect().width / units;
+    const x = Math.abs((clientX - origin.left) / unit - stageBounds.centerX);
+    const y = (clientY - origin.top) / unit;
+    if (y >= stageBounds.headY && y <= stageBounds.faceBottom) return x <= 190 ? 'face' : null;
+    return y > stageBounds.faceBottom && x <= 230 ? 'body' : null;
+  }
+
   return {
-    setModel, apply, listen, clear, suspend, destroy, setStaging,
+    hit, setModel, apply, listen, clear, suspend, destroy, setStaging,
     startLipSync: animator.startLipSync,
     stopLipSync: animator.stopLipSync,
     setAnimationOptions,

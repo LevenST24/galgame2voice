@@ -428,3 +428,18 @@ test('the edges of a picture with its own background are softened, those of a cu
     ['far.png', { createElement: () => ({ getContext() { throw new Error('tainted'); } }) }], ['none.png', { createElement: () => ({}) }],
   ]) assert.deepEqual(edgeStyle({}, url, doc), { maskImage: '', maskComposite: '' }, url);
 });
+
+test('a point of the window is on the face, on the body or beside the character, wherever they stand', async () => {
+  const h = setup();
+  assert.equal(h.view.hit(500, 100), null, 'nobody is there yet');
+  await h.commit(layered('smile'));
+  const shown = h.shown(h.motion)[0];
+  const units = Number(/^calc\((-?[\d.]+)/.exec(shown.style.width)[1]);
+  // Half a pixel to a unit, and the character has walked 100 px to the right.
+  h.spriteLayer.children[0].getBoundingClientRect = () => ({ left: 100, top: 0 });
+  shown.getBoundingClientRect = () => ({ width: units / 2 });
+  const [centerX, headY, faceBottom] = [1100, 70, 430];
+  const at = (x, y) => h.view.hit(100 + (centerX + x) / 2, y / 2);
+  assert.deepEqual([at(0, headY + 10), at(150, faceBottom - 10), at(0, faceBottom + 50)], ['face', 'face', 'body']);
+  assert.deepEqual([at(0, headY - 20), at(220, headY + 10), at(-300, faceBottom + 50)], [null, null, null]);
+});
