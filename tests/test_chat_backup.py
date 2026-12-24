@@ -16,7 +16,7 @@ SETTINGS = {
     "advPlayerName": "P" + "👩🏽‍💻" * 39, "advPrimaryLanguage": "ja", "advSubtitleLanguage": "zh",
     "advWindowOpacity": 0,
     "advTextIntervalMs": 100, "advInterruptVoice": False, "advAutoBaseMs": 6000, "advAutoPerCharMs": 200,
-    "advAutoMode": "normal", "advReplyLength": "medium", "advNarration": True, "advIdleOpening": "5", "advOutfit": "uniform_2",
+    "advAutoMode": "normal", "advReplyLength": "medium", "advNarration": True, "advOfferIdeas": True, "advIdleOpening": "5", "advOutfit": "uniform_2",
     "advBlink": True, "advLipSync": True, "advBackground": "cafe/stella", "advBgTime": "evening", "temperature": 0.8,
 }
 

@@ -53,7 +53,7 @@ test('every setting is saved with the chat, volume and text size for this device
   t.after(() => { delete globalThis.localStorage; });
   const h = setup(t);
   const chosen = { advPlayerName: '爱丽丝', advPrimaryLanguage: 'ja', advSubtitleLanguage: 'zh', advWindowOpacity: 45,
-    advTextIntervalMs: 15, advAutoBaseMs: 3500, advAutoPerCharMs: 85, advAutoMode: 'normal', advReplyLength: 'long', advNarration: true,
+    advTextIntervalMs: 15, advAutoBaseMs: 3500, advAutoPerCharMs: 85, advAutoMode: 'normal', advReplyLength: 'long', advNarration: true, advOfferIdeas: true,
     advIdleOpening: '10', advOutfit: 'summer_uniform', advBlink: false, advLipSync: false, advInterruptVoice: false };
   const all = { ...chosen, voiceVolume: '140', textSize: '130' };
   const shown = () => Object.keys(all).map(name => h.controls[name].value);

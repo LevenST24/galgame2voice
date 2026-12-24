@@ -148,7 +148,7 @@ export function mountAdv(dom, deps) {
     begin: () => { if (canSendNow()) controller.send(SILENCE, null); },
   });
   const stageRedo = createStageRedo({ overlay: choiceOverlay, controller, getSession: deps.getSession, focusInput: () => textbox.inputElement?.focus(), showSession: async id => { await deps.onJumpSession?.(id); stage.stage.focus?.({ preventScroll: true }); } });
-  const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face') });
+  const replyIdeas = createReplyIdeas({ overlay: choiceOverlay, getSession: deps.getSession, onNotice: showToast, onAct: () => playerActions?.ask('face'), isFree: () => !demoMode && player.state === 'input' && !player.hidden && !historyPreviewPages && !stage.stage.classList.contains('is-home') && canSendNow() && !textbox.draft.trim() && !deps.isMicActive?.() });
   const sprite = createSpriteView({
     spriteLayer: stage.sprite, fxLayer: stage.fx, faceSlot: textbox.faceSlot,
     documentObj: doc, ImageClass: deps.ImageClass || globalThis.Image,
@@ -232,7 +232,7 @@ export function mountAdv(dom, deps) {
         return;
       }
       textbox.enterInput(options); sprite.suspend();
-      choiceOverlay.flush(!demoMode && !textbox.draft.trim());
+      choiceOverlay.flush(!demoMode && !textbox.draft.trim()); replyIdeas.offer();
     },
     logOnly(line) {
       textbox.logOnly(line);
@@ -1175,7 +1175,7 @@ export function mountAdv(dom, deps) {
         ++affectionRevision; affectionRequest?.abort(); affectionLevel = level;
       }
       if (!demoMode) stageNotice.enqueue(collectTurnStageNotices(event.meta));
-      if (!demoMode && !event.meta?.truncated) choiceOverlay.queue(event.meta?.choices);
+      if (!demoMode && !event.meta?.truncated && !choiceOverlay.queue(event.meta?.choices) && settings.advOfferIdeas) replyIdeas.prepare();
     } else {
       choiceOverlay.clear();
     }

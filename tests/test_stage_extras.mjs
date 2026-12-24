@@ -365,3 +365,14 @@ test('a stage photo is saved under the line said, shared on an iPhone, and a fai
   assert.deepEqual([saved, shared], [['菲莉 早上好？.png'], ['菲莉 早上好？.png']]);
   assert.deepEqual(toasts, ['这一幕已存成图片', '这一幕没有存成图片，请再试一次'], 'closing the share sheet is no failure');
 });
+
+test('每次给我选项 asks after each finished reply only when it is on and the reply brought no choices of its own', async t => {
+  const asked = [];
+  globals(t, { fetch: async url => { if (String(url).includes('/reply-ideas')) asked.push(url); return new Response('{"ideas":["好啊","不要"]}', { headers: { 'Content-Type': 'application/json' } }); } });
+  for (const [on, meta, requests] of [[false, {}, 0], [true, {}, 1], [true, { choices: ['去', '不去'] }, 0], [true, { truncated: true }, 0]]) {
+    asked.length = 0;
+    const h = setupStage(t, { settings: { advOfferIdeas: on } });
+    h.reply(1); h.done(meta); await microtasks();
+    assert.equal(asked.length, requests, JSON.stringify([on, meta]));
+  }
+});

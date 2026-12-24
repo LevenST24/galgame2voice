@@ -60,6 +60,7 @@
  * @property {number} advTextIntervalMs
  * @property {boolean} advInterruptVoice
  * @property {boolean} advNarration
+ * @property {boolean} advOfferIdeas
  * @property {number} advAutoBaseMs
  * @property {number} advAutoPerCharMs
  * @property {'normal' | 'voice-priority' | string} advAutoMode
@@ -182,7 +183,7 @@ const advRanges = { advWindowOpacity: 100, advTextIntervalMs: 100, advAutoBaseMs
  * @returns {boolean}
  */
 export function validAdvSetting(key, value) {
-  if (key === 'advInterruptVoice' || key === 'advNarration' || key === 'advBlink' || key === 'advLipSync') return typeof value === 'boolean';
+  if (key === 'advInterruptVoice' || key === 'advNarration' || key === 'advOfferIdeas' || key === 'advBlink' || key === 'advLipSync') return typeof value === 'boolean';
   if (advEnums[key]) return advEnums[key].includes(value);
   if (key in advRanges) return Number.isInteger(value) && value >= 0 && value <= advRanges[key];
   if (key === 'advPlayerName') {

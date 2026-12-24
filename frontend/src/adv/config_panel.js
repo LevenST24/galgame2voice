@@ -31,6 +31,7 @@ export const CONFIG_PANEL_FIELDS = [
   'advAutoMode',
   'advReplyLength',
   'advNarration',
+  'advOfferIdeas',
   'advIdleOpening',
   'advInterruptVoice',
   'advOutfit',
@@ -420,6 +421,11 @@ export function createConfigPanel(container, {
   const narrationSwitch = makeSwitch('cfg-advNarration');
   controls.advNarration = narrationSwitch;
   groupText.appendChild(makeRow('advNarration', '旁白', '台词之间偶尔插一行旁白，写角色的动作、神情和周围发生的事，只显示不配音。从下一条回复开始', narrationSwitch, { valSuffix: undefined }));
+
+  // advOfferIdeas
+  const offerIdeasSwitch = makeSwitch('cfg-advOfferIdeas');
+  controls.advOfferIdeas = offerIdeasSwitch;
+  groupText.appendChild(makeRow('advOfferIdeas', '每次给我选项', '每条回复后自动给出三句你可以说的话，点一句就发出，也可以照常自己打字。每条回复会多发一次请求', offerIdeasSwitch, { valSuffix: undefined }));
 
   // advIdleOpening
   const idleOpeningSelect = doc.createElement('select');
@@ -825,6 +831,7 @@ export function createConfigPanel(container, {
     controls.advReplyLength.value = String(values.advReplyLength);
     controls.advIdleOpening.value = String(values.advIdleOpening);
     setSwitch(controls.advNarration, values.advNarration);
+    setSwitch(controls.advOfferIdeas, values.advOfferIdeas);
     setSwitch(controls.advInterruptVoice, values.advInterruptVoice);
     setSwitch(controls.advBlink, values.advBlink);
     setSwitch(controls.advLipSync, values.advLipSync);

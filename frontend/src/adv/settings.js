@@ -14,6 +14,7 @@ const ADV_FIELDS = {
   advAutoMode: ['自动播放模式', ['voice-priority', 'normal']],
   advReplyLength: ['每次说多少', ['auto', 'short', 'medium', 'long']],
   advNarration: ['旁白', ['true', 'false']],
+  advOfferIdeas: ['每次给我选项', ['true', 'false']],
   advIdleOpening: ['安静久了主动开口', ['off', '2', '5', '10']],
   advOutfit: ['服装 ID（留空使用角色默认）'],
   advBlink: ['眨眼动画', ['true', 'false']],
