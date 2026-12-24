@@ -92,6 +92,15 @@ test('home names chats by character and title, leaving out placeholders and repe
   assert.deepEqual([quiet.text('.home-quote'), quiet.q('.home-recents').hidden], ['「从这一刻，开始你们的故事。」', true]);
 });
 
+test('读档 is offered once there is a save, and leaves home', async t => {
+  const none = await openHome(t, { actions: { countSaves: async () => 0 } });
+  assert.equal(none.q('.home-load'), null);
+  const opened = [];
+  const h = await openHome(t, { actions: { countSaves: async () => 2, openSaves: id => opened.push(id) } });
+  h.click('.home-load');
+  assert.deepEqual([opened, h.ui.isOpen], [['a'], false]);
+});
+
 test('times read as today, yesterday, weekday or date', () => {
   for (const [args, expected] of [[[2026, 9, 24, 2, 4], '今天 02:04'], [[2026, 9, 23, 22, 14], '昨天 22:14'],
     [[2026, 9, 18], '周日'], [[2026, 9, 17], '10月17日'], [[2025, 9, 3], '2025年10月3日'], [[NaN], '']]) {
