@@ -273,11 +273,10 @@ export function createStageMusic({
 }
 
 /**
- * The music part of the 「背景」 panel, made of the panel's own kinds of buttons.
+ * The rows of buttons the 「背景」 panel is made of.
  * @param {any} doc
- * @param {ReturnType<typeof createStageMusic>} music
  */
-export function createMusicSection(doc, music) {
+export function createPanelRows(doc) {
   /** @param {string} label */
   const section = label => {
     const element = doc.createElement('section');
@@ -293,27 +292,12 @@ export function createMusicSection(doc, music) {
     element.appendChild(row);
     return { element, row };
   };
-  const { element, row: list } = section('音乐');
-  const { element: scope, row: where } = section('这首音乐用在');
-  const { element: volume, row: tools } = section('音乐音量');
-  const note = doc.createElement('p');
-  note.className = 'adv-bg-hint';
-  note.setAttribute('role', 'status');
-  const input = doc.createElement('input');
-  input.type = 'file';
-  input.accept = 'audio/*,.mp3,.ogg,.opus,.m4a,.flac,.wav';
-  input.multiple = true;
-  input.hidden = true;
-  element.appendChild(input);
-
-  let busy = false;
   /** @param {string} label @param {() => void} run @param {boolean} [on] whether it is the chosen one of its row */
   function button(label, run, on) {
     const node = doc.createElement('button');
     node.type = 'button';
     node.className = 'adv-bg-time';
     node.textContent = label;
-    node.disabled = busy;
     if (on !== undefined) {
       node.setAttribute('aria-pressed', String(on));
       node.classList.toggle('is-selected', on);
@@ -328,6 +312,33 @@ export function createMusicSection(doc, music) {
     node.replaceChildren(...buttons);
     if (at >= 0) node.children[Math.min(at, node.children.length - 1)]?.focus?.();
   }
+
+  return { section, button, fill };
+}
+
+/**
+ * The music part of the 「背景」 panel, made of the panel's own kinds of buttons.
+ * @param {any} doc
+ * @param {ReturnType<typeof createStageMusic>} music
+ */
+export function createMusicSection(doc, music) {
+  const { section, button: plainButton, fill } = createPanelRows(doc);
+  const { element, row: list } = section('音乐');
+  const { element: scope, row: where } = section('这首音乐用在');
+  const { element: volume, row: tools } = section('音乐音量');
+  const note = doc.createElement('p');
+  note.className = 'adv-bg-hint';
+  note.setAttribute('role', 'status');
+  const input = doc.createElement('input');
+  input.type = 'file';
+  input.accept = 'audio/*,.mp3,.ogg,.opus,.m4a,.flac,.wav';
+  input.multiple = true;
+  input.hidden = true;
+  element.appendChild(input);
+
+  let busy = false;
+  /** @type {typeof plainButton} */
+  const button = (label, run, on) => Object.assign(plainButton(label, run, on), { disabled: busy });
 
   function render(message = '') {
     const { tracks, choice, level } = music;
