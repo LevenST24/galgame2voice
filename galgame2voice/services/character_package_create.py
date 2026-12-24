@@ -51,10 +51,10 @@ MAX_CREATE_REQUEST_BYTES = 128 * 1024 * 1024  # 128 MiB
 MAX_PORTRAIT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_AUDIO_FILE_BYTES = 32 * 1024 * 1024  # 32 MiB
 MAX_EMOTIONS = 50
-# 7 text fields (name, character_id, work, description, system_prompt,
-# default_emotion, emotions) + 1 default portrait + up to 2 files per emotion
+# 8 text fields (name, character_id, work, description, system_prompt,
+# default_emotion, emotions, text_only) + 1 default portrait + up to 2 files per emotion
 # (reference audio + optional emotion portrait).
-MAX_CREATE_MULTIPART_PARTS = 7 + 1 + 2 * MAX_EMOTIONS  # 108
+MAX_CREATE_MULTIPART_PARTS = 8 + 1 + 2 * MAX_EMOTIONS  # 109
 MAX_SYSTEM_PROMPT_CHARS = 20_000
 MAX_DESCRIPTION_CHARS = 2_000
 
@@ -144,7 +144,8 @@ def _check_builtin_conflict(char_id: str, name: str) -> JSONResponse | None:
     return None
 
 
-def _parse_emotions_field(raw_json: str) -> list[dict[str, str]]:
+def _parse_emotions_field(raw_json: str, *, text_only: bool = False) -> list[dict[str, str]]:
+    """The emotions of a character; one that only writes needs no reference text for them."""
     if not raw_json or not raw_json.strip():
         raise HTTPException(422, "请至少添加一个情绪及其参考音频")
     try:
@@ -174,7 +175,7 @@ def _parse_emotions_field(raw_json: str) -> list[dict[str, str]]:
         seen_keys.add(emo_key)
 
         ref_text = str(item.get("text") or "").strip()
-        if not ref_text:
+        if not ref_text and not text_only:
             raise HTTPException(422, f"情绪「{emo_name}」的参考文本不能为空")
         if len(ref_text) > 500:
             raise HTTPException(422, f"情绪「{emo_name}」的参考文本不能超过 500 个字符")
@@ -209,6 +210,7 @@ def _assemble_package(
     system_prompt: str,
     default_emotion: str,
     emotion_rows: list[dict[str, str]],
+    text_only: bool = False,
 ) -> None:
     refs_dir = pkg_dir / "refs"
     costume_dir = pkg_dir / "portrait" / "default"
@@ -238,31 +240,32 @@ def _assemble_package(
 
     for idx, row in enumerate(emotion_rows):
         emo_name = row["name"]
-        audio_part = _find_emotion_audio(payload, idx, emo_name)
-        if audio_part is None or audio_part.size_bytes <= 0:
-            raise HTTPException(422, f"情绪「{emo_name}」缺少参考音频文件")
-        if audio_part.size_bytes > MAX_AUDIO_FILE_BYTES:
-            limit_mb = MAX_AUDIO_FILE_BYTES // (1024 * 1024)
-            raise HTTPException(422, f"情绪「{emo_name}」的参考音频太大（超过 {limit_mb} MiB 上限）")
+        if not text_only:
+            audio_part = _find_emotion_audio(payload, idx, emo_name)
+            if audio_part is None or audio_part.size_bytes <= 0:
+                raise HTTPException(422, f"情绪「{emo_name}」缺少参考音频文件")
+            if audio_part.size_bytes > MAX_AUDIO_FILE_BYTES:
+                limit_mb = MAX_AUDIO_FILE_BYTES // (1024 * 1024)
+                raise HTTPException(422, f"情绪「{emo_name}」的参考音频太大（超过 {limit_mb} MiB 上限）")
 
-        audio_ext = Path(audio_part.filename).suffix.lower() if audio_part.filename else ".wav"
-        if audio_ext not in _ALLOWED_AUDIO_EXTS:
-            raise HTTPException(
-                422,
-                f"情绪「{emo_name}」的音频格式不支持（{audio_ext}），请使用 wav / ogg / mp3 / flac 等常见格式",
-            )
-        audio_slug = _slugify_asset_name(emo_name, "emo", idx, used_audio_slugs)
-        audio_rel = f"refs/{audio_slug}{audio_ext}"
-        shutil.copyfile(audio_part.path, pkg_dir / audio_rel)
+            audio_ext = Path(audio_part.filename).suffix.lower() if audio_part.filename else ".wav"
+            if audio_ext not in _ALLOWED_AUDIO_EXTS:
+                raise HTTPException(
+                    422,
+                    f"情绪「{emo_name}」的音频格式不支持（{audio_ext}），请使用 wav / ogg / mp3 / flac 等常见格式",
+                )
+            audio_slug = _slugify_asset_name(emo_name, "emo", idx, used_audio_slugs)
+            audio_rel = f"refs/{audio_slug}{audio_ext}"
+            shutil.copyfile(audio_part.path, pkg_dir / audio_rel)
 
-        emo_entry: dict[str, Any] = {
-            "audio": audio_rel,
-            "text": row["text"],
-            "lang": row["lang"],
-        }
-        if row["description"]:
-            emo_entry["description"] = row["description"]
-        emotions_manifest[emo_name] = emo_entry
+            emo_entry: dict[str, Any] = {
+                "audio": audio_rel,
+                "text": row["text"],
+                "lang": row["lang"],
+            }
+            if row["description"]:
+                emo_entry["description"] = row["description"]
+            emotions_manifest[emo_name] = emo_entry
 
         emo_portrait = _find_emotion_portrait(payload, idx, emo_name)
         if emo_portrait is not None:
@@ -314,6 +317,8 @@ def _assemble_package(
             "default_face": "default",
         },
     }
+    if text_only:
+        manifest["text_only"] = True
     if work:
         manifest["work"] = work
     (pkg_dir / "manifest.json").write_text(
@@ -361,7 +366,8 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
         if len(system_prompt) > MAX_SYSTEM_PROMPT_CHARS:
             raise HTTPException(422, f"人设文字不能超过 {MAX_SYSTEM_PROMPT_CHARS} 个字符")
 
-        emotion_rows = _parse_emotions_field(payload.fields.get("emotions", ""))
+        text_only = payload.fields.get("text_only", "") == "1"
+        emotion_rows = _parse_emotions_field(payload.fields.get("emotions", ""), text_only=text_only)
         emo_map = {row["name"]: row for row in emotion_rows}
         raw_default = payload.fields.get("default_emotion", "").strip()
         if not raw_default:
@@ -389,6 +395,7 @@ async def create_character_package(request: Request) -> dict[str, Any] | JSONRes
             system_prompt=system_prompt,
             default_emotion=matched_default,
             emotion_rows=emotion_rows,
+            text_only=text_only,
         )
 
         import_result = await import_character_archive_file(

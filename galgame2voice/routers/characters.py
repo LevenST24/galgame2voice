@@ -19,6 +19,7 @@ from galgame2voice.database import crud
 from galgame2voice.database.models import CharacterAffectionUpdate
 from galgame2voice.database.session import get_database_path, get_db
 from galgame2voice.routers.common import validate_user_id
+from galgame2voice.routers.persona_writer import router as persona_writer_router
 from galgame2voice.routers.story_preview import router as story_preview_router
 from galgame2voice.routers.voice_audition import router as voice_audition_router
 from galgame2voice.security.media_urls import (
@@ -92,6 +93,7 @@ from galgame2voice.utils.logger import sanitize_error_detail
 logger = logging.getLogger("galgame2voice.routers.characters")
 
 router = APIRouter(prefix="/api/characters", tags=["characters"])
+router.include_router(persona_writer_router)
 router.include_router(story_preview_router)
 router.include_router(voice_audition_router)
 media_router = APIRouter(prefix="/api/media", tags=["media"])

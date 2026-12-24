@@ -283,6 +283,22 @@ test('新建角色 checks every step, sends all files and starts using the new c
   assert.equal(h.toast().msg, '已创建并切换到新角色「星野凛」');
   await go('再建一个');
   assert.deepEqual([step(), input('field', 'name').value], ['1', '']);
+
+  // Without a voice only the pictures are asked for.
+  h.routes[CREATE] = () => ({ character_id: 9, name: '小夜', check: { issues: [] } });
+  fill({ name: '小夜', systemPrompt: '你是小夜。' });
+  await go('下一步');
+  await choose(input('field', 'portraitDefault'), png('hero.png'));
+  await go('下一步');
+  tick(input('field', 'textOnly'));
+  assert.equal(input('audio', 0), undefined);
+  await choose(input('portrait-emo', 0), png('smile.png'));
+  await go('下一步');
+  shows(root, '角色名：小夜 只用文字聊天，没有声音 含独立立绘');
+  await go('生成角色包');
+  const silent = Object.fromEntries(h.sent(CREATE).at(-1));
+  assert.deepEqual([silent.text_only, silent.portrait_emotion_0.name, silent.emotion_audio_0], ['1', 'smile.png', undefined]);
+  assert.match(textOf(root), /现在就可以用文字聊天/);
 });
 
 test('own readings save once both sides are filled, show the spoken kana and keep refused input', async (t) => {

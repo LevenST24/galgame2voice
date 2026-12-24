@@ -114,6 +114,23 @@ async def _profile(cid: int):
         return await crud.get_voice_profile(conn, cid)
 
 
+async def test_a_character_made_without_audio_has_faces_can_be_shared_and_gets_a_voice_later(env):  # noqa: F811
+    form = _form(character_id="rin", text_only="1", emotions=[{"name": "gentle"}, {"name": "开心"}])
+    made = await env.client.post("/api/characters/create", data=form,
+                                 files=_uploads(emotion_audio_0=None, emotion_audio_1=None))
+    assert made.status_code == 200 and made.json()["check"]["errors"] == 0, made.text
+    pack, cid = env.chars / "rin", made.json()["character_id"]
+    assert _manifest_of(pack)["emotions"] == {}
+    assert "开心" in json.loads((pack / "portrait" / "expressions.json").read_text("utf-8"))["expression_sets"]
+    exported = await env.client.get(f"/api/characters/{cid}/export")
+    assert (await env.install(exported.content, "rin.zip", overwrite=True))["profile_id"] == cid
+    listed = (await env.client.get("/api/characters")).json()["characters"]
+    assert next(c for c in listed if c["id"] == cid)["text_only"] is True
+    assert (await _put(env, cid, "gentle", "こんにちは。", GENTLE)).status_code == 200
+    voice = await _profile(cid)
+    assert voice.ref_audio_path and voice.prompt_text == "こんにちは。", "the new clip is what the character speaks with"
+
+
 async def test_an_emotion_clip_is_added_replaced_corrected_and_repaired(env):  # noqa: F811
     pack = write_pack(env.chars, "ruri", "琉璃", manifest={"custom_note": "保留", "default_emotion": "gentle"})
     cid = await _rescan_and_get_id(env.client, "琉璃")

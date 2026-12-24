@@ -295,7 +295,7 @@ def _check_emotions(raw_manifest: dict[str, Any], pack_root: Path | None, rel: s
     empty_text_emotions: set[str] = set()
     raw_emotions = raw_manifest.get("emotions")
     if not isinstance(raw_emotions, dict) or not raw_emotions:
-        if pack_root is not None and include_assets:
+        if pack_root is not None and include_assets and raw_manifest.get("text_only") is not True:
             _add(issues, "error", "no_emotions", f"{no_emotions_error()}，请在 manifest.json 中至少配置一个情绪及其参考音频。", rel)
         return empty_text_emotions
 

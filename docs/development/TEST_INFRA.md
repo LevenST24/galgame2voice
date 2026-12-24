@@ -17,13 +17,13 @@ preferably as a row or an assertion there, not in a new file.
 | Model providers | `test_llm_*.py` |
 | Speech and audio files | `test_tts_*.py`, `test_audio_*.py`, `test_voice_audio_identity.py`, `test_line_audio_regeneration.py` |
 | Voices and engine | `test_voice_switching.py`, `test_voice_line_synthesis.py`, `test_voice_management_api.py`, `test_engine_*.py`, `test_sovits_endpoint.py` |
-| Characters, packs, portraits | `test_character_*.py`, `test_portrait_*.py`, `test_backgrounds.py`, `test_package_redeem.py` |
+| Characters, packs, portraits | `test_character_*.py`, `test_portrait_*.py`, `test_backgrounds.py`, `test_package_redeem.py`, `test_persona_writer.py` |
 | Launcher, release, status page | `test_launcher_startup.py`, `test_desktop_app.py`, `test_release_packages.py`, `test_diagnostics_and_updates.py` |
 | Real browser (CI only) | `test_*_browser.py`, `test_smoke_windows_*.py` |
 | Page: conversation and history | `test_conversation.mjs`, `test_stream_progress.mjs`, `test_session_*.mjs`, `test_line_audio_recovery.mjs` |
 | Page: stage, LOG, home | `test_stage_*.mjs`, `test_adv_*.mjs`, `test_line_player.mjs`, `test_app_*.mjs`, `test_home_screen.mjs` |
 | Page: pictures, sound, microphone | `test_sprite_*.mjs`, `test_line_voice_playback.mjs`, `test_microphone_and_recordings.mjs` |
-| Page: settings, characters | `test_settings_*.mjs`, `test_session_panel*.mjs`, `test_behavior_editor.mjs`, `test_character_import_flow.mjs` |
+| Page: settings, characters | `test_settings_*.mjs`, `test_session_panel*.mjs`, `test_behavior_editor.mjs`, `test_character_import_flow.mjs`, `test_persona_writer.mjs` |
 
 Committed voice cache/transaction ownership and the isolated regression cases are
 documented in [VOICE_CONTEXTS.md](VOICE_CONTEXTS.md).

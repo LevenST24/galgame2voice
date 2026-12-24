@@ -298,7 +298,9 @@ class CharacterManager:
 
         # Validate emotions and reference audio files
         if not manifest.emotions:
-            errors.append(no_emotions_error())
+            # Only a package that says so goes without clips; in any other they were lost.
+            if not manifest.text_only:
+                errors.append(no_emotions_error())
         else:
             from galgame2voice.utils.path_guard import contains_traversal_payload
 

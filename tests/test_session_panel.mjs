@@ -500,7 +500,13 @@ test('语音权重: only a file of its own is guessed, a picked pair is checked,
   assert.deepEqual(shown(), [true, 'characters/alice/gone.ckpt', v1, true], 'a file in use that was not found stays');
   enter(select('gpt'), own);
   await click(store);
-  assert.deepEqual([h.sent('PUT /api/voice/profiles/6'), h.toast().msg], [[{ gpt_weights_path: own }], '「小灯」的语音权重已保存']);
+  assert.deepEqual(h.sent('PUT /api/voice/profiles/6'), [{ gpt_weights_path: own }]);
+  assert.match(h.toast().msg, /「小灯」的语音权重已保存，还差参考音频：点「试听台」/, 'made without a voice');
+  h.voices[2].ref_audio_path = 'a.wav';
+  await h.voice.fetchVoiceProfiles({ silent: true });
+  enter(select('gpt'), other);
+  await click(store);
+  assert.equal(h.toast().msg, '「小灯」的语音权重已保存');
   for (const id of [5, '__custom__', '']) {
     await h.pick(id);
     assert.deepEqual([textOf(root), textOf(h.dom.sVoiceLightPackNote)], ['', '']);
