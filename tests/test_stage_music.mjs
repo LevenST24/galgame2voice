@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ALL_TRACKS, MUSIC_STORAGE_KEY, createMusicSection, createStageMusic,
 } from '../frontend/src/adv/stage_music.js';
+import { AMBIENCE_STORAGE_KEY, createAmbienceSection, createStageAmbience, renderSound, soundOf, SOUNDS } from '../frontend/src/adv/stage_ambience.js';
 import { Element, fakeDocument } from './helpers/adv_dom.mjs';
 
 function setup({ names = ['a.mp3', 'b.mp3'], saved = null, refuse = false, openTrack = undefined } = {}) {
@@ -156,4 +157,71 @@ test('the 音乐 part of the 背景 panel does what is tapped and shows what is 
   const input = Object.assign(all('input')[0], { files: [{ name: '夜.mp3' }] });
   input.onchange(); await settled();
   assert.equal(chosen(), '夜.mp3 所有地方 响');
+});
+
+test('环境音: a place gets the sound its name tells of, insects only at night', () => {
+  const at = (name, time = 'day', id = 'work/bg_1') => soundOf({ id, name }, time);
+  assert.deepEqual([at('海边黄昏'), at('雨天的海边'), at('学校天台'), at('教室'), at('公园'), at('公园', 'night'), at('bg_1', 'day', 'work/beach_noon')],
+    ['waves', 'rain', 'wind', '', '', 'insects', 'waves']);
+  assert.equal(soundOf(null, 'night'), '');
+  assert.equal(at('教室', 'day', 'sea_story/classroom'), '', 'the name of the work is no place');
+});
+
+test('环境音: every sound is as loud as planned and its end runs into its beginning', async () => {
+  for (const [sound] of SOUNDS) {
+    const { channels } = await renderSound(sound, 2);
+    for (const channel of channels) {
+      assert.ok(channel.every(value => Math.abs(value) <= 0.951), sound);
+      const power = Math.sqrt(channel.reduce((sum, value) => sum + value * value, 0) / channel.length);
+      assert.ok(power > 0.02 && power < 0.12, `${sound} ${power}`);
+      let step = 0;
+      for (let i = 1; i < channel.length; i += 1) step = Math.max(step, Math.abs(channel[i] - channel[i - 1]));
+      assert.ok(Math.abs(channel[0] - channel.at(-1)) <= step, `${sound} would click`);
+    }
+  }
+});
+
+test('环境音 follows the story, is quieter under a voice, silent for the microphone and stops at home', async () => {
+  const doc = Object.assign(fakeDocument(), { visibilityState: 'visible' });
+  const world = { home: false, listening: false, place: { id: 'w/a', name: '沙滩' }, saved: null, rendered: [], contexts: 0, tick: null };
+  const voice = { isPlaying: false };
+  let gain = null, source = null;
+  const ctx = { state: 'suspended', currentTime: 0, destination: {},
+    async resume() { this.state = 'running'; }, async suspend() { this.state = 'suspended'; }, async close() { this.state = 'closed'; },
+    createBuffer: () => ({ copyToChannel() {} }),
+    createBufferSource: () => (source = { stopped: false, connect() {}, start() {}, stop() { this.stopped = true; } }),
+    createGain: () => (gain = { connect() {}, gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime(to) { this.value = to; } } }) };
+  const ambience = createStageAmbience({
+    doc, voice, listening: () => world.listening, atHome: () => world.home, getPlace: () => world.place, getTime: () => 'day',
+    createContext: () => { world.contexts += 1; return ctx; },
+    storage: { getItem: () => world.saved, setItem: (key, value) => { assert.equal(key, AMBIENCE_STORAGE_KEY); world.saved = value; } },
+    every: run => { world.tick = run; return () => { world.tick = null; }; },
+    render: async sound => { world.rendered.push(sound); return { rate: 8, channels: [new Float32Array(8), new Float32Array(8)] }; },
+  });
+  assert.deepEqual([world.tick, world.contexts], [null, 0], 'nothing runs until a sound is chosen');
+  const section = createAmbienceSection(doc, ambience);
+  const [row, levels] = section.elements;
+  section.refresh();
+  assert.equal(levels.hidden, true);
+  const click = (element, label) => element.querySelectorAll('button').find(node => node.textContent === label).onclick();
+  click(row, '跟着场景'); await settled();
+  assert.deepEqual([world.rendered, ctx.state, source.loop, gain.gain.value], [['waves'], 'running', true, 0.5]);
+  assert.match(row.querySelector('.adv-bg-hint').textContent, /海浪/);
+  voice.isPlaying = true; world.tick();
+  assert.ok(gain.gain.value < 0.3);
+  world.listening = true; world.tick();
+  assert.equal(gain.gain.value, 0);
+  world.listening = voice.isPlaying = false; click(levels, '响');
+  assert.equal(gain.gain.value, 1);
+
+  const waves = source;
+  world.place = { id: 'w/b', name: '教室' }; world.tick();
+  assert.deepEqual([waves.stopped, source === waves], [true, true], 'an indoor place is quiet');
+  world.place = { id: 'w/a', name: '沙滩' }; world.tick();
+  assert.deepEqual([world.rendered.length, source === waves], [1, false], 'made only once');
+  world.home = true; world.tick();
+  assert.equal(ctx.state, 'suspended');
+  world.home = false; click(row, '不放');
+  assert.deepEqual([source.stopped, world.tick, JSON.parse(world.saved)], [true, null, { sound: '', level: 'high' }]);
+  ambience.destroy();
 });

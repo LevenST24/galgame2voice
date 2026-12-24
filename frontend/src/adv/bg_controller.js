@@ -8,6 +8,7 @@ import {
   normalizeBackgroundSelection,
   resolveSceneBackgroundKey,
   selectionUrl,
+  timeOfDay,
 } from './background.js';
 import { createBgPanel } from './bg_panel.js';
 import {
@@ -15,6 +16,7 @@ import {
   BUILTIN_SHIORI_WORK,
   BUILTIN_SHIORI_WORK_ENTRY,
 } from './shiori_chat.js';
+import { createStageAmbience } from './stage_ambience.js';
 import { createStageMusic } from './stage_music.js';
 import { createTravelCurtain } from './transitions.js';
 import { requestJson } from '../request.js';
@@ -212,17 +214,20 @@ export function createBackgroundController({
     syncBackground({ travel: !skipping });
   }
 
-  const music = demoMode ? null : createStageMusic({
-    doc,
-    atHome: () => Boolean(layer?.closest?.('.is-home')),
-    getPlace: () => {
-      const id = appliedBackground?.id;
-      const place = id && effectiveLists().list.find((item) => item?.key === id);
-      return place ? { id, name: place.name || id } : null;
-    },
+  const atHome = () => Boolean(layer?.closest?.('.is-home'));
+  const getPlace = () => {
+    const id = appliedBackground?.id;
+    const place = id && effectiveLists().list.find((item) => item?.key === id);
+    return place ? { id, name: place.name || id } : null;
+  };
+  const music = demoMode ? null : createStageMusic({ doc, atHome, getPlace });
+  const ambience = demoMode ? null : createStageAmbience({
+    doc, atHome, getPlace,
+    getTime: () => { const { time } = storedBackground(); return time === 'auto' ? timeOfDay(new Date()) : time; },
   });
   const panel = createBgPanel(overlay, {
     music,
+    ambience,
     getList: () => effectiveLists().list,
     getWorks: () => effectiveLists().workList,
     getWork: () => getCharacter?.()?.work || null,
@@ -364,6 +369,7 @@ export function createBackgroundController({
     doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
     panel.destroy();
     music?.destroy();
+    ambience?.destroy();
     view.destroy();
     curtain.destroy();
   }

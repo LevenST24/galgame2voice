@@ -8,6 +8,7 @@
  * carries aria-pressed="true".
  */
 
+import { createAmbienceSection } from './stage_ambience.js';
 import { createMusicSection } from './stage_music.js';
 import { BG_AUTO, BG_NONE, effectiveBackgroundKey, normalizeBackgroundSelection, resolveVariant, timeOfDay } from './background.js';
 
@@ -29,6 +30,7 @@ const AUTO_NAME = '自动（跟随剧情）';
  * @param {() => void} [options.onOpen]
  * @param {() => void} [options.onClose]
  * @param {ReturnType<typeof import('./stage_music.js').createStageMusic> | null} [options.music]
+ * @param {ReturnType<typeof import('./stage_ambience.js').createStageAmbience> | null} [options.ambience]
  * @param {() => Date} [options.now]
  * @param {Document} [options.documentObj]
  */
@@ -42,6 +44,7 @@ export function createBgPanel(container, {
   onOpen,
   onClose,
   music = null,
+  ambience = null,
   now = () => new Date(),
   documentObj,
 } = {}) {
@@ -87,7 +90,7 @@ export function createBgPanel(container, {
   title.textContent = '背景';
   const subtitle = doc.createElement('span');
   subtitle.className = 'adv-bg-subtitle';
-  subtitle.textContent = music ? '舞台背景、时间与音乐' : '舞台背景与时间';
+  subtitle.textContent = music ? '舞台背景、时间与声音' : '舞台背景与时间';
   titleGroup.appendChild(title);
   titleGroup.appendChild(subtitle);
 
@@ -119,7 +122,8 @@ export function createBgPanel(container, {
   timeSection.appendChild(timeRow);
   body.appendChild(timeSection);
   const musicSection = music && createMusicSection(doc, music);
-  for (const element of musicSection?.elements || []) body.appendChild(element);
+  const ambienceSection = ambience && createAmbienceSection(doc, ambience);
+  for (const element of [...(musicSection?.elements || []), ...(ambienceSection?.elements || [])]) body.appendChild(element);
 
   const timeButtons = TIMES.map(([value, label]) => {
     const button = doc.createElement('button');
@@ -325,6 +329,7 @@ export function createBgPanel(container, {
     onPreview?.(selection);
     refresh();
     musicSection?.refresh();
+    ambienceSection?.refresh();
   }
 
   listen(dialog, 'keydown', event => {
@@ -367,6 +372,7 @@ export function createBgPanel(container, {
     buildTiles();
     refresh();
     musicSection?.open();
+    ambienceSection?.refresh();
     overlay.hidden = false;
     overlay.removeAttribute('hidden');
     onOpen?.();
