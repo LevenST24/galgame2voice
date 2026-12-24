@@ -4,6 +4,7 @@ import asyncio
 import builtins
 from contextlib import aclosing
 from pathlib import Path
+import time
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
@@ -47,6 +48,19 @@ async def test_a_repeated_line_is_played_from_the_saved_file(tts, monkeypatch, m
     assert (stats["total_hits"], stats["total_misses"]) == (8, 1)
     async with get_db(tts.db) as conn:
         assert (await crud.get_tts_cache_entry(conn, key)).hit_count == 8
+
+
+@pytest.mark.serial
+@pytest.mark.wall_clock
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_repeated_line_is_ready_at_once(tts, mode):
+    await speak(tts.service, mode)
+    waits = []
+    for _ in range(5):
+        started = time.perf_counter()
+        await speak(tts.service, mode)
+        waits.append(time.perf_counter() - started)
+    assert min(waits) < 0.05 and len(tts.engine.calls) == 1
 
 
 @pytest.mark.parametrize("mode", MODES)

@@ -313,8 +313,9 @@ inert and the benchmark runs normally.
 
 The coverage guard checks whether `cov_source` is non-empty and `--no-cov` is
 absent. pytest-cov may return an empty list when no coverage was requested;
-checking only for `None` incorrectly skips every timing case. No test carries
-`wall_clock` or `serial` at the moment; both markers stay for ones that need them.
+checking only for `None` incorrectly skips every timing case. One test carries
+`wall_clock` and `serial`: `test_a_repeated_line_is_ready_at_once`. Keep at least
+one `serial` test: the Windows 3.10 job fails when `-m serial` finds none.
 
 ### Unit tests must not reach the real ffmpeg
 
