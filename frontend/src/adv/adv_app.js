@@ -723,7 +723,7 @@ export function mountAdv(dom, deps) {
         if (deps.onOpenReadingSettings) deps.onOpenReadingSettings();
         else configPanel.open();
         break;
-      case 'home': choiceOverlay.clear(); if (!demoMode) deps.onHome?.(); break;
+      case 'home': replyIdeas.putAway(); if (!demoMode) deps.onHome?.(); break;
       case 'demo_replay': demoMode?.onReplay?.(); break;
       case 'demo_exit': demoMode?.onExit?.(); break;
       case 'model_status': if (!demoMode) deps.onModelSettings?.(); break;
@@ -954,7 +954,7 @@ export function mountAdv(dom, deps) {
       if (configPanel?.isOpen) configPanel.close({ revert: true });
       bgController?.closeBgPanel();
       closeDrawer(); closeLog(); resetInput(); turnId = null; currentLine = null; failedUser = null;
-      stageNotice.clear(); choiceOverlay.clear();
+      stageNotice.clear(); replyIdeas.putAway();
       textbox.clearAnnouncement();
       textbox.setDraft(drafts.get(session?.id) || ''); textbox.clearPicture();
     }
@@ -1042,7 +1042,7 @@ export function mountAdv(dom, deps) {
     if (drawer || backlog) player.suspend('overlay');
     if (externalOverlay || configPanel?.isOpen) player.suspend('dialog');
     if (bgController?.isOpen) player.suspend('background');
-    syncControls();
+    syncControls(); replyIdeas.offer();
   }
   let historyPreviewPages = null, historyPreviewIndex = 0;
   function resetInput() {
@@ -1309,7 +1309,7 @@ export function mountAdv(dom, deps) {
       bgController?.resetSceneState();
       temporarySkip = false;
       resetInput(); ++replayToken; turnId = null; currentLine = null; failedUser = null;
-      stageNotice.clear(); choiceOverlay.clear();
+      stageNotice.clear(); replyIdeas.putAway();
       syncUnansweredQuestion();
       sprite.suspend(); syncControls();
     },

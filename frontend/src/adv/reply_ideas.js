@@ -28,6 +28,8 @@ export function createReplyIdeas({ overlay, getSession, onNotice, onAct, isFree 
   let latest = 0;
   /** @type {{ reply: string, ideas: string[] | null, work: Promise<void> } | null} thought of ahead, not shown yet */
   let ahead = null;
+  /** The set on show, for as long as it is. @type {{ reply: string, ideas: string[] | null, work: Promise<void> } | null} */
+  let onShow = null;
 
   const lastReply = (/** @type {any} */ session) => {
     const last = session?.messages?.at(-1);
@@ -52,14 +54,23 @@ export function createReplyIdeas({ overlay, getSession, onNotice, onAct, isFree 
     const tools = [{ label: '换一批', run: ask }, { label: '自己写', run: () => overlay.clear() }, ...(onAct ? [{ label: '做个动作', run: onAct }] : [])];
     if (!overlay.show(ideas, tools)) return false;
     offered = [...offered, ...overlay.choices].slice(-MAX_AVOIDED);
+    onShow = { reply: lastReply(getSession()), ideas: overlay.choices, work: Promise.resolve() };
     return true;
   }
 
   /** What was thought of ahead for the reply on stage. It is handed out once. */
   function takeAhead(/** @type {any} */ session) {
-    const taken = ahead?.reply === lastReply(session) ? ahead : null;
+    if (ahead?.reply !== lastReply(session)) return null;
+    const taken = ahead;
     ahead = null;
     return taken;
+  }
+
+  /** Clears the stage for the home page or another chat; a set on show is offered again on coming back. */
+  function putAway() {
+    if (onShow && overlay.isVisible() && String(overlay.choices) === String(onShow.ideas)) ahead = onShow;
+    onShow = null;
+    overlay.clear();
   }
 
   async function ask() {
@@ -99,5 +110,5 @@ export function createReplyIdeas({ overlay, getSession, onNotice, onAct, isFree 
     if (taken) show(taken.ideas);
   }
 
-  return { ask, prepare, offer };
+  return { ask, prepare, offer, putAway };
 }

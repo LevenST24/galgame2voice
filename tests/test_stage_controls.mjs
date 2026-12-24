@@ -252,9 +252,18 @@ test('每次给我选项: thought of while the player reads, shown once at the p
   assert.equal(overlay.isVisible(), false, 'put away once, they stay away');
 
   ideas.prepare(); await answer(['丙', '丁']);
+  ideas.putAway(); ideas.putAway();
+  session.id = 'b'; ideas.offer();
+  assert.equal(overlay.isVisible(), false, 'they belong to the other chat');
+  session.id = 'a'; ideas.offer();
+  assert.deepEqual([overlay.choices, requests.length], [['丙', '丁'], 2], 'back from the home page');
+  overlay.clear(); ideas.putAway(); ideas.offer();
+  assert.equal(overlay.isVisible(), false, 'the player had turned them down');
+
+  ideas.prepare(); await answer(['丙', '丁']);
   assert.deepEqual(overlay.choices, ['丙', '丁'], 'late ones appear on their own');
   overlay.clear(); ideas.prepare(); ideas.ask();
-  assert.deepEqual([requests.length, overlay.isWaiting()], [3, true], 'the button waits for the request already made');
+  assert.deepEqual([requests.length, overlay.isWaiting()], [4, true], 'the button waits for the request already made');
   await answer(['戊', '己']);
   assert.deepEqual(overlay.choices, ['戊', '己']);
 
@@ -263,7 +272,7 @@ test('每次给我选项: thought of while the player reads, shown once at the p
   ideas.prepare(); requests.at(-1).reject(new Error('余额不足')); await microtasks();
   assert.deepEqual([notices, overlay.element.hidden], [[], true]);
   ideas.ask();
-  assert.equal(requests.length, 6, 'the button asks again');
+  assert.equal(requests.length, 7, 'the button asks again');
 });
 
 test('做个动作: a click on the character offers things to do, but not while clicking through lines or typing on a phone', async () => {
