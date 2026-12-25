@@ -70,8 +70,8 @@
 
 .adv-bg-dialog {
   position: relative;
-  width: calc(1520 * var(--u));
-  max-height: calc(920 * var(--u));
+  width: min(calc(1520 * var(--u)), 100% - 24px);
+  max-height: max(calc(920 * var(--u)), 84%);
   gap: 18px;
   padding: 24px;
   border-radius: 18px;
@@ -85,7 +85,7 @@
 .adv-bg-header {
   gap: calc(16 * var(--u));
   padding-bottom: 14px;
-  border-bottom: calc(1 * var(--u)) solid rgba(255, 255, 255, .1);
+  border-bottom: 1px solid rgba(255, 255, 255, .1);
 }
 .adv-bg-title { font-size: 22px; font-weight: 700; letter-spacing: 1px; color: #fff; }
 
@@ -95,7 +95,7 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: calc(1 * var(--u)) solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   background: rgba(12, 14, 24, .55);
   color: #cbd5e1;
 }
@@ -105,14 +105,14 @@
 .adv-bg-section-title {
   font-size: max(13px, calc(16 * var(--u)));
   font-weight: 700;
-  letter-spacing: calc(1 * var(--u));
+  letter-spacing: 1px;
   color: var(--brand);
   margin-bottom: 8px;
 }
 .adv-bg-section-head { gap: calc(10 * var(--u)); }
 
 :is(.adv-bg-time, .adv-bg-show-others) {
-  padding: 8px 18px;
+  padding: 8px min(18px, 3.4vw);
   border: 1px solid rgba(255, 255, 255, .24);
   border-radius: 999px;
   background: rgba(12, 14, 24, .55);
