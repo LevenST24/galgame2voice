@@ -7,6 +7,7 @@ All notable changes to galgame2voice are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- 手机上的「背景」面板用上了大半个屏幕，打开就能看到好几张背景，时间和天气的选项也不再折成两行（`#1897`）。
 - 「对话记录」没那么挤了：日记、存档、相册和收藏成了最上面的页签，搜索和筛选只在需要时出现；每句台词旁边只留收藏、语音这些常用按钮，「改台词」「分支」「重念」等收进「更多」（`#1896`）。
 
 ### Added

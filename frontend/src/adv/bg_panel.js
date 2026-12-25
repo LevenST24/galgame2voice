@@ -13,7 +13,7 @@ import { createMusicSection } from './stage_music.js';
 import { createWeatherSection } from './stage_weather.js';
 import { BG_AUTO, BG_NONE, effectiveBackgroundKey, normalizeBackgroundSelection, resolveVariant, timeOfDay } from './background.js';
 
-const TIMES = [['auto', '自动（跟随时间）'], ['day', '白天'], ['evening', '傍晚'], ['night', '夜晚']];
+const TIMES = [['auto', '自动'], ['day', '白天'], ['evening', '傍晚'], ['night', '夜晚']];
 const SKY_ID = BG_NONE;
 const SKY_NAME = '无（天空）';
 const AUTO_ID = BG_AUTO;
@@ -200,7 +200,7 @@ export function createBgPanel(container, {
 
   const hint = doc.createElement('p');
   hint.className = 'adv-bg-hint';
-  hint.textContent = '点击立即生效并保存到当前会话；按 Esc 关闭。';
+  hint.textContent = '点一下就生效，只改这段聊天。';
   pictures.appendChild(hint);
 
   function addTile(item) {
