@@ -123,11 +123,9 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
   const $ = (id) => document.getElementById(id);
   const dom = injectedDom || {
     sidebar: $('sidebar'),
-    sidebarClose: $('sidebarClose'),
     newChatBtn: $('newChatBtn'),
     sessionList: $('sessionList'),
     sessionCount: $('sessionCount'),
-    globalSettingsBtn: $('globalSettingsBtn'),
     globalModal: $('globalModal'),
     sessionModal: $('sessionModal'),
     sTitle: $('sTitle'),
@@ -946,9 +944,6 @@ export function initApp({ dom: injectedDom, initialize = true, ...callbacks } = 
     onOpenEngineStatus: () => openGlobalSettings('dashboard'),
   });
 
-  if (dom.globalSettingsBtn) {
-    dom.globalSettingsBtn.addEventListener('click', () => openGlobalSettings());
-  }
   document.querySelectorAll('[data-home]').forEach(button => button.addEventListener('click', returnHome));
   document.querySelectorAll('[data-settings-center]').forEach(button => button.addEventListener('click', () => {
     closeAllModals(); openGlobalSettings();

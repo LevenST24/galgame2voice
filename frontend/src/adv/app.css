@@ -66,7 +66,7 @@ body:has(#globalModal:not(.hidden), #sessionModal:not(.hidden), #tokenModal:not(
 }
 @media (min-width: 1600px) and (min-height: 900px) { .adv-drawer, .toast { zoom: 1.2; } .toast-root { width: 576px; } }
 @media (min-width: 2300px) and (min-height: 1200px) { .adv-drawer, .toast { zoom: 1.5; } .toast-root { width: 720px; } }
-.adv-drawer > button { align-self: flex-end; flex: none; padding: 7px 16px; border: 1px solid rgba(255, 255, 255, .22); color: var(--text-2); }
+.adv-drawer > button { position: absolute; top: 18px; right: 18px; padding: 7px 16px; border: 1px solid rgba(255, 255, 255, .22); color: var(--text-2); }
 .adv-drawer .sidebar { visibility: visible; position: static; width: 100%; height: auto; flex: 1; min-height: 0; overflow-y: auto; }
 
 /* A panel over the stage reads badly with the line and the menus showing through it. */

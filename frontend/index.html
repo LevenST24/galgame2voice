@@ -29,10 +29,6 @@
       <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       <line x1="1" y1="1" x2="23" y2="23" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
-    <symbol id="i-nib" viewBox="0 0 24 24">
-      <path d="M12 3l5.6 7.6c.8 1.1.6 2.4-.3 3.3L12 21l-5.3-7.1c-.9-.9-1.1-2.2-.3-3.3L12 3z"/>
-      <path d="M12 8.5v5.5"/>
-    </symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7m2.8 0v11.9c0 1.1-.9 2.1-2.1 2.1H8.9c-1.2 0-2.2-1-2.2-2.1V7"/></symbol>
     <symbol id="i-quill" viewBox="0 0 24 24"><path d="M4 20s2.5-1.2 4.5-3.2C11 14.3 14 8 20 4c0 0-.4 6.3-3.6 9.9C13.7 17 9.5 18 7 18L4 20z"/><path d="M8.5 15.5L4 20"/></symbol>
@@ -86,15 +82,9 @@
 
   <div hidden>
     <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <span class="brand-mark"><svg class="icon"><use href="#i-nib"></use></svg></span>
-        <span class="brand-text">
-          <strong>Gal2Voice</strong>
-          <em>语音 · AI 对话</em>
-        </span>
-        <button class="icon-btn sidebar-close" id="sidebarClose" aria-label="关闭侧边栏">
-          <svg class="icon"><use href="#i-x"></use></svg>
-        </button>
+      <div class="session-label">
+        <span>会话列表</span>
+        <span class="count-badge" id="sessionCount">0</span>
       </div>
 
       <button class="new-chat" id="newChatBtn">
@@ -102,18 +92,7 @@
         <span>新建会话</span>
       </button>
 
-      <div class="session-label">
-        <span>会话列表</span>
-        <span class="count-badge" id="sessionCount">0</span>
-      </div>
       <nav class="session-list" id="sessionList" aria-label="会话列表"></nav>
-
-      <footer class="sidebar-foot">
-        <span class="foot-text">聊天记录保存在本机</span>
-        <button class="foot-settings" id="globalSettingsBtn" title="设置中心" aria-label="设置中心">
-          <svg class="icon"><use href="#i-gear"></use></svg><span>设置中心</span>
-        </button>
-      </footer>
     </aside>
   </div>
 

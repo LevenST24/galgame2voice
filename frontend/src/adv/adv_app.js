@@ -842,7 +842,7 @@ export function mountAdv(dom, deps) {
     }
   });
   listen(dom.sidebar, 'click', event => {
-    if (event.target.closest?.('.session-item, #sidebarClose, #newChatBtn')) { event.stopPropagation(); closeDrawer(); }
+    if (event.target.closest?.('.session-item, #newChatBtn')) { event.stopPropagation(); closeDrawer(); }
   });
   listen(status, 'click', event => {
     event.stopPropagation();
