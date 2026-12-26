@@ -63,29 +63,29 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
 .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 
 /* ============ 侧边栏（会话抽屉内容） ============ */
-.sidebar, .sidebar-foot, .modal-tabs, .brand-text, .session-list, .modal-body, .gtab-panel, .field,
+.sidebar, .modal-tabs, .session-list, .modal-body, .gtab-panel, .field,
 .redeem-panel, .toast-root, .status-card-box, .status-card-body, .diag-perf-box, .update-panel-container,
 .update-header-card, .update-meta-item, .update-notice-box, .provider-config-card, .custom-provider-box,
 .model-select-group, .memory-panel, .memory-list, .memory-layer-group, .memory-layer-items,
 .settings-fields, .rel-card { display: flex; flex-direction: column; }
-.brand, .new-chat, .session-label, .si-actions, .foot-text, .foot-settings, .modal-head, .modal-foot,
+.new-chat, .session-label, .si-actions, .modal-head, .modal-foot,
 .settings-header-actions, .check-line, .redeem-query, .redeem-item,
 .toast-with-action, .status-card-head, .status-card-act, .diag-banner, .diag-banner-left,
 .update-card-title-row, .update-title-group, .update-icon-badge, .update-actions-bar,
 .provider-desc-banner, .input-action-row, .memory-layer-heading, .rel-head, .rel-meta,
 .memory-item, .memory-acts { display: flex; align-items: center; }
-.session-label, .modal-head, .redeem-item, .toast-with-action, .status-card-head, .diag-banner,
+.modal-head, .redeem-item, .toast-with-action, .status-card-head, .diag-banner,
 .update-card-title-row, .provider-desc-banner, .memory-layer-heading, .rel-head, .rel-meta,
 .memory-item { justify-content: space-between; }
 .modal-tab-btn, .btn, .status-card-title, .btn-card-action, .badge-status-pill, .diag-chip,
 .btn-diag-refresh, .provider-status-tag, .btn-input-action, .rel-stage { display: inline-flex; align-items: center; }
 .si-title, .si-preview, .diag-chip-val, .update-meta-val, .modal-head .modal-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brand-mark, .new-chat .nc-ico, .count-badge, .si-del, .icon-btn, .overlay, .modal-backdrop,
+.new-chat .nc-ico, .count-badge, .si-del, .icon-btn, .overlay, .modal-backdrop,
 .voice-drop-overlay { display: grid; place-items: center; }
 .icon-btn, .badge-status-pill::before, .diag-dot, .status-indicator-dot { border-radius: 50%; }
-.brand-text em, .si-meta, .foot-text, .modal-sub, .settings-intro p, .status-card-title, .status-card-sub,
+.si-meta, .modal-sub, .settings-intro p, .status-card-title, .status-card-sub,
 .diag-chip-label, .update-meta-label, .settings-note p, .memory-layer-count, .rel-pct, .rel-meta, .rel-mile { color: var(--text-3); }
-.new-chat, .count-badge, .foot-settings, .btn, .toast-action-btn, .badge-status-pill, .diag-chip,
+.new-chat, .count-badge, .btn, .toast-action-btn, .badge-status-pill, .diag-chip,
 .provider-status-tag, .memory-layer-pill, .rel-lv, .rel-bar, .rel-fill, .rel-mile,
 .memory-done-tag { border-radius: 999px; }
 .count-badge, .status-card-box, .status-card-meta-tag, .diag-perf-summary, .update-header-card,
@@ -102,20 +102,7 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
 .new-chat, .btn.primary { background: #fff; color: #12141f; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
 .btn-card-action, .btn-diag-refresh, .btn-input-action { transition: all .15s var(--ease); }
 .status-card-act, .diag-banner-left, .rel-head, .rel-meta { flex-wrap: wrap; }
-.sidebar { position: relative; gap: 18px; padding: 6px 0 0; min-height: 0; }
-.brand { gap: 11px; padding: 0 4px; color: #fff; }
-.brand-mark {
-  width: 38px; height: 38px;
-  border-radius: 11px;
-  font-size: 18px;
-  color: var(--brand-ink);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-line);
-}
-.brand-text { line-height: 1.1; }
-.brand-text strong { font-family: var(--font-display); font-weight: 600; font-size: 19px; letter-spacing: 0.01em; color: var(--text); }
-.brand-text em { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; margin-top: 3px; }
-.sidebar-close { display: none; }
+.sidebar { position: relative; gap: 14px; min-height: 0; }
 
 .new-chat {
   gap: 10px; width: 100%; min-height: 46px; padding: 10px 16px;
@@ -126,7 +113,7 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
 .new-chat:active { transform: scale(0.985); }
 .new-chat .nc-ico { width: 22px; height: 22px; font-size: 13px; border-radius: 7px; background: rgba(255, 255, 255, 0.2); }
 
-.session-label { padding: 2px 4px 0; font-size: 11px; font-weight: 600; letter-spacing: .2em; color: var(--brand); }
+.session-label { gap: 10px; min-height: 34px; padding: 0 4px; font-size: 16px; font-weight: 600; }
 .count-badge {
   min-width: 20px; height: 20px; padding: 0 6px;
   font-size: 11px; letter-spacing: 0;
@@ -159,6 +146,10 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
 .si-time, .si-who { flex: none; }
 .si-who { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .si-actions { gap: 4px; }
+/* The buttons take room from the last line only while they are shown. */
+@media (hover: hover) and (pointer: fine) {
+  .session-item:not(:hover, :focus-within, :has(.si-del-confirm)) .si-actions { width: 0; overflow: hidden; }
+}
 .si-rename, .si-del {
   height: 28px; border-radius: 8px; color: var(--text-3);
   opacity: 0; transition: opacity .15s, color .15s, background .15s;
@@ -175,16 +166,6 @@ button:disabled, .btn:disabled { cursor: not-allowed; opacity: .45; }
   color: #fff; background: var(--danger);
   font-size: 12px; font-weight: 600; white-space: nowrap;
 }
-
-.sidebar-foot { align-items: stretch; justify-content: space-between; gap: 10px; padding: 12px 4px 2px; border-top: 1px solid var(--line); }
-.foot-text { justify-content: center; gap: 7px; font-size: 11px; }
-.foot-settings {
-  justify-content: center; gap: 8px;
-  width: 100%; height: 38px; padding: 9px 14px;
-  background: var(--panel-soft); color: var(--text-2);
-  font-size: 13px; font-weight: 600;
-}
-.foot-settings:hover { background: rgba(255, 255, 255, .07); color: #fff; }
 
 .icon-btn { width: 38px; height: 38px; border: 1px solid var(--line-2); color: var(--text-2); }
 .icon-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
