@@ -12,13 +12,14 @@
 :root {
   /* §2.1: --u is one logical pixel at the current viewport scale */
   --u: min(calc(100vw / 1920), calc(100vh / 1080));
+  --stage-h: min(100vh, calc(1440 * var(--u)));
   --adv-window-opacity: 75;
   --night-accent: #ff9d87;
 }
 /* A custom property is not checked when declared, so a dvh --u would break every
    calc(N * var(--u)) on browsers without dvh (Chromium < 108, Safari < 15.4). */
 @supports (height: 100dvh) {
-  :root { --u: min(calc(100vw / 1920), calc(100dvh / 1080)); }
+  :root { --u: min(calc(100vw / 1920), calc(100dvh / 1080)); --stage-h: min(100dvh, calc(1440 * var(--u))); }
 }
 
 /* Base resets within ADV shell (zero specificity so imported ADV stylesheets override freely) */
@@ -43,11 +44,13 @@
   font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Yu Gothic UI", sans-serif;
 }
 
-/* Stage container: exact 1920x1080 logical coordinates scaled via --u */
+/* Stage container: fills the window from 4:3 to 21:9; black bars only beyond that. The character, the lines
+   and the menu keep their exact 1920x1080 logical coordinates in a box at the bottom centre of it. */
 .adv-stage {
   position: relative;
-  width: calc(1920 * var(--u));
-  height: calc(1080 * var(--u));
+  --side: calc((min(100vw, 2560 * var(--u)) - 1920 * var(--u)) / 2);
+  width: calc(1920 * var(--u) + 2 * var(--side));
+  height: var(--stage-h);
   /* clip, not hidden: a hidden box still scrolls when something inside it is scrolled into view, and a sprite
      larger than the stage gives it room to scroll. hidden stays as the fallback for browsers without clip. */
   overflow: hidden;
@@ -64,6 +67,13 @@
 .adv-layer-textbox { z-index: 40; }
 .adv-layer-quickmenu { z-index: 50; pointer-events: none; }
 .adv-layer-overlay { z-index: 60; pointer-events: none; }
+
+@media (orientation: landscape) {
+  .adv-layer:is(.adv-layer-sprite, .adv-layer-fx, .adv-layer-textbox, .adv-layer-quickmenu) {
+    inset: auto var(--side) 0; width: calc(1920 * var(--u)); height: calc(1080 * var(--u));
+  }
+  .adv-textbox-root > .adv-band { left: calc(-1 * var(--side)); right: calc(-1 * var(--side)); }
+}
 
 /* Textbox Root */
 .adv-textbox-root { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.25s ease; }

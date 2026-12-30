@@ -1,10 +1,10 @@
 // @ts-check
 /**
- * stage.js - ADV Stage and viewport letterboxing container.
+ * stage.js - ADV Stage: fills the window, with black bars only beyond 4:3 and 21:9.
  *
  * Implements 1920x1080 logical canvas scaled via CSS --u (never transform: scale).
  * Layer hierarchy:
- *   0: Shell (black letterbox)
+ *   0: Shell (black, seen only as those bars)
  *  10: Background
  *  20: Sprite
  *  30: Sprite effects (fx)
